@@ -103,3 +103,12 @@ The suite also checks exact JSON IR strings, explicit range diagnostics, and
 bounded counterexample replay of real comparisons over Boolean state. Real
 state fields and real arithmetic in explicit replay remain unsupported; that
 boundary must not be mistaken for successful replay.
+
+`float_state.ab` is exercised by `float_semantics` through the actual CLI. The
+bounded Z3 run must return `checked` for binary64 rounding and `counterexample`
+for its false twin; `unprovable` cannot pass either assertion. Variants cover
+entity/system state, command/action parameters, extern arguments, tiny literals,
+NaN storage, signed-zero witnesses and forced-cvc5 rejection. Explicit float
+evaluation and replay reject rather than reinterpret values as exact reals.
+Default-mode counterexample probes supplement this bounded coverage; they do not
+certify the legacy CHC, aggregate or collection paths.

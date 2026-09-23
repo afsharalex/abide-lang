@@ -27,6 +27,26 @@ pub fn encode_slot_expr(ctx: &SlotEncodeCtx<'_>, expr: &IRExpr, step: usize) -> 
     try_encode_slot_expr(ctx, expr, step).unwrap_or_else(|msg| panic!("{msg}"))
 }
 
+/// Operational assignment statements copy values, including NaN and signed zero.
+/// Ordinary comparisons retain source-language IEEE equality.
+pub(super) fn try_encode_action_expr_stmt(
+    ctx: &SlotEncodeCtx<'_>,
+    expr: &IRExpr,
+    step: usize,
+) -> Result<Bool, String> {
+    if let IRExpr::BinOp {
+        op, left, right, ..
+    } = expr
+    {
+        if op == "OpEq" && matches!(left.as_ref(), IRExpr::Prime { .. }) {
+            let target = try_encode_slot_expr(ctx, left, step)?;
+            let value = try_encode_slot_expr(ctx, right, step)?;
+            return smt::smt_eq(&target, &value);
+        }
+    }
+    try_encode_slot_expr(ctx, expr, step)?.to_bool()
+}
+
 pub fn try_encode_slot_expr(
     ctx: &SlotEncodeCtx<'_>,
     expr: &IRExpr,

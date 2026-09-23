@@ -8,6 +8,41 @@ mod extern_parameter_tests {
     use crate::verify::smt::{AbideSolver, SatResult};
 
     #[test]
+    fn float_legacy_choose_binding_is_constrained_to_selected_value() {
+        let eq = smt_value_eq(&smt::float_lit(1.0), &smt::float_lit(2.0))
+            .expect("float binding equality");
+        let solver = AbideSolver::new();
+        solver.assert(eq);
+        assert_eq!(solver.check(), SatResult::Unsat);
+    }
+
+    #[test]
+    fn float_fresh_and_legacy_bindings_use_binary64_sort() {
+        let values = [
+            fresh_smt_value("fresh_float", &IRType::Float),
+            legacy_fresh_field_value("legacy_float", &IRType::Float),
+        ];
+        assert_eq!(
+            values
+                .iter()
+                .filter(|value| matches!(value, SmtValue::Float(_)))
+                .count(),
+            2,
+            "{values:?}"
+        );
+    }
+
+    #[test]
+    fn float_extern_parameters_use_binary64_sort() {
+        let param = IRTransParam {
+            name: "amount".to_owned(),
+            ty: IRType::Float,
+        };
+        let value = crate::verify::context::extern_parameter_symbol("Gateway", "send", &param, 0);
+        assert!(matches!(value, SmtValue::Float(_)), "{value:?}");
+    }
+
+    #[test]
     fn extern_fire_names_keep_system_and_command_boundaries() {
         let solver = AbideSolver::new();
         solver.assert(command_fire_symbol("Gateway_mail", "send", 0));
@@ -1372,7 +1407,7 @@ fn encode_legacy_expr_stmt(
     );
     state
         .conjuncts
-        .push(try_encode_slot_expr(&expr_ctx, expr, ctx.step.step)?.to_bool()?);
+        .push(try_encode_action_expr_stmt(&expr_ctx, expr, ctx.step.step)?);
     Ok(())
 }
 
@@ -1486,7 +1521,8 @@ fn legacy_intermediate_name(
 fn legacy_fresh_field_value(name: &str, ty: &IRType) -> SmtValue {
     match ty {
         IRType::Bool => smt::bool_var(name),
-        IRType::Real | IRType::Float => smt::real_var(name),
+        IRType::Real => smt::real_var(name),
+        IRType::Float => smt::float_var(name),
         IRType::Map { .. } | IRType::Set { .. } => {
             smt::array_var(name, ty).expect("internal: array sort expected for Map/Set field")
         }
@@ -1503,6 +1539,9 @@ fn smt_value_eq(left: &SmtValue, right: &SmtValue) -> Option<Bool> {
         (SmtValue::Int(l), SmtValue::Int(r)) => Some(smt::int_eq(l, r)),
         (SmtValue::Bool(l), SmtValue::Bool(r)) => Some(smt::bool_eq(l, r)),
         (SmtValue::Real(l), SmtValue::Real(r)) => Some(smt::real_eq(l, r)),
+        (SmtValue::Float(_), SmtValue::Float(_)) => {
+            Some(smt::dynamic_eq(&left.to_dynamic(), &right.to_dynamic()))
+        }
         _ => None,
     }
 }
@@ -1827,7 +1866,8 @@ pub(super) fn merged_branch_params(
 pub(super) fn fresh_smt_value(prefix: &str, ty: &IRType) -> SmtValue {
     match ty {
         IRType::Bool => smt::bool_var(prefix),
-        IRType::Real | IRType::Float => smt::real_var(prefix),
+        IRType::Real => smt::real_var(prefix),
+        IRType::Float => smt::float_var(prefix),
         IRType::Int | IRType::Identity => smt::int_var(prefix),
         _ => walkers::dynamic_to_smt_value(smt::dynamic_fresh(prefix, &smt::ir_type_to_sort(ty))),
     }
@@ -2415,7 +2455,7 @@ fn apply_macro_expr_stmt(
     next: &mut Vec<MacroBranch>,
 ) -> Result<(), String> {
     let expr_ctx = macro_action_slot_ctx(ctx, "", 0, params);
-    let expr_bool = try_encode_slot_expr(&expr_ctx, expr, ctx.step.step)?.to_bool()?;
+    let expr_bool = try_encode_action_expr_stmt(&expr_ctx, expr, ctx.step.step)?;
     next.push(MacroBranch {
         formula: branch_and(branch, expr_bool),
         touched: branch.touched.clone(),

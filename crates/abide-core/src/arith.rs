@@ -97,30 +97,6 @@ pub fn neg(a: i64) -> IntResult {
     a.checked_neg().ok_or(IntArithError::Overflow("negation"))
 }
 
-/// Legacy scale retained only for the explicit evaluator's float approximation.
-/// Exact real literals use [`crate::real::Real`] and do not pass through it.
-pub const REAL_SCALE: i64 = 1_000_000;
-
-/// Legacy binary64-to-fixed-point conversion used by the float approximation.
-/// This is not the semantics of source `real` literals.
-#[must_use]
-pub fn real_to_rational(value: f64) -> (i64, i64) {
-    #[allow(clippy::cast_possible_truncation)]
-    let scaled = (value * REAL_SCALE as f64) as i64;
-    (scaled, REAL_SCALE)
-}
-
-/// Legacy approximation retained for the explicit float evaluator.
-/// Source `real` literals and their witnesses never use this path.
-#[must_use]
-pub fn canonical_real(value: f64) -> f64 {
-    let (num, den) = real_to_rational(value);
-    #[allow(clippy::cast_precision_loss)]
-    {
-        num as f64 / den as f64
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,21 +170,5 @@ mod tests {
         assert_eq!(neg(-5), Ok(5));
         assert_eq!(neg(0), Ok(0));
         assert_eq!(neg(i64::MAX), Ok(-i64::MAX));
-    }
-
-    #[test]
-    fn legacy_float_approximation_remains_unchanged() {
-        // Exactly representable reals are unchanged.
-        assert_eq!(real_to_rational(0.5), (500_000, REAL_SCALE));
-        assert_eq!(real_to_rational(1.5), (1_500_000, REAL_SCALE));
-        assert_eq!(real_to_rational(-0.25), (-250_000, REAL_SCALE));
-        assert_eq!(real_to_rational(0.0), (0, REAL_SCALE));
-        // Preserve the existing float approximation until its separate repair.
-        assert_eq!(real_to_rational(0.123_456_7), (123_456, REAL_SCALE));
-        assert!((canonical_real(0.123_456_7) - 0.123_456).abs() < 1e-9);
-        // Non-finite / out-of-range inputs saturate instead of panicking.
-        let _ = real_to_rational(f64::NAN);
-        let _ = real_to_rational(f64::INFINITY);
-        let _ = canonical_real(f64::MAX);
     }
 }

@@ -1205,12 +1205,17 @@ pub fn array_var(name: &str, ty: &IRType) -> Result<SmtValue, String> {
 ///
 /// Handles same-variant pairs directly. For cross-variant pairs involving
 /// Dynamic (e.g., `Array::select` result vs Int field), coerces the typed
-/// operand to Dynamic and uses generic equality.
+/// operand to Dynamic and uses generic equality. Float storage equality is also
+/// structural: NaN can be copied and signed zeros stay distinct. Source `==`
+/// uses IEEE equality through `binop`, where NaN != NaN and +0 == -0.
 pub fn smt_eq(a: &SmtValue, b: &SmtValue) -> Result<Bool, String> {
     match (a, b) {
         (SmtValue::Int(x), SmtValue::Int(y)) => Ok(backend!(int_eq, x, y)),
         (SmtValue::Bool(x), SmtValue::Bool(y)) => Ok(backend!(bool_eq, x, y)),
         (SmtValue::Real(x), SmtValue::Real(y)) => Ok(backend!(real_eq, x, y)),
+        (SmtValue::Float(_), SmtValue::Float(_)) => {
+            Ok(dynamic_eq(&a.to_dynamic(), &b.to_dynamic()))
+        }
         (SmtValue::Real(x), SmtValue::Int(y)) => {
             Ok(backend!(real_eq, x, &backend!(int_to_real, y)))
         }
@@ -1700,9 +1705,29 @@ mod tests {
         assert_value_eq(&actual, &real_val(numerator, denominator));
     }
 
+    #[test]
+    fn float_state_equality_preserves_nan_and_signed_zero() {
+        for (left, right, expected) in [
+            (f64::NAN, f64::NAN, true),
+            (0.0, -0.0, false),
+            (0.25, 0.25, true),
+        ] {
+            let eq = smt_eq(&float_lit(left), &float_lit(right)).expect("float storage equality");
+            assert_unsat_with(&bool_not(&bool_eq(&eq, &bool_const(expected))));
+        }
+        // Source == keeps IEEE equality, distinct from copying a stored value.
+        assert_bool_value(
+            binop("OpEq", &float_lit(f64::NAN), &float_lit(f64::NAN)).unwrap(),
+            false,
+        );
+        assert_bool_value(
+            binop("OpEq", &float_lit(0.0), &float_lit(-0.0)).unwrap(),
+            true,
+        );
+    }
+
     /// Assert a `float` SMT value equals a literal via the IEEE-754 `OpEq`
-    /// predicate (`smt_eq` deliberately has no Float arm — float equality is
-    /// the operator-level `eq_fpa`, not structural Ast equality).
+    /// predicate, distinct from structural equality used for storing values.
     fn assert_float_value(actual: SmtValue, expected: f64) {
         let eq = binop("OpEq", &actual, &float_lit(expected)).expect("float eq");
         let SmtValue::Bool(b) = eq else {

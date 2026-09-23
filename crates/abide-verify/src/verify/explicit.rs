@@ -2087,9 +2087,8 @@ fn params_match(expected: &[ExplicitParamBinding], actual: &[op::Binding]) -> bo
 fn witness_to_explicit_value(value: &op::WitnessValue) -> Option<ExplicitValue> {
     match value {
         op::WitnessValue::Int(value) => Some(ExplicitValue::Int(*value)),
-        op::WitnessValue::Real(value) | op::WitnessValue::Float(value) => {
-            Some(ExplicitValue::Real(value.clone()))
-        }
+        op::WitnessValue::Float(_) => None,
+        op::WitnessValue::Real(value) => Some(ExplicitValue::Real(value.clone())),
         op::WitnessValue::Bool(value) => Some(ExplicitValue::Bool(*value)),
         op::WitnessValue::Identity(value) => Some(ExplicitValue::Identity(value.clone())),
         op::WitnessValue::SlotRef(slot) => Some(ExplicitValue::SlotRef(slot.clone())),
@@ -4662,11 +4661,7 @@ fn supports_state_expr(
         IRExpr::Lit { value, .. } => {
             matches!(
                 value,
-                LitVal::Bool { .. }
-                    | LitVal::Int { .. }
-                    | LitVal::Real { .. }
-                    | LitVal::Float { .. }
-                    | LitVal::Str { .. }
+                LitVal::Bool { .. } | LitVal::Int { .. } | LitVal::Real { .. } | LitVal::Str { .. }
             )
         }
         IRExpr::Ctor { args, .. } => args.iter().all(|(_, arg)| {
@@ -5349,10 +5344,10 @@ fn eval_expr_with_store_ranges(
         IRExpr::Lit { value, .. } => match value {
             LitVal::Int { value } => Ok(ExplicitValue::Int(*value)),
             LitVal::Real { value } => Ok(ExplicitValue::Real(value.to_string())),
-            // Legacy float evaluation is tracked separately from exact real literals.
-            LitVal::Float { value } => Ok(ExplicitValue::Real(
-                abide_core::arith::canonical_real(*value).to_string(),
-            )),
+            LitVal::Float { .. } => Err(
+                "IEEE-754 float evaluation is unsupported by the explicit-state evaluator"
+                    .to_owned(),
+            ),
             LitVal::Bool { value } => Ok(ExplicitValue::Bool(*value)),
             LitVal::Str { value } => Ok(ExplicitValue::Str(value.clone())),
         },
@@ -7341,6 +7336,56 @@ mod tests {
         assert!(eval_unop("OpNeg", Int(i64::MIN)).is_err());
         assert_eq!(eval_unop("OpNeg", Int(5)), Ok(Int(-5)));
         assert_eq!(eval_unop("OpNeg", Int(-5)), Ok(Int(5)));
+    }
+
+    fn tiny_float_literal() -> IRExpr {
+        IRExpr::Lit {
+            ty: IRType::Float,
+            value: LitVal::Float { value: 0.000_000_9 },
+            span: None,
+        }
+    }
+
+    #[test]
+    fn float_literals_are_outside_explicit_expression_support() {
+        assert!(!supports_state_expr(
+            &tiny_float_literal(),
+            None,
+            &HashMap::new(),
+            &HashMap::new(),
+            &[],
+            &HashSet::new(),
+            &HashMap::new()
+        ));
+    }
+
+    #[test]
+    fn float_literal_evaluation_rejects_instead_of_quantizing() {
+        let state = ExplicitState {
+            system_values: vec![],
+            entity_slots: vec![],
+        };
+        let result = eval_expr(
+            &state,
+            &tiny_float_literal(),
+            None,
+            &HashMap::new(),
+            &[],
+            &HashMap::new(),
+            &HashMap::new(),
+        );
+        assert!(
+            result.is_err(),
+            "float evaluation must reject, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn float_witnesses_are_not_converted_to_explicit_reals() {
+        assert_eq!(
+            witness_to_explicit_value(&op::WitnessValue::Float("0.0000009".to_owned())),
+            None
+        );
     }
 
     #[test]

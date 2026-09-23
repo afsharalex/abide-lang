@@ -4251,3 +4251,71 @@ fn try_encode_slot_expr_and_guard_support_query_apps() {
     solver.assert(&query_guard);
     assert_eq!(solver.check(), SatResult::Sat);
 }
+
+#[test]
+fn float_state_slots_use_binary64_sorts_at_every_step() {
+    let mut entity = make_order_entity();
+    for field in &mut entity.fields {
+        field.ty = IRType::Float;
+    }
+    let mut system = make_system_with_int_fields();
+    for field in &mut system.fields {
+        field.ty = IRType::Float;
+    }
+    let pool = create_slot_pool_with_systems(
+        &[entity],
+        &HashMap::from([("Order".to_owned(), 2)]),
+        2,
+        &[system],
+    );
+    for values in pool
+        .field_vars
+        .values()
+        .chain(pool.system_field_vars.values())
+    {
+        assert!(
+            values
+                .iter()
+                .all(|value| matches!(value, SmtValue::Float(_))),
+            "{values:?}"
+        );
+    }
+}
+
+#[test]
+fn float_step_parameters_use_binary64_sort() {
+    let params = build_step_params(
+        &[IRTransParam {
+            name: "amount".to_owned(),
+            ty: IRType::Float,
+        }],
+        0,
+    );
+    assert!(matches!(params["amount"], SmtValue::Float(_)), "{params:?}");
+}
+
+#[test]
+fn float_system_assignment_can_store_nan() {
+    let ir = crate::verify::tests::lower_source_file(
+        "float_nan.ab",
+        "module M system S { x: float = 0.0f command set() { x' = 0.0f / 0.0f } }",
+    );
+    let vctx = VerifyContext::from_ir(&ir);
+    let pool = create_slot_pool_with_systems(&[], &HashMap::new(), 1, &ir.systems);
+    let formula =
+        try_encode_step(&pool, &vctx, &[], &ir.systems, &ir.systems[0].actions[0], 0).unwrap();
+    let solver = AbideSolver::new();
+    solver.assert(formula);
+    solver.assert(
+        smt::smt_eq(
+            pool.system_field_at("S", "x", 1).unwrap(),
+            &smt::float_lit(f64::NAN),
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        solver.check(),
+        SatResult::Sat,
+        "storing NaN must not disable the transition"
+    );
+}

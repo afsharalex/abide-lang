@@ -811,7 +811,8 @@ pub(super) fn extern_parameter_symbol(
     );
     match param.ty {
         IRType::Bool => smt::bool_var(&name),
-        IRType::Real | IRType::Float => smt::real_var(&name),
+        IRType::Real => smt::real_var(&name),
+        IRType::Float => smt::float_var(&name),
         _ => smt::int_var(&name),
     }
 }

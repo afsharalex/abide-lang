@@ -30866,14 +30866,17 @@ fn real_arithmetic_is_exact_rational() {
         "real_exact.ab",
         "module M\n\nsystem S {\n  x: real = 0\n  \
          command set_x() { x' = 0.1 + 0.2 }\n}\n\n\
-         verify v {\n  assume { let s = S {} }\n  assert always (x == 0.0 or x == 0.3)\n}\n",
+         verify v [depth: 1] {\n  assume { let s = S {} }\n  assert always (x == 0.0 or x == 0.3)\n}\n",
     );
-    let results = verify_all(&ir, &VerifyConfig::default());
+    let results = verify_all(
+        &ir,
+        &VerifyConfig {
+            bounded_only: true,
+            ..VerifyConfig::default()
+        },
+    );
     assert!(
-        !results.iter().any(|r| matches!(
-            r,
-            VerificationResult::Counterexample { name, .. } if name == "v"
-        )),
+        matches!(results.as_slice(), [VerificationResult::Checked { name, depth: 1, .. }] if name == "v"),
         "real 0.1 + 0.2 must equal exactly 0.3: {results:?}"
     );
 }
@@ -30887,15 +30890,18 @@ fn float_arithmetic_is_ieee_binary64() {
         "float_ieee.ab",
         "module M\n\nsystem S {\n  x: float = 0.0f\n  \
          command set_x() { x' = 0.1f + 0.2f }\n}\n\n\
-         verify v {\n  assume { let s = S {} }\n  \
+         verify v [depth: 1] {\n  assume { let s = S {} }\n  \
          assert always (x == 0.0f or x != 0.3f)\n}\n",
     );
-    let results = verify_all(&ir, &VerifyConfig::default());
+    let results = verify_all(
+        &ir,
+        &VerifyConfig {
+            bounded_only: true,
+            ..VerifyConfig::default()
+        },
+    );
     assert!(
-        !results.iter().any(|r| matches!(
-            r,
-            VerificationResult::Counterexample { name, .. } if name == "v"
-        )),
+        matches!(results.as_slice(), [VerificationResult::Checked { name, depth: 1, .. }] if name == "v"),
         "float 0.1f + 0.2f must NOT equal 0.3f under binary64: {results:?}"
     );
 }
@@ -30909,15 +30915,18 @@ fn float_modulo_is_euclidean_binary64() {
         "float_mod.ab",
         "module M\n\nsystem S {\n  x: float = 0.0f\n  \
          command set_x() { x' = 5.5f % 2.0f }\n}\n\n\
-         verify v {\n  assume { let s = S {} }\n  \
+         verify v [depth: 1] {\n  assume { let s = S {} }\n  \
          assert always (x == 0.0f or x == 1.5f)\n}\n",
     );
-    let results = verify_all(&ir, &VerifyConfig::default());
+    let results = verify_all(
+        &ir,
+        &VerifyConfig {
+            bounded_only: true,
+            ..VerifyConfig::default()
+        },
+    );
     assert!(
-        !results.iter().any(|r| matches!(
-            r,
-            VerificationResult::Counterexample { name, .. } if name == "v"
-        )),
+        matches!(results.as_slice(), [VerificationResult::Checked { name, depth: 1, .. }] if name == "v"),
         "float 5.5f % 2.0f must equal 1.5f: {results:?}"
     );
 }
@@ -30929,15 +30938,18 @@ fn real_modulo_is_exact_euclidean() {
         "real_mod.ab",
         "module M\n\nsystem S {\n  x: real = 0\n  \
          command set_x() { x' = 7.5 % 2.0 }\n}\n\n\
-         verify v {\n  assume { let s = S {} }\n  \
+         verify v [depth: 1] {\n  assume { let s = S {} }\n  \
          assert always (x == 0.0 or x == 1.5)\n}\n",
     );
-    let results = verify_all(&ir, &VerifyConfig::default());
+    let results = verify_all(
+        &ir,
+        &VerifyConfig {
+            bounded_only: true,
+            ..VerifyConfig::default()
+        },
+    );
     assert!(
-        !results.iter().any(|r| matches!(
-            r,
-            VerificationResult::Counterexample { name, .. } if name == "v"
-        )),
+        matches!(results.as_slice(), [VerificationResult::Checked { name, depth: 1, .. }] if name == "v"),
         "real 7.5 % 2.0 must equal exactly 1.5: {results:?}"
     );
 }

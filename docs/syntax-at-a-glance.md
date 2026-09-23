@@ -37,10 +37,21 @@ power-of-ten denominator must fit that range before reduction. Literals outside
 this range produce an error rather than rounding or saturating. Scientific
 notation and non-finite real literals are not supported.
 
-Solver arithmetic is exact. Concrete simulation uses checked rational arithmetic
+Solver `real` arithmetic is exact. Concrete simulation uses checked rational arithmetic
 and reports overflow when an intermediate value exceeds its range. Explicit
 counterexample replay supports real literal equality and ordering, but currently
 rejects real state fields and real arithmetic operations it cannot evaluate.
+
+Bounded Z3 checking supports scalar `float` state, action/command parameters,
+and extern arguments. For example, `0.1f + 0.2f != 0.3f` reflects binary64
+rounding. Assignments preserve NaN and the sign of zero; source comparisons use
+IEEE rules, so NaN is unequal to itself and positive and negative zero compare
+equal. Forcing `--solver cvc5` on a float program reports unsupported.
+
+The explicit-state checker and counterexample replayer do not evaluate floats;
+verification falls back to symbolic checking, and float witnesses may report
+that replay was not checked. This bounded scalar coverage does not establish
+complete float support for unbounded proofs, aggregates, or collections.
 
 ## Entities and actions
 

@@ -206,8 +206,7 @@ pub(in crate::verify::harness::step) fn try_encode_nested_op(
                 entity_param_types: &empty_ept,
                 store_param_types: &empty_ept,
             };
-            let val = try_encode_slot_expr(&expr_ctx, expr, step)?;
-            formulas.push(val.to_bool()?);
+            formulas.push(try_encode_action_expr_stmt(&expr_ctx, expr, step)?);
         }
 
         IRAction::Choose {

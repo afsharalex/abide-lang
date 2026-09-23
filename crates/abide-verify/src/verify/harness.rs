@@ -181,7 +181,8 @@ pub fn create_slot_pool_with_systems(
                         let name = format!("{}_s{}_{}_t{}", entity.name, slot, field.name, step);
                         match &field.ty {
                             IRType::Bool => smt::bool_var(&name),
-                            IRType::Real | IRType::Float => smt::real_var(&name),
+                            IRType::Real => smt::real_var(&name),
+                            IRType::Float => smt::float_var(&name),
                             IRType::Map { .. } | IRType::Set { .. } => {
                                 smt::array_var(&name, &field.ty)
                                     .expect("internal: array sort expected for Map/Set field")
@@ -209,7 +210,8 @@ pub fn create_slot_pool_with_systems(
                     let name = format!("{}__{}_t{}", sys.name, field.name, step);
                     match &field.ty {
                         IRType::Bool => smt::bool_var(&name),
-                        IRType::Real | IRType::Float => smt::real_var(&name),
+                        IRType::Real => smt::real_var(&name),
+                        IRType::Float => smt::float_var(&name),
                         IRType::Map { .. } | IRType::Set { .. } => smt::array_var(&name, &field.ty)
                             .expect("internal: array sort expected for Map/Set field"),
                         IRType::Seq { element } => SmtValue::Dynamic(smt::dynamic_const(
@@ -556,7 +558,8 @@ pub(super) fn build_step_params(params: &[IRTransParam], step: usize) -> HashMap
     for p in params {
         let var = match &p.ty {
             IRType::Bool => smt::bool_var(&format!("param_{}_{}", p.name, step)),
-            IRType::Real | IRType::Float => smt::real_var(&format!("param_{}_{}", p.name, step)),
+            IRType::Real => smt::real_var(&format!("param_{}_{}", p.name, step)),
+            IRType::Float => smt::float_var(&format!("param_{}_{}", p.name, step)),
             _ => smt::int_var(&format!("param_{}_{}", p.name, step)),
         };
         map.insert(p.name.clone(), var);
