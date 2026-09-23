@@ -19,7 +19,12 @@
       "expected": {
         "kind": "checked",
         "method": "explicit-state bounded search"
-      }
+      },
+      "assumptions": [
+        {
+          "kind": "stutter"
+        }
+      ]
     },
     {
       "id": "safe_two_steps",
@@ -39,7 +44,12 @@
       "expected": {
         "kind": "checked",
         "method": "explicit-state bounded search"
-      }
+      },
+      "assumptions": [
+        {
+          "kind": "stutter"
+        }
+      ]
     },
     {
       "id": "fault_outside_bound",
@@ -59,7 +69,12 @@
       "expected": {
         "kind": "checked",
         "method": "explicit-state bounded search"
-      }
+      },
+      "assumptions": [
+        {
+          "kind": "stutter"
+        }
+      ]
     },
     {
       "id": "fault_at_bound",
@@ -80,7 +95,12 @@
         "kind": "counterexample",
         "steps": 2,
         "engine": "explicit-state"
-      }
+      },
+      "assumptions": [
+        {
+          "kind": "stutter"
+        }
+      ]
     },
     {
       "id": "unconstrained_bool",
@@ -97,7 +117,12 @@
         "kind": "counterexample",
         "steps": 0,
         "engine": "explicit-state"
-      }
+      },
+      "assumptions": [
+        {
+          "kind": "stutter"
+        }
+      ]
     },
     {
       "id": "unconstrained_enum",
@@ -114,7 +139,47 @@
         "kind": "counterexample",
         "steps": 0,
         "engine": "explicit-state"
-      }
+      },
+      "assumptions": [
+        {
+          "kind": "stutter"
+        }
+      ]
+    },
+    {
+      "id": "nondet_creation_replay",
+      "fixture": "nondet_replay.ab",
+      "target": "created_task_can_be_high",
+      "mode": "default",
+      "depth": 1,
+      "stores": {
+        "tasks": {
+          "capacity": 1,
+          "initially_active": 0
+        },
+        "tickets": {
+          "capacity": 1,
+          "initially_active": 0
+        }
+      },
+      "issues": [
+        "abide-ef0m"
+      ],
+      "expected": {
+        "kind": "counterexample",
+        "steps": 1,
+        "engine": "explicit-state"
+      },
+      "assumptions": [
+        {
+          "kind": "stutter"
+        },
+        {
+          "kind": "weak_fairness",
+          "system": "Tasks",
+          "command": "create_task"
+        }
+      ]
     }
   ]
 }

@@ -14,6 +14,20 @@ is unreachable at depth one and reachable at depth two. Every counterexample
 must have successful replay, the expected transition count and a trace artifact
 with one more state than transitions. A failure exit alone is never sufficient.
 
+`nondet_replay.ab` extends the corpus with a legacy-route regression: ordinary
+verification finds a newly created high-priority task, and replay must validate
+it even when inactive entity placeholders differ between backends. Its fair
+command assumption preserves the original reproducer's symbolic route. The
+manifest pins that assumption and the one-transition counterexample exactly.
+Dynamic creation, integer state and fairness in this regression are outside the
+first fixed-store fragment; they do not expand the new route's contract.
+
+Replay compares active values, slot identities, membership and field schemas.
+Inactive placeholder values are immaterial. Allocation annotations may be
+omitted only alongside a matching concrete successor; false annotations and
+missing choose bindings remain invalid. Dedicated unit tests also reject
+fabricated active slots, missing fields and corrupted transitions.
+
 Bounded positive cases require `checked`, the exact depth and the bounded
 explicit-search method. A proof, timeout, unsupported result, missing result or
 unrelated fallback does not pass. The manifest's scopes describe fixture input;

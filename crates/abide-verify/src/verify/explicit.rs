@@ -1814,7 +1814,7 @@ pub(super) fn replay_counterexample_witness(
     };
     let Some(mut current_state) = initial_states
         .into_iter()
-        .find(|state| model.witness_state(state) == *first_witness_state)
+        .find(|state| witness_states_match(&model.witness_state(state), first_witness_state))
     else {
         return CounterexampleReplayReport::failed(
             steps,
@@ -1848,7 +1848,8 @@ pub(super) fn replay_counterexample_witness(
         }
 
         let Some((next_state, _edge)) = successors.into_iter().find(|(next, edge)| {
-            edge_matches_transition(edge, transition) && model.witness_state(next) == *expected_next
+            edge_matches_transition(edge, transition)
+                && witness_states_match(&model.witness_state(next), expected_next)
         }) else {
             return CounterexampleReplayReport::failed(
                 steps,
@@ -1863,6 +1864,30 @@ pub(super) fn replay_counterexample_witness(
     }
 
     CounterexampleReplayReport::checked(steps, property_violated, "explicit-state")
+}
+
+fn witness_states_match(expected: &op::State, actual: &op::State) -> bool {
+    // Inactive slots do not denote existing entities. Their stored placeholders
+    // may differ between the symbolic model and explicit evaluator. Preserve
+    // schema/identity/membership checks, and compare all observable values.
+    expected.system_fields() == actual.system_fields()
+        && expected.entity_slots().len() == actual.entity_slots().len()
+        && expected
+            .entity_slots()
+            .iter()
+            .zip(actual.entity_slots())
+            .all(
+                |((expected_ref, expected_slot), (actual_ref, actual_slot))| {
+                    expected_ref == actual_ref
+                        && expected_slot.active() == actual_slot.active()
+                        && expected_slot
+                            .fields()
+                            .keys()
+                            .eq(actual_slot.fields().keys())
+                        && (!expected_slot.active()
+                            || expected_slot.fields() == actual_slot.fields())
+                },
+            )
 }
 
 fn edge_matches_transition(edge: &ExplicitEdge, transition: &op::Transition) -> bool {
@@ -1886,9 +1911,24 @@ fn edge_matches_transition(edge: &ExplicitEdge, transition: &op::Transition) -> 
             atomic.system() == system
                 && atomic.command() == step_name
                 && params_match(params, atomic.params())
-                && choices.as_slice() == atomic.choices()
+                && replay_choices_match(choices, atomic.choices())
         }
     }
+}
+
+fn replay_choices_match(expected: &[op::Choice], actual: &[op::Choice]) -> bool {
+    // Symbolic witnesses can omit allocation annotations. Replay separately
+    // checks the complete successor, including which slots become active and
+    // their initialized fields. Supplied allocation annotations must still
+    // match exactly; choose/forall bindings are never optional.
+    expected == actual
+        || (!actual
+            .iter()
+            .any(|choice| matches!(choice, op::Choice::Create { .. }))
+            && expected
+                .iter()
+                .filter(|choice| !matches!(choice, op::Choice::Create { .. }))
+                .eq(actual.iter()))
 }
 
 fn params_match(expected: &[ExplicitParamBinding], actual: &[op::Binding]) -> bool {

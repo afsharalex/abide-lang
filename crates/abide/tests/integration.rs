@@ -9782,6 +9782,12 @@ fn nondet_in_counterexample() {
         r.is_some(),
         "in_counterexample should be COUNTEREXAMPLE (got: {results:?})"
     );
+    assert!(
+        matches!(r, Some(abide::verify::VerificationResult::Counterexample {
+            replay: Some(replay), evidence: Some(_), ..
+        }) if replay.checked && replay.property_violated),
+        "nondeterministic creation must carry replay-confirmed evidence: {r:?}"
+    );
 }
 
 #[test]

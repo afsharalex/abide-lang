@@ -24,6 +24,7 @@ struct Case {
     mode: Mode,
     depth: usize,
     stores: HashMap<String, StoreScope>,
+    assumptions: Vec<Value>,
     issues: Vec<String>,
     expected: Expected,
 }
@@ -32,6 +33,7 @@ struct Case {
 #[serde(rename_all = "snake_case")]
 enum Mode {
     BoundedOnly,
+    Default,
 }
 
 #[derive(Deserialize)]
@@ -77,13 +79,14 @@ fn run_case(root: &Path, case: &Case) {
     let dir = tempfile::tempdir().expect("report directory");
     let fixture = root.join(&case.fixture);
     let trace = dir.path().join("trace.json");
-    let mode = match case.mode {
-        Mode::BoundedOnly => "--bounded-only",
-    };
-    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
-        .arg("verify")
+    let mut command = Command::new(env!("CARGO_BIN_EXE_abide"));
+    command.arg("verify");
+    if matches!(case.mode, Mode::BoundedOnly) {
+        command.arg("--bounded-only");
+    }
+    let output = command
         .arg(&fixture)
-        .args(["--target", &format!("verify:{}", case.target), mode])
+        .args(["--target", &format!("verify:{}", case.target)])
         .args(["--solver", "z3", "--witness-semantics", "operational"])
         .args(["--timeout", "5", "--report", "json"])
         .arg(dir.path())
@@ -109,7 +112,11 @@ fn run_case(root: &Path, case: &Case) {
         serde_json::json!([]),
         "{diagnostics}"
     );
-    assert_eq!(report["config"]["bounded_only"], true, "{diagnostics}");
+    assert_eq!(
+        report["config"]["bounded_only"],
+        matches!(case.mode, Mode::BoundedOnly),
+        "{diagnostics}"
+    );
     let results = report["results"].as_array().expect("result array");
     assert_eq!(results.len(), 1, "{diagnostics}: {report}");
     let result = &results[0];
@@ -118,7 +125,7 @@ fn run_case(root: &Path, case: &Case) {
     assert!(result["file"].is_string(), "{diagnostics}: {result}");
     assert_eq!(
         result["assumptions"],
-        serde_json::json!([{ "kind": "stutter" }]),
+        serde_json::to_value(&case.assumptions).expect("serialize expected assumptions"),
         "{diagnostics}"
     );
     assert_outcome(case, result, output.status.success(), &trace, &diagnostics);

@@ -1,0 +1,32 @@
+module NondetReplay
+
+enum Priority = Low | High
+enum Status = Open | Closed
+
+entity Task {
+  priority: Priority in {@Low, @High}
+}
+
+// Integer state selects the symbolic fallback in ordinary verification.
+// This inactive slot's placeholder fields are not an initial active entity.
+entity Ticket {
+  status: Status = @Open
+  weight: int where $ > 0 and $ < 100
+}
+
+system Tasks(tasks: Store<Task>, tickets: Store<Ticket>) {
+  command create_task() { create Task {} }
+  command create_ticket() { create Ticket {} }
+}
+
+verify created_task_can_be_high [depth: 1] {
+  assume {
+    store tasks: Task[0..1]
+    store tickets: Ticket[0..1]
+    let manager = Tasks { tasks: tasks, tickets: tickets }
+    stutter
+    // Keep the original reproducer's fair-command scheduling and SMT route.
+    fair Tasks::create_task
+  }
+  assert always all t: Task | t.priority == @Low
+}
