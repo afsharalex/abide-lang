@@ -1081,9 +1081,10 @@ pub(super) fn encode_prop_expr(
         //
         // The fire indicator `fire_{sys}_{event}_t{k}` is created by
         // `transition_constraints_with_fire` and shares Z3 namespace.
-        // The parameter variables `param_{name}_{k}` are created by
-        // `build_event_params` during event body encoding and are
-        // shared by name across the solver context.
+        // Ordinary command parameters come from `build_event_params`.
+        // Extern observation parameters use the same qualified symbols as
+        // boundary call encoding, so callees do not alias caller bindings or
+        // parameters of other extern commands.
         //
         // Args that are `None` are wildcards (no constraint).
         // Args that are `Some(expr)` must equal the parameter value.
@@ -1118,15 +1119,21 @@ pub(super) fn encode_prop_expr(
                     if let Some(arg_expr) = arg_opt {
                         if i < params.len() {
                             let p = &params[i];
-                            let param_var = match &p.ty {
-                                crate::ir::types::IRType::Bool => {
-                                    smt::bool_var(&format!("param_{}_{}", p.name, k))
+                            let param_var = if vctx.extern_systems.contains(system_name) {
+                                super::context::extern_parameter_symbol(
+                                    system_name, event_name, p, k,
+                                )
+                            } else {
+                                match &p.ty {
+                                    crate::ir::types::IRType::Bool => {
+                                        smt::bool_var(&format!("param_{}_{}", p.name, k))
+                                    }
+                                    crate::ir::types::IRType::Real
+                                    | crate::ir::types::IRType::Float => {
+                                        smt::real_var(&format!("param_{}_{}", p.name, k))
+                                    }
+                                    _ => smt::int_var(&format!("param_{}_{}", p.name, k)),
                                 }
-                                crate::ir::types::IRType::Real
-                                | crate::ir::types::IRType::Float => {
-                                    smt::real_var(&format!("param_{}_{}", p.name, k))
-                                }
-                                _ => smt::int_var(&format!("param_{}_{}", p.name, k)),
                             };
                             // Encode the arg expression at the CURRENT step
                             // (not step k) — args reference the property's

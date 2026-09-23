@@ -44,3 +44,11 @@ they are not a claim of structured scope disclosure in current reports.
 Keep valid/faulty twins together. Add both directions when fixing semantics;
 do not broaden expected outcome sets to make a failing case pass. This is a seed
 corpus, with broader numeric, external-call, proof and replay coverage still due.
+
+`extern_parameters.ab` is exercised separately by `extern_observations.rs`.
+Its paired assertions require a reachable caller effect and correct `saw`
+arguments for distinct extern commands. Variants cover source parameter renaming,
+different extern systems, caller parameter names, a selected entity's argument,
+and multiple `may` outcomes. These tests pin verdicts and observation semantics;
+they do not certify extern counterexample replay. Repeated calls to the same
+extern command within one atomic step remain outside this regression's coverage.

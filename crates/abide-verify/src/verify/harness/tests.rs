@@ -84,6 +84,7 @@ fn make_vctx() -> VerifyContext {
         entities: HashMap::new(),
         adt_sorts: HashMap::new(),
         command_params: HashMap::new(),
+        extern_systems: HashSet::new(),
         system_queries: HashMap::new(),
         defs: super::defenv::DefEnv::from_ir(&crate::ir::types::IRProgram {
             interfaces: vec![],
@@ -1440,6 +1441,7 @@ fn make_account_vctx() -> VerifyContext {
         entities: HashMap::new(),
         adt_sorts: HashMap::new(),
         command_params: HashMap::new(),
+        extern_systems: HashSet::new(),
         system_queries: HashMap::new(),
         defs: super::defenv::DefEnv::from_ir(&crate::ir::types::IRProgram {
             interfaces: vec![],

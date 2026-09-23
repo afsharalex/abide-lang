@@ -5,7 +5,7 @@
 //! ADT construction uses `DatatypeBuilder`, `DatatypeAccessor`, and
 //! `DatatypeSort` via the `smt` facade re-exports.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::defenv::DefEnv;
 use super::smt::{self, DatatypeAccessor, DatatypeSort};
@@ -652,6 +652,8 @@ pub struct VerifyContext {
     /// each system because repeated guarded clauses share the same command
     /// signature.
     pub command_params: HashMap<(String, String), Vec<crate::ir::types::IRTransParam>>,
+    /// Extern boundaries use separate observation parameters from their callers.
+    pub extern_systems: HashSet<String>,
     /// System query declarations for slot-scoped guard encoding.
     /// Maps `(system_name, query_name)` → query declaration.
     pub system_queries: HashMap<(String, String), IRQuery>,
@@ -744,9 +746,45 @@ impl VerifyContext {
             entities,
             adt_sorts,
             command_params,
+            extern_systems: ir
+                .systems
+                .iter()
+                .filter(|system| {
+                    system
+                        .preds
+                        .iter()
+                        .any(|pred| pred.name == "__abide_extern__marker")
+                })
+                .map(|system| system.name.clone())
+                .collect(),
             system_queries,
             defs: DefEnv::from_ir(ir),
         }
+    }
+}
+
+/// Parameter value observed at an extern boundary. Length prefixes keep source
+/// names containing underscores from aliasing another system/command pair.
+pub(super) fn extern_parameter_symbol(
+    system: &str,
+    command: &str,
+    param: &crate::ir::types::IRTransParam,
+    step: usize,
+) -> smt::SmtValue {
+    let name = format!(
+        "extern_param_{}_{}_{}_{}_{}_{}_{}",
+        system.len(),
+        system,
+        command.len(),
+        command,
+        param.name.len(),
+        param.name,
+        step
+    );
+    match param.ty {
+        IRType::Bool => smt::bool_var(&name),
+        IRType::Real | IRType::Float => smt::real_var(&name),
+        _ => smt::int_var(&name),
     }
 }
 

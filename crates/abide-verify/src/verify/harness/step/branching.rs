@@ -1,6 +1,63 @@
 use super::nested::{try_encode_nested_op, NestedOpCtx};
 use super::*;
 
+#[cfg(test)]
+mod extern_parameter_tests {
+    use super::*;
+    use crate::verify::smt::{AbideSolver, SatResult};
+
+    #[test]
+    fn distinct_extern_calls_do_not_alias_parameter_symbols() {
+        for (left_system, left_command, right_system, right_command) in [
+            ("Gateway", "first", "Gateway", "second"),
+            ("First", "send", "Second", "send"),
+            ("A_B", "C", "A", "B_C"),
+        ] {
+            let params = [IRTransParam {
+                name: "code".to_owned(),
+                ty: IRType::Int,
+            }];
+            let calls = [
+                extern_call_from_params(left_system, left_command, &params, vec![smt::int_val(1)]),
+                extern_call_from_params(
+                    right_system,
+                    right_command,
+                    &params,
+                    vec![smt::int_val(2)],
+                ),
+            ];
+            let solver = AbideSolver::new();
+            for constraint in extern_fire_completion_constraints(&[], 0, &calls).unwrap() {
+                solver.assert(constraint);
+            }
+            assert_eq!(
+                solver.check(),
+                SatResult::Sat,
+                "{left_system}::{left_command} and {right_system}::{right_command} must coexist"
+            );
+        }
+    }
+
+    #[test]
+    fn extern_argument_does_not_alias_caller_parameter() {
+        let params = [IRTransParam {
+            name: "code".to_owned(),
+            ty: IRType::Int,
+        }];
+        let call = extern_call_from_params("Gateway", "send", &params, vec![smt::int_val(2)]);
+        let solver = AbideSolver::new();
+        solver.assert(smt::smt_eq(&smt::int_var("param_code_0"), &smt::int_val(1)).unwrap());
+        for constraint in extern_call_positive_constraints(&call, 0).unwrap() {
+            solver.assert(constraint);
+        }
+        assert_eq!(
+            solver.check(),
+            SatResult::Sat,
+            "caller and extern parameters are distinct bindings"
+        );
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct MacroBranch {
     formula: Bool,
@@ -1109,14 +1166,6 @@ pub(in crate::verify::harness::step) fn is_extern_boundary_system(system: &IRSys
         .any(|pred| pred.name == "__abide_extern__marker")
 }
 
-fn command_param_symbol(param: &IRTransParam, step: usize) -> SmtValue {
-    match &param.ty {
-        IRType::Bool => smt::bool_var(&format!("param_{}_{}", param.name, step)),
-        IRType::Real | IRType::Float => smt::real_var(&format!("param_{}_{}", param.name, step)),
-        _ => smt::int_var(&format!("param_{}_{}", param.name, step)),
-    }
-}
-
 fn extern_fire_var(system: &str, command: &str, step: usize) -> Result<Bool, String> {
     smt::bool_var(&format!("fire_{system}_{command}_t{step}"))
         .to_bool()
@@ -1142,7 +1191,15 @@ pub(in crate::verify::harness::step) fn extern_call_positive_constraints(
 ) -> Result<Vec<Bool>, String> {
     let mut constraints = vec![extern_fire_var(&call.system, &call.command, step)?];
     for (param, arg) in &call.args {
-        constraints.push(smt::smt_eq(&command_param_symbol(param, step), arg)?);
+        constraints.push(smt::smt_eq(
+            &crate::verify::context::extern_parameter_symbol(
+                &call.system,
+                &call.command,
+                param,
+                step,
+            ),
+            arg,
+        )?);
     }
     Ok(constraints)
 }

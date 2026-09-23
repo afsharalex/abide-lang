@@ -763,15 +763,28 @@ fn lower_extern_preserves_may_params_and_local_fairness_assumptions() {
     let lowered = super::system::lower_extern(&ext, &ctx);
 
     assert_eq!(lowered.commands.len(), 2);
-    assert!(
-        lowered.actions.is_empty(),
-        "extern may clauses must not lower to autonomous actions"
-    );
+    // May clauses remain available as call-triggered outcomes. The extern
+    // marker lets schedulers exclude them from autonomous command selection.
+    assert_eq!(lowered.actions.len(), 1);
+    let outcome = &lowered.actions[0];
+    assert_eq!(outcome.name, "authorize");
+    assert_eq!(outcome.params.len(), 1);
+    assert_eq!(outcome.params[0].name, "amount");
+    assert_eq!(outcome.params[0].ty, IRType::Int);
+    assert!(matches!(
+        &outcome.return_expr,
+        Some(IRExpr::Lit {
+            value: LitVal::Bool { value: true },
+            ..
+        })
+    ));
+    assert!(outcome.body.is_empty());
     let pred_names: Vec<_> = lowered
         .preds
         .iter()
         .map(|pred| pred.name.as_str())
         .collect();
+    assert!(pred_names.contains(&"__abide_extern__marker"));
     assert!(
         pred_names.contains(&"__abide_extern_assume_wf__authorize"),
         "weak fairness assumption should lower to hidden local predicate: {pred_names:?}"
