@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 // Future mechanical slices should follow feature boundaries such as
 // explicit_state, collections, theorem_dispatch, temporal, and solver_selection.
 mod explicit_routing;
+mod proof_scopes;
 mod relational_routing;
 mod witness_replay;
 
@@ -46,7 +47,7 @@ fn proved_by_cvc5_sygus(result: &VerificationResult) -> bool {
     matches!(
         result,
         VerificationResult::Proved { method, .. }
-            if method == "CVC5 SyGuS invariant synthesis"
+            if method.split(" (finite entity scope: ").next() == Some("CVC5 SyGuS invariant synthesis")
     )
 }
 
@@ -11372,7 +11373,7 @@ fn theorem_proved_by_induction() {
     let results = verify_all(&ir, &VerifyConfig::default());
     assert_eq!(results.len(), 1);
     assert!(
-        matches!(&results[0], VerificationResult::Proved { method, .. } if method == "1-induction"),
+        matches!(&results[0], VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("1-induction")),
         "expected Proved, got: {:?}",
         results[0]
     );
@@ -12765,7 +12766,7 @@ fn ic3_proves_property_induction_cannot() {
     assert!(
         matches!(
             verify_result,
-            VerificationResult::Proved { method, .. } if method == "IC3/PDR"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("IC3/PDR")
         ),
         "expected PROVED (method: IC3/PDR) for verify block, got: {verify_result}"
     );
@@ -12776,7 +12777,7 @@ fn ic3_proves_property_induction_cannot() {
     assert!(
         matches!(
             thm_result,
-            VerificationResult::Proved { method, .. } if method == "IC3/PDR"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("IC3/PDR")
         ),
         "expected PROVED (method: IC3/PDR) for theorem, got: {thm_result}"
     );
@@ -18239,7 +18240,7 @@ fn multi_apply_ic3_proves_property() {
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "1-induction"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("1-induction")
         ),
         "multi-apply theorem should be PROVED by 1-induction (IC3 rejects, falls through): got {}",
         results[0]
@@ -22061,7 +22062,7 @@ fn verify_all_with_cvc5_selection_checks_simple_bmc_target() {
         ) || matches!(
             r,
             VerificationResult::Proved { name, method, .. }
-                if name == "test_verify" && method == "explicit-state exhaustive search"
+                if name == "test_verify" && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "expected simple BMC target to check under cvc5, got: {results:?}"
     );
@@ -22086,14 +22087,14 @@ fn verify_all_with_independent_z3_chc_selection_preserves_ic3_proofs() {
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "IC3/PDR"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("IC3/PDR")
         ),
         "expected verify block to still prove via Z3 CHC under cvc5 SMT selection, got: {results:?}"
     );
     assert!(
         matches!(
             &results[1],
-            VerificationResult::Proved { method, .. } if method == "IC3/PDR"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("IC3/PDR")
         ),
         "expected theorem to still prove via Z3 CHC under cvc5 SMT selection, got: {results:?}"
     );
@@ -22171,7 +22172,7 @@ fn verify_all_with_cvc5_selection_does_not_use_sygus_without_opt_in() {
         results.iter().all(|result| !matches!(
             result,
             VerificationResult::Proved { method, .. }
-                if method == "CVC5 SyGuS invariant synthesis"
+                if method.split(" (finite entity scope: ").next() == Some("CVC5 SyGuS invariant synthesis")
         )),
         "default cvc5 verify path should not use SyGuS without explicit opt-in: {results:?}"
     );
@@ -22273,7 +22274,7 @@ fn verify_all_routes_supported_finite_system_field_safety_to_explicit_state() {
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected finite system-field safety to route to explicit-state search, got: {results:?}"
     );
@@ -22421,7 +22422,7 @@ fn verify_all_explicit_state_respects_weak_fairness_on_parameterless_steps() {
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected weak-fair finite liveness slice to prove via explicit-state search, got: {results:?}"
     );
@@ -22441,7 +22442,7 @@ fn verify_all_explicit_state_respects_strong_fairness_on_parameterless_steps() {
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected strong-fair finite liveness slice to prove via explicit-state search, got: {results:?}"
     );
@@ -22470,7 +22471,7 @@ fn verify_all_explicit_state_distinguishes_weak_from_strong_fairness() {
     assert!(
         matches!(
             &strong_results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "strong fairness should reject the same intermittently-enabled lasso, got: {strong_results:?}"
     );
@@ -22490,7 +22491,7 @@ fn verify_all_explicit_state_proves_finite_bool_param_system_safety() {
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected finite bool-param system safety to route to explicit-state search, got: {results:?}"
     );
@@ -22510,7 +22511,7 @@ fn verify_all_explicit_state_proves_finite_enum_param_system_safety() {
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected finite enum-param system safety to route to explicit-state search, got: {results:?}"
     );
@@ -22530,7 +22531,7 @@ fn verify_all_explicit_state_respects_weak_fairness_on_finite_param_steps() {
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected weak fairness over finite param action slice to prove via explicit-state search, got: {results:?}"
     );
@@ -22550,7 +22551,7 @@ fn verify_all_explicit_state_respects_strong_fairness_on_finite_param_steps() {
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected strong fairness over finite param action slice to prove via explicit-state search, got: {results:?}"
     );
@@ -22570,7 +22571,7 @@ fn verify_all_explicit_state_respects_per_tuple_weak_fairness_on_finite_param_st
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected per-tuple weak fairness over finite param action slice to prove via explicit-state search, got: {results:?}"
     );
@@ -22590,7 +22591,7 @@ fn verify_all_explicit_state_respects_per_tuple_strong_fairness_on_finite_param_
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected per-tuple strong fairness over finite param action slice to prove via explicit-state search, got: {results:?}"
     );
@@ -23637,7 +23638,7 @@ fn verify_all_explicit_state_proves_cross_call_liveness_under_weak_fairness() {
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected explicit-state cross-call liveness to prove under weak fairness, got: {results:?}"
     );
@@ -23657,7 +23658,7 @@ fn verify_all_explicit_state_proves_cross_call_liveness_under_strong_fairness() 
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected explicit-state cross-call liveness to prove under strong fairness, got: {results:?}"
     );
@@ -23677,7 +23678,7 @@ fn verify_all_explicit_state_proves_finite_entity_store_safety() {
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected finite entity-store safety to route to explicit-state search, got: {results:?}"
     );
@@ -23807,7 +23808,7 @@ fn verify_all_explicit_state_proves_ref_entity_store_liveness_under_weak_fairnes
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected ref entity-store liveness to prove via explicit-state search under weak fairness, got: {results:?}"
     );
@@ -23827,7 +23828,7 @@ fn verify_all_explicit_state_proves_ref_entity_store_liveness_under_strong_fairn
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected ref entity-store liveness to prove via explicit-state search under strong fairness, got: {results:?}"
     );
@@ -23847,7 +23848,7 @@ fn verify_all_explicit_state_proves_ref_cross_call_entity_store_liveness_under_w
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected ref cross-call entity-store liveness to prove via explicit-state search under weak fairness, got: {results:?}"
     );
@@ -23867,7 +23868,7 @@ fn verify_all_explicit_state_proves_ref_cross_call_entity_store_liveness_under_s
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected ref cross-call entity-store liveness to prove via explicit-state search under strong fairness, got: {results:?}"
     );
@@ -23888,7 +23889,7 @@ fn verify_all_explicit_state_proves_ref_param_per_tuple_entity_store_liveness_un
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected ref+param per-tuple entity-store liveness to prove via explicit-state search under weak fairness, got: {results:?}"
     );
@@ -23909,7 +23910,7 @@ fn verify_all_explicit_state_proves_ref_param_per_tuple_entity_store_liveness_un
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected ref+param per-tuple entity-store liveness to prove via explicit-state search under strong fairness, got: {results:?}"
     );
@@ -23969,7 +23970,7 @@ fn verify_all_explicit_state_proves_ref_param_cross_call_per_tuple_entity_store_
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected ref+param cross-call per-tuple entity-store liveness to prove via explicit-state search under weak fairness, got: {results:?}"
     );
@@ -23990,7 +23991,7 @@ fn verify_all_explicit_state_proves_ref_param_cross_call_per_tuple_entity_store_
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected ref+param cross-call per-tuple entity-store liveness to prove via explicit-state search under strong fairness, got: {results:?}"
     );
@@ -24011,7 +24012,7 @@ fn verify_all_explicit_state_proves_ref_result_cross_call_entity_store_liveness_
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected ref+result cross-call entity-store liveness to prove via explicit-state search under weak fairness, got: {results:?}"
     );
@@ -24055,7 +24056,7 @@ fn verify_all_explicit_state_proves_ref_result_cross_call_entity_store_liveness_
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected ref+result cross-call entity-store liveness to prove via explicit-state search under strong fairness, got: {results:?}"
     );
@@ -24076,7 +24077,7 @@ fn verify_all_explicit_state_proves_ref_result_per_tuple_entity_store_liveness_u
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected ref+result per-tuple entity-store liveness to prove via explicit-state search under weak fairness, got: {results:?}"
     );
@@ -24097,7 +24098,7 @@ fn verify_all_explicit_state_proves_ref_result_per_tuple_entity_store_liveness_u
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected ref+result per-tuple entity-store liveness to prove via explicit-state search under strong fairness, got: {results:?}"
     );
@@ -24118,7 +24119,7 @@ fn verify_all_explicit_state_proves_nested_ref_result_cross_call_entity_store_li
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected nested ref+result cross-call entity-store liveness to prove via explicit-state search under weak fairness, got: {results:?}"
     );
@@ -24139,7 +24140,7 @@ fn verify_all_explicit_state_proves_nested_ref_result_cross_call_entity_store_li
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected nested ref+result cross-call entity-store liveness to prove via explicit-state search under strong fairness, got: {results:?}"
     );
@@ -24161,7 +24162,7 @@ fn verify_all_explicit_state_proves_ref_result_nested_cross_call_per_tuple_entit
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected ref+result nested cross-call per-tuple entity-store liveness to prove via explicit-state search under weak fairness, got: {results:?}"
     );
@@ -24183,7 +24184,7 @@ fn verify_all_explicit_state_proves_ref_result_nested_cross_call_per_tuple_entit
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected ref+result nested cross-call per-tuple entity-store liveness to prove via explicit-state search under strong fairness, got: {results:?}"
     );
@@ -24205,7 +24206,7 @@ fn verify_all_explicit_state_proves_ref_result_deep_nested_cross_call_per_tuple_
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected ref+result deep nested cross-call per-tuple entity-store liveness to prove via explicit-state search under weak fairness, got: {results:?}"
     );
@@ -24227,7 +24228,7 @@ fn verify_all_explicit_state_proves_ref_result_deep_nested_cross_call_per_tuple_
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected ref+result deep nested cross-call per-tuple entity-store liveness to prove via explicit-state search under strong fairness, got: {results:?}"
     );
@@ -24248,7 +24249,7 @@ fn verify_all_explicit_state_proves_ref_match_cross_call_entity_store_liveness_u
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected ref+match cross-call entity-store liveness to prove via explicit-state search under weak fairness, got: {results:?}"
     );
@@ -24269,7 +24270,7 @@ fn verify_all_explicit_state_proves_ref_match_cross_call_entity_store_liveness_u
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected ref+match cross-call entity-store liveness to prove via explicit-state search under strong fairness, got: {results:?}"
     );
@@ -24291,7 +24292,7 @@ fn verify_all_explicit_state_proves_ref_param_nested_cross_call_per_tuple_entity
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected ref+param nested cross-call per-tuple entity-store liveness to prove via explicit-state search under weak fairness, got: {results:?}"
     );
@@ -24313,7 +24314,7 @@ fn verify_all_explicit_state_proves_ref_param_nested_cross_call_per_tuple_entity
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected ref+param nested cross-call per-tuple entity-store liveness to prove via explicit-state search under strong fairness, got: {results:?}"
     );
@@ -24429,7 +24430,7 @@ fn verify_all_explicit_state_proves_quantified_entity_store_liveness_under_weak_
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected quantified entity-store liveness to prove via explicit-state search under weak fairness, got: {results:?}"
     );
@@ -24449,7 +24450,7 @@ fn verify_all_explicit_state_proves_quantified_entity_store_liveness_under_stron
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected quantified entity-store liveness to prove via explicit-state search under strong fairness, got: {results:?}"
     );
@@ -24469,7 +24470,7 @@ fn verify_all_explicit_state_proves_entity_store_cross_call_liveness_under_weak_
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected entity-store cross-call liveness to prove via explicit-state search under weak fairness, got: {results:?}"
     );
@@ -24489,7 +24490,7 @@ fn verify_all_explicit_state_proves_entity_store_cross_call_liveness_under_stron
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected entity-store cross-call liveness to prove via explicit-state search under strong fairness, got: {results:?}"
     );
@@ -24509,7 +24510,7 @@ fn verify_all_explicit_state_proves_nested_entity_store_cross_call_liveness_unde
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected nested entity-store cross-call liveness to prove via explicit-state search under weak fairness, got: {results:?}"
     );
@@ -24530,7 +24531,7 @@ fn verify_all_explicit_state_proves_nested_entity_store_cross_call_liveness_unde
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected nested entity-store cross-call liveness to prove via explicit-state search under strong fairness, got: {results:?}"
     );
@@ -24550,7 +24551,7 @@ fn verify_all_explicit_state_respects_per_tuple_weak_fairness_on_entity_store_st
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected per-tuple weak fairness on entity-store param action slice to prove via explicit-state search, got: {results:?}"
     );
@@ -24570,7 +24571,7 @@ fn verify_all_explicit_state_respects_per_tuple_strong_fairness_on_entity_store_
     assert!(
         matches!(
             &results[0],
-            VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"
+            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         ),
         "expected per-tuple strong fairness on entity-store param action slice to prove via explicit-state search, got: {results:?}"
     );
@@ -25080,7 +25081,7 @@ fn verify_all_with_both_selection_reconciles_matching_bmc_results() {
         ) || matches!(
             r,
             VerificationResult::Proved { name, method, .. }
-                if name == "test_verify" && method == "explicit-state exhaustive search"
+                if name == "test_verify" && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "expected both mode to reconcile simple BMC target, got: {results:?}"
     );

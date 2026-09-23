@@ -242,8 +242,9 @@ pub(super) fn select_verify_relevant(
 }
 
 /// Compute the canonical entity scope and reachable systems for a
-/// theorem block. Theorems are unbounded — there is no `vs.hi` to
-/// size from — so each entity is sized at `max(2, quantifier_depth + 1)`,
+/// theorem block. Proofs are unbounded in time, but use finite entity pools.
+/// Without an explicit store capacity, each entity is sized at
+/// `max(2, quantifier_depth + 1)`,
 /// where the quantifier depth is computed from `quantifier_exprs`
 /// (typically `theorem.shows`, optionally extended with
 /// `theorem.invariants` when the caller will encode invariants too).

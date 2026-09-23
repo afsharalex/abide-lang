@@ -1,0 +1,103 @@
+use serde_json::{json, Value};
+use std::process::Command;
+
+fn verify_report(source: &str, flags: &[&str]) -> (Value, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scoped_proof.ab");
+    std::fs::write(&path, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("verify")
+        .args(flags)
+        .arg(&path)
+        .args(["--timeout", "5", "--report", "json"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.path().join("scoped_proof.report.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "{report}; {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(report["diagnostics"], json!([]), "{report}");
+    let rendered = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (report, rendered)
+}
+
+#[test]
+fn cli_theorem_reports_exact_finite_entity_scopes() {
+    let (report, rendered) = verify_report(
+        r"
+module ScopedProof
+entity Cell { ok: bool = true }
+entity Tag { ok: bool = true }
+system Registry(cells: Store<Cell>[1], tags: Store<Tag>[3]) {}
+theorem stable for Registry { show always all c: Cell | c.ok }
+",
+        &[],
+    );
+    let result = &report["results"][0];
+    assert_eq!(result["kind"], "proved", "{report}");
+    let scopes: Vec<_> = result["assumptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|a| a["kind"] == "finite_entity_scope")
+        .cloned()
+        .collect();
+    assert_eq!(
+        scopes,
+        vec![
+            json!({"kind": "finite_entity_scope", "entity": "Cell", "slots": 1}),
+            json!({"kind": "finite_entity_scope", "entity": "Tag", "slots": 3}),
+        ],
+        "{report}"
+    );
+    assert!(
+        result["method"]
+            .as_str()
+            .unwrap()
+            .contains("finite entity scope: Cell=1, Tag=3"),
+        "{report}"
+    );
+    assert!(rendered.contains("finite entity scope"), "{rendered}");
+}
+
+#[test]
+fn cli_exhaustive_proof_discloses_its_finite_model() {
+    let (report, _) = verify_report(
+        r"
+module ScopedProof
+entity Cell { ok: bool = true }
+system Registry(cells: Store<Cell>[1]) {}
+verify stable [depth: 1] {
+  assume { store cells: Cell[1] let registry = Registry { cells: cells } stutter }
+  assert always all c: Cell | c.ok
+}
+",
+        &["--unbounded-only"],
+    );
+    let result = &report["results"][0];
+    assert_eq!(result["kind"], "proved", "{report}");
+    assert!(
+        result["method"]
+            .as_str()
+            .unwrap()
+            .starts_with("explicit-state exhaustive search"),
+        "{report}"
+    );
+    assert!(
+        result["assumptions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"kind":"finite_entity_scope", "entity":"Cell", "slots":2})),
+        "{report}"
+    );
+}

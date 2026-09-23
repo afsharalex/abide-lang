@@ -1034,20 +1034,6 @@ pub(super) fn collect_event_created_entities(
 
 // ── Entity quantifier analysis ──────────────────────────────────────
 
-/// Detect if show expressions have quantifier nesting depth > 1 for any entity type.
-/// E.g., `all a: Account | all b: Account | P(a, b)` has depth 2 for Account.
-/// Used to annotate PROVED output with scope info for inter-entity properties.
-pub(super) fn has_multi_entity_quantifier(show_exprs: &[&IRExpr]) -> bool {
-    for expr in show_exprs {
-        let mut entity_vars: HashMap<String, usize> = HashMap::new();
-        count_entity_quantifiers(expr, &mut entity_vars);
-        if entity_vars.values().any(|&count| count > 1) {
-            return true;
-        }
-    }
-    false
-}
-
 pub(super) fn count_entity_quantifiers(expr: &IRExpr, counts: &mut HashMap<String, usize>) {
     match expr {
         IRExpr::Forall {
@@ -3486,7 +3472,9 @@ mod tests {
         let mut fields = HashSet::new();
         collect_field_refs_in_expr(&expr, "o", &mut fields);
         assert_eq!(fields, HashSet::from(["status".to_owned()]));
-        assert!(has_multi_entity_quantifier(&[&expr]));
+        let mut counts = HashMap::new();
+        count_entity_quantifiers(&expr, &mut counts);
+        assert_eq!(counts.get("Order"), Some(&2));
     }
 
     #[test]

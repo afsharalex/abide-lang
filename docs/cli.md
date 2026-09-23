@@ -137,6 +137,21 @@ when you want proof search without the bounded fallback. Scenes and
 `run`/`simulate` remain bounded/execution workflows and do not use proof
 engines.
 
+Behavioral `PROVED` results disclose the entity capacities actually used by their
+backend. Induction and IC3 remove the time-depth bound, not the entity bound;
+explicit-state exhaustion covers the reachable finite model. JSON results include
+one assumption per entity type, for example:
+
+```json
+{"kind": "finite_entity_scope", "entity": "Order", "slots": 2}
+```
+
+These entries are sorted by entity name. Capacities can be inferred or enlarged
+for proof search, so use the reported values rather than inferring them from the
+source store declarations. The human-readable method includes the same capacities.
+`CHECKED` remains a bounded trace-prefix result; `ADMITTED` remains a trusted
+admission. Existing JSON readers must accept the new assumption kind.
+
 Safety BMC searches depths incrementally by default so counterexamples stop at
 the first failing bound. Use `--no-bmc-iterative-deepening` to run the selected
 bound as one solver query.

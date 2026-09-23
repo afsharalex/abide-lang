@@ -29,8 +29,7 @@ use super::scope::VerifyStoreRange;
 use super::smt::{self, AbideSolver, Bool, SatResult, SmtValue};
 use super::{
     assert_lambda_axioms_on, collect_in_scope_invariants, compute_theorem_scope, contains_temporal,
-    has_multi_entity_quantifier, proof_artifact_ref_for_locator, select_verify_relevant,
-    CompiledTemporalFormula,
+    proof_artifact_ref_for_locator, select_verify_relevant, CompiledTemporalFormula,
 };
 use super::{
     clamp_timeout_to_deadline, div_by_zero_well_definedness, elapsed_ms, encode_property_at_step,
@@ -390,17 +389,9 @@ pub(super) fn check_theorem_block(
     // Both base and step passed
     let elapsed = elapsed_ms(&start);
 
-    // Report the method with scope details for inter-entity properties.
-    let max_scope = scope.values().copied().max().unwrap_or(2);
-    let method = if has_multi_entity_quantifier(&show_exprs) {
-        format!("1-induction (scope: {max_scope} slots per entity type)")
-    } else {
-        "1-induction".to_owned()
-    };
-
     VerificationResult::Proved {
         name: theorem.name.clone(),
-        method,
+        method: "1-induction".to_owned(),
         time_ms: elapsed,
         assumptions: super::build_assumptions_for_system_scope(
             ir,
@@ -411,6 +402,7 @@ pub(super) fn check_theorem_block(
         span: None,
         file: None,
     }
+    .with_finite_entity_scope(&scope)
 }
 
 fn theorem_initial_state_falsification(
@@ -1517,19 +1509,22 @@ fn try_ic3_on_theorem(
     let elapsed = elapsed_ms(&start);
     // IC3 path does not inject by_lemmas into the CHC encoding,
     // so do not claim them as assumptions in the result.
-    Some(VerificationResult::Proved {
-        name: theorem.name.clone(),
-        method: "IC3/PDR".to_owned(),
-        time_ms: elapsed,
-        assumptions: super::build_assumptions_for_system_scope(
-            ir,
-            &theorem.systems,
-            &theorem.assumption_set,
-            &[],
-        ),
-        span: None,
-        file: None,
-    })
+    Some(
+        VerificationResult::Proved {
+            name: theorem.name.clone(),
+            method: "IC3/PDR".to_owned(),
+            time_ms: elapsed,
+            assumptions: super::build_assumptions_for_system_scope(
+                ir,
+                &theorem.systems,
+                &theorem.assumption_set,
+                &[],
+            ),
+            span: None,
+            file: None,
+        }
+        .with_finite_entity_scope(system.slots_per_entity()),
+    )
 }
 
 /// Verify a lemma block.

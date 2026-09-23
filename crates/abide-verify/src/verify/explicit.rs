@@ -2299,14 +2299,17 @@ pub(super) fn try_check_verify_block_explicit(
         });
     }
 
-    Some(VerificationResult::Proved {
-        name: verify_block.name.clone(),
-        method: "explicit-state exhaustive search".to_owned(),
-        time_ms: started.elapsed().as_millis() as u64,
-        assumptions,
-        span: verify_block.span,
-        file: verify_block.file.clone(),
-    })
+    Some(
+        VerificationResult::Proved {
+            name: verify_block.name.clone(),
+            method: "explicit-state exhaustive search".to_owned(),
+            time_ms: started.elapsed().as_millis() as u64,
+            assumptions,
+            span: verify_block.span,
+            file: verify_block.file.clone(),
+        }
+        .with_finite_entity_scope(obligation.system().slots_per_entity()),
+    )
 }
 
 #[derive(Clone, Copy)]

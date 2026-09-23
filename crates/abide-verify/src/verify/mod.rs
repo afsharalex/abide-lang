@@ -171,6 +171,8 @@ pub struct DeadlockEventDiag {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TrustedAssumption {
+    /// Materialized entity capacity used by this proof, not an all-instance claim.
+    FiniteEntityScope { entity: String, slots: usize },
     /// Default stuttering assumption.
     DefaultStutter,
     /// Stuttering assumption (`assume { stutter }`).
@@ -551,7 +553,9 @@ impl BackendDiagnostic {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum VerificationResult {
-    /// Property proved inductively (unbounded, all sizes).
+    /// Property proved within the disclosed assumptions and entity capacities.
+    /// Behavioral induction/IC3 proofs are unbounded in time, not in entity count;
+    /// explicit exhaustion covers the finite model identified by the method.
     Proved {
         name: String,
         method: String,
@@ -897,6 +901,34 @@ impl VerificationResult {
                 file: file.or(block_file),
             },
         }
+    }
+
+    /// Disclose the actual pool used by a successful behavioral proof. Sorting
+    /// keeps JSON and human reports deterministic across HashMap iteration orders.
+    fn with_finite_entity_scope(mut self, scope: &HashMap<String, usize>) -> Self {
+        if let Self::Proved {
+            method,
+            assumptions,
+            ..
+        } = &mut self
+        {
+            let mut entries: Vec<_> = scope.iter().collect();
+            entries.sort_by_key(|(entity, _)| *entity);
+            if !entries.is_empty() {
+                let labels: Vec<_> = entries
+                    .iter()
+                    .map(|(entity, slots)| format!("{entity}={slots}"))
+                    .collect();
+                method.push_str(&format!(" (finite entity scope: {})", labels.join(", ")));
+                assumptions.extend(entries.into_iter().map(|(entity, slots)| {
+                    TrustedAssumption::FiniteEntityScope {
+                        entity: entity.clone(),
+                        slots: *slots,
+                    }
+                }));
+            }
+        }
+        self
     }
 
     /// Add axiom assumptions to any result variant that carries assumptions.
@@ -3973,23 +4005,26 @@ fn try_cvc5_sygus_on_verify(
         return None;
     };
     match sygus_result {
-        transition::TransitionResult::Proved => Some(VerificationResult::Proved {
-            name: verify_block.name.clone(),
-            method: "CVC5 SyGuS invariant synthesis".to_owned(),
-            time_ms: 0,
-            assumptions: build_assumptions_for_system_scope(
-                ir,
-                &verify_block
-                    .systems
-                    .iter()
-                    .map(|s| s.name.clone())
-                    .collect::<Vec<_>>(),
-                &verify_block.assumption_set,
-                &[],
-            ),
-            span: None,
-            file: None,
-        }),
+        transition::TransitionResult::Proved => Some(
+            VerificationResult::Proved {
+                name: verify_block.name.clone(),
+                method: "CVC5 SyGuS invariant synthesis".to_owned(),
+                time_ms: 0,
+                assumptions: build_assumptions_for_system_scope(
+                    ir,
+                    &verify_block
+                        .systems
+                        .iter()
+                        .map(|s| s.name.clone())
+                        .collect::<Vec<_>>(),
+                    &verify_block.assumption_set,
+                    &[],
+                ),
+                span: None,
+                file: None,
+            }
+            .with_finite_entity_scope(system.slots_per_entity()),
+        ),
         transition::TransitionResult::Violated(_) => None,
         transition::TransitionResult::Unknown(hint) if config.unbounded_only => {
             Some(VerificationResult::Unprovable {
@@ -4042,11 +4077,10 @@ fn try_induction_on_verify(
         return None;
     }
 
-    Some(induction_proved_result(
-        ir,
-        verify_block,
-        elapsed_ms(&start),
-    ))
+    Some(
+        induction_proved_result(ir, verify_block, elapsed_ms(&start))
+            .with_finite_entity_scope(system.slots_per_entity()),
+    )
 }
 
 fn induction_inputs_supported(safety: &transition::TransitionSafetySpec<'_>) -> bool {
@@ -4321,21 +4355,27 @@ pub(super) fn try_liveness_reduction(
         config,
     )? && safety_proved(&safety_obligations)
     {
-        return Some(liveness_reduction_result(
-            ir,
-            verify_block,
-            crate::messages::LIVENESS_REDUCTION_METHOD,
-            elapsed_ms(&start),
-        ));
+        return Some(
+            liveness_reduction_result(
+                ir,
+                verify_block,
+                crate::messages::LIVENESS_REDUCTION_METHOD,
+                elapsed_ms(&start),
+            )
+            .with_finite_entity_scope(system.slots_per_entity()),
+        );
     }
 
     if prove_liveness_by_ic3(ir, system, liveness, config)? && safety_proved(&safety_obligations) {
-        return Some(liveness_reduction_result(
-            ir,
-            verify_block,
-            "liveness-to-safety (IC3/PDR)",
-            elapsed_ms(&start),
-        ));
+        return Some(
+            liveness_reduction_result(
+                ir,
+                verify_block,
+                "liveness-to-safety (IC3/PDR)",
+                elapsed_ms(&start),
+            )
+            .with_finite_entity_scope(system.slots_per_entity()),
+        );
     }
 
     None
@@ -5133,23 +5173,26 @@ fn try_ic3_on_verify_with_diagnostics(
 
     let elapsed = elapsed_ms(&start);
     VerifyBackendAttempt {
-        result: Some(VerificationResult::Proved {
-            name: verify_block.name.clone(),
-            method: "IC3/PDR".to_owned(),
-            time_ms: elapsed,
-            assumptions: build_assumptions_for_system_scope(
-                ir,
-                &verify_block
-                    .systems
-                    .iter()
-                    .map(|s| s.name.clone())
-                    .collect::<Vec<_>>(),
-                &verify_block.assumption_set,
-                &[],
-            ),
-            span: None,
-            file: None,
-        }),
+        result: Some(
+            VerificationResult::Proved {
+                name: verify_block.name.clone(),
+                method: "IC3/PDR".to_owned(),
+                time_ms: elapsed,
+                assumptions: build_assumptions_for_system_scope(
+                    ir,
+                    &verify_block
+                        .systems
+                        .iter()
+                        .map(|s| s.name.clone())
+                        .collect::<Vec<_>>(),
+                    &verify_block.assumption_set,
+                    &[],
+                ),
+                span: None,
+                file: None,
+            }
+            .with_finite_entity_scope(safety.system().slots_per_entity()),
+        ),
         diagnostics,
     }
 }
@@ -7264,6 +7307,20 @@ fn format_assumptions(assumptions: &[TrustedAssumption]) -> String {
     extern_assumes.sort();
     extern_assumes.dedup();
     parts.extend(extern_assumes);
+
+    let mut scopes: Vec<_> = assumptions
+        .iter()
+        .filter_map(|assumption| {
+            if let TrustedAssumption::FiniteEntityScope { entity, slots } = assumption {
+                Some(format!("finite entity scope: {entity}={slots}"))
+            } else {
+                None
+            }
+        })
+        .collect();
+    scopes.sort();
+    scopes.dedup();
+    parts.extend(scopes);
 
     if parts.is_empty() {
         String::new()

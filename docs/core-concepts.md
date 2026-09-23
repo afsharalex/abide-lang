@@ -117,7 +117,26 @@ Choose verification and inspection constructs by the question you are asking:
 
 ## Theorems and lemmas
 
-`theorem` and `lemma` express unbounded proof obligations and reusable facts:
+`theorem` expresses a proof obligation; `lemma` defines a reusable fact.
+Behavioral proofs by induction or IC3 are unbounded in **time**, within the
+finite entity capacities used by the verifier. A proof over two `Order` slots
+does not establish the property for three or more orders. The result lists each
+entity capacity in its method and structured `finite_entity_scope` assumptions,
+including automatically selected capacities when no explicit bound was given.
+
+Read the verdict together with its method and assumptions:
+
+| Result | Meaning |
+| --- | --- |
+| `CHECKED` | No counterexample on explored bounded trace prefixes; no claim of exhaustive coverage. |
+| `PROVED`, explicit-state exhaustive search | The reachable finite model was exhausted; the disclosed entity capacities still apply. |
+| `PROVED`, induction or IC3 | A proof for arbitrary transition depth within the disclosed entity capacities and assumptions. |
+| `ADMITTED` | Accepted through a trusted proof-side mechanism, not an internal automatic proof. |
+
+Pure lemmas have no allocated entity pool and carry no finite entity capacity
+assumption. None of these verdicts alone implies correctness for every entity count.
+
+For example:
 
 ```abide
 theorem shipped_orders_have_value =

@@ -2918,6 +2918,9 @@ fn report_result_verbose_details(result: &verify::VerificationResult, failure_st
 
 fn render_trusted_assumption(assumption: &verify::TrustedAssumption) -> String {
     match assumption {
+        verify::TrustedAssumption::FiniteEntityScope { entity, slots } => {
+            format!("finite entity scope: {entity}={slots}")
+        }
         verify::TrustedAssumption::DefaultStutter => "default stutter".to_owned(),
         verify::TrustedAssumption::Stutter => "stutter".to_owned(),
         verify::TrustedAssumption::NoStutter => "no stutter".to_owned(),

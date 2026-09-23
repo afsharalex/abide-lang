@@ -5142,8 +5142,7 @@ theorem strengthened_counter for S
     let report_path = dir.path().join("counter.report.json");
     std::fs::write(&spec_path, spec).expect("write spec");
 
-    let binary = env!("CARGO_BIN_EXE_abide");
-    let output = std::process::Command::new(binary)
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_abide"))
         .args([
             "verify",
             spec_path.to_str().expect("temp path should be valid UTF-8"),
@@ -5206,7 +5205,13 @@ theorem strengthened_counter for S
         .find(|result| result["name"] == "strengthened_counter")
         .unwrap();
     assert_eq!(strengthened["kind"], "proved");
-    assert_eq!(strengthened["method"], "1-induction");
+    assert_eq!(
+        strengthened["method"],
+        "1-induction (finite entity scope: Counter=2)"
+    );
+    assert!(strengthened["assumptions"].as_array().unwrap().contains(
+        &serde_json::json!({"kind": "finite_entity_scope", "entity": "Counter", "slots": 2})
+    ));
 }
 
 // ── Multi-file diagnostic tests ──────────────────────────────────────
@@ -8116,7 +8121,7 @@ fn verify_fairness_fixture() {
         results.iter().any(|r| matches!(
             r,
             abide::verify::VerificationResult::Proved { name, method, .. }
-                if name == "fair_signal" && method == "explicit-state exhaustive search"
+                if name == "fair_signal" && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "fair_signal should be PROVED by explicit-state exhaustive search"
     );
@@ -8295,7 +8300,7 @@ fn verify_liveness_per_tuple_fairness() {
         .expect("per_tuple_liveness result");
 
     assert!(
-        matches!(result_for, abide::verify::VerificationResult::Proved { method, .. } if method == "explicit-state exhaustive search"),
+        matches!(result_for, abide::verify::VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")),
         "per_tuple_liveness should be PROVED by explicit-state exhaustive search: got {result_for:?}"
     );
 }
@@ -9356,7 +9361,9 @@ fn liveness_reduction_or_checked() {
     match r.unwrap() {
         abide::verify::VerificationResult::Proved { method, .. } => {
             assert!(
-                method.contains("liveness") || method == "explicit-state exhaustive search",
+                method.contains("liveness")
+                    || method.split(" (finite entity scope: ").next()
+                        == Some("explicit-state exhaustive search"),
                 "unexpected liveness proof method: {method}"
             );
         }
@@ -10780,7 +10787,7 @@ verify explicit_match_guard {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_match_guard"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "explicit-state match expression with guarded arm should prove, got: {results:?}"
     );
@@ -10827,7 +10834,7 @@ verify explicit_finite_domains {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_finite_domains"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "explicit-state finite quantifier/choose domains should prove, got: {results:?}"
     );
@@ -10873,7 +10880,7 @@ verify explicit_payload_enum {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_payload_enum"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "explicit-state finite enum payloads should prove, got: {results:?}"
     );
@@ -11006,7 +11013,7 @@ verify ic3_payload_enum_quantifier {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "ic3_payload_enum_quantifier"
-                    && (method.contains("IC3") || method == "explicit-state exhaustive search")
+                    && (method.contains("IC3") || method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search"))
         )),
         "finite payload enum quantifier should prove, got: {results:?}"
     );
@@ -11060,7 +11067,7 @@ verify ic3_payload_enum_cardinality {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "ic3_payload_enum_cardinality"
-                    && (method.contains("IC3") || method == "explicit-state exhaustive search")
+                    && (method.contains("IC3") || method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search"))
         )),
         "finite payload enum set-comprehension cardinality should prove, got: {results:?}"
     );
@@ -11114,7 +11121,7 @@ verify ic3_top_level_pure_cardinality {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "ic3_top_level_pure_cardinality"
-                    && (method.contains("IC3") || method == "explicit-state exhaustive search")
+                    && (method.contains("IC3") || method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search"))
         )),
         "top-level pure finite payload enum cardinality should prove, got: {results:?}"
     );
@@ -11165,7 +11172,7 @@ verify ic3_literal_set_cardinality {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "ic3_literal_set_cardinality"
-                    && (method.contains("IC3") || method == "explicit-state exhaustive search")
+                    && (method.contains("IC3") || method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search"))
         )),
         "literal set cardinality in entity property should prove, got: {results:?}"
     );
@@ -11241,7 +11248,7 @@ verify explicit_payload_enum_domains {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_payload_enum_domains"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "explicit-state finite enum payload domains should prove, got: {results:?}"
     );
@@ -11292,7 +11299,7 @@ verify explicit_finite_cardinality_numeric_ops {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_finite_cardinality_numeric_ops"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "explicit-state finite cardinality and numeric operators should prove, got: {results:?}"
     );
@@ -11336,7 +11343,7 @@ verify explicit_payload_enum_step_param {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_payload_enum_step_param"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "explicit-state finite enum payload step params should prove, got: {results:?}"
     );
@@ -11378,7 +11385,7 @@ verify explicit_payload_projection {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_payload_projection"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "explicit-state enum payload field projection should prove, got: {results:?}"
     );
@@ -11420,7 +11427,7 @@ verify explicit_unconstrained_payload_system_field {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_unconstrained_payload_system_field"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "unconstrained payload system fields should enumerate finite values through explicit-state, got: {results:?}"
     );
@@ -11522,7 +11529,7 @@ verify explicit_payload_enum_static_default {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_payload_enum_static_default"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "static finite enum payload defaults should prove through explicit-state, got: {results:?}"
     );
@@ -11571,7 +11578,7 @@ verify explicit_payload_enum_core_expr_defaults {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_payload_enum_core_expr_defaults"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "static finite enum payload defaults with core expressions should prove through explicit-state, got: {results:?}"
     );
@@ -11629,7 +11636,7 @@ verify explicit_relational_preference_payload {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_relational_preference_payload"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "finite fragments should route to explicit-state even when relational witnesses are preferred, got: {results:?}"
     );
@@ -11682,7 +11689,7 @@ verify explicit_forall_action {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_forall_action"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "explicit-state forall actions should prove finite lockstep updates, got: {results:?}"
     );
@@ -11738,7 +11745,7 @@ verify explicit_transition_postcondition {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_transition_postcondition"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "explicit-state transition postconditions should prove, got: {results:?}"
     );
@@ -11786,7 +11793,7 @@ verify explicit_empty_choose_body {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_empty_choose_body"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "explicit-state empty choose bodies should prove as finite no-op choices, got: {results:?}"
     );
@@ -11826,7 +11833,7 @@ verify explicit_let_expression {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_let_expression"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "explicit-state let expressions should prove, got: {results:?}"
     );
@@ -11870,7 +11877,7 @@ verify explicit_ifelse_expression {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_ifelse_expression"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "expanded if/else expressions should prove through explicit-state, got: {results:?}"
     );
@@ -11922,7 +11929,7 @@ verify explicit_action_match_guard_atom {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_action_match_guard_atom"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "action match guards should allow constructor atoms through explicit-state, got: {results:?}"
     );
@@ -11976,7 +11983,7 @@ verify explicit_action_match_payload_guard {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_action_match_payload_guard"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "action-match payload guard bindings should prove through explicit-state, got: {results:?}"
     );
@@ -12019,7 +12026,7 @@ verify explicit_initial_constraint {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_initial_constraint"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "explicit-state initial field constraints should prove, got: {results:?}"
     );
@@ -12064,7 +12071,7 @@ verify explicit_payload_initial_constraint {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_payload_initial_constraint"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "payload initial field constraints should enumerate finite values through explicit-state, got: {results:?}"
     );
@@ -12109,7 +12116,7 @@ verify explicit_unconstrained_payload_initial_field {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_unconstrained_payload_initial_field"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "unconstrained payload initial fields should enumerate finite values through explicit-state, got: {results:?}"
     );
@@ -12156,7 +12163,7 @@ verify explicit_payload_create_constraint {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_payload_create_constraint"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "payload create field constraints should enumerate finite values through explicit-state, got: {results:?}"
     );
@@ -12214,7 +12221,7 @@ verify explicit_cross_call_choose_slot_arg {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_cross_call_choose_slot_arg"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "cross-call args should allow fields from choose slot bindings through explicit-state, got: {results:?}"
     );
@@ -12265,7 +12272,7 @@ verify explicit_entity_step_param_apply {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_entity_step_param_apply"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "entity step parameters should be valid entity action targets in explicit-state, got: {results:?}"
     );
@@ -12316,7 +12323,7 @@ verify explicit_entity_step_param_action_refs {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_entity_step_param_action_refs"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "entity step parameters should be valid entity action refs in explicit-state, got: {results:?}"
     );
@@ -12375,7 +12382,7 @@ verify explicit_entity_choose_cross_call_return {
             result,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "explicit_entity_choose_cross_call_return"
-                    && method == "explicit-state exhaustive search"
+                    && method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")
         )),
         "entity choose cross-call returns should execute in explicit-state, got: {results:?}"
     );
@@ -18891,7 +18898,7 @@ verify fulfill_is_executable {
             r,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "fulfill_is_executable"
-                    && method == "CVC5 SyGuS invariant synthesis"
+                    && method.split(" (finite entity scope: ").next() == Some("CVC5 SyGuS invariant synthesis")
         )),
         "expected CVC5 SyGuS to prove proc workflow execution, got: {results:?}"
     );
@@ -18964,7 +18971,7 @@ verify fulfill_is_safe {
             r,
             abide::verify::VerificationResult::Proved { name, method, .. }
                 if name == "fulfill_is_safe"
-                    && method == "CVC5 SyGuS invariant synthesis"
+                    && method.split(" (finite entity scope: ").next() == Some("CVC5 SyGuS invariant synthesis")
         )),
         "expected CVC5 SyGuS to prove pooled proc workflow safety, got: {results:?}"
     );

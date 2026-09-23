@@ -30,7 +30,7 @@ fn explicit_search_reports_bounded_coverage_separately_from_exhaustion() {
         } else {
             assert!(
                 matches!(result, VerificationResult::Proved { ref method, .. }
-                    if method == "explicit-state exhaustive search"),
+                    if method.split(" (finite entity scope: ").next() == Some("explicit-state exhaustive search")),
                 "finite state exhaustion retains its distinct proof method: {result:?}"
             );
         }
