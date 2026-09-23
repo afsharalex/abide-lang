@@ -12803,11 +12803,14 @@ fn no_ic3_flag_skips_ic3_verify_falls_to_bmc() {
         results[0]
     );
 
-    // Theorem: `no_ic3` skips IC3/PDR for proof-oriented paths too, but the
-    // theorem is still allowed to prove by an earlier sound proof tier.
+    // Theorem: y <= 10 is not inductive on its own: x=0, y=10 satisfies
+    // it but stepping gives y=11. IC3 normally discovers x == y; with IC3
+    // disabled, this fixture must remain unprovable (not bounded-proved).
     assert!(
-        matches!(&results[1], VerificationResult::Proved { .. }),
-        "expected theorem to still prove without IC3/PDR, got: {}",
+        matches!(&results[1], VerificationResult::Unprovable { name, hint, .. }
+            if name == "counter_bounded_thm"
+                && hint == "inductive step found a counterexample to induction; reachability is not confirmed"),
+        "expected the missing strengthening invariant to prevent a theorem proof, got: {}",
         results[1]
     );
 }
@@ -22121,9 +22124,13 @@ fn verify_all_with_cvc5_chc_selection_is_honest_about_current_chc_limit() {
         ),
         "expected verify block to stay honest about unsupported cvc5 CHC proof, got: {results:?}"
     );
+    // As in the no-IC3 case, y <= 10 needs the strengthening x == y.
+    // An unavailable CHC backend cannot turn this failed step into a proof.
     assert!(
-        matches!(&results[1], VerificationResult::Proved { .. }),
-        "theorem should still prove by an earlier sound proof tier when possible: {results:?}"
+        matches!(&results[1], VerificationResult::Unprovable { name, hint, .. }
+            if name == "counter_bounded_thm"
+                && hint == "inductive step found a counterexample to induction; reachability is not confirmed"),
+        "expected an honest inconclusive theorem without CHC strengthening: {results:?}"
     );
 }
 

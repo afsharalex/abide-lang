@@ -4,7 +4,6 @@ default:
   @just --list
 
 cargo_timeout := env_var_or_default("ABIDE_CARGO_TIMEOUT_SECS", "3600")
-unbounded_verify_tests := "theorem_proved_by_induction theorem_unprovable_when_not_inductive theorem_step_case_does_not_vacuously_prove_under_no_stutter theorem_invariant_preservation_does_not_vacuously_prove_under_no_stutter tiered_unbounded_only_returns_unknown_on_failure ic3_proves_property_induction_cannot no_ic3_flag_skips_ic3_verify_falls_to_bmc unbounded_only_no_ic3_gives_accurate_hint multi_apply_ic3_proves_property verify_all_with_independent_z3_chc_selection_preserves_ic3_proofs verify_all_with_cvc5_chc_selection_is_honest_about_current_chc_limit"
 fallback_soundness_verify_tests := "verifier_lowering_code_documents_silent_fallback_patterns pure_encoder_rejects_shared_unsupported_ir_corpus slot_encoder_rejects_shared_unsupported_ir_corpus property_encoder_rejects_shared_unsupported_ir_corpus check_scene_block_rejects_shared_unsupported_ir_corpus scene_precheck_rejects_shared_unsupported_ir_corpus action_precheck_rejects_shared_unsupported_ir_corpus ic3_encoders_reject_shared_unsupported_ir_corpus theorem_and_lemma_reject_shared_unsupported_ir_corpus explicit_state_eval_rejects_shared_unsupported_ir_corpus property_encoder_rejects_future_temporal_fallbacks reachable_division_by_zero_is_flagged verify_all_rejects_bare_expr_stmt_action_body liveness_body_division_is_not_silently_checked transition_update_division_by_zero_is_flagged theorem_reachable_division_by_zero_is_not_proved fn_contract_division_by_zero_is_not_proved"
 fallback_soundness_slow_fixture_tests := "fixture_collection_ops_full_smoke fixture_collections_full_smoke fixture_quantifiers_full_smoke fixture_until_full_smoke fixture_lambdas_full_smoke fixture_refinements_full_smoke"
 fallback_soundness_example_tests := "public_examples_cover_remaining_audit_constructs public_example_verify_blocks_run_with_bounded_targets public_intentional_failure_examples_report_expected_outcomes"
@@ -127,8 +126,7 @@ test-integration:
   {{runner}} --timeout-secs {{cargo_timeout}} --label "abide integration tests" -- cargo test -p abide --test integration
 
 test-unbounded:
-  {{runner}} --timeout-secs {{cargo_timeout}} --label "abide-verify unbounded proof tests" -- env RUSTC_WRAPPER=sccache ABIDE_RUN_UNBOUNDED_PROOF_TESTS=1 cargo nextest run -p abide-verify --lib {{unbounded_verify_tests}} --run-ignored only
-  {{runner}} --timeout-secs {{cargo_timeout}} --label "abide integration unbounded proof tests" -- env RUSTC_WRAPPER=sccache ABIDE_RUN_UNBOUNDED_PROOF_TESTS=1 ABIDE_ENABLE_INPROCESS_CVC5_SYGUS=1 cargo nextest run -p abide --test integration cvc5_sygus --run-ignored only
+  make test-unbounded CARGO_TIMEOUT_SECS={{cargo_timeout}}
 
 test-fallback-soundness:
   {{runner}} --timeout-secs {{cargo_timeout}} --label "abide-verify fallback-soundness corpus" -- env RUSTC_WRAPPER=sccache cargo nextest run -p abide-verify {{fallback_soundness_verify_tests}}

@@ -127,6 +127,15 @@ heavier Z3/CVC5 proof paths:
 make test-unbounded
 ```
 
+`just test-unbounded` delegates to the same recipe. It runs the named verifier
+tests and CVC5 SyGuS integration tests whether regular or ignored, with both
+backend opt-ins enabled. Failed tests and empty selections fail the gate.
+The recipe builds with workspace features to match the regular test suite and
+honors the caller's `RUSTC_WRAPPER`; use `RUSTC_WRAPPER=` to disable a configured
+compiler cache. `CARGO_TIMEOUT_SECS` limits each test command (default: 3600).
+Pass diagnostic nextest options with `UNBOUNDED_NEXTEST_ARGS`; a filtered run
+does not replace the complete gate.
+
 Use `make check-strict` or `just check-strict` before treating proof-backend
 changes as fully validated.
 
