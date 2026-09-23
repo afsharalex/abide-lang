@@ -11615,6 +11615,165 @@ fn theorem_step_obligation_finds_confirm_order_countermodel() {
     assert_eq!(solver.check(), SatResult::Sat);
 }
 
+fn make_unreachable_ship_theorem_ir(show_expr: IRExpr) -> IRProgram {
+    let status_ty = IRType::Enum {
+        name: "OrderStatus".to_owned(),
+        variants: vec![
+            IRVariant::simple("Pending"),
+            IRVariant::simple("Confirmed"),
+            IRVariant::simple("Shipped"),
+        ],
+    };
+    let mut ir = make_order_ir(bool_lit(true), 3);
+    ir.verifies.clear();
+    ir.systems[0].actions.clear();
+    ir.entities[0].transitions.push(IRTransition {
+        name: "ship".to_owned(),
+        refs: vec![],
+        params: vec![],
+        guard: IRExpr::BinOp {
+            op: "OpEq".to_owned(),
+            left: Box::new(IRExpr::Var {
+                name: "status".to_owned(),
+                ty: status_ty.clone(),
+                span: None,
+            }),
+            right: Box::new(IRExpr::Ctor {
+                enum_name: "OrderStatus".to_owned(),
+                ctor: "Confirmed".to_owned(),
+                args: vec![],
+                span: None,
+            }),
+            ty: IRType::Bool,
+            span: None,
+        },
+        updates: vec![IRUpdate {
+            field: "status".to_owned(),
+            value: IRExpr::Ctor {
+                enum_name: "OrderStatus".to_owned(),
+                ctor: "Shipped".to_owned(),
+                args: vec![],
+                span: None,
+            },
+        }],
+        postcondition: None,
+    });
+    ir.systems[0].actions.push(IRSystemAction {
+        name: "create_order".to_owned(),
+        params: vec![],
+        guard: bool_lit(true),
+        body: vec![IRAction::Create {
+            entity: "Order".to_owned(),
+            fields: vec![
+                IRCreateField {
+                    name: "id".to_owned(),
+                    value: int_lit(1),
+                },
+                IRCreateField {
+                    name: "status".to_owned(),
+                    value: IRExpr::Ctor {
+                        enum_name: "OrderStatus".to_owned(),
+                        ctor: "Pending".to_owned(),
+                        args: vec![],
+                        span: None,
+                    },
+                },
+            ],
+        }],
+        return_expr: None,
+    });
+    ir.systems[0].actions.push(IRSystemAction {
+        name: "ship_order".to_owned(),
+        params: vec![],
+        guard: bool_lit(true),
+        body: vec![IRAction::Choose {
+            var: "o".to_owned(),
+            entity: "Order".to_owned(),
+            filter: Box::new(bool_lit(true)),
+            ops: vec![IRAction::Apply {
+                target: "o".to_owned(),
+                transition: "ship".to_owned(),
+                refs: vec![],
+                args: vec![],
+            }],
+        }],
+        return_expr: None,
+    });
+    ir.theorems.push(IRTheorem {
+        assumption_set: IRAssumptionSet::default_for_theorem_or_lemma(),
+        name: "orders_never_ship".to_owned(),
+        systems: vec!["Commerce".to_owned()],
+        invariants: vec![],
+        by_file: None,
+        by_lemmas: vec![],
+        shows: vec![IRExpr::Always {
+            body: Box::new(show_expr),
+            span: None,
+        }],
+        span: None,
+        file: None,
+    });
+    ir
+}
+
+#[test]
+fn theorem_induction_step_failure_is_not_reported_proved_when_bmc_has_no_trace() {
+    let status_ty = IRType::Enum {
+        name: "OrderStatus".to_owned(),
+        variants: vec![
+            IRVariant::simple("Pending"),
+            IRVariant::simple("Confirmed"),
+            IRVariant::simple("Shipped"),
+        ],
+    };
+    let ir = make_unreachable_ship_theorem_ir(IRExpr::Forall {
+        var: "o".to_owned(),
+        domain: IRType::Entity {
+            name: "Order".to_owned(),
+        },
+        body: Box::new(IRExpr::BinOp {
+            op: "OpNEq".to_owned(),
+            left: Box::new(IRExpr::Field {
+                expr: Box::new(IRExpr::Var {
+                    name: "o".to_owned(),
+                    ty: IRType::Entity {
+                        name: "Order".to_owned(),
+                    },
+                    span: None,
+                }),
+                field: "status".to_owned(),
+                ty: status_ty,
+                span: None,
+            }),
+            right: Box::new(IRExpr::Ctor {
+                enum_name: "OrderStatus".to_owned(),
+                ctor: "Shipped".to_owned(),
+                args: vec![],
+                span: None,
+            }),
+            ty: IRType::Bool,
+            span: None,
+        }),
+        span: None,
+    });
+
+    let results = verify_all(
+        &ir,
+        &VerifyConfig {
+            no_ic3: true,
+            ..short_solver_regression_config()
+        },
+    );
+
+    assert_eq!(results.len(), 1);
+    assert!(
+        matches!(&results[0], VerificationResult::Unprovable { hint, .. }
+            if hint.contains("counterexample to induction")),
+        "a true-but-not-inductive theorem must not report an unconfirmed counterexample, got: {:?}",
+        results[0]
+    );
+}
+
 #[test]
 fn theorem_by_file_is_admitted_with_proof_artifact_evidence() {
     let mut ir = make_order_ir(
@@ -12070,6 +12229,100 @@ fn tiered_bounded_only_skips_induction() {
         ),
         "expected CHECKED or explicit-state PROVED with bounded_only, got: {:?}",
         results[0]
+    );
+}
+
+#[test]
+fn bounded_only_no_default_int_initial_state_uses_symbolic_semantics() {
+    let ir = lower_source_file(
+        "no_default_int_initial.ab",
+        "module NoDefaultIntInitial\n\n\
+         entity Item {\n  \
+           x: int\n\
+         }\n\n\
+         system Inventory(items: Store<Item>) {}\n\n\
+         verify no_seven [depth: 0] {\n  \
+           assume {\n    \
+             store items: Item[1]\n    \
+             let inventory = Inventory { items: items }\n  \
+           }\n  \
+           assert always all i: Item in items | i.x != 7\n\
+         }\n",
+    );
+
+    let results = verify_all(
+        &ir,
+        &VerifyConfig {
+            bounded_only: true,
+            ..short_solver_regression_config()
+        },
+    );
+
+    assert!(
+        results.iter().any(|result| matches!(
+            result,
+            VerificationResult::Counterexample { name, .. } if name == "no_seven"
+        )),
+        "bounded-only must not prove no-default int fields by explicit-state zeroing: {results:?}"
+    );
+}
+
+#[test]
+fn no_default_bool_initial_state_enumerates_both_values() {
+    let ir = lower_source_file(
+        "no_default_bool_initial.ab",
+        "module NoDefaultBoolInitial\n\n\
+         entity Item {\n  \
+           flag: bool\n\
+         }\n\n\
+         system Inventory(items: Store<Item>) {}\n\n\
+         verify no_true_flag [depth: 0] {\n  \
+           assume {\n    \
+             store items: Item[1]\n    \
+             let inventory = Inventory { items: items }\n  \
+           }\n  \
+           assert always all i: Item in items | not i.flag\n\
+         }\n",
+    );
+
+    let results = verify_all(&ir, &short_solver_regression_config());
+
+    assert!(
+        results.iter().any(|result| matches!(
+            result,
+            VerificationResult::Counterexample { name, .. } if name == "no_true_flag"
+        )),
+        "no-default bool fields must not be pinned to false by explicit-state: {results:?}"
+    );
+}
+
+#[test]
+fn no_default_fieldless_enum_initial_state_enumerates_all_variants() {
+    let ir = lower_source_file(
+        "no_default_enum_initial.ab",
+        "module NoDefaultEnumInitial\n\n\
+         enum Status = Draft | Closed\n\n\
+         entity Item {\n  \
+           status: Status\n\
+         }\n\n\
+         system Inventory(items: Store<Item>) {}\n\n\
+         verify always_draft [depth: 0] {\n  \
+           assume {\n    \
+             store items: Item[1]\n    \
+             let inventory = Inventory { items: items }\n  \
+           }\n  \
+           assert always all i: Item in items | i.status == @Draft\n\
+         }\n",
+    );
+
+    let results = verify_all(&ir, &short_solver_regression_config());
+
+    assert!(
+        results.iter().any(|result| matches!(
+            result,
+            VerificationResult::Counterexample { name, .. } if name == "always_draft"
+        )),
+        "no-default finite enum fields must enumerate non-first variants: {results:?}"
     );
 }
 
@@ -26428,7 +26681,7 @@ extern InsuranceGateway {
 }
 
 #[test]
-fn explicit_state_explores_all_extern_may_outcomes() {
+fn explicit_state_does_not_treat_extern_may_as_autonomous_outcomes() {
     let ir = lower_source_file(
         "extern_may_outcomes.ab",
         r"
@@ -26471,39 +26724,17 @@ verify explore_extern_may [depth: 1] {
         .iter()
         .find(|verify| verify.name == "explore_extern_may")
         .expect("verify block should lower");
-    let state_space = super::explicit::explore_verify_state_space(
+    let result = super::explicit::explore_verify_state_space(
         &ir,
         verify,
         &VerifyConfig {
             no_ic3: true,
             ..VerifyConfig::default()
         },
-    )
-    .expect("explicit exploration should not error")
-    .expect("explicit state space should be available");
-
-    let client_fields = state_space
-        .states
-        .iter()
-        .filter_map(|state| state.system_fields().get("Client"))
-        .collect::<Vec<_>>();
-    let authorized_reachable = client_fields.iter().any(|fields| {
-        matches!(
-            fields.get("authorized"),
-            Some(abide_witness::WitnessValue::Bool(true))
-        )
-    });
-    let denied_reachable = client_fields.iter().any(|fields| {
-        matches!(
-            fields.get("denied"),
-            Some(abide_witness::WitnessValue::Bool(true))
-        )
-    });
-
+    );
     assert!(
-        authorized_reachable && denied_reachable,
-        "extern may outcomes should both be reachable, got {:?}",
-        state_space.states
+        matches!(result, Err(err) if err.contains("unsupported cross-call")),
+        "explicit-state must not synthesize autonomous extern may outcomes"
     );
 }
 
@@ -26639,6 +26870,101 @@ verify extern_expr_assumption_is_semantic [depth: 1] {
 }
 
 #[test]
+fn extern_may_does_not_make_saw_spontaneously_true() {
+    let ir = lower_source_file(
+        "extern_no_spontaneous_saw.ab",
+        r"
+module ExternNoSpontaneousSaw
+
+extern Gateway {
+  command ping(code: int)
+
+  may ping {
+  }
+}
+
+system Client {
+  dep Gateway
+
+  command idle() {
+  }
+}
+
+verify no_spontaneous_saw [depth: 1] {
+  assume {
+    let client = Client {}
+  }
+  assert always not (saw Gateway::ping(7))
+}
+",
+    );
+
+    let results = verify_all(
+        &ir,
+        &VerifyConfig {
+            bounded_only: true,
+            ..short_solver_regression_config()
+        },
+    );
+
+    assert!(
+        results.iter().any(|result| matches!(
+            result,
+            VerificationResult::Checked { name, .. } if name == "no_spontaneous_saw"
+        )),
+        "extern may clauses must not create autonomous saw events: {results:?}"
+    );
+}
+
+#[test]
+fn reachable_extern_call_makes_saw_observable() {
+    let ir = lower_source_file(
+        "extern_reachable_saw.ab",
+        r"
+module ExternReachableSaw
+
+extern Gateway {
+  command ping(code: int)
+
+  may ping {
+  }
+}
+
+system Client {
+  dep Gateway
+
+  command request() {
+    Gateway::ping(7)
+  }
+}
+
+verify real_call_is_seen [depth: 1] {
+  assume {
+    let client = Client {}
+  }
+  assert always not (saw Gateway::ping(7))
+}
+",
+    );
+
+    let results = verify_all(
+        &ir,
+        &VerifyConfig {
+            bounded_only: true,
+            ..short_solver_regression_config()
+        },
+    );
+
+    assert!(
+        results.iter().any(|result| matches!(
+            result,
+            VerificationResult::Counterexample { name, .. } if name == "real_call_is_seen"
+        )),
+        "a reachable boundary call must be observable through saw: {results:?}"
+    );
+}
+
+#[test]
 fn explicit_state_declines_unsatisfied_extern_expr_assumption() {
     let ir = lower_source_file(
         "explicit_extern_expr_assumption.ab",
@@ -26687,17 +27013,17 @@ verify extern_expr_assumption_is_not_explicit [depth: 1] {
         .find(|verify| verify.name == "extern_expr_assumption_is_not_explicit")
         .expect("verify block should lower");
 
+    let explicit_result = super::explicit::explore_verify_state_space(
+        &ir,
+        verify,
+        &VerifyConfig {
+            no_ic3: true,
+            ..VerifyConfig::default()
+        },
+    );
     assert!(
-        super::explicit::explore_verify_state_space(
-            &ir,
-            verify,
-            &VerifyConfig {
-                no_ic3: true,
-                ..VerifyConfig::default()
-            },
-        )
-        .expect("explicit fragment analysis should not error")
-        .is_none(),
+        matches!(explicit_result, Ok(None))
+            || matches!(explicit_result, Err(err) if err.contains("unsupported cross-call")),
         "explicit-state backend must not ignore unsatisfied extern assume expressions"
     );
 }

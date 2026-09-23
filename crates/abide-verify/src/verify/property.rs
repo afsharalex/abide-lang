@@ -1076,7 +1076,7 @@ pub(super) fn encode_prop_expr(
         }
         // / — `saw Sys::event(args)` past-time observation.
         //
-        // At step `n`, `saw E::f(a1, a2,...) ≡ ⋁ k ∈ [0, n].
+        // At step `n`, `saw E::f(a1, a2,...) ≡ ⋁ k ∈ [0, n).
         // fire_E_f_k ∧ ⋀ i. match(a_i, param_i_k)`
         //
         // The fire indicator `fire_{sys}_{event}_t{k}` is created by
@@ -1102,8 +1102,8 @@ pub(super) fn encode_prop_expr(
                 .get(&(system_name.clone(), event_name.clone()))
                 .ok_or_else(|| format!("saw: unknown event {system_name}::{event_name}"))?;
 
-            let mut disjuncts: Vec<Bool> = Vec::with_capacity(step + 1);
-            for k in 0..=step {
+            let mut disjuncts: Vec<Bool> = Vec::with_capacity(step);
+            for k in 0..step {
                 // fire indicator for this event at step k
                 let fire_var = smt::bool_var(&format!("fire_{system_name}_{event_name}_t{k}"));
                 let fire_bool = fire_var
@@ -1144,7 +1144,6 @@ pub(super) fn encode_prop_expr(
             }
 
             if disjuncts.is_empty() {
-                // step == -1 can't happen (usize), but guard anyway
                 Ok(smt::bool_const(false))
             } else {
                 let refs: Vec<&Bool> = disjuncts.iter().collect();

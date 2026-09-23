@@ -3118,7 +3118,7 @@ pub(super) fn mk_or(tm: &Cvc5Tm, args: &[Cvc5Term]) -> Cvc5Term {
 mod tests {
     use super::*;
     use crate::ir::types::{
-        IRAggKind, IRAction, IRActionMatchArm, IRActionMatchScrutinee, IRFieldPat, IRPattern,
+        IRAction, IRActionMatchArm, IRActionMatchScrutinee, IRAggKind, IRFieldPat, IRPattern,
         IRVariant, IRVariantField,
     };
 
@@ -3179,14 +3179,9 @@ mod tests {
             span: None,
         };
 
-        let err = collect_system_exprstmt_update(
-            &tm,
-            &expr,
-            &HashMap::new(),
-            &EnumCatalog::new(),
-            "inc",
-        )
-        .expect_err("non-equality ExprStmt must be rejected");
+        let err =
+            collect_system_exprstmt_update(&tm, &expr, &HashMap::new(), &EnumCatalog::new(), "inc")
+                .expect_err("non-equality ExprStmt must be rejected");
         assert!(
             err.contains("expects primed equality statements"),
             "diagnostic should name equality update requirement, got: {err}"
@@ -3242,10 +3237,7 @@ mod tests {
             },
         )
         .expect("count aggregate over bool domain");
-        let equals_two = tm.mk_term(
-            Cvc5Kind::CVC5_KIND_EQUAL,
-            &[count, tm.mk_integer(2)],
-        );
+        let equals_two = tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[count, tm.mk_integer(2)]);
         let not_equals_two = tm.mk_term(Cvc5Kind::CVC5_KIND_NOT, &[equals_two]);
         let mut solver = Cvc5Solver::new(&tm);
         solver.set_logic("LIA");
@@ -3282,16 +3274,9 @@ mod tests {
             vars: &HashMap::new(),
             enum_catalog: &EnumCatalog::new(),
         };
-        let min = encode_finite_aggregate_expr(
-            &tm,
-            IRAggKind::Min,
-            "b",
-            &IRType::Bool,
-            &body,
-            None,
-            env,
-        )
-        .expect("min aggregate over bool domain");
+        let min =
+            encode_finite_aggregate_expr(&tm, IRAggKind::Min, "b", &IRType::Bool, &body, None, env)
+                .expect("min aggregate over bool domain");
         let max = encode_finite_aggregate_expr(
             &tm,
             IRAggKind::Max,
@@ -3422,16 +3407,14 @@ mod tests {
         );
         let mut env = HashMap::new();
 
-        assert!(
-            bind_static_payload_pattern_vars(
-                &tm,
-                &payload_pattern,
-                &scrutinee,
-                &mut env,
-                &EnumCatalog::new(),
-            )
-            .expect("payload pattern binding")
-        );
+        assert!(bind_static_payload_pattern_vars(
+            &tm,
+            &payload_pattern,
+            &scrutinee,
+            &mut env,
+            &EnumCatalog::new(),
+        )
+        .expect("payload pattern binding"));
         assert!(
             env.contains_key("v"),
             "payload field binding should be recorded in the CVC5 environment"
@@ -3442,16 +3425,14 @@ mod tests {
             fields: Vec::new(),
         };
         let mut fieldless_env = HashMap::new();
-        assert!(
-            !bind_static_payload_pattern_vars(
-                &tm,
-                &fieldless_pattern,
-                &scrutinee,
-                &mut fieldless_env,
-                &EnumCatalog::new(),
-            )
-            .expect("fieldless constructor pattern")
-        );
+        assert!(!bind_static_payload_pattern_vars(
+            &tm,
+            &fieldless_pattern,
+            &scrutinee,
+            &mut fieldless_env,
+            &EnumCatalog::new(),
+        )
+        .expect("fieldless constructor pattern"));
         assert!(
             fieldless_env.is_empty(),
             "fieldless constructors are not payload destructuring patterns"
@@ -3463,9 +3444,8 @@ mod tests {
         let tm = Cvc5Tm::new();
         let scrutinee = payload_ctor("Result", "Some", "value", int_lit(7));
 
-        let wildcard_cond =
-            encode_static_payload_pattern_cond(&tm, &IRPattern::PWild, &scrutinee)
-                .expect("wildcard condition");
+        let wildcard_cond = encode_static_payload_pattern_cond(&tm, &IRPattern::PWild, &scrutinee)
+            .expect("wildcard condition");
         assert_cvc5_bool_tautology(&tm, wildcard_cond, "wildcard pattern");
 
         let var_cond = encode_static_payload_pattern_cond(

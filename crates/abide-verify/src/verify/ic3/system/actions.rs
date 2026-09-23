@@ -1067,15 +1067,9 @@ mod tests {
         let vctx = VerifyContext::from_ir(&empty_program());
         let locals = HashMap::from([("ok".to_owned(), "true".to_owned())]);
 
-        let encoded = encode_action_guard_with_locals(
-            &bool_var("ok"),
-            &entity,
-            &vctx,
-            "Order",
-            0,
-            &locals,
-        )
-        .expect("local bool guard should encode through scoped guard path");
+        let encoded =
+            encode_action_guard_with_locals(&bool_var("ok"), &entity, &vctx, "Order", 0, &locals)
+                .expect("local bool guard should encode through scoped guard path");
 
         assert_eq!(encoded, "(let ((ok true)) ok)");
         assert!(

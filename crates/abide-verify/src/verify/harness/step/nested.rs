@@ -20,14 +20,16 @@ pub(in crate::verify::harness::step) fn encode_nested_op(
     ctx: NestedOpCtx<'_>,
     op: &IRAction,
 ) -> (Vec<Bool>, HashSet<(String, usize)>) {
-    try_encode_nested_op(ctx, op).unwrap_or_else(|msg| panic!("{msg}"))
+    let (formulas, touched, _) =
+        try_encode_nested_op(ctx, op).unwrap_or_else(|msg| panic!("{msg}"));
+    (formulas, touched)
 }
 
 #[allow(clippy::type_complexity)]
 pub(in crate::verify::harness::step) fn try_encode_nested_op(
     ctx: NestedOpCtx<'_>,
     op: &IRAction,
-) -> Result<(Vec<Bool>, HashSet<(String, usize)>), String> {
+) -> Result<(Vec<Bool>, HashSet<(String, usize)>, Vec<ExternCall>), String> {
     let pool = ctx.pool;
     let vctx = ctx.vctx;
     let entities = ctx.entities;
@@ -43,6 +45,7 @@ pub(in crate::verify::harness::step) fn try_encode_nested_op(
 
     let mut formulas = Vec::new();
     let mut additional_touched: HashSet<(String, usize)> = HashSet::new();
+    let mut extern_calls = Vec::new();
 
     // Build params that include the bound variable's field mappings for this slot.
     // This allows nested expressions to resolve `bound_var.field` references.
@@ -113,10 +116,12 @@ pub(in crate::verify::harness::step) fn try_encode_nested_op(
                                 store_param_types: &empty_ept,
                             };
                             let mut cross_params: HashMap<String, SmtValue> = HashMap::new();
+                            let mut arg_values = Vec::new();
                             for (target_param, arg_expr) in
                                 target_step.params.iter().zip(cross_args.iter())
                             {
                                 let val = try_encode_slot_expr(&arg_ctx, arg_expr, step)?;
+                                arg_values.push(val.clone());
                                 cross_params.insert(target_param.name.clone(), val);
                             }
                             let (cross_formula, cross_touched) = try_encode_step_inner(
@@ -128,6 +133,20 @@ pub(in crate::verify::harness::step) fn try_encode_nested_op(
                                 step,
                                 StepEncodingOptions::with_override(depth + 1, cross_params),
                             )?;
+                            let mut cross_formula = cross_formula;
+                            if is_extern_boundary_system(target_sys) {
+                                let call = extern_call_from_params(
+                                    target_system,
+                                    command_name,
+                                    &target_step.params,
+                                    arg_values,
+                                );
+                                let mut parts = vec![cross_formula];
+                                parts.extend(extern_call_positive_constraints(&call, step)?);
+                                let refs: Vec<&Bool> = parts.iter().collect();
+                                cross_formula = smt::bool_and(&refs);
+                                extern_calls.push(call);
+                            }
                             branch_results.push((cross_formula, cross_touched));
                         } else {
                             branch_results.push((smt::bool_const(false), HashSet::new()));
@@ -264,25 +283,27 @@ pub(in crate::verify::harness::step) fn try_encode_nested_op(
                                 // Cross-entity Apply or other nested action —
                                 // delegate to encode_nested_op which resolves the
                                 // target to the correct entity and slot.
-                                let (nested_f, nested_t) = try_encode_nested_op(
-                                    NestedOpCtx {
-                                        pool,
-                                        vctx,
-                                        entities,
-                                        all_systems,
-                                        bound_var: inner_var,
-                                        bound_ent_name: inner_ent,
-                                        bound_entity_ir: inner_ent_ir,
-                                        bound_slot: inner_slot,
-                                        step,
-                                        base_params: &slot_params,
-                                        depth,
-                                        outer_bindings: &inner_bindings,
-                                    },
-                                    inner_op,
-                                )?;
+                                let (nested_f, nested_t, nested_extern_calls) =
+                                    try_encode_nested_op(
+                                        NestedOpCtx {
+                                            pool,
+                                            vctx,
+                                            entities,
+                                            all_systems,
+                                            bound_var: inner_var,
+                                            bound_ent_name: inner_ent,
+                                            bound_entity_ir: inner_ent_ir,
+                                            bound_slot: inner_slot,
+                                            step,
+                                            base_params: &slot_params,
+                                            depth,
+                                            outer_bindings: &inner_bindings,
+                                        },
+                                        inner_op,
+                                    )?;
                                 inner_conjuncts.extend(nested_f);
                                 additional_touched.extend(nested_t);
+                                extern_calls.extend(nested_extern_calls);
                             }
                         }
                     }
@@ -386,25 +407,27 @@ pub(in crate::verify::harness::step) fn try_encode_nested_op(
                             }
                             _ => {
                                 // Cross-entity Apply or other nested action
-                                let (nested_f, nested_t) = try_encode_nested_op(
-                                    NestedOpCtx {
-                                        pool,
-                                        vctx,
-                                        entities,
-                                        all_systems,
-                                        bound_var: inner_var,
-                                        bound_ent_name: inner_ent,
-                                        bound_entity_ir: inner_ent_ir,
-                                        bound_slot: inner_slot,
-                                        step,
-                                        base_params: &slot_params,
-                                        depth,
-                                        outer_bindings: &inner_bindings,
-                                    },
-                                    inner_op,
-                                )?;
+                                let (nested_f, nested_t, nested_extern_calls) =
+                                    try_encode_nested_op(
+                                        NestedOpCtx {
+                                            pool,
+                                            vctx,
+                                            entities,
+                                            all_systems,
+                                            bound_var: inner_var,
+                                            bound_ent_name: inner_ent,
+                                            bound_entity_ir: inner_ent_ir,
+                                            bound_slot: inner_slot,
+                                            step,
+                                            base_params: &slot_params,
+                                            depth,
+                                            outer_bindings: &inner_bindings,
+                                        },
+                                        inner_op,
+                                    )?;
                                 op_conjuncts.extend(nested_f);
                                 additional_touched.extend(nested_t);
+                                extern_calls.extend(nested_extern_calls);
                             }
                         }
                     }
@@ -566,5 +589,5 @@ pub(in crate::verify::harness::step) fn try_encode_nested_op(
         }
     }
 
-    Ok((formulas, additional_touched))
+    Ok((formulas, additional_touched, extern_calls))
 }

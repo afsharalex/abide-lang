@@ -676,7 +676,7 @@ fn encode_while_hoare(
 ) -> Result<SmtValue, FnContractError> {
     // ── Step 1: Identify variables modified by the loop body ─────────
     let mut modified = Vec::new();
-    collect_modified_vars(body, &mut modified);
+    collect_modified_vars(body, &mut modified)?;
     modified.sort();
     modified.dedup();
 
@@ -1105,7 +1105,9 @@ fn execute_loop_body(
                 env.insert(name.clone(), val);
                 Ok(())
             } else {
-                Ok(())
+                Err(FnContractError::EncodingError(
+                    "unsupported assignment target in loop body".to_owned(),
+                ))
             }
         }
 
@@ -1185,7 +1187,7 @@ fn execute_loop_body(
         } => {
             // Collect variables modified by the inner loop
             let mut inner_modified = Vec::new();
-            collect_modified_vars(inner_body, &mut inner_modified);
+            collect_modified_vars(inner_body, &mut inner_modified)?;
             inner_modified.sort();
             inner_modified.dedup();
 
@@ -1292,21 +1294,25 @@ fn execute_loop_body(
 }
 
 /// Collect variable names that are modified by assignments in a loop body.
-fn collect_modified_vars(body: &IRExpr, modified: &mut Vec<String>) {
+fn collect_modified_vars(body: &IRExpr, modified: &mut Vec<String>) -> Result<(), FnContractError> {
     match body {
         IRExpr::Block { exprs, .. } => {
             for e in exprs {
-                collect_modified_vars(e, modified);
+                collect_modified_vars(e, modified)?;
             }
         }
         IRExpr::VarDecl { rest, .. } => {
-            collect_modified_vars(rest, modified);
+            collect_modified_vars(rest, modified)?;
         }
         // Only assignments (`OpAssign`) modify variables; an equality
         // comparison (`OpEq`) does not.
         IRExpr::BinOp { op, left, .. } if op == "OpAssign" => {
             if let IRExpr::Var { name, .. } = left.as_ref() {
                 modified.push(name.clone());
+            } else {
+                return Err(FnContractError::EncodingError(
+                    "unsupported assignment target in loop body".to_owned(),
+                ));
             }
         }
         IRExpr::IfElse {
@@ -1314,16 +1320,17 @@ fn collect_modified_vars(body: &IRExpr, modified: &mut Vec<String>) {
             else_body,
             ..
         } => {
-            collect_modified_vars(then_body, modified);
+            collect_modified_vars(then_body, modified)?;
             if let Some(eb) = else_body {
-                collect_modified_vars(eb, modified);
+                collect_modified_vars(eb, modified)?;
             }
         }
         IRExpr::While { body: inner, .. } => {
-            collect_modified_vars(inner, modified);
+            collect_modified_vars(inner, modified)?;
         }
         _ => {}
     }
+    Ok(())
 }
 
 // ── Recursive call encoding ─────────────────────────────────────────
@@ -1944,13 +1951,48 @@ mod fn_contract_residual_mutation_tests {
         };
 
         let mut modified = Vec::new();
-        collect_modified_vars(&body, &mut modified);
+        if collect_modified_vars(&body, &mut modified).is_err() {
+            panic!("structural body should collect");
+        }
         modified.sort();
 
         assert_eq!(
             modified,
             vec!["after_decl".to_owned(), "inside_loop".to_owned()]
         );
+    }
+
+    #[test]
+    fn fn_contract_collect_modified_vars_rejects_non_variable_assignment_target() {
+        let body = IRExpr::BinOp {
+            op: "OpAssign".to_owned(),
+            left: Box::new(IRExpr::Index {
+                map: Box::new(IRExpr::Var {
+                    name: "mm".to_owned(),
+                    ty: IRType::Map {
+                        key: Box::new(IRType::Int),
+                        value: Box::new(IRType::Int),
+                    },
+                    span: None,
+                }),
+                key: Box::new(int_lit(0)),
+                ty: IRType::Int,
+                span: None,
+            }),
+            right: Box::new(int_lit(5)),
+            ty: IRType::Int,
+            span: None,
+        };
+        let mut modified = Vec::new();
+
+        let err = match collect_modified_vars(&body, &mut modified) {
+            Ok(()) => panic!("index assignment must fail closed"),
+            Err(err) => err,
+        };
+
+        let (message, _) = err.into_message_and_span();
+        assert!(message.contains("unsupported assignment target"));
+        assert!(modified.is_empty());
     }
 
     #[test]

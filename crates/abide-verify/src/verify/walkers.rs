@@ -717,6 +717,7 @@ pub(super) fn collect_def_refs_inner(
 
 // ── IC3 trace conversion ────────────────────────────────────────────
 
+#[allow(dead_code)]
 fn parse_ic3_entity_slot(entity_label: &str) -> op::EntitySlotRef {
     if let Some((entity, slot_suffix)) = entity_label.split_once('[') {
         if let Some(slot_str) = slot_suffix.strip_suffix(']') {
@@ -728,6 +729,7 @@ fn parse_ic3_entity_slot(entity_label: &str) -> op::EntitySlotRef {
     op::EntitySlotRef::new(entity_label, 0)
 }
 
+#[allow(dead_code)]
 fn decode_ic3_value(
     raw: &str,
     ty: &IRType,
@@ -773,6 +775,7 @@ fn decode_ic3_value(
     }
 }
 
+#[allow(dead_code)]
 fn ic3_trace_step_to_state(
     step: &super::ic3::Ic3TraceStep,
     entities: &[crate::ir::types::IREntity],
@@ -817,6 +820,7 @@ fn ic3_trace_step_to_state(
     Ok(state.build())
 }
 
+#[allow(dead_code)]
 fn parse_ic3_event_label(
     label: &str,
     systems: &[crate::ir::types::IRSystem],
@@ -833,6 +837,7 @@ fn parse_ic3_event_label(
     None
 }
 
+#[allow(dead_code)]
 pub(super) fn ic3_trace_to_operational_witness(
     ic3_trace: &[super::ic3::Ic3TraceStep],
     entities: &[crate::ir::types::IREntity],
@@ -901,6 +906,7 @@ pub(super) fn ic3_trace_to_operational_witness(
 ///
 /// Matches based on which specific fields changed (not just entity name).
 /// Collects all matching events — if ambiguous, reports "event A or event B".
+#[allow(dead_code)]
 pub(super) fn identify_event_from_field_changes(
     before: &[(String, String, String)],
     after: &[(String, String, String)],
@@ -974,6 +980,7 @@ pub(super) fn identify_event_from_field_changes(
 ///
 /// Resolves transition/action names to the actual fields they update
 /// by looking up entity IR transitions.
+#[allow(dead_code)]
 pub(super) fn collect_event_modified_fields(
     actions: &[crate::ir::types::IRAction],
     entities: &[crate::ir::types::IREntity],
@@ -1007,6 +1014,7 @@ pub(super) fn collect_event_modified_fields(
 }
 
 /// Collect entity names created by an event's actions.
+#[allow(dead_code)]
 pub(super) fn collect_event_created_entities(
     actions: &[crate::ir::types::IRAction],
 ) -> Vec<String> {

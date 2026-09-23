@@ -4,6 +4,28 @@ use super::step::{event_fire_precondition_formula, step_scope_metadata};
 use super::*;
 use crate::verify::encode;
 
+fn is_extern_boundary_system(system: &IRSystem) -> bool {
+    system
+        .preds
+        .iter()
+        .any(|pred| pred.name == "__abide_extern__marker")
+}
+
+fn extern_fire_false_constraints(systems: &[IRSystem], step: usize) -> Vec<Bool> {
+    systems
+        .iter()
+        .filter(|system| is_extern_boundary_system(system))
+        .flat_map(|system| {
+            system.commands.iter().filter_map(move |command| {
+                smt::bool_var(&format!("fire_{}_{}_t{step}", system.name, command.name))
+                    .to_bool()
+                    .ok()
+                    .map(|fire| smt::bool_not(&fire))
+            })
+        })
+        .collect()
+}
+
 pub fn transition_constraints(
     pool: &SlotPool,
     vctx: &VerifyContext,
@@ -34,6 +56,9 @@ pub fn try_transition_constraints(
     let mut disjuncts = Vec::new();
 
     for system in systems {
+        if is_extern_boundary_system(system) {
+            continue;
+        }
         for event in &system.actions {
             let event_formula = try_encode_step(pool, vctx, entities, systems, event, step)?;
             let sys_frames =
@@ -51,6 +76,7 @@ pub fn try_transition_constraints(
 
     if assumption_set.stutter {
         let mut stutter_parts = vec![stutter_constraint(pool, entities, step)];
+        stutter_parts.extend(extern_fire_false_constraints(systems, step));
         for system in systems {
             if !system.fields.is_empty() {
                 let empty_touched = HashSet::new();
@@ -98,6 +124,11 @@ pub fn try_transition_constraints_with_fire(
     let mut constraints = Vec::new();
 
     for system in systems {
+        for command in &system.commands {
+            fire_vars
+                .entry((system.name.clone(), command.name.clone()))
+                .or_default();
+        }
         for (clause_idx, event) in system.actions.iter().enumerate() {
             let key = (system.name.clone(), event.name.clone());
             fire_vars.entry(key).or_default();
@@ -112,6 +143,9 @@ pub fn try_transition_constraints_with_fire(
         let mut command_clauses: HashMap<(String, String), Vec<Bool>> = HashMap::new();
 
         for system in systems {
+            if is_extern_boundary_system(system) {
+                continue;
+            }
             for (clause_idx, event) in system.actions.iter().enumerate() {
                 let key = (system.name.clone(), event.name.clone());
                 let clause_fire_var = smt::bool_var(&format!(
@@ -159,6 +193,7 @@ pub fn try_transition_constraints_with_fire(
             }
         }
 
+        let fired_command_keys = command_clauses.keys().cloned().collect::<HashSet<_>>();
         for (key, clause_bools) in command_clauses {
             let command_fire_var = smt::bool_var(&format!("fire_{}_{}_t{step}", key.0, key.1));
             let command_fire_bool = command_fire_var
@@ -172,11 +207,44 @@ pub fn try_transition_constraints_with_fire(
                 .expect("command fire key exists")
                 .push(command_fire_bool);
         }
+        for system in systems {
+            if is_extern_boundary_system(system) {
+                for command in &system.commands {
+                    let key = (system.name.clone(), command.name.clone());
+                    let command_fire_var =
+                        smt::bool_var(&format!("fire_{}_{}_t{step}", key.0, key.1));
+                    let command_fire_bool = command_fire_var
+                        .to_bool()
+                        .expect("internal: command fire var");
+                    fire_vars
+                        .get_mut(&key)
+                        .expect("extern command fire key exists")
+                        .push(command_fire_bool);
+                }
+                continue;
+            }
+            for command in &system.commands {
+                let key = (system.name.clone(), command.name.clone());
+                if fired_command_keys.contains(&key) {
+                    continue;
+                }
+                let command_fire_var = smt::bool_var(&format!("fire_{}_{}_t{step}", key.0, key.1));
+                let command_fire_bool = command_fire_var
+                    .to_bool()
+                    .expect("internal: command fire var");
+                constraints.push(smt::bool_not(&command_fire_bool));
+                fire_vars
+                    .get_mut(&key)
+                    .expect("command fire key exists")
+                    .push(command_fire_bool);
+            }
+        }
 
         if assumption_set.stutter {
             let stutter_var = smt::bool_var(&format!("stutter_t{step}"));
             let stutter_bool = stutter_var.to_bool().expect("internal: stutter var");
             let mut stutter_parts = vec![stutter_constraint(pool, entities, step)];
+            stutter_parts.extend(extern_fire_false_constraints(systems, step));
             for system in systems {
                 if !system.fields.is_empty() {
                     let empty_touched = HashSet::new();

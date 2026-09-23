@@ -12,7 +12,7 @@ use abide_witness::{
 use serde::{Deserialize, Serialize};
 
 use crate::ir::types::{
-    IRAction, IRCreateField, IREntity, IRExpr, IRField, IRFsm, IRProgram, IRSystemAction,
+    IRAction, IRCreateField, IREntity, IRExpr, IRField, IRFsm, IRProgram, IRSystem, IRSystemAction,
     IRTransParam, IRTransition, IRType, IRVariant, IRVerify, LitVal,
 };
 
@@ -85,6 +85,7 @@ struct ExplicitFieldRef {
     system: String,
     field: String,
     ty: IRType,
+    default: Option<IRExpr>,
     initial_constraint: Option<IRExpr>,
 }
 
@@ -353,6 +354,13 @@ fn infer_fieldless_enum_return_type_from_entity_specs(
         })
 }
 
+fn is_extern_boundary_system(system: &IRSystem) -> bool {
+    system
+        .preds
+        .iter()
+        .any(|pred| pred.name == "__abide_extern__marker")
+}
+
 impl<'a> ExplicitModel<'a> {
     fn system_is_scheduled(&self, system: &str) -> bool {
         self.roots.iter().any(|root| root == system)
@@ -374,7 +382,14 @@ impl<'a> ExplicitModel<'a> {
             let Some(&slot_count) = system.slots_per_entity().get(entity.name.as_str()) else {
                 continue;
             };
-            let spec = build_entity_spec(entity, slot_count, vctx.entities.get(&entity.name))?;
+            let spec = match build_entity_spec(entity, slot_count, vctx.entities.get(&entity.name))
+            {
+                Ok(spec) => spec,
+                Err(err) if err.contains("unsupported explicit-state unconstrained int field") => {
+                    return Ok(None);
+                }
+                Err(err) => return Err(err),
+            };
             entity_indices.insert(spec.name.clone(), entity_specs.len());
             entity_specs.push(spec);
         }
@@ -394,6 +409,7 @@ impl<'a> ExplicitModel<'a> {
                     system: sys.name.clone(),
                     field: field.name.clone(),
                     ty: field.ty.clone(),
+                    default: field.default.clone(),
                     initial_constraint: field.initial_constraint.clone(),
                 });
                 system_field_indices
@@ -412,7 +428,15 @@ impl<'a> ExplicitModel<'a> {
                         system_field_types.insert(field.name.clone(), field.ty.clone());
                     }
                 }
-                let values = enumerate_system_initial_values(std::slice::from_ref(field))?;
+                let values = match enumerate_system_initial_values(std::slice::from_ref(field)) {
+                    Ok(values) => values,
+                    Err(err)
+                        if err.contains("unsupported explicit-state unconstrained int field") =>
+                    {
+                        return Ok(None);
+                    }
+                    Err(err) => return Err(err),
+                };
                 let mut next_initial_system_values = Vec::new();
                 for prefix in &initial_system_values {
                     for value_vector in &values {
@@ -422,6 +446,9 @@ impl<'a> ExplicitModel<'a> {
                     }
                 }
                 initial_system_values = next_initial_system_values;
+            }
+            if is_extern_boundary_system(sys) {
+                continue;
             }
             for step in &sys.actions {
                 for param in &step.params {
@@ -740,10 +767,18 @@ impl<'a> ExplicitModel<'a> {
             return false;
         }
         self.system_fields.iter().any(|field| {
-            is_unbounded_explicit_int_field(&field.ty, field.initial_constraint.as_ref())
+            is_unbounded_explicit_int_field(
+                &field.ty,
+                field.default.as_ref(),
+                field.initial_constraint.as_ref(),
+            )
         }) || self.entity_specs.iter().any(|spec| {
             spec.fields.iter().any(|field| {
-                is_unbounded_explicit_int_field(&field.ty, field.initial_constraint.as_ref())
+                is_unbounded_explicit_int_field(
+                    &field.ty,
+                    field.default.as_ref(),
+                    field.initial_constraint.as_ref(),
+                )
             })
         })
     }
@@ -1929,7 +1964,7 @@ pub(super) fn try_check_verify_block_explicit(
         }
         Err(_) => return None,
     };
-    if !config.bounded_only && model.has_unbounded_int_state() {
+    if model.has_unbounded_int_state() {
         return None;
     }
 
@@ -2291,8 +2326,18 @@ fn enumerate_system_initial_values(fields: &[IRField]) -> Result<Vec<Vec<Explici
 
 fn system_field_initial_values(field: &IRField) -> Result<Vec<ExplicitValue>, String> {
     let Some(initial_constraint) = &field.initial_constraint else {
-        if let Some(values) = unconstrained_payload_initial_values(field)? {
+        if let Some(values) = unconstrained_finite_initial_values(field)? {
             return Ok(values);
+        }
+        if is_unbounded_explicit_int_field(
+            &field.ty,
+            field.default.as_ref(),
+            field.initial_constraint.as_ref(),
+        ) {
+            return Err(format!(
+                "unsupported explicit-state unconstrained int field `{}`",
+                field.name
+            ));
         }
         return Ok(vec![finite_default_value(field)?]);
     };
@@ -2417,8 +2462,18 @@ fn field_initial_values(
     slot: usize,
 ) -> Result<Vec<ExplicitValue>, String> {
     let Some(initial_constraint) = &field.initial_constraint else {
-        if let Some(values) = unconstrained_payload_initial_values(field)? {
+        if let Some(values) = unconstrained_finite_initial_values(field)? {
             return Ok(values);
+        }
+        if is_unbounded_explicit_int_field(
+            &field.ty,
+            field.default.as_ref(),
+            field.initial_constraint.as_ref(),
+        ) {
+            return Err(format!(
+                "unsupported explicit-state unconstrained int field `{}`",
+                field.name
+            ));
         }
         return Ok(vec![entity_field_default_value(field, entity_name, slot)?]);
     };
@@ -6541,19 +6596,15 @@ fn entity_field_default_value(
     }
 }
 
-fn unconstrained_payload_initial_values(
+fn unconstrained_finite_initial_values(
     field: &IRField,
 ) -> Result<Option<Vec<ExplicitValue>>, String> {
     if field.default.is_some() {
         return Ok(None);
     }
-    let IRType::Enum { variants, .. } = &field.ty else {
-        return Ok(None);
-    };
-    if variants.iter().all(|variant| variant.fields.is_empty()) {
-        return Ok(None);
-    }
-    finite_values_for_type(&field.ty).map(Some)
+    finite_values_for_type(&field.ty)
+        .map(Some)
+        .or_else(|_| Ok(None))
 }
 
 fn finite_values_for_type(ty: &IRType) -> Result<Vec<ExplicitValue>, String> {
@@ -6763,8 +6814,14 @@ fn explicit_runtime_type(ty: &IRType) -> &IRType {
     current
 }
 
-fn is_unbounded_explicit_int_field(ty: &IRType, initial_constraint: Option<&IRExpr>) -> bool {
-    matches!(explicit_runtime_type(ty), IRType::Int) && initial_constraint.is_none()
+fn is_unbounded_explicit_int_field(
+    ty: &IRType,
+    default: Option<&IRExpr>,
+    initial_constraint: Option<&IRExpr>,
+) -> bool {
+    matches!(explicit_runtime_type(ty), IRType::Int)
+        && default.is_none()
+        && initial_constraint.is_none()
 }
 
 fn ensure_supported_explicit_param_type(ty: &IRType) -> Result<(), String> {
@@ -8193,6 +8250,7 @@ mod tests {
                 system: "Billing".to_owned(),
                 field: "charged".to_owned(),
                 ty: IRType::Bool,
+                default: None,
                 initial_constraint: None,
             }],
             system_field_indices: system_fields.clone(),
@@ -8375,6 +8433,7 @@ mod tests {
                 system: "Audit".to_owned(),
                 field: "recorded".to_owned(),
                 ty: IRType::Bool,
+                default: None,
                 initial_constraint: None,
             }],
             system_field_indices: system_fields,

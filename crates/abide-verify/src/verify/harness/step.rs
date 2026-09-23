@@ -14,6 +14,10 @@ use self::branching::*;
 pub(in crate::verify::harness) use self::branching::{
     event_fire_precondition_formula, step_scope_metadata,
 };
+pub(in crate::verify::harness::step) use self::branching::{
+    extern_call_from_params, extern_call_positive_constraints, is_extern_boundary_system,
+    ExternCall,
+};
 pub(crate) use self::branching::{try_encode_step_inner, StepEncodingOptions};
 
 /// Encode a system event as a single transition step.
@@ -514,7 +518,7 @@ mod tests {
         );
         let params = HashMap::from([("o.total".to_owned(), smt::int_val(1))]);
 
-        let (expr_formulas, expr_touched) = nested::try_encode_nested_op(
+        let (expr_formulas, expr_touched, _) = nested::try_encode_nested_op(
             nested_test_ctx(&pool, &vctx, &entity, &params),
             &IRAction::ExprStmt {
                 expr: IRExpr::Lit {
@@ -528,7 +532,7 @@ mod tests {
         assert_eq!(expr_formulas.len(), 1);
         assert!(expr_touched.is_empty());
 
-        let (create_formulas, create_touched) = nested::try_encode_nested_op(
+        let (create_formulas, create_touched, _) = nested::try_encode_nested_op(
             nested_test_ctx(&pool, &vctx, &entity, &params),
             &IRAction::Create {
                 entity: "Order".to_owned(),
@@ -574,7 +578,7 @@ mod tests {
         };
 
         for op in [choose, forall] {
-            let (formulas, touched) =
+            let (formulas, touched, _) =
                 nested::try_encode_nested_op(nested_test_ctx(&pool, &vctx, &entity, &params), &op)
                     .expect("nested block op");
             assert!(!formulas.is_empty());
@@ -612,7 +616,7 @@ mod tests {
             args: vec![int_lit(6)],
             refs: vec![],
         };
-        let (formulas, touched) = nested::try_encode_nested_op(
+        let (formulas, touched, _) = nested::try_encode_nested_op(
             nested_test_ctx(&pool, &vctx, &entity, &params),
             &direct_apply,
         )
@@ -626,7 +630,7 @@ mod tests {
             args: vec![int_lit(8)],
             refs: vec![],
         };
-        let (formulas, touched) = nested::try_encode_nested_op(
+        let (formulas, touched, _) = nested::try_encode_nested_op(
             nested::NestedOpCtx {
                 bound_var: "inner",
                 outer_bindings: &[("outer", "Order", &entity, 1)],
@@ -644,7 +648,7 @@ mod tests {
             args: vec![int_lit(4)],
             refs: vec![],
         };
-        let (formulas, touched) = nested::try_encode_nested_op(
+        let (formulas, touched, _) = nested::try_encode_nested_op(
             nested_test_ctx(&pool, &vctx, &entity, &params),
             &fallback_apply,
         )
@@ -695,7 +699,7 @@ mod tests {
             command: "set_from_relay".to_owned(),
             args: vec![int_lit(10)],
         };
-        let (formulas, touched) = nested::try_encode_nested_op(
+        let (formulas, touched, _) = nested::try_encode_nested_op(
             nested::NestedOpCtx {
                 all_systems: std::slice::from_ref(&relay),
                 ..nested_test_ctx(&pool, &vctx, &entity, &params)
@@ -723,7 +727,7 @@ mod tests {
             command: "noop".to_owned(),
             args: vec![],
         };
-        let (formulas, touched) =
+        let (formulas, touched, _) =
             nested::try_encode_nested_op(nested_test_ctx(&pool, &vctx, &entity, &params), &missing)
                 .expect("missing cross-call target is ignored by encoder");
         assert!(formulas.is_empty());
@@ -762,7 +766,7 @@ mod tests {
             command: "needs_arg".to_owned(),
             args: vec![],
         };
-        let (formulas, touched) = nested::try_encode_nested_op(
+        let (formulas, touched, _) = nested::try_encode_nested_op(
             nested::NestedOpCtx {
                 all_systems: std::slice::from_ref(&relay),
                 ..nested_test_ctx(&pool, &vctx, &entity, &params)

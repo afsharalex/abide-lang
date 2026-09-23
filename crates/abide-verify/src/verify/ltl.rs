@@ -12,6 +12,7 @@ pub(crate) enum Formula {
     Implies(Box<Formula>, Box<Formula>),
     Next(Box<Formula>),
     Previously(Box<Formula>),
+    WeakPreviously(Box<Formula>),
     Eventually(Box<Formula>),
     Always(Box<Formula>),
     Once(Box<Formula>),
@@ -49,6 +50,10 @@ impl Formula {
 
     pub(crate) fn previously(inner: Self) -> Self {
         Self::Previously(Box::new(inner))
+    }
+
+    fn weak_previously(inner: Self) -> Self {
+        Self::WeakPreviously(Box::new(inner))
     }
 
     pub(crate) fn eventually(inner: Self) -> Self {
@@ -94,6 +99,7 @@ impl Formula {
             Self::Implies(left, right) => Self::or(left.nnf_negated(), right.nnf()),
             Self::Next(inner) => Self::next(inner.nnf()),
             Self::Previously(inner) => Self::previously(inner.nnf()),
+            Self::WeakPreviously(inner) => Self::weak_previously(inner.nnf()),
             Self::Eventually(inner) => Self::eventually(inner.nnf()),
             Self::Always(inner) => Self::always(inner.nnf()),
             Self::Once(inner) => Self::once(inner.nnf()),
@@ -126,7 +132,8 @@ impl Formula {
             Self::Or(left, right) => Self::and(left.nnf_negated(), right.nnf_negated()),
             Self::Implies(left, right) => Self::and(left.nnf(), right.nnf_negated()),
             Self::Next(inner) => Self::next(inner.nnf_negated()),
-            Self::Previously(inner) => Self::previously(inner.nnf_negated()),
+            Self::Previously(inner) => Self::weak_previously(inner.nnf_negated()),
+            Self::WeakPreviously(inner) => Self::previously(inner.nnf_negated()),
             Self::Eventually(inner) => Self::always(inner.nnf_negated()),
             Self::Always(inner) => Self::eventually(inner.nnf_negated()),
             Self::Once(inner) => Self::historically(inner.nnf_negated()),
@@ -155,6 +162,7 @@ impl Formula {
             }
             Self::Next(inner) => Self::next(inner.expand_temporal_sugar()),
             Self::Previously(inner) => Self::previously(inner.expand_temporal_sugar()),
+            Self::WeakPreviously(inner) => Self::weak_previously(inner.expand_temporal_sugar()),
             Self::Eventually(inner) => Self::until(Self::True, inner.expand_temporal_sugar()),
             Self::Always(inner) => Self::release(Self::False, inner.expand_temporal_sugar()),
             Self::Once(inner) => Self::since(Self::True, inner.expand_temporal_sugar()),
@@ -182,6 +190,7 @@ impl Formula {
             Self::Not(inner)
             | Self::Next(inner)
             | Self::Previously(inner)
+            | Self::WeakPreviously(inner)
             | Self::Eventually(inner)
             | Self::Always(inner)
             | Self::Once(inner)
@@ -214,7 +223,7 @@ impl Formula {
             | Self::Next(inner)
             | Self::Eventually(inner)
             | Self::Always(inner) => inner.past_horizon(period),
-            Self::Previously(inner) => 1 + inner.past_horizon(period),
+            Self::Previously(inner) | Self::WeakPreviously(inner) => 1 + inner.past_horizon(period),
             Self::Once(inner) | Self::Historically(inner) => period + inner.past_horizon(period),
             Self::And(left, right)
             | Self::Or(left, right)
@@ -915,6 +924,7 @@ fn local_consistency_holds(closure: &FormulaClosure, mask: u128) -> bool {
             | Formula::Atom(_)
             | Formula::Next(_)
             | Formula::Previously(_)
+            | Formula::WeakPreviously(_)
             | Formula::Eventually(_)
             | Formula::Always(_)
             | Formula::Once(_)
@@ -938,6 +948,14 @@ fn transition_consistency_holds(closure: &FormulaClosure, source: u128, target: 
                 }
             }
             Formula::Previously(inner) => {
+                let Some(inner_previous) = formula_present(closure, source, inner) else {
+                    return false;
+                };
+                if formula_id_present(target, id) != inner_previous {
+                    return false;
+                }
+            }
+            Formula::WeakPreviously(inner) => {
                 let Some(inner_previous) = formula_present(closure, source, inner) else {
                     return false;
                 };
@@ -1018,6 +1036,7 @@ fn initial_past_consistency_holds(closure: &FormulaClosure, mask: u128) -> bool 
     for (id, formula) in closure.iter().enumerate() {
         match formula {
             Formula::Previously(_) if formula_id_present(mask, id) => return false,
+            Formula::WeakPreviously(_) if !formula_id_present(mask, id) => return false,
             Formula::Since(_, right) => {
                 let Some(right_present) = formula_present(closure, mask, right) else {
                     return false;
@@ -1140,6 +1159,7 @@ impl LassoWord {
             }
             Formula::Next(inner) => self.eval(inner, position + 1),
             Formula::Previously(inner) => position > 0 && self.eval(inner, position - 1),
+            Formula::WeakPreviously(inner) => position == 0 || self.eval(inner, position - 1),
             Formula::Eventually(inner) => self
                 .future_positions_for(inner, position)
                 .any(|future| self.eval(inner, future)),
@@ -1338,6 +1358,8 @@ mod tests {
         assert!(sample.holds(&Formula::since(p(), p()), 0));
         assert!(sample.holds(&Formula::since(Formula::True, q()), 2));
         assert!(!sample.holds(&Formula::since(p(), q()), 3));
+        assert!(sample.holds(&Formula::not(Formula::previously(p())), 0));
+        assert!(!sample.holds(&Formula::not(Formula::previously(p())), 1));
     }
 
     #[test]
@@ -1372,6 +1394,10 @@ mod tests {
                         position
                     )
                 );
+                assert_eq!(
+                    sample.holds(&Formula::not(Formula::previously(p())), position),
+                    sample.holds(&Formula::weak_previously(Formula::not(p())), position)
+                );
             }
         }
     }
@@ -1401,6 +1427,14 @@ mod tests {
         assert_eq!(
             Formula::not(Formula::since(p(), q())).nnf(),
             Formula::triggered(Formula::not(p()), Formula::not(q()))
+        );
+        assert_eq!(
+            Formula::not(Formula::previously(p())).nnf(),
+            Formula::weak_previously(Formula::not(p()))
+        );
+        assert_eq!(
+            Formula::not(Formula::weak_previously(p())).nnf(),
+            Formula::previously(Formula::not(p()))
         );
         assert_eq!(Formula::not(Formula::not(p())).nnf(), p());
     }
@@ -1458,6 +1492,12 @@ mod tests {
         formulas.push(Formula::always(Formula::implies(
             p(),
             Formula::next(Formula::eventually(q())),
+        )));
+        formulas.push(Formula::not(Formula::previously(p())));
+        formulas.push(Formula::eventually(Formula::not(Formula::previously(p()))));
+        formulas.push(Formula::always(Formula::implies(
+            q(),
+            Formula::not(Formula::previously(p())),
         )));
         formulas.push(Formula::eventually(Formula::always(Formula::or(
             p(),
@@ -1601,6 +1641,18 @@ mod tests {
         ];
 
         assert_buchi_matches_lasso_semantics(Formula::previously(p()), &samples);
+        assert_buchi_matches_lasso_semantics(Formula::not(Formula::previously(p())), &samples);
+        assert_buchi_matches_lasso_semantics(
+            Formula::eventually(Formula::not(Formula::previously(p()))),
+            &samples,
+        );
+        assert_buchi_matches_lasso_semantics(
+            Formula::always(Formula::implies(
+                q(),
+                Formula::not(Formula::previously(p())),
+            )),
+            &samples,
+        );
         assert_buchi_matches_lasso_semantics(Formula::once(p()), &samples);
         assert_buchi_matches_lasso_semantics(Formula::historically(p()), &samples);
         assert_buchi_matches_lasso_semantics(Formula::since(p(), q()), &samples);

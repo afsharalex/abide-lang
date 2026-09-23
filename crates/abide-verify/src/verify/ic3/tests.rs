@@ -7511,7 +7511,12 @@ fn choose_confirm_action() -> IRAction {
     }
 }
 
-fn one_action_system(name: &str, action_name: &str, guard: IRExpr, body: Vec<IRAction>) -> IRSystem {
+fn one_action_system(
+    name: &str,
+    action_name: &str,
+    guard: IRExpr,
+    body: Vec<IRAction>,
+) -> IRSystem {
     IRSystem {
         name: name.to_owned(),
         store_params: vec![],

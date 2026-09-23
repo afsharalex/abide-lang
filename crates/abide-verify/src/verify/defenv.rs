@@ -2182,17 +2182,15 @@ mod tests {
         let receiver = var("self", order_ty());
         let field_names = HashSet::from(["status".to_owned()]);
 
-        let rewritten = rewrite_self_field_refs(
-            var("status", IRType::Bool),
-            &receiver,
-            &field_names,
-        );
+        let rewritten =
+            rewrite_self_field_refs(var("status", IRType::Bool), &receiver, &field_names);
         assert!(matches!(
             rewritten,
             IRExpr::Field { field, .. } if field == "status"
         ));
 
-        let non_field = rewrite_self_field_refs(var("local", IRType::Bool), &receiver, &field_names);
+        let non_field =
+            rewrite_self_field_refs(var("local", IRType::Bool), &receiver, &field_names);
         assert!(matches!(non_field, IRExpr::Var { name, .. } if name == "local"));
 
         let shadowed = rewrite_self_field_refs(
@@ -2237,7 +2235,10 @@ mod tests {
         let fv = free_vars(&expr);
         assert!(fv.contains("y"), "binding initializer should see y as free");
         assert!(fv.contains("z"), "body should see z as free");
-        assert!(!fv.contains("x"), "let-bound x should not be free in the body");
+        assert!(
+            !fv.contains("x"),
+            "let-bound x should not be free in the body"
+        );
     }
 
     #[test]
@@ -2256,7 +2257,13 @@ mod tests {
         let IRExpr::BinOp { left, right, .. } = substituted else {
             panic!("expected substituted binary expression");
         };
-        assert!(matches!(*left, IRExpr::Lit { value: LitVal::Int { value: 42 }, .. }));
+        assert!(matches!(
+            *left,
+            IRExpr::Lit {
+                value: LitVal::Int { value: 42 },
+                ..
+            }
+        ));
         assert!(matches!(*right, IRExpr::Var { name, .. } if name == "y"));
 
         let shadowed = substitute_var(
@@ -2274,7 +2281,13 @@ mod tests {
             panic!("expected var declaration");
         };
         assert!(
-            matches!(*init, IRExpr::Lit { value: LitVal::Int { value: 42 }, .. }),
+            matches!(
+                *init,
+                IRExpr::Lit {
+                    value: LitVal::Int { value: 42 },
+                    ..
+                }
+            ),
             "initializer is outside the new binding and should be substituted"
         );
         assert!(

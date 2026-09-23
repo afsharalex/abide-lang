@@ -763,10 +763,10 @@ fn lower_extern_preserves_may_params_and_local_fairness_assumptions() {
     let lowered = super::system::lower_extern(&ext, &ctx);
 
     assert_eq!(lowered.commands.len(), 2);
-    assert_eq!(lowered.actions.len(), 1);
-    assert_eq!(lowered.actions[0].params.len(), 1);
-    assert_eq!(lowered.actions[0].params[0].name, "amount");
-    assert_eq!(lowered.actions[0].params[0].ty, IRType::Int);
+    assert!(
+        lowered.actions.is_empty(),
+        "extern may clauses must not lower to autonomous actions"
+    );
     let pred_names: Vec<_> = lowered
         .preds
         .iter()

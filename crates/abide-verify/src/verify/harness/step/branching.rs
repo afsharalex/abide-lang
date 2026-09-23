@@ -7,6 +7,14 @@ pub(super) struct MacroBranch {
     touched: HashSet<(String, usize)>,
     locals: HashMap<String, SmtValue>,
     return_value: Option<SmtValue>,
+    extern_calls: Vec<ExternCall>,
+}
+
+#[derive(Clone, Debug)]
+pub(in crate::verify::harness::step) struct ExternCall {
+    pub(in crate::verify::harness::step) system: String,
+    pub(in crate::verify::harness::step) command: String,
+    pub(in crate::verify::harness::step) args: Vec<(IRTransParam, SmtValue)>,
 }
 
 #[derive(Clone, Copy)]
@@ -106,6 +114,13 @@ pub(crate) fn try_encode_step_inner_legacy(
         crate::verify::property::pop_harness_div_guard();
     }
     result?;
+    if ctx.depth == 0 {
+        state.conjuncts.extend(extern_fire_completion_constraints(
+            ctx.all_systems,
+            ctx.step,
+            &state.extern_calls,
+        )?);
+    }
     Ok((legacy_formula(state.conjuncts), state.touched))
 }
 
@@ -116,6 +131,7 @@ struct LegacyStepState {
     step_params: HashMap<String, SmtValue>,
     var_to_entity: HashMap<String, String>,
     choose_var_params: HashMap<String, SmtValue>,
+    extern_calls: Vec<ExternCall>,
 }
 
 impl LegacyStepState {
@@ -133,6 +149,7 @@ impl LegacyStepState {
             step_params,
             var_to_entity: scope.entity_param_types.clone(),
             choose_var_params: HashMap::new(),
+            extern_calls: Vec::new(),
         }
     }
 
@@ -154,7 +171,7 @@ struct LegacyActionCtx<'a> {
     scope: &'a StepScopeMetadata,
 }
 
-type LegacyNestedEncoding = (Vec<Bool>, HashSet<(String, usize)>);
+type LegacyNestedEncoding = (Vec<Bool>, HashSet<(String, usize)>, Vec<ExternCall>);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LegacyBoundKind {
@@ -610,7 +627,15 @@ fn encode_legacy_bound_ops(
 ) -> Result<(), String> {
     let applies = legacy_bound_applies(bound.var, bound.ops);
     if applies.len() <= 1 {
-        encode_legacy_single_bound_ops(ctx, bound, slot_ctx, base_params, parts, nested_touched)
+        encode_legacy_single_bound_ops(
+            ctx,
+            state,
+            bound,
+            slot_ctx,
+            base_params,
+            parts,
+            nested_touched,
+        )
     } else {
         encode_legacy_multi_bound_ops(ctx, state, bound, slot_ctx, &applies, parts, nested_touched)
     }
@@ -618,6 +643,7 @@ fn encode_legacy_bound_ops(
 
 fn encode_legacy_single_bound_ops(
     ctx: &LegacyActionCtx<'_>,
+    state: &mut LegacyStepState,
     bound: LegacyBoundSlot<'_>,
     slot_ctx: &SlotEncodeCtx<'_>,
     base_params: &HashMap<String, SmtValue>,
@@ -639,9 +665,11 @@ fn encode_legacy_single_bound_ops(
                 continue;
             }
         }
-        let (nested_f, nested_t) = legacy_nested_op(ctx, bound, base_params, op)?;
+        let (nested_f, nested_t, nested_extern_calls) =
+            legacy_nested_op(ctx, bound, base_params, op)?;
         parts.extend(nested_f);
         nested_touched.extend(nested_t);
+        state.extern_calls.extend(nested_extern_calls);
     }
     Ok(())
 }
@@ -689,7 +717,7 @@ fn encode_legacy_multi_bound_ops(
         encode_legacy_chain_apply(ctx, bound, slot_ctx, &chain, index, *apply, parts)?;
     }
     assert_legacy_chain_active(ctx, bound, parts);
-    encode_legacy_multi_non_apply_ops(ctx, bound, &slot_ctx.params, parts, nested_touched)?;
+    encode_legacy_multi_non_apply_ops(ctx, state, bound, &slot_ctx.params, parts, nested_touched)?;
     state.chain_id += 1;
     Ok(())
 }
@@ -819,6 +847,7 @@ fn legacy_chain_apply_params(
 
 fn encode_legacy_multi_non_apply_ops(
     ctx: &LegacyActionCtx<'_>,
+    state: &mut LegacyStepState,
     bound: LegacyBoundSlot<'_>,
     base_params: &HashMap<String, SmtValue>,
     parts: &mut Vec<Bool>,
@@ -835,9 +864,11 @@ fn encode_legacy_multi_non_apply_ops(
                 ));
             }
             _ => {
-                let (nested_f, nested_t) = legacy_nested_op(ctx, bound, base_params, op)?;
+                let (nested_f, nested_t, nested_extern_calls) =
+                    legacy_nested_op(ctx, bound, base_params, op)?;
                 parts.extend(nested_f);
                 nested_touched.extend(nested_t);
+                state.extern_calls.extend(nested_extern_calls);
             }
         }
     }
@@ -1071,6 +1102,102 @@ fn encode_legacy_create(
     Ok(())
 }
 
+pub(in crate::verify::harness::step) fn is_extern_boundary_system(system: &IRSystem) -> bool {
+    system
+        .preds
+        .iter()
+        .any(|pred| pred.name == "__abide_extern__marker")
+}
+
+fn command_param_symbol(param: &IRTransParam, step: usize) -> SmtValue {
+    match &param.ty {
+        IRType::Bool => smt::bool_var(&format!("param_{}_{}", param.name, step)),
+        IRType::Real | IRType::Float => smt::real_var(&format!("param_{}_{}", param.name, step)),
+        _ => smt::int_var(&format!("param_{}_{}", param.name, step)),
+    }
+}
+
+fn extern_fire_var(system: &str, command: &str, step: usize) -> Result<Bool, String> {
+    smt::bool_var(&format!("fire_{system}_{command}_t{step}"))
+        .to_bool()
+        .map_err(|err| format!("extern fire var: {err}"))
+}
+
+fn extern_command_keys(systems: &[IRSystem]) -> Vec<(String, String)> {
+    systems
+        .iter()
+        .filter(|system| is_extern_boundary_system(system))
+        .flat_map(|system| {
+            system
+                .commands
+                .iter()
+                .map(|command| (system.name.clone(), command.name.clone()))
+        })
+        .collect()
+}
+
+pub(in crate::verify::harness::step) fn extern_call_positive_constraints(
+    call: &ExternCall,
+    step: usize,
+) -> Result<Vec<Bool>, String> {
+    let mut constraints = vec![extern_fire_var(&call.system, &call.command, step)?];
+    for (param, arg) in &call.args {
+        constraints.push(smt::smt_eq(&command_param_symbol(param, step), arg)?);
+    }
+    Ok(constraints)
+}
+
+fn extern_fire_completion_constraints(
+    systems: &[IRSystem],
+    step: usize,
+    calls: &[ExternCall],
+) -> Result<Vec<Bool>, String> {
+    let fired = calls
+        .iter()
+        .map(|call| (call.system.clone(), call.command.clone()))
+        .collect::<HashSet<_>>();
+    let mut constraints = Vec::new();
+    for call in calls {
+        constraints.extend(extern_call_positive_constraints(call, step)?);
+    }
+    for (system, command) in extern_command_keys(systems) {
+        if !fired.contains(&(system.clone(), command.clone())) {
+            constraints.push(smt::bool_not(&extern_fire_var(&system, &command, step)?));
+        }
+    }
+    Ok(constraints)
+}
+
+fn complete_macro_extern_calls(
+    systems: &[IRSystem],
+    step: usize,
+    branches: &mut [MacroBranch],
+) -> Result<(), String> {
+    for branch in branches {
+        let constraints = extern_fire_completion_constraints(systems, step, &branch.extern_calls)?;
+        if constraints.is_empty() {
+            continue;
+        }
+        let mut parts = vec![branch.formula.clone()];
+        parts.extend(constraints);
+        branch.formula = and_all(parts);
+    }
+    Ok(())
+}
+
+pub(in crate::verify::harness::step) fn extern_call_from_params(
+    system: &str,
+    command: &str,
+    params: &[IRTransParam],
+    args: Vec<SmtValue>,
+) -> ExternCall {
+    ExternCall {
+        system: system.to_owned(),
+        command: command.to_owned(),
+        args: params.iter().cloned().zip(args).collect(),
+    }
+}
+
 fn encode_legacy_cross_call(
     ctx: &LegacyActionCtx<'_>,
     state: &mut LegacyStepState,
@@ -1084,7 +1211,9 @@ fn encode_legacy_cross_call(
         .iter()
         .find(|s| s.name == *target_system)
     else {
-        return Ok(());
+        return Err(format!(
+            "CrossCall target system not found: {target_system}"
+        ));
     };
     let mut branch_results = Vec::new();
     for target_step in target_sys
@@ -1092,15 +1221,33 @@ fn encode_legacy_cross_call(
         .iter()
         .filter(|s| s.name == *command_name)
     {
-        branch_results.push(encode_legacy_cross_branch(
-            ctx,
-            state,
-            target_step,
-            cross_args,
-        )?);
+        let mut encoded = encode_legacy_cross_branch(ctx, state, target_step, cross_args)?;
+        if is_extern_boundary_system(target_sys) {
+            if target_step.params.len() != cross_args.len() {
+                continue;
+            }
+            let arg_ctx = legacy_slot_ctx(ctx, "", 0, state.merged_params(), "");
+            let mut arg_values = Vec::new();
+            for arg_expr in cross_args {
+                arg_values.push(try_encode_slot_expr(&arg_ctx, arg_expr, ctx.step.step)?);
+            }
+            let call = extern_call_from_params(
+                target_system,
+                command_name,
+                &target_step.params,
+                arg_values,
+            );
+            let mut parts = vec![encoded.0];
+            parts.extend(extern_call_positive_constraints(&call, ctx.step.step)?);
+            encoded.0 = and_all(parts);
+            state.extern_calls.push(call);
+        }
+        branch_results.push(encoded);
     }
     if branch_results.is_empty() {
-        return Ok(());
+        return Err(format!(
+            "CrossCall target command not found: {target_system}::{command_name}"
+        ));
     }
     let all_touched: HashSet<(String, usize)> = branch_results
         .iter()
@@ -1396,6 +1543,7 @@ pub(super) fn try_encode_step_branches_dispatch(
         touched: HashSet::new(),
         locals: HashMap::new(),
         return_value: None,
+        extern_calls: Vec::new(),
     }];
     let var_to_entity = scope.entity_param_types.clone();
 
@@ -1418,6 +1566,9 @@ pub(super) fn try_encode_step_branches_dispatch(
         &step_params,
         &mut branches,
     )?;
+    if ctx.depth == 0 {
+        complete_macro_extern_calls(ctx.all_systems, ctx.step, &mut branches)?;
+    }
 
     Ok(branches)
 }
@@ -1440,6 +1591,7 @@ fn encode_non_macro_step_branch(
         touched,
         locals: HashMap::new(),
         return_value: None,
+        extern_calls: Vec::new(),
     };
     if let Some(ret) = &event.return_expr {
         attach_macro_return_value(ctx, scope, ret, step_params, &mut branch)?;
@@ -2009,6 +2161,7 @@ fn encode_macro_choose_slot(
     let mut touched = branch.touched.clone();
     let mut slot_has_action = false;
     let mut nested_touched = HashSet::new();
+    let mut nested_extern_calls = Vec::new();
     if let Some(ent_ir) = entity_ir {
         encode_macro_choose_ops(
             ctx,
@@ -2019,6 +2172,7 @@ fn encode_macro_choose_slot(
                 conjuncts: &mut conjuncts,
                 touched: &mut touched,
                 nested_touched: &mut nested_touched,
+                nested_extern_calls: &mut nested_extern_calls,
                 slot_has_action: &mut slot_has_action,
             },
         )?;
@@ -2037,6 +2191,11 @@ fn encode_macro_choose_slot(
         touched,
         locals: branch.locals.clone(),
         return_value: branch.return_value.clone(),
+        extern_calls: {
+            let mut extern_calls = branch.extern_calls.clone();
+            extern_calls.extend(nested_extern_calls);
+            extern_calls
+        },
     })
 }
 
@@ -2044,6 +2203,7 @@ struct ChooseSlotState<'a> {
     conjuncts: &'a mut Vec<Bool>,
     touched: &'a mut HashSet<(String, usize)>,
     nested_touched: &'a mut HashSet<(String, usize)>,
+    nested_extern_calls: &'a mut Vec<ExternCall>,
     slot_has_action: &'a mut bool,
 }
 
@@ -2085,7 +2245,7 @@ fn encode_macro_choose_ops(
                 }
             }
             _ => {
-                let (nested_f, nested_slots) = try_encode_nested_op(
+                let (nested_f, nested_slots, nested_extern_calls) = try_encode_nested_op(
                     NestedOpCtx {
                         pool: ctx.step.pool,
                         vctx: ctx.step.vctx,
@@ -2104,6 +2264,7 @@ fn encode_macro_choose_ops(
                 )?;
                 state.conjuncts.extend(nested_f);
                 state.nested_touched.extend(nested_slots);
+                state.nested_extern_calls.extend(nested_extern_calls);
             }
         }
     }
@@ -2165,6 +2326,7 @@ fn apply_macro_create(
         touched,
         locals: branch.locals.clone(),
         return_value: branch.return_value.clone(),
+        extern_calls: branch.extern_calls.clone(),
     });
     Ok(())
 }
@@ -2183,6 +2345,7 @@ fn apply_macro_expr_stmt(
         touched: branch.touched.clone(),
         locals: branch.locals.clone(),
         return_value: branch.return_value.clone(),
+        extern_calls: branch.extern_calls.clone(),
     });
     Ok(())
 }
@@ -2310,6 +2473,7 @@ fn encode_macro_apply_slot(
         touched,
         locals: branch.locals.clone(),
         return_value: branch.return_value.clone(),
+        extern_calls: branch.extern_calls.clone(),
     })
 }
 
@@ -2400,6 +2564,7 @@ fn macro_match_scrutinee_branches(
                 touched: HashSet::new(),
                 locals: HashMap::from([(name.clone(), value.clone())]),
                 return_value: Some(value),
+                extern_calls: branch.extern_calls.clone(),
             }])
         }
         crate::ir::types::IRActionMatchScrutinee::CrossCall {
@@ -2433,6 +2598,11 @@ fn macro_match_arm_branches(
         },
         locals: arm_locals,
         return_value: branch.return_value.clone(),
+        extern_calls: {
+            let mut extern_calls = branch.extern_calls.clone();
+            extern_calls.extend(call_branch.extern_calls.clone());
+            extern_calls
+        },
     }];
     // A div/mod in this arm's body is only evaluated when the arm is selected
     // (its pattern matches and any arm guard holds), so guard obligations
@@ -2510,6 +2680,11 @@ fn branch_with_macro_call(
         touched,
         locals,
         return_value: branch.return_value.clone(),
+        extern_calls: {
+            let mut extern_calls = branch.extern_calls.clone();
+            extern_calls.extend(call_branch.extern_calls.clone());
+            extern_calls
+        },
     }
 }
 
@@ -2542,7 +2717,9 @@ pub(super) fn try_encode_macro_call(
     let step = ctx.step.step;
 
     let Some(target_sys) = all_systems.iter().find(|s| s.name == *target_system) else {
-        return Ok(vec![]);
+        return Err(format!(
+            "CrossCall target system not found: {target_system}"
+        ));
     };
     let matching_steps: Vec<_> = target_sys
         .actions
@@ -2566,19 +2743,35 @@ pub(super) fn try_encode_macro_call(
             continue;
         }
         let mut cross_params = HashMap::new();
+        let mut arg_values = Vec::new();
         for (target_param, arg_expr) in target_step.params.iter().zip(cross_args.iter()) {
             let val = try_encode_slot_expr(&arg_ctx, arg_expr, step)?;
+            arg_values.push(val.clone());
             cross_params.insert(target_param.name.clone(), val);
         }
         let cross_ctx = StepEncodingCtx {
             depth: ctx.step.depth + 1,
             ..ctx.step
         };
-        branches.extend(try_encode_step_branches_dispatch(
-            &cross_ctx,
-            target_step,
-            Some(cross_params),
-        )?);
+        let mut call_branches =
+            try_encode_step_branches_dispatch(&cross_ctx, target_step, Some(cross_params))?;
+        if is_extern_boundary_system(target_sys) {
+            let call = extern_call_from_params(
+                target_system,
+                command_name,
+                &target_step.params,
+                arg_values,
+            );
+            for branch in &mut call_branches {
+                branch.extern_calls.push(call.clone());
+            }
+        }
+        branches.extend(call_branches);
+    }
+    if branches.is_empty() {
+        return Err(format!(
+            "CrossCall target command not found: {target_system}::{command_name}"
+        ));
     }
     Ok(branches)
 }

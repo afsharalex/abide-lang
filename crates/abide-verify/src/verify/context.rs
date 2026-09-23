@@ -647,9 +647,9 @@ pub struct VerifyContext {
     pub adt_sorts: HashMap<String, DatatypeSort>,
     /// command parameter metadata for `saw` encoding.
     /// Maps `(system_name, command_name)` → parameter list.
-    /// Populated from executable command clauses (`IRSystemAction` after
-    /// elaboration/lowering). Deduplicated by command name within each
-    /// system because repeated guarded clauses share the same command
+    /// Populated from declared commands, with executable action clauses as a
+    /// fallback for older/generated IR. Deduplicated by command name within
+    /// each system because repeated guarded clauses share the same command
     /// signature.
     pub command_params: HashMap<(String, String), Vec<crate::ir::types::IRTransParam>>,
     /// System query declarations for slot-scoped guard encoding.
@@ -710,13 +710,21 @@ impl VerifyContext {
             );
         }
 
-        // Collect command parameter metadata from executable clauses.
-        // Deduplicate by command name within each system.
+        // Collect command parameter metadata from declared commands, with
+        // executable clauses as a fallback for older/generated IR.
         let mut command_params = HashMap::new();
         let mut system_queries = HashMap::new();
         let mut seen = std::collections::HashSet::new();
         for system in &ir.systems {
             seen.clear();
+            for command in &system.commands {
+                if seen.insert(command.name.clone()) {
+                    command_params.insert(
+                        (system.name.clone(), command.name.clone()),
+                        command.params.clone(),
+                    );
+                }
+            }
             for step in &system.actions {
                 if seen.insert(step.name.clone()) {
                     command_params.insert(

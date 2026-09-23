@@ -293,7 +293,7 @@ pub(super) fn lower_extern(ext: &E::EExtern, ctx: &LowerCtx<'_>) -> IRSystem {
                     })
                     .collect()
             })
-            // abide-audit: allow-silent-fallback -- empty collection/string is the documented neutral value for this path
+            // abide-audit: allow-silent-fallback -- unresolved extern may command is validated upstream; keep lowering total
             .unwrap_or_default();
 
         for ret in &may.returns {
@@ -307,6 +307,19 @@ pub(super) fn lower_extern(ext: &E::EExtern, ctx: &LowerCtx<'_>) -> IRSystem {
                 },
                 body: Vec::new(),
                 return_expr: Some(lower_expr(ret, ctx)),
+            });
+        }
+        if may.returns.is_empty() {
+            actions.push(IRSystemAction {
+                name: may.command.clone(),
+                params,
+                guard: crate::ir::types::IRExpr::Lit {
+                    ty: crate::ir::types::IRType::Bool,
+                    value: crate::ir::types::LitVal::Bool { value: true },
+                    span: may.span,
+                },
+                body: Vec::new(),
+                return_expr: None,
             });
         }
     }

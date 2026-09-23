@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-use abide_witness::{Countermodel, EvidenceEnvelope, WitnessEnvelope};
+use abide_witness::{Countermodel, EvidenceEnvelope};
 
 use crate::ir::types::{
     IREntity, IRExpr, IRProgram, IRStoreDecl, IRSystem, IRTheorem, IRVerify, IRVerifySystem,
@@ -15,8 +15,7 @@ use super::encode::encode_pure_expr_inner;
 use super::harness::{
     create_slot_pool_with_systems, domain_constraints, initial_active_slots_with_store_ranges,
     initial_state_constraints_with_store_ranges, store_active_cardinality_constraints,
-    try_entity_field_initial_constraints, try_transition_constraints,
-    try_transition_constraints_with_fire, FireTracking, SlotPool,
+    try_entity_field_initial_constraints, try_transition_constraints, SlotPool,
 };
 use super::property::{
     clear_prop_div_obligations, encode_prop_expr_with_ctx, prop_div_obligations_present,
@@ -24,17 +23,16 @@ use super::property::{
 };
 use super::scope::VerifyStoreRange;
 use super::smt::{self, AbideSolver, Bool, SatResult, SmtValue};
-use super::walkers::extract_operational_counterexample_with_fire;
 use super::{
     assert_lambda_axioms_on, collect_in_scope_invariants, compute_theorem_scope, contains_temporal,
-    has_multi_entity_quantifier, ic3_trace_to_operational_witness, proof_artifact_ref_for_locator,
-    select_verify_relevant, CompiledTemporalFormula,
+    has_multi_entity_quantifier, proof_artifact_ref_for_locator, select_verify_relevant,
+    CompiledTemporalFormula,
 };
 use super::{
     clamp_timeout_to_deadline, div_by_zero_well_definedness, elapsed_ms, encode_property_at_step,
     expand_through_defs, expr_span, find_unsupported_in_actions, find_unsupported_scene_expr,
-    operational_evidence, strip_assert_assume, try_liveness_reduction, verification_timeout_hint,
-    DivWellDefinedness, VerificationResult, VerifyConfig, WitnessSemantics,
+    strip_assert_assume, try_liveness_reduction, verification_timeout_hint, DivWellDefinedness,
+    VerificationResult, VerifyConfig, WitnessSemantics,
 };
 
 fn encode_pure_property_expr(
@@ -915,9 +913,15 @@ fn prove_invariant_base(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationRes
         Ok(solver) => solver,
         Err(result) => return Some(*result),
     };
-    assert_theorem_initial_state(ctx, &pool, &solver)?;
+    if let Some(result) = assert_theorem_initial_state(ctx, &pool, &solver) {
+        return Some(result);
+    }
     assert_domain_and_lemmas(ctx, &pool, &solver);
-    assert_negated_properties(ctx, &pool, &solver, &ctx.theorem.invariants, 0, "invariant")?;
+    if let Some(result) =
+        assert_negated_properties(ctx, &pool, &solver, &ctx.theorem.invariants, 0, "invariant")
+    {
+        return Some(result);
+    }
     match solver.check() {
         SatResult::Unsat => None,
         SatResult::Sat => Some(VerificationResult::Unprovable {
@@ -945,9 +949,19 @@ fn prove_invariant_step(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationRes
         Err(result) => return Some(*result),
     };
     assert_domain_and_lemmas(ctx, &pool, &solver);
-    assert_properties(ctx, &pool, &solver, &ctx.theorem.invariants, 0, "invariant")?;
-    assert_transition_step(ctx, &pool, &solver)?;
-    assert_negated_properties(ctx, &pool, &solver, &ctx.theorem.invariants, 1, "invariant")?;
+    if let Some(result) =
+        assert_properties(ctx, &pool, &solver, &ctx.theorem.invariants, 0, "invariant")
+    {
+        return Some(result);
+    }
+    if let Some(result) = assert_transition_step(ctx, &pool, &solver) {
+        return Some(result);
+    }
+    if let Some(result) =
+        assert_negated_properties(ctx, &pool, &solver, &ctx.theorem.invariants, 1, "invariant")
+    {
+        return Some(result);
+    }
     match solver.check() {
         SatResult::Unsat => None,
         SatResult::Sat => Some(VerificationResult::Unprovable {
@@ -974,16 +988,20 @@ fn prove_theorem_base(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationResul
         Ok(solver) => solver,
         Err(result) => return Some(*result),
     };
-    assert_theorem_initial_state(ctx, &pool, &solver)?;
+    if let Some(result) = assert_theorem_initial_state(ctx, &pool, &solver) {
+        return Some(result);
+    }
     assert_domain_and_lemmas(ctx, &pool, &solver);
-    assert_negated_properties(
+    if let Some(result) = assert_negated_properties(
         ctx,
         &pool,
         &solver,
         ctx.show_exprs.iter().copied(),
         0,
         "show expression",
-    )?;
+    ) {
+        return Some(result);
+    }
     match solver.check() {
         SatResult::Unsat => None,
         SatResult::Sat => Some(VerificationResult::Unprovable {
@@ -1009,77 +1027,50 @@ fn prove_theorem_step(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationResul
         Err(result) => return Some(*result),
     };
     assert_domain_and_lemmas(ctx, &pool, &solver);
-    assert_properties(ctx, &pool, &solver, &ctx.theorem.invariants, 0, "invariant")?;
-    assert_properties(
+    if let Some(result) =
+        assert_properties(ctx, &pool, &solver, &ctx.theorem.invariants, 0, "invariant")
+    {
+        return Some(result);
+    }
+    if let Some(result) = assert_properties(
         ctx,
         &pool,
         &solver,
         ctx.show_exprs.iter().copied(),
         0,
         "show expression",
-    )?;
-    let fire_tracking = match assert_tracked_transition_step(ctx, &pool, &solver) {
-        Ok(fire_tracking) => fire_tracking,
-        Err(result) => return Some(*result),
-    };
-    assert_negated_properties(
+    ) {
+        return Some(result);
+    }
+    if let Some(result) = assert_transition_step(ctx, &pool, &solver) {
+        return Some(result);
+    }
+    if let Some(result) = assert_negated_properties(
         ctx,
         &pool,
         &solver,
         ctx.show_exprs.iter().copied(),
         1,
         "show expression",
-    )?;
+    ) {
+        return Some(result);
+    }
     match solver.check() {
         SatResult::Unsat => None,
-        SatResult::Sat => Some(theorem_step_counterexample(
-            ctx,
-            &solver,
-            &pool,
-            &fire_tracking,
-        )),
+        SatResult::Sat => Some(VerificationResult::Unprovable {
+            name: ctx.theorem.name.clone(),
+            hint:
+                "inductive step found a counterexample to induction; reachability is not confirmed"
+                    .to_owned(),
+            span: ctx.theorem.span,
+            file: ctx.theorem.file.clone(),
+        }),
         SatResult::Unknown(_) => Some(VerificationResult::Unprovable {
             name: ctx.theorem.name.clone(),
             hint: crate::messages::THEOREM_STEP_UNKNOWN.to_owned(),
             span: None,
             file: None,
         }),
-    }
-}
-
-fn theorem_step_counterexample(
-    ctx: &TheoremInductionCtx<'_>,
-    solver: &AbideSolver,
-    pool: &SlotPool,
-    fire_tracking: &FireTracking,
-) -> VerificationResult {
-    let evidence = extract_operational_counterexample_with_fire(
-        solver,
-        pool,
-        ctx.vctx,
-        ctx.relevant_entities,
-        ctx.relevant_systems,
-        fire_tracking,
-        1,
-    )
-    .and_then(operational_evidence);
-    let (evidence, evidence_extraction_error) = match evidence {
-        Ok(evidence) => (Some(evidence), None),
-        Err(err) => (None, Some(err)),
-    };
-    VerificationResult::Counterexample {
-        name: ctx.theorem.name.clone(),
-        evidence,
-        replay: None,
-        evidence_extraction_error,
-        assumptions: super::build_assumptions_for_system_scope(
-            ctx.ir,
-            &ctx.theorem.systems,
-            &ctx.theorem.assumption_set,
-            &ctx.theorem.by_lemmas,
-        ),
-        span: None,
-        file: None,
     }
 }
 
@@ -1306,35 +1297,6 @@ fn assert_transition_step(
     None
 }
 
-fn assert_tracked_transition_step(
-    ctx: &TheoremInductionCtx<'_>,
-    pool: &SlotPool,
-    solver: &AbideSolver,
-) -> Result<FireTracking, BoxedVerificationResult> {
-    let fire_tracking = match try_transition_constraints_with_fire(
-        pool,
-        ctx.vctx,
-        ctx.relevant_entities,
-        ctx.relevant_systems,
-        1,
-        &ctx.theorem.assumption_set,
-    ) {
-        Ok(fire_tracking) => fire_tracking,
-        Err(msg) => {
-            return Err(Box::new(VerificationResult::Unprovable {
-                name: ctx.theorem.name.clone(),
-                hint: format!("transition encoding error: {msg}"),
-                span: None,
-                file: None,
-            }));
-        }
-    };
-    for constraint in &fire_tracking.constraints {
-        solver.assert(constraint);
-    }
-    Ok(fire_tracking)
-}
-
 fn assert_non_vacuous_no_stutter(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationResult> {
     if ctx.theorem.assumption_set.stutter {
         return None;
@@ -1386,11 +1348,15 @@ fn assert_non_vacuous_no_stutter(ctx: &TheoremInductionCtx<'_>) -> Option<Verifi
         Ok(solver) => solver,
         Err(result) => return Some(*result),
     };
-    assert_theorem_initial_state(ctx, &pool, &solver)?;
+    if let Some(result) = assert_theorem_initial_state(ctx, &pool, &solver) {
+        return Some(result);
+    }
     for c in domain_constraints(&pool, ctx.vctx, ctx.relevant_entities) {
         solver.assert(&c);
     }
-    assert_transition_step(ctx, &pool, &solver)?;
+    if let Some(result) = assert_transition_step(ctx, &pool, &solver) {
+        return Some(result);
+    }
     if matches!(solver.check(), SatResult::Unsat) {
         return Some(VerificationResult::Unprovable {
             name: ctx.theorem.name.clone(),
@@ -1531,48 +1497,12 @@ fn try_ic3_on_theorem(
         match result {
             super::transition::TransitionResult::Proved => {}
             super::transition::TransitionResult::Violated(trace) if !trace.is_empty() => {
-                // Theorems have no BMC fallback, so IC3's trace is the best
-                // counterexample available. The trace is extracted from the
-                // CHC derivation tree, which may reflect the ForAll per-slot
-                // over-approximation (see encode_step_chc doc). For confirmed
-                // traces, users should write a verify block with BMC depth.
-                // IC3 path does not inject by_lemmas into the CHC encoding,
-                // so do not claim them as assumptions in the result.
-                let evidence = ic3_trace_to_operational_witness(
-                    &trace,
-                    system.relevant_entities(),
-                    system.relevant_systems(),
-                    &vctx.variants,
-                )
-                .map(|w| {
-                    WitnessEnvelope::operational(w)
-                        .map_err(|err| {
-                            format!("IC3 operational witness envelope validation failed: {err}")
-                        })
-                        .and_then(|witness| {
-                            EvidenceEnvelope::witness(witness).map_err(|err| {
-                                format!("IC3 witness evidence validation failed: {err}")
-                            })
-                        })
-                });
-                let (evidence, evidence_extraction_error) = match evidence {
-                    Ok(Ok(evidence)) => (Some(evidence), None),
-                    Ok(Err(err)) => (None, Some(err)),
-                    Err(err) => (None, Some(err)),
-                };
-                return Some(VerificationResult::Counterexample {
+                return Some(VerificationResult::Unprovable {
                     name: theorem.name.clone(),
-                    evidence,
-                    replay: None,
-                    evidence_extraction_error,
-                    assumptions: super::build_assumptions_for_system_scope(
-                        ir,
-                        &theorem.systems,
-                        &theorem.assumption_set,
-                        &[],
-                    ),
-                    span: None,
-                    file: None,
+                    hint: "IC3 produced a theorem counterexample candidate, but reachability is not replay-confirmed"
+                        .to_owned(),
+                    span: theorem.span,
+                    file: theorem.file.clone(),
                 });
             }
             super::transition::TransitionResult::Violated(_)
