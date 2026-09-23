@@ -1,6 +1,10 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write;
 
+#[cfg(test)]
+#[path = "ltl/past_time_tests.rs"]
+mod past_time_tests;
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum Formula {
     True,
