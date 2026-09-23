@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use super::smt::Bool;
 
 use crate::ir::types::{
-    IRAction, IRAssumptionSet, IREntity, IRExpr, IRSystem, IRSystemAction, IRTransParam,
+    IRAction, IRAssumptionSet, IREntity, IRExpr, IRField, IRSystem, IRSystemAction, IRTransParam,
     IRTransRef, IRTransition, IRType, LitVal,
 };
 
@@ -384,9 +384,6 @@ pub fn try_entity_field_initial_constraints(
     for entity in entities {
         for slot in 0..pool.slots_for(&entity.name) {
             for field in &entity.fields {
-                let Some(default_expr) = field.default.as_ref() else {
-                    continue;
-                };
                 let Some(field_at_0) = pool.field_at(&entity.name, slot, &field.name, 0) else {
                     continue;
                 };
@@ -401,18 +398,44 @@ pub fn try_entity_field_initial_constraints(
                     entity_param_types: &empty_entity_param_types,
                     store_param_types: &empty_store_param_types,
                 };
-                let value = try_encode_field_default_expr(&ctx, default_expr, &field.ty, 0)?;
-                let default_holds = smt::smt_eq(field_at_0, &value)?;
+                let Some(initial_condition) =
+                    try_encode_field_initial_condition(ctx, field, field_at_0)?
+                else {
+                    continue;
+                };
                 if active_slots.contains(&(entity.name.clone(), slot)) {
-                    constraints.push(default_holds);
+                    constraints.push(initial_condition);
                 } else if let Some(SmtValue::Bool(active)) = pool.active_at(&entity.name, slot, 0) {
-                    constraints.push(smt::bool_implies(active, &default_holds));
+                    constraints.push(smt::bool_implies(active, &initial_condition));
                 }
             }
         }
     }
 
     Ok(constraints)
+}
+
+fn try_encode_field_initial_condition(
+    mut ctx: SlotEncodeCtx<'_>,
+    field: &IRField,
+    initial_value: &SmtValue,
+) -> Result<Option<Bool>, String> {
+    if let Some(predicate) = &field.initial_constraint {
+        ctx.params.insert("$".to_owned(), initial_value.clone());
+        ctx.params.insert(field.name.clone(), initial_value.clone());
+        return match try_encode_slot_expr(&ctx, predicate, 0)? {
+            SmtValue::Bool(condition) => Ok(Some(condition)),
+            _ => Err(format!(
+                "initial constraint for `{}` must be boolean",
+                field.name
+            )),
+        };
+    }
+    let Some(default) = &field.default else {
+        return Ok(None);
+    };
+    let value = try_encode_field_default_expr(&ctx, default, &field.ty, 0)?;
+    smt::smt_eq(initial_value, &value).map(Some)
 }
 
 fn try_encode_field_default_expr(

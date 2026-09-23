@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 // - witness_replay: replayable operational counterexample evidence.
 // Future mechanical slices should follow feature boundaries such as
 // explicit_state, collections, theorem_dispatch, temporal, and solver_selection.
+mod explicit_routing;
 mod witness_replay;
 
 // NOTE: I don't know if I like having a separate file for this, but I'm not sure

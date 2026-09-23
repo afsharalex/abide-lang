@@ -1097,6 +1097,120 @@ fn entity_field_initial_constraints_apply_defaults_to_explicit_active_slots() {
     );
 }
 
+fn initial_zero_constraint(binding: &str) -> IRExpr {
+    IRExpr::BinOp {
+        op: "OpEq".to_owned(),
+        left: Box::new(IRExpr::Var {
+            name: binding.to_owned(),
+            ty: IRType::Int,
+            span: None,
+        }),
+        right: Box::new(IRExpr::Lit {
+            ty: IRType::Int,
+            value: LitVal::Int { value: 0 },
+            span: None,
+        }),
+        ty: IRType::Bool,
+        span: None,
+    }
+}
+
+#[test]
+fn system_initial_predicates_restrict_only_the_initial_value() {
+    for binding in ["$", "screen"] {
+        let mut system = make_system_with_int_fields();
+        system.fields[0].initial_constraint = Some(initial_zero_constraint(binding));
+        let vctx = make_vctx();
+        let pool = create_slot_pool_with_systems(&[], &HashMap::new(), 1, &[system.clone()]);
+        let constraints = try_system_field_initial_constraints(&pool, &vctx, &system)
+            .expect("encode system initialization");
+        for (initial, expected) in [(-1, SatResult::Unsat), (0, SatResult::Sat)] {
+            let solver = AbideSolver::new();
+            for constraint in &constraints {
+                solver.assert(constraint);
+            }
+            solver.assert(
+                &smt::smt_eq(
+                    pool.system_field_at("Ui", "screen", 0).unwrap(),
+                    &smt::int_val(initial),
+                )
+                .unwrap(),
+            );
+            solver.assert(
+                &smt::smt_eq(
+                    pool.system_field_at("Ui", "screen", 1).unwrap(),
+                    &smt::int_val(7),
+                )
+                .unwrap(),
+            );
+            assert_eq!(
+                solver.check(),
+                expected,
+                "binding={binding}, initial={initial}"
+            );
+        }
+    }
+}
+
+#[test]
+fn entity_initial_predicates_restrict_only_active_initial_slots() {
+    for binding in ["$", "total"] {
+        let mut entity = make_order_entity();
+        entity.fields[2].initial_constraint = Some(initial_zero_constraint(binding));
+        let vctx = make_vctx();
+        let pool = create_slot_pool(
+            &[entity.clone()],
+            &HashMap::from([("Order".to_owned(), 1)]),
+            1,
+        );
+        for (explicit, active, initial, expected) in [
+            (true, true, -1, SatResult::Unsat),
+            (false, true, -1, SatResult::Unsat),
+            (false, false, -1, SatResult::Sat),
+            (true, true, 0, SatResult::Sat),
+        ] {
+            let slots = if explicit {
+                HashSet::from([("Order".to_owned(), 0)])
+            } else {
+                HashSet::new()
+            };
+            let constraints =
+                try_entity_field_initial_constraints(&pool, &vctx, &[entity.clone()], &slots)
+                    .expect("encode entity initialization");
+            let solver = AbideSolver::new();
+            for constraint in &constraints {
+                solver.assert(constraint);
+            }
+            solver.assert(
+                &smt::smt_eq(
+                    pool.active_at("Order", 0, 0).unwrap(),
+                    &smt::bool_val(active),
+                )
+                .unwrap(),
+            );
+            solver.assert(
+                &smt::smt_eq(
+                    pool.field_at("Order", 0, "total", 0).unwrap(),
+                    &smt::int_val(initial),
+                )
+                .unwrap(),
+            );
+            solver.assert(
+                &smt::smt_eq(
+                    pool.field_at("Order", 0, "total", 1).unwrap(),
+                    &smt::int_val(7),
+                )
+                .unwrap(),
+            );
+            assert_eq!(
+                solver.check(),
+                expected,
+                "binding={binding}, explicit={explicit}, active={active}, initial={initial}"
+            );
+        }
+    }
+}
+
 #[test]
 fn store_active_cardinality_constraints_allow_empty_capacity() {
     let entity = make_order_entity();

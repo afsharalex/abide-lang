@@ -1,0 +1,127 @@
+use super::*;
+
+fn growing_counter(entity: bool, constrained: bool, property_holds: bool) -> IRProgram {
+    let initialization = if constrained { "where $ == 0" } else { "= 0" };
+    let (declarations, population, property) = if entity {
+        (
+            format!(
+                "entity Counter {{ value: int {initialization} }}
+                 system Inc(counters: Store<Counter>) {{
+                   command inc(c: Counter) {{ c.value' = c.value + 1 }}
+                 }}"
+            ),
+            "store counters: Counter[1..1] let inc = Inc { counters: counters }",
+            "all c: Counter | c.value >= 0",
+        )
+    } else {
+        (
+            format!(
+                "system Inc {{ value: int {initialization}
+                   command inc() {{ value' = value + 1 }}
+                 }}"
+            ),
+            "let inc = Inc {}",
+            "value >= 0",
+        )
+    };
+    let property = if property_holds {
+        property.to_owned()
+    } else {
+        property.replace(">= 0", ">= 1")
+    };
+    lower_source_file(
+        "growing_counter.ab",
+        &format!(
+            "module T\n{declarations}\n
+             verify nonnegative [depth: 3] {{
+               assume {{ {population} stutter }}
+               assert always ({property})
+             }}"
+        ),
+    )
+}
+
+fn assert_exhaustive_route_declined(entity: bool, constrained: bool) {
+    let ir = growing_counter(entity, constrained, true);
+    let vctx = VerifyContext::from_ir(&ir);
+    let defs = defenv::DefEnv::from_ir(&ir);
+    let result = explicit::try_check_verify_block_explicit(
+        &ir,
+        &vctx,
+        &defs,
+        &ir.verifies[0],
+        &VerifyConfig::default(),
+        // An expired deadline makes accidentally entering search fail immediately.
+        // Unsupported exhaustive domains must decline before search starts.
+        Some(std::time::Instant::now()),
+    );
+    assert!(
+        result.is_none(),
+        "initialization does not bound reachable integers; expected route decline, got {result:?}"
+    );
+}
+
+#[test]
+fn exhaustive_explicit_declines_defaulted_system_integer() {
+    assert_exhaustive_route_declined(false, false);
+}
+
+#[test]
+fn exhaustive_explicit_declines_defaulted_entity_integer() {
+    assert_exhaustive_route_declined(true, false);
+}
+
+#[test]
+fn exhaustive_explicit_declines_initially_constrained_system_integer() {
+    assert_exhaustive_route_declined(false, true);
+}
+
+#[test]
+fn exhaustive_explicit_declines_initially_constrained_entity_integer() {
+    assert_exhaustive_route_declined(true, true);
+}
+
+#[test]
+fn bounded_integer_routing_preserves_initial_values_and_checks_properties() {
+    for entity in [false, true] {
+        for constrained in [false, true] {
+            for property_holds in [false, true] {
+                let ir = growing_counter(entity, constrained, property_holds);
+                let vctx = VerifyContext::from_ir(&ir);
+                let defs = defenv::DefEnv::from_ir(&ir);
+                let config = VerifyConfig {
+                    bounded_only: true,
+                    ..short_solver_regression_config()
+                };
+                let results = if constrained {
+                    // Constrained integers use symbolic domains, whose arithmetic
+                    // the explicit engine declines; check the bounded fallback.
+                    verify_all(&ir, &config)
+                } else {
+                    vec![explicit::try_check_verify_block_explicit(
+                        &ir,
+                        &vctx,
+                        &defs,
+                        &ir.verifies[0],
+                        &config,
+                        Some(std::time::Instant::now() + std::time::Duration::from_secs(2)),
+                    )
+                    .expect("bounded defaulted integers remain supported by explicit search")]
+                };
+                assert_eq!(results.len(), 1, "expected one obligation: {results:?}");
+                let result = &results[0];
+                if property_holds {
+                    assert!(
+                        matches!(result, VerificationResult::Checked { depth: 3, .. }),
+                        "bounded exploration must check initialized integers (entity={entity}, constrained={constrained}): {result:?}"
+                    );
+                } else {
+                    assert!(
+                        matches!(result, VerificationResult::Counterexample { .. }),
+                        "initial zero must refute value >= 1 (entity={entity}, constrained={constrained}): {result:?}"
+                    );
+                }
+            }
+        }
+    }
+}

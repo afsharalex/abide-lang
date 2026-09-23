@@ -85,8 +85,6 @@ struct ExplicitFieldRef {
     system: String,
     field: String,
     ty: IRType,
-    default: Option<IRExpr>,
-    initial_constraint: Option<IRExpr>,
 }
 
 #[derive(Clone)]
@@ -409,8 +407,6 @@ impl<'a> ExplicitModel<'a> {
                     system: sys.name.clone(),
                     field: field.name.clone(),
                     ty: field.ty.clone(),
-                    default: field.default.clone(),
-                    initial_constraint: field.initial_constraint.clone(),
                 });
                 system_field_indices
                     .insert(qualified_system_field_name(&sys.name, &field.name), idx);
@@ -766,21 +762,17 @@ impl<'a> ExplicitModel<'a> {
         if self.steps.is_empty() {
             return false;
         }
-        self.system_fields.iter().any(|field| {
-            is_unbounded_explicit_int_field(
-                &field.ty,
-                field.default.as_ref(),
-                field.initial_constraint.as_ref(),
-            )
-        }) || self.entity_specs.iter().any(|spec| {
-            spec.fields.iter().any(|field| {
-                is_unbounded_explicit_int_field(
-                    &field.ty,
-                    field.default.as_ref(),
-                    field.initial_constraint.as_ref(),
-                )
+        // Defaults and initial constraints bound only the initial state. Until
+        // transition-preserved integer bounds are established, decline exhaustive
+        // search even for guarded or refined integer fields.
+        self.system_fields
+            .iter()
+            .any(|field| matches!(explicit_runtime_type(&field.ty), IRType::Int))
+            || self.entity_specs.iter().any(|spec| {
+                spec.fields
+                    .iter()
+                    .any(|field| matches!(explicit_runtime_type(&field.ty), IRType::Int))
             })
-        })
     }
 
     fn state_satisfies_extern_assumptions(&self, state: &ExplicitState) -> Result<bool, String> {
@@ -1964,7 +1956,7 @@ pub(super) fn try_check_verify_block_explicit(
         }
         Err(_) => return None,
     };
-    if model.has_unbounded_int_state() {
+    if !config.bounded_only && model.has_unbounded_int_state() {
         return None;
     }
 
@@ -2329,7 +2321,7 @@ fn system_field_initial_values(field: &IRField) -> Result<Vec<ExplicitValue>, St
         if let Some(values) = unconstrained_finite_initial_values(field)? {
             return Ok(values);
         }
-        if is_unbounded_explicit_int_field(
+        if has_unconstrained_int_initial_value(
             &field.ty,
             field.default.as_ref(),
             field.initial_constraint.as_ref(),
@@ -2465,7 +2457,7 @@ fn field_initial_values(
         if let Some(values) = unconstrained_finite_initial_values(field)? {
             return Ok(values);
         }
-        if is_unbounded_explicit_int_field(
+        if has_unconstrained_int_initial_value(
             &field.ty,
             field.default.as_ref(),
             field.initial_constraint.as_ref(),
@@ -6814,7 +6806,7 @@ fn explicit_runtime_type(ty: &IRType) -> &IRType {
     current
 }
 
-fn is_unbounded_explicit_int_field(
+fn has_unconstrained_int_initial_value(
     ty: &IRType,
     default: Option<&IRExpr>,
     initial_constraint: Option<&IRExpr>,
@@ -8250,8 +8242,6 @@ mod tests {
                 system: "Billing".to_owned(),
                 field: "charged".to_owned(),
                 ty: IRType::Bool,
-                default: None,
-                initial_constraint: None,
             }],
             system_field_indices: system_fields.clone(),
             entity_specs: vec![],
@@ -8433,8 +8423,6 @@ mod tests {
                 system: "Audit".to_owned(),
                 field: "recorded".to_owned(),
                 ty: IRType::Bool,
-                default: None,
-                initial_constraint: None,
             }],
             system_field_indices: system_fields,
             entity_specs,

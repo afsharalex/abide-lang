@@ -9727,12 +9727,14 @@ fn deep_dead_state_not_proved() {
 fn nondet_in_explores_all_values() {
     let results = verify_file("tests/fixtures/nondet_defaults.ab");
     let r = results.iter().find(|r| match r {
-        abide::verify::VerificationResult::Proved { name, .. } => name == "in_explores_all",
+        abide::verify::VerificationResult::Checked { name, depth: 3, .. } => {
+            name == "in_explores_all"
+        }
         _ => false,
     });
     assert!(
         r.is_some(),
-        "in_explores_all should be PROVED (got: {results:?})"
+        "in_explores_all should be CHECKED at depth 3 (got: {results:?})"
     );
 }
 
@@ -9740,12 +9742,14 @@ fn nondet_in_explores_all_values() {
 fn nondet_where_constrains() {
     let results = verify_file("tests/fixtures/nondet_defaults.ab");
     let r = results.iter().find(|r| match r {
-        abide::verify::VerificationResult::Proved { name, .. } => name == "where_constrains",
+        abide::verify::VerificationResult::Checked { name, depth: 3, .. } => {
+            name == "where_constrains"
+        }
         _ => false,
     });
     assert!(
         r.is_some(),
-        "where_constrains should be PROVED (got: {results:?})"
+        "where_constrains should be CHECKED at depth 3 (got: {results:?})"
     );
 }
 
@@ -9753,14 +9757,14 @@ fn nondet_where_constrains() {
 fn nondet_deterministic_regression() {
     let results = verify_file("tests/fixtures/nondet_defaults.ab");
     let r = results.iter().find(|r| match r {
-        abide::verify::VerificationResult::Proved { name, .. } => {
+        abide::verify::VerificationResult::Checked { name, depth: 3, .. } => {
             name == "deterministic_regression"
         }
         _ => false,
     });
     assert!(
         r.is_some(),
-        "deterministic_regression should be PROVED (got: {results:?})"
+        "deterministic_regression should be CHECKED at depth 3 (got: {results:?})"
     );
 }
 
@@ -9818,15 +9822,17 @@ fn nondet_in_wrong_type_rejected() {
 
 #[test]
 fn nondet_where_false_vacuous_bmc() {
-    // `where false` makes entity uncreatable — BMC should be vacuously PROVED.
+    // `where false` makes entity uncreatable — bounded checking should be vacuously CHECKED.
     let results = verify_file("tests/fixtures/nondet_where_false.ab");
     let r = results.iter().find(|r| match r {
-        abide::verify::VerificationResult::Proved { name, .. } => name == "where_false_vacuous",
+        abide::verify::VerificationResult::Checked { name, depth: 3, .. } => {
+            name == "where_false_vacuous"
+        }
         _ => false,
     });
     assert!(
         r.is_some(),
-        "where_false_vacuous should be PROVED (got: {results:?})"
+        "where_false_vacuous should be CHECKED at depth 3 (got: {results:?})"
     );
 }
 
@@ -10189,6 +10195,66 @@ verify choose_can_hit_seven {
         ),
         "bounded int choose in a transition must not be silently fixed to 0 and reported as success: got {result:?}"
     );
+}
+
+#[test]
+fn cli_growing_initialized_integer_is_checked_within_requested_depth() {
+    assert_cli_growing_integer_is_checked("= 0");
+}
+
+#[test]
+fn cli_growing_initially_constrained_integer_is_checked_within_requested_depth() {
+    assert_cli_growing_integer_is_checked("where $ == 0");
+}
+
+fn assert_cli_growing_integer_is_checked(initialization: &str) {
+    // An initial value is not a finite reachable domain (abide-cat8).
+    let source = r"module CounterExample
+system Counter {
+  total: int = 0
+  command inc() { total' = total + 1 }
+}
+verify nonnegative [depth: 3] {
+  assume { let counter = Counter {} stutter }
+  assert always total >= 0
+}
+";
+    let source = source.replace("int = 0", &format!("int {initialization}"));
+    let dir = tempfile::tempdir().expect("tempdir");
+    let spec_path = dir.path().join("growing_counter.ab");
+    std::fs::write(&spec_path, source).expect("write spec");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_abide"))
+        .args([
+            "verify",
+            spec_path.to_str().expect("utf8 spec path"),
+            "--timeout",
+            "2",
+            "--report",
+            "json",
+            dir.path().to_str().expect("utf8 report dir"),
+        ])
+        .output()
+        .expect("run verify");
+    assert!(
+        output.status.success(),
+        "a growing initialized counter should complete bounded verification: stdout={}, stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.path().join("growing_counter.report.json"))
+            .expect("read report"),
+    )
+    .expect("valid JSON report");
+    let results = report["results"].as_array().expect("results array");
+    assert_eq!(
+        results.len(),
+        1,
+        "expected exactly one obligation: {report}"
+    );
+    assert_eq!(results[0]["name"], "nonnegative");
+    assert_eq!(results[0]["kind"], "checked", "{report}");
+    assert_eq!(results[0]["depth"], 3, "{report}");
 }
 
 #[test]

@@ -216,21 +216,20 @@ pub fn try_system_field_initial_constraints(
     let empty_ept: HashMap<String, String> = HashMap::new();
     let mut constraints = Vec::new();
     for field in &system.fields {
-        if let Some(ref default_expr) = field.default {
-            if let Some(var_at_0) = pool.system_field_at(&system.name, &field.name, 0) {
-                let ctx = SlotEncodeCtx {
-                    pool,
-                    vctx,
-                    entity: "",
-                    slot: 0,
-                    params: HashMap::new(),
-                    bindings: HashMap::new(),
-                    system_name: &system.name,
-                    entity_param_types: &empty_ept,
-                    store_param_types: &empty_ept,
-                };
-                let val = try_encode_slot_expr(&ctx, default_expr, 0)?;
-                constraints.push(smt::smt_eq(var_at_0, &val)?);
+        if let Some(var_at_0) = pool.system_field_at(&system.name, &field.name, 0) {
+            let ctx = SlotEncodeCtx {
+                pool,
+                vctx,
+                entity: "",
+                slot: 0,
+                params: HashMap::new(),
+                bindings: HashMap::new(),
+                system_name: &system.name,
+                entity_param_types: &empty_ept,
+                store_param_types: &empty_ept,
+            };
+            if let Some(condition) = try_encode_field_initial_condition(ctx, field, var_at_0)? {
+                constraints.push(condition);
             }
         }
     }
