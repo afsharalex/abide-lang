@@ -5348,16 +5348,11 @@ fn eval_expr_with_store_ranges(
     match expr {
         IRExpr::Lit { value, .. } => match value {
             LitVal::Int { value } => Ok(ExplicitValue::Int(*value)),
-            LitVal::Real { value } | LitVal::Float { value } => {
-                // Quantize to the shared canonical real scale so explicit-state
-                // equality/comparison agrees with the SMT backend and the
-                // simulator (which both quantize via abide_core::arith); without
-                // this, `0.1234567` and `0.123456` differ here but are equal
-                // after SMT quantization.
-                Ok(ExplicitValue::Real(
-                    abide_core::arith::canonical_real(*value).to_string(),
-                ))
-            }
+            LitVal::Real { value } => Ok(ExplicitValue::Real(value.to_string())),
+            // Legacy float evaluation is tracked separately from exact real literals.
+            LitVal::Float { value } => Ok(ExplicitValue::Real(
+                abide_core::arith::canonical_real(*value).to_string(),
+            )),
             LitVal::Bool { value } => Ok(ExplicitValue::Bool(*value)),
             LitVal::Str { value } => Ok(ExplicitValue::Str(value.clone())),
         },
@@ -6613,10 +6608,10 @@ fn compare_ints(op: &str, left: i64, right: i64) -> Result<bool, String> {
 
 fn compare_reals(op: &str, left: &str, right: &str) -> Result<bool, String> {
     let left = left
-        .parse::<f64>()
+        .parse::<abide_core::real::Real>()
         .map_err(|_| format!("invalid explicit-state real literal `{left}`"))?;
     let right = right
-        .parse::<f64>()
+        .parse::<abide_core::real::Real>()
         .map_err(|_| format!("invalid explicit-state real literal `{right}`"))?;
     match op {
         "<" | "OpLt" => Ok(left < right),
@@ -7349,11 +7344,24 @@ mod tests {
     }
 
     #[test]
-    fn real_literal_eval_is_quantized_to_canonical_scale() {
+    fn real_comparison_preserves_values_beyond_binary64_precision() {
+        assert_eq!(
+            compare_reals("OpLt", "9007199254740993.25", "9007199254740993.5"),
+            Ok(true)
+        );
+        assert_eq!(
+            compare_reals("OpGe", "9007199254740993.25", "9007199254740993.5"),
+            Ok(false)
+        );
+        assert_eq!(
+            compare_reals("OpLt", "1/3", "0.3333333333333333334"),
+            Ok(true)
+        );
+    }
+
+    #[test]
+    fn real_literal_eval_preserves_exact_decimal_precision() {
         use std::collections::HashMap;
-        // A real beyond six decimals quantizes to the shared canonical scale,
-        // so explicit-state equality agrees with the SMT backend (which
-        // quantizes via abide_core::arith) instead of comparing full f64 text.
         let state = ExplicitState {
             system_values: vec![],
             entity_slots: vec![],
@@ -7362,14 +7370,16 @@ mod tests {
         let fields = HashMap::new();
         let vals = HashMap::new();
         let slots = HashMap::new();
-        let real_lit = |v: f64| IRExpr::Lit {
+        let real_lit = |v: &str| IRExpr::Lit {
             ty: IRType::Real,
-            value: LitVal::Real { value: v },
+            value: LitVal::Real {
+                value: v.parse().unwrap(),
+            },
             span: None,
         };
         let a = eval_expr(
             &state,
-            &real_lit(0.123_456_7),
+            &real_lit("0.1234567"),
             None,
             &fields,
             &specs,
@@ -7379,7 +7389,7 @@ mod tests {
         .unwrap();
         let b = eval_expr(
             &state,
-            &real_lit(0.123_456),
+            &real_lit("0.123456"),
             None,
             &fields,
             &specs,
@@ -7387,8 +7397,11 @@ mod tests {
             &slots,
         )
         .unwrap();
-        assert_eq!(a, b, "quantized reals must be equal in explicit-state");
-        assert_eq!(eval_eq(a, b), Ok(ExplicitValue::Bool(true)));
+        assert_ne!(
+            a, b,
+            "distinct decimals must stay distinct in explicit-state"
+        );
+        assert_eq!(eval_eq(a, b), Ok(ExplicitValue::Bool(false)));
     }
 
     fn bool_lit(value: bool) -> IRExpr {

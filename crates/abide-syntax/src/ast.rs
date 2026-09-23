@@ -535,7 +535,7 @@ pub struct ExternDecl {
 #[derive(Debug, Clone)]
 pub enum InterfaceItem {
     /// Command signature.
-    Command(CommandDecl),
+    Command(Box<CommandDecl>),
     /// Query signature.
     QuerySig(QuerySigDecl),
     /// Parser error recovery placeholder.
@@ -1112,7 +1112,7 @@ pub enum InvocArg {
         span: Span,
     },
     Real {
-        value: f64,
+        value: abide_core::real::Real,
         span: Span,
     },
     Float {
@@ -1365,7 +1365,7 @@ pub enum ExprKind {
     TupleLit(Vec<Expr>),
     Var(String),
     Int(i64),
-    Real(f64),
+    Real(abide_core::real::Real),
     Float(String),
     Str(String),
     True,

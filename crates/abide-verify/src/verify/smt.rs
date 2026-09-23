@@ -1058,6 +1058,11 @@ pub fn bool_val(v: bool) -> SmtValue {
     SmtValue::Bool(backend!(bool_const, v))
 }
 
+/// Create a Real literal without narrowing its checked rational components.
+pub fn real_literal(value: abide_core::real::Real) -> SmtValue {
+    SmtValue::Real(backend!(exact_real_val, value))
+}
+
 /// Create a Real constant from numerator/denominator.
 pub fn real_val(num: i64, den: i64) -> SmtValue {
     SmtValue::Real(backend!(real_val, num, den))

@@ -329,10 +329,12 @@ fn int_lit(value: i64) -> IRExpr {
     }
 }
 
-fn real_lit(value: f64) -> IRExpr {
+fn real_lit(value: &str) -> IRExpr {
     IRExpr::Lit {
         ty: IRType::Real,
-        value: LitVal::Real { value },
+        value: LitVal::Real {
+            value: value.parse().unwrap(),
+        },
         span: None,
     }
 }
@@ -688,11 +690,34 @@ fn sygus_expr_encoder_accepts_operator_alias_spellings() {
 }
 
 #[test]
+fn sygus_real_literals_preserve_exact_numerators_and_denominators() {
+    let tm = Cvc5Tm::new();
+    for (literal, rational) in [
+        ("0.0000009", "9/10000000"),
+        ("9007199254740993.25", "36028797018963973/4"),
+        (
+            "123456789012345678901234567890.25",
+            "493827156049382715604938271561/4",
+        ),
+    ] {
+        let term = encode_expr(
+            &tm,
+            &real_lit(literal),
+            &HashMap::new(),
+            &EnumCatalog::new(),
+        )
+        .unwrap();
+        assert!(term.is_real_value());
+        assert_eq!(term.real_value(), rational);
+    }
+}
+
+#[test]
 fn sygus_expr_encoder_supports_real_literals_and_arithmetic() {
     let tm = Cvc5Tm::new();
     let vars = HashMap::new();
     let enum_catalog = EnumCatalog::new();
-    let expr = bin_expr("OpDiv", real_lit(3.0), real_lit(2.0), IRType::Real);
+    let expr = bin_expr("OpDiv", real_lit("3.0"), real_lit("2.0"), IRType::Real);
 
     encode_expr(&tm, &expr, &vars, &enum_catalog)
         .unwrap_or_else(|err| panic!("real literal arithmetic should encode: {err}"));
@@ -1499,7 +1524,7 @@ fn sygus_system_step_supports_real_fields_and_arithmetic() {
     system.fields = vec![IRField {
         name: "balance".to_owned(),
         ty: IRType::Real,
-        default: Some(real_lit(0.0)),
+        default: Some(real_lit("0.0")),
         initial_constraint: None,
     }];
     system.actions = vec![IRSystemAction {
@@ -1524,7 +1549,7 @@ fn sygus_system_step_supports_real_fields_and_arithmetic() {
                         ty: IRType::Real,
                         span: None,
                     },
-                    real_lit(1.5),
+                    real_lit("1.5"),
                     IRType::Real,
                 ),
                 IRType::Bool,

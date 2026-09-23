@@ -1769,12 +1769,7 @@ pub(super) fn encode_pure_lit(
     match value {
         LitVal::Int { value } => Ok(smt::int_val(*value)),
         LitVal::Bool { value } => Ok(smt::bool_val(*value)),
-        LitVal::Real { value } => {
-            // Canonical real semantics: quantize to the shared millionth scale
-            // so the SMT encoding matches the concrete witness (abide_core::arith).
-            let (num, den) = abide_core::arith::real_to_rational(*value);
-            Ok(smt::real_val(num, den))
-        }
+        LitVal::Real { value } => Ok(smt::real_literal(*value)),
         // `float` is IEEE-754 binary64, a distinct sort from `real` (DDR-059).
         LitVal::Float { value } => Ok(smt::float_lit(*value)),
         LitVal::Str { value } => {
@@ -2138,7 +2133,12 @@ mod tests {
             Ok(SmtValue::Bool(_))
         ));
         assert!(matches!(
-            encode_pure_lit(&LitVal::Real { value: 1.5 }, &IRType::Real),
+            encode_pure_lit(
+                &LitVal::Real {
+                    value: "1.5".parse().unwrap()
+                },
+                &IRType::Real
+            ),
             Ok(SmtValue::Real(_))
         ));
         assert!(matches!(
@@ -2174,6 +2174,22 @@ mod tests {
             encode_ite(&cond, &smt::int_val(1), &smt::bool_val(false)),
             Ok(SmtValue::Dynamic(_))
         ));
+    }
+
+    #[test]
+    fn real_literal_encoding_keeps_seventh_decimal_place() {
+        let encoded = encode_pure_lit(
+            &LitVal::Real {
+                value: "0.0000009".parse().unwrap(),
+            },
+            &IRType::Real,
+        )
+        .unwrap();
+        let solver = smt::AbideSolver::new();
+        solver.assert(smt::bool_not(
+            &smt::smt_eq(&encoded, &smt::real_val(9, 10_000_000)).unwrap(),
+        ));
+        assert_eq!(solver.check(), smt::SatResult::Unsat);
     }
 
     #[test]

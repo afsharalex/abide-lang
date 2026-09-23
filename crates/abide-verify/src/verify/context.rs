@@ -964,7 +964,8 @@ fn default_pattern_to_string(pattern: &IRPattern) -> Option<String> {
 fn lit_value_to_string(value: &LitVal) -> String {
     match value {
         LitVal::Int { value } => value.to_string(),
-        LitVal::Real { value } | LitVal::Float { value } => value.to_string(),
+        LitVal::Real { value } => value.to_string(),
+        LitVal::Float { value } => value.to_string(),
         LitVal::Bool { value } => value.to_string(),
         LitVal::Str { value } => format!("{value:?}"),
     }

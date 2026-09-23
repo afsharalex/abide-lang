@@ -97,19 +97,12 @@ pub fn neg(a: i64) -> IntResult {
     a.checked_neg().ok_or(IntArithError::Overflow("negation"))
 }
 
-/// Fixed-point scale for the canonical real-number semantics: real (and IEEE
-/// `float`) literals are represented in millionths — six decimal places, with
-/// the seventh and beyond truncated toward zero (see [`real_to_rational`]).
-/// Every backend shares this scale so the SMT encoding and the concrete witness
-/// agree on a literal's value instead of one truncating where the other keeps
-/// full `f64` precision.
+/// Legacy scale retained only for the explicit evaluator's float approximation.
+/// Exact real literals use [`crate::real::Real`] and do not pass through it.
 pub const REAL_SCALE: i64 = 1_000_000;
 
-/// Convert a real literal to the canonical rational `(numerator, REAL_SCALE)`
-/// the SMT backends encode. The value is scaled by [`REAL_SCALE`] and
-/// **truncated toward zero** to an integer numerator; the `f64`→`i64` cast also
-/// saturates (Rust semantics), so a non-finite or out-of-range value yields a
-/// saturated/zero numerator rather than panicking.
+/// Legacy binary64-to-fixed-point conversion used by the float approximation.
+/// This is not the semantics of source `real` literals.
 #[must_use]
 pub fn real_to_rational(value: f64) -> (i64, i64) {
     #[allow(clippy::cast_possible_truncation)]
@@ -117,9 +110,8 @@ pub fn real_to_rational(value: f64) -> (i64, i64) {
     (scaled, REAL_SCALE)
 }
 
-/// The canonical real value: `value` quantized to [`REAL_SCALE`]. The concrete
-/// evaluators apply this to a real literal so a witnessed real matches the
-/// quantized value the SMT model reasons about.
+/// Legacy approximation retained for the explicit float evaluator.
+/// Source `real` literals and their witnesses never use this path.
 #[must_use]
 pub fn canonical_real(value: f64) -> f64 {
     let (num, den) = real_to_rational(value);
@@ -205,14 +197,13 @@ mod tests {
     }
 
     #[test]
-    fn real_literals_quantize_to_the_shared_scale() {
+    fn legacy_float_approximation_remains_unchanged() {
         // Exactly representable reals are unchanged.
         assert_eq!(real_to_rational(0.5), (500_000, REAL_SCALE));
         assert_eq!(real_to_rational(1.5), (1_500_000, REAL_SCALE));
         assert_eq!(real_to_rational(-0.25), (-250_000, REAL_SCALE));
         assert_eq!(real_to_rational(0.0), (0, REAL_SCALE));
-        // Beyond six decimals the value is truncated toward zero — the same
-        // quantization the SMT backend applies — and `canonical_real` reflects it.
+        // Preserve the existing float approximation until its separate repair.
         assert_eq!(real_to_rational(0.123_456_7), (123_456, REAL_SCALE));
         assert!((canonical_real(0.123_456_7) - 0.123_456).abs() < 1e-9);
         // Non-finite / out-of-range inputs saturate instead of panicking.

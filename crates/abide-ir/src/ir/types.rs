@@ -878,15 +878,15 @@ pub struct IRRelCompBinding {
 /// Literal value carried by [`IRExpr::Lit`].
 ///
 /// `Real` and `Float` are split because Abide treats them as separate
-/// numeric types: `Real` is exact, `Float` is IEEE-754. They are both
-/// stored as `f64` here, with disambiguation by the variant tag.
+/// numeric types: `Real` is exact, `Float` is IEEE-754. They are
+/// stored as a checked exact rational and binary64 respectively.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "tag")]
 pub enum LitVal {
     /// Integer literal.
     Int { value: i64 },
     /// Real-number literal.
-    Real { value: f64 },
+    Real { value: abide_core::real::Real },
     /// IEEE float literal.
     Float { value: f64 },
     /// Boolean literal.

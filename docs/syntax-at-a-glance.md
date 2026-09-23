@@ -24,6 +24,24 @@ struct Address {
 type Positive = int { $ > 0 }
 ```
 
+### Numeric literals
+
+Unsuffixed decimals denote exact `real` values: `0.0000009` is nonzero, and
+`9007199254740993.25` retains its fractional part. A decimal with an `f` suffix,
+such as `0.5f`, is a separate binary64 `float` literal.
+
+The compiler currently stores real literals as checked rational numbers with
+signed 128-bit components. After removing trailing fractional zeros, both the
+integer coefficient (the digits with the decimal point removed) and the
+power-of-ten denominator must fit that range before reduction. Literals outside
+this range produce an error rather than rounding or saturating. Scientific
+notation and non-finite real literals are not supported.
+
+Solver arithmetic is exact. Concrete simulation uses checked rational arithmetic
+and reports overflow when an intermediate value exceeds its range. Explicit
+counterexample replay supports real literal equality and ordering, but currently
+rejects real state fields and real arithmetic operations it cannot evaluate.
+
 ## Entities and actions
 
 ```abide

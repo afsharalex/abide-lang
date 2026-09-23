@@ -2946,27 +2946,15 @@ fn expr_kind(expr: &IRExpr) -> &'static str {
     }
 }
 
-/// Build a `Real` witness value, quantizing the literal to the shared canonical
-/// real scale (`abide_core::arith`) so the concrete witness matches the value
-/// the SMT backend reasons about.
-fn real_witness_value(value: f64) -> WitnessValue {
-    WitnessValue::Real(normalize_float(abide_core::arith::canonical_real(value)))
+/// Build a witness from the exact source-denoted real value.
+fn real_witness_value(value: abide_core::real::Real) -> WitnessValue {
+    WitnessValue::Real(value.to_string())
 }
 
-/// Build a `Float` witness value, quantized to the shared canonical real scale
-/// (the SMT backend encodes `float` literals with the same quantization).
+/// Build an IEEE-754 binary64 witness value.
 fn float_witness_value(value: f64) -> WitnessValue {
-    // `float` is IEEE-754 binary64 (DDR-059): keep the actual f64, not the
-    // quantized rational used for `real`.
+    // Preserve the actual binary64 value.
     float_witness(value)
-}
-
-fn normalize_float(value: f64) -> String {
-    if value.fract() == 0.0 {
-        format!("{value:.0}")
-    } else {
-        value.to_string()
-    }
 }
 
 fn render_value(value: &WitnessValue) -> String {
@@ -3113,22 +3101,13 @@ mod tests {
     }
 
     #[test]
-    fn real_literal_witness_is_quantized_to_canonical_scale() {
-        // A real beyond six decimals is truncated to the shared canonical scale
-        // so the concrete witness matches the value the SMT backend encodes.
-        let WitnessValue::Real(rendered) = real_witness_value(0.123_456_7) else {
-            panic!("expected a real witness value");
-        };
-        let parsed: f64 = rendered.parse().expect("real renders as a number");
-        assert!(
-            (parsed - 0.123_456).abs() < 1e-9,
-            "real should quantize to 0.123456, got {rendered}"
-        );
-        // Exactly representable reals are unchanged.
-        assert_eq!(
-            real_witness_value(0.5),
-            WitnessValue::Real("0.5".to_owned())
-        );
+    fn real_literal_witness_preserves_exact_decimal_value() {
+        for value in ["0.0000009", "0.1234567", "9007199254740993.25", "0.5"] {
+            assert_eq!(
+                real_witness_value(value.parse().unwrap()),
+                WitnessValue::Real(value.to_owned())
+            );
+        }
     }
 
     #[test]

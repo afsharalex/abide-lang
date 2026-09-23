@@ -3257,7 +3257,9 @@ fn try_encode_slot_expr_supports_collections_bindings_and_store_quantifiers() {
     assert_eq!(forall_solver.check(), SatResult::Sat);
 
     assert_value_eq(
-        &super::expr::encode_slot_literal(&LitVal::Real { value: 1.25 }),
+        &super::expr::encode_slot_literal(&LitVal::Real {
+            value: "1.25".parse().unwrap(),
+        }),
         &smt::real_val(1_250_000, 1_000_000),
     );
 }

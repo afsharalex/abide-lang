@@ -461,6 +461,7 @@ pub trait SolverBackend {
 
     // ── Real operations ─────────────────────────────────────────────
     fn real_val(ctx: &Self::Context, num: i64, den: i64) -> Self::Real;
+    fn exact_real_val(ctx: &Self::Context, value: abide_core::real::Real) -> Self::Real;
     fn real_var(ctx: &Self::Context, name: &str) -> Self::Real;
     fn real_add(ctx: &Self::Context, args: &[&Self::Real]) -> Self::Real;
     fn real_sub(ctx: &Self::Context, args: &[&Self::Real]) -> Self::Real;
@@ -870,6 +871,12 @@ impl SolverBackend for Z3Backend {
 
     fn real_val(_ctx: &Self::Context, num: i64, den: i64) -> Z3Real {
         Z3Real::from_rational(num, den)
+    }
+
+    fn exact_real_val(_ctx: &Self::Context, value: abide_core::real::Real) -> Z3Real {
+        let (num, den) = value.parts();
+        Z3Real::from_rational_str(&num.to_string(), &den.to_string())
+            .expect("checked rational forms a valid Z3 real literal")
     }
 
     fn real_var(_ctx: &Self::Context, name: &str) -> Z3Real {
@@ -1546,6 +1553,11 @@ impl SolverBackend for Cvc5Backend {
 
     fn real_val(ctx: &Self::Context, num: i64, den: i64) -> Self::Real {
         ctx.tm.mk_real_from_rational(num, den)
+    }
+
+    fn exact_real_val(ctx: &Self::Context, value: abide_core::real::Real) -> Self::Real {
+        let (num, den) = value.parts();
+        ctx.tm.mk_real_from_str(&format!("{num}/{den}"))
     }
 
     fn real_var(ctx: &Self::Context, name: &str) -> Self::Real {
@@ -2724,6 +2736,13 @@ impl SolverBackend for RuntimeBackend {
         match ctx {
             RuntimeContext::Z3(ctx) => RuntimeReal::Z3(Z3Backend::real_val(ctx, num, den)),
             RuntimeContext::Cvc5(ctx) => RuntimeReal::Cvc5(Cvc5Backend::real_val(ctx, num, den)),
+        }
+    }
+
+    fn exact_real_val(ctx: &Self::Context, value: abide_core::real::Real) -> Self::Real {
+        match ctx {
+            RuntimeContext::Z3(ctx) => RuntimeReal::Z3(Z3Backend::exact_real_val(ctx, value)),
+            RuntimeContext::Cvc5(ctx) => RuntimeReal::Cvc5(Cvc5Backend::exact_real_val(ctx, value)),
         }
     }
 

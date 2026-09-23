@@ -600,7 +600,7 @@ impl Parser {
 
     pub(super) fn interface_item(&mut self) -> Result<InterfaceItem, ParseError> {
         match self.peek() {
-            Some(Token::Command) => Ok(InterfaceItem::Command(self.command_decl()?)),
+            Some(Token::Command) => Ok(InterfaceItem::Command(Box::new(self.command_decl()?))),
             Some(Token::Query) => Ok(InterfaceItem::QuerySig(self.query_sig_decl()?)),
             Some(tok) => Err(ParseError::expected(
                 "interface item (`command` or `query`)",

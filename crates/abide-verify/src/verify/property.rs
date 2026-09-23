@@ -2925,12 +2925,7 @@ fn encode_prop_lit_value(value: &crate::ir::types::LitVal) -> Result<SmtValue, S
     match value {
         crate::ir::types::LitVal::Int { value } => Ok(smt::int_val(*value)),
         crate::ir::types::LitVal::Bool { value } => Ok(smt::bool_val(*value)),
-        crate::ir::types::LitVal::Real { value } => {
-            // Canonical real semantics: quantize to the shared millionth scale
-            // so the SMT encoding matches the concrete witness (abide_core::arith).
-            let (num, den) = abide_core::arith::real_to_rational(*value);
-            Ok(smt::real_val(num, den))
-        }
+        crate::ir::types::LitVal::Real { value } => Ok(smt::real_literal(*value)),
         // `float` is IEEE-754 binary64, a distinct sort from `real` (DDR-059).
         crate::ir::types::LitVal::Float { value } => Ok(smt::float_lit(*value)),
         crate::ir::types::LitVal::Str { value } => Ok(smt::int_val(
@@ -4969,7 +4964,9 @@ mod tests {
         };
         let real_expr = IRExpr::Lit {
             ty: IRType::Real,
-            value: LitVal::Real { value: 1.0 },
+            value: LitVal::Real {
+                value: "1.0".parse().unwrap(),
+            },
             span: None,
         };
         assert!(!ir_expr_is_real(&int_expr));

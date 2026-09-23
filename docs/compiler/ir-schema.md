@@ -1,6 +1,6 @@
 # Compiler JSON Schemas
 
-Version: `v1`
+Version: `v2`
 
 This document describes the machine-readable JSON emitted by the compiler.
 
@@ -41,12 +41,19 @@ Top-level shape:
 ```
 
 This is the serialized form of `IRProgram` from
-`crates/abide/src/ir/types.rs`.
+`crates/abide-ir/src/ir/types.rs`.
 
 ### Key IR conventions
 
 - Sum types are encoded as tagged JSON objects.
 - Most expression nodes use a `"tag"` field.
+- In schema v2, real literal payloads use exact strings rather than JSON numbers:
+  `{"tag":"Real","value":"0.0000009"}`. Values use decimal or integer strings
+  where available, otherwise `numerator/denominator`. Consumers must parse these
+  as rationals, not binary floating point. Float literal payloads remain JSON
+  numbers. This change prevents large and small real values from rounding during
+  serialization. The verification report's top-level `version` remains `1`;
+  witness real values were already strings, including solver rational syntax.
 - Optional source locations appear as:
 
 ```json

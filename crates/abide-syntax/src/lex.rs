@@ -281,8 +281,8 @@ pub enum Token {
     #[regex(r"[0-9]+\.[0-9]+f", |lex| lex.slice().to_owned())]
     FloatLit(String),
 
-    #[regex(r"[0-9]+\.[0-9]+", |lex| lex.slice().parse::<f64>().unwrap())]
-    DoubleLit(f64),
+    #[regex(r"[0-9]+\.[0-9]+", |lex| lex.slice().parse::<abide_core::real::Real>().ok())]
+    DoubleLit(abide_core::real::Real),
 
     #[regex(r"[0-9]+", |lex| lex.slice().parse::<i64>().ok())]
     IntLit(i64),
@@ -487,6 +487,12 @@ fn classify_lex_error(src: &str, span: Span) -> LexError {
     let slice = &src[span.start..span.end];
     if !slice.is_empty() && slice.bytes().all(|byte| byte.is_ascii_digit()) {
         LexError::integer_overflow(src, span)
+    } else if slice.contains('.')
+        && slice
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.')
+    {
+        LexError::real_overflow(src, span)
     } else {
         LexError::new(src, span)
     }
@@ -494,6 +500,25 @@ fn classify_lex_error(src: &str, span: Span) -> LexError {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn out_of_range_real_literals_report_the_precision_boundary() {
+        for source in [
+            format!("{}.0", "9".repeat(400)),
+            format!("0.{}1", "0".repeat(40)),
+        ] {
+            let errors = super::lex(&source).expect_err("unrepresentable real must reject");
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0].kind.code(), "abide::lex::real_overflow");
+        }
+    }
+    #[test]
+    fn real_token_preserves_decimal_precision_beyond_binary64() {
+        let tokens = super::lex("9007199254740993.25").unwrap();
+        let super::Token::DoubleLit(value) = &tokens[0].0 else {
+            panic!("real token");
+        };
+        assert_eq!(value.to_string(), "9007199254740993.25");
+    }
     use super::*;
 
     fn lex_ok(src: &str) -> Vec<Token> {
@@ -744,9 +769,9 @@ mod tests {
         assert_eq!(
             tokens,
             vec![
-                Token::DoubleLit(3.14),
+                Token::DoubleLit("3.14".parse().unwrap()),
                 Token::FloatLit("3.14f".into()),
-                Token::DoubleLit(0.0),
+                Token::DoubleLit("0.0".parse().unwrap()),
                 Token::FloatLit("1.5f".into()),
             ]
         );

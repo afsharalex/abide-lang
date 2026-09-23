@@ -1,0 +1,9 @@
+module ExactRealLiterals
+
+fn exact_literals(): bool
+  ensures result == true
+{
+  0.0000009 > 0.0
+    and 0.1234567 != 0.123456
+    and 9007199254740993.25 - 9007199254740993.0 == 0.25
+}

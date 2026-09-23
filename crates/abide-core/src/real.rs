@@ -1,7 +1,7 @@
 //! Exact rational real arithmetic for the concrete evaluators.
 //!
 //! The SMT backends reason about reals as exact rationals (the Z3/cvc5 `Real`
-//! sort): real literals are quantized to [`crate::arith::REAL_SCALE`], but
+//! sort): real literals are parsed directly as rationals and
 //! intermediate results stay exact, so `1/3 + 1/3 + 1/3 == 1`. For the
 //! witness/QA simulator to agree with the solver when it forward-simulates real
 //! arithmetic, it must use the same exact-rational semantics rather than `f64`
@@ -15,8 +15,6 @@
 use core::cmp::Ordering;
 use core::fmt;
 use core::str::FromStr;
-
-use crate::arith;
 
 /// Why a real operation has no well-defined exact-rational result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,13 +85,10 @@ impl Real {
         }
     }
 
-    /// Build a real from an `f64` literal, quantized to the shared
-    /// [`REAL_SCALE`] exactly as the SMT backends quantize real literals.
+    /// Exact numerator and positive denominator for backend literal construction.
     #[must_use]
-    pub fn from_f64_literal(value: f64) -> Real {
-        let (num, den) = arith::real_to_rational(value);
-        // `den` is `REAL_SCALE` (non-zero), so reduction always succeeds.
-        Real::from_parts(i128::from(num), i128::from(den)).unwrap_or(Real::ZERO)
+    pub fn parts(self) -> (i128, i128) {
+        (self.num, self.den)
     }
 
     /// Checked addition.
@@ -227,6 +222,12 @@ impl fmt::Display for Real {
     }
 }
 
+impl serde::Serialize for Real {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
 impl FromStr for Real {
     type Err = RealArithError;
 
@@ -247,7 +248,7 @@ impl FromStr for Real {
             None => (1, s.strip_prefix('+').unwrap_or(s)),
         };
         let (int_str, frac_str) = match body.split_once('.') {
-            Some((i, f)) => (i, f),
+            Some((i, f)) => (i, f.trim_end_matches('0')),
             None => (body, ""),
         };
         if int_str.is_empty() && frac_str.is_empty() {
@@ -329,21 +330,19 @@ fn gcd(mut a: u128, mut b: u128) -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::arith::REAL_SCALE;
 
     fn r(num: i128, den: i128) -> Real {
         Real::from_parts(num, den).unwrap()
     }
 
     #[test]
-    fn literals_quantize_like_the_smt_backend() {
-        assert_eq!(Real::from_f64_literal(0.5), r(1, 2));
-        assert_eq!(Real::from_f64_literal(2.0), r(2, 1));
-        assert_eq!(Real::from_f64_literal(-0.25), r(-1, 4));
-        // Beyond six decimals the literal truncates to REAL_SCALE, matching SMT.
+    fn decimal_literals_remain_exact() {
+        assert_eq!("0.5".parse::<Real>().unwrap(), r(1, 2));
+        assert_eq!("2.0".parse::<Real>().unwrap(), r(2, 1));
+        assert_eq!("-0.25".parse::<Real>().unwrap(), r(-1, 4));
         assert_eq!(
-            Real::from_f64_literal(0.123_456_7),
-            r(123_456, REAL_SCALE.into())
+            "0.1234567".parse::<Real>().unwrap(),
+            r(1_234_567, 10_000_000)
         );
     }
 
@@ -460,7 +459,7 @@ mod tests {
             Real { num: 0, den: 2 }.to_terminating_decimal(),
             Some("0".to_owned())
         );
-        assert_eq!(r(123_456, REAL_SCALE.into()).to_string(), "0.123456");
+        assert_eq!(r(123_456, 1_000_000).to_string(), "0.123456");
         // 1/3 does not terminate, so it renders as an exact fraction.
         assert_eq!(r(1, 3).to_string(), "1/3");
         assert_eq!(r(2, 3).to_string(), "2/3");
@@ -480,10 +479,7 @@ mod tests {
         assert_eq!("2".parse::<Real>().unwrap(), r(2, 1));
         assert_eq!("0".parse::<Real>().unwrap(), r(0, 1));
         assert_eq!("1/3".parse::<Real>().unwrap(), r(1, 3));
-        assert_eq!(
-            "0.123456".parse::<Real>().unwrap(),
-            r(123_456, REAL_SCALE.into())
-        );
+        assert_eq!("0.123456".parse::<Real>().unwrap(), r(123_456, 1_000_000));
         // Parse ∘ Display is the identity on values.
         for value in [r(1, 2), r(1, 3), r(-3, 2), r(2, 1), r(0, 1), r(7, 8)] {
             assert_eq!(value.to_string().parse::<Real>().unwrap(), value);

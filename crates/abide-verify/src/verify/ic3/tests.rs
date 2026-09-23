@@ -1832,7 +1832,9 @@ fn ic3_supports_real_choose_with_lower_bound_predicate() {
                         }),
                         right: Box::new(IRExpr::Lit {
                             ty: IRType::Real,
-                            value: LitVal::Real { value: 0.0 },
+                            value: LitVal::Real {
+                                value: "0.0".parse().unwrap(),
+                            },
                             span: None,
                         }),
                         ty: IRType::Bool,
@@ -1851,7 +1853,9 @@ fn ic3_supports_real_choose_with_lower_bound_predicate() {
                 }),
                 right: Box::new(IRExpr::Lit {
                     ty: IRType::Real,
-                    value: LitVal::Real { value: 0.0 },
+                    value: LitVal::Real {
+                        value: "0.0".parse().unwrap(),
+                    },
                     span: None,
                 }),
                 ty: IRType::Bool,
@@ -9472,7 +9476,9 @@ fn multi_slot_value_expr_translator_covers_scalar_collection_and_error_paths() {
         expr_to_smt(
             &IRExpr::Lit {
                 ty: IRType::Real,
-                value: LitVal::Real { value: 1.25 },
+                value: LitVal::Real {
+                    value: "1.25".parse().unwrap()
+                },
                 span: None,
             },
             &entity,
@@ -10903,7 +10909,9 @@ fn multi_slot_property_translators_cover_branchy_slot_and_two_slot_forms() {
     assert!(guard_to_smt_two_slots(
         &IRExpr::Lit {
             ty: IRType::Real,
-            value: LitVal::Real { value: 1.5 },
+            value: LitVal::Real {
+                value: "1.5".parse().unwrap()
+            },
             span: None,
         },
         two_slot_ctx,

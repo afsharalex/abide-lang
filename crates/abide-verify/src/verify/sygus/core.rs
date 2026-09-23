@@ -234,13 +234,12 @@ pub(super) fn requires_all_logic(
         || derived_fields.iter().any(|field| type_uses_real(&field.ty))
 }
 
-pub(super) fn real_lit_term(tm: &Cvc5Tm, value: f64) -> Result<Cvc5Term, String> {
-    if !value.is_finite() {
-        return Err("cvc5 SyGuS real literals must be finite".to_owned());
-    }
-    #[allow(clippy::cast_possible_truncation)]
-    let scaled = (value * 1_000_000.0) as i64;
-    Ok(tm.mk_real_from_rational(scaled, 1_000_000))
+pub(super) fn real_lit_term(
+    tm: &Cvc5Tm,
+    value: abide_core::real::Real,
+) -> Result<Cvc5Term, String> {
+    let (num, den) = value.parts();
+    Ok(tm.mk_real_from_str(&format!("{num}/{den}")))
 }
 
 pub(super) fn lookup_enum_ctor_index<'a>(

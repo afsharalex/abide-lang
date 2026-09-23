@@ -1118,12 +1118,7 @@ pub(super) fn encode_slot_literal(lit: &LitVal) -> SmtValue {
     match lit {
         LitVal::Int { value } => smt::int_val(*value),
         LitVal::Bool { value } => smt::bool_val(*value),
-        LitVal::Real { value } => {
-            // Canonical real semantics: quantize to the shared millionth scale
-            // so the SMT encoding matches the concrete witness (abide_core::arith).
-            let (num, den) = abide_core::arith::real_to_rational(*value);
-            smt::real_val(num, den)
-        }
+        LitVal::Real { value } => smt::real_literal(*value),
         // `float` is IEEE-754 binary64, a distinct sort from `real` (DDR-059).
         LitVal::Float { value } => smt::float_lit(*value),
         LitVal::Str { value } => smt::int_val(crate::verify::literal::string_literal_id(value)),

@@ -351,6 +351,8 @@ pub enum LexErrorKind {
     /// A decimal integer literal is syntactically valid but outside the
     /// current `int` literal range.
     IntegerOverflow,
+    /// A decimal real cannot be represented by the checked literal rational.
+    RealOverflow,
 }
 
 impl LexErrorKind {
@@ -359,6 +361,7 @@ impl LexErrorKind {
         match self {
             Self::Unexpected => "unexpected character",
             Self::IntegerOverflow => "integer literal is too large for int",
+            Self::RealOverflow => "real literal exceeds the supported exact precision range",
         }
     }
 
@@ -367,6 +370,7 @@ impl LexErrorKind {
         match self {
             Self::Unexpected => "abide::lex::unexpected",
             Self::IntegerOverflow => "abide::lex::integer_overflow",
+            Self::RealOverflow => "abide::lex::real_overflow",
         }
     }
 
@@ -377,6 +381,7 @@ impl LexErrorKind {
             Self::IntegerOverflow => {
                 Some("use a smaller integer literal or model the value with another type")
             }
+            Self::RealOverflow => Some("decimal coefficients and scales must fit signed 128-bit integers; the literal was rejected without rounding"),
         }
     }
 }
@@ -422,6 +427,14 @@ impl LexError {
     pub fn integer_overflow(src: &str, span: Span) -> Self {
         Self {
             kind: LexErrorKind::IntegerOverflow,
+            src: src.to_owned(),
+            span: span.into(),
+        }
+    }
+
+    pub fn real_overflow(src: &str, span: Span) -> Self {
+        Self {
+            kind: LexErrorKind::RealOverflow,
             src: src.to_owned(),
             span: span.into(),
         }

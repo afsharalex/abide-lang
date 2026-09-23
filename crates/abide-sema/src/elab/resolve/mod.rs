@@ -99,7 +99,7 @@ fn coerce_int_literal_to_real_if_expected(expr: &mut EExpr, expected: &Ty) {
     if let EExpr::Lit(Ty::Builtin(BuiltinTy::Int), Literal::Int(value), span) = expr {
         *expr = EExpr::Lit(
             Ty::Builtin(BuiltinTy::Real),
-            Literal::Real(*value as f64),
+            Literal::Real(abide_core::real::Real::from_int(*value)),
             *span,
         );
     }
@@ -3128,6 +3128,18 @@ mod tests {
     }
 
     #[test]
+    fn large_int_literal_coercion_to_real_is_exact() {
+        let (result, errors) = elaborate_all("entity Order { total: real = 9007199254740993 }");
+        assert!(errors.is_empty(), "{errors:?}");
+        let Some(EFieldDefault::Value(EExpr::Lit(_, Literal::Real(value), _))) =
+            &result.entities[0].fields[0].default
+        else {
+            panic!("expected a real default");
+        };
+        assert_eq!(value.to_string(), "9007199254740993");
+    }
+
+    #[test]
     fn int_literal_field_default_is_coerced_to_real() {
         let (result, errors) = elaborate_all("entity Order { total: real = 0 }");
         assert!(
@@ -3152,7 +3164,7 @@ mod tests {
                 Literal::Real(value),
                 _,
             ))) => {
-                assert_eq!(*value, 0.0);
+                assert_eq!(*value, abide_core::real::Real::ZERO);
             }
             other => panic!("expected real literal default after coercion, got {other:?}"),
         }

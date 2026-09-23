@@ -95,3 +95,11 @@ initial stuttering. Renaming the first system must preserve both verdicts.
 `command_fire.ab` is an ordinary-command reachability control; solver-level
 tests additionally pin independent command and clause fire indicators. All
 these fixtures run through `extern_observations.rs`.
+
+`exact_real_literals.ab` is exercised by the `real_literals` CLI tests with Z3
+and cvc5. Its function contract checks tiny decimals, seventh decimal places,
+and values beyond binary64 integer precision. The false-contract twin must fail.
+The suite also checks exact JSON IR strings, explicit range diagnostics, and
+bounded counterexample replay of real comparisons over Boolean state. Real
+state fields and real arithmetic in explicit replay remain unsupported; that
+boundary must not be mistaken for successful replay.
