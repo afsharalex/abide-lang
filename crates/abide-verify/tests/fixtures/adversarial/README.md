@@ -22,6 +22,14 @@ manifest pins that assumption and the one-transition counterexample exactly.
 Dynamic creation, integer state and fairness in this regression are outside the
 first fixed-store fragment; they do not expand the new route's contract.
 
+`nondet_creation.ab` removes the fairness assumption and pins the same
+one-transition, replay-confirmed violation in both default and bounded-only
+modes. The relational creation encoder must decline omitted fields without a
+concrete default instead of silently removing possible creation steps.
+`concrete_creation.ab` supplies the omitted values and keeps the safe twin on
+the relational RustSAT route. Unit tests also preserve implicit allocation
+identities. These are legacy-route regressions, outside the fixed-store contract.
+
 Replay compares active values, slot identities, membership and field schemas.
 Inactive placeholder values are immaterial. Allocation annotations may be
 omitted only alongside a matching concrete successor; false annotations and

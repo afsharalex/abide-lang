@@ -1931,6 +1931,17 @@ fn build_field_value_map_with_params(
         };
         out.insert(field.name.clone(), value);
     }
+    // Creation currently encodes one concrete value per field. Omitting a
+    // nondeterministic field would set all of its value literals to false and
+    // can silently rule out the entire step. Let another backend handle it.
+    // Identity comes from the allocated slot, not from a field initializer.
+    if entity
+        .fields
+        .iter()
+        .any(|field| !matches!(field.ty, IRType::Identity) && !out.contains_key(&field.name))
+    {
+        return Ok(None);
+    }
     Ok(Some(out))
 }
 
@@ -5878,6 +5889,42 @@ fn slot_predicate_matches(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn creation_declines_fields_without_concrete_initial_values() {
+        for ty in [
+            IRType::Bool,
+            IRType::Int,
+            IRType::Enum {
+                name: "Priority".to_owned(),
+                variants: vec![
+                    crate::ir::types::IRVariant::simple("Low"),
+                    crate::ir::types::IRVariant::simple("High"),
+                ],
+            },
+        ] {
+            let entity = IREntity {
+                name: "Item".to_owned(),
+                fields: vec![crate::ir::types::IRField {
+                    name: "value".to_owned(),
+                    ty,
+                    default: None,
+                    initial_constraint: None,
+                }],
+                transitions: Vec::new(),
+                derived_fields: Vec::new(),
+                invariants: Vec::new(),
+                fsm_decls: Vec::new(),
+            };
+            assert!(
+                build_field_value_map(&entity, &[])
+                    .expect("valid creation")
+                    .is_none(),
+                "omitted {:?} field must decline instead of disabling creation",
+                entity.fields[0].ty
+            );
+        }
+    }
 
     fn solve_instance(sat: SatInstance) -> SolverResult {
         let (cnf, _) = sat.into_cnf();

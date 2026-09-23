@@ -180,6 +180,95 @@
           "command": "create_task"
         }
       ]
+    },
+    {
+      "id": "nondet_creation_default",
+      "fixture": "nondet_creation.ab",
+      "target": "created_task_can_be_high",
+      "mode": "default",
+      "depth": 1,
+      "stores": {
+        "tasks": {
+          "capacity": 1,
+          "initially_active": 0
+        },
+        "tickets": {
+          "capacity": 1,
+          "initially_active": 0
+        }
+      },
+      "issues": [
+        "abide-6vdg"
+      ],
+      "expected": {
+        "kind": "counterexample",
+        "steps": 1,
+        "engine": "explicit-state"
+      },
+      "assumptions": [
+        {
+          "kind": "stutter"
+        }
+      ]
+    },
+    {
+      "id": "nondet_creation_bounded_only",
+      "fixture": "nondet_creation.ab",
+      "target": "created_task_can_be_high",
+      "mode": "bounded_only",
+      "depth": 1,
+      "stores": {
+        "tasks": {
+          "capacity": 1,
+          "initially_active": 0
+        },
+        "tickets": {
+          "capacity": 1,
+          "initially_active": 0
+        }
+      },
+      "issues": [
+        "abide-6vdg"
+      ],
+      "expected": {
+        "kind": "counterexample",
+        "steps": 1,
+        "engine": "explicit-state"
+      },
+      "assumptions": [
+        {
+          "kind": "stutter"
+        }
+      ]
+    },
+    {
+      "id": "concrete_creation_safe",
+      "fixture": "concrete_creation.ab",
+      "target": "created_tasks_stay_low",
+      "mode": "default",
+      "depth": 1,
+      "stores": {
+        "tasks": {
+          "capacity": 1,
+          "initially_active": 0
+        },
+        "tickets": {
+          "capacity": 1,
+          "initially_active": 0
+        }
+      },
+      "issues": [
+        "abide-6vdg"
+      ],
+      "expected": {
+        "kind": "checked",
+        "method": "relational RustSAT"
+      },
+      "assumptions": [
+        {
+          "kind": "stutter"
+        }
+      ]
     }
   ]
 }
