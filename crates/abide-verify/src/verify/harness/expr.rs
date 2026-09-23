@@ -1291,7 +1291,7 @@ mod tests {
 
         let encoded = try_encode_slot_expr(&ctx, &match_expr, 0).expect("slot match should encode");
         let solver = AbideSolver::new();
-        solver.assert(&smt::bool_not(&smt::int_eq(
+        solver.assert(smt::bool_not(&smt::int_eq(
             encoded.as_int().expect("match int"),
             &smt::int_lit(1),
         )));

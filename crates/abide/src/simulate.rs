@@ -2228,12 +2228,7 @@ impl<'a> Runtime<'a> {
                 scoped.insert(name.clone(), value);
                 self.eval_exec_expr(rest, current_system, current_slot, &mut scoped)
             }
-            IRExpr::While {
-                cond,
-                body,
-                span: _,
-                ..
-            } => {
+            IRExpr::While { cond, body, .. } => {
                 const LOOP_LIMIT: usize = 1024;
                 for _ in 0..LOOP_LIMIT {
                     let env = Self::eval_env(current_system, current_slot, locals);

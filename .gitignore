@@ -3,6 +3,7 @@
 *.swo
 
 /target
+/tools/__pycache__/
 .mutants-out/
 mutants.out*/
 **/.z3-trace

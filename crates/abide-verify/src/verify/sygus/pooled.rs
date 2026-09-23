@@ -2283,10 +2283,7 @@ fn encode_pooled_transition_at_slot(
 }
 
 fn exprstmt_target_field<'a>(expr: &'a IRExpr, target_var: &str) -> Result<&'a str, String> {
-    let IRExpr::BinOp {
-        op, left, right: _, ..
-    } = expr
-    else {
+    let IRExpr::BinOp { op, left, .. } = expr else {
         return Err(
             "cvc5 SyGuS pooled system safety expects primed equality statements in nested ExprStmt"
                 .to_owned(),

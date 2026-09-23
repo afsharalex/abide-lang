@@ -6797,9 +6797,7 @@ fn unconstrained_finite_initial_values(
     if field.default.is_some() {
         return Ok(None);
     }
-    finite_values_for_type(&field.ty)
-        .map(Some)
-        .or_else(|_| Ok(None))
+    finite_values_for_type(&field.ty).map(Some).or(Ok(None))
 }
 
 fn finite_values_for_type(ty: &IRType) -> Result<Vec<ExplicitValue>, String> {

@@ -199,6 +199,10 @@ fmt:
 fmt-check:
 	$(CARGO) fmt --check
 
+.PHONY: check-toolchain
+check-toolchain:
+	python3 -m unittest discover -s tools -p test_toolchain.py -v
+
 clippy:
 	$(RUN_WITH_TIMEOUT) --timeout-secs $(CARGO_TIMEOUT_SECS) --label "workspace clippy" -- $(CARGO) clippy --workspace --all-targets -- -D warnings
 
@@ -793,7 +797,7 @@ coverage:
 coverage-html:
 	$(RUN_WITH_TIMEOUT) --timeout-secs $(CARGO_TIMEOUT_SECS) --label "abide html coverage" -- $(LLVM_COV) -p abide --lib --tests --html
 
-check: fmt-check clippy test
+check: check-toolchain fmt-check clippy test
 
 check-strict: check test-unbounded
 

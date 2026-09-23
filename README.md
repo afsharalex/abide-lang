@@ -114,6 +114,17 @@ cargo build --release
 
 ## Validation
 
+The supported compiler and minimum Rust version are **1.97.0**. Rustup selects
+the exact version from `rust-toolchain.toml`, including Clippy and rustfmt;
+every workspace package inherits the same `rust-version`. Older versions are
+not currently validated. Run checks from this repository so local scripts and
+automation use the pin. Toolchain upgrades should update both declarations
+and pass the quality gates together.
+
+`make check-toolchain` (also available through Just) verifies the pin, required
+components, active compiler and all workspace package minimum versions. It
+requires Python 3.11+ and runs as part of `make check` / `just check`.
+
 Fast local validation uses the ordinary bounded test line:
 
 ```sh

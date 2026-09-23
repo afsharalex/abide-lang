@@ -2,6 +2,7 @@
 name = "abide-core"
 version = "0.1.0"
 edition = "2021"
+rust-version.workspace = true
 
 [dependencies]
 miette = { version = "7", features = ["fancy"] }

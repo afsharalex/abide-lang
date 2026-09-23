@@ -1123,38 +1123,58 @@ fn validation_gates_expose_unbounded_proof_tests() {
         .and_then(|path| path.parent())
         .expect("abide crate should live under workspace/crates/abide");
 
-    for file_name in ["Makefile", "justfile"] {
-        let path = workspace_dir.join(file_name);
-        let contents =
-            std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {path:?}: {err}"));
+    let makefile = std::fs::read_to_string(workspace_dir.join("Makefile")).unwrap();
+    let justfile = std::fs::read_to_string(workspace_dir.join("justfile")).unwrap();
+    let recipe = makefile
+        .split_once("\ntest-unbounded:\n")
+        .expect("Make must expose the shared unbounded proof gate")
+        .1
+        .split("\n\n")
+        .next()
+        .unwrap();
+    for required in [
+        "ABIDE_RUN_UNBOUNDED_PROOF_TESTS=1",
+        "ABIDE_ENABLE_INPROCESS_CVC5_SYGUS=1",
+        "nextest run --workspace",
+        "package(abide-verify) & kind(lib)",
+        "$(UNBOUNDED_VERIFY_TESTS)",
+        "package(abide) & binary(integration)",
+        "cvc5_sygus",
+    ] {
         assert!(
-            contents.contains("test-unbounded"),
-            "{file_name} must expose a named unbounded proof validation gate"
+            recipe.contains(required),
+            "proof recipe must include {required}"
+        );
+    }
+    for command in recipe.lines().filter(|line| line.contains("nextest run")) {
+        assert!(
+            command.contains("--run-ignored all"),
+            "each lane must select both regular and ignored named tests"
         );
         assert!(
-            contents.contains("ABIDE_RUN_UNBOUNDED_PROOF_TESTS=1"),
-            "{file_name} must make the opt-in unbounded proof tests actually run"
+            command.contains("--no-tests fail"),
+            "each lane must reject an empty selection"
         );
-        assert!(
-            contents.contains("-p abide-verify"),
-            "{file_name} unbounded proof gate must include the verifier test suite"
-        );
-        assert!(
-            contents.contains("nextest run") && contents.contains("--run-ignored only"),
-            "{file_name} unbounded proof gate must run ignored tests explicitly with nextest"
-        );
-        assert!(
-            contents.contains("theorem_proved_by_induction"),
-            "{file_name} unbounded proof gate must intentionally select the unbounded proof tests"
-        );
-        assert!(
-            contents.contains("ABIDE_ENABLE_INPROCESS_CVC5_SYGUS=1"),
-            "{file_name} unbounded proof gate must opt into cvc5 SyGuS for the cvc5 proof tests"
-        );
-        assert!(
-            !contents.contains("--lib --run-ignored only"),
-            "{file_name} unbounded proof gate must not run every ignored verifier test indiscriminately"
-        );
+    }
+    let selection = makefile
+        .lines()
+        .find(|line| line.starts_with("UNBOUNDED_VERIFY_TESTS :="))
+        .expect("proof tests must be selected by name");
+    assert!(selection.contains("theorem_proved_by_induction"));
+    assert!(selection.contains("ic3_proves_property_induction_cannot"));
+    let delegation = justfile
+        .split_once("\ntest-unbounded:\n")
+        .expect("Just must expose the unbounded proof gate")
+        .1
+        .split("\n\n")
+        .next()
+        .unwrap();
+    assert_eq!(
+        delegation.trim(),
+        "make test-unbounded CARGO_TIMEOUT_SECS={{cargo_timeout}}"
+    );
+    for contents in [&makefile, &justfile] {
+        assert!(contents.contains("check-strict: check test-unbounded"));
     }
 }
 

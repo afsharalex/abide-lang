@@ -116,6 +116,9 @@ fmt-check:
 clippy:
   {{runner}} --timeout-secs {{cargo_timeout}} --label "workspace clippy" -- cargo clippy --workspace --all-targets -- -D warnings
 
+check-toolchain:
+  make check-toolchain
+
 test:
   {{runner}} --timeout-secs {{cargo_timeout}} --label "workspace tests" -- cargo test --workspace
 
@@ -759,7 +762,7 @@ coverage:
 coverage-html:
   {{runner}} --timeout-secs {{cargo_timeout}} --label "abide html coverage" -- cargo llvm-cov -p abide --lib --tests --html
 
-check: fmt-check clippy test
+check: check-toolchain fmt-check clippy test
 
 check-strict: check test-unbounded
 

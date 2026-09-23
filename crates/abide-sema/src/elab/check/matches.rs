@@ -456,12 +456,7 @@ pub(super) fn resolve_to_enum_info<'a>(
             }
             Ty::Named(name) | Ty::Entity(name) => {
                 // Look up named type in the types map
-                match types.get(name.as_str()) {
-                    Some(resolved) => {
-                        current = resolved;
-                    }
-                    None => return None,
-                }
+                current = types.get(name.as_str())?;
             }
             _ => return None,
         }
