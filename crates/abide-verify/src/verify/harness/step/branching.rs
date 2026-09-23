@@ -1580,6 +1580,14 @@ pub(super) fn try_encode_step_branches_dispatch(
     event: &IRSystemAction,
     override_params: Option<HashMap<String, SmtValue>>,
 ) -> Result<Vec<MacroBranch>, String> {
+    if ctx.depth == 0 {
+        super::extern_calls::validate_extern_calls(
+            &event.body,
+            ctx.all_systems,
+            &ctx.vctx.extern_systems,
+            |entity| ctx.pool.slots_for(entity),
+        )?;
+    }
     let step = ctx.step;
     let step_params = override_params.unwrap_or_else(|| build_step_params(&event.params, step));
     let scope = step_scope_metadata(ctx.all_systems, event);

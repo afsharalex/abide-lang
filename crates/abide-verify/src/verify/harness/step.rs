@@ -6,6 +6,7 @@ use super::*;
 use crate::verify::{encode, walkers};
 
 mod branching;
+mod extern_calls;
 mod nested;
 
 pub(crate) use self::branching::try_encode_macro_value_expr;

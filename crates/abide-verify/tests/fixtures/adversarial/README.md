@@ -50,5 +50,10 @@ Its paired assertions require a reachable caller effect and correct `saw`
 arguments for distinct extern commands. Variants cover source parameter renaming,
 different extern systems, caller parameter names, a selected entity's argument,
 and multiple `may` outcomes. These tests pin verdicts and observation semantics;
-they do not certify extern counterexample replay. Repeated calls to the same
-extern command within one atomic step remain outside this regression's coverage.
+they do not certify extern counterexample replay. Repeated-call variants now
+require exact `UNPROVABLE` results with a specific multiplicity hint in both
+bounded-only and default modes: equal/different arguments, forwarding commands,
+bound return values, `choose` bodies and `for` repetition. Valid twins retain
+alternative `may` outcomes and chosen slots, plus a single-slot `for` call.
+The multiplicity check is conservative about guards and store capacity; it does
+not implement multiple observations of the same command in one atomic step.

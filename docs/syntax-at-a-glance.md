@@ -133,6 +133,14 @@ system to a declared `extern`, but they do not import names, instantiate runtime
 objects, or add verifier assumptions by themselves. Extern behavior comes from
 the extern block's `may` clauses and from actual calls that appear in commands.
 
+The SMT verifier currently supports at most one call to each extern command in
+an atomic step. A potentially repeated call reports `UNPROVABLE` with a
+`repeated extern call` explanation, including calls through other commands and
+`for` blocks whose store capacity exceeds one. This check is conservative: it
+does not use guards to rule out repetition, and equal arguments still count as
+two calls. Alternative `may` outcomes and selecting one entity with `choose`
+do not themselves count as repeated calls.
+
 ## Interfaces and Extern Boundaries
 
 ```abide
