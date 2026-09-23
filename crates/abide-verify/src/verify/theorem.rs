@@ -1,5 +1,9 @@
 //! Theorem and lemma proving — IC3/PDR, 1-induction, tautology checking.
 
+#[cfg(test)]
+#[path = "theorem/induction_tests.rs"]
+mod induction_tests;
+
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 

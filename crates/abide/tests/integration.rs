@@ -5131,6 +5131,11 @@ verify counter_verify {
 theorem counter_theorem for S {
   show always all c: Counter | c.y <= 10
 }
+
+theorem strengthened_counter for S
+  invariant all c: Counter | c.x == c.y {
+  show always all c: Counter | c.y <= 10
+}
 ";
     let dir = tempfile::tempdir().expect("create tempdir");
     let spec_path = dir.path().join("counter.ab");
@@ -5170,7 +5175,7 @@ theorem counter_theorem for S {
         .get("results")
         .and_then(serde_json::Value::as_array)
         .expect("report should include results array");
-    assert!(!arr.is_empty(), "expected at least one verification result");
+    assert_eq!(arr.len(), 3, "expected the verify and both theorem results");
 
     let result_kind = |name: &str| {
         arr.iter()
@@ -5184,9 +5189,24 @@ theorem counter_theorem for S {
     );
     assert_eq!(
         result_kind("counter_theorem"),
-        Some("proved"),
-        "the theorem should still be discharged by induction in the same run: {value}"
+        Some("unprovable"),
+        "y <= 10 needs the missing x == y invariant; induction cannot prove it: {value}"
     );
+    let theorem = arr
+        .iter()
+        .find(|result| result["name"] == "counter_theorem")
+        .unwrap();
+    assert_eq!(
+        theorem["hint"],
+        "inductive step found a counterexample to induction; reachability is not confirmed"
+    );
+    assert!(theorem["evidence"].is_null());
+    let strengthened = arr
+        .iter()
+        .find(|result| result["name"] == "strengthened_counter")
+        .unwrap();
+    assert_eq!(strengthened["kind"], "proved");
+    assert_eq!(strengthened["method"], "1-induction");
 }
 
 // ── Multi-file diagnostic tests ──────────────────────────────────────

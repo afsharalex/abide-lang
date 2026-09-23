@@ -11307,7 +11307,6 @@ fn scene_impossible_assertion_fails() {
 }
 
 #[test]
-#[ignore = "opt-in unbounded proof backend test; run make test-unbounded or cargo nextest run --run-ignored only with the appropriate backend opt-ins"]
 fn theorem_proved_by_induction() {
     // Theorem: status is always a valid enum variant (never -1).
     // This is trivially inductive — domain constraints enforce it at every step.
@@ -11373,14 +11372,13 @@ fn theorem_proved_by_induction() {
     let results = verify_all(&ir, &VerifyConfig::default());
     assert_eq!(results.len(), 1);
     assert!(
-        matches!(&results[0], VerificationResult::Proved { .. }),
+        matches!(&results[0], VerificationResult::Proved { method, .. } if method == "1-induction"),
         "expected Proved, got: {:?}",
         results[0]
     );
 }
 
 #[test]
-#[ignore = "opt-in unbounded proof backend test; run make test-unbounded or cargo nextest run --run-ignored only with the appropriate backend opt-ins"]
 fn theorem_unprovable_when_not_inductive() {
     // Theorem: all orders are always Pending.
     // This is NOT inductive — the confirm transition changes Pending → Confirmed.
@@ -11480,25 +11478,12 @@ fn theorem_unprovable_when_not_inductive() {
 
     let results = verify_all(&ir, &VerifyConfig::default());
     assert_eq!(results.len(), 1);
-    let witness = results[0].operational_witness().unwrap_or_else(|| {
-        panic!(
-            "expected Counterexample with native operational witness, got: {:?}",
-            results[0]
-        )
-    });
     assert!(
-        witness.behavior().states().len() >= 2,
-        "expected a concrete violating trace, got {witness:?}"
+        matches!(&results[0], VerificationResult::Unprovable { hint, .. }
+            if hint == "inductive step found a counterexample to induction; reachability is not confirmed"),
+        "a failed induction step alone does not establish a reachable trace: {:?}",
+        results[0]
     );
-    let final_transition = witness
-        .behavior()
-        .transitions()
-        .last()
-        .expect("counterexample should include a transition");
-    let atomic_steps = final_transition.atomic_steps();
-    assert_eq!(atomic_steps.len(), 1);
-    assert_eq!(atomic_steps[0].system(), "Commerce");
-    assert_eq!(atomic_steps[0].command(), "confirm_order");
 }
 
 #[test]
@@ -12043,7 +12028,6 @@ fn make_dead_event_theorem_ir(invariants: Vec<IRExpr>, shows: Vec<IRExpr>) -> IR
 /// relation. The trace-validity guard added in this fix bails the
 /// induction site to UNPROVABLE in that case.
 #[test]
-#[ignore = "opt-in unbounded proof backend test; run make test-unbounded or cargo nextest run --run-ignored only with the appropriate backend opt-ins"]
 fn theorem_step_case_does_not_vacuously_prove_under_no_stutter() {
     // Trivially true property (`all a: A | a.x == a.x`). Without
     // the guard, 1-induction "proves" it vacuously because the
@@ -12095,7 +12079,8 @@ fn theorem_step_case_does_not_vacuously_prove_under_no_stutter() {
     let results = verify_all(&ir, &VerifyConfig::default());
     assert_eq!(results.len(), 1);
     assert!(
-        !matches!(&results[0], VerificationResult::Proved { .. }),
+        matches!(&results[0], VerificationResult::Unprovable { hint, .. }
+            if hint == crate::messages::THEOREM_VACUOUS_UNDER_NO_STUTTER),
         "no theorem proof technique must vacuously prove a theorem \
          under no-stutter when the transition relation is \
          unsatisfiable; got: {:?}",
@@ -12109,7 +12094,6 @@ fn theorem_step_case_does_not_vacuously_prove_under_no_stutter() {
 /// and the theorem reported PROVED even though the trace cannot
 /// extend at all under no-stutter.
 #[test]
-#[ignore = "opt-in unbounded proof backend test; run make test-unbounded or cargo nextest run --run-ignored only with the appropriate backend opt-ins"]
 fn theorem_invariant_preservation_does_not_vacuously_prove_under_no_stutter() {
     // Trivially true invariant (`all a: A | a.x == a.x`).
     let trivial_inv = IRExpr::Forall {
@@ -12166,7 +12150,8 @@ fn theorem_invariant_preservation_does_not_vacuously_prove_under_no_stutter() {
     let results = verify_all(&ir, &VerifyConfig::default());
     assert_eq!(results.len(), 1);
     assert!(
-        !matches!(&results[0], VerificationResult::Proved { .. }),
+        matches!(&results[0], VerificationResult::Unprovable { hint, .. }
+            if hint == crate::messages::THEOREM_VACUOUS_UNDER_NO_STUTTER),
         "invariant preservation action must not vacuously prove a theorem \
          under no-stutter when the transition relation is unsatisfiable; \
          got: {:?}",
@@ -25342,7 +25327,7 @@ fn verify_fixture_with_config(name: &str, config: &VerifyConfig) -> Vec<Verifica
     verify_all(&ir, config)
 }
 
-fn lower_source_file(name: &str, source: &str) -> IRProgram {
+pub(super) fn lower_source_file(name: &str, source: &str) -> IRProgram {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join(name);
     std::fs::write(&path, source).expect("write source fixture");
