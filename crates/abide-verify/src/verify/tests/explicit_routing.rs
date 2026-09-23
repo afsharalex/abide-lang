@@ -1,5 +1,42 @@
 use super::*;
 
+#[test]
+fn explicit_search_reports_bounded_coverage_separately_from_exhaustion() {
+    let ir = lower_source_file(
+        "approval_safe.ab",
+        include_str!("../../../tests/fixtures/adversarial/approval_safe.ab"),
+    );
+    let vctx = VerifyContext::from_ir(&ir);
+    let defs = defenv::DefEnv::from_ir(&ir);
+    for bounded_only in [true, false] {
+        let result = explicit::try_check_verify_block_explicit(
+            &ir,
+            &vctx,
+            &defs,
+            &ir.verifies[2],
+            &VerifyConfig {
+                bounded_only,
+                ..short_solver_regression_config()
+            },
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(2)),
+        )
+        .expect("finite approval workflow is supported");
+        if bounded_only {
+            assert!(
+                matches!(result, VerificationResult::Checked { depth: 2, ref method, .. }
+                    if method.as_deref() == Some("explicit-state bounded search")),
+                "bounded prefixes must not be labeled exhaustive: {result:?}"
+            );
+        } else {
+            assert!(
+                matches!(result, VerificationResult::Proved { ref method, .. }
+                    if method == "explicit-state exhaustive search"),
+                "finite state exhaustion retains its distinct proof method: {result:?}"
+            );
+        }
+    }
+}
+
 fn growing_counter(entity: bool, constrained: bool, property_holds: bool) -> IRProgram {
     let initialization = if constrained { "where $ == 0" } else { "= 0" };
     let (declarations, population, property) = if entity {

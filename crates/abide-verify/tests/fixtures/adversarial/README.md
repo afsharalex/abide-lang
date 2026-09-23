@@ -1,0 +1,24 @@
+# Adversarial verifier fixtures
+
+`manifest.json` pins expected CLI outcomes, verification mode, depth, intended
+store scopes, guarded issue IDs and required evidence. The CLI runner lives in
+`crates/abide/tests/adversarial.rs` and is part of the default workspace tests:
+
+```sh
+cargo nextest run --workspace -E 'test(adversarial_corpus_has_exact)'
+```
+
+The seed cases cover a fixed one-order approval workflow and finite initial
+values. `approval_faulty.ab` changes the approval assignment to false. The fault
+is unreachable at depth one and reachable at depth two. Every counterexample
+must have successful replay, the expected transition count and a trace artifact
+with one more state than transitions. A failure exit alone is never sufficient.
+
+Bounded positive cases require `checked`, the exact depth and the bounded
+explicit-search method. A proof, timeout, unsupported result, missing result or
+unrelated fallback does not pass. The manifest's scopes describe fixture input;
+they are not a claim of structured scope disclosure in current reports.
+
+Keep valid/faulty twins together. Add both directions when fixing semantics;
+do not broaden expected outcome sets to make a failing case pass. This is a seed
+corpus, with broader numeric, external-call, proof and replay coverage still due.

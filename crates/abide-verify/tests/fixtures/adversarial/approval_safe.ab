@@ -1,0 +1,52 @@
+module Approval
+
+enum Status = Draft | Approved | Shipped
+
+entity Order {
+  status: Status = @Draft
+  approved: bool = false
+
+  action approve() requires status == @Draft {
+    approved' = true
+    status' = @Approved
+  }
+
+  action ship() requires status == @Approved {
+    status' = @Shipped
+  }
+}
+
+system Fulfillment(orders: Store<Order>) {
+  command approve(o: Order) { o.approve() }
+  command ship(o: Order) { o.ship() }
+}
+
+verify initial [depth: 0] {
+  assume {
+    store orders: Order[1..1]
+    activate {order0} in orders
+    let fulfillment = Fulfillment { orders: orders }
+    stutter
+  }
+  assert always all o: Order | (o.status == @Shipped implies o.approved)
+}
+
+verify one_step [depth: 1] {
+  assume {
+    store orders: Order[1..1]
+    activate {order0} in orders
+    let fulfillment = Fulfillment { orders: orders }
+    stutter
+  }
+  assert always all o: Order | (o.status == @Shipped implies o.approved)
+}
+
+verify two_steps [depth: 2] {
+  assume {
+    store orders: Order[1..1]
+    activate {order0} in orders
+    let fulfillment = Fulfillment { orders: orders }
+    stutter
+  }
+  assert always all o: Order | (o.status == @Shipped implies o.approved)
+}

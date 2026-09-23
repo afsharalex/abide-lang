@@ -1,0 +1,7 @@
+module InitialEnum
+enum Status = Draft | Shipped
+system Order { status: Status }
+verify initial [depth: 0] {
+  assume { let order = Order {} stutter }
+  assert always status == @Draft
+}

@@ -2109,7 +2109,7 @@ pub(super) fn try_check_verify_block_explicit(
         return Some(VerificationResult::Checked {
             name: verify_block.name.clone(),
             depth: bounded_depth,
-            method: Some("explicit-state exhaustive search".to_owned()),
+            method: Some("explicit-state bounded search".to_owned()),
             time_ms: started.elapsed().as_millis() as u64,
             assumptions,
             backend_diagnostics: vec![],

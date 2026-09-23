@@ -1,0 +1,120 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "safe_initial",
+      "fixture": "approval_safe.ab",
+      "target": "initial",
+      "mode": "bounded_only",
+      "depth": 0,
+      "stores": {
+        "orders": {
+          "capacity": 1,
+          "initially_active": 1
+        }
+      },
+      "issues": [
+        "abide-ytd1.1"
+      ],
+      "expected": {
+        "kind": "checked",
+        "method": "explicit-state bounded search"
+      }
+    },
+    {
+      "id": "safe_two_steps",
+      "fixture": "approval_safe.ab",
+      "target": "two_steps",
+      "mode": "bounded_only",
+      "depth": 2,
+      "stores": {
+        "orders": {
+          "capacity": 1,
+          "initially_active": 1
+        }
+      },
+      "issues": [
+        "abide-ytd1.1"
+      ],
+      "expected": {
+        "kind": "checked",
+        "method": "explicit-state bounded search"
+      }
+    },
+    {
+      "id": "fault_outside_bound",
+      "fixture": "approval_faulty.ab",
+      "target": "one_step",
+      "mode": "bounded_only",
+      "depth": 1,
+      "stores": {
+        "orders": {
+          "capacity": 1,
+          "initially_active": 1
+        }
+      },
+      "issues": [
+        "abide-ytd1.1"
+      ],
+      "expected": {
+        "kind": "checked",
+        "method": "explicit-state bounded search"
+      }
+    },
+    {
+      "id": "fault_at_bound",
+      "fixture": "approval_faulty.ab",
+      "target": "two_steps",
+      "mode": "bounded_only",
+      "depth": 2,
+      "stores": {
+        "orders": {
+          "capacity": 1,
+          "initially_active": 1
+        }
+      },
+      "issues": [
+        "abide-ytd1.1"
+      ],
+      "expected": {
+        "kind": "counterexample",
+        "steps": 2,
+        "engine": "explicit-state"
+      }
+    },
+    {
+      "id": "unconstrained_bool",
+      "fixture": "unconstrained_bool.ab",
+      "target": "initial",
+      "mode": "bounded_only",
+      "depth": 0,
+      "stores": {},
+      "issues": [
+        "abide-ytd1.1",
+        "abide-8iy7"
+      ],
+      "expected": {
+        "kind": "counterexample",
+        "steps": 0,
+        "engine": "explicit-state"
+      }
+    },
+    {
+      "id": "unconstrained_enum",
+      "fixture": "unconstrained_enum.ab",
+      "target": "initial",
+      "mode": "bounded_only",
+      "depth": 0,
+      "stores": {},
+      "issues": [
+        "abide-ytd1.1",
+        "abide-8iy7"
+      ],
+      "expected": {
+        "kind": "counterexample",
+        "steps": 0,
+        "engine": "explicit-state"
+      }
+    }
+  ]
+}
