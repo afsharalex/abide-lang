@@ -39,7 +39,7 @@ pub fn program_uses_float(ir: &IRProgram) -> bool {
 
 /// Recursively test whether an [`IRType`] mentions `float`. No catch-all arm:
 /// the compiler enforces that every variant is classified.
-fn ty_uses_float(ty: &IRType) -> bool {
+pub(super) fn ty_uses_float(ty: &IRType) -> bool {
     match ty {
         IRType::Float => true,
         IRType::Int
@@ -64,7 +64,7 @@ fn ty_uses_float(ty: &IRType) -> bool {
 
 /// Recursively test whether an [`IRExpr`] mentions `float` — a `float` literal,
 /// or any embedded/sub-expression type that does. No catch-all arm.
-fn expr_uses_float(expr: &IRExpr) -> bool {
+pub(super) fn expr_uses_float(expr: &IRExpr) -> bool {
     match expr {
         IRExpr::Lit { ty, value, .. } => ty_uses_float(ty) || matches!(value, LitVal::Float { .. }),
         IRExpr::Var { ty, .. } => ty_uses_float(ty),
@@ -260,7 +260,7 @@ fn function_uses_float(func: &IRFunction) -> bool {
             .is_some_and(|d| d.measures.iter().any(expr_uses_float))
 }
 
-fn entity_uses_float(entity: &IREntity) -> bool {
+pub(super) fn entity_uses_float(entity: &IREntity) -> bool {
     entity.fields.iter().any(field_uses_float)
         || entity.transitions.iter().any(|t| {
             t.params.iter().any(|p| ty_uses_float(&p.ty))
@@ -284,7 +284,7 @@ fn field_uses_float(field: &IRField) -> bool {
             .is_some_and(expr_uses_float)
 }
 
-fn system_uses_float(system: &IRSystem) -> bool {
+pub(super) fn system_uses_float(system: &IRSystem) -> bool {
     system.fields.iter().any(field_uses_float)
         || system.commands.iter().any(|c| {
             c.params.iter().any(|p| ty_uses_float(&p.ty))

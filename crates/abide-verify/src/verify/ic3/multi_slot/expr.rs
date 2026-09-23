@@ -131,7 +131,7 @@ pub(in crate::verify::ic3) fn expr_to_smt_scoped(
             }
             LitVal::Bool { value } => Ok(value.to_string()),
             LitVal::Real { value } => Ok(format!("{value}")),
-            LitVal::Float { value } => Ok(format!("{value}")),
+            LitVal::Float { .. } => Err(FLOAT_UNSUPPORTED.to_owned()),
             LitVal::Str { .. } => Err("string literals not supported in IC3 encoding".to_owned()),
         },
         IRExpr::Ctor {

@@ -181,3 +181,114 @@ fn cli_forced_cvc5_float_is_explicitly_unsupported() {
     assert!(hint.contains("float") && hint.contains("cvc5"), "{report}");
     assert!(!status.success(), "{report}");
 }
+
+#[test]
+fn cli_float_aggregates_report_unsupported_without_panicking() {
+    for kind in ["sum", "product", "min", "max"] {
+        for body in ["0.1f + 0.2f", "0.0f / 0.0f", "0.0f / (0.0f - 1.0f)"] {
+            // Store special values first so this exercises aggregate encoding,
+            // independently of division well-definedness in assertions.
+            let source = SOURCE
+                .replace("x: float = 0.0f", &format!("x: float = {body}"))
+                .replace("x' = 0.1f + 0.2f", "x' = x")
+                .replace(
+                    "(x == 0.0f or x != 0.3f)",
+                    &format!("(({kind} b: bool | x) == 0.3f)"),
+                );
+            let (report, status) = verify_report(&source, "z3");
+            assert_eq!(report["results"][0]["kind"], "unprovable", "{report}");
+            assert!(
+                report["results"][0]["hint"]
+                    .as_str()
+                    .unwrap()
+                    .contains("float aggregates are not supported"),
+                "{report}"
+            );
+            assert!(!status.success(), "{report}");
+        }
+    }
+}
+
+#[test]
+fn cli_float_entity_aggregate_reports_unsupported() {
+    let source = r"
+module FloatAggregate
+entity Cell { x: float = 0.1f + 0.2f }
+system Numbers(cells: Store<Cell>[1]) {}
+verify aggregate [depth: 1] {
+  assume { store cells: Cell[1] let numbers = Numbers { cells: cells } stutter }
+  assert always ((sum c: Cell | c.x) == 0.3f)
+}
+";
+    let (report, status) = verify_report(source, "z3");
+    assert_eq!(report["results"][0]["kind"], "unprovable", "{report}");
+    assert!(
+        report["results"][0]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("float aggregates are not supported"),
+        "{report}"
+    );
+    assert!(!status.success(), "{report}");
+}
+
+#[test]
+fn public_chc_float_state_reports_unsupported() {
+    use abide::ir::types::{IRExpr, IRType, LitVal};
+    use abide::verify::{context::VerifyContext, ic3};
+    use std::collections::HashMap;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("float_chc.ab");
+    std::fs::write(
+        &path,
+        "module FloatChc\nentity Cell { x: float = 0.1f + 0.2f }",
+    )
+    .unwrap();
+    let lowered = abide::driver::lower_files(&[path]).unwrap();
+    assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+    let ir = lowered.ir_program;
+    let vctx = VerifyContext::from_ir(&ir);
+    let property = IRExpr::BinOp {
+        op: "OpEq".to_owned(),
+        left: Box::new(IRExpr::Var {
+            name: "x".to_owned(),
+            ty: IRType::Float,
+            span: None,
+        }),
+        right: Box::new(IRExpr::Lit {
+            ty: IRType::Float,
+            value: LitVal::Float { value: 0.3 },
+            span: None,
+        }),
+        ty: IRType::Bool,
+        span: None,
+    };
+    let slots = HashMap::from([(ir.entities[0].name.clone(), 2)]);
+    for result in [
+        ic3::try_ic3_single_entity(&ir.entities[0], &vctx, &property, 1000),
+        ic3::try_ic3_multi_slot(&ir.entities[0], &vctx, &property, 2, 1000),
+        ic3::try_ic3_system(&ir, &vctx, &[], &property, &slots, 1000),
+        ic3::try_ic3_liveness(ic3::Ic3LivenessInput {
+            ir: &ir,
+            vctx: &vctx,
+            system_names: &[],
+            slots_per_entity: &slots,
+            timeout_ms: 1000,
+            monitor: ic3::LivenessMonitorInput {
+                trigger: &property,
+                response: &property,
+                entity_var: None,
+                entity_name_for_binding: None,
+                fair_events: &[],
+                is_oneshot: true,
+                target_slot: None,
+            },
+        }),
+    ] {
+        assert!(
+            matches!(&result, ic3::Ic3Result::Unknown(reason) if reason.contains("float is not supported by the CHC encoder")),
+            "{result:?}"
+        );
+    }
+}

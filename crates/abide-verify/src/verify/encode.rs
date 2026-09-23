@@ -1274,6 +1274,10 @@ pub(super) fn encode_pure_aggregate(
 ) -> Result<SmtValue, String> {
     use crate::ir::types::IRAggKind;
 
+    super::property::check_float_aggregate_support(var, body, in_filter, |name| {
+        matches!(scope.env.get(name), Some(SmtValue::Float(_)))
+    })?;
+
     // Collect the domain values to iterate over.
     let values: Vec<SmtValue> = match domain {
         crate::ir::types::IRType::Bool => {

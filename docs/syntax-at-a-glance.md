@@ -50,8 +50,11 @@ equal. Forcing `--solver cvc5` on a float program reports unsupported.
 
 The explicit-state checker and counterexample replayer do not evaluate floats;
 verification falls back to symbolic checking, and float witnesses may report
-that replay was not checked. This bounded scalar coverage does not establish
-complete float support for unbounded proofs, aggregates, or collections.
+that replay was not checked. The CHC proof encoder rejects obligations involving
+float state, parameters, or expressions; default verification can still fall back
+to bounded Z3 checking. Aggregates whose bodies or filters use floats report
+unsupported, including empty domains. This bounded scalar coverage does not
+establish complete float support for unbounded proofs or collections.
 
 ## Entities and actions
 

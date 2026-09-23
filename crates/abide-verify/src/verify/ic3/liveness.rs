@@ -179,6 +179,7 @@ pub(super) fn build_liveness_chc(input: LivenessChcInput<'_>) -> Result<String, 
         is_oneshot,
         target_slot,
     } = monitor;
+    check_chc_numeric_support(entities, systems, &[trigger, response])?;
     // ── 1. Build column layout ──────────────────────────────────────
     // Entity columns (same as build_system_chc)
     let mut entity_columns: Vec<SlotColumn> = Vec::new();

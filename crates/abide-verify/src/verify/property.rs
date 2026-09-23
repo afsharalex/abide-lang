@@ -3900,6 +3900,40 @@ fn bool_and_values(values: &[Bool]) -> Bool {
     smt::bool_and(&refs)
 }
 
+/// Float folding needs explicit ordering and IEEE identity/NaN semantics.
+/// Reject before enumerating the domain, including empty and filtered domains.
+pub(super) fn check_float_aggregate_support(
+    var: &str,
+    body: &IRExpr,
+    in_filter: Option<&IRExpr>,
+    resolves_to_float: impl Fn(&str) -> bool,
+) -> Result<(), String> {
+    use super::float_route::expr_uses_float;
+    for expr in std::iter::once(body).chain(in_filter) {
+        if expr_uses_float(expr)
+            || defenv::free_vars(expr)
+                .iter()
+                .any(|name| name != var && resolves_to_float(name))
+        {
+            return Err("float aggregates are not supported".to_owned());
+        }
+    }
+    Ok(())
+}
+
+fn check_property_float_aggregate_support(
+    enc: PropertyEncodingCtx<'_>,
+    var: &str,
+    body: &IRExpr,
+    in_filter: Option<&IRExpr>,
+) -> Result<(), String> {
+    // Unqualified system fields can have placeholder IR types. Resolve their
+    // actual bindings before folding, even when the domain has no elements.
+    check_float_aggregate_support(var, body, in_filter, |name| {
+        matches!(encode_prop_var_value(enc, name), Ok(SmtValue::Float(_)))
+    })
+}
+
 fn encode_prop_aggregate_value(
     enc: PropertyEncodingCtx<'_>,
     expr: &IRExpr,
@@ -4048,6 +4082,8 @@ pub(super) fn encode_aggregate_entity(
 ) -> Result<SmtValue, String> {
     use crate::ir::types::IRAggKind;
 
+    check_property_float_aggregate_support(enc, var, body, in_filter)?;
+
     // Collect per-slot (active_flag, body_value) pairs.
     // When `in_filter` is present, AND the membership predicate with
     // the active flag so only elements in the collection contribute.
@@ -4178,6 +4214,8 @@ pub(super) fn encode_aggregate_bool(
     in_filter: Option<&IRExpr>,
 ) -> Result<SmtValue, String> {
     use crate::ir::types::IRAggKind;
+
+    check_property_float_aggregate_support(enc, var, body, in_filter)?;
     let bool_vals = [smt::bool_val(false), smt::bool_val(true)];
 
     // Collect (membership_flag, body_value) pairs, filtering via in_filter.
@@ -4272,6 +4310,8 @@ fn encode_aggregate_finite_values(
 ) -> Result<SmtValue, String> {
     use crate::ir::types::IRAggKind;
 
+    check_property_float_aggregate_support(enc, var, body, in_filter)?;
+
     let mut slot_data: Vec<(Bool, SmtValue)> = Vec::new();
     for value in values {
         let inner_ctx = enc.property.with_local(var, value.clone());
@@ -4358,6 +4398,8 @@ pub(super) fn encode_aggregate_enum(
     n: usize,
 ) -> Result<SmtValue, String> {
     use crate::ir::types::IRAggKind;
+
+    check_property_float_aggregate_support(enc, var, body, in_filter)?;
 
     // Collect (filter_flag, body_value) pairs for each variant.
     let mut slot_data: Vec<(Bool, SmtValue)> = Vec::new();
@@ -4476,26 +4518,26 @@ pub(super) fn agg_one_from_ir(body: &IRExpr) -> SmtValue {
     }
 }
 
-/// Check if an IR expression produces a Real/Float type by inspecting
+/// Check if an IR expression produces a Real type by inspecting
 /// the type annotation on its outermost node (when available).
 pub(super) fn ir_expr_is_real(expr: &IRExpr) -> bool {
     use crate::ir::types::IRType;
     matches!(
         expr,
         IRExpr::Lit {
-            ty: IRType::Real | IRType::Float,
+            ty: IRType::Real,
             ..
         } | IRExpr::Var {
-            ty: IRType::Real | IRType::Float,
+            ty: IRType::Real,
             ..
         } | IRExpr::BinOp {
-            ty: IRType::Real | IRType::Float,
+            ty: IRType::Real,
             ..
         } | IRExpr::UnOp {
-            ty: IRType::Real | IRType::Float,
+            ty: IRType::Real,
             ..
         } | IRExpr::Field {
-            ty: IRType::Real | IRType::Float,
+            ty: IRType::Real,
             ..
         }
     )
@@ -4948,6 +4990,106 @@ mod tests {
             SatResult::Unsat,
             "nested always at step 0 must constrain all future bounded steps"
         );
+    }
+
+    #[test]
+    fn float_aggregate_encoders_reject_before_empty_domain_or_folding() {
+        use crate::ir::types::IRAggKind;
+        use crate::verify::encode::{encode_pure_aggregate, PureEncodingScope};
+        let ir = empty_ir();
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let ctx = PropertyCtx::new();
+        let pool = empty_pool();
+        let env = HashMap::new();
+        let enc = PropertyEncodingCtx {
+            pool: &pool,
+            vctx: &vctx,
+            defs: &defs,
+            property: &ctx,
+            step: 0,
+        };
+        let scope = PureEncodingScope {
+            env: &env,
+            vctx: &vctx,
+            defs: &defs,
+            precheck: None,
+        };
+        let empty_enum = IRType::Enum {
+            name: "Empty".to_owned(),
+            variants: vec![],
+        };
+        for kind in [
+            IRAggKind::Sum,
+            IRAggKind::Product,
+            IRAggKind::Min,
+            IRAggKind::Max,
+        ] {
+            for value in [0.1 + 0.2, f64::NAN, -0.0] {
+                let body = IRExpr::Lit {
+                    ty: IRType::Float,
+                    value: LitVal::Float { value },
+                    span: None,
+                };
+                let results = [
+                    encode_aggregate_entity(enc, kind, "x", "Empty", &body, None, 0),
+                    encode_aggregate_enum(enc, kind, "x", &body, None, 0),
+                    encode_aggregate_finite_values(enc, kind, "x", &body, None, &[]),
+                    encode_aggregate_bool(enc, kind, "x", &body, None),
+                    encode_pure_aggregate(kind, "x", &empty_enum, &body, None, scope),
+                    encode_pure_aggregate(kind, "x", &IRType::Bool, &body, None, scope),
+                ];
+                for result in results {
+                    assert!(
+                        matches!(&result, Err(reason) if reason.contains("float aggregates are not supported")),
+                        "{kind:?}: {result:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn float_aggregate_rejects_resolved_binding_with_placeholder_ir_type() {
+        use crate::ir::types::IRAggKind;
+        use crate::verify::encode::{encode_pure_aggregate, PureEncodingScope};
+        let ir = empty_ir();
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let ctx = PropertyCtx::new().with_local("x", smt::float_var("aggregate_x"));
+        let pool = empty_pool();
+        let env = HashMap::from([("x".to_owned(), smt::float_var("aggregate_x"))]);
+        let body = IRExpr::Var {
+            name: "x".to_owned(),
+            ty: IRType::Int,
+            span: None,
+        };
+        let empty_enum = IRType::Enum {
+            name: "Empty".to_owned(),
+            variants: vec![],
+        };
+        let enc = PropertyEncodingCtx {
+            pool: &pool,
+            vctx: &vctx,
+            defs: &defs,
+            property: &ctx,
+            step: 0,
+        };
+        let scope = PureEncodingScope {
+            env: &env,
+            vctx: &vctx,
+            defs: &defs,
+            precheck: None,
+        };
+        for result in [
+            encode_aggregate_enum(enc, IRAggKind::Sum, "b", &body, None, 0),
+            encode_pure_aggregate(IRAggKind::Sum, "b", &empty_enum, &body, None, scope),
+        ] {
+            assert!(
+                matches!(&result, Err(reason) if reason.contains("float aggregates are not supported")),
+                "{result:?}"
+            );
+        }
     }
 
     #[test]

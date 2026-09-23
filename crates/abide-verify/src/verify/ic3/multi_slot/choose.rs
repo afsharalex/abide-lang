@@ -275,7 +275,7 @@ fn finite_set_literal_keys(expr: &IRExpr) -> Option<std::collections::HashSet<St
 pub(in crate::verify::ic3) fn ic3_quantified_choose_sort(domain: &IRType) -> Option<String> {
     match domain {
         IRType::Int | IRType::Identity => Some("Int".to_owned()),
-        IRType::Real | IRType::Float => Some("Real".to_owned()),
+        IRType::Real => Some("Real".to_owned()),
         IRType::Enum { name, variants }
             if variants.iter().any(|variant| !variant.fields.is_empty()) =>
         {
@@ -318,7 +318,7 @@ where
 pub(in crate::verify::ic3) fn default_witness_for_type(ty: &IRType) -> Option<String> {
     match ty {
         IRType::Int | IRType::Identity => Some("0".to_owned()),
-        IRType::Real | IRType::Float => Some("0.0".to_owned()),
+        IRType::Real => Some("0.0".to_owned()),
         IRType::Bool => Some("false".to_owned()),
         IRType::Enum { .. } => {
             let ctor = ic3_default_ctor_term(ty)?;
@@ -551,7 +551,7 @@ where
             } else {
                 format!("(- {base} 1)")
             }),
-            IRType::Real | IRType::Float => Some(if delta >= 0 {
+            IRType::Real => Some(if delta >= 0 {
                 format!("(+ {base} 1.0)")
             } else {
                 format!("(- {base} 1.0)")
@@ -1133,10 +1133,7 @@ where
         }
     }
 
-    if matches!(
-        domain,
-        IRType::Int | IRType::Identity | IRType::Real | IRType::Float
-    ) {
+    if matches!(domain, IRType::Int | IRType::Identity | IRType::Real) {
         if let Some(witness) =
             synthesize_numeric_witness(var, domain, predicate, locals, &mut hooks.encode_term)?
         {

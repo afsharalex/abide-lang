@@ -7,6 +7,7 @@ pub(in crate::verify::ic3) fn build_chc_string_with_semantics(
     property: &IRExpr,
     semantics: Ic3TransitionSemantics,
 ) -> Result<String, String> {
+    check_chc_numeric_support(&[entity], &[], &[property])?;
     let mut chc = String::new();
     emit_ic3_datatype_decls_with_expr(
         entity.fields.iter().map(|field| &field.ty),
@@ -146,7 +147,9 @@ pub(in crate::verify::ic3) fn ir_type_to_sort_name(ty: &IRType) -> String {
     match ty {
         IRType::Int | IRType::Identity => "Int".to_owned(),
         IRType::Bool => "Bool".to_owned(),
-        IRType::Real | IRType::Float => "Real".to_owned(),
+        IRType::Real => "Real".to_owned(),
+        // Builders reject float obligations before declaration emission.
+        IRType::Float => "(_ FloatingPoint 11 53)".to_owned(),
         IRType::Enum { name, variants } => {
             if variants.iter().any(|variant| !variant.fields.is_empty()) {
                 name.clone()

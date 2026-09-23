@@ -792,7 +792,7 @@ fn fresh_name(base: &str) -> String {
 }
 
 /// Collect free variables in an expression (names not bound by any enclosing binder).
-fn free_vars(expr: &IRExpr) -> HashSet<String> {
+pub(super) fn free_vars(expr: &IRExpr) -> HashSet<String> {
     let mut fv = HashSet::new();
     free_vars_inner(expr, &mut HashSet::new(), &mut fv);
     fv

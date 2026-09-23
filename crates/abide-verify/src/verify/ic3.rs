@@ -31,6 +31,26 @@ use self::multi_slot::*;
 use self::system::*;
 use self::trace::*;
 
+const FLOAT_UNSUPPORTED: &str =
+    "float is not supported by the CHC encoder; use bounded verification with Z3";
+
+/// Reject before emitting any rules: CHC arithmetic and witness synthesis use
+/// integer/real operations, which cannot model binary64 rounding or NaN.
+fn check_chc_numeric_support(
+    entities: &[&IREntity],
+    systems: &[&IRSystem],
+    expressions: &[&IRExpr],
+) -> Result<(), String> {
+    use super::float_route::{entity_uses_float, expr_uses_float, system_uses_float};
+    if entities.iter().any(|entity| entity_uses_float(entity))
+        || systems.iter().any(|system| system_uses_float(system))
+        || expressions.iter().any(|expr| expr_uses_float(expr))
+    {
+        return Err(FLOAT_UNSUPPORTED.to_owned());
+    }
+    Ok(())
+}
+
 /// Result of an IC3 proof attempt.
 #[derive(Debug)]
 pub enum Ic3Result {

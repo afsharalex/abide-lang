@@ -47,6 +47,7 @@ pub(super) fn build_system_chc_with_semantics(
     slots_per_entity: &HashMap<String, usize>,
     semantics: Ic3TransitionSemantics,
 ) -> Result<String, String> {
+    check_chc_numeric_support(entities, systems, &[property])?;
     if !semantics.allow_stutter && !systems.is_empty() {
         return Err(
             "no-stutter IC3 for system actions requires deadlock-aware enabledness encoding"

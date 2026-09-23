@@ -9458,6 +9458,113 @@ fn multi_slot_scoped_translators_cover_locals_match_quantifiers_and_two_slot_pat
 }
 
 #[test]
+fn chc_builders_reject_float_before_emitting_real_rules() {
+    let (mut entity, tys) = make_simple_entity();
+    entity.fields[2].ty = IRType::Float;
+    entity.fields[2].default = None;
+    let ir = make_ir_for_entity(&entity, tys);
+    let vctx = VerifyContext::from_ir(&ir);
+    let property = bool_lit(true);
+    let slots = HashMap::from([(entity.name.clone(), 2)]);
+    let results = [
+        build_chc_string_with_semantics(
+            &entity,
+            &vctx,
+            &property,
+            Ic3TransitionSemantics::default(),
+        ),
+        build_multi_slot_chc(&entity, &vctx, &property, 2),
+        build_system_chc(&[&entity], &[], &vctx, &property, &slots),
+        super::liveness::build_liveness_chc(super::liveness::LivenessChcInput {
+            entities: &[&entity],
+            systems: &[],
+            vctx: &vctx,
+            slots_per_entity: &slots,
+            monitor: LivenessMonitorInput {
+                trigger: &property,
+                response: &property,
+                entity_var: None,
+                entity_name_for_binding: None,
+                fair_events: &[],
+                is_oneshot: true,
+                target_slot: None,
+            },
+        }),
+    ];
+    for result in results {
+        assert!(
+            matches!(&result, Err(reason) if reason.contains("float is not supported by the CHC encoder")),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn chc_float_guard_covers_nested_types_parameters_and_boolean_properties() {
+    let (entity, tys) = make_simple_entity();
+    let ir = make_ir_for_entity(&entity, tys);
+    let vctx = VerifyContext::from_ir(&ir);
+    let property = bool_lit(true);
+    assert!(build_multi_slot_chc(&entity, &vctx, &property, 2).is_ok());
+
+    let mut nested = entity.clone();
+    nested.fields[2].ty = IRType::Map {
+        key: Box::new(IRType::Int),
+        value: Box::new(IRType::Float),
+    };
+    let mut parameter = entity.clone();
+    parameter.transitions[0].params.push(IRTransParam {
+        name: "amount".to_owned(),
+        ty: IRType::Float,
+    });
+    for entity in [&nested, &parameter] {
+        assert!(build_multi_slot_chc(entity, &vctx, &property, 2)
+            .unwrap_err()
+            .contains(FLOAT_UNSUPPORTED));
+    }
+
+    let float_comparison = IRExpr::BinOp {
+        op: "OpEq".to_owned(),
+        left: Box::new(IRExpr::Lit {
+            ty: IRType::Float,
+            value: LitVal::Float { value: f64::NAN },
+            span: None,
+        }),
+        right: Box::new(IRExpr::Lit {
+            ty: IRType::Float,
+            value: LitVal::Float { value: -0.0 },
+            span: None,
+        }),
+        ty: IRType::Bool,
+        span: None,
+    };
+    assert!(build_multi_slot_chc(&entity, &vctx, &float_comparison, 2)
+        .unwrap_err()
+        .contains(FLOAT_UNSUPPORTED));
+
+    let system_ir = crate::verify::tests::lower_source_file(
+        "float_system.ab",
+        "module T\nsystem Numbers { command take(amount: float) {} }",
+    );
+    let system_vctx = VerifyContext::from_ir(&system_ir);
+    assert!(build_system_chc(
+        &[],
+        &[&system_ir.systems[0]],
+        &system_vctx,
+        &property,
+        &HashMap::new()
+    )
+    .unwrap_err()
+    .contains(FLOAT_UNSUPPORTED));
+    assert_eq!(
+        ir_type_to_sort_name(&IRType::Float),
+        "(_ FloatingPoint 11 53)"
+    );
+    assert!(ic3_quantified_choose_sort(&IRType::Float).is_none());
+    assert!(default_witness_for_type(&IRType::Float).is_none());
+}
+
+#[test]
 fn multi_slot_value_expr_translator_covers_scalar_collection_and_error_paths() {
     let (entity, tys) = make_simple_entity();
     let ir = make_ir_for_entity(&entity, tys);
@@ -9487,19 +9594,17 @@ fn multi_slot_value_expr_translator_covers_scalar_collection_and_error_paths() {
         .unwrap(),
         "1.25"
     );
-    assert_eq!(
-        expr_to_smt(
-            &IRExpr::Lit {
-                ty: IRType::Float,
-                value: LitVal::Float { value: 2.5 },
-                span: None,
-            },
-            &entity,
-            &vctx,
-        )
-        .unwrap(),
-        "2.5"
-    );
+    assert!(expr_to_smt(
+        &IRExpr::Lit {
+            ty: IRType::Float,
+            value: LitVal::Float { value: 2.5 },
+            span: None,
+        },
+        &entity,
+        &vctx,
+    )
+    .unwrap_err()
+    .contains("float is not supported by the CHC encoder"));
     assert!(expr_to_smt(
         &IRExpr::Lit {
             ty: IRType::String,
