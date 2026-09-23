@@ -1,0 +1,23 @@
+module ExternReplay
+
+extern Gateway {
+  command decide(code: int) -> bool
+  command notify(token: int)
+  may decide { return true return false }
+  may notify {}
+}
+
+system Client {
+  dep Gateway
+  accepted: bool = false
+  command work() {
+    Gateway::notify(3)
+    let answer = Gateway::decide(7)
+    accepted' = answer
+  }
+}
+
+verify accepted_is_false [depth: 1] {
+  assume { let client = Client {} stutter }
+  assert always not accepted
+}

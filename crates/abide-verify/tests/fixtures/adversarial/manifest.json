@@ -359,6 +359,48 @@
           "command": "create_ticket"
         }
       ]
+    },
+    {
+      "id": "extern_replay_default",
+      "fixture": "extern_replay.ab",
+      "target": "accepted_is_false",
+      "mode": "default",
+      "depth": 1,
+      "stores": {},
+      "assumptions": [
+        {
+          "kind": "stutter"
+        }
+      ],
+      "issues": [
+        "abide-ytd1.4"
+      ],
+      "expected": {
+        "kind": "counterexample",
+        "steps": 1,
+        "engine": "explicit-state"
+      }
+    },
+    {
+      "id": "extern_replay_bounded_only",
+      "fixture": "extern_replay.ab",
+      "target": "accepted_is_false",
+      "mode": "bounded_only",
+      "depth": 1,
+      "stores": {},
+      "assumptions": [
+        {
+          "kind": "stutter"
+        }
+      ],
+      "issues": [
+        "abide-ytd1.4"
+      ],
+      "expected": {
+        "kind": "counterexample",
+        "steps": 1,
+        "engine": "explicit-state"
+      }
     }
   ]
 }

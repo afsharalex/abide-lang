@@ -1922,6 +1922,7 @@ fn extract_command_params(
     system: &str,
     command: &str,
     step: usize,
+    external: bool,
 ) -> Result<Vec<op::Binding>, String> {
     let Some(params) = vctx
         .command_params
@@ -1935,7 +1936,11 @@ fn extract_command_params(
         .map(|param| {
             let value = extract_witness_value(
                 model,
-                &step_param_symbol(&param.name, step, &param.ty),
+                &if external {
+                    super::context::extern_parameter_symbol(system, command, param, step)
+                } else {
+                    step_param_symbol(&param.name, step, &param.ty)
+                },
                 &vctx.variants,
                 &param.ty,
             )
@@ -1957,6 +1962,23 @@ fn extract_command_params(
         .collect()
 }
 
+pub(super) fn extern_call_observation(
+    system: &str,
+    command: &str,
+    args: &[op::WitnessValue],
+) -> op::TransitionObservation {
+    let args = args
+        .iter()
+        .map(render_observation_witness_value)
+        .collect::<Vec<_>>()
+        .join(", ");
+    op::TransitionObservation::new(
+        "saw",
+        op::WitnessValue::String(format!("{system}::{command}({args})")),
+    )
+    .expect("saw is a valid observation name")
+}
+
 fn extract_transition_from_fire(
     model: &Model,
     fire_tracking: &FireTracking,
@@ -1967,6 +1989,50 @@ fn extract_transition_from_fire(
     let mut transition = op::Transition::builder();
 
     for system in systems {
+        if is_extern_boundary_system(system) {
+            // Extern outcomes run only when called. Their command indicators
+            // carry observations; they have no independently scheduled clauses.
+            for command in &system.commands {
+                let fire = fire_tracking
+                    .fire_vars
+                    .get(&(system.name.clone(), command.name.clone()))
+                    .and_then(|fires| fires.get(step))
+                    .ok_or_else(|| {
+                        format!(
+                            "missing extern call tracking for {}::{} at step {step}",
+                            system.name, command.name
+                        )
+                    })?;
+                let fired = model
+                    .eval(fire, true)
+                    .and_then(|value| value.as_bool())
+                    .ok_or_else(|| {
+                        format!(
+                            "failed to evaluate extern call {}::{} at step {step}",
+                            system.name, command.name
+                        )
+                    })?;
+                if fired {
+                    let params = extract_command_params(
+                        model,
+                        vctx,
+                        &system.name,
+                        &command.name,
+                        step,
+                        true,
+                    )?;
+                    transition = transition.observation(extern_call_observation(
+                        &system.name,
+                        &command.name,
+                        &params
+                            .iter()
+                            .map(|param| param.value().clone())
+                            .collect::<Vec<_>>(),
+                    ));
+                }
+            }
+            continue;
+        }
         let mut command_ordinals: HashMap<&str, usize> = HashMap::new();
         for (clause_idx, step_decl) in system.actions.iter().enumerate() {
             let command_name = step_decl.name.as_str();
@@ -2012,37 +2078,15 @@ fn extract_transition_from_fire(
                 op::AtomicStep::builder(step_id, system.name.clone(), command_name.to_owned());
             atomic_step = atomic_step.step_name(format!("{command_name}#{ordinal}"));
             let param_bindings =
-                extract_command_params(model, vctx, &system.name, command_name, step)?;
+                extract_command_params(model, vctx, &system.name, command_name, step, false)?;
             for binding in param_bindings.iter().cloned() {
                 atomic_step = atomic_step.param(binding);
             }
-            let saw_observation = if is_extern_boundary_system(system) {
-                let args = param_bindings
-                    .iter()
-                    .map(|binding| render_observation_witness_value(binding.value()))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                Some(
-                    op::TransitionObservation::new(
-                        "saw",
-                        op::WitnessValue::String(format!(
-                            "{}::{}({args})",
-                            system.name, command_name
-                        )),
-                    )
-                    .map_err(|err| format!("generated saw observation is invalid: {err}"))?,
-                )
-            } else {
-                None
-            };
             transition = transition.atomic_step(
                 atomic_step
                     .build()
                     .map_err(|err| format!("operational atomic step extraction failed: {err}"))?,
             );
-            if let Some(saw_observation) = saw_observation {
-                transition = transition.observation(saw_observation);
-            }
         }
     }
 
@@ -2389,6 +2433,81 @@ mod tests {
     };
     use crate::verify::find_unsupported_in_actions;
     use crate::verify::unsupported_corpus;
+
+    #[test]
+    fn extern_extraction_uses_call_fires_and_scoped_arguments_without_scheduled_clauses() {
+        use crate::verify::context::{command_fire_symbol, extern_parameter_symbol};
+        let ir = crate::verify::tests::lower_source_file(
+            "extern_parameters.ab",
+            include_str!("../../tests/fixtures/adversarial/extern_parameters.ab"),
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let systems: Vec<_> = ir
+            .systems
+            .iter()
+            .filter(|system| is_extern_boundary_system(system))
+            .cloned()
+            .collect();
+        for fired in [true, false] {
+            let solver = AbideSolver::new();
+            let mut tracking = FireTracking {
+                fire_vars: HashMap::new(),
+                clause_fire_vars: HashMap::new(),
+                stutter_vars: vec![],
+                constraints: vec![],
+            };
+            for (command, value) in [("first", 1), ("second", 2)] {
+                let fire = command_fire_symbol("Gateway", command, 0);
+                solver.assert(smt::bool_eq(&fire, &smt::bool_const(fired)));
+                tracking
+                    .fire_vars
+                    .insert(("Gateway".to_owned(), command.to_owned()), vec![fire]);
+                let param = &vctx.command_params[&("Gateway".to_owned(), command.to_owned())][0];
+                solver.assert(
+                    smt::smt_eq(
+                        &extern_parameter_symbol("Gateway", command, param, 0),
+                        &smt::int_val(value),
+                    )
+                    .unwrap(),
+                );
+            }
+            // A caller's identically named parameter must not leak into observations.
+            solver.assert(smt::smt_eq(&smt::int_var("param_code_0"), &smt::int_val(99)).unwrap());
+            assert_eq!(solver.check(), smt::SatResult::Sat);
+            let transition = extract_transition_from_fire(
+                &solver.get_model().unwrap(),
+                &tracking,
+                &vctx,
+                &systems,
+                0,
+            )
+            .expect("extern calls have command fires, not scheduled clauses");
+            assert!(
+                transition.atomic_steps().is_empty(),
+                "extern outcomes are not autonomous steps"
+            );
+            let values: Vec<_> = transition
+                .observations()
+                .iter()
+                .map(|o| (o.name(), o.value().clone()))
+                .collect();
+            let expected = if fired {
+                vec![
+                    (
+                        "saw",
+                        op::WitnessValue::String("Gateway::first(1)".to_owned()),
+                    ),
+                    (
+                        "saw",
+                        op::WitnessValue::String("Gateway::second(2)".to_owned()),
+                    ),
+                ]
+            } else {
+                vec![]
+            };
+            assert_eq!(values, expected);
+        }
+    }
 
     fn atomic_step(id: &str, system: &str, command: &str) -> op::AtomicStep {
         op::AtomicStep::builder(

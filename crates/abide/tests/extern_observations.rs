@@ -7,6 +7,26 @@ const FIRE_SOURCE: &str =
     include_str!("../../abide-verify/tests/fixtures/adversarial/extern_fire.ab");
 
 #[test]
+fn extern_counterexample_carries_replayable_call_observations() {
+    for bounded in [true, false] {
+        let (report, _) = verify_report(SOURCE, bounded);
+        let effect = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|result| result["name"] == "effect_is_reachable")
+            .unwrap();
+        assert_eq!(effect["kind"], "counterexample", "{report}");
+        assert!(
+            !effect["evidence"].is_null(),
+            "extern witness must be extracted: {effect}"
+        );
+        assert_eq!(effect["replay"]["checked"], true, "{effect}");
+        assert_eq!(effect["replay"]["property_violated"], true, "{effect}");
+    }
+}
+
+#[test]
 fn extern_fire_identity_is_invariant_under_underscore_renaming() {
     for system in ["Separate", "Gateway_mail"] {
         assert_reachable_and_observed(&FIRE_SOURCE.replace("Gateway_mail", system));

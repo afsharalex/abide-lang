@@ -100,6 +100,7 @@ struct ExplicitEntitySpec<'a> {
 #[derive(Clone)]
 struct ExplicitStepRef<'a> {
     system: String,
+    external: bool,
     store_param_count: usize,
     return_type: Option<IRType>,
     step: &'a IRSystemAction,
@@ -126,8 +127,30 @@ struct ExplicitSlotBinding {
 type ExplicitActionState = (
     ExplicitState,
     HashMap<String, ExplicitValue>,
-    Vec<op::Choice>,
+    ExplicitActionEvidence,
 );
+
+#[derive(Clone, Debug, Default)]
+struct ExplicitActionEvidence {
+    choices: Vec<op::Choice>,
+    observations: Vec<op::TransitionObservation>,
+}
+
+impl ExplicitActionEvidence {
+    fn append(&mut self, other: &mut Self) {
+        self.choices.append(&mut other.choices);
+        self.observations.append(&mut other.observations);
+    }
+}
+
+impl From<Vec<op::Choice>> for ExplicitActionEvidence {
+    fn from(choices: Vec<op::Choice>) -> Self {
+        Self {
+            choices,
+            observations: vec![],
+        }
+    }
+}
 
 const EXPLICIT_INITIAL_STATE_LIMIT: usize = 50_000;
 
@@ -138,6 +161,7 @@ enum ExplicitEdge {
         step_name: String,
         params: Vec<ExplicitParamBinding>,
         choices: Vec<op::Choice>,
+        observations: Vec<op::TransitionObservation>,
     },
     Stutter,
 }
@@ -368,6 +392,14 @@ impl<'a> ExplicitModel<'a> {
         obligation: &'a transition::TransitionVerifyObligation<'a>,
         vctx: &VerifyContext,
     ) -> Result<Option<(Self, Vec<ExplicitState>)>, String> {
+        Self::build_with_extern_calls(obligation, vctx, false)
+    }
+
+    fn build_with_extern_calls(
+        obligation: &'a transition::TransitionVerifyObligation<'a>,
+        vctx: &VerifyContext,
+        include_extern_calls: bool,
+    ) -> Result<Option<(Self, Vec<ExplicitState>)>, String> {
         let system = obligation.system();
 
         let mut system_fields = Vec::new();
@@ -443,12 +475,15 @@ impl<'a> ExplicitModel<'a> {
                 }
                 initial_system_values = next_initial_system_values;
             }
-            if is_extern_boundary_system(sys) {
+            let external = is_extern_boundary_system(sys);
+            if external && !include_extern_calls {
                 continue;
             }
             for step in &sys.actions {
                 for param in &step.params {
-                    ensure_supported_explicit_param_type(&param.ty)?;
+                    if !(external && matches!(explicit_runtime_type(&param.ty), IRType::Int)) {
+                        ensure_supported_explicit_param_type(&param.ty)?;
+                    }
                 }
                 let return_type = sys
                     .commands
@@ -464,6 +499,7 @@ impl<'a> ExplicitModel<'a> {
                     });
                 steps.push(ExplicitStepRef {
                     system: sys.name.clone(),
+                    external,
                     store_param_count: sys.store_params.len(),
                     return_type,
                     step,
@@ -837,7 +873,7 @@ impl<'a> ExplicitModel<'a> {
     ) -> Result<Vec<(ExplicitState, ExplicitEdge)>, String> {
         let mut out = Vec::new();
         for step in &self.steps {
-            if !self.system_is_scheduled(&step.system) {
+            if step.external || !self.system_is_scheduled(&step.system) {
                 continue;
             }
             for bindings in
@@ -861,7 +897,8 @@ impl<'a> ExplicitModel<'a> {
                                     value: bindings[&param.name].clone(),
                                 })
                                 .collect(),
-                            choices,
+                            choices: choices.choices,
+                            observations: choices.observations,
                         },
                     ));
                 }
@@ -875,7 +912,7 @@ impl<'a> ExplicitModel<'a> {
         state: &ExplicitState,
         step: &ExplicitStepRef<'_>,
         bindings: &HashMap<String, ExplicitValue>,
-    ) -> Result<Vec<(ExplicitState, Vec<op::Choice>)>, String> {
+    ) -> Result<Vec<(ExplicitState, ExplicitActionEvidence)>, String> {
         if !eval_bool_with_store_ranges(
             ExplicitEvalCtx {
                 state,
@@ -1169,6 +1206,7 @@ impl<'a> ExplicitModel<'a> {
                     step_name,
                     params,
                     choices,
+                    observations,
                 } => {
                     let mut atomic_step = op::AtomicStep::builder(
                         AtomicStepId::new(format!("{system}::{step_name}#{index}"))
@@ -1188,6 +1226,9 @@ impl<'a> ExplicitModel<'a> {
                     }
                     transition =
                         transition.atomic_step(atomic_step.build().map_err(|err| err.to_string())?);
+                    for observation in observations {
+                        transition = transition.observation(observation.clone());
+                    }
                 }
                 ExplicitEdge::Stutter => {
                     transition = transition.observation(
@@ -1872,23 +1913,24 @@ fn visit_counterexample_witness(
             "verify block does not lower to a transition obligation",
         );
     };
-    let (model, initial_states) = match ExplicitModel::from_obligation(&obligation, &vctx) {
-        Ok(Some(pair)) => pair,
-        Ok(None) => {
-            return CounterexampleReplayReport::failed(
-                steps,
-                "explicit-state",
-                "counterexample replay is not supported for this fragment",
-            );
-        }
-        Err(err) => {
-            return CounterexampleReplayReport::failed(
-                steps,
-                "explicit-state",
-                format!("counterexample replay setup failed: {err}"),
-            );
-        }
-    };
+    let (model, initial_states) =
+        match ExplicitModel::build_with_extern_calls(&obligation, &vctx, true) {
+            Ok(Some(pair)) => pair,
+            Ok(None) => {
+                return CounterexampleReplayReport::failed(
+                    steps,
+                    "explicit-state",
+                    "counterexample replay is not supported for this fragment",
+                );
+            }
+            Err(err) => {
+                return CounterexampleReplayReport::failed(
+                    steps,
+                    "explicit-state",
+                    format!("counterexample replay setup failed: {err}"),
+                );
+            }
+        };
 
     let Some(first_witness_state) = behavior.states().first() else {
         return CounterexampleReplayReport::failed(0, "explicit-state", "witness has no states");
@@ -1975,6 +2017,7 @@ fn edge_matches_transition(edge: &ExplicitEdge, transition: &op::Transition) -> 
     match edge {
         ExplicitEdge::Stutter => {
             transition.atomic_steps().is_empty()
+                && call_observations_match(&[], transition.observations())
                 && transition
                     .observations()
                     .iter()
@@ -1985,6 +2028,7 @@ fn edge_matches_transition(edge: &ExplicitEdge, transition: &op::Transition) -> 
             step_name,
             params,
             choices,
+            observations,
         } => {
             let [atomic] = transition.atomic_steps() else {
                 return false;
@@ -1993,8 +2037,25 @@ fn edge_matches_transition(edge: &ExplicitEdge, transition: &op::Transition) -> 
                 && atomic.command() == step_name
                 && params_match(params, atomic.params())
                 && replay_choices_match(choices, atomic.choices())
+                && call_observations_match(observations, transition.observations())
         }
     }
+}
+
+fn call_observations_match(
+    expected: &[op::TransitionObservation],
+    actual: &[op::TransitionObservation],
+) -> bool {
+    // Symbolic extraction orders calls by declaration; execution orders them by
+    // invocation. Compare multisets so missing, changed and duplicate calls fail.
+    let mut remaining: Vec<_> = actual.iter().filter(|item| item.name() == "saw").collect();
+    for observation in expected {
+        let Some(index) = remaining.iter().position(|item| *item == observation) else {
+            return false;
+        };
+        remaining.swap_remove(index);
+    }
+    remaining.is_empty()
 }
 
 fn replay_choices_match(expected: &[op::Choice], actual: &[op::Choice]) -> bool {
@@ -3454,7 +3515,8 @@ fn validate_cross_call_like(
     let mut callee_value_locals = HashSet::new();
     let callee_field_types = field_types_with_params(system_field_types, &callee.step.params);
     for (arg, param) in args.iter().zip(&callee.step.params) {
-        if !supports_explicit_param_type(&param.ty)
+        if !(supports_explicit_param_type(&param.ty)
+            || (callee.external && matches!(explicit_runtime_type(&param.ty), IRType::Int)))
             || !supports_state_expr(
                 arg,
                 caller_system,
@@ -3578,10 +3640,14 @@ fn execute_actions(
     slot_locals: &HashMap<String, ExplicitSlotBinding>,
 ) -> Result<Vec<ExplicitActionState>, String> {
     if actions.is_empty() {
-        return Ok(vec![(state, value_locals.clone(), Vec::new())]);
+        return Ok(vec![(
+            state,
+            value_locals.clone(),
+            ExplicitActionEvidence::default(),
+        )]);
     }
     let mut out = Vec::new();
-    for (next_state, next_locals, mut choices) in execute_action(
+    for (next_state, next_locals, choices) in execute_action(
         model,
         state,
         current_system,
@@ -3597,6 +3663,7 @@ fn execute_actions(
             &next_locals,
             slot_locals,
         )? {
+            let mut choices = choices.clone();
             choices.append(&mut later_choices);
             out.push((later_state, later_locals, choices.clone()));
         }
@@ -3624,7 +3691,11 @@ fn execute_action(
                 value_locals,
                 slot_locals,
             )?;
-            Ok(vec![(next, value_locals.clone(), Vec::new())])
+            Ok(vec![(
+                next,
+                value_locals.clone(),
+                ExplicitActionEvidence::default(),
+            )])
         }
         IRAction::Create { entity, fields } => {
             let Some(&entity_index) = model.entity_indices.get(entity) else {
@@ -3683,7 +3754,8 @@ fn execute_action(
                         value_locals.clone(),
                         vec![op::Choice::Create {
                             created: op::EntitySlotRef::new(entity.clone(), slot),
-                        }],
+                        }]
+                        .into(),
                     ));
                 }
             }
@@ -3724,10 +3796,10 @@ fn execute_action(
                     value_locals,
                     &nested_slots,
                 )? {
-                    let mut all_choices = vec![op::Choice::Choose {
+                    let mut all_choices = ExplicitActionEvidence::from(vec![op::Choice::Choose {
                         binder: var.clone(),
                         selected: op::EntitySlotRef::new(entity.clone(), slot),
-                    }];
+                    }]);
                     all_choices.append(&mut choices);
                     out.push((next, nested_locals, all_choices));
                 }
@@ -3742,7 +3814,11 @@ fn execute_action(
                 .filter(|slot| state.entity_slots[entity_index][*slot].active)
                 .map(|slot| op::EntitySlotRef::new(entity.clone(), slot))
                 .collect::<Vec<_>>();
-            let mut frontier = vec![(state, value_locals.clone(), Vec::new())];
+            let mut frontier = vec![(
+                state,
+                value_locals.clone(),
+                ExplicitActionEvidence::default(),
+            )];
             for selected in &iterated {
                 let mut next_frontier = Vec::new();
                 for (frontier_state, frontier_locals, frontier_choices) in frontier {
@@ -3774,12 +3850,12 @@ fn execute_action(
             }
             Ok(frontier
                 .into_iter()
-                .map(|(next, locals, choices)| {
-                    let mut all_choices = vec![op::Choice::ForAll {
+                .map(|(next, locals, mut choices)| {
+                    let mut all_choices = ExplicitActionEvidence::from(vec![op::Choice::ForAll {
                         binder: var.clone(),
                         iterated: iterated.clone(),
-                    }];
-                    all_choices.extend(choices);
+                    }]);
+                    all_choices.append(&mut choices);
                     (next, locals, all_choices)
                 })
                 .collect())
@@ -3983,7 +4059,7 @@ fn execute_action(
                         continue;
                     }
                 }
-                out.push((next, value_locals.clone(), choices));
+                out.push((next, value_locals.clone(), choices.into()));
             }
             Ok(out)
         }
@@ -4011,7 +4087,7 @@ fn execute_action(
                     let Some(value) = value_locals.get(name) else {
                         return Err("unsupported match in explicit-state fragment".to_owned());
                     };
-                    branches.push((state, value.clone(), Vec::new()));
+                    branches.push((state, value.clone(), ExplicitActionEvidence::default()));
                 }
                 crate::ir::types::IRActionMatchScrutinee::CrossCall {
                     system,
@@ -4099,7 +4175,7 @@ fn execute_cross_call_like_result(
     call: ExplicitCrossCall<'_>,
     value_locals: &HashMap<String, ExplicitValue>,
     slot_locals: &HashMap<String, ExplicitSlotBinding>,
-) -> Result<Vec<(ExplicitState, Option<ExplicitValue>, Vec<op::Choice>)>, String> {
+) -> Result<Vec<(ExplicitState, Option<ExplicitValue>, ExplicitActionEvidence)>, String> {
     let system = call.system;
     let command = call.command;
     let refs = call.refs;
@@ -4147,7 +4223,7 @@ fn execute_cross_call_like_result(
         )? {
             continue;
         }
-        for (next, callee_locals, choices) in execute_actions(
+        for (next, callee_locals, mut choices) in execute_actions(
             model,
             state.clone(),
             &callee.system,
@@ -4178,6 +4254,19 @@ fn execute_cross_call_like_result(
                 .flatten();
             if callee.step.return_expr.is_some() && result.is_none() {
                 continue;
+            }
+            if callee.external {
+                let args = callee
+                    .step
+                    .params
+                    .iter()
+                    .map(|param| witness_value(&callee_bindings[&param.name]))
+                    .collect::<Vec<_>>();
+                choices
+                    .observations
+                    .push(super::walkers::extern_call_observation(
+                        system, command, &args,
+                    ));
             }
             out.push((next, result, choices));
         }
@@ -7156,6 +7245,7 @@ fn render_explicit_edge_label(edge: &ExplicitEdge) -> String {
             step_name,
             params,
             choices,
+            ..
         } => {
             let mut parts = Vec::new();
             if !params.is_empty() {
@@ -7472,6 +7562,7 @@ mod tests {
             entity_specs: vec![],
             entity_indices: HashMap::new(),
             steps: vec![ExplicitStepRef {
+                external: false,
                 system: "Sys".to_owned(),
                 store_param_count: 0,
                 return_type: None,
@@ -7492,12 +7583,43 @@ mod tests {
     }
 
     #[test]
+    fn extern_outcomes_are_never_scheduled_as_root_steps() {
+        let step = leaked_step("outcome", vec![]);
+        let mut model = simple_model(step);
+        assert_eq!(model.step_successors(&empty_state()).unwrap().len(), 1);
+        model.steps[0].external = true;
+        assert!(model.step_successors(&empty_state()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn replay_stutter_cannot_claim_extern_observations() {
+        let plain = op::Transition::builder()
+            .observation(
+                op::TransitionObservation::new("stutter", op::WitnessValue::Bool(true)).unwrap(),
+            )
+            .build()
+            .unwrap();
+        assert!(edge_matches_transition(&ExplicitEdge::Stutter, &plain));
+        let corrupted = op::Transition::builder()
+            .observation(plain.observations()[0].clone())
+            .observation(super::super::walkers::extern_call_observation(
+                "Gateway",
+                "decide",
+                &[op::WitnessValue::Int(7)],
+            ))
+            .build()
+            .unwrap();
+        assert!(!edge_matches_transition(&ExplicitEdge::Stutter, &corrupted));
+    }
+
+    #[test]
     fn choice_completion_requires_command_identity_and_exact_parameters() {
         let choices = vec![op::Choice::Choose {
             binder: "task".to_owned(),
             selected: op::EntitySlotRef::new("Task", 1),
         }];
         let edge = ExplicitEdge::Step {
+            observations: vec![],
             system: "Sys".to_owned(),
             step_name: "close".to_owned(),
             params: vec![ExplicitParamBinding {
@@ -8240,7 +8362,7 @@ mod tests {
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].0, state);
         assert_eq!(
-            outcomes[0].2,
+            outcomes[0].2.choices,
             vec![op::Choice::ForAll {
                 binder: "task".to_owned(),
                 iterated: vec![op::EntitySlotRef::new("Task", 0)],
@@ -8389,7 +8511,7 @@ mod tests {
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].0, state);
         assert_eq!(
-            outcomes[0].2,
+            outcomes[0].2.choices,
             vec![op::Choice::Choose {
                 binder: "task".to_owned(),
                 selected: op::EntitySlotRef::new("Task", 0),
@@ -8539,6 +8661,7 @@ mod tests {
             ("recorded".to_owned(), IRType::Bool),
         ]);
         let steps = vec![ExplicitStepRef {
+            external: false,
             system: "Audit".to_owned(),
             store_param_count: 0,
             return_type: None,
@@ -8955,6 +9078,7 @@ mod tests {
             }),
         }));
         let steps = vec![ExplicitStepRef {
+            external: false,
             system: "Picker".to_owned(),
             store_param_count: 0,
             return_type: Some(ticket_ty.clone()),
@@ -10139,6 +10263,7 @@ mod tests {
     #[test]
     fn explicit_edge_labels_include_params_choices_and_stutter() {
         let label = render_explicit_edge_label(&ExplicitEdge::Step {
+            observations: vec![],
             system: "Orders".to_owned(),
             step_name: "advance".to_owned(),
             params: vec![ExplicitParamBinding {
@@ -10194,6 +10319,7 @@ mod tests {
         model.per_tuple_fair.clear();
 
         let fired_edge = ExplicitEdge::Step {
+            observations: vec![],
             system: "Sys".to_owned(),
             step_name: "go".to_owned(),
             params: vec![ExplicitParamBinding {

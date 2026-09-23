@@ -46,6 +46,16 @@ missing or incorrect choose bindings. Unit tests pin selection of a nonzero
 slot when multiple entities are eligible, metadata preservation, and rejection
 of mismatched commands, parameters and successor states.
 
+`extern_replay.ab` requires a replay-confirmed counterexample in default and
+bounded-only modes. A caller invokes two extern commands, one with alternative
+boolean return values. Extern calls appear as `saw` observations with concrete
+arguments, not scheduled atomic steps. Replay executes call-only outcome clauses,
+checks their effects and compares observations regardless of declaration order.
+Tests require both return alternatives to replay and reject missing, altered,
+duplicate or spontaneous observations. This covers finite state assertions and
+supported concrete call arguments; it does not certify temporal `saw` properties
+or unrestricted extern return expressions. Backend routing is unchanged.
+
 Bounded positive cases require `checked`, the exact depth and the bounded
 explicit-search method. A proof, timeout, unsupported result, missing result or
 unrelated fallback does not pass. The manifest's scopes describe fixture input;

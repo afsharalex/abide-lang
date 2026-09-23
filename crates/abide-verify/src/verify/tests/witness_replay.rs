@@ -1,5 +1,65 @@
 use super::*;
 
+#[test]
+fn replay_executes_called_extern_outcomes_and_checks_observed_arguments() {
+    let ir = lower_source_file(
+        "extern_replay.ab",
+        include_str!("../../../tests/fixtures/adversarial/extern_replay.ab"),
+    );
+    for accepted in [true, false] {
+        for observations in [
+            vec!["Gateway::decide(7)"],
+            vec![],
+            vec!["Gateway::decide(8)"],
+            vec!["Gateway::decide(7)", "Gateway::decide(7)"],
+        ] {
+            let mut transition = op::Transition::builder().atomic_step(
+                op::AtomicStep::builder(op::AtomicStepId::new("call").unwrap(), "Client", "work")
+                    .build()
+                    .unwrap(),
+            );
+            transition = transition.observation(
+                op::TransitionObservation::new(
+                    "saw",
+                    op::WitnessValue::String("Gateway::notify(3)".to_owned()),
+                )
+                .unwrap(),
+            );
+            for observed in &observations {
+                transition = transition.observation(
+                    op::TransitionObservation::new(
+                        "saw",
+                        op::WitnessValue::String((*observed).to_owned()),
+                    )
+                    .unwrap(),
+                );
+            }
+            let state = |value| {
+                op::State::builder()
+                    .system_field("Client", "accepted", op::WitnessValue::Bool(value))
+                    .build()
+            };
+            let witness = op::OperationalWitness::counterexample(
+                op::Behavior::from_parts(
+                    vec![state(false), state(accepted)],
+                    vec![transition.build().unwrap()],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let report = replay_counterexample_witness(&ir, &ir.verifies[0], &witness);
+            assert_eq!(
+                report.checked,
+                observations == ["Gateway::decide(7)"],
+                "{observations:?}: {report:?}"
+            );
+            if report.checked {
+                assert_eq!(report.property_violated, accepted);
+            }
+        }
+    }
+}
+
 fn two_slot_choose_witness() -> (IRProgram, op::OperationalWitness) {
     let source = include_str!("../../../../abide/tests/fixtures/shortest_counterexample.ab")
         .replace("depth: 4", "depth: 1")
