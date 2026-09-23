@@ -1079,8 +1079,8 @@ pub(super) fn encode_prop_expr(
         // At step `n`, `saw E::f(a1, a2,...) ≡ ⋁ k ∈ [0, n).
         // fire_E_f_k ∧ ⋀ i. match(a_i, param_i_k)`
         //
-        // The fire indicator `fire_{sys}_{event}_t{k}` is created by
-        // `transition_constraints_with_fire` and shares Z3 namespace.
+        // The shared command fire symbol is also used by scheduling and
+        // extern call encoding; system/command boundaries remain unambiguous.
         // Ordinary command parameters come from `build_event_params`.
         // Extern observation parameters use the same qualified symbols as
         // boundary call encoding, so callees do not alias caller bindings or
@@ -1106,10 +1106,7 @@ pub(super) fn encode_prop_expr(
             let mut disjuncts: Vec<Bool> = Vec::with_capacity(step);
             for k in 0..step {
                 // fire indicator for this event at step k
-                let fire_var = smt::bool_var(&format!("fire_{system_name}_{event_name}_t{k}"));
-                let fire_bool = fire_var
-                    .to_bool()
-                    .map_err(|e| format!("saw fire var: {e}"))?;
+                let fire_bool = super::context::command_fire_symbol(system_name, event_name, k);
 
                 let mut conjuncts: Vec<Bool> = vec![fire_bool];
 

@@ -1,10 +1,27 @@
 use super::nested::{try_encode_nested_op, NestedOpCtx};
 use super::*;
+use crate::verify::context::command_fire_symbol;
 
 #[cfg(test)]
 mod extern_parameter_tests {
     use super::*;
     use crate::verify::smt::{AbideSolver, SatResult};
+
+    #[test]
+    fn extern_fire_names_keep_system_and_command_boundaries() {
+        let solver = AbideSolver::new();
+        solver.assert(command_fire_symbol("Gateway_mail", "send", 0));
+        solver.assert(smt::bool_not(&command_fire_symbol(
+            "Gateway",
+            "mail_send",
+            0,
+        )));
+        assert_eq!(
+            solver.check(),
+            SatResult::Sat,
+            "one extern can fire while the other stays silent"
+        );
+    }
 
     #[test]
     fn distinct_extern_calls_do_not_alias_parameter_symbols() {
@@ -1166,12 +1183,6 @@ pub(in crate::verify::harness::step) fn is_extern_boundary_system(system: &IRSys
         .any(|pred| pred.name == "__abide_extern__marker")
 }
 
-fn extern_fire_var(system: &str, command: &str, step: usize) -> Result<Bool, String> {
-    smt::bool_var(&format!("fire_{system}_{command}_t{step}"))
-        .to_bool()
-        .map_err(|err| format!("extern fire var: {err}"))
-}
-
 fn extern_command_keys(systems: &[IRSystem]) -> Vec<(String, String)> {
     systems
         .iter()
@@ -1189,7 +1200,7 @@ pub(in crate::verify::harness::step) fn extern_call_positive_constraints(
     call: &ExternCall,
     step: usize,
 ) -> Result<Vec<Bool>, String> {
-    let mut constraints = vec![extern_fire_var(&call.system, &call.command, step)?];
+    let mut constraints = vec![command_fire_symbol(&call.system, &call.command, step)];
     for (param, arg) in &call.args {
         constraints.push(smt::smt_eq(
             &crate::verify::context::extern_parameter_symbol(
@@ -1219,7 +1230,7 @@ fn extern_fire_completion_constraints(
     }
     for (system, command) in extern_command_keys(systems) {
         if !fired.contains(&(system.clone(), command.clone())) {
-            constraints.push(smt::bool_not(&extern_fire_var(&system, &command, step)?));
+            constraints.push(smt::bool_not(&command_fire_symbol(&system, &command, step)));
         }
     }
     Ok(constraints)

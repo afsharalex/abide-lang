@@ -57,3 +57,11 @@ bound return values, `choose` bodies and `for` repetition. Valid twins retain
 alternative `may` outcomes and chosen slots, plus a single-slot `for` call.
 The multiplicity check is conservative about guards and store capacity; it does
 not implement multiple observations of the same command in one atomic step.
+
+`extern_fire.ab` keeps two externs with formerly colliding names in scope:
+`Gateway_mail::send` and `Gateway::mail_send`. The CLI requires a reachable
+caller effect, the correct observation, and silence for the blocked call and
+initial stuttering. Renaming the first system must preserve both verdicts.
+`command_fire.ab` is an ordinary-command reachability control; solver-level
+tests additionally pin independent command and clause fire indicators. All
+these fixtures run through `extern_observations.rs`.

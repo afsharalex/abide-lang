@@ -3,6 +3,27 @@ use std::process::Command;
 
 const SOURCE: &str =
     include_str!("../../abide-verify/tests/fixtures/adversarial/extern_parameters.ab");
+const FIRE_SOURCE: &str =
+    include_str!("../../abide-verify/tests/fixtures/adversarial/extern_fire.ab");
+
+#[test]
+fn extern_fire_identity_is_invariant_under_underscore_renaming() {
+    for system in ["Separate", "Gateway_mail"] {
+        assert_reachable_and_observed(&FIRE_SOURCE.replace("Gateway_mail", system));
+    }
+}
+
+#[test]
+fn ordinary_fire_identity_is_invariant_under_underscore_renaming() {
+    let source = include_str!("../../abide-verify/tests/fixtures/adversarial/command_fire.ab");
+    for system in ["Separate", "Gateway_mail"] {
+        let (report, status) = verify_report(&source.replace("Gateway_mail", system), true);
+        assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+        assert_eq!(report["results"].as_array().unwrap().len(), 1, "{report}");
+        assert_eq!(report["results"][0]["kind"], "counterexample", "{report}");
+        assert!(!status.success(), "{report}");
+    }
+}
 
 fn assert_reachable_and_observed(source: &str) {
     assert_reachable_and_observed_at_depth(source, 1);

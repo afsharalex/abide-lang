@@ -744,6 +744,72 @@ fn slot_expr_field_ignores_system_fields_without_system_context() {
 }
 
 #[test]
+fn fire_tracking_keeps_underscore_command_and_clause_identities_distinct() {
+    let systems: Vec<_> = [("Gateway_mail", "send"), ("Gateway", "mail_send")]
+        .into_iter()
+        .map(|(system, command)| IRSystem {
+            name: system.to_owned(),
+            store_params: vec![],
+            fields: vec![],
+            entities: vec![],
+            commands: vec![IRCommand {
+                name: command.to_owned(),
+                params: vec![],
+                return_type: None,
+            }],
+            actions: vec![IRSystemAction {
+                name: command.to_owned(),
+                params: vec![],
+                guard: IRExpr::Lit {
+                    ty: IRType::Bool,
+                    value: LitVal::Bool { value: true },
+                    span: None,
+                },
+                body: vec![],
+                return_expr: None,
+            }],
+            fsm_decls: vec![],
+            derived_fields: vec![],
+            invariants: vec![],
+            queries: vec![],
+            preds: vec![],
+            let_bindings: vec![],
+            procs: vec![],
+        })
+        .collect();
+    let vctx = make_vctx();
+    let pool = create_slot_pool_with_systems(&[], &HashMap::new(), 1, &systems);
+    let tracking = transition_constraints_with_fire(
+        &pool,
+        &vctx,
+        &[],
+        &systems,
+        1,
+        &IRAssumptionSet::default_for_verify(),
+    );
+    for selected in 0..2 {
+        let solver = AbideSolver::new();
+        for constraint in &tracking.constraints {
+            solver.assert(constraint);
+        }
+        for (index, system) in systems.iter().enumerate() {
+            let key = (system.name.clone(), system.commands[0].name.clone());
+            let fire = &tracking.fire_vars[&key][0];
+            solver.assert(if index == selected {
+                fire.clone()
+            } else {
+                smt::bool_not(fire)
+            });
+        }
+        assert_eq!(
+            solver.check(),
+            SatResult::Sat,
+            "either command must fire independently"
+        );
+    }
+}
+
+#[test]
 fn fire_tracking_aggregates_multi_clause_commands_per_step() {
     let entity = make_order_entity();
     let vctx = make_vctx();

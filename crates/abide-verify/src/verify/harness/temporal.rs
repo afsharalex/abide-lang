@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::step::{event_fire_precondition_formula, step_scope_metadata};
 use super::*;
+use crate::verify::context::{clause_fire_symbol, command_fire_symbol};
 use crate::verify::encode;
 
 fn is_extern_boundary_system(system: &IRSystem) -> bool {
@@ -16,11 +17,8 @@ fn extern_fire_false_constraints(systems: &[IRSystem], step: usize) -> Vec<Bool>
         .iter()
         .filter(|system| is_extern_boundary_system(system))
         .flat_map(|system| {
-            system.commands.iter().filter_map(move |command| {
-                smt::bool_var(&format!("fire_{}_{}_t{step}", system.name, command.name))
-                    .to_bool()
-                    .ok()
-                    .map(|fire| smt::bool_not(&fire))
+            system.commands.iter().map(move |command| {
+                smt::bool_not(&command_fire_symbol(&system.name, &command.name, step))
             })
         })
         .collect()
@@ -148,13 +146,8 @@ pub fn try_transition_constraints_with_fire(
             }
             for (clause_idx, event) in system.actions.iter().enumerate() {
                 let key = (system.name.clone(), event.name.clone());
-                let clause_fire_var = smt::bool_var(&format!(
-                    "fire_{}_{}_c{}_t{step}",
-                    system.name, event.name, clause_idx
-                ));
-                let clause_fire_bool = clause_fire_var
-                    .to_bool()
-                    .expect("internal: clause fire var");
+                let clause_fire_bool =
+                    clause_fire_symbol(&system.name, &event.name, clause_idx, step);
 
                 // Tie every div/mod well-definedness obligation recorded while
                 // encoding this event to its clause-fire selector. The solver
@@ -195,10 +188,7 @@ pub fn try_transition_constraints_with_fire(
 
         let fired_command_keys = command_clauses.keys().cloned().collect::<HashSet<_>>();
         for (key, clause_bools) in command_clauses {
-            let command_fire_var = smt::bool_var(&format!("fire_{}_{}_t{step}", key.0, key.1));
-            let command_fire_bool = command_fire_var
-                .to_bool()
-                .expect("internal: command fire var");
+            let command_fire_bool = command_fire_symbol(&key.0, &key.1, step);
             let clause_refs: Vec<&Bool> = clause_bools.iter().collect();
             let command_fired = smt::bool_or(&clause_refs);
             constraints.push(smt::bool_eq(&command_fire_bool, &command_fired));
@@ -211,11 +201,7 @@ pub fn try_transition_constraints_with_fire(
             if is_extern_boundary_system(system) {
                 for command in &system.commands {
                     let key = (system.name.clone(), command.name.clone());
-                    let command_fire_var =
-                        smt::bool_var(&format!("fire_{}_{}_t{step}", key.0, key.1));
-                    let command_fire_bool = command_fire_var
-                        .to_bool()
-                        .expect("internal: command fire var");
+                    let command_fire_bool = command_fire_symbol(&key.0, &key.1, step);
                     fire_vars
                         .get_mut(&key)
                         .expect("extern command fire key exists")
@@ -228,10 +214,7 @@ pub fn try_transition_constraints_with_fire(
                 if fired_command_keys.contains(&key) {
                     continue;
                 }
-                let command_fire_var = smt::bool_var(&format!("fire_{}_{}_t{step}", key.0, key.1));
-                let command_fire_bool = command_fire_var
-                    .to_bool()
-                    .expect("internal: command fire var");
+                let command_fire_bool = command_fire_symbol(&key.0, &key.1, step);
                 constraints.push(smt::bool_not(&command_fire_bool));
                 fire_vars
                     .get_mut(&key)

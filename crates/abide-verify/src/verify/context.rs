@@ -763,6 +763,34 @@ impl VerifyContext {
     }
 }
 
+/// Shared command observation identity for scheduling, extern calls and `saw`.
+/// Length prefixes preserve system/command boundaries even with underscores.
+pub(super) fn command_fire_symbol(system: &str, command: &str, step: usize) -> smt::Bool {
+    smt::bool_named(&format!(
+        "fire_command_{}_{}_{}_{}_t{step}",
+        system.len(),
+        system,
+        command.len(),
+        command,
+    ))
+}
+
+/// Clause selectors have their own namespace, separate from command indicators.
+pub(super) fn clause_fire_symbol(
+    system: &str,
+    command: &str,
+    clause: usize,
+    step: usize,
+) -> smt::Bool {
+    smt::bool_named(&format!(
+        "fire_clause_{}_{}_{}_{}_c{clause}_t{step}",
+        system.len(),
+        system,
+        command.len(),
+        command,
+    ))
+}
+
 /// Parameter value observed at an extern boundary. Length prefixes keep source
 /// names containing underscores from aliasing another system/command pair.
 pub(super) fn extern_parameter_symbol(
