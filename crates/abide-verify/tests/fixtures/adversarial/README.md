@@ -56,6 +56,16 @@ duplicate or spontaneous observations. This covers finite state assertions and
 supported concrete call arguments; it does not certify temporal `saw` properties
 or unrestricted extern return expressions. Backend routing is unchanged.
 
+`loop_index_assignment.ab` is exercised by the separate `loop_assignments` CLI
+test because it checks function contracts rather than bounded verify blocks.
+The indexed write must return `unprovable` with the specific unsupported-target
+diagnostic. Removing that write leaves a supported counter loop whose correct
+contract proves and whose false contract fails. Direct unit tests independently
+check the modified-variable scanner and loop executor: indexed and field targets
+must be rejected in plain bodies, blocks, declarations, both branches and nested
+loops. These tests guard the existing rejection boundary; they do not add support
+for assigning through collections or record fields.
+
 Bounded positive cases require `checked`, the exact depth and the bounded
 explicit-search method. A proof, timeout, unsupported result, missing result or
 unrelated fallback does not pass. The manifest's scopes describe fixture input;

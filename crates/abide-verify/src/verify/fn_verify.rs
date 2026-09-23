@@ -2026,6 +2026,146 @@ mod fn_contract_residual_mutation_tests {
         );
     }
 
+    fn unsupported_loop_assignments() -> Vec<IRExpr> {
+        let map = IRExpr::Var {
+            name: "mm".to_owned(),
+            ty: IRType::Map {
+                key: Box::new(IRType::Int),
+                value: Box::new(IRType::Int),
+            },
+            span: None,
+        };
+        let record = IRExpr::Var {
+            name: "cell".to_owned(),
+            ty: IRType::Record {
+                name: "Cell".to_owned(),
+                fields: vec![crate::ir::types::IRRecordField {
+                    name: "value".to_owned(),
+                    ty: IRType::Int,
+                }],
+            },
+            span: None,
+        };
+        [
+            IRExpr::Index {
+                map: Box::new(map),
+                key: Box::new(int_lit(0)),
+                ty: IRType::Int,
+                span: None,
+            },
+            IRExpr::Field {
+                expr: Box::new(record),
+                field: "value".to_owned(),
+                ty: IRType::Int,
+                span: None,
+            },
+        ]
+        .into_iter()
+        .map(|left| IRExpr::BinOp {
+            op: "OpAssign".to_owned(),
+            left: Box::new(left),
+            right: Box::new(int_lit(5)),
+            ty: IRType::Bool,
+            span: None,
+        })
+        .collect()
+    }
+
+    fn loop_body_contexts(assignment: IRExpr) -> Vec<(&'static str, IRExpr)> {
+        vec![
+            ("direct", assignment.clone()),
+            (
+                "block",
+                IRExpr::Block {
+                    exprs: vec![assignment.clone()],
+                    span: None,
+                },
+            ),
+            (
+                "declaration",
+                IRExpr::VarDecl {
+                    name: "tmp".to_owned(),
+                    ty: IRType::Int,
+                    init: Box::new(int_lit(0)),
+                    rest: Box::new(assignment.clone()),
+                    span: None,
+                },
+            ),
+            (
+                "then",
+                IRExpr::IfElse {
+                    cond: Box::new(bool_lit(true)),
+                    then_body: Box::new(assignment.clone()),
+                    else_body: None,
+                    span: None,
+                },
+            ),
+            (
+                "else",
+                IRExpr::IfElse {
+                    cond: Box::new(bool_lit(false)),
+                    then_body: Box::new(bool_lit(true)),
+                    else_body: Some(Box::new(assignment.clone())),
+                    span: None,
+                },
+            ),
+            (
+                "nested loop",
+                IRExpr::While {
+                    cond: Box::new(bool_lit(false)),
+                    invariants: vec![],
+                    decreases: None,
+                    body: Box::new(assignment),
+                    span: None,
+                },
+            ),
+        ]
+    }
+
+    #[test]
+    fn fn_contract_loop_scanner_rejects_structural_assignment_targets() {
+        for assignment in unsupported_loop_assignments() {
+            for (context, body) in loop_body_contexts(assignment) {
+                let mut modified = Vec::new();
+                let Err(error) = collect_modified_vars(&body, &mut modified) else {
+                    panic!("must reject unsupported target in {context}");
+                };
+                assert_eq!(
+                    error.into_message_and_span().0,
+                    "unsupported assignment target in loop body",
+                    "{context}"
+                );
+                assert!(modified.is_empty(), "{context}");
+            }
+        }
+    }
+
+    #[test]
+    fn fn_contract_loop_executor_rejects_structural_assignment_targets() {
+        let ir = empty_ir();
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        for assignment in unsupported_loop_assignments() {
+            for (context, body) in loop_body_contexts(assignment) {
+                let Err(error) = execute_loop_body(
+                    &body,
+                    &mut HashMap::new(),
+                    &mut Vec::new(),
+                    &[],
+                    &vctx,
+                    &defs,
+                ) else {
+                    panic!("must reject unsupported target in {context}");
+                };
+                assert_eq!(
+                    error.into_message_and_span().0,
+                    "unsupported assignment target in loop body",
+                    "{context}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn fn_contract_encode_fn_body_peels_direct_lambda_and_binds_parameter() {
         let ir = empty_ir();

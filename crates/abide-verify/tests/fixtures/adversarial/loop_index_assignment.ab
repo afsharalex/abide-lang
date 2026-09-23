@@ -1,0 +1,17 @@
+module LoopAssignment
+
+fn update(m: Map<int, int>): int
+  ensures result == 1
+{
+  var mm = m
+  var x = 0
+  while x < 1
+    invariant x >= 0
+    invariant x <= 1
+    decreases 1 - x
+  {
+    mm[0] = 5
+    x = x + 1
+  }
+  x
+}
