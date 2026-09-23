@@ -36,6 +36,16 @@ omitted only alongside a matching concrete successor; false annotations and
 missing choose bindings remain invalid. Dedicated unit tests also reject
 fabricated active slots, missing fields and corrupted transitions.
 
+`choose_replay.ab` forces creation of a ticket, a choose-based close, then
+creation of a high-priority task. Both verification modes must produce a
+three-transition counterexample that passes strict replay. Symbolic witness
+generation recovers omitted choices from operational successors matching the
+command, parameters and complete next state. This recovery is limited to the
+explicit evaluator's supported fragment; replay still rejects a witness with
+missing or incorrect choose bindings. Unit tests pin selection of a nonzero
+slot when multiple entities are eligible, metadata preservation, and rejection
+of mismatched commands, parameters and successor states.
+
 Bounded positive cases require `checked`, the exact depth and the bounded
 explicit-search method. A proof, timeout, unsupported result, missing result or
 unrelated fallback does not pass. The manifest's scopes describe fixture input;

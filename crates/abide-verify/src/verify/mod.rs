@@ -5678,14 +5678,12 @@ fn bmc_counterexample(
             fire_tracking,
             ctx.bound,
         ) {
-            Ok(witness) => (
-                operational_evidence(witness.clone()),
-                Some(replay_counterexample_witness(
-                    ctx.ir,
-                    ctx.verify_block,
-                    &witness,
-                )),
-            ),
+            Ok(witness) => {
+                let witness =
+                    explicit::complete_counterexample_choices(ctx.ir, ctx.verify_block, witness);
+                let replay = replay_counterexample_witness(ctx.ir, ctx.verify_block, &witness);
+                (operational_evidence(witness), Some(replay))
+            }
             Err(err) => (Err(err), None),
         },
         WitnessSemantics::Relational => (

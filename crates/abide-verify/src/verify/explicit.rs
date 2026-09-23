@@ -1764,10 +1764,91 @@ pub fn explore_verify_state_space(
     }))
 }
 
+pub(super) fn complete_counterexample_choices(
+    ir: &IRProgram,
+    verify_block: &IRVerify,
+    witness: op::OperationalWitness,
+) -> op::OperationalWitness {
+    // The symbolic encoder records state snapshots and command parameters but
+    // not slot selections. Recover an operational execution with those exact
+    // snapshots before publishing the witness. This is generation, not replay:
+    // the public replay entry point still requires supplied choose bindings.
+    let mut transitions = Vec::new();
+    let report = visit_counterexample_witness(ir, verify_block, &witness, |edge, transition| {
+        let Some(completed) = complete_transition_choices(edge, transition) else {
+            return false;
+        };
+        transitions.push(completed);
+        true
+    });
+    if !report.checked {
+        // Preserve unsupported or inconsistent evidence for the strict replay
+        // report; never publish a partially reconstructed execution.
+        return witness;
+    }
+    let behavior = op::Behavior::from_parts(witness.behavior().states().to_vec(), transitions)
+        .expect("choice completion preserves validated behavior topology");
+    op::OperationalWitness::counterexample(behavior)
+        .expect("choice completion preserves the counterexample envelope")
+}
+
+fn complete_transition_choices(
+    edge: &ExplicitEdge,
+    transition: &op::Transition,
+) -> Option<op::Transition> {
+    if edge_matches_transition(edge, transition) {
+        return Some(transition.clone());
+    }
+    let [atomic] = transition.atomic_steps() else {
+        return None;
+    };
+    // Existing bindings are evidence to validate, never annotations to replace.
+    if !atomic.choices().is_empty() {
+        return None;
+    }
+    let ExplicitEdge::Step { choices, .. } = edge else {
+        return None;
+    };
+    let mut completed =
+        op::AtomicStep::builder(atomic.id().clone(), atomic.system(), atomic.command());
+    if let Some(name) = atomic.step_name() {
+        completed = completed.step_name(name);
+    }
+    for param in atomic.params() {
+        completed = completed.param(param.clone());
+    }
+    for choice in choices {
+        completed = completed.choice(choice.clone());
+    }
+    if let Some(result) = atomic.result() {
+        completed = completed.result(result.clone());
+    }
+    let mut rebuilt = op::Transition::builder()
+        .atomic_step(completed.build().expect("preserved valid atomic step"));
+    for relation in transition.relations() {
+        rebuilt = rebuilt.relation(relation.clone());
+    }
+    for observation in transition.observations() {
+        rebuilt = rebuilt.observation(observation.clone());
+    }
+    let rebuilt = rebuilt.build().expect("preserved valid transition");
+    // Check command identity and parameters as well as the recovered choices.
+    edge_matches_transition(edge, &rebuilt).then_some(rebuilt)
+}
+
 pub(super) fn replay_counterexample_witness(
     ir: &IRProgram,
     verify_block: &IRVerify,
     witness: &op::OperationalWitness,
+) -> CounterexampleReplayReport {
+    visit_counterexample_witness(ir, verify_block, witness, edge_matches_transition)
+}
+
+fn visit_counterexample_witness(
+    ir: &IRProgram,
+    verify_block: &IRVerify,
+    witness: &op::OperationalWitness,
+    mut accept_transition: impl FnMut(&ExplicitEdge, &op::Transition) -> bool,
 ) -> CounterexampleReplayReport {
     let behavior = match witness {
         op::OperationalWitness::Counterexample { behavior } => behavior,
@@ -1848,8 +1929,8 @@ pub(super) fn replay_counterexample_witness(
         }
 
         let Some((next_state, _edge)) = successors.into_iter().find(|(next, edge)| {
-            edge_matches_transition(edge, transition)
-                && witness_states_match(&model.witness_state(next), expected_next)
+            witness_states_match(&model.witness_state(next), expected_next)
+                && accept_transition(edge, transition)
         }) else {
             return CounterexampleReplayReport::failed(
                 steps,
@@ -7407,6 +7488,60 @@ mod tests {
             weak_fair: vec![],
             strong_fair: vec![],
             per_tuple_fair: vec![],
+        }
+    }
+
+    #[test]
+    fn choice_completion_requires_command_identity_and_exact_parameters() {
+        let choices = vec![op::Choice::Choose {
+            binder: "task".to_owned(),
+            selected: op::EntitySlotRef::new("Task", 1),
+        }];
+        let edge = ExplicitEdge::Step {
+            system: "Sys".to_owned(),
+            step_name: "close".to_owned(),
+            params: vec![ExplicitParamBinding {
+                name: "enabled".to_owned(),
+                value: ExplicitValue::Bool(true),
+            }],
+            choices: choices.clone(),
+        };
+        let transition = |system: &str, command: &str, value: bool| {
+            op::Transition::builder()
+                .atomic_step(
+                    op::AtomicStep::builder(AtomicStepId::new("step").unwrap(), system, command)
+                        .step_name("close#1")
+                        .param(
+                            Binding::new("enabled", op::WitnessValue::Bool(value))
+                                .unwrap()
+                                .with_ty_hint("bool"),
+                        )
+                        .result(op::WitnessValue::Bool(true))
+                        .build()
+                        .unwrap(),
+                )
+                .observation(
+                    op::TransitionObservation::new("note", op::WitnessValue::Bool(true)).unwrap(),
+                )
+                .build()
+                .unwrap()
+        };
+        let original = transition("Sys", "close", true);
+        let completed = complete_transition_choices(&edge, &original).expect("matching command");
+        let before = &original.atomic_steps()[0];
+        let after = &completed.atomic_steps()[0];
+        assert_eq!(after.choices(), choices);
+        assert_eq!(after.params(), before.params());
+        assert_eq!(after.result(), before.result());
+        assert_eq!(after.id(), before.id());
+        assert_eq!(after.step_name(), before.step_name());
+        assert_eq!(completed.observations(), original.observations());
+        for invalid in [
+            transition("Other", "close", true),
+            transition("Sys", "open", true),
+            transition("Sys", "close", false),
+        ] {
+            assert!(complete_transition_choices(&edge, &invalid).is_none());
         }
     }
 

@@ -269,6 +269,96 @@
           "kind": "stutter"
         }
       ]
+    },
+    {
+      "id": "choose_replay_default",
+      "fixture": "choose_replay.ab",
+      "target": "close_before_creation",
+      "mode": "default",
+      "depth": 3,
+      "stores": {
+        "tasks": {
+          "capacity": 3,
+          "initially_active": 0
+        },
+        "tickets": {
+          "capacity": 3,
+          "initially_active": 0
+        }
+      },
+      "issues": [
+        "abide-ytd1.3"
+      ],
+      "expected": {
+        "kind": "counterexample",
+        "steps": 3,
+        "engine": "explicit-state"
+      },
+      "assumptions": [
+        {
+          "kind": "stutter"
+        },
+        {
+          "kind": "weak_fairness",
+          "system": "Tasks",
+          "command": "close_ticket"
+        },
+        {
+          "kind": "weak_fairness",
+          "system": "Tasks",
+          "command": "create_task"
+        },
+        {
+          "kind": "weak_fairness",
+          "system": "Tasks",
+          "command": "create_ticket"
+        }
+      ]
+    },
+    {
+      "id": "choose_replay_bounded_only",
+      "fixture": "choose_replay.ab",
+      "target": "close_before_creation",
+      "mode": "bounded_only",
+      "depth": 3,
+      "stores": {
+        "tasks": {
+          "capacity": 3,
+          "initially_active": 0
+        },
+        "tickets": {
+          "capacity": 3,
+          "initially_active": 0
+        }
+      },
+      "issues": [
+        "abide-ytd1.3"
+      ],
+      "expected": {
+        "kind": "counterexample",
+        "steps": 3,
+        "engine": "explicit-state"
+      },
+      "assumptions": [
+        {
+          "kind": "stutter"
+        },
+        {
+          "kind": "weak_fairness",
+          "system": "Tasks",
+          "command": "close_ticket"
+        },
+        {
+          "kind": "weak_fairness",
+          "system": "Tasks",
+          "command": "create_task"
+        },
+        {
+          "kind": "weak_fairness",
+          "system": "Tasks",
+          "command": "create_ticket"
+        }
+      ]
     }
   ]
 }

@@ -1,5 +1,109 @@
 use super::*;
 
+fn two_slot_choose_witness() -> (IRProgram, op::OperationalWitness) {
+    let source = include_str!("../../../../abide/tests/fixtures/shortest_counterexample.ab")
+        .replace("depth: 4", "depth: 1")
+        .replace("Flag[1..1]", "Flag[2..2]")
+        .replace("activate {f0}", "activate {f0, f1}");
+    let ir = lower_source_file("choose_two.ab", &source);
+    let state = |second_status: &str| {
+        let mut state = op::State::builder();
+        for (slot, status) in [(0, "Ok"), (1, second_status)] {
+            state = state.entity_slot(
+                op::EntitySlotRef::new("Flag", slot),
+                op::EntityState::builder(true)
+                    .field(
+                        "status",
+                        op::WitnessValue::EnumVariant {
+                            enum_name: "Status".to_owned(),
+                            variant: status.to_owned(),
+                            fields: Default::default(),
+                        },
+                    )
+                    .build(),
+            );
+        }
+        state.build()
+    };
+    let transition = op::Transition::builder()
+        .atomic_step(
+            op::AtomicStep::builder(
+                op::AtomicStepId::new("0:Flags::fail_one#1").unwrap(),
+                "Flags",
+                "fail_one",
+            )
+            .step_name("fail_one#1")
+            .build()
+            .unwrap(),
+        )
+        .build()
+        .unwrap();
+    let witness = op::OperationalWitness::counterexample(
+        op::Behavior::from_parts(vec![state("Ok"), state("Bad")], vec![transition]).unwrap(),
+    )
+    .unwrap();
+    (ir, witness)
+}
+
+#[test]
+fn choice_completion_uses_successor_to_select_nonzero_slot() {
+    let (ir, witness) = two_slot_choose_witness();
+    assert!(!replay_counterexample_witness(&ir, &ir.verifies[0], &witness).checked);
+    let completed =
+        explicit::complete_counterexample_choices(&ir, &ir.verifies[0], witness.clone());
+    let before = &witness.behavior().transitions()[0].atomic_steps()[0];
+    let after = &completed.behavior().transitions()[0].atomic_steps()[0];
+    assert_eq!(
+        after.choices(),
+        &[op::Choice::Choose {
+            binder: "f".to_owned(),
+            selected: op::EntitySlotRef::new("Flag", 1),
+        }]
+    );
+    assert_eq!(after.id(), before.id());
+    assert_eq!(after.step_name(), before.step_name());
+    assert_eq!(completed.behavior().states(), witness.behavior().states());
+    let replay = replay_counterexample_witness(&ir, &ir.verifies[0], &completed);
+    assert!(replay.checked && replay.property_violated, "{replay:?}");
+}
+
+#[test]
+fn choice_completion_preserves_fabricated_bindings_for_replay_to_reject() {
+    let (ir, witness) = two_slot_choose_witness();
+    let corrupted = replace_first_choices(
+        &witness,
+        vec![op::Choice::Choose {
+            binder: "f".to_owned(),
+            selected: op::EntitySlotRef::new("Flag", 0),
+        }],
+    );
+    let completed =
+        explicit::complete_counterexample_choices(&ir, &ir.verifies[0], corrupted.clone());
+    assert_eq!(completed, corrupted);
+    assert!(!replay_counterexample_witness(&ir, &ir.verifies[0], &completed).checked);
+}
+
+#[test]
+fn choice_completion_requires_a_matching_successor() {
+    let (ir, witness) = two_slot_choose_witness();
+    let behavior = witness.behavior();
+    let corrupted = op::OperationalWitness::counterexample(
+        op::Behavior::from_parts(
+            vec![behavior.states()[0].clone(), behavior.states()[0].clone()],
+            behavior.transitions().to_vec(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let completed =
+        explicit::complete_counterexample_choices(&ir, &ir.verifies[0], corrupted.clone());
+    assert_eq!(
+        completed, corrupted,
+        "no partial reconstruction without a valid successor"
+    );
+    assert!(!replay_counterexample_witness(&ir, &ir.verifies[0], &completed).checked);
+}
+
 fn nondet_creation_witness() -> (IRProgram, op::OperationalWitness) {
     let ir = lower_source_file(
         "nondet_replay.ab",
