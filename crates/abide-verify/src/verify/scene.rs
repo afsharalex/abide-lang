@@ -991,6 +991,13 @@ fn initial_scene_scope(scene: &IRScene) -> HashMap<String, usize> {
         scope.insert(store.entity_type.clone(), existing + hi);
     }
     for given in &scene.givens {
+        if scene
+            .stores
+            .iter()
+            .any(|store| store.entity_type == given.entity)
+        {
+            continue;
+        }
         *scope.entry(given.entity.clone()).or_insert(0) += 1;
     }
     scope
@@ -1043,6 +1050,13 @@ fn expand_scene_system_scope(
             }
         }
         for ent_name in &sys.entities {
+            if scene
+                .stores
+                .iter()
+                .any(|store| store.entity_type == *ent_name)
+            {
+                continue;
+            }
             let given_count = scene
                 .givens
                 .iter()
@@ -1150,6 +1164,7 @@ fn encode_scene_initial_state(ctx: &SceneInitCtx<'_>) -> SceneCheckResult<SceneB
     encode_scene_activations(ctx, &mut bindings)?;
     encode_scene_given_constraints(ctx, &bindings.given)?;
     constrain_scene_initial_activity(ctx, &bindings.given);
+    assert_scene_initial_fields(ctx, &bindings.given)?;
     for constraint in store_active_cardinality_constraints(ctx.pool, &ctx.stores.property) {
         ctx.solver.assert(&constraint);
     }
@@ -1184,7 +1199,6 @@ fn encode_single_scene_given(
     }
     assert_scene_given_constraint(ctx, given, slot)?;
     assert_scene_given_uniqueness(ctx, given, &bindings.given)?;
-    apply_scene_given_defaults(ctx, given, slot)?;
     bindings
         .given
         .insert(given.var.clone(), (given.entity.clone(), slot));
@@ -1320,25 +1334,67 @@ fn assert_scene_given_uniqueness(
     Ok(())
 }
 
-fn apply_scene_given_defaults(
+fn assert_scene_initial_fields(
     ctx: &SceneInitCtx<'_>,
-    given: &IRSceneGiven,
-    slot: usize,
+    bindings: &HashMap<String, (String, usize)>,
 ) -> SceneCheckResult<()> {
-    let constrained_fields = scene_given_constrained_fields(ctx.scene, ctx.defs, given);
-    let Some(entity_ir) = ctx
-        .relevant_entities
-        .iter()
-        .find(|entity| entity.name == given.entity)
-    else {
-        return Ok(());
-    };
-    for field in &entity_ir.fields {
-        if constrained_fields.contains(field.name.as_str()) {
-            continue;
+    let mut overrides: HashMap<(String, usize), HashSet<String>> = HashMap::new();
+    for (name, location) in bindings {
+        let fields = overrides.entry(location.clone()).or_default();
+        for constraint in &ctx.scene.given_constraints {
+            let expanded = expand_through_defs(constraint, ctx.defs);
+            collect_field_refs_in_expr(&expanded, name, fields);
         }
-        if let Some(default_expr) = &field.default {
-            assert_scene_default_field(ctx, given, slot, &field.name, default_expr)?;
+    }
+    for given in &ctx.scene.givens {
+        if let Some(location) = bindings.get(&given.var) {
+            overrides
+                .entry(location.clone())
+                .or_default()
+                .extend(scene_given_constrained_fields(ctx.scene, ctx.defs, given));
+        }
+    }
+    let empty_types = HashMap::new();
+    for entity in ctx.relevant_entities {
+        for slot in 0..ctx.pool.slots_for(&entity.name) {
+            let Some(SmtValue::Bool(active)) = ctx.pool.active_at(&entity.name, slot, 0) else {
+                continue;
+            };
+            for field in &entity.fields {
+                if overrides
+                    .get(&(entity.name.clone(), slot))
+                    .is_some_and(|fields| fields.contains(&field.name))
+                {
+                    continue;
+                }
+                let Some(value) = ctx.pool.field_at(&entity.name, slot, &field.name, 0) else {
+                    continue;
+                };
+                let field_ctx = harness::SlotEncodeCtx {
+                    pool: ctx.pool,
+                    vctx: ctx.vctx,
+                    entity: &entity.name,
+                    slot,
+                    params: HashMap::new(),
+                    bindings: HashMap::new(),
+                    system_name: "",
+                    entity_param_types: &empty_types,
+                    store_param_types: &empty_types,
+                };
+                let condition = harness::try_encode_field_initial_condition(
+                    field_ctx, field, value,
+                )
+                .map_err(|reason| {
+                    scene_fail(
+                        ctx.scene,
+                        format!("scene initial field encoding failed: {reason}"),
+                        None,
+                    )
+                })?;
+                if let Some(condition) = condition {
+                    ctx.solver.assert(smt::bool_implies(active, &condition));
+                }
+            }
         }
     }
     Ok(())
@@ -1357,47 +1413,6 @@ fn scene_given_constrained_fields(
         collect_field_refs_in_expr(&expanded, &given.var, &mut constrained_fields);
     }
     constrained_fields
-}
-
-fn assert_scene_default_field(
-    ctx: &SceneInitCtx<'_>,
-    given: &IRSceneGiven,
-    slot: usize,
-    field_name: &str,
-    default_expr: &IRExpr,
-) -> SceneCheckResult<()> {
-    let empty_ept: HashMap<String, String> = HashMap::new();
-    let default_ctx = harness::SlotEncodeCtx {
-        pool: ctx.pool,
-        vctx: ctx.vctx,
-        entity: &given.entity,
-        slot,
-        params: HashMap::new(),
-        bindings: HashMap::new(),
-        system_name: "",
-        entity_param_types: &empty_ept,
-        store_param_types: &empty_ept,
-    };
-    let val = harness::try_encode_slot_expr(&default_ctx, default_expr, 0).map_err(|reason| {
-        scene_fail(
-            ctx.scene,
-            format!("scene default field encoding failed: {reason}"),
-            None,
-        )
-    })?;
-    if let Some(field_var) = ctx.pool.field_at(&given.entity, slot, field_name, 0) {
-        assert_scene_value_eq(ctx.solver, &val, field_var);
-    }
-    Ok(())
-}
-
-fn assert_scene_value_eq(solver: &AbideSolver, value: &SmtValue, field_var: &SmtValue) {
-    match (value, field_var) {
-        (SmtValue::Int(v), SmtValue::Int(f)) => solver.assert(smt::int_eq(f, v)),
-        (SmtValue::Bool(v), SmtValue::Bool(f)) => solver.assert(smt::bool_eq(f, v)),
-        (SmtValue::Real(v), SmtValue::Real(f)) => solver.assert(smt::real_eq(f, v)),
-        _ => {}
-    }
 }
 
 fn encode_scene_activations(
@@ -2773,6 +2788,88 @@ mod tests {
             activations,
             span: None,
             file: None,
+        }
+    }
+
+    #[test]
+    fn scene_initial_encoding_constrains_anonymous_and_activated_fields() {
+        let ir = super::super::tests::lower_source_file(
+            "initial_fields.ab",
+            "module T\nentity Item { present: bool = true }",
+        );
+        for activated in [false, true] {
+            let mut scene = store_scene(
+                "initial",
+                vec![store_decl("items", "Item", 1)],
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+            );
+            scene.stores[0].lo = 1;
+            if activated {
+                scene.activations.push(crate::ir::types::IRActivation {
+                    instances: vec!["item".to_owned()],
+                    store_name: "items".to_owned(),
+                });
+            }
+            let pool = create_slot_pool_with_systems(
+                &ir.entities,
+                &HashMap::from([("Item".to_owned(), 1)]),
+                1,
+                &[],
+            );
+            let vctx = VerifyContext::from_ir(&ir);
+            let defs = defenv::DefEnv::from_ir(&ir);
+            let solver = AbideSolver::new();
+            let stores = scene_store_ranges(&scene);
+            encode_scene_initial_state(&SceneInitCtx {
+                scene: &scene,
+                pool: &pool,
+                vctx: &vctx,
+                defs: &defs,
+                solver: &solver,
+                relevant_entities: &ir.entities,
+                stores: &stores,
+            })
+            .unwrap();
+            let Some(SmtValue::Bool(present)) = pool.field_at("Item", 0, "present", 0) else {
+                panic!("boolean field")
+            };
+            assert!(matches!(solver.check(), SatResult::Sat));
+            solver.assert(smt::bool_not(present));
+            assert!(
+                matches!(solver.check(), SatResult::Unsat),
+                "active members must obey their initial defaults (activated={activated})"
+            );
+        }
+    }
+
+    #[test]
+    fn scene_scope_preserves_zero_and_named_store_capacities() {
+        let ir = super::super::tests::lower_source_file(
+            "scene_scope.ab",
+            r"
+            module T
+            entity Item { present: bool = true }
+            system Items(items: Store<Item>) { command add() { create Item {} } }
+            scene bounded {
+              given { store items: Item[1] let sys = Items { items: items }
+                let item = one Item in items where item.present == true }
+              when { sys.add(){no} }
+              then { assert true }
+            }
+        ",
+        );
+        for capacity in [0, 1] {
+            let mut scene = ir.scenes[0].clone();
+            scene.stores[0].lo = 0;
+            scene.stores[0].hi = capacity;
+            let plan = build_scene_scope(&ir, &scene).unwrap();
+            assert_eq!(
+                plan.scope["Item"], capacity as usize,
+                "given bindings and event budgets do not expand declared stores"
+            );
         }
     }
 

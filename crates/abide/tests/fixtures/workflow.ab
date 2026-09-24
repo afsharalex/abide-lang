@@ -226,7 +226,8 @@ theorem revision_count_monotonic for DocumentMgmt
 scene happy_path_submit_to_publish {
   given {
     store documents: Document[0..2]
-    store auditEntrys: AuditEntry[0..2]
+    // Each submit, assignment, and review creates an audit entry.
+    store auditEntrys: AuditEntry[0..3]
     let documentMgmt = DocumentMgmt { documents: documents, auditEntrys: auditEntrys }
     let d = one Document in documents where d.status == @Draft and d.revision_count == 0
   }
@@ -246,7 +247,8 @@ scene happy_path_submit_to_publish {
 scene revision_cycle {
   given {
     store documents: Document[0..2]
-    store auditEntrys: AuditEntry[0..2]
+    // Each submit, assignment, and review creates an audit entry.
+    store auditEntrys: AuditEntry[0..6]
     let documentMgmt = DocumentMgmt { documents: documents, auditEntrys: auditEntrys }
     let d = one Document in documents where d.status == @Draft and d.revision_count == 0
   }
@@ -268,7 +270,8 @@ scene revision_cycle {
 scene rejection_and_reopen {
   given {
     store documents: Document[0..2]
-    store auditEntrys: AuditEntry[0..2]
+    // Each submit, assignment, and review creates an audit entry.
+    store auditEntrys: AuditEntry[0..3]
     let documentMgmt = DocumentMgmt { documents: documents, auditEntrys: auditEntrys }
     let d = one Document in documents where d.status == @Draft
   }

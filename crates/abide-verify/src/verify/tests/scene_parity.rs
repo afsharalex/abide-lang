@@ -1,7 +1,7 @@
 //! Source-to-verdict comparisons that bypass automatic backend selection.
 use super::*;
 
-fn assert_backends(source: &str, expected_pass: bool) {
+pub(super) fn assert_backends(source: &str, expected_pass: bool) {
     let ir = lower_source_file("scene_parity.ab", source);
     let scene = &ir.scenes[0];
     let vctx = context::VerifyContext::from_ir(&ir);

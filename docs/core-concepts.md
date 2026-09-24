@@ -218,6 +218,18 @@ scene successful_payment {
 ```
 
 Use scenes when you want to show that some behavior is possible, not that it is universally required.
+In a scene, `store items: Item[lo..hi]` permits an initial population between
+`lo` and `hi`, including anonymous members that are not named by a `given`
+binding. Existing members occupy slots: creating another member requires spare
+capacity. Explicit store capacities do not grow with the event count or the
+number of bindings.
+
+Active initial members receive field defaults or initial `where` constraints;
+fields without either remain unconstrained. An explicit `given` field condition
+can override initialization for that named member, while its other fields and
+anonymous members retain their initial conditions. A `one` binding requires
+exactly one active member matching its predicate.
+
 Events listed in a `when` block run in textual order by default. To ask for a different shape, bind event calls with `let` and add an explicit `assume` using composition operators such as `->` for sequence, `&` for same-step, `||` for concurrent, or `|`/`^|` for choice.
 Use `implies` for logical implication in assertions and properties; `->` is reserved for sequence composition and function types.
 

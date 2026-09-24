@@ -300,6 +300,7 @@ struct RelationalSceneGivenSpec {
     var: String,
     entity: String,
     predicate: RelPred,
+    constrained_fields: HashSet<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -430,13 +431,11 @@ fn build_create_only_scene_sat(
     let systems_by_name: HashMap<_, _> = ir.systems.iter().map(|s| (s.name.clone(), s)).collect();
 
     let store_slots = build_store_slots(scene);
-    let mut create_instances = Vec::new();
-    create_instances.extend(build_initial_store_instances(
-        &mut sat,
-        scene,
-        &store_slots,
-        &entities_by_name,
-    ));
+    let Some(mut create_instances) =
+        build_initial_store_instances(&mut sat, scene, &store_slots, &entities_by_name)?
+    else {
+        return Ok(None);
+    };
     let some_budget = scene.events.len().max(2);
     let mut event_instance_ranges = Vec::with_capacity(scene.events.len());
     let horizon: usize = scene
@@ -557,12 +556,81 @@ fn build_create_only_scene_sat(
 }
 
 fn build_initial_store_instances(
-    _sat: &mut SatInstance,
-    _scene: &IRScene,
-    _store_slots: &HashMap<String, usize>,
-    _entities_by_name: &HashMap<String, &IREntity>,
-) -> Vec<CreateInstance> {
-    Vec::new()
+    sat: &mut SatInstance,
+    scene: &IRScene,
+    store_slots: &HashMap<String, usize>,
+    entities_by_name: &HashMap<String, &IREntity>,
+) -> Result<Option<Vec<CreateInstance>>, String> {
+    let mut instances = Vec::new();
+    let mut offsets = HashMap::new();
+    for store in &scene.stores {
+        let capacity = usize::try_from(store.hi.max(0)).map_err(|err| err.to_string())?;
+        if capacity == 0 {
+            continue;
+        }
+        let entity = entities_by_name
+            .get(&store.entity_type)
+            .ok_or_else(|| format!("unknown entity `{}`", store.entity_type))?;
+        let Some(values) = build_scene_default_field_map(entity)? else {
+            return Ok(None);
+        };
+        let start = offsets.entry(store.entity_type.clone()).or_insert(0);
+        let mut active = Vec::new();
+        for slot in *start..*start + capacity {
+            let fire = sat.new_lit();
+            active.push(fire);
+            let mut assigns = vec![const_lit(sat, false); store_slots[&store.entity_type]];
+            assigns[slot] = fire;
+            instances.push(CreateInstance {
+                entity: store.entity_type.clone(),
+                fire,
+                assigns,
+                positions: Vec::new(),
+                field_values: values.clone(),
+            });
+        }
+        let minimum = usize::try_from(store.lo.max(0)).map_err(|err| err.to_string())?;
+        sat.add_card_constr(CardConstraint::new_lb(active, minimum));
+        *start += capacity;
+    }
+    Ok(Some(instances))
+}
+
+fn encode_scene_initial_defaults(
+    sat: &mut SatInstance,
+    entities: &HashMap<String, RelationalEntitySpec>,
+    states: &HashMap<String, EntityStateEncoding>,
+    givens: &[RelationalSceneGivenSpec],
+    bindings: &HashMap<String, (String, Vec<rustsat::types::Lit>)>,
+) -> Result<(), String> {
+    for (entity, state) in states {
+        for slot in 0..state.slot_count {
+            for (field, default) in &entities[entity].defaults {
+                let mut overrides = Vec::new();
+                for given in givens {
+                    if given.entity == *entity && given.constrained_fields.contains(field) {
+                        overrides.push(bindings[&given.var].1[slot]);
+                    }
+                }
+                let overridden = or_lit(sat, &overrides)?;
+                let encoding = &state.field_encodings[field];
+                let index = encoding
+                    .values
+                    .iter()
+                    .position(|value| value == default)
+                    .ok_or_else(|| format!("missing initial value for {entity}.{field}"))?;
+                sat.add_clause(
+                    [
+                        !state.active_by_state[0][slot],
+                        overridden,
+                        encoding.state_lits[0][slot][index],
+                    ]
+                    .into(),
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 fn build_stateful_scene_sat(
@@ -630,7 +698,7 @@ fn build_stateful_scene_sat(
 
         let field_encodings = build_field_encodings(
             &mut sat,
-            &entity_spec.defaults,
+            &HashMap::new(),
             &field_domains,
             entity_spec.slot_count,
             0,
@@ -662,24 +730,12 @@ fn build_stateful_scene_sat(
                 &mut sat,
             )?;
             sat.add_binary(!*slot_lit, pred_lit);
+            sat.add_clause([!state.active_by_state[0][slot_idx], !pred_lit, *slot_lit].into());
         }
         binding_slots.insert(given.var.clone(), (given.entity.clone(), slots));
     }
 
-    for (entity_name, state) in &entity_states {
-        for slot_idx in 0..state.slot_count {
-            let selectors: Vec<_> = binding_slots
-                .values()
-                .filter(|(entity, _)| entity == entity_name)
-                // abide-audit: allow-silent-fallback -- iterator intentionally projects supported variants and drops nonmatching shapes
-                .filter_map(|(_, slots)| slots.get(slot_idx).copied())
-                .collect();
-            let selected = or_lit(&mut sat, &selectors)?;
-            let active = state.active_by_state[0][slot_idx];
-            sat.add_binary(!active, selected);
-            sat.add_binary(!selected, active);
-        }
-    }
+    encode_scene_initial_defaults(&mut sat, &entities, &entity_states, &givens, &binding_slots)?;
 
     let schedule_selectors: Vec<_> = (0..step_schedules.len()).map(|_| sat.new_lit()).collect();
     sat.add_card_constr(CardConstraint::new_eq(schedule_selectors.clone(), 1));
@@ -1037,6 +1093,16 @@ fn supports_create_only_scene_fragment(ir: &IRProgram, scene: &IRScene) -> Resul
     }
 
     let entities_by_name: HashMap<_, _> = ir.entities.iter().map(|e| (e.name.clone(), e)).collect();
+    for store in &scene.stores {
+        if store.hi > 0 {
+            let entity = entities_by_name
+                .get(&store.entity_type)
+                .ok_or_else(|| format!("unknown entity `{}`", store.entity_type))?;
+            if build_scene_default_field_map(entity)?.is_none() {
+                return Ok(false);
+            }
+        }
+    }
     for scene_event in &scene.events {
         if scene_event.system != *system_name {
             return Ok(false);
@@ -1191,11 +1257,18 @@ fn relational_stateful_scene_spec(
         else {
             return Ok(None);
         };
+        let mut constrained_fields = HashSet::new();
+        super::walkers::collect_field_refs_in_expr(
+            &expanded_constraint,
+            &given.var,
+            &mut constrained_fields,
+        );
         binding_entities.push((given.var.as_str(), given.entity.as_str()));
         givens.push(RelationalSceneGivenSpec {
             var: given.var.clone(),
             entity: given.entity.clone(),
             predicate,
+            constrained_fields,
         });
     }
 
@@ -2324,6 +2397,13 @@ fn finite_type_values(ty: &IRType) -> Option<Vec<SimpleValue>> {
 fn build_scene_default_field_map(
     entity: &IREntity,
 ) -> Result<Option<HashMap<String, SimpleValue>>, String> {
+    if entity
+        .fields
+        .iter()
+        .any(|field| field.initial_constraint.is_some())
+    {
+        return Ok(None);
+    }
     let mut out = HashMap::new();
     for field in &entity.fields {
         match (&field.ty, &field.default) {
@@ -5924,6 +6004,62 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stateful_scene_initial_encoding_preserves_given_overrides_and_anonymous_members() {
+        let ir = super::super::tests::lower_source_file(
+            "stateful_initial.ab",
+            r"
+            module T
+            entity Item { present: bool = true action mark() { present' = true } }
+            system Items(items: Store<Item>) {
+                command mark() { choose i: Item where true { i.mark() } }
+            }
+            scene initial {
+                given { store items: Item[2] let sys = Items { items: items }
+                    let item = one Item in items where item.present == false }
+                when { sys.mark(){no} }
+                then { assert true }
+            }
+        ",
+        );
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let sat = build_stateful_scene_sat(&ir, &ir.scenes[0], &defs)
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(solve_instance(sat), SolverResult::Sat),
+            "one overridden member and one anonymous default member satisfy the initial store"
+        );
+    }
+
+    #[test]
+    fn stateful_scene_initial_encoding_enforces_one_matching_member() {
+        let ir = super::super::tests::lower_source_file(
+            "unique_initial.ab",
+            r"
+            module T
+            entity Item { present: bool = true action mark() { present' = true } }
+            system Items(items: Store<Item>) {
+                command mark() { choose i: Item where true { i.mark() } }
+            }
+            scene initial {
+                given { store items: Item[2] let sys = Items { items: items }
+                    let item = one Item in items where item.present == true }
+                when { sys.mark(){no} }
+                then { assert true }
+            }
+        ",
+        );
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let sat = build_stateful_scene_sat(&ir, &ir.scenes[0], &defs)
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(solve_instance(sat), SolverResult::Unsat),
+            "two matching active members violate one even when one can be selected"
+        );
+    }
+
+    #[test]
     fn relational_xor_encoding_requires_exactly_one_firing() {
         for (left_fires, right_fires) in
             [(false, false), (true, false), (false, true), (true, true)]
@@ -6191,7 +6327,7 @@ mod tests {
     }
 
     #[test]
-    fn scene_store_lower_bound_does_not_materialize_named_given_instances() {
+    fn scene_store_lower_bound_materializes_required_initial_members() {
         let status_ty = IRType::Enum {
             name: "Status".to_owned(),
             variants: vec![crate::ir::types::IRVariant::simple("Pending")],
@@ -6237,14 +6373,21 @@ mod tests {
         };
         let mut sat = SatInstance::new();
         let instances =
-            build_initial_store_instances(&mut sat, &scene, &store_slots, &entities_by_name);
+            build_initial_store_instances(&mut sat, &scene, &store_slots, &entities_by_name)
+                .unwrap()
+                .expect("concrete initial fields");
 
         assert_eq!(
             instances.len(),
-            0,
-            "scene store lower bounds are enforced by active-cardinality constraints; \
-             this helper only materializes explicit named given bindings"
+            1,
+            "a full initial store must occupy its slot before any creation"
         );
+        assert_eq!(
+            instances[0].field_values["status"],
+            SimpleValue::Ctor("Status".to_owned(), "Pending".to_owned())
+        );
+        sat.add_unit(!instances[0].fire);
+        assert!(matches!(solve_instance(sat), SolverResult::Unsat));
     }
 
     #[test]

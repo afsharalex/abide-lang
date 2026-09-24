@@ -429,7 +429,7 @@ pub fn try_entity_field_initial_constraints(
     Ok(constraints)
 }
 
-fn try_encode_field_initial_condition(
+pub(super) fn try_encode_field_initial_condition(
     mut ctx: SlotEncodeCtx<'_>,
     field: &IRField,
     initial_value: &SmtValue,
