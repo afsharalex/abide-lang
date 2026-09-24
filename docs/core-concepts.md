@@ -245,6 +245,31 @@ can override initialization for that named member, while its other fields and
 anonymous members retain their initial conditions. A `one` binding requires
 exactly one active member matching its predicate.
 
+#### Unique matching and distinct participants
+
+The chosen scene semantics treat `one` as a lookup of the unique active match
+in the initial state. With `in items`, only members of that store count. No
+matches or multiple matches make the binding unsatisfiable; without a filter,
+the domain must contain exactly one active member.
+
+Two names can denote the same entity. Repeating a lookup with the same domain
+and predicate must select the same unique member. Scenarios requiring different
+participants must constrain their identities to differ. The name keeps its
+entity identity throughout the scene, even if later field updates change which
+members match the original predicate.
+
+A binding constrains the initial state; it is not an activation action and does
+not reserve a new slot per name. Store capacity stays fixed, while `create`
+activates an inactive slot. A successful scene with a `one` binding establishes
+uniqueness in that initial witness, not a system-wide uniqueness invariant.
+
+**Implementation status:** verifier paths do not yet agree on repeated bindings.
+The SMT scene path currently assigns separate slots to separate names, which
+conflicts with the aliasing rule above. Arbitrary witness selection when several
+members match will use a separate form; its scene syntax is not yet settled.
+
+#### Scene events
+
 Events listed in a `when` block run in textual order by default. To ask for a different shape, bind event calls with `let` and add an explicit `assume` using composition operators such as `->` for sequence, `&` for same-step, `||` for concurrent, or `|`/`^|` for choice.
 Use `implies` for logical implication in assertions and properties; `->` is reserved for sequence composition and function types.
 
