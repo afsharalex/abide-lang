@@ -102,9 +102,8 @@ pub(super) fn allocate_initial_activations(
 ///   `hi` capacity and propagated through cross-call expansion.
 /// - `system_names`: target systems plus all systems transitively
 ///   reachable via cross-calls.
-/// - `bound`: the maximum `hi` across verify targets, also used as the
-///   default slot count for cross-call-reachable entities (matching the
-///   pre-extraction `existing.max(bound)` recipe in `check_verify_block`).
+/// - `bound`: the explicit transition depth, including zero, or the inferred
+///   default when omitted. Pool-size inference is independent of this horizon.
 ///
 /// Explicit stores fix an entity's total capacity, including zero. Callers may
 /// infer additional capacity from quantifiers only for entity types without
@@ -122,16 +121,9 @@ pub(super) fn compute_verify_scope(
     let mut system_names: Vec<String> = Vec::new();
     // Apply the depth override early so it seeds pool sizing and
     // cross-call expansion. Without this, transitive systems that inherit
-    // the generic bound path would use the default 3 instead of the
+    // the generic inferred_bound path would use the default 3 instead of the
     // user-specified depth.
-    let mut bound: usize = if let Some(depth) = verify_block.depth {
-        #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-        {
-            depth.max(1)
-        }
-    } else {
-        3
-    };
+    let mut inferred_bound = verify_block.depth.unwrap_or(3).max(1);
     let mut store_ranges: HashMap<String, VerifyStoreRange> = HashMap::new();
 
     // Size entities from per-store declarations. Each store gets its own
@@ -142,7 +134,7 @@ pub(super) fn compute_verify_scope(
         let slot_count = store.hi.max(0) as usize;
         #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
         let min_active = (store.lo.max(0) as usize).min(slot_count);
-        bound = bound.max(slot_count);
+        inferred_bound = inferred_bound.max(slot_count);
         // abide-audit: allow-silent-fallback -- bounded count or slot conversion intentionally collapses invalid capacity to zero
         let existing = scope.get(&store.entity_type).copied().unwrap_or(0);
         // Track this store's slot range before accumulating.
@@ -167,7 +159,7 @@ pub(super) fn compute_verify_scope(
         if verify_block.stores.is_empty() {
             #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
             let hi = vs.hi.max(1) as usize;
-            bound = bound.max(hi);
+            inferred_bound = inferred_bound.max(hi);
             if let Some(sys) = ir.systems.iter().find(|s| s.name == vs.name) {
                 for ent_name in &sys.entities {
                     // abide-audit: allow-silent-fallback -- bounded count or slot conversion intentionally collapses invalid capacity to zero
@@ -183,7 +175,7 @@ pub(super) fn compute_verify_scope(
     }
 
     // Cross-call expansion: walk transitively reachable systems and
-    // size their entities at `bound`.
+    // size their entities at `inferred_bound`.
     let mut systems_to_scan = system_names.clone();
     let mut scanned: HashSet<String> = HashSet::new();
     while let Some(sys_name) = systems_to_scan.pop() {
@@ -214,12 +206,13 @@ pub(super) fn compute_verify_scope(
                 }
                 // abide-audit: allow-silent-fallback -- bounded count or slot conversion intentionally collapses invalid capacity to zero
                 let existing = scope.get(ent_name).copied().unwrap_or(0);
-                scope.insert(ent_name.clone(), existing.max(bound));
+                scope.insert(ent_name.clone(), existing.max(inferred_bound));
             }
         }
     }
 
-    (scope, system_names, bound, store_ranges)
+    let transition_bound = verify_block.depth.unwrap_or(inferred_bound);
+    (scope, system_names, transition_bound, store_ranges)
 }
 
 /// Companion to `compute_verify_scope`: filter the IR's entities and
@@ -1081,6 +1074,49 @@ mod tests {
         IRActionMatchArm, IRAssumptionSet, IRField, IRInvariant, IRLetBinding, IRMatchArm,
         IRPattern, IRStoreDecl, IRTransParam, LetBinding, LitVal,
     };
+
+    #[test]
+    fn verify_scope_keeps_explicit_depth_independent_of_capacity() {
+        let ir = super::super::tests::lower_source_file(
+            "depth_unit.ab",
+            r"
+            module T
+            entity Cell { ok: bool = true }
+            system Registry(cells: Store<Cell>) {}
+            verify bounded [depth: 0] {
+              assume { store cells: Cell[4]
+                let sys = Registry { cells: cells } stutter }
+              assert always true
+            }
+            ",
+        );
+        for depth in [0, 1, 7] {
+            let mut verify = ir.verifies[0].clone();
+            verify.depth = Some(depth);
+            let (scope, _, bound, ranges) = compute_verify_scope(&ir, &verify);
+            assert_eq!(
+                bound, depth,
+                "store capacity must not widen transition depth"
+            );
+            assert_eq!(scope["Cell"], 4);
+            assert_eq!(ranges["cells"].slot_count, 4);
+        }
+        let mut inferred = ir.verifies[0].clone();
+        inferred.depth = None;
+        assert_eq!(compute_verify_scope(&ir, &inferred).2, 4);
+        inferred.stores[0].hi = 1;
+        inferred.stores[0].lo = 1;
+        assert_eq!(compute_verify_scope(&ir, &inferred).2, 3);
+
+        // Older target-based IR still infers pool sizes from the target bound,
+        // but an explicit transition horizon takes precedence over that bound.
+        inferred.stores.clear();
+        inferred.systems[0].hi = 5;
+        inferred.depth = Some(0);
+        let (scope, _, bound, _) = compute_verify_scope(&ir, &inferred);
+        assert_eq!(bound, 0);
+        assert_eq!(scope["Cell"], 5);
+    }
 
     #[test]
     fn verify_scope_preserves_explicit_zero_and_summed_capacities() {

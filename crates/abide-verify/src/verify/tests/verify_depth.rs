@@ -1,0 +1,237 @@
+use super::*;
+
+const INITIAL_ONLY: &str = r"
+module InitialOnly
+entity Cell { ok: bool = true }
+system Cells(cells: Store<Cell>) {}
+verify initial [depth: 0] {
+  assume { store cells: Cell[4] let sys = Cells { cells: cells } no stutter }
+  assert always all c: Cell | c.ok
+}
+";
+
+#[test]
+fn initial_deadlock_probe_respects_zero_transition_horizon() {
+    let ir = lower_source_file("initial_only.ab", INITIAL_ONLY);
+    let vctx = VerifyContext::from_ir(&ir);
+    let config = short_solver_regression_config();
+    for depth in [0, 1] {
+        let mut verify = ir.verifies[0].clone();
+        verify.depth = Some(depth);
+        let result = check_for_deadlock(
+            &ir,
+            &vctx,
+            &verify,
+            &config,
+            None,
+            WitnessSemantics::Operational,
+        );
+        if depth == 0 {
+            assert!(
+                result.is_none(),
+                "zero transitions require no successor: {result:?}"
+            );
+        } else {
+            assert!(
+                matches!(result, Some(VerificationResult::Deadlock { step: 0, .. })),
+                "{result:?}"
+            );
+        }
+    }
+}
+
+fn finite_depth_source(depth: usize, initial: &str) -> String {
+    format!(
+        r"
+module FiniteDepth
+enum Phase = Ready | Armed | Bad
+entity Cell {{
+  phase: Phase = @{initial}
+  action arm() requires phase == @Ready {{ phase' = @Armed }}
+  action fail() requires phase == @Armed {{ phase' = @Bad }}
+}}
+system Cells(cells: Store<Cell>) {{
+  command arm() {{ choose c: Cell where c.phase == @Ready {{ c.arm() }} }}
+  command fail() {{ choose c: Cell where c.phase == @Armed {{ c.fail() }} }}
+}}
+verify bounded [depth: {depth}] {{
+  assume {{ store cells: Cell[4] let sys = Cells {{ cells: cells }} stutter }}
+  assert always all c: Cell | c.phase != @Bad
+}}
+"
+    )
+}
+
+#[test]
+fn explicit_transition_depth_agrees_across_smt_relational_and_explicit() {
+    for (depth, initial, safe) in [
+        (0, "Ready", true),
+        (1, "Ready", true),
+        (2, "Ready", false),
+        (0, "Bad", false),
+    ] {
+        let ir = lower_source_file("finite_depth.ab", &finite_depth_source(depth, initial));
+        let verify = &ir.verifies[0];
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let config = VerifyConfig {
+            bounded_only: true,
+            ..short_solver_regression_config()
+        };
+        let safety = bmc_safety_spec(&ir, &vctx, &defs, verify).unwrap();
+        let bound = safety.system().bound();
+        assert_eq!(bound, depth);
+        let encoding = bmc_transition_encoding(safety.system(), bound).unwrap();
+        assert_eq!(encoding.pool().bound, depth);
+        assert_eq!(encoding.pool().slots_for("Cell"), 4);
+        let solver = bmc_solver(&config, &encoding);
+        assert!(
+            matches!(solver.check(), SatResult::Sat),
+            "initial state must exist"
+        );
+        let property = bmc_properties_all_steps(encoding.pool(), &vctx, &defs, &safety).unwrap();
+        solver.assert(smt::bool_not(&property));
+        assert!(
+            matches!(
+                (safe, solver.check()),
+                (true, SatResult::Unsat) | (false, SatResult::Sat)
+            ),
+            "SMT depth={depth}, initial={initial}"
+        );
+
+        let relational = relational::try_check_verify_block_relational(
+            &ir,
+            verify,
+            bound,
+            WitnessSemantics::Relational,
+            true,
+        )
+        .expect("supported relational fragment");
+        let relational = materialize_relational_verify_outcome(&ir, verify, bound, relational);
+        let explicit =
+            explicit::try_check_verify_block_explicit(&ir, &vctx, &defs, verify, &config, None)
+                .expect("supported explicit fragment");
+        for (backend, result) in [("relational", &relational), ("explicit", &explicit)] {
+            if safe {
+                assert!(
+                    matches!(result, VerificationResult::Checked { depth: actual, .. } if *actual == depth),
+                    "{backend}: {result:?}"
+                );
+            } else {
+                assert!(
+                    matches!(result, VerificationResult::Counterexample { .. }),
+                    "{backend}: {result:?}"
+                );
+            }
+        }
+        if !safe {
+            let witness = explicit
+                .operational_witness()
+                .expect("explicit counterexample witness");
+            assert_eq!(witness.behavior().transitions().len(), depth);
+        }
+    }
+}
+
+#[test]
+fn smt_depth_search_never_checks_beyond_explicit_horizon() {
+    for iterative in [false, true] {
+        for (depth, initial, safe) in [(0, 0, true), (1, 0, true), (2, 0, false), (0, 2, false)] {
+            let source = format!(
+                r"
+module CounterDepth
+entity Counter {{ value: int = {initial} action increment() {{ value' = value + 1 }} }}
+system Counters(counters: Store<Counter>) {{
+  command increment() {{ choose c: Counter where true {{ c.increment() }} }}
+}}
+verify bounded [depth: {depth}] {{
+  assume {{ store counters: Counter[4] let sys = Counters {{ counters: counters }} stutter }}
+  assert always all c: Counter | c.value < 2
+}}
+"
+            );
+            let ir = lower_source_file("smt_depth.ab", &source);
+            let verify = &ir.verifies[0];
+            let vctx = VerifyContext::from_ir(&ir);
+            let defs = defenv::DefEnv::from_ir(&ir);
+            let config = VerifyConfig {
+                bmc_iterative_deepening: iterative,
+                ..short_solver_regression_config()
+            };
+            assert!(
+                relational::try_check_verify_block_relational(
+                    &ir,
+                    verify,
+                    depth,
+                    WitnessSemantics::Operational,
+                    true
+                )
+                .is_none(),
+                "force the SMT path"
+            );
+            let result = check_verify_block_with_depth_search(&ir, &vctx, &defs, verify, &config);
+            if safe {
+                assert!(
+                    matches!(result, VerificationResult::Checked { depth: actual, .. } if actual == depth),
+                    "{result:?}"
+                );
+            } else {
+                assert!(
+                    matches!(result, VerificationResult::Counterexample { .. }),
+                    "{result:?}"
+                );
+                let witness = result
+                    .operational_witness()
+                    .expect("SMT counterexample witness");
+                assert_eq!(witness.behavior().transitions().len(), depth);
+            }
+        }
+    }
+}
+
+#[test]
+fn zero_depth_still_checks_initial_safety_and_unbounded_deadlock() {
+    let ir = lower_source_file(
+        "initial_false.ab",
+        &INITIAL_ONLY.replace("ok: bool = true", "ok: bool = false"),
+    );
+    let results = verify_all(
+        &ir,
+        &VerifyConfig {
+            bounded_only: true,
+            ..short_solver_regression_config()
+        },
+    );
+    assert!(
+        matches!(&results[..], [VerificationResult::Counterexample { .. }]),
+        "{results:?}"
+    );
+    assert_eq!(
+        results[0]
+            .operational_witness()
+            .unwrap()
+            .behavior()
+            .transitions()
+            .len(),
+        0
+    );
+
+    let ir = lower_source_file("initial_proof.ab", INITIAL_ONLY);
+    let vctx = VerifyContext::from_ir(&ir);
+    let config = VerifyConfig {
+        unbounded_only: true,
+        ..short_solver_regression_config()
+    };
+    let result = check_for_deadlock(
+        &ir,
+        &vctx,
+        &ir.verifies[0],
+        &config,
+        None,
+        WitnessSemantics::Operational,
+    );
+    assert!(
+        matches!(result, Some(VerificationResult::Deadlock { step: 0, .. })),
+        "{result:?}"
+    );
+}

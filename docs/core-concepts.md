@@ -144,6 +144,12 @@ The `assume` block establishes:
 - bare Boolean predicates over stores that must hold in the initial state
 - fairness, stutter, and related execution assumptions when needed
 
+For bounded checking, `verify safety [depth: k]` sets a transition horizon
+independent of store capacity: a store with four slots does not turn depth one
+into depth four. Depth zero checks only initial states and requires no outgoing
+transition. If depth is omitted, the verifier retains its default depth
+inference. Use `--bounded-only` to require bounded checking across routes.
+
 A `CHECKED` result means Abide did not find a counterexample on the explored
 bounded trace prefixes. The reported depth is a transition bound and may include
 stutter steps when stutter is enabled. It is not a TLC-style exhaustive

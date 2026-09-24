@@ -12,6 +12,7 @@ mod proof_scopes;
 mod relational_routing;
 mod scene_parity;
 mod scene_populations;
+mod verify_depth;
 mod witness_replay;
 
 // NOTE: I don't know if I like having a separate file for this, but I'm not sure

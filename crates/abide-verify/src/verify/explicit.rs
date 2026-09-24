@@ -2121,9 +2121,7 @@ pub(super) fn try_check_verify_block_explicit(
 ) -> Option<VerificationResult> {
     let obligation =
         transition::TransitionVerifyObligation::for_verify(ir, vctx, verify_block, defs)?;
-    let bounded_depth = verify_block
-        .depth
-        .unwrap_or_else(|| obligation.system().bound());
+    let bounded_depth = obligation.system().bound();
     let (model, initial_states) = match ExplicitModel::from_obligation(&obligation, vctx) {
         Ok(Some(model)) => model,
         Ok(None) => return None,

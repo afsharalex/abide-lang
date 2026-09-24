@@ -3066,6 +3066,13 @@ fn check_for_deadlock(
     witness_semantics: WitnessSemantics,
 ) -> Option<VerificationResult> {
     let system = transition::TransitionSystemSpec::for_verify_shallow(ir, vctx, verify_block)?;
+    let proof_search =
+        !config.bounded_only && (config.unbounded_only || !config.no_ic3 || config.cvc5_sygus);
+    if system.bound() == 0 && !proof_search {
+        // The initial state is the frontier of a zero-transition check.
+        // Unbounded proof search still needs the deadlock pre-check.
+        return None;
+    }
     let encoding = match transition::TransitionSmtEncoding::from_plan(
         transition::TransitionExecutionPlan::for_deadlock_probe(system),
     ) {

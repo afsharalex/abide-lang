@@ -140,3 +140,51 @@ verify stable [depth: 1] {
         "{report}"
     );
 }
+
+#[test]
+fn cli_explicit_transition_depth_is_not_widened_by_store_capacity() {
+    for depth in [0, 1] {
+        let source = format!(
+            r"
+module DepthBound
+entity Counter {{
+  value: int = 0
+  action increment() {{ value' = value + 1 }}
+}}
+system Counters(counters: Store<Counter>) {{
+  command increment() {{ choose c: Counter where true {{ c.increment() }} }}
+}}
+verify shallow [depth: {depth}] {{
+  assume {{ store counters: Counter[4]
+    let sys = Counters {{ counters: counters }} stutter }}
+  assert always all c: Counter | c.value < 2
+}}
+"
+        );
+        for flags in [vec![], vec!["--bounded-only"]] {
+            let (report, _) = verify_report(&source, &flags);
+            assert_eq!(report["results"].as_array().unwrap().len(), 1, "{report}");
+            let result = &report["results"][0];
+            assert_eq!(result["kind"], "checked", "{report}");
+            assert_eq!(result["depth"], depth, "{report}");
+        }
+    }
+}
+
+#[test]
+fn cli_zero_depth_checks_initial_state_without_requiring_a_successor() {
+    let (report, _) = verify_report(
+        r"
+module InitialOnly
+entity Cell { ok: bool = true }
+system Cells(cells: Store<Cell>) {}
+verify initial [depth: 0] {
+  assume { store cells: Cell[4] let sys = Cells { cells: cells } no stutter }
+  assert always all c: Cell | c.ok
+}
+",
+        &["--bounded-only"],
+    );
+    assert_eq!(report["results"][0]["kind"], "checked", "{report}");
+    assert_eq!(report["results"][0]["depth"], 0, "{report}");
+}
