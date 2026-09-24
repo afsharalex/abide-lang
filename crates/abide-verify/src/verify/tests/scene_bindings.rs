@@ -9,6 +9,7 @@ entity Item {
   ready: bool = true
   action finish() { ready' = false }
 }
+
 system Items(items: Store<Item>) {
   command finish() { choose i: Item where true { i.finish() } }
 }
@@ -23,6 +24,113 @@ scene aliases {
   then { assert a.ready == false assert b.ready == false }
 }
 "
+}
+
+fn check_smt(source: &str) -> VerificationResult {
+    let ir = lower_source_file("scene_bindings.ab", source);
+    scene::check_scene_block(
+        &ir,
+        &VerifyContext::from_ir(&ir),
+        &defenv::DefEnv::from_ir(&ir),
+        &ir.scenes[0],
+        &short_solver_regression_config(),
+        None,
+    )
+}
+
+fn activated_single_slot_scene() -> String {
+    single_slot_scene()
+        .replace("let sys =", "activate {original} in items let sys =")
+        .replace(
+            "then {",
+            "then { assert a.id == original.id assert original.ready == false",
+        )
+}
+
+#[test]
+fn scene_single_slot_lookup_shares_an_explicitly_activated_member() {
+    let result = check_smt(&activated_single_slot_scene());
+    assert!(
+        matches!(result, VerificationResult::ScenePass { .. }),
+        "{result:?}"
+    );
+}
+
+fn activated_reference_scene() -> String {
+    activated_single_slot_scene()
+        .replace(
+            "store items: Item[1]",
+            "store other: Item[1] activate {outsider} in other store items: Item[1]",
+        )
+        .replace(
+            "where a.ready == true",
+            "where a.id == original.id and a.id != outsider.id",
+        )
+}
+
+#[test]
+fn scene_single_slot_lookup_predicate_can_reference_the_activation_name() {
+    let result = check_smt(&activated_reference_scene());
+    assert!(
+        matches!(result, VerificationResult::ScenePass { .. }),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn scene_activation_lookup_references_survive_renaming_and_store_order() {
+    let reordered = activated_reference_scene().replace(
+        "store other: Item[1] activate {outsider} in other store items: Item[1]",
+        "store items: Item[1] store other: Item[1] activate {outsider} in other",
+    );
+    for source in [
+        reordered,
+        activated_reference_scene()
+            .replace("original", "selected")
+            .replace("outsider", "unrelated"),
+        activated_reference_scene().replace(
+            "where b.ready == true",
+            "where b.id == a.id and b.id != outsider.id",
+        ),
+    ] {
+        let result = check_smt(&source);
+        assert!(
+            matches!(result, VerificationResult::ScenePass { .. }),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn scene_activation_lookups_preserve_joint_constraints_and_distinct_identities() {
+    for source in [
+        activated_reference_scene().replace("a.id != outsider.id", "a.id == outsider.id"),
+        activated_single_slot_scene()
+            .replace("let sys =", "assume original.ready == false let sys ="),
+        activated_single_slot_scene().replace("sys.finish()", "sys.finish(){no}"),
+    ] {
+        let result = check_smt(&source);
+        assert!(
+            matches!(&result, VerificationResult::SceneFail { reason, .. }
+            if reason == crate::messages::SCENE_UNSATISFIABLE),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn scene_activation_lookup_default_route_preserves_capacity() {
+    let source = activated_reference_scene().replace("items: Item[1]", "items: Item[0..1]");
+    let ir = lower_source_file("activation_lookup_route.ab", &source);
+    let results = verify_all(&ir, &short_solver_regression_config());
+    assert!(
+        matches!(&results[..], [VerificationResult::ScenePass { .. }]),
+        "{results:?}"
+    );
+    let witness = results[0].operational_witness().expect("SMT scene witness");
+    for state in witness.behavior().states() {
+        assert_eq!(state.entity_slots().len(), 2, "one slot per declared store");
+    }
 }
 
 #[test]
@@ -84,15 +192,7 @@ fn scene_single_slot_bindings_have_equal_intrinsic_identity() {
     for (comparison, expected_pass) in [("==", true), ("!=", false)] {
         let source = single_slot_scene()
             .replace("then {", &format!("then {{ assert a.id {comparison} b.id"));
-        let ir = lower_source_file("binding_identity.ab", &source);
-        let result = scene::check_scene_block(
-            &ir,
-            &VerifyContext::from_ir(&ir),
-            &defenv::DefEnv::from_ir(&ir),
-            &ir.scenes[0],
-            &short_solver_regression_config(),
-            None,
-        );
+        let result = check_smt(&source);
         if expected_pass {
             assert!(
                 matches!(result, VerificationResult::ScenePass { .. }),

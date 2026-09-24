@@ -1158,10 +1158,12 @@ fn encode_scene_initial_state(ctx: &SceneInitCtx<'_>) -> SceneCheckResult<SceneB
         next_slot: HashMap::new(),
         store_next_slot: HashMap::new(),
     };
+    // Establish explicit initial members before resolving lookups. A lookup
+    // into a singleton store can then name its already activated member.
+    encode_scene_activations(ctx, &mut bindings)?;
     for given in &ctx.scene.givens {
         encode_single_scene_given(ctx, given, &mut bindings)?;
     }
-    encode_scene_activations(ctx, &mut bindings)?;
     encode_scene_given_constraints(ctx, &bindings.given)?;
     constrain_scene_initial_activity(ctx, &bindings.given);
     assert_scene_initial_fields(ctx, &bindings.given)?;
@@ -1197,7 +1199,7 @@ fn encode_single_scene_given(
     if let Some(SmtValue::Bool(active)) = ctx.pool.active_at(&given.entity, slot, 0) {
         ctx.solver.assert(active);
     }
-    assert_scene_given_constraint(ctx, given, slot)?;
+    assert_scene_given_constraint(ctx, given, slot, &bindings.given)?;
     assert_scene_given_uniqueness(ctx, given, &bindings.given)?;
     bindings
         .given
@@ -1283,9 +1285,11 @@ fn assert_scene_given_constraint(
     ctx: &SceneInitCtx<'_>,
     given: &IRSceneGiven,
     slot: usize,
+    prior_bindings: &HashMap<String, (String, usize)>,
 ) -> SceneCheckResult<()> {
     let given_ctx = PropertyCtx::new()
         .with_store_ranges(ctx.stores.property.clone())
+        .with_given_bindings(prior_bindings)
         .with_binding(&given.var, &given.entity, slot);
     match encode_prop_expr_with_ctx(
         ctx.pool,
@@ -2819,6 +2823,106 @@ mod tests {
             span: None,
             file: None,
         }
+    }
+
+    #[test]
+    fn scene_initial_encoding_binds_lookup_to_activated_singleton() {
+        let ir = super::super::tests::lower_source_file(
+            "activated_lookup.ab",
+            "module T\nentity Item { ready: bool = true }",
+        );
+        let scene = store_scene(
+            "activated_lookup",
+            vec![store_decl("items", "Item", 1)],
+            vec![given("lookup", "Item", Some("items"))],
+            vec![],
+            vec![],
+            vec![crate::ir::types::IRActivation {
+                instances: vec!["original".to_owned()],
+                store_name: "items".to_owned(),
+            }],
+        );
+        let pool = create_slot_pool_with_systems(
+            &ir.entities,
+            &HashMap::from([("Item".to_owned(), 1)]),
+            1,
+            &[],
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let solver = AbideSolver::new();
+        let stores = scene_store_ranges(&scene);
+        let bindings = encode_scene_initial_state(&SceneInitCtx {
+            scene: &scene,
+            pool: &pool,
+            vctx: &vctx,
+            defs: &defs,
+            solver: &solver,
+            relevant_entities: &ir.entities,
+            stores: &stores,
+        })
+        .expect("lookup must reuse the explicitly activated singleton");
+        assert_eq!(bindings.given["lookup"], bindings.given["original"]);
+        assert_eq!(bindings.given["lookup"], ("Item".to_owned(), 0));
+        assert!(matches!(solver.check(), SatResult::Sat));
+    }
+
+    #[test]
+    fn scene_given_constraint_resolves_existing_member_names() {
+        let ir = super::super::tests::lower_source_file(
+            "existing_names.ab",
+            "module T\nentity Item { ready: bool = true }",
+        );
+        let mut scene = empty_scene();
+        scene.stores = vec![
+            store_decl("other", "Item", 1),
+            store_decl("items", "Item", 1),
+        ];
+        let pool = create_slot_pool_with_systems(
+            &ir.entities,
+            &HashMap::from([("Item".to_owned(), 2)]),
+            1,
+            &[],
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let solver = AbideSolver::new();
+        let stores = scene_store_ranges(&scene);
+        let ctx = SceneInitCtx {
+            scene: &scene,
+            pool: &pool,
+            vctx: &vctx,
+            defs: &defs,
+            solver: &solver,
+            relevant_entities: &ir.entities,
+            stores: &stores,
+        };
+        let mut bindings = SceneBindings {
+            given: HashMap::from([("outsider".to_owned(), ("Item".to_owned(), 0))]),
+            next_slot: HashMap::new(),
+            store_next_slot: HashMap::new(),
+        };
+        let mut lookup = given("lookup", "Item", Some("items"));
+        lookup.constraint = bin(
+            crate::ir::types::IRBinOp::OpNEq.as_str(),
+            bool_field("lookup", "Item", "ready"),
+            bool_field("outsider", "Item", "ready"),
+        );
+        for (slot, expected) in [(0, false), (1, true)] {
+            let Some(SmtValue::Bool(ready)) = pool.field_at("Item", slot, "ready", 0) else {
+                panic!("boolean field")
+            };
+            if expected {
+                solver.assert(ready);
+            } else {
+                solver.assert(smt::bool_not(ready));
+            }
+        }
+        encode_single_scene_given(&ctx, &lookup, &mut bindings).unwrap();
+        assert!(
+            matches!(solver.check(), SatResult::Sat),
+            "lookup predicate must compare slot 1 with the existing name at slot 0"
+        );
     }
 
     #[test]
