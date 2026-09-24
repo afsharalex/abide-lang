@@ -612,7 +612,7 @@ pub fn scene_same_step_multi_instance(
     n_b: usize,
 ) -> String {
     format!(
-        "scene '{scene}': same-step composition `&` requires {{one}} or {{lone}} cardinality; \
+        "scene '{scene}': same-step composition `&` supports at most one instance per command; \
          command '{var_a}' has {n_a} instances, command '{var_b}' has {n_b} instances"
     )
 }

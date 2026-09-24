@@ -141,8 +141,8 @@ scene xor_confirm_or_cancel {
     let o = one Order in orders where o.status == @Pending
   }
   when {
-    let audited_confirm_order = audited.confirm_order(o.id){1}
-    let audited_cancel_order = audited.cancel_order(o.id){1}
+    let audited_confirm_order = audited.confirm_order(o.id){lone}
+    let audited_cancel_order = audited.cancel_order(o.id){lone}
     assume audited_confirm_order ^| audited_cancel_order
   }
   then {
@@ -174,7 +174,7 @@ scene lone_in_same_step {
   }
   when {
     let auditActions_confirm_order = auditActions.confirm_order(o.id)
-    let auditActions_warn_log = auditActions.warn_log()
+    let auditActions_warn_log = auditActions.warn_log(){lone}
     assume (auditActions_confirm_order & auditActions_warn_log)
   }
   then {
@@ -184,7 +184,7 @@ scene lone_in_same_step {
   }
 }
 
-// ^| with exact {1} cardinality — should behave like {one}. Should PASS.
+// Explicit {1} requires both events; XOR cannot relax that. Should FAIL.
 scene xor_exact_one {
   given {
     store orders: Order[0..2]
@@ -192,8 +192,8 @@ scene xor_exact_one {
     let o = one Order in orders where o.status == @Pending
   }
   when {
-    let audited_confirm_order = audited.confirm_order(o.id)
-    let audited_cancel_order = audited.cancel_order(o.id)
+    let audited_confirm_order = audited.confirm_order(o.id){1}
+    let audited_cancel_order = audited.cancel_order(o.id){1}
     assume audited_confirm_order ^| audited_cancel_order
   }
   then {
@@ -209,8 +209,8 @@ scene xor_both_required {
     let o = one Order in orders where o.status == @Pending
   }
   when {
-    let audited_confirm_order = audited.confirm_order(o.id)
-    let audited_cancel_order = audited.cancel_order(o.id)
+    let audited_confirm_order = audited.confirm_order(o.id){lone}
+    let audited_cancel_order = audited.cancel_order(o.id){lone}
     assume audited_confirm_order ^| audited_cancel_order
   }
   then {

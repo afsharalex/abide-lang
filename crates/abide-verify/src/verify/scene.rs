@@ -1831,15 +1831,10 @@ fn named_scene_event_card(
     some_budget: usize,
 ) -> SceneCheckResult<EventCard> {
     match cardinality {
-        "one" if is_xor => Ok(EventCard {
-            n_instances: 1,
-            min_fires: 0,
-            has_fire_tracking: true,
-        }),
         "one" => Ok(EventCard {
             n_instances: 1,
             min_fires: 1,
-            has_fire_tracking: false,
+            has_fire_tracking: is_xor,
         }),
         "lone" => Ok(EventCard {
             n_instances: 1,
@@ -1887,7 +1882,7 @@ fn exact_scene_event_card(
     }
     Ok(EventCard {
         n_instances: n,
-        min_fires: if is_xor && n == 1 { 0 } else { n },
+        min_fires: n,
         has_fire_tracking: is_xor,
     })
 }
@@ -2012,6 +2007,11 @@ fn assert_scene_same_step_groups(
     collect_same_step_event_pairs(&ctx.scene.ordering, &var_to_idx, &mut pairs);
     for (left, right) in &pairs {
         validate_scene_same_step_cardinality(ctx.scene, plan, *left, *right)?;
+        if plan.event_instance_ranges[*left].is_empty()
+            || plan.event_instance_ranges[*right].is_empty()
+        {
+            continue;
+        }
         let inst_left = plan.event_instance_ranges[*left].start;
         let inst_right = plan.event_instance_ranges[*right].start;
         let root_left = scene_group_root(group_parent, inst_left);
@@ -2029,7 +2029,7 @@ fn validate_scene_same_step_cardinality(
     left: usize,
     right: usize,
 ) -> SceneCheckResult<()> {
-    if plan.event_cards[left].n_instances == 1 && plan.event_cards[right].n_instances == 1 {
+    if plan.event_cards[left].n_instances <= 1 && plan.event_cards[right].n_instances <= 1 {
         return Ok(());
     }
     Err(scene_fail(
@@ -2284,12 +2284,21 @@ fn scene_same_step_group_branch(
         let inst = &plan.instances[*index];
         let event = &plan.resolved_events[inst.event_idx];
         let (formula, touched) = scene_framed_event_formula(ctx, event, step)?;
-        combined_touched.extend(touched);
         if let Some(fires) = &inst.fires_var {
             group_formulas.push(smt::bool_implies(fires, &formula));
+            // Group validation excludes overlapping entity types, so no other
+            // member may update these slots when this member is skipped.
+            let frame = bool_and_values(harness::frame_specific_slots(
+                ctx.pool,
+                ctx.relevant_entities,
+                &touched,
+                step,
+            ));
+            group_formulas.push(smt::bool_implies(&smt::bool_not(fires), &frame));
         } else {
             group_formulas.push(formula);
         }
+        combined_touched.extend(touched);
     }
     let mut parts = vec![step_guard];
     parts.extend(group_formulas);
@@ -2518,6 +2527,149 @@ mod tests {
             span: None,
             file: None,
         }
+    }
+
+    #[test]
+    fn xor_event_cards_preserve_explicit_minimum_firings() {
+        use crate::ir::types::Cardinality;
+        for cardinality in [
+            Cardinality::Named("one".to_owned()),
+            Cardinality::Exact { exactly: 1 },
+        ] {
+            let event = IRSceneEvent {
+                var: "left".to_owned(),
+                system: "Items".to_owned(),
+                event: "add".to_owned(),
+                args: vec![],
+                cardinality,
+            };
+            let resolved = ResolvedSceneEvent {
+                scene_event: &event,
+                steps: vec![],
+            };
+            let card = scene_event_card(&empty_scene(), &resolved, true, 2).unwrap();
+            let plan = SceneFiringPlan {
+                resolved_events: vec![resolved],
+                event_var_names: vec!["left".to_owned()],
+                event_cards: vec![card],
+                event_instance_ranges: std::iter::once(0..1).collect(),
+                instances: vec![firing(0, 0, Some(smt::bool_named("required_fire")))],
+            };
+            let solver = AbideSolver::new();
+            assert_scene_fire_constraints(&solver, &plan);
+            solver.assert(smt::bool_not(plan.instances[0].fires_var.as_ref().unwrap()));
+            assert!(
+                matches!(solver.check(), SatResult::Unsat),
+                "required event must fire under XOR"
+            );
+        }
+    }
+
+    #[test]
+    fn same_step_zero_occurrence_has_no_firing_instance_to_group() {
+        let mut scene = empty_scene();
+        scene.ordering = vec![bin("OpSameStep", var("left"), var("right"))];
+        for counts in [[1, 0], [0, 1], [0, 0]] {
+            let cards: Vec<_> = counts
+                .into_iter()
+                .map(|n| EventCard {
+                    n_instances: n,
+                    min_fires: n,
+                    has_fire_tracking: false,
+                })
+                .collect();
+            let names = vec!["left".to_owned(), "right".to_owned()];
+            let (instances, ranges) = scene_firing_instances(&names, &cards);
+            let plan = SceneFiringPlan {
+                resolved_events: vec![],
+                event_var_names: names,
+                event_cards: cards,
+                event_instance_ranges: ranges,
+                instances,
+            };
+            let mut parents: Vec<_> = (0..plan.instances.len()).collect();
+            let solver = AbideSolver::new();
+            let ctx = SceneScheduleCtx {
+                scene: &scene,
+                solver: &solver,
+                relevant_systems: &[],
+            };
+            assert_scene_same_step_groups(&ctx, &plan, &mut parents)
+                .expect("zero occurrences impose no same-step pair");
+            assert_eq!(parents, (0..plan.instances.len()).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn skipped_group_member_frames_its_touched_slots() {
+        let ir = super::super::tests::lower_source_file(
+            "group_frame.ab",
+            r#"
+            module T
+            entity Log { written: bool = false action write() { written' = true } }
+            system Logs(logs: Store<Log>) {
+                command write() { choose l: Log where true { l.write() } }
+            }
+        "#,
+        );
+        let scene = empty_scene();
+        let pool = create_slot_pool_with_systems(
+            &ir.entities,
+            &HashMap::from([("Log".to_owned(), 1)]),
+            1,
+            &ir.systems,
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let solver = AbideSolver::new();
+        let ctx = SceneTransitionCtx {
+            scene: &scene,
+            pool: &pool,
+            vctx: &vctx,
+            defs: &defs,
+            solver: &solver,
+            relevant_entities: &ir.entities,
+            relevant_systems: &ir.systems,
+            store_ranges: &HashMap::new(),
+            given_bindings: &HashMap::new(),
+            bound: 1,
+        };
+        let event = IRSceneEvent {
+            var: "log".to_owned(),
+            system: "Logs".to_owned(),
+            event: "write".to_owned(),
+            args: vec![],
+            cardinality: crate::ir::types::Cardinality::Named("lone".to_owned()),
+        };
+        let plan = SceneFiringPlan {
+            resolved_events: vec![ResolvedSceneEvent {
+                scene_event: &event,
+                steps: vec![&ir.systems[0].actions[0]],
+            }],
+            event_var_names: vec!["log".to_owned()],
+            event_cards: vec![EventCard {
+                n_instances: 1,
+                min_fires: 0,
+                has_fire_tracking: true,
+            }],
+            event_instance_ranges: std::iter::once(0..1).collect(),
+            instances: vec![firing(0, 0, Some(smt::bool_const(false)))],
+        };
+        solver.assert(
+            scene_same_step_group_branch(&ctx, &plan, &[0], 0, smt::bool_const(true)).unwrap(),
+        );
+        let Some(SmtValue::Bool(before)) = pool.field_at("Log", 0, "written", 0) else {
+            panic!("bool field")
+        };
+        let Some(SmtValue::Bool(after)) = pool.field_at("Log", 0, "written", 1) else {
+            panic!("bool field")
+        };
+        solver.assert(smt::bool_not(before));
+        solver.assert(after);
+        assert!(
+            matches!(solver.check(), SatResult::Unsat),
+            "skipping the event cannot write its field"
+        );
     }
 
     #[test]

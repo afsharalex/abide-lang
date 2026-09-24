@@ -1820,6 +1820,20 @@ fn encode_relational_scene_ordering(
                 },
                 |sat, left, right| sat.add_binary(!left.fire, !right.fire),
             )?;
+            // Exclusion alone permits neither side. An exclusive choice also
+            // requires an occurrence, independently of each event's cardinality.
+            let mut fires = Vec::new();
+            for var in collect_ordering_leaf_vars(expr) {
+                let index = var_to_idx.get(var).ok_or_else(|| {
+                    format!("scene `{}`: unknown ordering event `{var}`", scene.name)
+                })?;
+                fires.extend(
+                    instances[event_instance_ranges[*index].clone()]
+                        .iter()
+                        .map(|i| i.fire),
+                );
+            }
+            sat.add_clause(fires.as_slice().into());
             encode_relational_scene_ordering(
                 sat,
                 left,
@@ -5908,6 +5922,67 @@ fn slot_predicate_matches(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relational_xor_encoding_requires_exactly_one_firing() {
+        for (left_fires, right_fires) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let mut sat = SatInstance::new();
+            let instances: Vec<_> = [left_fires, right_fires]
+                .into_iter()
+                .map(|value| {
+                    let fire = const_lit(&mut sat, value);
+                    CreateInstance {
+                        entity: "Item".to_owned(),
+                        fire,
+                        assigns: vec![],
+                        positions: vec![],
+                        field_values: HashMap::new(),
+                    }
+                })
+                .collect();
+            let event_var = |name: &str| IRExpr::Var {
+                name: name.to_owned(),
+                ty: IRType::Bool,
+                span: None,
+            };
+            let expr = IRExpr::BinOp {
+                op: "OpXor".to_owned(),
+                left: Box::new(event_var("left")),
+                right: Box::new(event_var("right")),
+                ty: IRType::Bool,
+                span: None,
+            };
+            let scene = IRScene {
+                name: "xor".to_owned(),
+                systems: vec![],
+                stores: vec![],
+                givens: vec![],
+                events: vec![],
+                ordering: vec![],
+                assertions: vec![],
+                given_constraints: vec![],
+                activations: vec![],
+                span: None,
+                file: None,
+            };
+            encode_relational_scene_ordering(
+                &mut sat,
+                &expr,
+                &HashMap::from([("left", 0), ("right", 1)]),
+                &[0..1, 1..2],
+                &instances,
+                &scene,
+            )
+            .expect("single-event XOR encodes");
+            assert_eq!(
+                matches!(solve_instance(sat), SolverResult::Sat),
+                left_fires ^ right_fires,
+                "XOR truth table: left={left_fires}, right={right_fires}"
+            );
+        }
+    }
 
     #[test]
     fn creation_declines_fields_without_concrete_initial_values() {

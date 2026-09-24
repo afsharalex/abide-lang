@@ -214,6 +214,24 @@ Use scenes when you want to show that some behavior is possible, not that it is 
 Events listed in a `when` block run in textual order by default. To ask for a different shape, bind event calls with `let` and add an explicit `assume` using composition operators such as `->` for sequence, `&` for same-step, `||` for concurrent, or `|`/`^|` for choice.
 Use `implies` for logical implication in assertions and properties; `->` is reserved for sequence composition and function types.
 
+Event cardinalities remain constraints when composition operators are present.
+For an exclusive choice between two event calls, give each alternative `{lone}`:
+
+```abide
+when {
+  let pay = commerce.pay(o){lone}
+  let cancel = commerce.cancel(o){lone}
+  assume pay ^| cancel
+}
+```
+
+Exactly one alternative must occur. Requiring both with `{one}` (or `{1}`)
+makes that exclusive choice unsatisfiable; the operator does not relax their
+cardinalities. In a same-step group, an event with `{no}` (or `{0}`) has no
+occurrence and no effects. A skipped `{lone}` event also leaves its state
+unchanged. SMT same-step groups currently support at most one occurrence per
+event, with occurring events touching different entity types.
+
 ## Temporal logic
 
 Abide’s temporal surface includes:

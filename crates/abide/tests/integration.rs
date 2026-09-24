@@ -9282,9 +9282,10 @@ fn scene_xor_exact_one() {
     assert!(
         matches!(
             r.unwrap(),
-            abide::verify::VerificationResult::ScenePass { .. }
+            abide::verify::VerificationResult::SceneFail { reason, .. }
+                if reason == "scenario is unsatisfiable — no execution matches given+when+then"
         ),
-        "xor_exact_one should PASS ({{1}} in ^| infers {{lone}}), got: {r:?}"
+        "xor_exact_one should FAIL (both {{1}} events must fire), got: {r:?}"
     );
 }
 
