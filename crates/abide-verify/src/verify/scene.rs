@@ -799,7 +799,7 @@ fn encode_scene_one_binding_uniqueness(
 }
 
 /// 1. Build scope and pool from scene systems
-/// 2. Given: activate one slot per binding, constrain fields at step 0
+/// 2. Given: bind initial members and constrain fields at step 0
 /// 3. When: encode each event at its step (ordering from assume)
 /// 4. Then: assert all then-expressions at the final step
 /// 5. SAT → `ScenePass`, UNSAT → `SceneFail`
@@ -1255,6 +1255,13 @@ fn allocate_store_scene_slot(
     let next = store_next_slot
         .entry(store_name.to_owned())
         .or_insert(*start);
+    if *count == 1 {
+        // A singleton domain has only one candidate. Repeated lookups name that
+        // same member; each binding still asserts activity, its predicate, and
+        // exact-match uniqueness. Keep occupancy accounting for later setup.
+        *next = start + 1;
+        return Ok(*start);
+    }
     if *next >= start + count {
         return Err(scene_fail(
             scene,
@@ -2512,6 +2519,29 @@ mod tests {
     use super::*;
     use crate::verify::unsupported_corpus;
 
+    #[test]
+    fn single_slot_scene_lookups_reuse_the_store_candidate() {
+        let mut scene = empty_scene();
+        scene.stores = vec![
+            store_decl("other", "Item", 2),
+            store_decl("items", "Item", 1),
+        ];
+        let stores = scene_store_ranges(&scene);
+        let mut next = HashMap::new();
+        for name in ["a", "b", "c"] {
+            let binding = given(name, "Item", Some("items"));
+            let slot = allocate_store_scene_slot(&scene, &binding, "items", &stores, &mut next)
+                .expect("another name must not consume another slot");
+            assert_eq!(
+                slot, 2,
+                "use the named store's sole slot, including its offset"
+            );
+        }
+        assert_eq!(
+            next["items"], 3,
+            "the initial member occupies only one slot"
+        );
+    }
     fn empty_ir() -> IRProgram {
         IRProgram {
             interfaces: vec![],
@@ -3148,7 +3178,7 @@ mod tests {
     }
 
     #[test]
-    fn check_scene_block_reports_store_binding_validation_errors() {
+    fn check_scene_block_reports_store_validation_errors() {
         let ir = empty_ir();
         let vctx = VerifyContext::from_ir(&ir);
         let defs = defenv::DefEnv::from_ir(&ir);
@@ -3201,13 +3231,14 @@ mod tests {
             &store_scene(
                 "full_store",
                 vec![store_decl("tasks", "Task", 1)],
-                vec![
-                    given("first", "Task", Some("tasks")),
-                    given("second", "Task", Some("tasks")),
-                ],
                 vec![],
                 vec![],
                 vec![],
+                // Activations require separate slots; lookup names may alias.
+                vec![crate::ir::types::IRActivation {
+                    instances: vec!["first".to_owned(), "second".to_owned()],
+                    store_name: "tasks".to_owned(),
+                }],
             ),
             &config,
             None,

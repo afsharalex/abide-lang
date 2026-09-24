@@ -263,10 +263,12 @@ not reserve a new slot per name. Store capacity stays fixed, while `create`
 activates an inactive slot. A successful scene with a `one` binding establishes
 uniqueness in that initial witness, not a system-wide uniqueness invariant.
 
-**Implementation status:** verifier paths do not yet agree on repeated bindings.
-The SMT scene path currently assigns separate slots to separate names, which
-conflicts with the aliasing rule above. Arbitrary witness selection when several
-members match will use a separate form; its scene syntax is not yet settled.
+**Implementation status:** repeated `one` lookups into a single-slot store can
+share its sole member. General aliasing in larger stores and lookups mixed with
+explicit `activate` declarations still need conformance work; the SMT scene path
+retains separate-slot assignment in those cases. Arbitrary witness selection
+when several members match will use a separate form; its scene syntax is not yet
+settled.
 
 #### Scene events
 

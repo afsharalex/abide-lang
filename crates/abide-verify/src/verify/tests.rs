@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 mod explicit_routing;
 mod proof_scopes;
 mod relational_routing;
+mod scene_bindings;
 mod scene_parity;
 mod scene_populations;
 mod scene_stores;
