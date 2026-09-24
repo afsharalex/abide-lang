@@ -139,6 +139,14 @@ fn scene_single_slot_bindings_share_the_unique_member_through_updates() {
 }
 
 #[test]
+fn scene_larger_store_lookups_can_share_the_unique_matching_member() {
+    let source = single_slot_scene()
+        .replace("Item[1]", "Item[2]")
+        .replace("ready: bool = true", "ready: bool = false");
+    assert_backends(&source, true);
+}
+
+#[test]
 fn scene_single_slot_bindings_preserve_each_initial_predicate() {
     assert_backends(
         &single_slot_scene().replace("where b.ready == true", "where b.ready == false"),
@@ -214,4 +222,93 @@ fn scene_single_slot_bindings_have_equal_intrinsic_identity() {
             );
         }
     }
+}
+
+fn larger_store_scene() -> String {
+    single_slot_scene()
+        .replace("Item[1]", "Item[2]")
+        .replace("ready: bool = true", "ready: bool = false")
+}
+
+#[test]
+fn scene_larger_store_lookup_search_can_choose_distinct_members() {
+    // [0, 0] is impossible; the search must continue to a distinct assignment.
+    let source = larger_store_scene().replace("where b.ready == true", "where b.ready == false");
+    assert_backends(&source, true);
+    let result = check_smt(&source.replace("then {", "then { assert a.id != b.id"));
+    assert!(
+        matches!(result, VerificationResult::ScenePass { .. }),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn scene_larger_store_lookup_aliases_obey_identity_and_joint_constraints() {
+    for source in [
+        larger_store_scene().replace("then {", "then { assert a.id != b.id"),
+        larger_store_scene().replace("then {", "then { assert a.ready != b.ready"),
+        larger_store_scene().replace("let sys =", "assume a.ready != b.ready let sys ="),
+    ] {
+        let result = check_smt(&source);
+        assert!(
+            matches!(&result, VerificationResult::SceneFail { reason, .. }
+            if reason == crate::messages::SCENE_UNSATISFIABLE),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn scene_larger_store_lookup_reuses_the_second_activation_with_store_offsets() {
+    let source = larger_store_scene()
+        .replace("store items: Item[2]", "store other: Item[1] activate {outsider} in other store items: Item[2] activate {first, second} in items")
+        .replace("where a.ready == true", "where a.id == second.id and a.id != outsider.id")
+        .replace("where b.ready == true", "where b.id == a.id")
+        .replace("then {", "then { assert a.id == second.id assert b.id != first.id");
+    for source in [
+        source.clone(),
+        source
+            .replace("second", "chosen")
+            .replace("first", "remaining"),
+    ] {
+        let ir = lower_source_file("larger_activation_lookup.ab", &source);
+        let results = verify_all(&ir, &short_solver_regression_config());
+        assert!(
+            matches!(&results[..], [VerificationResult::ScenePass { .. }]),
+            "{results:?}"
+        );
+        let witness = results[0].operational_witness().expect("SMT scene witness");
+        for state in witness.behavior().states() {
+            assert_eq!(
+                state.entity_slots().len(),
+                3,
+                "lookups cannot grow either store"
+            );
+        }
+    }
+}
+
+#[test]
+fn scene_larger_store_lookups_preserve_exact_match_cardinality() {
+    let unfiltered = larger_store_scene()
+        .replace("where a.ready == true", "")
+        .replace("where b.ready == true", "");
+    assert_backends(&unfiltered, false); // Two active members match.
+    assert_backends(&unfiltered.replace("Item[2]", "Item[0..2]"), true);
+    // Empty stores decline native routing; check the SMT fallback directly.
+    let result = check_smt(&larger_store_scene().replace("Item[2]", "Item[0]"));
+    assert!(
+        matches!(&result, VerificationResult::SceneFail { reason, .. }
+        if reason == crate::messages::SCENE_UNSATISFIABLE),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn scene_larger_store_lookup_aliases_survive_renaming_and_order() {
+    let source = larger_store_scene().replace(
+        "let a = one Item in items where a.ready == true\n    let b = one Item in items where b.ready == true",
+        "let second = one Item in items where second.ready == true\n    let first = one Item in items where first.ready == true",
+    ).replace("assert a.ready", "assert first.ready").replace("assert b.ready", "assert second.ready");
+    assert_backends(&source, true);
 }

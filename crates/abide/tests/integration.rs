@@ -12870,7 +12870,7 @@ fn scene_one_binding_requires_unique_matching_active_store_member() {
     let src = r"module T
 
 entity Door {
-  locked: bool = false
+  locked: bool = true
 }
 
 scene existential_constraint_allows_multiple_matches {
@@ -12886,15 +12886,13 @@ scene existential_constraint_allows_multiple_matches {
 
 scene one_binding_rejects_multiple_matches {
   given {
-    store doors: Door[0..2]
+    store doors: Door[2..2]
     let d1 = one Door in doors where d1.locked == true
-    let d2 = one Door in doors where d2.locked == true
   }
   when {
   }
   then {
     assert d1.locked == true
-    assert d2.locked == true
   }
 }
 ";

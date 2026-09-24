@@ -38,6 +38,8 @@ use super::{
 };
 use super::{VerificationResult, VerifyConfig};
 
+mod bindings;
+
 // ── Scene helpers ────────────────────────────────────────────────────
 
 struct SceneOneBindingCtx<'a> {
@@ -822,101 +824,131 @@ pub(super) fn check_scene_block(
         scope.bound,
         &scope.relevant_systems,
     );
-    let solver = match scene_solver(scene, config, deadline) {
-        Ok(solver) => solver,
-        Err(result) => return *result,
-    };
-    assert_scene_domain_constraints(&pool, vctx, &scope.relevant_entities, &solver);
-
-    let stores = scene_store_ranges(scene);
-    let mut bindings = match encode_scene_initial_state(&SceneInitCtx {
-        scene,
-        vctx,
-        defs,
-        pool: &pool,
-        solver: &solver,
-        relevant_entities: &scope.relevant_entities,
-        stores: &stores,
-    }) {
-        Ok(bindings) => bindings,
-        Err(result) => return *result,
-    };
-
-    let plan = match build_scene_firing_plan(
-        scene,
-        defs,
-        &scope.relevant_systems,
-        &mut bindings,
-        scope.some_budget,
-    ) {
-        Ok(plan) => plan,
-        Err(result) => return *result,
-    };
-    debug_assert_eq!(
-        plan.instances.len().max(1),
-        scope.bound,
-        "instance count should match pre-computed bound"
-    );
-
-    let groups = match assert_scene_schedule_constraints(
-        &SceneScheduleCtx {
-            scene,
-            solver: &solver,
-            relevant_systems: &scope.relevant_systems,
-        },
-        &plan,
-        scope.bound,
-    ) {
-        Ok(groups) => groups,
-        Err(result) => return *result,
-    };
-
-    let transition_ctx = SceneTransitionCtx {
-        scene,
-        pool: &pool,
-        vctx,
-        defs,
-        solver: &solver,
-        relevant_entities: &scope.relevant_entities,
-        relevant_systems: &scope.relevant_systems,
-        store_ranges: &stores.property,
-        given_bindings: &bindings.given,
-        bound: scope.bound,
-    };
-    if let Err(result) = assert_scene_step_transitions(&transition_ctx, &plan, &groups) {
+    if let Err(result) = validate_scene_givens(scene, defs) {
         return *result;
     }
-
-    assert_scene_result_activation(scene, &pool, &solver, &bindings.given, &plan, scope.bound);
-    let then_ctx = match assert_scene_then_assertions(&transition_ctx) {
-        Ok(ctx) => ctx,
+    let stores = scene_store_ranges(scene);
+    let domains = match bindings::binding_domains(scene, &stores, &scope.scope) {
+        Ok(domains) => domains,
         Err(result) => return *result,
     };
+    // All assignments share the scene's budget, including encoding time.
+    let local_deadline = (config.bmc_timeout_ms > 0)
+        .then(|| start.checked_add(std::time::Duration::from_millis(config.bmc_timeout_ms)))
+        .flatten();
+    let deadline = match (deadline, local_deadline) {
+        (Some(caller), Some(local)) => Some(caller.min(local)),
+        (caller, local) => caller.or(local),
+    };
+    bindings::search_bindings(
+        scene,
+        start,
+        deadline,
+        bindings::binding_assignments(domains),
+        |slots| {
+            let solver = AbideSolver::new();
+            assert_scene_domain_constraints(&pool, vctx, &scope.relevant_entities, &solver);
 
-    match solver.check() {
-        result @ SatResult::Sat => {
-            let evidence = scene_pass_evidence(&SceneEvidenceCtx {
-                solver: &solver,
+            let mut bindings = match encode_scene_initial_state(
+                &SceneInitCtx {
+                    scene,
+                    vctx,
+                    defs,
+                    pool: &pool,
+                    solver: &solver,
+                    relevant_entities: &scope.relevant_entities,
+                    stores: &stores,
+                },
+                slots,
+            ) {
+                Ok(bindings) => bindings,
+                Err(result) => return *result,
+            };
+
+            let plan = match build_scene_firing_plan(
+                scene,
+                defs,
+                &scope.relevant_systems,
+                &mut bindings,
+                scope.some_budget,
+            ) {
+                Ok(plan) => plan,
+                Err(result) => return *result,
+            };
+            debug_assert_eq!(
+                plan.instances.len().max(1),
+                scope.bound,
+                "instance count should match pre-computed bound"
+            );
+
+            let groups = match assert_scene_schedule_constraints(
+                &SceneScheduleCtx {
+                    scene,
+                    solver: &solver,
+                    relevant_systems: &scope.relevant_systems,
+                },
+                &plan,
+                scope.bound,
+            ) {
+                Ok(groups) => groups,
+                Err(result) => return *result,
+            };
+
+            let transition_ctx = SceneTransitionCtx {
+                scene,
                 pool: &pool,
                 vctx,
                 defs,
+                solver: &solver,
                 relevant_entities: &scope.relevant_entities,
                 relevant_systems: &scope.relevant_systems,
-                resolved_events: &plan.resolved_events,
-                instances: &plan.instances,
+                store_ranges: &stores.property,
                 given_bindings: &bindings.given,
-                store_ranges: &then_ctx.store_ranges,
                 bound: scope.bound,
-            })
-            .ok();
-            let elapsed = elapsed_ms(&start);
-            scene_solver_result(scene, result, elapsed, evidence)
-        }
-        result @ (SatResult::Unsat | SatResult::Unknown(_)) => {
-            let elapsed = elapsed_ms(&start);
-            scene_solver_result(scene, result, elapsed, None)
-        }
-    }
+            };
+            if let Err(result) = assert_scene_step_transitions(&transition_ctx, &plan, &groups) {
+                return *result;
+            }
+
+            assert_scene_result_activation(
+                scene,
+                &pool,
+                &solver,
+                &bindings.given,
+                &plan,
+                scope.bound,
+            );
+            let then_ctx = match assert_scene_then_assertions(&transition_ctx) {
+                Ok(ctx) => ctx,
+                Err(result) => return *result,
+            };
+
+            match bindings::check_assignment_solver(&solver, config.bmc_timeout_ms, deadline) {
+                result @ SatResult::Sat => {
+                    let evidence = scene_pass_evidence(&SceneEvidenceCtx {
+                        solver: &solver,
+                        pool: &pool,
+                        vctx,
+                        defs,
+                        relevant_entities: &scope.relevant_entities,
+                        relevant_systems: &scope.relevant_systems,
+                        resolved_events: &plan.resolved_events,
+                        instances: &plan.instances,
+                        given_bindings: &bindings.given,
+                        store_ranges: &then_ctx.store_ranges,
+                        bound: scope.bound,
+                    })
+                    .ok();
+                    let elapsed = elapsed_ms(&start);
+                    scene_solver_result(scene, result, elapsed, evidence)
+                }
+                result @ (SatResult::Unsat | SatResult::Unknown(_)) => {
+                    let elapsed = elapsed_ms(&start);
+                    scene_solver_result(scene, result, elapsed, None)
+                }
+            }
+        },
+    )
 }
 
 fn scene_fail(
@@ -1069,26 +1101,6 @@ fn expand_scene_system_scope(
     }
 }
 
-fn scene_solver(
-    scene: &IRScene,
-    config: &VerifyConfig,
-    deadline: Option<Instant>,
-) -> SceneCheckResult<AbideSolver> {
-    let solver = AbideSolver::new();
-    let Some(timeout_ms) = clamp_timeout_to_deadline(config.bmc_timeout_ms, deadline) else {
-        return Err(Box::new(VerificationResult::Unprovable {
-            name: scene.name.clone(),
-            hint: super::verification_timeout_hint(config),
-            span: scene.span,
-            file: scene.file.clone(),
-        }));
-    };
-    if timeout_ms > 0 {
-        solver.set_timeout(timeout_ms);
-    }
-    Ok(solver)
-}
-
 fn assert_scene_domain_constraints(
     pool: &harness::SlotPool,
     vctx: &VerifyContext,
@@ -1151,18 +1163,21 @@ pub(super) fn raw_scene_store_ranges(scene: &IRScene) -> HashMap<String, (String
     ranges
 }
 
-fn encode_scene_initial_state(ctx: &SceneInitCtx<'_>) -> SceneCheckResult<SceneBindings> {
+fn encode_scene_initial_state(
+    ctx: &SceneInitCtx<'_>,
+    slots: &[usize],
+) -> SceneCheckResult<SceneBindings> {
     validate_scene_givens(ctx.scene, ctx.defs)?;
     let mut bindings = SceneBindings {
         given: HashMap::new(),
         next_slot: HashMap::new(),
         store_next_slot: HashMap::new(),
     };
-    // Establish explicit initial members before resolving lookups. A lookup
-    // into a singleton store can then name its already activated member.
+    // Establish explicit initial members before resolving lookup predicates.
     encode_scene_activations(ctx, &mut bindings)?;
-    for given in &ctx.scene.givens {
-        encode_single_scene_given(ctx, given, &mut bindings)?;
+    assert_eq!(slots.len(), ctx.scene.givens.len());
+    for (given, &slot) in ctx.scene.givens.iter().zip(slots) {
+        encode_single_scene_given(ctx, given, slot, &mut bindings)?;
     }
     encode_scene_given_constraints(ctx, &bindings.given)?;
     constrain_scene_initial_activity(ctx, &bindings.given);
@@ -1193,9 +1208,13 @@ fn validate_scene_givens(scene: &IRScene, defs: &defenv::DefEnv) -> SceneCheckRe
 fn encode_single_scene_given(
     ctx: &SceneInitCtx<'_>,
     given: &IRSceneGiven,
+    slot: usize,
     bindings: &mut SceneBindings,
 ) -> SceneCheckResult<()> {
-    let slot = allocate_scene_given_slot(ctx.scene, given, ctx.stores, bindings)?;
+    if given.store_name.is_none() {
+        let next = bindings.next_slot.entry(given.entity.clone()).or_default();
+        *next = (*next).max(slot + 1);
+    }
     if let Some(SmtValue::Bool(active)) = ctx.pool.active_at(&given.entity, slot, 0) {
         ctx.solver.assert(active);
     }
@@ -1205,80 +1224,6 @@ fn encode_single_scene_given(
         .given
         .insert(given.var.clone(), (given.entity.clone(), slot));
     Ok(())
-}
-
-fn allocate_scene_given_slot(
-    scene: &IRScene,
-    given: &IRSceneGiven,
-    stores: &SceneStores,
-    bindings: &mut SceneBindings,
-) -> SceneCheckResult<usize> {
-    if let Some(store_name) = &given.store_name {
-        allocate_store_scene_slot(
-            scene,
-            given,
-            store_name,
-            stores,
-            &mut bindings.store_next_slot,
-        )
-    } else {
-        let slot = bindings.next_slot.entry(given.entity.clone()).or_insert(0);
-        let current = *slot;
-        *slot += 1;
-        Ok(current)
-    }
-}
-
-fn allocate_store_scene_slot(
-    scene: &IRScene,
-    given: &IRSceneGiven,
-    store_name: &str,
-    stores: &SceneStores,
-    store_next_slot: &mut HashMap<String, usize>,
-) -> SceneCheckResult<usize> {
-    let Some((store_entity_type, start, count)) = stores.raw.get(store_name) else {
-        return Err(scene_fail(
-            scene,
-            format!("unknown store '{}' in given for {}", store_name, given.var),
-            None,
-        ));
-    };
-    if *store_entity_type != given.entity {
-        return Err(scene_fail(
-            scene,
-            format!(
-                "entity type mismatch: `let {} = one {} in {}` but store '{}' \
-                 holds `{}`, not `{}`",
-                given.var, given.entity, store_name, store_name, store_entity_type, given.entity,
-            ),
-            None,
-        ));
-    }
-    let next = store_next_slot
-        .entry(store_name.to_owned())
-        .or_insert(*start);
-    if *count == 1 {
-        // A singleton domain has only one candidate. Repeated lookups name that
-        // same member; each binding still asserts activity, its predicate, and
-        // exact-match uniqueness. Keep occupancy accounting for later setup.
-        *next = start + 1;
-        return Ok(*start);
-    }
-    if *next >= start + count {
-        return Err(scene_fail(
-            scene,
-            format!(
-                "store '{}' is full: allocated {} of {} slots",
-                store_name,
-                *next - start,
-                count
-            ),
-            None,
-        ));
-    }
-    let slot = *next;
-    *next += 1;
-    Ok(slot)
 }
 
 fn assert_scene_given_constraint(
@@ -2524,27 +2469,20 @@ mod tests {
     use crate::verify::unsupported_corpus;
 
     #[test]
-    fn single_slot_scene_lookups_reuse_the_store_candidate() {
+    fn scene_lookup_domains_preserve_named_store_offsets() {
         let mut scene = empty_scene();
         scene.stores = vec![
             store_decl("other", "Item", 2),
             store_decl("items", "Item", 1),
         ];
-        let stores = scene_store_ranges(&scene);
-        let mut next = HashMap::new();
-        for name in ["a", "b", "c"] {
-            let binding = given(name, "Item", Some("items"));
-            let slot = allocate_store_scene_slot(&scene, &binding, "items", &stores, &mut next)
-                .expect("another name must not consume another slot");
-            assert_eq!(
-                slot, 2,
-                "use the named store's sole slot, including its offset"
-            );
-        }
-        assert_eq!(
-            next["items"], 3,
-            "the initial member occupies only one slot"
-        );
+        scene.givens = vec![
+            given("a", "Item", Some("items")),
+            given("b", "Item", Some("items")),
+        ];
+        let domains =
+            bindings::binding_domains(&scene, &scene_store_ranges(&scene), &HashMap::new())
+                .unwrap();
+        assert_eq!(domains, vec![2..3, 2..3]);
     }
     fn empty_ir() -> IRProgram {
         IRProgram {
@@ -2562,7 +2500,7 @@ mod tests {
         }
     }
 
-    fn empty_scene() -> IRScene {
+    pub(super) fn empty_scene() -> IRScene {
         IRScene {
             name: "empty_scene".to_owned(),
             systems: vec![],
@@ -2852,15 +2790,18 @@ mod tests {
         let defs = defenv::DefEnv::from_ir(&ir);
         let solver = AbideSolver::new();
         let stores = scene_store_ranges(&scene);
-        let bindings = encode_scene_initial_state(&SceneInitCtx {
-            scene: &scene,
-            pool: &pool,
-            vctx: &vctx,
-            defs: &defs,
-            solver: &solver,
-            relevant_entities: &ir.entities,
-            stores: &stores,
-        })
+        let bindings = encode_scene_initial_state(
+            &SceneInitCtx {
+                scene: &scene,
+                pool: &pool,
+                vctx: &vctx,
+                defs: &defs,
+                solver: &solver,
+                relevant_entities: &ir.entities,
+                stores: &stores,
+            },
+            &[0],
+        )
         .expect("lookup must reuse the explicitly activated singleton");
         assert_eq!(bindings.given["lookup"], bindings.given["original"]);
         assert_eq!(bindings.given["lookup"], ("Item".to_owned(), 0));
@@ -2918,7 +2859,7 @@ mod tests {
                 solver.assert(smt::bool_not(ready));
             }
         }
-        encode_single_scene_given(&ctx, &lookup, &mut bindings).unwrap();
+        encode_single_scene_given(&ctx, &lookup, 1, &mut bindings).unwrap();
         assert!(
             matches!(solver.check(), SatResult::Sat),
             "lookup predicate must compare slot 1 with the existing name at slot 0"
@@ -2957,15 +2898,18 @@ mod tests {
             let defs = defenv::DefEnv::from_ir(&ir);
             let solver = AbideSolver::new();
             let stores = scene_store_ranges(&scene);
-            encode_scene_initial_state(&SceneInitCtx {
-                scene: &scene,
-                pool: &pool,
-                vctx: &vctx,
-                defs: &defs,
-                solver: &solver,
-                relevant_entities: &ir.entities,
-                stores: &stores,
-            })
+            encode_scene_initial_state(
+                &SceneInitCtx {
+                    scene: &scene,
+                    pool: &pool,
+                    vctx: &vctx,
+                    defs: &defs,
+                    solver: &solver,
+                    relevant_entities: &ir.entities,
+                    stores: &stores,
+                },
+                &[],
+            )
             .unwrap();
             let Some(SmtValue::Bool(present)) = pool.field_at("Item", 0, "present", 0) else {
                 panic!("boolean field")
@@ -3406,7 +3350,7 @@ mod tests {
                 is_identity: false,
                 name: "locked".to_owned(),
                 ty: crate::ir::types::IRType::Bool,
-                default: Some(bool_lit(false)),
+                default: Some(bool_lit(true)),
                 initial_constraint: None,
             }],
             transitions: vec![],
@@ -3418,8 +3362,8 @@ mod tests {
         let defs = defenv::DefEnv::from_ir(&ir);
         let mut first = given("d1", "Door", Some("doors"));
         first.constraint = bool_field_eq("d1", "Door", "locked", true);
-        let mut second = given("d2", "Door", Some("doors"));
-        second.constraint = bool_field_eq("d2", "Door", "locked", true);
+        let mut store = store_decl("doors", "Door", 2);
+        store.lo = 2;
 
         let result = check_scene_block(
             &ir,
@@ -3427,8 +3371,8 @@ mod tests {
             &defs,
             &store_scene(
                 "duplicate_one_matches",
-                vec![store_decl("doors", "Door", 2)],
-                vec![first, second],
+                vec![store],
+                vec![first],
                 vec![],
                 vec![bool_lit(true)],
                 vec![],
@@ -3439,7 +3383,7 @@ mod tests {
         assert!(
             matches!(result, VerificationResult::SceneFail { ref name, ref reason, .. }
                 if name == "duplicate_one_matches" && reason == crate::messages::SCENE_UNSATISFIABLE),
-            "duplicate one bindings with the same matching predicate should be unsat, got: {result}"
+            "two active matching members should make a one lookup unsat, got: {result}"
         );
     }
 
