@@ -1563,6 +1563,12 @@ pub struct VerifyConfig {
     pub target: Option<VerifyTargetSelector>,
 }
 
+impl VerifyConfig {
+    fn proof_search_enabled(&self) -> bool {
+        !self.bounded_only && (self.unbounded_only || !self.no_ic3 || self.cvc5_sygus)
+    }
+}
+
 impl Default for VerifyConfig {
     fn default() -> Self {
         Self {
@@ -3066,9 +3072,7 @@ fn check_for_deadlock(
     witness_semantics: WitnessSemantics,
 ) -> Option<VerificationResult> {
     let system = transition::TransitionSystemSpec::for_verify_shallow(ir, vctx, verify_block)?;
-    let proof_search =
-        !config.bounded_only && (config.unbounded_only || !config.no_ic3 || config.cvc5_sygus);
-    if system.bound() == 0 && !proof_search {
+    if system.bound() == 0 && !config.proof_search_enabled() {
         // The initial state is the frontier of a zero-transition check.
         // Unbounded proof search still needs the deadlock pre-check.
         return None;
@@ -3657,7 +3661,7 @@ fn check_verify_block_tiered(
         }
     }
 
-    let proof_search_enabled = config.unbounded_only || !config.no_ic3 || config.cvc5_sygus;
+    let proof_search_enabled = config.proof_search_enabled();
 
     // Tier 1a: Try induction only for explicit proof-search modes.
     if proof_search_enabled

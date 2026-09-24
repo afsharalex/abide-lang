@@ -173,8 +173,9 @@ verify shallow [depth: {depth}] {{
 
 #[test]
 fn cli_zero_depth_checks_initial_state_without_requiring_a_successor() {
-    let (report, _) = verify_report(
-        r"
+    for flags in [vec![], vec!["--bounded-only"]] {
+        let (report, _) = verify_report(
+            r"
 module InitialOnly
 entity Cell { ok: bool = true }
 system Cells(cells: Store<Cell>) {}
@@ -183,8 +184,37 @@ verify initial [depth: 0] {
   assert always all c: Cell | c.ok
 }
 ",
-        &["--bounded-only"],
-    );
-    assert_eq!(report["results"][0]["kind"], "checked", "{report}");
-    assert_eq!(report["results"][0]["depth"], 0, "{report}");
+            &flags,
+        );
+        assert_eq!(report["results"][0]["kind"], "checked", "{report}");
+        assert_eq!(report["results"][0]["depth"], 0, "{report}");
+    }
+}
+
+#[test]
+fn cli_ordinary_finite_search_respects_explicit_depth() {
+    for depth in [0, 1] {
+        let source = format!(
+            r"
+module FiniteDepth
+enum Phase = Ready | Armed | Bad
+entity Cell {{
+  phase: Phase = @Ready
+  action arm() requires phase == @Ready {{ phase' = @Armed }}
+  action fail() requires phase == @Armed {{ phase' = @Bad }}
+}}
+system Cells(cells: Store<Cell>) {{
+  command arm() {{ choose c: Cell where c.phase == @Ready {{ c.arm() }} }}
+  command fail() {{ choose c: Cell where c.phase == @Armed {{ c.fail() }} }}
+}}
+verify shallow [depth: {depth}] {{
+  assume {{ store cells: Cell[1] let sys = Cells {{ cells: cells }} stutter }}
+  assert always all c: Cell | c.phase != @Bad
+}}
+"
+        );
+        let (report, _) = verify_report(&source, &[]);
+        assert_eq!(report["results"][0]["kind"], "checked", "{report}");
+        assert_eq!(report["results"][0]["depth"], depth, "{report}");
+    }
 }

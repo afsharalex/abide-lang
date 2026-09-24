@@ -2122,6 +2122,8 @@ pub(super) fn try_check_verify_block_explicit(
     let obligation =
         transition::TransitionVerifyObligation::for_verify(ir, vctx, verify_block, defs)?;
     let bounded_depth = obligation.system().bound();
+    let limit_depth =
+        config.bounded_only || (verify_block.depth.is_some() && !config.proof_search_enabled());
     let (model, initial_states) = match ExplicitModel::from_obligation(&obligation, vctx) {
         Ok(Some(model)) => model,
         Ok(None) => return None,
@@ -2160,6 +2162,7 @@ pub(super) fn try_check_verify_block_explicit(
         .map(|(index, state)| (state, index))
         .collect();
     let mut queue = (0..nodes.len()).collect::<VecDeque<_>>();
+    let mut truncated = false;
 
     while let Some(index) = queue.pop_front() {
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
@@ -2199,7 +2202,10 @@ pub(super) fn try_check_verify_block_explicit(
                 file: verify_block.file.clone(),
             });
         }
-        if config.bounded_only && depths[index] >= bounded_depth {
+        if limit_depth && depths[index] >= bounded_depth {
+            // Check safety at the frontier, but do not require or explore a
+            // successor beyond the requested transition horizon.
+            truncated = true;
             continue;
         }
 
@@ -2284,7 +2290,7 @@ pub(super) fn try_check_verify_block_explicit(
         }
     }
 
-    if config.bounded_only {
+    if config.bounded_only || truncated {
         return Some(VerificationResult::Checked {
             name: verify_block.name.clone(),
             depth: bounded_depth,
@@ -7294,6 +7300,67 @@ mod tests {
         IRUpdate, IRVariant,
     };
     use crate::verify::unsupported_corpus;
+
+    fn frontier_source(stutter: &str) -> String {
+        format!(
+            r"
+        module Frontier
+        entity Cell {{
+          done: bool = false
+          action finish() requires not done {{ done' = true }}
+        }}
+        system Cells(cells: Store<Cell>) {{
+          command finish() {{ choose c: Cell where not c.done {{ c.finish() }} }}
+        }}
+        verify frontier [depth: 1] {{
+          assume {{ store cells: Cell[1] let sys = Cells {{ cells: cells }} {stutter} }}
+          assert always true
+        }}
+        "
+        )
+    }
+
+    #[test]
+    fn explicit_search_stops_before_frontier_successors() {
+        let ir =
+            crate::verify::tests::lower_source_file("frontier.ab", &frontier_source("no stutter"));
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let result = try_check_verify_block_explicit(
+            &ir,
+            &vctx,
+            &defs,
+            &ir.verifies[0],
+            &super::super::VerifyConfig::default(),
+            None,
+        )
+        .unwrap();
+        assert!(
+            matches!(result, VerificationResult::Checked { depth: 1, .. }),
+            "the depth-one frontier needs no successor: {result:?}"
+        );
+    }
+
+    #[test]
+    fn explicit_search_does_not_prove_a_truncated_graph() {
+        let ir =
+            crate::verify::tests::lower_source_file("frontier.ab", &frontier_source("stutter"));
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let result = try_check_verify_block_explicit(
+            &ir,
+            &vctx,
+            &defs,
+            &ir.verifies[0],
+            &super::super::VerifyConfig::default(),
+            None,
+        )
+        .unwrap();
+        assert!(
+            matches!(result, VerificationResult::Checked { depth: 1, .. }),
+            "an unexpanded frontier is not exhaustive: {result:?}"
+        );
+    }
 
     /// The explicit-state evaluator computes integer `/` and `%` with Euclidean
     /// semantics (matching the SMT backends) and rejects division/modulo by

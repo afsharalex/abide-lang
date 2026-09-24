@@ -147,8 +147,15 @@ The `assume` block establishes:
 For bounded checking, `verify safety [depth: k]` sets a transition horizon
 independent of store capacity: a store with four slots does not turn depth one
 into depth four. Depth zero checks only initial states and requires no outgoing
-transition. If depth is omitted, the verifier retains its default depth
-inference. Use `--bounded-only` to require bounded checking across routes.
+transition. Ordinary finite-state exploration respects an explicit depth too.
+When no violation is found, unexplored boundary states yield `CHECKED`. If the
+entire reachable graph is explored before that boundary, it can return `PROVED`
+for the disclosed finite model.
+
+When depth is omitted, bounded backends infer a default horizon and finite-state
+search may explore to exhaustion. `--bounded-only` always requests a bounded
+result. Explicit proof-search modes such as `--ic3` and `--unbounded-only` may
+search beyond the declared depth to establish an unbounded result.
 
 A `CHECKED` result means Abide did not find a counterexample on the explored
 bounded trace prefixes. The reported depth is a transition bound and may include

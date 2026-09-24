@@ -8,7 +8,7 @@ fn explicit_search_reports_bounded_coverage_separately_from_exhaustion() {
     );
     let vctx = VerifyContext::from_ir(&ir);
     let defs = defenv::DefEnv::from_ir(&ir);
-    for bounded_only in [true, false] {
+    for (bounded_only, unbounded_only) in [(true, false), (false, false), (false, true)] {
         let result = explicit::try_check_verify_block_explicit(
             &ir,
             &vctx,
@@ -16,12 +16,13 @@ fn explicit_search_reports_bounded_coverage_separately_from_exhaustion() {
             &ir.verifies[2],
             &VerifyConfig {
                 bounded_only,
+                unbounded_only,
                 ..short_solver_regression_config()
             },
             Some(std::time::Instant::now() + std::time::Duration::from_secs(2)),
         )
         .expect("finite approval workflow is supported");
-        if bounded_only {
+        if !unbounded_only {
             assert!(
                 matches!(result, VerificationResult::Checked { depth: 2, ref method, .. }
                     if method.as_deref() == Some("explicit-state bounded search")),

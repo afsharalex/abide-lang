@@ -235,3 +235,175 @@ fn zero_depth_still_checks_initial_safety_and_unbounded_deadlock() {
         "{result:?}"
     );
 }
+
+fn finite_search(source: &str, config: &VerifyConfig) -> VerificationResult {
+    let ir = lower_source_file("finite_search.ab", source);
+    let vctx = VerifyContext::from_ir(&ir);
+    let defs = defenv::DefEnv::from_ir(&ir);
+    explicit::try_check_verify_block_explicit(&ir, &vctx, &defs, &ir.verifies[0], config, None)
+        .expect("supported finite search")
+}
+
+#[test]
+fn ordinary_finite_search_checks_safety_at_the_explicit_frontier() {
+    for (depth, initial, safe) in [
+        (0, "Ready", true),
+        (1, "Ready", true),
+        (2, "Ready", false),
+        (0, "Bad", false),
+    ] {
+        let result = finite_search(
+            &finite_depth_source(depth, initial),
+            &short_solver_regression_config(),
+        );
+        if safe {
+            assert!(
+                matches!(&result, VerificationResult::Checked { depth: actual, method: Some(method), .. }
+                if *actual == depth && method == "explicit-state bounded search"),
+                "{result:?}"
+            );
+        } else {
+            assert!(
+                matches!(result, VerificationResult::Counterexample { .. }),
+                "{result:?}"
+            );
+            assert_eq!(
+                result
+                    .operational_witness()
+                    .unwrap()
+                    .behavior()
+                    .transitions()
+                    .len(),
+                depth
+            );
+        }
+    }
+}
+
+#[test]
+fn ordinary_finite_search_proves_only_after_graph_closure() {
+    for depth in [0, 1, 2, 3] {
+        let source = finite_depth_source(depth, "Ready")
+            .replace("Cell[4]", "Cell[1]")
+            .replace("c.phase != @Bad", "true");
+        let result = finite_search(&source, &short_solver_regression_config());
+        if depth < 3 {
+            assert!(
+                matches!(result, VerificationResult::Checked { depth: actual, .. } if actual == depth),
+                "{result:?}"
+            );
+        } else {
+            assert!(
+                matches!(&result, VerificationResult::Proved { method, .. }
+                if method.starts_with("explicit-state exhaustive search")),
+                "{result:?}"
+            );
+            assert!(result.assumptions().iter().any(|a| matches!(a, TrustedAssumption::FiniteEntityScope { entity, slots: 1 } if entity == "Cell")));
+        }
+    }
+}
+
+#[test]
+fn finite_search_keeps_proof_modes_and_omitted_depth_exhaustive() {
+    let source = finite_depth_source(1, "Ready").replace("Cell[4]", "Cell[1]");
+    let config = short_solver_regression_config();
+    let omitted = finite_search(&source.replace(" [depth: 1]", ""), &config);
+    assert!(
+        matches!(omitted, VerificationResult::Counterexample { .. }),
+        "{omitted:?}"
+    );
+    assert_eq!(
+        omitted
+            .operational_witness()
+            .unwrap()
+            .behavior()
+            .transitions()
+            .len(),
+        2
+    );
+    for proof_config in [
+        VerifyConfig {
+            unbounded_only: true,
+            ..config.clone()
+        },
+        VerifyConfig {
+            no_ic3: false,
+            ..config.clone()
+        },
+        VerifyConfig {
+            cvc5_sygus: true,
+            ..config.clone()
+        },
+    ] {
+        let result = finite_search(&source, &proof_config);
+        assert!(
+            matches!(result, VerificationResult::Counterexample { .. }),
+            "{result:?}"
+        );
+        assert_eq!(
+            result
+                .operational_witness()
+                .unwrap()
+                .behavior()
+                .transitions()
+                .len(),
+            2
+        );
+        let bounded = finite_search(
+            &source,
+            &VerifyConfig {
+                bounded_only: true,
+                ..proof_config
+            },
+        );
+        assert!(
+            matches!(bounded, VerificationResult::Checked { depth: 1, .. }),
+            "{bounded:?}"
+        );
+    }
+}
+
+#[test]
+fn ordinary_finite_search_reports_deadlock_only_before_the_frontier() {
+    let source = finite_depth_source(2, "Ready")
+        .replace("Cell[4]", "Cell[1]")
+        .replace("c.phase != @Bad", "true")
+        .replace(" stutter", " no stutter");
+    for depth in [0, 1, 2, 3] {
+        let result = finite_search(
+            &source.replace("depth: 2", &format!("depth: {depth}")),
+            &short_solver_regression_config(),
+        );
+        if depth < 3 {
+            assert!(
+                matches!(result, VerificationResult::Checked { depth: actual, .. } if actual == depth),
+                "{result:?}"
+            );
+        } else {
+            assert!(
+                matches!(result, VerificationResult::Deadlock { step: 2, .. }),
+                "{result:?}"
+            );
+            assert_eq!(
+                result
+                    .operational_witness()
+                    .unwrap()
+                    .behavior()
+                    .transitions()
+                    .len(),
+                2
+            );
+        }
+    }
+}
+
+#[test]
+fn ordinary_finite_liveness_search_does_not_prove_an_unexpanded_frontier() {
+    let source =
+        finite_depth_source(0, "Ready").replace("c.phase != @Bad", "eventually (c.phase == @Bad)");
+    let result = finite_search(&source, &short_solver_regression_config());
+    assert!(
+        matches!(result, VerificationResult::Checked { depth: 0, .. }),
+        "{result:?}"
+    );
+}
