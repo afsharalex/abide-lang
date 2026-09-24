@@ -235,7 +235,9 @@ In a scene, `store items: Item[lo..hi]` permits an initial population between
 `lo` and `hi`, including anonymous members that are not named by a `given`
 binding. Existing members occupy slots: creating another member requires spare
 capacity. Explicit store capacities do not grow with the event count or the
-number of bindings.
+number of bindings. Quantifiers with `in items` count only members of that
+named store, even when other stores hold the same entity type. An empty store
+has no matching members for `exists` or `one`, and satisfies `all` and `lone`.
 
 Active initial members receive field defaults or initial `where` constraints;
 fields without either remain unconstrained. An explicit `given` field condition

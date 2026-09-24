@@ -547,8 +547,9 @@ fn build_create_only_scene_sat(
         }
     }
 
+    let store_ranges = super::scene::raw_scene_store_ranges(scene);
     for assertion in &scene.assertions {
-        let clause = encode_assertion_into(assertion, &create_instances, &mut sat)?;
+        let clause = encode_assertion_into(assertion, &create_instances, &store_ranges, &mut sat)?;
         sat.add_unit(clause);
     }
 
@@ -2114,6 +2115,7 @@ fn supports_slot_predicate(expr: &IRExpr) -> bool {
 fn encode_assertion_into(
     expr: &IRExpr,
     instances: &[CreateInstance],
+    stores: &HashMap<String, (String, usize, usize)>,
     sat: &mut SatInstance,
 ) -> Result<rustsat::types::Lit, String> {
     match expr {
@@ -2128,8 +2130,8 @@ fn encode_assertion_into(
         IRExpr::BinOp {
             op, left, right, ..
         } if op == "OpAnd" || op == "OpOr" || op == "OpImplies" => {
-            let left_lit = encode_assertion_into(left, instances, sat)?;
-            let right_lit = encode_assertion_into(right, instances, sat)?;
+            let left_lit = encode_assertion_into(left, instances, stores, sat)?;
+            let right_lit = encode_assertion_into(right, instances, stores, sat)?;
             if op == "OpImplies" {
                 return or_lit(sat, &[!left_lit, right_lit]);
             }
@@ -2146,37 +2148,14 @@ fn encode_assertion_into(
             Ok(out)
         }
         IRExpr::UnOp { op, operand, .. } if op == "OpNot" => {
-            Ok(!encode_assertion_into(operand, instances, sat)?)
+            Ok(!encode_assertion_into(operand, instances, stores, sat)?)
         }
         IRExpr::Exists {
             var, domain, body, ..
         } => {
-            let entity_name = match domain {
-                IRType::Entity { name } => name.clone(),
-                _ => return Err("unsupported existential domain in relational scene".to_owned()),
-            };
-            let entity_name_ref = entity_name.as_str();
-            let matches: Vec<_> = instances
-                .iter()
-                .flat_map(|inst| {
-                    inst.assigns.iter().copied().filter(|_| {
-                        inst.entity == entity_name_ref
-                            && slot_predicate_matches(body, var, &inst.field_values)
-                    })
-                })
-                .collect();
-            let out = sat.new_lit();
-            if matches.is_empty() {
-                sat.add_unit(!out);
-            } else {
-                for matched in &matches {
-                    sat.add_binary(!*matched, out);
-                }
-                let mut clause = vec![!out];
-                clause.extend(matches);
-                sat.add_clause(clause.as_slice().into());
-            }
-            Ok(out)
+            let matches =
+                matching_assertion_assignments(var, domain, body, instances, stores, "exists")?;
+            or_lit(sat, &matches)
         }
         IRExpr::Forall {
             var, domain, body, ..
@@ -2191,12 +2170,21 @@ fn encode_assertion_into(
                 if inst.entity != entity_name_ref {
                     continue;
                 }
-                for assign in inst.assigns.iter().copied() {
-                    clauses.push(if slot_predicate_matches(body, var, &inst.field_values) {
-                        const_lit(sat, true)
-                    } else {
-                        !assign
-                    });
+                for (slot, assign) in inst.assigns.iter().copied().enumerate() {
+                    clauses.push(
+                        if slot_predicate_matches(
+                            body,
+                            var,
+                            &inst.field_values,
+                            &inst.entity,
+                            slot,
+                            stores,
+                        ) {
+                            const_lit(sat, true)
+                        } else {
+                            !assign
+                        },
+                    );
                 }
             }
             and_lit(sat, &clauses)
@@ -2204,13 +2192,15 @@ fn encode_assertion_into(
         IRExpr::One {
             var, domain, body, ..
         } => {
-            let matches = matching_assertion_assignments(var, domain, body, instances, "one")?;
+            let matches =
+                matching_assertion_assignments(var, domain, body, instances, stores, "one")?;
             exactly_one_lit(sat, &matches)
         }
         IRExpr::Lone {
             var, domain, body, ..
         } => {
-            let matches = matching_assertion_assignments(var, domain, body, instances, "lone")?;
+            let matches =
+                matching_assertion_assignments(var, domain, body, instances, stores, "lone")?;
             at_most_one_lit(sat, &matches)
         }
         _ => Err("unsupported relational scene assertion".to_owned()),
@@ -2222,6 +2212,7 @@ fn matching_assertion_assignments(
     domain: &IRType,
     body: &IRExpr,
     instances: &[CreateInstance],
+    stores: &HashMap<String, (String, usize, usize)>,
     quantifier: &str,
 ) -> Result<Vec<rustsat::types::Lit>, String> {
     let entity_name = match domain {
@@ -2235,9 +2226,22 @@ fn matching_assertion_assignments(
     Ok(instances
         .iter()
         .flat_map(|inst| {
-            inst.assigns.iter().copied().filter(|_| {
-                inst.entity == entity_name && slot_predicate_matches(body, var, &inst.field_values)
-            })
+            inst.assigns
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(|(slot, _)| {
+                    inst.entity == entity_name
+                        && slot_predicate_matches(
+                            body,
+                            var,
+                            &inst.field_values,
+                            &inst.entity,
+                            *slot,
+                            stores,
+                        )
+                })
+                .map(|(_, assign)| assign)
         })
         .collect())
 }
@@ -5955,28 +5959,40 @@ fn slot_predicate_matches(
     expr: &IRExpr,
     var: &str,
     field_values: &HashMap<String, SimpleValue>,
+    entity: &str,
+    slot: usize,
+    stores: &HashMap<String, (String, usize, usize)>,
 ) -> bool {
     match expr {
         IRExpr::BinOp {
             op, left, right, ..
         } if op == "OpAnd" => {
-            slot_predicate_matches(left, var, field_values)
-                && slot_predicate_matches(right, var, field_values)
+            slot_predicate_matches(left, var, field_values, entity, slot, stores)
+                && slot_predicate_matches(right, var, field_values, entity, slot, stores)
         }
         IRExpr::BinOp {
             op, left, right, ..
         } if op == "OpOr" => {
-            slot_predicate_matches(left, var, field_values)
-                || slot_predicate_matches(right, var, field_values)
+            slot_predicate_matches(left, var, field_values, entity, slot, stores)
+                || slot_predicate_matches(right, var, field_values, entity, slot, stores)
         }
         IRExpr::BinOp {
             op, left, right, ..
         } if op == "OpImplies" => {
-            !slot_predicate_matches(left, var, field_values)
-                || slot_predicate_matches(right, var, field_values)
+            !slot_predicate_matches(left, var, field_values, entity, slot, stores)
+                || slot_predicate_matches(right, var, field_values, entity, slot, stores)
         }
         IRExpr::Index { map, key, .. } => {
-            matches!((&**map, &**key), (IRExpr::Var { .. }, IRExpr::Var { name, .. }) if var.is_empty() || name == var)
+            let (IRExpr::Var { name: store, .. }, IRExpr::Var { name, .. }) = (&**map, &**key)
+            else {
+                return false;
+            };
+            (var.is_empty() || name == var)
+                && stores
+                    .get(store)
+                    .is_some_and(|(store_entity, start, count)| {
+                        store_entity == entity && slot >= *start && slot - start < *count
+                    })
         }
         IRExpr::BinOp {
             op, left, right, ..
@@ -6002,6 +6018,33 @@ fn slot_predicate_matches(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn create_only_scene_encoding_preserves_empty_store_membership() {
+        let ir = super::super::tests::lower_source_file(
+            "store_encoding.ab",
+            r"
+            module T
+            entity Item { present: bool = true }
+            system Items(left: Store<Item>, right: Store<Item>) {
+              command add() { create Item in left {} }
+            }
+            scene isolated {
+              given { store left: Item[1] store right: Item[0]
+                let sys = Items { left: left, right: right } }
+              when { sys.add(){no} }
+              then { assert exists i: Item in right | i.present == true }
+            }
+        ",
+        );
+        let sat = build_create_only_scene_sat(&ir, &ir.scenes[0])
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(solve_instance(sat), SolverResult::Unsat),
+            "an occupied left store cannot satisfy existence in empty right"
+        );
+    }
 
     #[test]
     fn stateful_scene_initial_encoding_preserves_given_overrides_and_anonymous_members() {
@@ -6177,8 +6220,8 @@ mod tests {
             span: None,
         };
         let mut sat = SatInstance::new();
-        let lit =
-            encode_assertion_into(&assertion, &[], &mut sat).expect("top-level not should encode");
+        let lit = encode_assertion_into(&assertion, &[], &HashMap::new(), &mut sat)
+            .expect("top-level not should encode");
         sat.add_unit(lit);
 
         assert!(matches!(solve_instance(sat), SolverResult::Sat));
@@ -6202,7 +6245,7 @@ mod tests {
             span: None,
         };
         let mut sat = SatInstance::new();
-        let lit = encode_assertion_into(&assertion, &[], &mut sat)
+        let lit = encode_assertion_into(&assertion, &[], &HashMap::new(), &mut sat)
             .expect("top-level implies should encode");
         sat.add_unit(lit);
 
@@ -6257,7 +6300,7 @@ mod tests {
             }),
             span: None,
         };
-        let lit = encode_assertion_into(&assertion, &instances, &mut sat)
+        let lit = encode_assertion_into(&assertion, &instances, &HashMap::new(), &mut sat)
             .expect("one quantifier should encode");
         sat.add_unit(lit);
 
@@ -6323,7 +6366,19 @@ mod tests {
         )]);
 
         assert!(supports_slot_predicate(&predicate));
-        assert!(slot_predicate_matches(&predicate, "o", &values));
+        let stores = HashMap::from([("orders".to_owned(), ("Order".to_owned(), 1, 1))]);
+        assert!(slot_predicate_matches(
+            &predicate, "o", &values, "Order", 1, &stores
+        ));
+        assert!(!slot_predicate_matches(
+            &predicate, "o", &values, "Order", 0, &stores
+        ));
+        assert!(!slot_predicate_matches(
+            &predicate, "o", &values, "Order", 2, &stores
+        ));
+        assert!(!slot_predicate_matches(
+            &predicate, "o", &values, "Other", 1, &stores
+        ));
     }
 
     #[test]

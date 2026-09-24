@@ -1134,7 +1134,7 @@ fn scene_store_ranges(scene: &IRScene) -> SceneStores {
     SceneStores { raw, property }
 }
 
-fn raw_scene_store_ranges(scene: &IRScene) -> HashMap<String, (String, usize, usize)> {
+pub(super) fn raw_scene_store_ranges(scene: &IRScene) -> HashMap<String, (String, usize, usize)> {
     let mut ranges = HashMap::new();
     let mut running: HashMap<String, usize> = HashMap::new();
     for store in &scene.stores {
