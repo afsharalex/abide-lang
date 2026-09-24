@@ -851,6 +851,23 @@ impl Parser {
 
     fn entity_item(&mut self) -> Result<EntityItem, ParseError> {
         match self.peek() {
+            Some(Token::Name(name))
+                if name == "identity" && self.peek_at(1) != Some(&Token::Colon) =>
+            {
+                let start = self.cur_span();
+                self.advance();
+                let (name, end) = self.expect_name()?;
+                Ok(EntityItem::Field(FieldDecl {
+                    is_identity: true,
+                    name,
+                    ty: crate::ast::TypeRef {
+                        kind: crate::ast::TypeRefKind::Simple("identity".to_owned()),
+                        span: start,
+                    },
+                    default: None,
+                    span: start.merge(end),
+                }))
+            }
             Some(Token::Action) => Ok(EntityItem::Action(self.entity_action()?)),
             // `derived NAME = EXPR` declarations
             // live alongside fields and actions in the entity body.
@@ -1013,6 +1030,7 @@ impl Parser {
             None => ty.span,
         };
         Ok(FieldDecl {
+            is_identity: false,
             name,
             ty,
             default,

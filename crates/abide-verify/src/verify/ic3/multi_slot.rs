@@ -38,7 +38,7 @@ pub(super) fn build_multi_slot_chc_with_semantics(
     n_slots: usize,
     semantics: Ic3TransitionSemantics,
 ) -> Result<String, String> {
-    check_chc_numeric_support(&[entity], &[], &[property])?;
+    check_chc_support(&[entity], &[], &[property])?;
     let n_fields = entity.fields.len();
 
     let mut chc = String::new();

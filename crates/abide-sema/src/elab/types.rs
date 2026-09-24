@@ -237,6 +237,7 @@ pub enum EFieldDefault {
 /// Elaborated field declaration (on an entity or system).
 #[derive(Debug, Clone)]
 pub struct EField {
+    pub is_identity: bool,
     pub name: String,
     pub ty: Ty,
     pub default: Option<EFieldDefault>,

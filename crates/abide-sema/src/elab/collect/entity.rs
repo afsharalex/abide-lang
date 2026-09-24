@@ -89,7 +89,14 @@ pub(super) fn collect_entity(env: &mut Env, ed: &ast::EntityDecl) {
     // duplicate names are reported even when their bodies would cycle.
     let mut seen: HashSet<String> = HashSet::new();
     for f in &fields {
-        seen.insert(f.name.clone());
+        if !seen.insert(f.name.clone()) {
+            env.errors.push(ElabError::with_span(
+                ErrorKind::DuplicateDecl,
+                format!("duplicate field `{}` in entity `{name}`", f.name),
+                String::new(),
+                f.span.unwrap_or(ed.span),
+            ));
+        }
     }
     for a in &actions {
         if !seen.insert(a.name.clone()) {
@@ -1291,6 +1298,7 @@ pub(super) fn collect_field(f: &ast::FieldDecl) -> EField {
         None => None,
     };
     EField {
+        is_identity: f.is_identity,
         name: f.name.clone(),
         ty: resolve_type_ref(&f.ty),
         default,

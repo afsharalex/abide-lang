@@ -98,3 +98,58 @@ fn find_file_for_span(env: &env::Env, span: crate::span::Span) -> Option<String>
     }
     None
 }
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+
+    fn errors(source: &str) -> Vec<ElabError> {
+        let tokens = crate::lex::lex(source).unwrap();
+        let program = crate::parse::Parser::new(tokens).parse_program().unwrap();
+        elaborate(&program).1
+    }
+
+    #[test]
+    fn intrinsic_identity_rejects_multiple_owners() {
+        let errors = errors("entity User { identity first identity second }");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("one intrinsic identity")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn intrinsic_identity_member_cannot_be_shadowed_by_a_field() {
+        for source in [
+            "entity User { identity key key: int }",
+            "entity User { key: int identity key }",
+        ] {
+            let errors = errors(source);
+            assert!(
+                errors.iter().any(|e| e.message.contains("duplicate")),
+                "{errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn intrinsic_identity_rejects_updates_but_references_are_mutable() {
+        let source = "entity User { identity key owner: identity action retarget(value: identity) { owner' = value } }";
+        assert!(errors(source).is_empty());
+        let errors = errors(&source.replace("owner'", "key'"));
+        assert!(
+            errors.iter().any(
+                |e| e.message.contains("intrinsic identity") && e.message.contains("immutable")
+            ),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn intrinsic_identity_rejects_create_initializers() {
+        let errors = errors("entity User { identity key } system Auth(users: Store<User>) { command add(value: identity) { create User { key = value } } }");
+        assert!(errors.iter().any(|e| e.message.contains("intrinsic identity") && e.message.contains("assigned")), "{errors:?}");
+    }
+}

@@ -3624,6 +3624,7 @@ mod tests {
         let entity = IREntity {
             name: "Order".to_owned(),
             fields: vec![IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: IRType::Int,
                 default: None,
@@ -3725,6 +3726,7 @@ mod tests {
         let entity = IREntity {
             name: "Order".to_owned(),
             fields: vec![IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: IRType::Int,
                 default: None,
@@ -3775,6 +3777,7 @@ mod tests {
         let entity = IREntity {
             name: "Order".to_owned(),
             fields: vec![IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: IRType::Int,
                 default: None,
@@ -3859,6 +3862,7 @@ mod tests {
         let entity = IREntity {
             name: "Order".to_owned(),
             fields: vec![IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: IRType::Int,
                 default: None,
@@ -4007,6 +4011,7 @@ mod tests {
             entities: vec![IREntity {
                 name: "Order".to_owned(),
                 fields: vec![IRField {
+                    is_identity: false,
                     name: "status".to_owned(),
                     ty: IRType::Int,
                     default: None,

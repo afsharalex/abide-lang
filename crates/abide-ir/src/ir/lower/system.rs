@@ -461,6 +461,7 @@ pub(super) fn synthesize_proc_entities(
                     _ => ty,
                 };
                 fields.push(IRField {
+                    is_identity: false,
                     name: proc_param_field_name(name),
                     ty: lower_ty(base_ty, ctx),
                     default: None,
@@ -469,6 +470,7 @@ pub(super) fn synthesize_proc_entities(
             }
             for node in &proc.nodes {
                 fields.push(IRField {
+                    is_identity: false,
                     name: node_done_field_name(node),
                     ty: IRType::Bool,
                     default: Some(bool_lit_expr(false, proc.span)),
@@ -477,6 +479,7 @@ pub(super) fn synthesize_proc_entities(
                 if let Some(ports) = outcome_ports.get(&node.name) {
                     for port in ports {
                         fields.push(IRField {
+                            is_identity: false,
                             name: node_outcome_field_name(node, port),
                             ty: IRType::Bool,
                             default: Some(bool_lit_expr(false, proc.span)),

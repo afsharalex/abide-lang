@@ -1578,6 +1578,7 @@ mod tests {
         let entity = IREntity {
             name: "Counter".to_owned(),
             fields: vec![IRField {
+                is_identity: false,
                 name: "value".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -1648,6 +1649,7 @@ mod tests {
         let entity = IREntity {
             name: "Counter".to_owned(),
             fields: vec![IRField {
+                is_identity: false,
                 name: "value".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -1760,6 +1762,7 @@ mod tests {
         let account = IREntity {
             name: "Account".to_owned(),
             fields: vec![IRField {
+                is_identity: false,
                 name: "balance".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -1868,6 +1871,7 @@ mod tests {
         let entity = IREntity {
             name: "Order".to_owned(),
             fields: vec![IRField {
+                is_identity: false,
                 name: "id".to_owned(),
                 ty: IRType::Identity,
                 default: None,
@@ -1962,6 +1966,7 @@ mod tests {
         let entity = IREntity {
             name: "Counter".to_owned(),
             fields: vec![IRField {
+                is_identity: false,
                 name: "value".to_owned(),
                 ty: IRType::Int,
                 default: None,
@@ -2150,6 +2155,7 @@ mod tests {
         let entity = IREntity {
             name: "Order".to_owned(),
             fields: vec![IRField {
+                is_identity: false,
                 name: "id".to_owned(),
                 ty: IRType::Identity,
                 default: None,

@@ -10,7 +10,7 @@ Types define vocabulary. Entities define persistent state and private transition
 enum OrderStatus = Pending | Confirmed | Shipped
 
 entity Order {
-  id: identity
+  identity id
   status: OrderStatus = @Pending
   total: real = 0
 

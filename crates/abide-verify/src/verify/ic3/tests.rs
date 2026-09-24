@@ -5,6 +5,19 @@ use crate::verify::unsupported_corpus;
 
 const UNBOUNDED_PROOF_TEST_ENV: &str = "ABIDE_RUN_UNBOUNDED_PROOF_TESTS";
 
+#[test]
+fn intrinsic_identity_chc_declines_until_allocation_is_encoded() {
+    let ir = crate::verify::tests::lower_source_file(
+        "owned_identity.ab",
+        "entity User { identity key }",
+    );
+    let result = check_chc_support(&[&ir.entities[0]], &[], &[]);
+    assert!(
+        result.is_err(),
+        "CHC must not treat intrinsic identity as ordinary mutable data"
+    );
+}
+
 fn should_run_unbounded_proof_tests() -> bool {
     std::env::var_os(UNBOUNDED_PROOF_TEST_ENV).is_some()
 }
@@ -59,12 +72,14 @@ fn make_simple_entity() -> (IREntity, Vec<IRTypeEntry>) {
         name: "Order".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "id".to_owned(),
                 ty: IRType::Identity,
                 default: None,
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: IRType::Enum {
                     name: "Status".to_owned(),
@@ -83,6 +98,7 @@ fn make_simple_entity() -> (IREntity, Vec<IRTypeEntry>) {
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "total".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -191,6 +207,7 @@ fn make_result_entity_with_payload() -> (IREntity, Vec<IRTypeEntry>) {
     let entity = IREntity {
         name: "Order".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: result_ty.ty.clone(),
             default: Some(IRExpr::Ctor {
@@ -244,6 +261,7 @@ fn make_result_entity_with_dual_payload_variants() -> (IREntity, Vec<IRTypeEntry
     let entity = IREntity {
         name: "Order".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: result_ty.ty.clone(),
             default: Some(IRExpr::Ctor {
@@ -1548,6 +1566,7 @@ fn ic3_returns_unknown_for_nonlinear_nonconstructive_int_choose() {
     let entity = IREntity {
         name: "Counter".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "total".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -2066,6 +2085,7 @@ fn build_multi_slot_chc_supports_finite_payload_enum_quantifier_domains() {
         name: "Gate".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "decision".to_owned(),
                 ty: decision_ty.clone(),
                 default: Some(IRExpr::Ctor {
@@ -2077,6 +2097,7 @@ fn build_multi_slot_chc_supports_finite_payload_enum_quantifier_domains() {
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "score".to_owned(),
                 ty: IRType::Int,
                 default: Some(ic3_int_lit(0)),
@@ -2159,6 +2180,7 @@ fn build_multi_slot_chc_supports_finite_payload_enum_setcomp_cardinality() {
         name: "Gate".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "decision".to_owned(),
                 ty: decision_ty.clone(),
                 default: Some(IRExpr::Ctor {
@@ -2170,6 +2192,7 @@ fn build_multi_slot_chc_supports_finite_payload_enum_setcomp_cardinality() {
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "score".to_owned(),
                 ty: IRType::Int,
                 default: Some(ic3_int_lit(0)),
@@ -3466,12 +3489,14 @@ fn ic3_system_proves_multi_entity_safety() {
         name: "Order".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "id".to_owned(),
                 ty: IRType::Identity,
                 default: None,
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "total".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -3483,6 +3508,7 @@ fn ic3_system_proves_multi_entity_safety() {
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: IRType::Enum {
                     name: "OrderStatus".to_owned(),
@@ -3539,12 +3565,14 @@ fn ic3_system_proves_multi_entity_safety() {
         name: "Item".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "id".to_owned(),
                 ty: IRType::Identity,
                 default: None,
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "quantity".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -3898,6 +3926,7 @@ fn ic3_system_supports_match_destructuring_for_constructor_fields() {
     let order = IREntity {
         name: "Order".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: result_ty.ty.clone(),
             default: Some(IRExpr::Ctor {
@@ -4052,6 +4081,7 @@ fn build_system_chc_supports_payload_field_projection_in_properties() {
     let order = IREntity {
         name: "Order".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: result_ty.ty.clone(),
             default: Some(IRExpr::Ctor {
@@ -4335,6 +4365,7 @@ fn build_system_chc_supports_payload_field_projection_in_transition_updates() {
         name: "Order".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: result_ty.ty.clone(),
                 default: Some(IRExpr::Ctor {
@@ -4346,6 +4377,7 @@ fn build_system_chc_supports_payload_field_projection_in_transition_updates() {
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "code".to_owned(),
                 ty: IRType::Int,
                 default: Some(ic3_int_lit(0)),
@@ -4643,6 +4675,7 @@ fn build_multi_slot_chc_supports_payload_field_projection_in_transition_updates(
         name: "Order".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: result_ty.ty.clone(),
                 default: Some(IRExpr::Ctor {
@@ -4654,6 +4687,7 @@ fn build_multi_slot_chc_supports_payload_field_projection_in_transition_updates(
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "code".to_owned(),
                 ty: IRType::Int,
                 default: Some(ic3_int_lit(0)),
@@ -4852,12 +4886,14 @@ fn ic3_system_supports_cross_entity_let_property() {
         name: "Order".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "id".to_owned(),
                 ty: IRType::Identity,
                 default: None,
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "total".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -4868,6 +4904,7 @@ fn ic3_system_supports_cross_entity_let_property() {
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: IRType::Enum {
                     name: "OrderStatus".to_owned(),
@@ -4892,12 +4929,14 @@ fn ic3_system_supports_cross_entity_let_property() {
         name: "Item".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "id".to_owned(),
                 ty: IRType::Identity,
                 default: None,
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "quantity".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -5253,12 +5292,14 @@ fn make_system_program() -> (IRProgram, IRExpr) {
         name: "Order".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "id".to_owned(),
                 ty: IRType::Identity,
                 default: None,
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: IRType::Enum {
                     name: "Status".to_owned(),
@@ -5277,6 +5318,7 @@ fn make_system_program() -> (IRProgram, IRExpr) {
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "total".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -5560,6 +5602,7 @@ fn ic3_system_missing_transition_returns_unknown() {
     let order = IREntity {
         name: "Order".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: IRType::Enum {
                 name: "Status".to_owned(),
@@ -5661,6 +5704,7 @@ fn ic3_system_missing_crosscall_target_returns_unknown() {
     let order = IREntity {
         name: "Order".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "count".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -5749,6 +5793,7 @@ fn ic3_system_crosscall_create_via_recursion() {
     let item = IREntity {
         name: "Item".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "qty".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -5987,6 +6032,7 @@ fn ic3_system_forall_with_create() {
     let order = IREntity {
         name: "Order".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "count".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -6006,6 +6052,7 @@ fn ic3_system_forall_with_create() {
     let item = IREntity {
         name: "Item".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "qty".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -6349,6 +6396,7 @@ fn ic3_system_cyclic_crosscall_returns_unknown() {
     let order = IREntity {
         name: "Order".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "n".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {

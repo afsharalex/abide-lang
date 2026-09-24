@@ -154,12 +154,14 @@ fn make_order_ir(assert_expr: IRExpr, bound: usize) -> IRProgram {
         name: "Order".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "id".to_owned(),
                 ty: IRType::Identity,
                 default: None,
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: IRType::Enum {
                     name: "OrderStatus".to_owned(),
@@ -456,6 +458,7 @@ fn make_system_field_counter_ir() -> IRProgram {
         name: "Counter".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "x".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -580,6 +583,7 @@ fn make_system_field_enum_ir() -> IRProgram {
         name: "Workflow".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: status_ty.clone(),
             default: Some(IRExpr::Ctor {
@@ -783,6 +787,7 @@ fn make_system_field_eventual_liveness_counterexample_ir() -> IRProgram {
         name: "WorkflowLiveness".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "phase".to_owned(),
             ty: phase_ty.clone(),
             default: Some(pending.clone()),
@@ -967,6 +972,7 @@ fn make_system_field_bool_param_weak_fair_eventual_liveness_ir() -> IRProgram {
         name: "ToggleLiveness".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "flag".to_owned(),
             ty: flag_ty.clone(),
             default: Some(IRExpr::Lit {
@@ -1119,6 +1125,7 @@ fn make_system_field_enum_param_per_tuple_weak_fair_liveness_ir() -> IRProgram {
         store_params: vec![],
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "left_done".to_owned(),
                 ty: bool_ty.clone(),
                 default: Some(IRExpr::Lit {
@@ -1129,6 +1136,7 @@ fn make_system_field_enum_param_per_tuple_weak_fair_liveness_ir() -> IRProgram {
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "right_done".to_owned(),
                 ty: bool_ty.clone(),
                 default: Some(IRExpr::Lit {
@@ -1394,6 +1402,7 @@ fn make_system_field_strong_fair_eventual_liveness_ir() -> IRProgram {
         name: "WorkflowStrongFair".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "phase".to_owned(),
             ty: phase_ty.clone(),
             default: Some(a.clone()),
@@ -1701,6 +1710,7 @@ fn make_system_action_with_bare_expr_stmt_ir(name: &str, expr: IRExpr) -> IRProg
             name: "BareExprAction".to_owned(),
             store_params: vec![],
             fields: vec![IRField {
+                is_identity: false,
                 name: "done".to_owned(),
                 ty: IRType::Bool,
                 default: Some(bool_lit(false)),
@@ -1790,6 +1800,7 @@ fn make_multi_system_field_counterexample_ir() -> IRProgram {
         name: "Left".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "left_phase".to_owned(),
             ty: phase_ty.clone(),
             default: Some(IRExpr::Ctor {
@@ -1856,6 +1867,7 @@ fn make_multi_system_field_counterexample_ir() -> IRProgram {
         name: "Right".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "right_gate".to_owned(),
             ty: gate_ty.clone(),
             default: Some(IRExpr::Ctor {
@@ -2013,6 +2025,7 @@ fn make_explicit_entity_store_ir() -> IRProgram {
     let ticket = IREntity {
         name: "Ticket".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: status_ty.clone(),
             default: Some(IRExpr::Ctor {
@@ -2441,6 +2454,7 @@ fn make_explicit_entity_store_transition_arg_counterexample_ir() -> IRProgram {
     let ticket = IREntity {
         name: "Ticket".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: status_ty.clone(),
             default: Some(pending.clone()),
@@ -2648,6 +2662,7 @@ fn make_explicit_entity_store_ref_counterexample_ir() -> IRProgram {
     let ticket = IREntity {
         name: "Ticket".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: status_ty.clone(),
             default: Some(pending.clone()),
@@ -3033,6 +3048,7 @@ fn make_explicit_entity_store_ref_param_per_tuple_weak_fair_liveness_ir() -> IRP
     let ticket = IREntity {
         name: "TicketPeerParam".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: status_ty.clone(),
             default: Some(pending.clone()),
@@ -4352,6 +4368,7 @@ fn make_explicit_multi_entity_store_counterexample_ir() -> IRProgram {
     let order = IREntity {
         name: "Order".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: order_status_ty.clone(),
             default: Some(IRExpr::Ctor {
@@ -4400,6 +4417,7 @@ fn make_explicit_multi_entity_store_counterexample_ir() -> IRProgram {
     let invoice = IREntity {
         name: "Invoice".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: invoice_status_ty.clone(),
             default: Some(IRExpr::Ctor {
@@ -4730,6 +4748,7 @@ fn make_explicit_bare_entity_apply_counterexample_ir() -> IRProgram {
     let task = IREntity {
         name: "Task".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: status_ty.clone(),
             default: Some(open.clone()),
@@ -4860,6 +4879,7 @@ fn make_explicit_system_cross_call_counterexample_ir() -> IRProgram {
         name: "Target".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "gate".to_owned(),
             ty: IRType::Bool,
             default: Some(IRExpr::Lit {
@@ -4913,6 +4933,7 @@ fn make_explicit_system_cross_call_counterexample_ir() -> IRProgram {
         name: "Caller".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "allow_open".to_owned(),
             ty: IRType::Bool,
             default: Some(IRExpr::Lit {
@@ -5068,6 +5089,7 @@ fn make_explicit_system_let_crosscall_counterexample_ir() -> IRProgram {
         name: "TargetLet".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "gate".to_owned(),
             ty: IRType::Bool,
             default: Some(IRExpr::Lit {
@@ -5153,6 +5175,7 @@ fn make_explicit_system_let_crosscall_counterexample_ir() -> IRProgram {
         name: "CallerLet".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "allow".to_owned(),
             ty: IRType::Bool,
             default: Some(IRExpr::Lit {
@@ -5290,6 +5313,7 @@ fn make_explicit_system_match_crosscall_counterexample_ir() -> IRProgram {
         name: "TargetMatch".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "gate".to_owned(),
             ty: IRType::Bool,
             default: Some(IRExpr::Lit {
@@ -5405,6 +5429,7 @@ fn make_explicit_system_match_crosscall_counterexample_ir() -> IRProgram {
         name: "CallerMatch".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "allow".to_owned(),
             ty: IRType::Bool,
             default: Some(IRExpr::Lit {
@@ -5748,6 +5773,7 @@ fn make_explicit_entity_store_param_per_tuple_weak_fair_liveness_ir() -> IRProgr
     let ticket = IREntity {
         name: "TicketFairParam".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: status_ty.clone(),
             default: Some(pending.clone()),
@@ -5971,6 +5997,7 @@ fn make_system_field_bool_param_ir() -> IRProgram {
         name: "Toggle".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "flag".to_owned(),
             ty: IRType::Bool,
             default: Some(IRExpr::Lit {
@@ -6093,6 +6120,7 @@ fn make_system_field_enum_param_ir() -> IRProgram {
         name: "Switch".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "mode".to_owned(),
             ty: mode_ty.clone(),
             default: Some(IRExpr::Ctor {
@@ -6229,6 +6257,7 @@ fn make_system_field_counter_with_invariant_ir() -> IRProgram {
         name: "CounterInv".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "x".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -6360,6 +6389,7 @@ fn make_system_field_match_ir() -> IRProgram {
         name: "MatchWorkflow".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: status_ty.clone(),
             default: Some(IRExpr::Ctor {
@@ -6528,6 +6558,7 @@ fn make_pooled_counter_ir() -> IRProgram {
     let entity = IREntity {
         name: "Counter".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "x".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -6702,6 +6733,7 @@ fn make_pooled_ticket_ir() -> IRProgram {
     let entity = IREntity {
         name: "Ticket".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: status_ty.clone(),
             default: Some(IRExpr::Ctor {
@@ -6899,6 +6931,7 @@ fn make_pooled_ref_counter_ir() -> IRProgram {
     let entity = IREntity {
         name: "Counter".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "x".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -7091,6 +7124,7 @@ fn make_pooled_nested_ref_counter_ir() -> IRProgram {
     let entity = IREntity {
         name: "Counter".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "x".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -7292,6 +7326,7 @@ fn make_pooled_forall_nested_ref_counter_ir() -> IRProgram {
     let entity = IREntity {
         name: "Counter".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "x".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -7488,6 +7523,7 @@ fn make_pooled_arg_counter_ir() -> IRProgram {
     let entity = IREntity {
         name: "Counter".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "x".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -7757,6 +7793,7 @@ fn make_pooled_match_crosscall_counter_ir() -> IRProgram {
         name: "Counter".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "x".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -7767,6 +7804,7 @@ fn make_pooled_match_crosscall_counter_ir() -> IRProgram {
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "decision_seed".to_owned(),
                 ty: decision_ty.clone(),
                 default: Some(IRExpr::Ctor {
@@ -8047,6 +8085,7 @@ fn make_pooled_let_crosscall_counter_ir() -> IRProgram {
     let entity = IREntity {
         name: "Counter".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "x".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -8280,6 +8319,7 @@ fn make_pooled_match_var_crosscall_counter_ir() -> IRProgram {
         name: "Counter".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "x".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -8290,6 +8330,7 @@ fn make_pooled_match_var_crosscall_counter_ir() -> IRProgram {
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "decision_seed".to_owned(),
                 ty: decision_ty.clone(),
                 default: Some(IRExpr::Ctor {
@@ -8561,6 +8602,7 @@ fn make_pooled_let_crosscall_into_crosscall_arg_ir() -> IRProgram {
     let entity = IREntity {
         name: "Counter".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "x".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -8825,6 +8867,7 @@ fn make_pooled_callee_field_crosscall_counter_ir() -> IRProgram {
     let entity = IREntity {
         name: "Counter".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "x".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -8954,6 +8997,7 @@ fn make_pooled_callee_field_crosscall_counter_ir() -> IRProgram {
         name: "DecisionWorker".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "decision".to_owned(),
             ty: IRType::Bool,
             default: Some(IRExpr::Lit {
@@ -9062,6 +9106,7 @@ fn make_pooled_callee_store_crosscall_counter_ir() -> IRProgram {
     let entity = IREntity {
         name: "Counter".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "x".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -9334,6 +9379,7 @@ fn make_pooled_apply_chain_ir() -> IRProgram {
         name: "F".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -9344,6 +9390,7 @@ fn make_pooled_apply_chain_ir() -> IRProgram {
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "amount".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -9632,6 +9679,7 @@ fn make_pooled_create_then_inc_ir_with_create_fields(
     let entity = IREntity {
         name: "Counter".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "x".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -10130,6 +10178,7 @@ fn make_multi_pooled_counter_marker_ir() -> IRProgram {
     let counter = IREntity {
         name: "Counter".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "x".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -10198,6 +10247,7 @@ fn make_multi_pooled_counter_marker_ir() -> IRProgram {
     let marker = IREntity {
         name: "Marker".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "y".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -10694,6 +10744,7 @@ fn make_dummy_entity() -> IREntity {
     IREntity {
         name: "Dummy".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "id".to_owned(),
             ty: IRType::Identity,
             default: None,
@@ -10957,12 +11008,14 @@ fn make_scene_test_ir(scene: IRScene) -> IRProgram {
         name: "Account".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "id".to_owned(),
                 ty: IRType::Identity,
                 default: None,
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: IRType::Enum {
                     name: "Status".to_owned(),
@@ -11940,6 +11993,7 @@ fn make_dead_event_theorem_ir(invariants: Vec<IRExpr>, shows: Vec<IRExpr>) -> IR
     let entity = IREntity {
         name: "A".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "x".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -12517,6 +12571,7 @@ fn ic3_proves_property_induction_cannot() {
         name: "Counter".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "x".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -12528,6 +12583,7 @@ fn ic3_proves_property_induction_cannot() {
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "y".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -12873,6 +12929,7 @@ fn make_two_counter_ir_with_verify_hi(verify_hi: i64) -> IRProgram {
         name: "Counter".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "x".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -12884,6 +12941,7 @@ fn make_two_counter_ir_with_verify_hi(verify_hi: i64) -> IRProgram {
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "y".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -13110,6 +13168,7 @@ fn make_single_entity_ir(hi: i64) -> IRProgram {
     let entity = IREntity {
         name: "A".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "x".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -13589,6 +13648,7 @@ fn collect_in_scope_invariants_wraps_entity_and_target_system_only() {
     let entity = IREntity {
         name: "A".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "x".to_owned(),
             ty: IRType::Int,
             default: None,
@@ -13934,6 +13994,7 @@ fn map_field_verify_index_after_update() {
     let entity = IREntity {
         name: "Store".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "data".to_owned(),
             ty: IRType::Map {
                 key: Box::new(IRType::Int),
@@ -14212,6 +14273,7 @@ fn map_literal_in_property_encoding() {
     let entity = IREntity {
         name: "M".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "data".to_owned(),
             ty: IRType::Map {
                 key: Box::new(IRType::Int),
@@ -14368,6 +14430,7 @@ fn primed_map_update_sugar_encoding() {
         name: "KV".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "store".to_owned(),
                 ty: IRType::Map {
                     key: Box::new(IRType::Int),
@@ -14377,6 +14440,7 @@ fn primed_map_update_sugar_encoding() {
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "count".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -14621,6 +14685,7 @@ fn set_membership_via_index() {
     let entity = IREntity {
         name: "Item".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "tags".to_owned(),
             ty: set_ty.clone(),
             default: None,
@@ -14840,6 +14905,7 @@ fn set_literal_in_property() {
     let entity = IREntity {
         name: "X".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "n".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -14997,6 +15063,7 @@ fn set_literal_cardinality() {
     let entity = IREntity {
         name: "X".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "n".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -15146,6 +15213,7 @@ fn set_literal_cardinality_deduplicates() {
     let entity = IREntity {
         name: "X".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "n".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -15303,12 +15371,14 @@ fn set_comprehension_simple_form() {
         name: "Obj".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "id".to_owned(),
                 ty: IRType::Identity,
                 default: None,
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: IRType::Enum {
                     name: "Status".to_owned(),
@@ -15535,6 +15605,7 @@ fn set_comprehension_membership_check() {
     let entity = IREntity {
         name: "Obj".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: IRType::Enum {
                 name: "Status".to_owned(),
@@ -15709,6 +15780,7 @@ fn set_comprehension_projection_form() {
     let entity = IREntity {
         name: "Obj".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: IRType::Enum {
                 name: "Status".to_owned(),
@@ -15868,7 +15940,7 @@ fn set_comprehension_maps_over_inferred_set_source() {
     let ir = lower_source_file(
         "sourced_set_comprehension.ab",
         "module SourcedSetComp\n\n\
-         entity Dummy { id: identity }\n\n\
+         entity Dummy { identity id }\n\n\
          system S(dummies: Store<Dummy>) {\n\
            command noop() { }\n\
          }\n\n\
@@ -15896,7 +15968,7 @@ fn verifier_property_supports_dependent_choose_in_set_comprehension_projection()
     let ir = lower_source_file(
         "dependent_choose_projection.ab",
         "module DependentChooseProjection\n\n\
-         entity Dummy { id: identity }\n\n\
+         entity Dummy { identity id }\n\n\
          system S(dummies: Store<Dummy>) {\n\
            command noop() { }\n\
          }\n\n\
@@ -15985,7 +16057,7 @@ fn verifier_property_supports_dependent_choose_in_match_binding_arm() {
         "dependent_choose_match_arm.ab",
         "module DependentChooseMatchArm\n\n\
          enum Decision = Accept { allowed: bool } | Reject\n\n\
-         entity Dummy { id: identity }\n\n\
+         entity Dummy { identity id }\n\n\
          system S(dummies: Store<Dummy>) {\n\
            command noop() { }\n\
          }\n\n\
@@ -16016,7 +16088,7 @@ fn verifier_property_supports_dependent_choose_in_value_binding_match_arm() {
     let ir = lower_source_file(
         "dependent_choose_value_match_arm.ab",
         "module DependentChooseValueMatchArm\n\n\
-         entity Dummy { id: identity }\n\n\
+         entity Dummy { identity id }\n\n\
          system S(dummies: Store<Dummy>) {\n\
            command noop() { }\n\
          }\n\n\
@@ -16077,7 +16149,7 @@ fn set_comprehension_maps_over_inferred_seq_source() {
     let ir = lower_source_file(
         "sourced_seq_comprehension.ab",
         "module SourcedSeqComp\n\n\
-         entity Dummy { id: identity }\n\n\
+         entity Dummy { identity id }\n\n\
          system S(dummies: Store<Dummy>) {\n\
            command noop() { }\n\
          }\n\n\
@@ -16112,6 +16184,7 @@ fn seq_literal_index_and_cardinality() {
     let entity = IREntity {
         name: "X".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "n".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -16333,12 +16406,14 @@ fn seq_field_frame_across_transition() {
         name: "Q".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "items".to_owned(),
                 ty: seq_ty.clone(),
                 default: None,
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "count".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -16590,6 +16665,7 @@ fn card_set_comp_bounded_sum() {
     let entity = IREntity {
         name: "Obj".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: IRType::Enum {
                 name: "Status".to_owned(),
@@ -16869,6 +16945,7 @@ fn prop_auto_verified_when_true() {
     let entity = IREntity {
         name: "X".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "n".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -16993,6 +17070,7 @@ fn prop_skipped_when_covered_by_theorem() {
     let entity = IREntity {
         name: "X".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "n".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -17164,6 +17242,7 @@ fn prop_auto_verified_when_false() {
     let entity = IREntity {
         name: "Switch".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: IRType::Enum {
                 name: "Status".to_owned(),
@@ -17355,6 +17434,7 @@ fn make_delayed_prop_failure_ir() -> IRProgram {
     let entity = IREntity {
         name: "Counter".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "n".to_owned(),
             ty: IRType::Int,
             default: Some(int_lit(0)),
@@ -17534,6 +17614,7 @@ fn multi_apply_sequential_chaining() {
     let entity = IREntity {
         name: "F".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -17778,6 +17859,7 @@ fn multi_apply_scene_checks_final_state() {
     let entity = IREntity {
         name: "F".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -18022,6 +18104,7 @@ fn multi_apply_ic3_proves_property() {
     let entity = IREntity {
         name: "F".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -18263,6 +18346,7 @@ fn multi_apply_step_scoping_no_intermediate_collision() {
     let entity = IREntity {
         name: "F".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -18580,6 +18664,7 @@ fn multi_apply_active_flag_preserved_in_chain() {
     let entity = IREntity {
         name: "F".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -18869,6 +18954,7 @@ fn multi_apply_second_apply_args_depend_on_first_update() {
         name: "F".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -18880,6 +18966,7 @@ fn multi_apply_second_apply_args_depend_on_first_update() {
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "amount".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -19295,6 +19382,7 @@ fn multi_apply_forall_scene_checks_final_state() {
     let entity = IREntity {
         name: "F".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -22627,12 +22715,14 @@ fn make_multi_system_duplicate_field_counterexample_ir() -> IRProgram {
         store_params: vec![],
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "phase".to_owned(),
                 ty: phase_ty.clone(),
                 default: Some(pending.clone()),
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "left_done".to_owned(),
                 ty: bool_ty.clone(),
                 default: Some(IRExpr::Lit {
@@ -22711,6 +22801,7 @@ fn make_multi_system_duplicate_field_counterexample_ir() -> IRProgram {
         name: "RightDup".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "phase".to_owned(),
             ty: phase_ty.clone(),
             default: Some(pending),
@@ -22834,6 +22925,7 @@ fn make_explicit_pooled_let_crosscall_counterexample_ir() -> IRProgram {
     let entity = IREntity {
         name: "Flagged".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "done".to_owned(),
             ty: IRType::Bool,
             default: Some(IRExpr::Lit {
@@ -23042,6 +23134,7 @@ fn make_explicit_pooled_match_crosscall_counterexample_ir() -> IRProgram {
     let entity = IREntity {
         name: "FlaggedMatch".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "done".to_owned(),
             ty: IRType::Bool,
             default: Some(IRExpr::Lit {
@@ -27050,7 +27143,7 @@ fn scene_command_requires_can_reference_system_store_params() {
     let ir = lower_source_file(
         "scene_store_scoped_requires.ab",
         "module T\n\n\
-         entity Task {\n  id: identity\n  done: bool = false\n\n  \
+         entity Task {\n  identity id\n  done: bool = false\n\n  \
          action complete() requires done == false {\n    done' = true\n  }\n}\n\n\
          system Work(tasks: Store<Task>) {\n  \
          command complete_task(task_id: identity)\n    \
@@ -28069,13 +28162,13 @@ fn relational_scene_fragment_supports_ordered_identity_arg_sequences() {
         "module RelScene\n\n\
          enum Status = Pending | Confirmed | Shipped\n\n\
          entity Order {\n\
-           id: identity\n\
+           identity id\n\
            status: Status = @Pending\n\
            action confirm() requires status == @Pending { status' = @Confirmed }\n\
            action ship() requires status == @Confirmed { status' = @Shipped }\n\
          }\n\n\
          entity Parcel {\n\
-           id: identity\n\
+           identity id\n\
            status: Status = @Pending\n\
            action confirm() requires status == @Pending { status' = @Confirmed }\n\
            action ship() requires status == @Confirmed { status' = @Shipped }\n\
@@ -28126,7 +28219,7 @@ fn relational_scene_fragment_supports_same_step_then_sequence_across_entity_type
          enum Status = Pending | Confirmed | Shipped\n\
          enum LogKind = Info | Warning\n\n\
          entity Order {\n\
-           id: identity\n\
+           identity id\n\
            status: Status = @Pending\n\
            action confirm() requires status == @Pending { status' = @Confirmed }\n\
            action ship() requires status == @Confirmed { status' = @Shipped }\n\
@@ -28188,13 +28281,13 @@ fn relational_scene_fragment_supports_optional_same_step_actions() {
          enum Status = Pending | Confirmed | Shipped\n\
          enum LogKind = Info | Warning\n\n\
          entity Order {\n\
-           id: identity\n\
+           identity id\n\
            status: Status = @Pending\n\
            action confirm() requires status == @Pending { status' = @Confirmed }\n\
            action ship() requires status == @Confirmed { status' = @Shipped }\n\
          }\n\n\
          entity AuditLog {\n\
-           id: identity\n\
+           identity id\n\
            kind: LogKind = @Info\n\
            action mark_warning() requires kind == @Info { kind' = @Warning }\n\
          }\n\n\
@@ -28250,13 +28343,13 @@ fn relational_scene_fragment_supports_no_same_step_actions() {
          enum Status = Pending | Confirmed | Shipped\n\
          enum LogKind = Info | Warning\n\n\
          entity Order {\n\
-           id: identity\n\
+           identity id\n\
            status: Status = @Pending\n\
            action confirm() requires status == @Pending { status' = @Confirmed }\n\
            action ship() requires status == @Confirmed { status' = @Shipped }\n\
          }\n\n\
          entity AuditLog {\n\
-           id: identity\n\
+           identity id\n\
            kind: LogKind = @Info\n\
            action mark_warning() requires kind == @Info { kind' = @Warning }\n\
          }\n\n\
@@ -28310,7 +28403,7 @@ fn relational_scene_fragment_supports_non_singleton_stateful_updates() {
         "module RelScene\n\n\
          enum Status = Pending | Confirmed\n\n\
          entity Counter {\n\
-           id: identity\n\
+           identity id\n\
            status: Status = @Pending\n\
            action confirm() requires true {\n\
              status' = @Confirmed\n\
@@ -28384,7 +28477,7 @@ fn relational_scene_fragment_supports_finite_transition_args() {
         "module RelScene\n\n\
          enum Status = Pending | Confirmed | Shipped\n\n\
          entity Order {\n\
-           id: identity\n\
+           identity id\n\
            status: Status = @Pending\n\
            action set_status(next: Status) requires next == @Confirmed or next == @Shipped {\n\
              status' = next\n\
@@ -28430,7 +28523,7 @@ fn relational_scene_fragment_supports_finite_create_args() {
         "module RelScene\n\n\
          enum Status = Pending | Confirmed\n\n\
          entity Order {\n\
-           id: identity\n\
+           identity id\n\
            status: Status = @Pending\n\
          }\n\n\
          system Commerce(orders: Store<Order>) {\n\
@@ -28544,7 +28637,7 @@ fn scene_relational_precheck_supports_pure_pred_call() {
         "module ScenePredAssertion\n\n\
          enum Status = Pending | Confirmed | Shipped\n\n\
          entity Order {\n\
-           id: identity\n\
+           identity id\n\
            status: Status = @Pending\n\
            action confirm() requires status == @Pending { status' = @Confirmed }\n\
            action ship() requires status == @Confirmed { status' = @Shipped }\n\
@@ -28712,11 +28805,11 @@ fn relational_scene_fragment_supports_ref_alias_args() {
         "module RelScene\n\n\
          enum Status = Pending | Confirmed\n\n\
          entity Customer {\n\
-           id: identity\n\
+           identity id\n\
            active: bool = true\n\
          }\n\n\
          entity Order {\n\
-           id: identity\n\
+           identity id\n\
            status: Status = @Pending\n\
            action sync_from[customer: Customer](next: Status)\n\
              requires customer.active == true\n\
@@ -28764,11 +28857,11 @@ fn relational_scene_fragment_supports_nested_ref_binding() {
         "module RelScene\n\n\
          enum Status = Pending | Confirmed\n\n\
          entity Customer {\n\
-           id: identity\n\
+           identity id\n\
            active: bool = true\n\
          }\n\n\
          entity Order {\n\
-           id: identity\n\
+           identity id\n\
            status: Status = @Pending\n\
            action sync_from[c: Customer](next: Status)\n\
              requires c.active == true\n\
@@ -28821,11 +28914,11 @@ fn relational_scene_fragment_supports_nested_ref_binding_via_identity_arg() {
         "module RelScene\n\n\
          enum Status = Pending | Confirmed\n\n\
          entity Customer {\n\
-           id: identity\n\
+           identity id\n\
            active: bool = true\n\
          }\n\n\
          entity Order {\n\
-           id: identity\n\
+           identity id\n\
            status: Status = @Pending\n\
            action sync_from[customer: Customer](next: Status)\n\
              requires customer.active == true\n\
@@ -28878,11 +28971,11 @@ fn relational_scene_fragment_supports_nested_ref_binding_via_bound_field_match()
         "module RelScene\n\n\
          enum Status = Pending | Confirmed\n\n\
          entity Customer {\n\
-           id: identity\n\
+           identity id\n\
            active: bool = true\n\
          }\n\n\
          entity Order {\n\
-           id: identity\n\
+           identity id\n\
            needs_active: bool = true\n\
            status: Status = @Pending\n\
            action sync_from[customer: Customer](next: Status)\n\
@@ -28936,11 +29029,11 @@ fn relational_scene_fragment_supports_nested_ref_binding_via_bound_field_neq() {
         "module RelScene\n\n\
          enum Status = Pending | Confirmed\n\n\
          entity Customer {\n\
-           id: identity\n\
+           identity id\n\
            active: bool = true\n\
          }\n\n\
          entity Order {\n\
-           id: identity\n\
+           identity id\n\
            inactive_match: bool = false\n\
            status: Status = @Pending\n\
            action sync_from[customer: Customer](next: Status)\n\
@@ -28994,11 +29087,11 @@ fn relational_scene_fragment_supports_nested_ref_binding_via_bound_field_gt() {
         "module RelScene\n\n\
          enum Status = Pending | Confirmed\n\n\
          entity Customer {\n\
-           id: identity\n\
+           identity id\n\
            score: int = 5\n\
          }\n\n\
          entity Order {\n\
-           id: identity\n\
+           identity id\n\
            min_score: int = 3\n\
            status: Status = @Pending\n\
            action sync_from[customer: Customer](next: Status)\n\
@@ -29052,11 +29145,11 @@ fn relational_scene_fragment_supports_literal_order_filters() {
         "module RelScene\n\n\
          enum Status = Pending | Confirmed\n\n\
          entity Customer {\n\
-           id: identity\n\
+           identity id\n\
            score: int = 5\n\
          }\n\n\
          entity Order {\n\
-           id: identity\n\
+           identity id\n\
            min_score: int = 3\n\
            status: Status = @Pending\n\
            action sync_from[customer: Customer](next: Status)\n\
@@ -29111,13 +29204,13 @@ fn relational_scene_fragment_supports_four_event_unordered_search() {
         "module RelScene\n\n\
          enum Status = Pending | Confirmed | Shipped\n\n\
          entity Order {\n\
-           id: identity\n\
+           identity id\n\
            status: Status = @Pending\n\
            action confirm() requires status == @Pending { status' = @Confirmed }\n\
            action ship() requires status == @Confirmed { status' = @Shipped }\n\
          }\n\n\
          entity Parcel {\n\
-           id: identity\n\
+           identity id\n\
            status: Status = @Pending\n\
            action confirm() requires status == @Pending { status' = @Confirmed }\n\
            action ship() requires status == @Confirmed { status' = @Shipped }\n\
@@ -29176,19 +29269,19 @@ fn relational_scene_fragment_supports_five_event_unordered_search() {
          enum Status = Pending | Confirmed | Shipped\n\n\
          enum LogKind = Info | Warning\n\n\
          entity Order {\n\
-           id: identity\n\
+           identity id\n\
            status: Status = @Pending\n\
            action confirm() requires status == @Pending { status' = @Confirmed }\n\
            action ship() requires status == @Confirmed { status' = @Shipped }\n\
          }\n\n\
          entity Parcel {\n\
-           id: identity\n\
+           identity id\n\
            status: Status = @Pending\n\
            action confirm() requires status == @Pending { status' = @Confirmed }\n\
            action ship() requires status == @Confirmed { status' = @Shipped }\n\
          }\n\n\
          entity AuditLog {\n\
-           id: identity\n\
+           identity id\n\
            kind: LogKind = @Info\n\
            action mark_warning() requires kind == @Info { kind' = @Warning }\n\
          }\n\n\
@@ -29252,7 +29345,7 @@ fn relational_scene_fragment_supports_solver_chosen_order_for_small_event_sets()
         "module RelScene\n\n\
          enum Status = Pending | Confirmed | Shipped\n\n\
          entity Order {\n\
-           id: identity\n\
+           identity id\n\
            status: Status = @Pending\n\
            action confirm() requires status == @Pending { status' = @Confirmed }\n\
            action ship() requires status == @Confirmed { status' = @Shipped }\n\
@@ -29301,7 +29394,7 @@ fn relational_scene_fragment_supports_lone_optional_events() {
         "module RelScene\n\n\
          enum Status = Pending | Confirmed | Shipped\n\n\
          entity Order {\n\
-           id: identity\n\
+           identity id\n\
            status: Status = @Pending\n\
            action confirm() requires status == @Pending { status' = @Confirmed }\n\
            action ship() requires status == @Confirmed { status' = @Shipped }\n\
@@ -29392,7 +29485,7 @@ fn relational_scene_fragment_rejects_event_arg_scenes_and_leaves_them_on_smt_pat
         "module RelScene\n\n\
          enum Status = Pending | Confirmed\n\n\
          entity Order {\n\
-           id: identity\n\
+           identity id\n\
            status: Status = @Pending\n\
            action confirm() requires status == @Pending { status' = @Confirmed }\n\
          }\n\n\
@@ -30829,7 +30922,7 @@ fn relational_scene_store_lower_bound_prunes_under_populated_witness() {
         "module RelScene\n\n\
          enum Status = Pending | Confirmed\n\n\
          entity Counter {\n\
-           id: identity\n\
+           identity id\n\
            status: Status = @Pending\n\
            action confirm() requires true {\n\
              status' = @Confirmed\n\

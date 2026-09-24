@@ -654,6 +654,7 @@ fn flatten_system_fields(fields: &[E::EField], ctx: &LowerCtx<'_>) -> Vec<IRFiel
                         None => (None, None),
                     };
                     out.push(IRField {
+                        is_identity: false,
                         name: compound_name,
                         ty: lower_ty(sub_ty, ctx),
                         default,
@@ -722,6 +723,7 @@ fn lower_field(ef: &E::EField, ctx: &LowerCtx<'_>) -> IRField {
         None => (None, None),
     };
     IRField {
+        is_identity: ef.is_identity,
         name: ef.name.clone(),
         ty: lower_ty(&ef.ty, ctx),
         default,

@@ -6772,7 +6772,7 @@ fn finite_default_value(field: &IRField) -> Result<ExplicitValue, String> {
                 fields: vec![],
             })
         }
-        (IRType::Identity, None) => Ok(ExplicitValue::Identity("__explicit_identity__".to_owned())),
+        (IRType::Identity, None) => Err("unsupported explicit-state unconstrained identity reference".to_owned()),
         _ => Err(format!(
             "unsupported explicit-state field `{}`; only Bool, Int, String with deterministic defaults, identity, and finite enums are supported",
             field.name
@@ -6786,7 +6786,9 @@ fn entity_field_default_value(
     slot: usize,
 ) -> Result<ExplicitValue, String> {
     match (&field.ty, field.default.as_ref()) {
-        (IRType::Identity, None) => Ok(ExplicitValue::Identity(format!("{entity_name}#{slot}"))),
+        (IRType::Identity, None) if field.is_identity => {
+            Ok(ExplicitValue::Identity(format!("{entity_name}#{slot}")))
+        }
         _ => finite_default_value(field),
     }
 }
@@ -7460,6 +7462,7 @@ mod tests {
 
     fn bool_field(name: &str, default: Option<bool>) -> IRField {
         IRField {
+            is_identity: false,
             name: name.to_owned(),
             ty: IRType::Bool,
             default: default.map(bool_lit),
@@ -7737,6 +7740,7 @@ mod tests {
             ExplicitValue::Bool(true)
         );
         let enum_field = IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: enum_type(),
             default: Some(enum_ctor("Closed")),
@@ -7751,6 +7755,7 @@ mod tests {
             }
         );
         let identity_field = IRField {
+            is_identity: true,
             name: "id".to_owned(),
             ty: IRType::Identity,
             default: None,
@@ -7813,6 +7818,21 @@ mod tests {
                 "Task".to_owned(),
                 1
             )))
+        );
+    }
+
+    #[test]
+    fn intrinsic_identity_reference_default_is_not_the_owning_identity() {
+        let reference = IRField {
+            is_identity: false,
+            name: "user_id".to_owned(),
+            ty: IRType::Identity,
+            default: None,
+            initial_constraint: None,
+        };
+        assert!(
+            entity_field_default_value(&reference, "Session", 0).is_err(),
+            "an unconstrained reference requires a domain, not an invented owner value"
         );
     }
 
@@ -8014,6 +8034,7 @@ mod tests {
     #[test]
     fn explicit_state_initial_constraints_enumerate_finite_field_values() {
         let constrained_field = IRField {
+            is_identity: false,
             name: "heads".to_owned(),
             ty: IRType::Bool,
             default: None,
@@ -8047,6 +8068,7 @@ mod tests {
     #[test]
     fn explicit_state_initial_constraints_support_payload_field_projection() {
         let constrained_field = IRField {
+            is_identity: false,
             name: "decision".to_owned(),
             ty: total_payload_enum_type(),
             default: None,
@@ -8095,6 +8117,7 @@ mod tests {
     #[test]
     fn explicit_state_unconstrained_payload_fields_enumerate_finite_values() {
         let field = IRField {
+            is_identity: false,
             name: "decision".to_owned(),
             ty: total_payload_enum_type(),
             default: None,
@@ -8130,6 +8153,7 @@ mod tests {
     #[test]
     fn explicit_state_unconstrained_payload_system_fields_enumerate_finite_values() {
         let fields = vec![IRField {
+            is_identity: false,
             name: "decision".to_owned(),
             ty: total_payload_enum_type(),
             default: None,
@@ -8150,6 +8174,7 @@ mod tests {
     #[test]
     fn explicit_state_create_enumerates_payload_field_constraints() {
         let constrained_field = IRField {
+            is_identity: false,
             name: "decision".to_owned(),
             ty: total_payload_enum_type(),
             default: None,
@@ -8257,6 +8282,7 @@ mod tests {
     #[test]
     fn explicit_state_static_finite_enum_payload_defaults_allow_bool_exprs() {
         let field = IRField {
+            is_identity: false,
             name: "decision".to_owned(),
             ty: payload_enum_type(),
             default: Some(IRExpr::Ctor {
@@ -8686,6 +8712,7 @@ mod tests {
             name: "Ticket".to_owned(),
             slot_count: 1,
             fields: vec![IRField {
+                is_identity: false,
                 name: "decision".to_owned(),
                 ty: total_payload_enum_type(),
                 default: None,
@@ -8829,6 +8856,7 @@ mod tests {
             name: "Ticket".to_owned(),
         };
         let status_field = IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: enum_type(),
             default: Some(enum_ctor("Open")),
@@ -8944,6 +8972,7 @@ mod tests {
             name: "Ticket".to_owned(),
         };
         let status_field = IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: enum_type(),
             default: Some(enum_ctor("Open")),
@@ -9090,6 +9119,7 @@ mod tests {
             name: "Ticket".to_owned(),
         };
         let status_field = IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: enum_type(),
             default: Some(enum_ctor("Open")),

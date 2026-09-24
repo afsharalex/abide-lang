@@ -487,7 +487,7 @@ mod tests {
             "module QARunner\n\
              enum TicketStatus = Open | Closed\n\
              entity Ticket {\n\
-               id: identity\n\
+               identity id\n\
                status: TicketStatus = @Open\n\
              }\n\
              system Commerce(tickets: Store<Ticket>) {\n\
@@ -514,7 +514,7 @@ mod tests {
 enum OrderStatus = Pending | Shipped
 
 entity Order {
-  id: identity
+  identity id
   status: OrderStatus = @Pending
 }
 
@@ -567,7 +567,7 @@ artifacts
 enum OrderStatus = Pending | Shipped
 
 entity Order {
-  id: identity
+  identity id
   status: OrderStatus = @Pending
 }
 
@@ -621,7 +621,7 @@ ask always on Commerce true
 enum OrderStatus = Pending | Confirmed
 
 entity Order {
-  id: identity
+  identity id
   status: OrderStatus = @Pending
 }
 
@@ -684,7 +684,7 @@ draw artifact state-space:state_space_commerce
             &spec_path,
             r#"
 entity Order {
-  id: identity
+  identity id
 }
 
 system Commerce(orders: Store<Order>) {
@@ -760,9 +760,9 @@ explore --system Commerce --scope Missing=1
         let result = run_qa_source_with_hooks(
             &script_path,
             "load \"model.ab\"\n\
-             abide { entity Customer { id: identity } }\n\
+             abide { entity Customer { identity id } }\n\
              simulate --system Commerce --steps 1\n\
-             abide { entity Invoice { id: identity } }\n\
+             abide { entity Invoice { identity id } }\n\
              artifacts\n",
             None,
             false,
@@ -1116,7 +1116,7 @@ explore --system Commerce --scope Missing=1
 enum OrderStatus = Pending | Shipped
 
 entity Order {
-  id: identity
+  identity id
   status: OrderStatus = @Pending
 }
 
@@ -1166,7 +1166,7 @@ system Commerce(orders: Store<Order>) {
 enum OrderStatus = Pending | Shipped
 
 entity Order {
-  id: identity
+  identity id
   status: OrderStatus = @Pending
 }
 

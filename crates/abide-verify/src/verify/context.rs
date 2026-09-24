@@ -1025,6 +1025,7 @@ mod default_tests {
                 name: "Ticket".to_owned(),
                 fields: vec![
                     IRField {
+                        is_identity: false,
                         name: "status".to_owned(),
                         ty: status_ty,
                         default: Some(IRExpr::Ctor {
@@ -1036,6 +1037,7 @@ mod default_tests {
                         initial_constraint: None,
                     },
                     IRField {
+                        is_identity: false,
                         name: "active".to_owned(),
                         ty: IRType::Bool,
                         default: Some(IRExpr::Lit {
@@ -1046,6 +1048,7 @@ mod default_tests {
                         initial_constraint: None,
                     },
                     IRField {
+                        is_identity: false,
                         name: "count".to_owned(),
                         ty: IRType::Int,
                         default: Some(IRExpr::Lit {
@@ -1335,6 +1338,7 @@ mod tests {
         let status = enum_ty("Status", &["Pending", "Done"]);
         let mut system = empty_system("Workflow");
         system.fields.push(IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: status.clone(),
             default: None,

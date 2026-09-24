@@ -3479,6 +3479,7 @@ mod tests {
 
     fn bool_field(name: &str) -> IRField {
         IRField {
+            is_identity: false,
             name: name.to_owned(),
             ty: IRType::Bool,
             default: None,

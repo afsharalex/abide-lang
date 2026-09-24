@@ -19,10 +19,12 @@ The usual path is:
 ## Entities
 
 Entities are stateful domain objects with identity, fields, and private actions.
+Use `identity id` to expose an entity's intrinsic identity as `entity.id`.
+The member can have another name, such as `identity key`.
 
 ```abide
 entity Account {
-  id: identity
+  identity id
   balance: real = 0
 
   action deposit(amount: real)
@@ -60,6 +62,46 @@ Key points:
 - Public application-shaped commands usually take identity or value parameters and choose the target entity inside the command. Entity-valued parameters are still useful for concise specs and closed-world examples.
 - Entity and system `action` declarations are private implementation behavior, not the public API.
 - `pred` stays internal to the system.
+
+### Identity and application identifiers
+
+An `identity NAME` declaration exposes a unique, immutable identity allocated by
+the language. An entity may expose at most one such member. Actions cannot assign
+it, and `create` must omit it. Distinct entities have different identities,
+including across stores and entity types; state updates preserve identity.
+
+A field declared `user_id: identity` holds an identity reference value. Many
+sessions can share the same user reference while having different identities of
+their own. This type alone does not enforce that the referenced entity exists or
+has a particular entity type.
+
+```abide
+type ExternalUserId = string
+
+entity User {
+  identity id
+  external_id: ExternalUserId
+}
+
+entity Session {
+  identity id
+  user_id: identity
+}
+```
+
+Ordinary application identifiers use value types, such as the alias above.
+The alias does not imply uniqueness; express business uniqueness as a property
+over the intended population. Duplicate external identifiers remain modelable.
+
+To migrate an owning field previously written `id: identity`, write `identity id`.
+Keep reference fields such as `user_id: identity` unchanged. The declaration,
+rather than the member's name, determines whether it exposes intrinsic identity.
+
+Current slot-based verification supports identity through initialization,
+creation, and state updates. Destruction and recreation with reused storage slots
+are not supported lifecycle operations. CHC proof encoding currently declines
+intrinsic identity; finite backends decline unconstrained reference domains and
+allow the SMT path to handle them.
 
 ## Predicate-shaped constructs
 

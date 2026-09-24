@@ -6,6 +6,20 @@ use super::super::types::{BuiltinTy, EAction, EEntity, EExpr, EField, Ty};
 pub(super) fn check_entity(entity: &EEntity, all_known_names: &[String]) -> Vec<ElabError> {
     let mut errors = Vec::new();
 
+    if entity
+        .fields
+        .iter()
+        .filter(|field| field.is_identity)
+        .count()
+        > 1
+    {
+        errors.push(ElabError::new(
+            ErrorKind::DuplicateDecl,
+            "an entity may expose only one intrinsic identity",
+            &entity.name,
+        ));
+    }
+
     for field in &entity.fields {
         errors.extend(check_field(&entity.name, field));
     }
@@ -442,6 +456,17 @@ fn check_assignment(entity: &EEntity, action: &EAction, ctx: &str, expr: &EExpr)
     if let EExpr::Assign(_, lhs, _, _) = expr {
         if let EExpr::Prime(_, inner, _) = lhs.as_ref() {
             if let EExpr::Var(_, field_name, _) = inner.as_ref() {
+                if entity
+                    .fields
+                    .iter()
+                    .any(|field| field.is_identity && field.name == *field_name)
+                {
+                    return vec![ElabError::new(
+                        ErrorKind::InvalidPrime,
+                        format!("intrinsic identity `{field_name}` is immutable"),
+                        ctx,
+                    )];
+                }
                 let field_names: Vec<String> =
                     entity.fields.iter().map(|f| f.name.clone()).collect();
                 let field_strs: Vec<&str> = field_names.iter().map(String::as_str).collect();
@@ -493,6 +518,7 @@ mod tests {
 
     fn field(name: &str, ty: Ty, default: Option<EFieldDefault>) -> EField {
         EField {
+            is_identity: false,
             name: name.to_string(),
             ty,
             default,

@@ -4597,7 +4597,7 @@ mod tests {
 enum OrderStatus = Pending | Shipped
 
 entity Order {
-  id: identity
+  identity id
   status: OrderStatus = @Pending
   total: real = 0
 }
@@ -4642,7 +4642,7 @@ system Commerce(orders: Store<Order>) {
 enum OrderStatus = Pending | Shipped
 
 entity Order {
-  id: identity
+  identity id
   status: OrderStatus = @Pending
   total: real = 0
 }
@@ -4690,7 +4690,7 @@ system Commerce(orders: Store<Order>) {
 enum OrderStatus = Pending | Shipped
 
 entity Order {
-  id: identity
+  identity id
   status: OrderStatus = @Pending
   total: real = 0
 }
@@ -4734,7 +4734,7 @@ system Commerce(orders: Store<Order>) {
 enum OrderStatus = Pending | Shipped
 
 entity Order {
-  id: identity
+  identity id
   status: OrderStatus = @Pending
   total: real = 0
 }
@@ -4782,7 +4782,7 @@ system Commerce(orders: Store<Order>) {
 enum OrderStatus = Pending | Shipped
 
 entity Order {
-  id: identity
+  identity id
   status: OrderStatus = @Pending
   total: real = 0
 }
@@ -4830,7 +4830,7 @@ system Commerce(orders: Store<Order>) {
 enum OrderStatus = Pending | Shipped
 
 entity Order {
-  id: identity
+  identity id
   status: OrderStatus = @Pending
   total: real = 0
 }
@@ -4878,7 +4878,7 @@ system Commerce(orders: Store<Order>) {
 enum OrderStatus = Pending | Shipped
 
 entity Order {
-  id: identity
+  identity id
   status: OrderStatus = @Pending
   total: real = 0
 }
@@ -4926,7 +4926,7 @@ system Commerce(orders: Store<Order>) {
 enum OrderStatus = Pending | Shipped
 
 entity Order {
-  id: identity
+  identity id
   status: OrderStatus = @Pending
   total: real = 0
 }
@@ -4974,7 +4974,7 @@ system Commerce(orders: Store<Order>) {
 enum OrderStatus = Pending | Shipped
 
 entity Order {
-  id: identity
+  identity id
   status: OrderStatus = @Pending
   total: real = 0
 }
@@ -5023,13 +5023,13 @@ enum OrderStatus = Pending | Shipped
 enum PaymentStatus = Open | Captured
 
 entity Order {
-  id: identity
+  identity id
   status: OrderStatus = @Pending
   total: real = 0
 }
 
 entity Payment {
-  id: identity
+  identity id
   status: PaymentStatus = @Open
   amount: real = 0
 }
@@ -5073,7 +5073,7 @@ system Commerce(orders: Store<Order>, payments: Store<Payment>) {
         let (env, model) = semantic_env_and_model(
             r#"
 entity Order {
-  id: identity
+  identity id
 }
 
 system Commerce(orders: Store<Order>) {
@@ -5113,7 +5113,7 @@ system Commerce(orders: Store<Order>) {
 enum OrderStatus = Pending | Shipped
 
 entity Order {
-  id: identity
+  identity id
   status: OrderStatus = @Pending
 }
 

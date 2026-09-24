@@ -1015,6 +1015,9 @@ pub(super) fn supports_scene_fragment(ir: &IRProgram, scene: &IRScene) -> Result
 }
 
 fn supports_create_only_scene_fragment(ir: &IRProgram, scene: &IRScene) -> Result<bool, String> {
+    if has_identity_references(ir) {
+        return Ok(false);
+    }
     if !scene.givens.is_empty()
         || !scene.given_constraints.is_empty()
         || !scene.activations.is_empty()
@@ -1095,6 +1098,9 @@ fn relational_stateful_scene_spec(
     scene: &IRScene,
     defs: &defenv::DefEnv,
 ) -> Result<Option<RelationalStatefulSceneSpec>, String> {
+    if has_identity_references(ir) {
+        return Ok(None);
+    }
     if scene.systems.len() != 1
         || scene.givens.is_empty()
         || !scene.given_constraints.is_empty()
@@ -1938,7 +1944,7 @@ fn build_field_value_map_with_params(
     if entity
         .fields
         .iter()
-        .any(|field| !matches!(field.ty, IRType::Identity) && !out.contains_key(&field.name))
+        .any(|field| !field.is_identity && !out.contains_key(&field.name))
     {
         return Ok(None);
     }
@@ -2149,10 +2155,23 @@ fn matching_assertion_assignments(
         .collect())
 }
 
+// The finite relational encoding models owning identities as slots. Reference
+// values need a separate domain/equality encoding; do not give them slot identity.
+fn has_identity_references(ir: &IRProgram) -> bool {
+    ir.entities
+        .iter()
+        .flat_map(|entity| &entity.fields)
+        .chain(ir.systems.iter().flat_map(|system| &system.fields))
+        .any(|field| matches!(field.ty, IRType::Identity) && !field.is_identity)
+}
+
 fn relational_verify_spec(
     ir: &IRProgram,
     verify: &IRVerify,
 ) -> Result<Option<RelationalVerifySpec>, String> {
+    if has_identity_references(ir) {
+        return Ok(None);
+    }
     if verify.assumption_set.has_fair_events() {
         return Ok(None);
     }
@@ -5906,6 +5925,7 @@ mod tests {
             let entity = IREntity {
                 name: "Item".to_owned(),
                 fields: vec![crate::ir::types::IRField {
+                    is_identity: false,
                     name: "value".to_owned(),
                     ty,
                     default: None,
@@ -6104,6 +6124,7 @@ mod tests {
         let order = IREntity {
             name: "Order".to_owned(),
             fields: vec![crate::ir::types::IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: status_ty.clone(),
                 default: Some(IRExpr::Ctor {
@@ -6156,6 +6177,7 @@ mod tests {
         let entity = IREntity {
             name: "Order".to_owned(),
             fields: vec![crate::ir::types::IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: IRType::Enum {
                     name: "Status".to_owned(),

@@ -256,6 +256,7 @@ fn make_counter_entity() -> IREntity {
     IREntity {
         name: "Counter".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "x".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -1112,6 +1113,7 @@ fn sygus_core_accepts_payload_enum_fields_before_solver_setup() {
         name: "PayloadSystem".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "decision".to_owned(),
             ty: decision_ty.clone(),
             default: Some(IRExpr::Ctor {
@@ -1246,6 +1248,7 @@ fn sygus_expr_encoder_supports_finite_payload_enum_quantifiers() {
 fn sygus_expr_encoder_supports_finite_aggregate_kinds() {
     let tm = Cvc5Tm::new();
     let status_field = IRField {
+        is_identity: false,
         name: "status".to_owned(),
         ty: status_ty(),
         default: Some(status_ctor("Pending")),
@@ -1425,6 +1428,7 @@ fn sygus_system_step_stages_top_level_exprstmt_updates() {
     let tm = Cvc5Tm::new();
     let mut system = make_counter_system();
     system.fields.push(IRField {
+        is_identity: false,
         name: "flag".to_owned(),
         ty: IRType::Bool,
         default: Some(bool_lit(false)),
@@ -1522,6 +1526,7 @@ fn sygus_system_step_supports_real_fields_and_arithmetic() {
     let tm = Cvc5Tm::new();
     let mut system = make_counter_system();
     system.fields = vec![IRField {
+        is_identity: false,
         name: "balance".to_owned(),
         ty: IRType::Real,
         default: Some(real_lit("0.0")),
@@ -1736,6 +1741,7 @@ fn sygus_system_step_supports_payload_field_projection_rhs() {
     };
     let mut system = make_counter_system();
     system.fields.push(IRField {
+        is_identity: false,
         name: "decision".to_owned(),
         ty: decision_ty.clone(),
         default: Some(IRExpr::Ctor {
@@ -2173,12 +2179,14 @@ fn sygus_system_step_supports_action_match_on_system_field() {
     let tm = Cvc5Tm::new();
     let mut system = make_status_system();
     system.fields.push(IRField {
+        is_identity: false,
         name: "flag".to_owned(),
         ty: IRType::Bool,
         default: Some(bool_lit(false)),
         initial_constraint: None,
     });
     system.fields.push(IRField {
+        is_identity: false,
         name: "count".to_owned(),
         ty: IRType::Int,
         default: Some(int_lit(0)),
@@ -2529,6 +2537,7 @@ fn sygus_accepts_fsm_decls_before_solver_setup() {
 
     pooled_entity.fsm_decls.clear();
     pooled_system.fields.push(IRField {
+        is_identity: false,
         name: "status".to_owned(),
         ty: status_ty(),
         default: Some(status_ctor("Pending")),
@@ -2580,6 +2589,7 @@ fn sygus_pooled_system_step_supports_root_field_exprstmt() {
     let entity = make_pooled_counter_entity();
     let mut system = make_pooled_counter_system();
     system.fields.push(IRField {
+        is_identity: false,
         name: "total".to_owned(),
         ty: IRType::Int,
         default: Some(int_lit(0)),
@@ -2708,6 +2718,7 @@ fn sygus_pooled_nested_exprstmt_sequences_update_selected_entity_fields() {
     let tm = Cvc5Tm::new();
     let mut entity = make_pooled_counter_entity();
     entity.fields.push(IRField {
+        is_identity: false,
         name: "flag".to_owned(),
         ty: IRType::Bool,
         default: Some(bool_lit(false)),
@@ -2900,6 +2911,7 @@ fn sygus_pooled_multi_action_tracks_root_field_intermediates() {
     let entity = make_pooled_counter_entity();
     let mut system = make_pooled_counter_system();
     system.fields.push(IRField {
+        is_identity: false,
         name: "total".to_owned(),
         ty: IRType::Int,
         default: Some(int_lit(0)),
@@ -2996,6 +3008,7 @@ fn sygus_pooled_system_step_supports_finite_choose_exprstmt_rhs() {
     let entity = make_pooled_counter_entity();
     let mut system = make_pooled_counter_system();
     system.fields.push(IRField {
+        is_identity: false,
         name: "flag".to_owned(),
         ty: IRType::Bool,
         default: Some(bool_lit(false)),
@@ -3058,6 +3071,7 @@ fn sygus_pooled_system_step_supports_inline_lambda_application_rhs() {
     let entity = make_pooled_counter_entity();
     let mut system = make_pooled_counter_system();
     system.fields.push(IRField {
+        is_identity: false,
         name: "flag".to_owned(),
         ty: IRType::Bool,
         default: Some(bool_lit(false)),
@@ -3124,6 +3138,7 @@ fn sygus_pooled_system_step_supports_block_and_vardecl_rhs() {
     let entity = make_pooled_counter_entity();
     let mut system = make_pooled_counter_system();
     system.fields.push(IRField {
+        is_identity: false,
         name: "total".to_owned(),
         ty: IRType::Int,
         default: Some(int_lit(0)),
@@ -3197,6 +3212,7 @@ fn sygus_pooled_system_step_supports_finite_aggregate_rhs() {
     let entity = make_pooled_counter_entity();
     let mut system = make_pooled_counter_system();
     system.fields.push(IRField {
+        is_identity: false,
         name: "total".to_owned(),
         ty: IRType::Int,
         default: Some(int_lit(0)),
@@ -3278,12 +3294,14 @@ fn sygus_pooled_system_step_supports_payload_field_projection_rhs() {
     };
     let mut system = make_pooled_counter_system();
     system.fields.push(IRField {
+        is_identity: false,
         name: "total".to_owned(),
         ty: IRType::Int,
         default: Some(int_lit(0)),
         initial_constraint: None,
     });
     system.fields.push(IRField {
+        is_identity: false,
         name: "decision".to_owned(),
         ty: decision_ty.clone(),
         default: Some(IRExpr::Ctor {
@@ -3614,18 +3632,21 @@ fn sygus_pooled_system_step_supports_action_match_on_system_field() {
     let entity = make_pooled_counter_entity();
     let mut system = make_pooled_counter_system();
     system.fields.push(IRField {
+        is_identity: false,
         name: "status".to_owned(),
         ty: status_ty(),
         default: Some(status_ctor("Pending")),
         initial_constraint: None,
     });
     system.fields.push(IRField {
+        is_identity: false,
         name: "flag".to_owned(),
         ty: IRType::Bool,
         default: Some(bool_lit(false)),
         initial_constraint: None,
     });
     system.fields.push(IRField {
+        is_identity: false,
         name: "count".to_owned(),
         ty: IRType::Int,
         default: Some(int_lit(0)),
@@ -3896,6 +3917,7 @@ fn sygus_pooled_action_match_guards_can_read_let_crosscall_locals() {
     };
     let mut entity = make_pooled_counter_entity();
     entity.fields.push(IRField {
+        is_identity: false,
         name: "decision_seed".to_owned(),
         ty: decision_ty.clone(),
         default: Some(IRExpr::Ctor {
@@ -4209,6 +4231,7 @@ fn sygus_core_reports_unsupported_shapes_before_solver_setup() {
 
     let mut string_field = make_counter_entity();
     string_field.fields.push(IRField {
+        is_identity: false,
         name: "label".to_owned(),
         ty: IRType::String,
         default: Some(IRExpr::Lit {
@@ -4246,6 +4269,7 @@ fn make_counter_system() -> IRSystem {
         name: "CounterSys".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "x".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -4313,6 +4337,7 @@ fn make_status_system() -> IRSystem {
         name: "StatusSys".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: status_ty.clone(),
             default: Some(status_ctor("Pending")),
@@ -4377,6 +4402,7 @@ fn make_status_entity() -> IREntity {
     IREntity {
         name: "StatusEntity".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: status_ty.clone(),
             default: Some(status_ctor("Pending")),
@@ -4413,6 +4439,7 @@ fn make_bool_param_system() -> IRSystem {
         name: "ToggleSys".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "flag".to_owned(),
             ty: IRType::Bool,
             default: Some(IRExpr::Lit {
@@ -4471,6 +4498,7 @@ fn make_bool_param_entity() -> IREntity {
     IREntity {
         name: "ToggleEntity".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "flag".to_owned(),
             ty: IRType::Bool,
             default: Some(IRExpr::Lit {
@@ -4540,6 +4568,7 @@ fn make_match_status_system() -> IRSystem {
         name: "MatchStatusSys".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: status_ty.clone(),
             default: Some(IRExpr::Ctor {
@@ -4624,6 +4653,7 @@ fn make_pooled_counter_entity() -> IREntity {
     IREntity {
         name: "Counter".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "x".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -4671,6 +4701,7 @@ fn make_pooled_counter_entity() -> IREntity {
 fn make_pooled_status_counter_entity() -> IREntity {
     let mut entity = make_pooled_counter_entity();
     entity.fields.push(IRField {
+        is_identity: false,
         name: "status".to_owned(),
         ty: status_ty(),
         default: Some(status_ctor("Pending")),
@@ -4749,6 +4780,7 @@ fn make_pooled_ticket_entity() -> IREntity {
     IREntity {
         name: "Ticket".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: status_ty.clone(),
             default: Some(IRExpr::Ctor {
@@ -4878,6 +4910,7 @@ fn make_pooled_ref_counter_entity() -> IREntity {
     IREntity {
         name: "Counter".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "x".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -5011,6 +5044,7 @@ fn make_pooled_bool_param_counter_entity() -> IREntity {
     IREntity {
         name: "Counter".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "x".to_owned(),
             ty: IRType::Int,
             default: Some(IRExpr::Lit {
@@ -5138,6 +5172,7 @@ fn make_pooled_apply_chain_entity() -> IREntity {
         name: "F".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -5148,6 +5183,7 @@ fn make_pooled_apply_chain_entity() -> IREntity {
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "amount".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -5438,6 +5474,7 @@ fn make_multi_pooled_entities() -> Vec<IREntity> {
         IREntity {
             name: "Counter".to_owned(),
             fields: vec![IRField {
+                is_identity: false,
                 name: "x".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -5510,6 +5547,7 @@ fn make_multi_pooled_entities() -> Vec<IREntity> {
         IREntity {
             name: "Marker".to_owned(),
             fields: vec![IRField {
+                is_identity: false,
                 name: "y".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -7054,6 +7092,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_match_on_crosscall_result() {
         name: "Counter".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "x".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -7064,6 +7103,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_match_on_crosscall_result() {
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "decision_seed".to_owned(),
                 ty: decision_ty.clone(),
                 default: Some(IRExpr::Ctor {
@@ -7475,6 +7515,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_match_on_let_crosscall_var() {
     };
     let mut entity = make_pooled_bool_param_counter_entity();
     entity.fields.push(IRField {
+        is_identity: false,
         name: "decision_seed".to_owned(),
         ty: decision_ty.clone(),
         default: Some(IRExpr::Ctor {
@@ -7742,6 +7783,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_callee_system_fields() {
         name: "DecisionWorker".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "decision".to_owned(),
             ty: IRType::Bool,
             default: Some(IRExpr::Lit {

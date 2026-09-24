@@ -2070,6 +2070,14 @@ include "second.ab""#,
         assert_eq!(info.visibility, Visibility::Private);
     }
 
+    #[test]
+    fn intrinsic_identity_is_distinct_from_reference_fields() {
+        let env = collect_src("entity User { identity key user_id: identity }");
+        let entity = &env.entities["User"];
+        assert!(entity.fields[0].is_identity);
+        assert!(!entity.fields[1].is_identity);
+    }
+
     /// derived fields declared on an entity are
     /// collected into `EEntity::derived_fields` with their bodies
     /// elaborated and types inferred from the body expression.

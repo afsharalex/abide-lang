@@ -128,6 +128,7 @@ mod tests {
         IREntity {
             name: "Order".to_owned(),
             fields: vec![IRField {
+                is_identity: false,
                 name: "total".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -936,6 +937,7 @@ mod tests {
         let counter = IREntity {
             name: "Counter".to_owned(),
             fields: vec![IRField {
+                is_identity: false,
                 name: "x".to_owned(),
                 ty: IRType::Int,
                 default: Some(int_lit(0)),
@@ -1015,6 +1017,7 @@ mod tests {
         let marker = IREntity {
             name: "Marker".to_owned(),
             fields: vec![IRField {
+                is_identity: false,
                 name: "y".to_owned(),
                 ty: IRType::Int,
                 default: Some(int_lit(0)),

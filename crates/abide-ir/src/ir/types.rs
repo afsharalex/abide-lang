@@ -981,6 +981,9 @@ pub struct IRInvariant {
 /// when present.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct IRField {
+    /// Read-only projection of the entity's intrinsic identity, not a reference field.
+    #[serde(default)]
+    pub is_identity: bool,
     pub name: std::string::String,
     #[serde(rename = "type")]
     pub ty: IRType,

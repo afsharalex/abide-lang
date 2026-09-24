@@ -5,6 +5,22 @@ use crate::ir::types::{IRAction, IRPattern};
 use crate::span::Span;
 
 #[test]
+fn lower_field_preserves_intrinsic_identity_role() {
+    let variants = VariantInfo::new();
+    let ctx = LowerCtx::new(&variants, std::collections::HashSet::new());
+    let mut field = E::EField {
+        is_identity: true,
+        name: "key".to_owned(),
+        ty: E::Ty::Builtin(E::BuiltinTy::Identity),
+        default: None,
+        span: None,
+    };
+    assert!(lower_field(&field, &ctx).is_identity);
+    field.is_identity = false;
+    assert!(!lower_field(&field, &ctx).is_identity);
+}
+
+#[test]
 fn lower_expr_propagates_span() {
     let sp = Span { start: 10, end: 20 };
     let expr = E::EExpr::Lit(

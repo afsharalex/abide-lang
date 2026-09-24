@@ -7,7 +7,7 @@ pub(in crate::verify::ic3) fn build_chc_string_with_semantics(
     property: &IRExpr,
     semantics: Ic3TransitionSemantics,
 ) -> Result<String, String> {
-    check_chc_numeric_support(&[entity], &[], &[property])?;
+    check_chc_support(&[entity], &[], &[property])?;
     let mut chc = String::new();
     emit_ic3_datatype_decls_with_expr(
         entity.fields.iter().map(|field| &field.ty),

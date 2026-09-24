@@ -162,6 +162,7 @@ pub fn create_slot_pool_with_systems(
     let mut field_vars = HashMap::new();
     let mut active_vars = HashMap::new();
     let mut pool_sizes = HashMap::new();
+    let mut identity_offset = 0_i64;
 
     for entity in entities {
         let n_slots = scopes.get(&entity.name).copied().unwrap_or(1);
@@ -178,6 +179,14 @@ pub fn create_slot_pool_with_systems(
             for field in &entity.fields {
                 let vars: Vec<SmtValue> = (0..=bound)
                     .map(|step| {
+                        if field.is_identity {
+                            // Slots are only activated, never destroyed/reused by the
+                            // current IR. One constant therefore represents the entire
+                            // lifetime; reserve disjoint ranges across entity types.
+                            return smt::int_val(
+                                identity_offset + i64::try_from(slot).expect("slot fits i64"),
+                            );
+                        }
                         let name = format!("{}_s{}_{}_t{}", entity.name, slot, field.name, step);
                         match &field.ty {
                             IRType::Bool => smt::bool_var(&name),
@@ -198,6 +207,9 @@ pub fn create_slot_pool_with_systems(
                 field_vars.insert((entity.name.clone(), slot, field.name.clone()), vars);
             }
         }
+        identity_offset = identity_offset
+            .checked_add(i64::try_from(n_slots).expect("scope fits i64"))
+            .expect("total identity capacity fits i64");
     }
 
     // create Z3 variables for system flat state fields.

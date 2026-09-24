@@ -1106,6 +1106,7 @@ mod tests {
         IREntity {
             name: name.to_owned(),
             fields: vec![IRField {
+                is_identity: false,
                 name: "ok".to_owned(),
                 ty: IRType::Bool,
                 default: Some(bool_lit(true)),
@@ -1262,6 +1263,7 @@ mod tests {
     fn collect_in_scope_invariants_adds_entity_field_refinement_obligations() {
         let mut account = entity("Account");
         account.fields = vec![IRField {
+            is_identity: false,
             name: "balance".to_owned(),
             ty: IRType::Refinement {
                 base: Box::new(IRType::Int),

@@ -60,7 +60,7 @@ establish complete float support for unbounded proofs or collections.
 
 ```abide
 entity Order {
-  id: identity
+  identity id
   status: OrderStatus = @Pending
   total: real = 0
 

@@ -1450,10 +1450,6 @@ impl<'a> Runtime<'a> {
         for IRCreateField { name, value } in fields {
             computed.insert(name.clone(), self.eval_expr(value, env)?);
         }
-        if let Some(id_value) = computed.get_mut("id") {
-            *id_value = WitnessValue::Identity(format!("sim-{}", self.next_identity));
-            self.next_identity += 1;
-        }
         let slots = self
             .state
             .entity_slots
@@ -1468,6 +1464,7 @@ impl<'a> Runtime<'a> {
             .ok_or_else(|| format!("missing slot {slot_index} for `{entity_name}`"))?;
         slot.active = true;
         slot.fields = computed;
+        self.next_identity += 1;
         Ok(EntitySlotRef::new(entity_name.to_owned(), slot_index))
     }
 
@@ -2373,6 +2370,12 @@ fn deterministic_field_value(
     field: &IRField,
     fresh_identity: Option<usize>,
 ) -> Result<WitnessValue, String> {
+    if field.is_identity {
+        return Ok(WitnessValue::Identity(format!(
+            "sim-{}",
+            fresh_identity.unwrap_or(0)
+        )));
+    }
     if let Some(default) = &field.default {
         // Only handle literal/ctor defaults here.
         return eval_static_expr(default, fresh_identity);
@@ -3048,6 +3051,37 @@ mod tests {
         let mut file = std::fs::File::create(&path).expect("create source");
         write!(file, "{src}").expect("write source");
         driver::lower_files(std::slice::from_ref(&path)).expect("lower source")
+    }
+
+    #[test]
+    fn intrinsic_identity_simulation_allocates_named_owner_and_preserves_business_id() {
+        for ordinary_field in ["", "id: int = 7"] {
+            let lowered = lower_source(&format!("entity User {{ identity key {ordinary_field} }} system Auth(users: Store<User>) {{ command add() {{ create User {{}} }} }}"));
+            let result = simulate_program(
+                &lowered.ir_program,
+                &SimulateConfig {
+                    steps: 2,
+                    seed: 0,
+                    slots_per_entity: 2,
+                    entity_slot_overrides: BTreeMap::new(),
+                    system: Some("Auth".to_owned()),
+                },
+            )
+            .unwrap();
+            let final_state = result.behavior.states().last().unwrap();
+            let slots: Vec<_> = final_state
+                .entity_slots()
+                .values()
+                .filter(|state| state.active())
+                .collect();
+            assert_eq!(slots.len(), 2);
+            assert_ne!(slots[0].fields()["key"], slots[1].fields()["key"]);
+            if !ordinary_field.is_empty() {
+                for slot in slots {
+                    assert_eq!(slot.fields()["id"], WitnessValue::Int(7));
+                }
+            }
+        }
     }
 
     /// The witness/QA simulator computes integer `/` and `%` with Euclidean

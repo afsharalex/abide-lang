@@ -533,6 +533,7 @@ mod tests {
 
     fn field(name: &str, ty: Ty) -> EField {
         EField {
+            is_identity: false,
             name: name.to_string(),
             ty,
             default: None,

@@ -2552,6 +2552,7 @@ mod tests {
         IREntity {
             name: "Order".to_owned(),
             fields: vec![IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: IRType::Enum {
                     name: "OrderStatus".to_owned(),

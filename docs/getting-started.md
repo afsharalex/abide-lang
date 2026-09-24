@@ -27,7 +27,7 @@ module OrderDemo
 enum OrderStatus = Pending | Paid | Shipped
 
 entity Order {
-  id: identity
+  identity id
   status: OrderStatus = @Pending
   total: real = 0
 
@@ -171,7 +171,7 @@ Set comprehensions can filter and map finite collection sources:
 
 ```abide
 entity Dummy {
-  id: identity
+  identity id
 }
 
 system Fixture(dummies: Store<Dummy>) {
@@ -219,7 +219,7 @@ module Commerce
 enum OrderStatus = Pending | Paid | Shipped
 
 entity Order {
-  id: identity
+  identity id
   status: OrderStatus = @Pending
   total: real = 0
 }

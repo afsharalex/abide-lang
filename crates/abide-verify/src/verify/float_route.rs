@@ -522,6 +522,7 @@ mod tests {
 
     fn float_field(name: &str) -> IRField {
         IRField {
+            is_identity: false,
             name: name.to_owned(),
             ty: IRType::Float,
             default: None,

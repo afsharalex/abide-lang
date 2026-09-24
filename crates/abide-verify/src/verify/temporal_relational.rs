@@ -1428,6 +1428,7 @@ mod tests {
 
     fn bool_field(name: &str) -> IRField {
         IRField {
+            is_identity: false,
             name: name.to_owned(),
             ty: IRType::Bool,
             default: None,
@@ -1437,6 +1438,7 @@ mod tests {
 
     fn enum_field(name: &str) -> IRField {
         IRField {
+            is_identity: false,
             name: name.to_owned(),
             ty: IRType::Enum {
                 name: "OrderStatus".to_owned(),
@@ -1449,6 +1451,7 @@ mod tests {
 
     fn int_field(name: &str) -> IRField {
         IRField {
+            is_identity: false,
             name: name.to_owned(),
             ty: IRType::Int,
             default: None,

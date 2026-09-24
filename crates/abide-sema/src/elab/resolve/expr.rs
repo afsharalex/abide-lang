@@ -1226,6 +1226,7 @@ mod tests {
             EEntity {
                 name: "Order".to_owned(),
                 fields: vec![EField {
+                    is_identity: false,
                     name: "status".to_owned(),
                     ty: Ty::Named("Status".to_owned()),
                     default: None,

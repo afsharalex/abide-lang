@@ -377,6 +377,8 @@ pub enum FieldDefault {
 /// or `where expr`.
 #[derive(Debug, Clone)]
 pub struct FieldDecl {
+    /// `identity NAME` exposes intrinsic identity; `NAME: identity` is a reference value.
+    pub is_identity: bool,
     pub name: String,
     pub ty: TypeRef,
     pub default: Option<FieldDefault>,

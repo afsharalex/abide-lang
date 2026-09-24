@@ -406,6 +406,7 @@ mod tests {
         let order = IREntity {
             name: "Order".to_owned(),
             fields: vec![super::super::types::IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: IRType::String,
                 default: None,

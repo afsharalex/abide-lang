@@ -5,7 +5,7 @@
 #
 # This file intentionally records tests marked #[ignore]. Update it when
 # a test is newly gated, ungated, renamed, or moved between test targets.
-# Count: 83
+# Count: 79
 
 abide-verify::lib:abide_verify::verify::sygus::tests::active_cvc5_transition_backend_uses_sygus_for_single_entity_safety
 abide-verify::lib:abide_verify::verify::sygus::tests::cvc5_sygus_multi_pooled_system_safety_supports_cross_entity_ref_binding
@@ -51,10 +51,6 @@ abide-verify::lib:abide_verify::verify::tests::fixture_until_full_smoke
 abide-verify::lib:abide_verify::verify::tests::ic3_proves_property_induction_cannot
 abide-verify::lib:abide_verify::verify::tests::multi_apply_ic3_proves_property
 abide-verify::lib:abide_verify::verify::tests::no_ic3_flag_skips_ic3_verify_falls_to_bmc
-abide-verify::lib:abide_verify::verify::tests::theorem_invariant_preservation_does_not_vacuously_prove_under_no_stutter
-abide-verify::lib:abide_verify::verify::tests::theorem_proved_by_induction
-abide-verify::lib:abide_verify::verify::tests::theorem_step_case_does_not_vacuously_prove_under_no_stutter
-abide-verify::lib:abide_verify::verify::tests::theorem_unprovable_when_not_inductive
 abide-verify::lib:abide_verify::verify::tests::tiered_unbounded_only_returns_unknown_on_failure
 abide-verify::lib:abide_verify::verify::tests::unbounded_only_no_ic3_gives_accurate_hint
 abide-verify::lib:abide_verify::verify::tests::verify_all_with_cvc5_chc_selection_is_honest_about_current_chc_limit

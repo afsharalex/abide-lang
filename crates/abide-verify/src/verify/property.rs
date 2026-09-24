@@ -4745,6 +4745,7 @@ mod tests {
         IREntity {
             name: "Order".to_owned(),
             fields: vec![IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: IRType::Int,
                 default: None,
@@ -4816,12 +4817,14 @@ mod tests {
                 store_params: vec![],
                 fields: vec![
                     IRField {
+                        is_identity: false,
                         name: "screen".to_owned(),
                         ty: IRType::Int,
                         default: None,
                         initial_constraint: None,
                     },
                     IRField {
+                        is_identity: false,
                         name: "ui.screen".to_owned(),
                         ty: IRType::Int,
                         default: None,
@@ -4843,6 +4846,7 @@ mod tests {
                 name: "Other".to_owned(),
                 store_params: vec![],
                 fields: vec![IRField {
+                    is_identity: false,
                     name: "screen".to_owned(),
                     ty: IRType::Int,
                     default: None,
@@ -4939,6 +4943,7 @@ mod tests {
         let entity = IREntity {
             name: "Flag".to_owned(),
             fields: vec![IRField {
+                is_identity: false,
                 name: "ok".to_owned(),
                 ty: IRType::Bool,
                 default: None,
@@ -7591,6 +7596,7 @@ mod tests {
         let entity = IREntity {
             name: "Order".to_owned(),
             fields: vec![IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: status_ty.clone(),
                 default: None,

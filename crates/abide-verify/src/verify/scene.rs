@@ -2975,6 +2975,7 @@ mod tests {
         ir.entities.push(crate::ir::types::IREntity {
             name: "Door".to_owned(),
             fields: vec![crate::ir::types::IRField {
+                is_identity: false,
                 name: "locked".to_owned(),
                 ty: crate::ir::types::IRType::Bool,
                 default: Some(bool_lit(false)),
@@ -3018,6 +3019,7 @@ mod tests {
         ir.entities.push(crate::ir::types::IREntity {
             name: "Door".to_owned(),
             fields: vec![crate::ir::types::IRField {
+                is_identity: false,
                 name: "locked".to_owned(),
                 ty: crate::ir::types::IRType::Bool,
                 default: Some(bool_lit(false)),
@@ -3310,6 +3312,7 @@ mod tests {
         ir.entities.push(crate::ir::types::IREntity {
             name: "Task".to_owned(),
             fields: vec![crate::ir::types::IRField {
+                is_identity: false,
                 name: "id".to_owned(),
                 ty: crate::ir::types::IRType::Identity,
                 default: None,

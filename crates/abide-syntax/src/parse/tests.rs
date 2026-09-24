@@ -1242,6 +1242,23 @@ status' = @AwaitingPayment
     }
 }
 
+#[test]
+fn entity_intrinsic_identity_declaration() {
+    let prog = parse_program("entity User { identity key user_id: identity }");
+    let TopDecl::Entity(entity) = &prog.decls[0] else {
+        panic!("expected entity");
+    };
+    assert_eq!(entity.items.len(), 2);
+    let EntityItem::Field(owner) = &entity.items[0] else {
+        panic!("expected identity member")
+    };
+    let EntityItem::Field(reference) = &entity.items[1] else {
+        panic!("expected reference field")
+    };
+    assert!(owner.is_identity);
+    assert!(!reference.is_identity);
+}
+
 /// a `derived NAME = EXPR` clause in an entity
 /// body parses as a `DerivedDecl` and lives alongside fields and
 /// actions in the entity's items list.

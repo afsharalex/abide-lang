@@ -847,6 +847,7 @@ mod tests {
 
     fn make_enum_field(name: &str, variants: &[&str], default: Option<&str>) -> IRField {
         IRField {
+            is_identity: false,
             name: name.to_owned(),
             ty: IRType::Enum {
                 name: format!("{name}Status"),
@@ -867,6 +868,7 @@ mod tests {
 
     fn make_bool_field(name: &str, default: bool) -> IRField {
         IRField {
+            is_identity: false,
             name: name.to_owned(),
             ty: IRType::Bool,
             default: Some(IRExpr::Lit {
@@ -880,6 +882,7 @@ mod tests {
 
     fn make_payload_enum_field(name: &str, default_ready: bool) -> IRField {
         IRField {
+            is_identity: false,
             name: name.to_owned(),
             ty: IRType::Enum {
                 name: "WorkflowMode".to_owned(),
@@ -1015,6 +1018,7 @@ mod tests {
                 make_enum_field("status", &["Open", "Closed"], Some("Open")),
                 make_enum_field("priority", &["Low", "High"], Some("Low")),
                 IRField {
+                    is_identity: false,
                     name: "title".to_owned(),
                     ty: IRType::String,
                     default: None,

@@ -36,12 +36,18 @@ const FLOAT_UNSUPPORTED: &str =
 
 /// Reject before emitting any rules: CHC arithmetic and witness synthesis use
 /// integer/real operations, which cannot model binary64 rounding or NaN.
-fn check_chc_numeric_support(
+fn check_chc_support(
     entities: &[&IREntity],
     systems: &[&IRSystem],
     expressions: &[&IRExpr],
 ) -> Result<(), String> {
     use super::float_route::{entity_uses_float, expr_uses_float, system_uses_float};
+    if entities
+        .iter()
+        .any(|entity| entity.fields.iter().any(|field| field.is_identity))
+    {
+        return Err("intrinsic identity allocation is not supported by the CHC encoder; use bounded verification".to_owned());
+    }
     if entities.iter().any(|entity| entity_uses_float(entity))
         || systems.iter().any(|system| system_uses_float(system))
         || expressions.iter().any(|expr| expr_uses_float(expr))

@@ -124,12 +124,7 @@ pub(super) fn check_system(env: &Env, system: &ESystem) -> Vec<ElabError> {
             deps: &system.deps,
             fallback_span: step.span.or(system.span),
         };
-        validate_crosscalls_in_actions(
-            &crosscall_ctx,
-            &step.body,
-            &mut errors,
-            &mut HashMap::new(),
-        );
+        validate_command_actions(&crosscall_ctx, &step.body, &mut errors, &mut HashMap::new());
     }
 
     for scope in &system.scopes {
@@ -1136,7 +1131,7 @@ struct CrossCallValidationCtx<'a> {
     fallback_span: Option<crate::span::Span>,
 }
 
-fn validate_crosscalls_in_actions(
+fn validate_command_actions(
     ctx: &CrossCallValidationCtx<'_>,
     actions: &[EEventAction],
     errors: &mut Vec<ElabError>,
@@ -1146,7 +1141,7 @@ fn validate_crosscalls_in_actions(
         match action {
             EEventAction::Choose(_, _, _, body) | EEventAction::ForAll(_, _, body) => {
                 let mut scoped_return_types = local_return_types.clone();
-                validate_crosscalls_in_actions(ctx, body, errors, &mut scoped_return_types);
+                validate_command_actions(ctx, body, errors, &mut scoped_return_types);
             }
             EEventAction::LetCrossCall(name, target, command, args) => {
                 validate_crosscall_target(ctx, target, command, args, errors);
@@ -1186,17 +1181,26 @@ fn validate_crosscalls_in_actions(
                 }
                 for arm in arms {
                     let mut scoped_return_types = local_return_types.clone();
-                    validate_crosscalls_in_actions(
-                        ctx,
-                        &arm.body,
-                        errors,
-                        &mut scoped_return_types,
-                    );
+                    validate_command_actions(ctx, &arm.body, errors, &mut scoped_return_types);
                 }
             }
-            EEventAction::Create(_, _, _)
-            | EEventAction::Apply(_, _, _, _)
-            | EEventAction::Expr(_) => {}
+            EEventAction::Create(entity_name, _, fields) => {
+                if let Some(entity) = ctx.env.entities.get(entity_name) {
+                    for (name, value) in fields {
+                        if entity
+                            .fields
+                            .iter()
+                            .any(|field| field.is_identity && field.name == *name)
+                        {
+                            errors.push(ElabError::with_span(ErrorKind::InvalidScope,
+                                format!("intrinsic identity `{entity_name}.{name}` is assigned by the language"),
+                                ctx.sys_ctx,
+                                expr_span(value).or(ctx.fallback_span).unwrap_or(crate::span::Span { start: 0, end: 0 })));
+                        }
+                    }
+                }
+            }
+            EEventAction::Apply(_, _, _, _) | EEventAction::Expr(_) => {}
         }
     }
 }
@@ -1653,6 +1657,7 @@ mod tests {
 
     fn system_field(name: &str, ty: Ty, default: Option<EFieldDefault>) -> EField {
         EField {
+            is_identity: false,
             name: name.to_string(),
             ty,
             default,

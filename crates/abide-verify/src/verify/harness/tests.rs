@@ -13,12 +13,14 @@ fn make_order_entity() -> IREntity {
         name: "Order".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "id".to_owned(),
                 ty: IRType::Identity,
                 default: None,
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: IRType::Enum {
                     name: "OrderStatus".to_owned(),
@@ -32,6 +34,7 @@ fn make_order_entity() -> IREntity {
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "total".to_owned(),
                 ty: IRType::Int,
                 default: None,
@@ -118,18 +121,71 @@ fn make_vctx() -> VerifyContext {
     vctx
 }
 
+#[test]
+fn intrinsic_identity_is_unique_stable_and_separate_from_references() {
+    let mut user = make_order_entity();
+    user.name = "User".to_owned();
+    user.fields[0].is_identity = true;
+    user.fields.push(IRField {
+        is_identity: false,
+        name: "owner_ref".to_owned(),
+        ty: IRType::Identity,
+        default: None,
+        initial_constraint: None,
+    });
+    let mut other = user.clone();
+    other.name = "Session".to_owned();
+    let pool = create_slot_pool(
+        &[user, other],
+        &HashMap::from([("User".to_owned(), 2), ("Session".to_owned(), 1)]),
+        2,
+    );
+    let a = pool.field_at("User", 0, "id", 0).unwrap();
+    for (entity, slot) in [("User", 1), ("Session", 0)] {
+        let b = pool.field_at(entity, slot, "id", 0).unwrap();
+        let solver = AbideSolver::new();
+        solver.assert(&smt::smt_eq(a, b).unwrap());
+        assert_eq!(
+            solver.check(),
+            SatResult::Unsat,
+            "different entities must have different identities"
+        );
+    }
+    let solver = AbideSolver::new();
+    solver.assert(&smt::bool_not(
+        &smt::smt_eq(a, pool.field_at("User", 0, "id", 2).unwrap()).unwrap(),
+    ));
+    assert_eq!(
+        solver.check(),
+        SatResult::Unsat,
+        "identity cannot change over time"
+    );
+    let solver = AbideSolver::new();
+    for slot in 0..2 {
+        solver
+            .assert(&smt::smt_eq(a, pool.field_at("User", slot, "owner_ref", 0).unwrap()).unwrap());
+    }
+    assert_eq!(
+        solver.check(),
+        SatResult::Sat,
+        "references may share an identity"
+    );
+}
+
 fn make_system_with_int_fields() -> IRSystem {
     IRSystem {
         name: "Ui".to_owned(),
         store_params: vec![],
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "screen".to_owned(),
                 ty: IRType::Int,
                 default: None,
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "mode".to_owned(),
                 ty: IRType::Int,
                 default: None,
@@ -187,6 +243,7 @@ fn make_system_with_fsm_field() -> IRSystem {
         name: "Ui".to_owned(),
         store_params: vec![],
         fields: vec![IRField {
+            is_identity: false,
             name: "status".to_owned(),
             ty: IRType::Enum {
                 name: "UiStatus".to_owned(),
@@ -601,6 +658,7 @@ fn slot_expr_field_respects_system_struct_context() {
     let vctx = make_vctx();
     let system = IRSystem {
         fields: vec![IRField {
+            is_identity: false,
             name: "ui.screen".to_owned(),
             ty: IRType::Int,
             default: None,
@@ -1115,6 +1173,7 @@ fn entity_field_initial_constraints_apply_defaults_to_explicit_active_slots() {
         span: None,
     });
     entity.fields.push(IRField {
+        is_identity: false,
         name: "active".to_owned(),
         ty: IRType::Bool,
         default: Some(IRExpr::Lit {
@@ -1441,6 +1500,7 @@ fn make_account_entity() -> IREntity {
     IREntity {
         name: "Account".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "balance".to_owned(),
             ty: IRType::Int,
             default: None,
@@ -1767,6 +1827,7 @@ fn apply_on_entity_param_ties_param_to_slot() {
     let job = IREntity {
         name: "Job".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "triggered".to_owned(),
             ty: IRType::Bool,
             default: None,
@@ -1927,6 +1988,7 @@ fn enabled_for_apply_on_param_checks_action_guard() {
     let job = IREntity {
         name: "Job".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "triggered".to_owned(),
             ty: IRType::Bool,
             default: None,
@@ -2111,6 +2173,7 @@ fn enabled_for_apply_resolves_param_target_when_transition_name_is_shared() {
     let job = IREntity {
         name: "Job".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "triggered".to_owned(),
             ty: IRType::Bool,
             default: None,
@@ -2153,6 +2216,7 @@ fn enabled_for_apply_resolves_param_target_when_transition_name_is_shared() {
     let worker = IREntity {
         name: "Worker".to_owned(),
         fields: vec![IRField {
+            is_identity: false,
             name: "busy".to_owned(),
             ty: IRType::Bool,
             default: None,
@@ -2614,6 +2678,7 @@ fn try_encode_create_applies_defaults_and_initial_constraints() {
         name: "Ticket".to_owned(),
         fields: vec![
             IRField {
+                is_identity: false,
                 name: "status".to_owned(),
                 ty: IRType::Int,
                 default: Some(IRExpr::Lit {
@@ -2624,6 +2689,7 @@ fn try_encode_create_applies_defaults_and_initial_constraints() {
                 initial_constraint: None,
             },
             IRField {
+                is_identity: false,
                 name: "priority".to_owned(),
                 ty: IRType::Int,
                 default: None,
