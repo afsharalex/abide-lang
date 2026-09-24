@@ -106,11 +106,9 @@ pub(super) fn allocate_initial_activations(
 ///   default slot count for cross-call-reachable entities (matching the
 ///   pre-extraction `existing.max(bound)` recipe in `check_verify_block`).
 ///
-/// **Note for callers that need additional capacity:** `try_induction_on_verify`
-/// and `try_liveness_reduction` may need to widen the returned scope
-/// based on quantifier depth in the assert formulas. They should call
-/// this helper first and then layer their per-caller adjustments on top
-/// of the returned scope map.
+/// Explicit stores fix an entity's total capacity, including zero. Callers may
+/// infer additional capacity from quantifiers only for entity types without
+/// concrete store declarations.
 pub(super) fn compute_verify_scope(
     ir: &IRProgram,
     verify_block: &IRVerify,
@@ -208,6 +206,12 @@ pub(super) fn compute_verify_scope(
                 }
             }
             for ent_name in &sys.entities {
+                if store_ranges
+                    .values()
+                    .any(|range| range.entity_type == *ent_name)
+                {
+                    continue;
+                }
                 // abide-audit: allow-silent-fallback -- bounded count or slot conversion intentionally collapses invalid capacity to zero
                 let existing = scope.get(ent_name).copied().unwrap_or(0);
                 scope.insert(ent_name.clone(), existing.max(bound));
@@ -1078,6 +1082,39 @@ mod tests {
         IRPattern, IRStoreDecl, IRTransParam, LetBinding, LitVal,
     };
 
+    #[test]
+    fn verify_scope_preserves_explicit_zero_and_summed_capacities() {
+        for (left, right) in [(0, 0), (0, 1), (2, 3)] {
+            let source = format!(
+                r"
+                module T
+                entity Cell {{ ok: bool = true }}
+                system Registry(left: Store<Cell>, right: Store<Cell>) {{}}
+                verify bounded [depth: 7] {{
+                  assume {{
+                    store left: Cell[0..{left}]
+                    store right: Cell[0..{right}]
+                    let sys = Registry {{ left: left, right: right }}
+                    stutter
+                  }}
+                  assert always true
+                }}
+            "
+            );
+            let ir = super::super::tests::lower_source_file("scope_unit.ab", &source);
+            let (scope, _, depth, ranges) = compute_verify_scope(&ir, &ir.verifies[0]);
+            assert_eq!(
+                scope["Cell"],
+                left + right,
+                "explicit capacities at depth {depth}"
+            );
+            assert_eq!(depth, 7);
+            assert_eq!(ranges["left"].start_slot, 0);
+            assert_eq!(ranges["right"].start_slot, left);
+            assert_eq!(ranges["right"].slot_count, right);
+        }
+    }
+
     fn bool_lit(value: bool) -> IRExpr {
         IRExpr::Lit {
             ty: IRType::Bool,
@@ -1190,7 +1227,7 @@ mod tests {
         let ir = program(vec![entity("Order"), entity("Log")], vec![caller, callee]);
         let verify = IRVerify {
             name: "safety".to_owned(),
-            depth: Some(5),
+            depth: Some(7),
             systems: vec![crate::ir::types::IRVerifySystem {
                 name: "Orders".to_owned(),
                 lo: 0,
@@ -1226,8 +1263,8 @@ mod tests {
         let (scope, systems, bound, ranges) = compute_verify_scope(&ir, &verify);
 
         assert_eq!(scope.get("Order"), Some(&5));
-        assert_eq!(scope.get("Log"), Some(&5));
-        assert_eq!(bound, 5);
+        assert_eq!(scope.get("Log"), Some(&7));
+        assert_eq!(bound, 7);
         assert!(systems.contains(&"Orders".to_owned()));
         assert!(systems.contains(&"Audit".to_owned()));
         assert_eq!(ranges["pending"].start_slot, 0);

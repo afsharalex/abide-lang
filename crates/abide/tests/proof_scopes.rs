@@ -1,6 +1,45 @@
 use serde_json::{json, Value};
 use std::process::Command;
 
+#[test]
+fn cli_verify_preserves_explicit_capacities_with_unequal_stores() {
+    let (report, _) = verify_report(
+        r"
+module ExactScopes
+entity Cell { ok: bool = true }
+entity Tag { ok: bool = true }
+system Registry(cells: Store<Cell>, tags: Store<Tag>) {}
+verify stable [depth: 5] {
+  assume {
+    store cells: Cell[1]
+    store tags: Tag[3]
+    let registry = Registry { cells: cells, tags: tags }
+    stutter
+  }
+  assert always all c: Cell | all d: Cell | c.ok and d.ok
+}
+",
+        &["--unbounded-only"],
+    );
+    let result = &report["results"][0];
+    assert_eq!(result["kind"], "proved", "{report}");
+    let scopes: Vec<_> = result["assumptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|a| a["kind"] == "finite_entity_scope")
+        .cloned()
+        .collect();
+    assert_eq!(
+        scopes,
+        vec![
+            json!({"kind":"finite_entity_scope", "entity":"Cell", "slots":1}),
+            json!({"kind":"finite_entity_scope", "entity":"Tag", "slots":3}),
+        ],
+        "{report}"
+    );
+}
+
 fn verify_report(source: &str, flags: &[&str]) -> (Value, String) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("scoped_proof.ab");
@@ -97,7 +136,7 @@ verify stable [depth: 1] {
         result["assumptions"]
             .as_array()
             .unwrap()
-            .contains(&json!({"kind":"finite_entity_scope", "entity":"Cell", "slots":2})),
+            .contains(&json!({"kind":"finite_entity_scope", "entity":"Cell", "slots":1})),
         "{report}"
     );
 }

@@ -338,6 +338,12 @@ impl<'a> TransitionSystemSpec<'a> {
             let mut counts: HashMap<String, usize> = HashMap::new();
             count_entity_quantifiers(&expanded, &mut counts);
             for (entity, count) in counts {
+                if store_ranges
+                    .values()
+                    .any(|range| range.entity_type == entity)
+                {
+                    continue;
+                }
                 let min_slots = count + 1;
                 if let Some(existing) = slots_per_entity.get_mut(&entity) {
                     *existing = (*existing).max(min_slots);
@@ -1572,6 +1578,34 @@ mod tests {
         IRType, IRVariant, IRVerify, IRVerifySystem, LitVal,
     };
     use crate::verify::smt::{self, AbideSolver, SatResult};
+
+    #[test]
+    fn verify_transition_scope_does_not_widen_explicit_stores_for_quantifiers() {
+        for capacity in [0, 1, 2] {
+            let source = format!(
+                r"
+                module T
+                entity Cell {{ ok: bool = true }}
+                system Registry(cells: Store<Cell>) {{}}
+                verify bounded [depth: 1] {{
+                  assume {{ store cells: Cell[{capacity}]
+                    let sys = Registry {{ cells: cells }} stutter }}
+                  assert always all a: Cell | all b: Cell | all c: Cell | a.ok and b.ok and c.ok
+                }}
+            "
+            );
+            let ir = super::super::tests::lower_source_file("quantifier_scope.ab", &source);
+            let vctx = VerifyContext::from_ir(&ir);
+            let defs = defenv::DefEnv::from_ir(&ir);
+            let spec = TransitionSystemSpec::for_verify(&ir, &vctx, &ir.verifies[0], &defs)
+                .expect("verify scope");
+            assert_eq!(
+                spec.slots_per_entity()["Cell"],
+                capacity,
+                "quantification ranges over the declared pool, including the empty pool"
+            );
+        }
+    }
 
     #[test]
     fn transition_obligation_single_entity_preserves_current_ic3_behavior() {

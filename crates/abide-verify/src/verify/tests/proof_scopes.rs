@@ -128,7 +128,7 @@ fn theorem_ic3_discloses_each_allocated_entity_scope() {
 }
 
 #[test]
-fn verify_induction_and_ic3_disclose_widened_entity_scope() {
+fn verify_induction_and_ic3_preserve_declared_entity_scope() {
     let ir = lower_source_file("scoped_proof.ab", SOURCE);
     let vctx = VerifyContext::from_ir(&ir);
     let defs = defenv::DefEnv::from_ir(&ir);
@@ -136,9 +136,9 @@ fn verify_induction_and_ic3_disclose_widened_entity_scope() {
     let verify = &ir.verifies[0];
     let induction =
         try_induction_on_verify(&ir, &vctx, &defs, verify, &config).expect("induction proof");
-    assert_scopes(&induction, "1-induction", 3);
+    assert_scopes(&induction, "1-induction", 1);
     let ic3 = try_ic3_on_verify(&ir, &vctx, &defs, verify, &config).expect("IC3 proof");
-    assert_scopes(&ic3, "IC3/PDR", 3);
+    assert_scopes(&ic3, "IC3/PDR", 1);
 }
 
 #[test]
@@ -166,7 +166,69 @@ fn explicit_exhaustion_discloses_scope_without_relabeling_bounded_checks() {
                 "{result:?}"
             );
         } else {
-            assert_scopes(&result, "explicit-state exhaustive search", 3);
+            assert_scopes(&result, "explicit-state exhaustive search", 1);
+        }
+    }
+}
+
+#[test]
+fn explicit_capacities_preserve_bounded_positive_and_negative_twins() {
+    for capacity in [0, 1, 2] {
+        for initial_ok in [false, true] {
+            let source = format!(
+                r"
+                module ExactScopes
+                entity Cell {{ ok: bool = {initial_ok} }}
+                system Registry(cells: Store<Cell>) {{}}
+                verify stable [depth: 3] {{
+                  assume {{ store cells: Cell[{capacity}]
+                    let registry = Registry {{ cells: cells }} stutter }}
+                  assert always all c: Cell | c.ok
+                }}
+            "
+            );
+            let ir = lower_source_file("bounded_scope.ab", &source);
+            let verify = &ir.verifies[0];
+            let vctx = VerifyContext::from_ir(&ir);
+            let defs = defenv::DefEnv::from_ir(&ir);
+            let config = VerifyConfig {
+                bounded_only: true,
+                ..short_solver_regression_config()
+            };
+            let safe = initial_ok || capacity == 0;
+
+            // Exercise SMT directly: automatic routing could otherwise conceal
+            // different pools behind a successful finite-backend result.
+            let safety = bmc_safety_spec(&ir, &vctx, &defs, verify).unwrap();
+            let encoding = bmc_transition_encoding(safety.system(), 3).unwrap();
+            assert_eq!(encoding.pool().slots_for("Cell"), capacity);
+            let solver = bmc_solver(&config, &encoding);
+            assert!(
+                matches!(solver.check(), SatResult::Sat),
+                "initial model must exist"
+            );
+            let property =
+                bmc_properties_all_steps(encoding.pool(), &vctx, &defs, &safety).unwrap();
+            solver.assert(smt::bool_not(&property));
+            assert!(
+                matches!(
+                    (safe, solver.check()),
+                    (true, SatResult::Unsat) | (false, SatResult::Sat)
+                ),
+                "SMT capacity={capacity}, initial_ok={initial_ok}"
+            );
+
+            let result =
+                explicit::try_check_verify_block_explicit(&ir, &vctx, &defs, verify, &config, None)
+                    .expect("finite explicit model is supported");
+            assert!(
+                matches!(
+                    (safe, &result),
+                    (true, VerificationResult::Checked { depth: 3, .. })
+                        | (false, VerificationResult::Counterexample { .. })
+                ),
+                "explicit capacity={capacity}, initial_ok={initial_ok}: {result:?}"
+            );
         }
     }
 }

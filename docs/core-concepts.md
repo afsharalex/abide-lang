@@ -57,6 +57,13 @@ Key points:
 - `Store<T>` constructor parameters define the entity pools the system can operate over.
 - Store parameter bounds are optional cardinality contracts: `[N]` for exact size, `[lo..hi]` for a range, and `[..hi]` for at most `hi`.
 - Concrete checking scopes belong in `store` declarations inside `assume` or `given` blocks. The lower bound is the active floor for that check or scene; the upper bound is the materialized capacity. Explicit `activate` clauses bind named instances to initial slots, and anonymous slots are used when needed to satisfy a nonzero lower bound.
+
+For `verify` blocks, explicitly declared store capacities stay fixed across
+bounded checking and proof search. Increasing the transition depth or adding
+quantifiers does not allocate more entities. Multiple stores of one entity type
+own disjoint ranges whose capacities add together; a zero-capacity store stays
+empty. Entity types without an explicit checking store may receive an inferred
+capacity, which a proof result discloses in its assumptions.
 - `command` declares public operations and may include executable bodies inline.
 - `query` exposes pure read-only observations.
 - Public application-shaped commands usually take identity or value parameters and choose the target entity inside the command. Entity-valued parameters are still useful for concise specs and closed-world examples.
