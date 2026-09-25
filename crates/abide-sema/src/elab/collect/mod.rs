@@ -871,6 +871,10 @@ fn collect_scene(env: &mut Env, sd: &ast::SceneDecl) {
                             };
 
                             whens.push(ESceneWhen::Action {
+                                store_bindings: let_bindings
+                                    .iter()
+                                    .find(|lb| lb.name == *instance)
+                                    .map_or_else(Vec::new, |lb| lb.store_bindings.clone()),
                                 var,
                                 system: system_type,
                                 event: command.clone(),
@@ -893,6 +897,10 @@ fn collect_scene(env: &mut Env, sd: &ast::SceneDecl) {
                             let eargs: Vec<EExpr> = args.iter().map(collect_invoc_arg).collect();
 
                             whens.push(ESceneWhen::Action {
+                                store_bindings: let_bindings
+                                    .iter()
+                                    .find(|lb| lb.name == *instance)
+                                    .map_or_else(Vec::new, |lb| lb.store_bindings.clone()),
                                 var: name.clone(),
                                 system: system_type,
                                 event: command.clone(),

@@ -271,6 +271,7 @@ mod tests {
                 ops: Vec::new(),
             },
             IRAction::Create {
+                store: None,
                 entity: "Thing".to_owned(),
                 fields: Vec::new(),
             },

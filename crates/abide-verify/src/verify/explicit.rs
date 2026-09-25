@@ -3161,7 +3161,7 @@ fn validate_action(
             }
             Ok(value_locals.clone())
         }
-        IRAction::Create { entity, fields } => {
+        IRAction::Create { entity, fields, .. } => {
             let Some(spec) = entity_specs.iter().find(|spec| spec.name == *entity) else {
                 return Err(format!("unknown explicit-state entity `{entity}`"));
             };
@@ -3703,7 +3703,7 @@ fn execute_action(
                 ExplicitActionEvidence::default(),
             )])
         }
-        IRAction::Create { entity, fields } => {
+        IRAction::Create { entity, fields, .. } => {
             let Some(&entity_index) = model.entity_indices.get(entity) else {
                 return Err(format!("unknown explicit-state entity `{entity}`"));
             };
@@ -8300,6 +8300,7 @@ mod tests {
             state,
             "Queue",
             &[IRAction::Create {
+                store: None,
                 entity: "Ticket".to_owned(),
                 fields: vec![],
             }],

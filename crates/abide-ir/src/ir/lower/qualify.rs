@@ -551,7 +551,12 @@ pub(super) fn qualify_action_query_vars(
                     .collect(),
             }
         }
-        IRAction::Create { entity, fields } => IRAction::Create {
+        IRAction::Create {
+            entity,
+            fields,
+            store,
+        } => IRAction::Create {
+            store: store.clone(),
             entity: entity.clone(),
             fields: fields
                 .iter()
@@ -767,6 +772,7 @@ mod tests {
             filter: Box::new(int_var("ready")),
             ops: vec![
                 IRAction::Create {
+                    store: None,
                     entity: "Order".to_owned(),
                     fields: vec![IRCreateField {
                         name: "status".to_owned(),

@@ -84,6 +84,13 @@ fn ambiguous_activation_scene() -> String {
         .replace("sys.add(){no}", "sys.add(){one}")
 }
 
+fn unsupported_activation_scene() -> String {
+    ambiguous_activation_scene().replace(
+        "command add() { create Item in left {} }",
+        "command make() { create Item in left {} } command add() { Items::make() }",
+    )
+}
+
 fn check_activation_routing(source: &str, backend: &str) -> super::VerificationResult {
     use super::*;
     let ir = lower_source_file("activation_routing.ab", source);
@@ -112,22 +119,22 @@ fn assert_activation_routing_rejected(source: &str, backend: &str) {
 
 #[test]
 fn scene_create_routing_default_does_not_borrow_another_store() {
-    assert_activation_routing_rejected(&ambiguous_activation_scene(), "default");
+    assert_activation_routing_rejected(&unsupported_activation_scene(), "default");
 }
 
 #[test]
 fn scene_create_routing_smt_does_not_borrow_another_store() {
-    assert_activation_routing_rejected(&ambiguous_activation_scene(), "SMT");
+    assert_activation_routing_rejected(&unsupported_activation_scene(), "SMT");
 }
 
 #[test]
 fn scene_create_routing_relational_does_not_borrow_another_store() {
-    assert_activation_routing_rejected(&ambiguous_activation_scene(), "relational");
+    assert_activation_routing_rejected(&unsupported_activation_scene(), "relational");
 }
 
 #[test]
 fn scene_create_routing_rejection_survives_names_order_and_wiring_changes() {
-    let source = ambiguous_activation_scene();
+    let source = unsupported_activation_scene();
     for source in [
         source.replace("left", "archive").replace("right", "inbox"),
         source.replace(
@@ -138,8 +145,8 @@ fn scene_create_routing_rejection_survives_names_order_and_wiring_changes() {
         source.replace("left: left, right: right", "left: right, right: left"),
         source.replace("sys.add(){one}", "sys.add(){lone}"),
         source.replace(
-            "command add() { create Item in left {} }",
-            "command make() { create Item in left {} } command add() { Items::make() }",
+            "command add() { Items::make() }",
+            "command forward() { Items::make() } command add() { Items::forward() }",
         ),
     ] {
         for backend in ["default", "SMT", "relational"] {
@@ -201,4 +208,166 @@ fn scene_create_routing_does_not_reject_multiple_stores_of_an_uncreated_entity()
             "{backend}: {result:?}"
         );
     }
+}
+
+fn direct_create_scene() -> &'static str {
+    r"
+module Routing
+entity Item { identity id present: bool = true }
+system Items(target: Store<Item>) { command add() { create Item in target {} } }
+scene selected {
+  given { store left: Item[0] store right: Item[0..1]
+    let empty = Items { target: left }
+    let available = Items { target: right } }
+  when { available.add() }
+  then { assert not (exists i: Item in left | true)
+         assert one i: Item in right | i.present == true }
+}
+"
+}
+
+#[test]
+fn scene_direct_create_uses_the_selected_instance_store() {
+    for backend in ["default", "SMT"] {
+        let result = check_activation_routing(direct_create_scene(), backend);
+        assert!(
+            matches!(result, super::VerificationResult::ScenePass { .. }),
+            "{backend}: {result:?}"
+        );
+    }
+}
+
+fn assert_direct_create(source: &str, pass: bool) {
+    for backend in ["default", "SMT"] {
+        let result = check_activation_routing(source, backend);
+        if pass {
+            assert!(
+                matches!(result, super::VerificationResult::ScenePass { .. }),
+                "{backend}: {result:?}"
+            );
+            let witness = result
+                .operational_witness()
+                .expect("SMT activation witness");
+            let capacity = witness.behavior().states()[0].entity_slots().len();
+            for state in witness.behavior().states() {
+                assert_eq!(
+                    state.entity_slots().len(),
+                    capacity,
+                    "activation cannot grow the pool"
+                );
+            }
+        } else {
+            assert!(
+                matches!(&result, super::VerificationResult::SceneFail { reason, .. }
+                if reason == crate::messages::SCENE_UNSATISFIABLE),
+                "{backend}: {result:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn scene_direct_create_cannot_borrow_capacity_from_another_store() {
+    for source in [
+        direct_create_scene().replace("available.add()", "empty.add()"),
+        direct_create_scene()
+            .replace("left: Item[0]", "left: Item[0..1]")
+            .replace("right: Item[0..1]", "right: Item[1]"),
+        direct_create_scene().replace(
+            "let available = Items { target: right }",
+            "let available = Items { target: left }",
+        ),
+        direct_create_scene().replace("i.present == true", "i.present == false"),
+    ] {
+        assert_direct_create(&source, false);
+    }
+}
+
+#[test]
+fn scene_direct_create_preserves_store_offsets_names_and_wiring() {
+    let offset = direct_create_scene()
+        .replace("left: Item[0]", "left: Item[1]")
+        .replace(
+            "assert not (exists i: Item in left | true)",
+            "assert one i: Item in left | i.present == true",
+        );
+    for source in [
+        direct_create_scene()
+            .replace("target", "destination")
+            .replace("right", "inbox")
+            .replace("left", "archive"),
+        direct_create_scene().replace(
+            "store left: Item[0] store right: Item[0..1]",
+            "store right: Item[0..1] store left: Item[0]",
+        ),
+        offset,
+        direct_create_scene().replace("left: Item[0]", "left: Item[0..1]"),
+    ] {
+        assert_direct_create(&source, true);
+    }
+}
+
+#[test]
+fn scene_direct_create_routes_two_instances_of_the_same_system() {
+    let source = direct_create_scene()
+        .replace("left: Item[0]", "left: Item[0..1]")
+        .replace(
+            "when { available.add() }",
+            "when { available.add() empty.add() }",
+        )
+        .replace(
+            "assert not (exists i: Item in left | true)",
+            "assert one i: Item in left | i.present == true",
+        );
+    assert_direct_create(&source, true);
+    assert_direct_create(&source.replace("empty.add()", "available.add()"), false);
+}
+
+#[test]
+fn scene_direct_create_native_backend_declines_to_smt() {
+    use super::*;
+    let ir = lower_source_file("native_routing.ab", direct_create_scene());
+    assert!(relational::try_check_scene_block_relational(&ir, &ir.scenes[0]).is_none());
+}
+
+#[test]
+fn scene_direct_create_result_binding_stays_explicitly_unsupported() {
+    let source = direct_create_scene()
+        .replace("available.add()", "let made = available.add()")
+        .replace("then {", "then { assert made.present == true");
+    for backend in ["default", "SMT", "relational"] {
+        assert_activation_routing_rejected(&source, backend);
+    }
+}
+
+#[test]
+fn scene_direct_create_store_dependent_guard_stays_unsupported() {
+    let source = direct_create_scene()
+        .replace(
+            "command add() {",
+            "command add() requires (not (exists i: Item in target | true)) {",
+        )
+        .replace("left: Item[0]", "left: Item[1]")
+        .replace(
+            "assert not (exists i: Item in left | true)",
+            "assert one i: Item in left | i.present == true",
+        );
+    for backend in ["default", "SMT", "relational"] {
+        assert_activation_routing_rejected(&source, backend);
+    }
+}
+
+#[test]
+fn scene_direct_create_supports_parameter_guards_and_initializers() {
+    let source = direct_create_scene()
+        .replace(
+            "command add() { create Item in target {} }",
+            "command add(value: int) requires value > 0 { create Item in target { present = (value > 0) } }",
+        )
+        .replace("available.add()", "available.add(1)");
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("available.add(1)", "available.add(0)"),
+        false,
+    );
 }

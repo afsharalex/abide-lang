@@ -41,7 +41,7 @@ use super::{VerificationResult, VerifyConfig};
 mod bindings;
 mod routing;
 
-pub(super) use routing::unsupported_activation_routing;
+pub(super) use routing::{needs_smt_activation_routing, unsupported_activation_routing};
 
 // ── Scene helpers ────────────────────────────────────────────────────
 
@@ -2208,7 +2208,7 @@ fn scene_event_formula(
         .steps
         .iter()
         .map(|step_ir| {
-            try_encode_step_with_params(
+            let formula = try_encode_step_with_params(
                 ctx.pool,
                 ctx.vctx,
                 ctx.relevant_entities,
@@ -2216,7 +2216,14 @@ fn scene_event_formula(
                 step_ir,
                 step,
                 override_params.clone(),
-            )
+            )?;
+            Ok::<_, String>(routing::constrain_event_activation(
+                ctx,
+                event.scene_event,
+                step_ir,
+                step,
+                formula,
+            ))
         })
         .collect::<Result<Vec<_>, _>>()
         .map_err(|reason| {
@@ -2313,7 +2320,11 @@ fn scene_framed_event_formula(
                 None,
             )
         })?;
-        branch_results.push(encoded);
+        let (formula, touched) = encoded;
+        branch_results.push((
+            routing::constrain_event_activation(ctx, event.scene_event, step_ir, step, formula),
+            touched,
+        ));
     }
     let touched = branch_results
         .iter()
@@ -2530,6 +2541,7 @@ mod tests {
             Cardinality::Exact { exactly: 1 },
         ] {
             let event = IRSceneEvent {
+                store_bindings: vec![],
                 var: "left".to_owned(),
                 system: "Items".to_owned(),
                 event: "add".to_owned(),
@@ -2628,6 +2640,7 @@ mod tests {
             bound: 1,
         };
         let event = IRSceneEvent {
+            store_bindings: vec![],
             var: "log".to_owned(),
             system: "Logs".to_owned(),
             event: "write".to_owned(),
@@ -3182,6 +3195,7 @@ mod tests {
             stores: vec![],
             givens: vec![],
             events: vec![IRSceneEvent {
+                store_bindings: vec![],
                 var: "event".to_owned(),
                 system: "Markers".to_owned(),
                 event: "tick".to_owned(),
@@ -3534,6 +3548,7 @@ mod tests {
             return_expr: None,
         };
         let scene_event = IRSceneEvent {
+            store_bindings: vec![],
             var: "checkout".to_owned(),
             system: "Library".to_owned(),
             event: "checkout".to_owned(),
@@ -3590,6 +3605,7 @@ mod tests {
             return_expr: None,
         };
         let scene_event = IRSceneEvent {
+            store_bindings: vec![],
             var: "set_one".to_owned(),
             system: "App".to_owned(),
             event: "set_one".to_owned(),

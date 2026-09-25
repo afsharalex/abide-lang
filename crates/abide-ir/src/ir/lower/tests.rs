@@ -1683,6 +1683,7 @@ fn lower_scene_action_stays_operational_not_app() {
         }],
         givens: vec![],
         whens: vec![E::ESceneWhen::Action {
+            store_bindings: vec![],
             var: "login_failed".to_owned(),
             system: "Auth".to_owned(),
             event: "login_failed".to_owned(),
@@ -1725,6 +1726,7 @@ fn lower_scene_records_textual_order_for_unordered_when_actions() {
         givens: vec![],
         whens: vec![
             E::ESceneWhen::Action {
+                store_bindings: vec![],
                 var: "doors_close".to_owned(),
                 system: "Doors".to_owned(),
                 event: "close".to_owned(),
@@ -1732,6 +1734,7 @@ fn lower_scene_records_textual_order_for_unordered_when_actions() {
                 card: Some("one".to_owned()),
             },
             E::ESceneWhen::Action {
+                store_bindings: vec![],
                 var: "doors_open".to_owned(),
                 system: "Doors".to_owned(),
                 event: "open".to_owned(),
@@ -1844,4 +1847,19 @@ fn lower_prop_propagates_file() {
     let ir = lower_prop(&ep, &ctx);
     assert_eq!(ir.span, Some(sp));
     assert_eq!(ir.file.as_deref(), Some("/prop.ab"));
+}
+
+#[test]
+fn lower_create_preserves_explicit_target_store() {
+    let vi = VariantInfo::new();
+    let ctx = LowerCtx::new(&vi, std::collections::HashSet::new());
+    let action = E::EEventAction::Create("Item".to_owned(), Some("target".to_owned()), vec![]);
+    let lowered = system::lower_event_action(
+        &action,
+        &std::collections::HashMap::new(),
+        &ctx,
+        &mut std::collections::HashMap::new(),
+    );
+    let json = serde_json::to_value(lowered).unwrap();
+    assert_eq!(json["store"], "target");
 }

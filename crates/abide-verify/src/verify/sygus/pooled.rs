@@ -2926,6 +2926,7 @@ fn encode_pooled_system_action(
         IRAction::Create {
             entity: create_entity,
             fields,
+            ..
         } => {
             let create_target = ctx
                 .entities_by_name

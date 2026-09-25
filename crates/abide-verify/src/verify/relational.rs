@@ -331,6 +331,9 @@ pub(super) fn try_check_scene_block_relational(
     if let Some(result) = super::scene::unsupported_activation_routing(ir, scene) {
         return Some(result);
     }
+    if super::scene::needs_smt_activation_routing(ir, scene) {
+        return None;
+    }
     let defs = defenv::DefEnv::from_ir(ir);
     let obligation = RelationalSceneObligation::build(ir, scene, &defs).ok()??;
     Some(obligation.solve())
@@ -1143,7 +1146,7 @@ fn supports_create_only_scene_fragment(ir: &IRProgram, scene: &IRScene) -> Resul
             };
             param_values.insert(param.name.clone(), value);
         }
-        let crate::ir::types::IRAction::Create { entity, fields } = &step.body[0] else {
+        let crate::ir::types::IRAction::Create { entity, fields, .. } = &step.body[0] else {
             return Ok(false);
         };
         let Some(entity_ir) = entities_by_name.get(entity.as_str()) else {
@@ -1390,7 +1393,7 @@ fn create_spec(
         };
         param_values.insert(param.name.clone(), value);
     }
-    let crate::ir::types::IRAction::Create { entity, fields } = &step.body[0] else {
+    let crate::ir::types::IRAction::Create { entity, fields, .. } = &step.body[0] else {
         return Err(format!("step `{}` is not create-only", step.name));
     };
     let Some(entity_ir) = entities_by_name.get(entity) else {
@@ -2534,7 +2537,7 @@ fn parse_relational_scene_action_with_bindings(
         target_context,
     } = state;
     match action {
-        IRAction::Create { entity, fields } => {
+        IRAction::Create { entity, fields, .. } => {
             if !bindings.is_empty() || target_context.is_some() {
                 return Ok(None);
             }
@@ -2752,7 +2755,7 @@ fn parse_relational_action_with_bindings(
     bindings: Vec<RelActionBinding>,
 ) -> Result<Option<RelationalActionSpec>, String> {
     match action {
-        IRAction::Create { entity, fields } => {
+        IRAction::Create { entity, fields, .. } => {
             if !bindings.is_empty() {
                 return Ok(None);
             }

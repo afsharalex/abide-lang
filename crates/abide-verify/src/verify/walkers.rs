@@ -3339,6 +3339,7 @@ mod tests {
     fn action_precheck_rejects_shared_unsupported_ir_corpus() {
         for case in unsupported_corpus::unsupported_expr_cases() {
             let actions = vec![IRAction::Create {
+                store: None,
                 entity: "Task".to_owned(),
                 fields: vec![IRCreateField {
                     name: "flag".to_owned(),
@@ -3357,6 +3358,7 @@ mod tests {
     #[test]
     fn activation_scan_follows_let_calls_and_both_match_locations() {
         let create = IRAction::Create {
+            store: None,
             entity: "Order".to_owned(),
             fields: vec![],
         };
@@ -3417,6 +3419,7 @@ mod tests {
                 vec![
                     call(0),
                     IRAction::Create {
+                        store: None,
                         entity: "Order".to_owned(),
                         fields: vec![],
                     },
@@ -3429,6 +3432,7 @@ mod tests {
     #[test]
     fn action_collectors_follow_nested_crosscalls_and_matches() {
         let create_order = IRAction::Create {
+            store: None,
             entity: "Order".to_owned(),
             fields: vec![],
         };

@@ -579,6 +579,7 @@ fn synthesize_proc_workflow(
         params: proc_params.clone(),
         guard: proc_start_guard(proc, ctx),
         body: vec![IRAction::Create {
+            store: None,
             entity: hidden_entity.clone(),
             fields: proc
                 .params
@@ -1073,7 +1074,8 @@ pub(super) fn lower_event_action<'a>(
             entity: ty.name().to_owned(),
             ops: lower_event_action_seq(body, aliases, ctx, &mut local_returns.clone()),
         },
-        E::EEventAction::Create(entity, _store, fields) => IRAction::Create {
+        E::EEventAction::Create(entity, store, fields) => IRAction::Create {
+            store: store.clone(),
             entity: canonical(aliases, entity).to_owned(),
             fields: fields
                 .iter()

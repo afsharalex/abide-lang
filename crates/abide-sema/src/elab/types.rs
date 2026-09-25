@@ -805,6 +805,7 @@ pub enum ESceneWhen {
     /// `var: Sys::event(args)` with optional cardinality (`one`, `lone`,
     /// `some`, `no`, or `exactly N`).
     Action {
+        store_bindings: Vec<(String, String)>,
         var: String,
         system: String,
         event: String,

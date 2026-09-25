@@ -272,11 +272,21 @@ incomplete search is inconclusive, not evidence that the scene is impossible.
 Arbitrary witness selection when several members match will use a separate
 form; its scene syntax is not yet settled.
 
-**Activation limitation:** if a scene declares multiple stores of the same
-entity type, commands that may `create` that entity currently report
-`SCENE UNKNOWN` with an unsupported-routing diagnostic. This also applies to
-nested commands and optional events. Events with `{no}` or `{0}` do not run
-and do not trigger this limitation. Single-store activation remains supported.
+**Targeted activation:** scene commands consisting of one direct
+`create Entity in parameter { ... }` use the called system instance's store
+binding. Different instances of the same system can activate different stores.
+A full or zero-capacity target cannot borrow space from another store; other
+members keep their state. These multi-store scenes use SMT checking. This
+fragment supports guards, initializers, and return expressions built from
+literals, scalar command parameters, enum constructors, and unary/binary
+operations on those values.
+
+**Current limits:** multi-store activation through nested or compound commands,
+with store-dependent expressions or helper calls, without an explicit target,
+or with a referenced creation-result binding reports
+`SCENE UNKNOWN` with an unsupported-routing diagnostic. Events with `{no}` or
+`{0}` do not run and do not trigger this limitation. Single-store activation
+remains supported.
 
 #### Scene events
 

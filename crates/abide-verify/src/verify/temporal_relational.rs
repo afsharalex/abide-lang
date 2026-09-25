@@ -172,7 +172,7 @@ fn temporal_transitions_for_action(
     model: &TemporalRelationalModel,
 ) -> Result<Option<Vec<RelTemporalTransition>>, RelCoreError> {
     match action {
-        IRAction::Create { entity, fields } => {
+        IRAction::Create { entity, fields, .. } => {
             let Some(store) = stores.get(entity.as_str()) else {
                 return Ok(None);
             };
@@ -1571,6 +1571,7 @@ mod tests {
                     params: Vec::new(),
                     guard: bool_expr(true),
                     body: vec![IRAction::Create {
+                        store: None,
                         entity: "Order".to_owned(),
                         fields: vec![IRCreateField {
                             name: "paid".to_owned(),

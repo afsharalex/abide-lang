@@ -537,6 +537,7 @@ mod tests {
         let (create_formulas, create_touched, _) = nested::try_encode_nested_op(
             nested_test_ctx(&pool, &vctx, &entity, &params),
             &IRAction::Create {
+                store: None,
                 entity: "Order".to_owned(),
                 fields: vec![IRCreateField {
                     name: "total".to_owned(),

@@ -1755,6 +1755,7 @@ mod tests {
             let mut visit = record_var_names(&mut scene_action_names);
             walk_scene_when(
                 &ESceneWhen::Action {
+                    store_bindings: vec![],
                     var: "seen".to_owned(),
                     system: "Gateway".to_owned(),
                     event: "authorize".to_owned(),

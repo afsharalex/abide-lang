@@ -380,7 +380,7 @@ fn encode_legacy_action(
             args,
             refs,
         } => encode_legacy_apply(ctx, state, target, transition, args, refs),
-        IRAction::Create { entity, fields } => encode_legacy_create(ctx, state, entity, fields),
+        IRAction::Create { entity, fields, .. } => encode_legacy_create(ctx, state, entity, fields),
         IRAction::ForAll { var, entity, ops } => encode_legacy_forall(ctx, state, var, entity, ops),
         IRAction::CrossCall {
             system,
@@ -2157,7 +2157,7 @@ pub(super) fn try_apply_macro_action(
                         .to_owned(),
                 );
             }
-            IRAction::Create { entity, fields } => {
+            IRAction::Create { entity, fields, .. } => {
                 apply_macro_create(ctx, entity, fields, &branch, &params, &mut next)?;
             }
             IRAction::ExprStmt { expr } => {

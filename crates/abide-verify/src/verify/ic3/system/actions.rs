@@ -226,6 +226,7 @@ fn encode_step_chc_scoped(
             IRAction::Create {
                 entity: ent_name,
                 fields: create_fields,
+                ..
             } => {
                 // Top-level Create — event guard may not reference entity fields
                 let evt_guard_smt = encode_non_entity_guard(event_guard)?;
@@ -467,6 +468,7 @@ fn encode_ops_chc_scoped(
             IRAction::Create {
                 entity: ent_name,
                 fields: create_fields,
+                ..
             } => {
                 encode_create_chc(
                     chc,

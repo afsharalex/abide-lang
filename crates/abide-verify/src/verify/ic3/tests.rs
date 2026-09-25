@@ -5827,6 +5827,7 @@ fn ic3_system_crosscall_create_via_recursion() {
                 span: None,
             },
             body: vec![IRAction::Create {
+                store: None,
                 entity: "Item".to_owned(),
                 fields: vec![IRCreateField {
                     name: "qty".to_owned(),
@@ -6088,6 +6089,7 @@ fn ic3_system_forall_with_create() {
                 var: "o".to_owned(),
                 entity: "Order".to_owned(),
                 ops: vec![IRAction::Create {
+                    store: None,
                     entity: "Item".to_owned(),
                     fields: vec![IRCreateField {
                         name: "qty".to_owned(),
@@ -7289,6 +7291,7 @@ fn build_liveness_chc_supports_choose_and_crosscall_event_paths() {
                     }],
                 },
                 IRAction::Create {
+                    store: None,
                     entity: "Order".to_owned(),
                     fields: vec![],
                 },
@@ -7684,6 +7687,7 @@ fn system_action_encoder_propagates_top_level_create_guard() {
         "tick",
         bool_lit(false),
         vec![IRAction::Create {
+            store: None,
             entity: "Order".to_owned(),
             fields: vec![],
         }],

@@ -62,6 +62,7 @@ pub(in crate::verify::harness::step) fn try_encode_nested_op(
         IRAction::Create {
             entity: create_ent,
             fields,
+            ..
         } => {
             let create_entity_ir = entities.iter().find(|e| e.name == *create_ent);
             let create_fields: Vec<(String, IRExpr)> = fields

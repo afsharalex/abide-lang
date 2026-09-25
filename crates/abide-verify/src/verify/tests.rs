@@ -2097,6 +2097,7 @@ fn make_explicit_entity_store_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Ticket".to_owned(),
                     fields: vec![],
                 }],
@@ -2518,6 +2519,7 @@ fn make_explicit_entity_store_transition_arg_counterexample_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Ticket".to_owned(),
                     fields: vec![],
                 }],
@@ -2748,6 +2750,7 @@ fn make_explicit_entity_store_ref_counterexample_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Ticket".to_owned(),
                     fields: vec![],
                 }],
@@ -2978,6 +2981,7 @@ fn make_explicit_entity_store_ref_cross_call_weak_fair_liveness_ir() -> IRProgra
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Ticket".to_owned(),
                     fields: vec![],
                 }],
@@ -3148,6 +3152,7 @@ fn make_explicit_entity_store_ref_param_per_tuple_weak_fair_liveness_ir() -> IRP
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "TicketPeerParam".to_owned(),
                     fields: vec![],
                 }],
@@ -3343,6 +3348,7 @@ fn make_explicit_entity_store_ref_param_cross_call_per_tuple_weak_fair_liveness_
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "TicketPeerParam".to_owned(),
                     fields: vec![],
                 }],
@@ -3475,6 +3481,7 @@ fn make_explicit_entity_store_ref_result_cross_call_weak_fair_liveness_ir() -> I
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "TicketPeerParam".to_owned(),
                     fields: vec![],
                 }],
@@ -3653,6 +3660,7 @@ fn make_explicit_entity_store_ref_result_per_tuple_weak_fair_liveness_ir() -> IR
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "TicketPeerParam".to_owned(),
                     fields: vec![],
                 }],
@@ -3772,6 +3780,7 @@ fn make_explicit_entity_store_ref_result_nested_cross_call_weak_fair_liveness_ir
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "TicketPeerParam".to_owned(),
                     fields: vec![],
                 }],
@@ -3853,6 +3862,7 @@ fn make_explicit_entity_store_ref_result_nested_cross_call_per_tuple_weak_fair_l
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "TicketPeerParam".to_owned(),
                     fields: vec![],
                 }],
@@ -3950,6 +3960,7 @@ fn make_explicit_entity_store_ref_result_deep_nested_cross_call_per_tuple_weak_f
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "TicketPeerParam".to_owned(),
                     fields: vec![],
                 }],
@@ -4099,6 +4110,7 @@ fn make_explicit_entity_store_ref_match_cross_call_weak_fair_liveness_ir() -> IR
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "TicketPeerParam".to_owned(),
                     fields: vec![],
                 }],
@@ -4287,6 +4299,7 @@ fn make_explicit_entity_store_ref_param_nested_cross_call_per_tuple_weak_fair_li
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "TicketPeerParam".to_owned(),
                     fields: vec![],
                 }],
@@ -4497,6 +4510,7 @@ fn make_explicit_multi_entity_store_counterexample_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Order".to_owned(),
                     fields: vec![],
                 }],
@@ -4511,6 +4525,7 @@ fn make_explicit_multi_entity_store_counterexample_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Invoice".to_owned(),
                     fields: vec![],
                 }],
@@ -5628,6 +5643,7 @@ fn make_explicit_entity_store_cross_call_weak_fair_liveness_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Ticket".to_owned(),
                     fields: vec![],
                 }],
@@ -5702,6 +5718,7 @@ fn make_explicit_entity_store_nested_cross_call_weak_fair_liveness_ir() -> IRPro
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Ticket".to_owned(),
                     fields: vec![],
                 }],
@@ -5849,6 +5866,7 @@ fn make_explicit_entity_store_param_per_tuple_weak_fair_liveness_ir() -> IRProgr
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "TicketFairParam".to_owned(),
                     fields: vec![],
                 }],
@@ -6622,6 +6640,7 @@ fn make_pooled_counter_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -6803,6 +6822,7 @@ fn make_pooled_ticket_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Ticket".to_owned(),
                     fields: vec![IRCreateField {
                         name: "status".to_owned(),
@@ -7018,6 +7038,7 @@ fn make_pooled_ref_counter_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -7211,6 +7232,7 @@ fn make_pooled_nested_ref_counter_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -7413,6 +7435,7 @@ fn make_pooled_forall_nested_ref_counter_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -7603,6 +7626,7 @@ fn make_pooled_arg_counter_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -7886,6 +7910,7 @@ fn make_pooled_match_crosscall_counter_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -8165,6 +8190,7 @@ fn make_pooled_let_crosscall_counter_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -8412,6 +8438,7 @@ fn make_pooled_match_var_crosscall_counter_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -8682,6 +8709,7 @@ fn make_pooled_let_crosscall_into_crosscall_arg_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -8947,6 +8975,7 @@ fn make_pooled_callee_field_crosscall_counter_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -9186,6 +9215,7 @@ fn make_pooled_callee_store_crosscall_counter_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -9519,6 +9549,7 @@ fn make_pooled_apply_chain_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "F".to_owned(),
                     fields: vec![],
                 }],
@@ -9753,6 +9784,7 @@ fn make_pooled_create_then_inc_ir_with_create_fields(
             },
             body: vec![
                 IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: create_fields,
                 },
@@ -9899,6 +9931,7 @@ fn make_pooled_store_counter_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -10283,6 +10316,7 @@ fn make_multi_pooled_counter_marker_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -10297,6 +10331,7 @@ fn make_multi_pooled_counter_marker_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Marker".to_owned(),
                     fields: vec![],
                 }],
@@ -10680,6 +10715,7 @@ fn bmc_counterexample_on_violation() {
             span: None,
         },
         body: vec![IRAction::Create {
+            store: None,
             entity: "Order".to_owned(),
             fields: vec![
                 IRCreateField {
@@ -10972,6 +11008,7 @@ fn scene_reports_crosscall_arity_mismatch() {
             stores: vec![],
             givens: vec![],
             events: vec![IRSceneEvent {
+                store_bindings: vec![],
                 var: "r".to_owned(),
                 system: "Caller".to_owned(),
                 event: "start".to_owned(),
@@ -11192,6 +11229,7 @@ fn scene_happy_path_passes() {
             },
         }],
         events: vec![IRSceneEvent {
+            store_bindings: vec![],
             var: "lk".to_owned(),
             system: "Auth".to_owned(),
             event: "lock_account".to_owned(),
@@ -11302,6 +11340,7 @@ fn scene_impossible_assertion_fails() {
             },
         }],
         events: vec![IRSceneEvent {
+            store_bindings: vec![],
             var: "lk".to_owned(),
             system: "Auth".to_owned(),
             event: "lock_account".to_owned(),
@@ -11461,6 +11500,7 @@ fn theorem_unprovable_when_not_inductive() {
             span: None,
         },
         body: vec![IRAction::Create {
+            store: None,
             entity: "Order".to_owned(),
             fields: vec![
                 IRCreateField {
@@ -11564,6 +11604,7 @@ fn theorem_step_obligation_finds_confirm_order_countermodel() {
             span: None,
         },
         body: vec![IRAction::Create {
+            store: None,
             entity: "Order".to_owned(),
             fields: vec![
                 IRCreateField {
@@ -11709,6 +11750,7 @@ fn make_unreachable_ship_theorem_ir(show_expr: IRExpr) -> IRProgram {
         params: vec![],
         guard: bool_lit(true),
         body: vec![IRAction::Create {
+            store: None,
             entity: "Order".to_owned(),
             fields: vec![
                 IRCreateField {
@@ -12030,6 +12072,7 @@ fn make_dead_event_theorem_ir(invariants: Vec<IRExpr>, shows: Vec<IRExpr>) -> IR
                 span: None,
             },
             body: vec![IRAction::Create {
+                store: None,
                 entity: "A".to_owned(),
                 fields: vec![],
             }],
@@ -12429,6 +12472,7 @@ fn tiered_unbounded_only_returns_unknown_on_failure() {
             span: None,
         },
         body: vec![IRAction::Create {
+            store: None,
             entity: "Order".to_owned(),
             fields: vec![
                 IRCreateField {
@@ -13204,6 +13248,7 @@ fn make_single_entity_ir(hi: i64) -> IRProgram {
                 span: None,
             },
             body: vec![IRAction::Create {
+                store: None,
                 entity: "A".to_owned(),
                 fields: vec![],
             }],
@@ -14074,6 +14119,7 @@ fn map_field_verify_index_after_update() {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Store".to_owned(),
                     fields: vec![], // data field unconstrained at creation
                 }],
@@ -14309,6 +14355,7 @@ fn map_literal_in_property_encoding() {
                 span: None,
             },
             body: vec![IRAction::Create {
+                store: None,
                 entity: "M".to_owned(),
                 fields: vec![],
             }],
@@ -14548,6 +14595,7 @@ fn primed_map_update_sugar_encoding() {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "KV".to_owned(),
                     fields: vec![],
                 }],
@@ -14757,6 +14805,7 @@ fn set_membership_via_index() {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Item".to_owned(),
                     fields: vec![],
                 }],
@@ -14943,6 +14992,7 @@ fn set_literal_in_property() {
                 span: None,
             },
             body: vec![IRAction::Create {
+                store: None,
                 entity: "X".to_owned(),
                 fields: vec![],
             }],
@@ -15101,6 +15151,7 @@ fn set_literal_cardinality() {
                 span: None,
             },
             body: vec![IRAction::Create {
+                store: None,
                 entity: "X".to_owned(),
                 fields: vec![],
             }],
@@ -15250,6 +15301,7 @@ fn set_literal_cardinality_deduplicates() {
                 span: None,
             },
             body: vec![IRAction::Create {
+                store: None,
                 entity: "X".to_owned(),
                 fields: vec![],
             }],
@@ -15453,6 +15505,7 @@ fn set_comprehension_simple_form() {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Obj".to_owned(),
                     fields: vec![],
                 }],
@@ -15646,6 +15699,7 @@ fn set_comprehension_membership_check() {
                 span: None,
             },
             body: vec![IRAction::Create {
+                store: None,
                 entity: "Obj".to_owned(),
                 fields: vec![],
             }],
@@ -15821,6 +15875,7 @@ fn set_comprehension_projection_form() {
                 span: None,
             },
             body: vec![IRAction::Create {
+                store: None,
                 entity: "Obj".to_owned(),
                 fields: vec![],
             }],
@@ -16222,6 +16277,7 @@ fn seq_literal_index_and_cardinality() {
                 span: None,
             },
             body: vec![IRAction::Create {
+                store: None,
                 entity: "X".to_owned(),
                 fields: vec![],
             }],
@@ -16485,6 +16541,7 @@ fn seq_field_frame_across_transition() {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Q".to_owned(),
                     fields: vec![],
                 }],
@@ -16739,6 +16796,7 @@ fn card_set_comp_bounded_sum() {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Obj".to_owned(),
                     fields: vec![],
                 }],
@@ -16982,6 +17040,7 @@ fn prop_auto_verified_when_true() {
                 span: None,
             },
             body: vec![IRAction::Create {
+                store: None,
                 entity: "X".to_owned(),
                 fields: vec![],
             }],
@@ -17107,6 +17166,7 @@ fn prop_skipped_when_covered_by_theorem() {
                 span: None,
             },
             body: vec![IRAction::Create {
+                store: None,
                 entity: "X".to_owned(),
                 fields: vec![],
             }],
@@ -17303,6 +17363,7 @@ fn prop_auto_verified_when_false() {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Switch".to_owned(),
                     fields: vec![],
                 }],
@@ -17492,6 +17553,7 @@ fn make_delayed_prop_failure_ir() -> IRProgram {
                 params: vec![],
                 guard: bool_lit(true),
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -17721,6 +17783,7 @@ fn multi_apply_sequential_chaining() {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "F".to_owned(),
                     fields: vec![],
                 }],
@@ -18035,6 +18098,7 @@ fn multi_apply_scene_checks_final_state() {
             },
         }],
         events: vec![IRSceneEvent {
+            store_bindings: vec![],
             var: "ps".to_owned(),
             system: "S".to_owned(),
             event: "pack_and_ship".to_owned(),
@@ -18210,6 +18274,7 @@ fn multi_apply_ic3_proves_property() {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "F".to_owned(),
                     fields: vec![],
                 }],
@@ -18485,6 +18550,7 @@ fn multi_apply_step_scoping_no_intermediate_collision() {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "F".to_owned(),
                     fields: vec![],
                 }],
@@ -18770,6 +18836,7 @@ fn multi_apply_active_flag_preserved_in_chain() {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "F".to_owned(),
                     fields: vec![],
                 }],
@@ -19112,6 +19179,7 @@ fn multi_apply_second_apply_args_depend_on_first_update() {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "F".to_owned(),
                     fields: vec![],
                 }],
@@ -19249,6 +19317,7 @@ fn multi_apply_second_apply_args_depend_on_first_update() {
             },
         }],
         events: vec![IRSceneEvent {
+            store_bindings: vec![],
             var: "pf".to_owned(),
             system: "S".to_owned(),
             event: "prep_and_finalize".to_owned(),
@@ -19552,6 +19621,7 @@ fn multi_apply_forall_scene_checks_final_state() {
             },
         }],
         events: vec![IRSceneEvent {
+            store_bindings: vec![],
             var: "ps".to_owned(),
             system: "S".to_owned(),
             event: "pack_all_and_ship".to_owned(),
@@ -22982,6 +23052,7 @@ fn make_explicit_pooled_let_crosscall_counterexample_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Flagged".to_owned(),
                     fields: vec![],
                 }],
@@ -23191,6 +23262,7 @@ fn make_explicit_pooled_match_crosscall_counterexample_ir() -> IRProgram {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "FlaggedMatch".to_owned(),
                     fields: vec![],
                 }],
@@ -23440,6 +23512,7 @@ fn make_explicit_pooled_let_crosscall_into_crosscall_arg_counterexample_ir() -> 
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Flagged".to_owned(),
                     fields: vec![],
                 }],

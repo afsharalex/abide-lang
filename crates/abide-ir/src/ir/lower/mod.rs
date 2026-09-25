@@ -1512,12 +1512,14 @@ fn lower_scene_action(
 ) -> IRSceneEvent {
     match w {
         E::ESceneWhen::Action {
+            store_bindings,
             var,
             system,
             event,
             args,
             card,
         } => IRSceneEvent {
+            store_bindings: store_bindings.clone(),
             var: var.clone(),
             system: canonical(aliases, system).to_owned(),
             event: event.clone(),

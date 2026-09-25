@@ -1286,9 +1286,11 @@ pub enum IRAction {
         entity: std::string::String,
         ops: Vec<IRAction>,
     },
-    /// `create Entity { field: value, ... }` — allocate a new
-    /// entity instance.
+    /// `create Entity [in store] { ... }` — activate an inactive pool member.
     Create {
+        /// Local store parameter named by an explicit `in` clause.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        store: Option<std::string::String>,
         entity: std::string::String,
         fields: Vec<IRCreateField>,
     },
@@ -1678,6 +1680,9 @@ pub struct IRSceneGiven {
 /// arguments, and an expected cardinality.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct IRSceneEvent {
+    /// Store parameter to scene store wiring of this event's system instance.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub store_bindings: Vec<(std::string::String, std::string::String)>,
     pub var: std::string::String,
     pub system: std::string::String,
     pub event: std::string::String,

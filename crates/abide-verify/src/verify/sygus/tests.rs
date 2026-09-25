@@ -4727,6 +4727,7 @@ fn make_pooled_counter_system() -> IRSystem {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -4848,6 +4849,7 @@ fn make_pooled_ticket_system() -> IRSystem {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Ticket".to_owned(),
                     fields: vec![IRCreateField {
                         name: "status".to_owned(),
@@ -4999,6 +5001,7 @@ fn make_pooled_ref_counter_system() -> IRSystem {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -5122,6 +5125,7 @@ fn make_pooled_bool_param_counter_system() -> IRSystem {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -5310,6 +5314,7 @@ fn make_pooled_apply_chain_system() -> IRSystem {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "F".to_owned(),
                     fields: vec![],
                 }],
@@ -5380,6 +5385,7 @@ fn make_pooled_create_then_inc_system() -> IRSystem {
             },
             body: vec![
                 IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 },
@@ -5433,6 +5439,7 @@ fn make_pooled_store_counter_system() -> IRSystem {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -5582,6 +5589,7 @@ fn make_multi_pooled_system() -> IRSystem {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -5596,6 +5604,7 @@ fn make_multi_pooled_system() -> IRSystem {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Marker".to_owned(),
                     fields: vec![],
                 }],
@@ -6202,6 +6211,7 @@ fn cvc5_sygus_pooled_system_safety_supports_nested_choose_ref_binding() {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -6310,6 +6320,7 @@ fn cvc5_sygus_pooled_system_safety_supports_forall_with_nested_choose_ref_bindin
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -7180,6 +7191,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_match_on_crosscall_result() {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -7378,6 +7390,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_let_crosscall_binding() {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -7542,6 +7555,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_match_on_let_crosscall_var() {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -7728,6 +7742,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_callee_system_fields() {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -7886,6 +7901,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_callee_store_params() {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],
@@ -8084,6 +8100,7 @@ fn cvc5_sygus_multi_system_pooled_safety_ignores_unused_proc_metadata() {
                     span: None,
                 },
                 body: vec![IRAction::Create {
+                    store: None,
                     entity: "Counter".to_owned(),
                     fields: vec![],
                 }],

@@ -982,7 +982,7 @@ impl<'a> Runtime<'a> {
         match action {
             IRAction::Choose { .. } => self.execute_choose_action(action, ctx, locals, effects),
             IRAction::ForAll { .. } => self.execute_forall_action(action, ctx, locals, effects),
-            IRAction::Create { entity, fields } => {
+            IRAction::Create { entity, fields, .. } => {
                 let env = Self::eval_env(ctx.current_system, ctx.current_slot, locals);
                 let created = self.create_entity(entity, fields, &env)?;
                 effects.choices.push(Choice::Create { created });
