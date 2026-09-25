@@ -272,6 +272,12 @@ incomplete search is inconclusive, not evidence that the scene is impossible.
 Arbitrary witness selection when several members match will use a separate
 form; its scene syntax is not yet settled.
 
+**Activation limitation:** if a scene declares multiple stores of the same
+entity type, commands that may `create` that entity currently report
+`SCENE UNKNOWN` with an unsupported-routing diagnostic. This also applies to
+nested commands and optional events. Events with `{no}` or `{0}` do not run
+and do not trigger this limitation. Single-store activation remains supported.
+
 #### Scene events
 
 Events listed in a `when` block run in textual order by default. To ask for a different shape, bind event calls with `let` and add an explicit `assume` using composition operators such as `->` for sequence, `&` for same-step, `||` for concurrent, or `|`/`^|` for choice.

@@ -328,6 +328,9 @@ pub(super) fn try_check_scene_block_relational(
     ir: &IRProgram,
     scene: &IRScene,
 ) -> Option<VerificationResult> {
+    if let Some(result) = super::scene::unsupported_activation_routing(ir, scene) {
+        return Some(result);
+    }
     let defs = defenv::DefEnv::from_ir(ir);
     let obligation = RelationalSceneObligation::build(ir, scene, &defs).ok()??;
     Some(obligation.solve())

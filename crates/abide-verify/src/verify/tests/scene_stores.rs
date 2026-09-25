@@ -76,3 +76,129 @@ fn scene_store_membership_survives_renaming_order_and_optional_population() {
     );
     assert_backends(&source.replace("right: Item[0]", "right: Item[0..1]"), true);
 }
+
+fn ambiguous_activation_scene() -> String {
+    two_stores("true")
+        .replace("left: Item[1]", "left: Item[0]")
+        .replace("right: Item[0]", "right: Item[0..1]")
+        .replace("sys.add(){no}", "sys.add(){one}")
+}
+
+fn check_activation_routing(source: &str, backend: &str) -> super::VerificationResult {
+    use super::*;
+    let ir = lower_source_file("activation_routing.ab", source);
+    match backend {
+        "SMT" => scene::check_scene_block(
+            &ir,
+            &VerifyContext::from_ir(&ir),
+            &defenv::DefEnv::from_ir(&ir),
+            &ir.scenes[0],
+            &short_solver_regression_config(),
+            None,
+        ),
+        "relational" => relational::try_check_scene_block_relational(&ir, &ir.scenes[0])
+            .expect("routing guard must run before native support detection"),
+        "default" => verify_all(&ir, &short_solver_regression_config()).remove(0),
+        _ => panic!("unknown test backend"),
+    }
+}
+
+fn assert_activation_routing_rejected(source: &str, backend: &str) {
+    let result = check_activation_routing(source, backend);
+    assert!(matches!(&result, super::VerificationResult::SceneUnknown { reason, .. }
+        if reason.contains("unsupported scene activation routing") && reason.contains("Item")),
+        "{backend} must report unsupported routing instead of borrowing another store's capacity: {result:?}");
+}
+
+#[test]
+fn scene_create_routing_default_does_not_borrow_another_store() {
+    assert_activation_routing_rejected(&ambiguous_activation_scene(), "default");
+}
+
+#[test]
+fn scene_create_routing_smt_does_not_borrow_another_store() {
+    assert_activation_routing_rejected(&ambiguous_activation_scene(), "SMT");
+}
+
+#[test]
+fn scene_create_routing_relational_does_not_borrow_another_store() {
+    assert_activation_routing_rejected(&ambiguous_activation_scene(), "relational");
+}
+
+#[test]
+fn scene_create_routing_rejection_survives_names_order_and_wiring_changes() {
+    let source = ambiguous_activation_scene();
+    for source in [
+        source.replace("left", "archive").replace("right", "inbox"),
+        source.replace(
+            "store left: Item[0] store right: Item[0..1]",
+            "store right: Item[0..1] store left: Item[0]",
+        ),
+        source.replace("create Item in left", "create Item in right"),
+        source.replace("left: left, right: right", "left: right, right: left"),
+        source.replace("sys.add(){one}", "sys.add(){lone}"),
+        source.replace(
+            "command add() { create Item in left {} }",
+            "command make() { create Item in left {} } command add() { Items::make() }",
+        ),
+    ] {
+        for backend in ["default", "SMT", "relational"] {
+            assert_activation_routing_rejected(&source, backend);
+        }
+    }
+}
+
+#[test]
+fn scene_create_routing_keeps_single_store_capacity_checks() {
+    let source = ambiguous_activation_scene()
+        .replace("left: Store<Item>, right: Store<Item>", "left: Store<Item>")
+        .replace(
+            "store left: Item[0] store right: Item[0..1]",
+            "store left: Item[0..1]",
+        )
+        .replace("left: left, right: right", "left: left");
+    assert_backends(&source, true);
+    assert_backends(&source.replace("Item[0..1]", "Item[1]"), false);
+}
+
+#[test]
+fn scene_create_routing_keeps_zero_occurrences_and_unused_commands() {
+    for zero in ["no", "0"] {
+        assert_backends(
+            &ambiguous_activation_scene().replace("{one}", &format!("{{{zero}}}")),
+            true,
+        );
+    }
+    let source = ambiguous_activation_scene()
+        .replace("command add()", "command idle() {} command add()")
+        .replace("sys.add(){one}", "sys.idle()");
+    for backend in ["default", "SMT"] {
+        let result = check_activation_routing(&source, backend);
+        assert!(
+            matches!(result, super::VerificationResult::ScenePass { .. }),
+            "{backend}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn scene_create_routing_does_not_reject_multiple_stores_of_an_uncreated_entity() {
+    let source = ambiguous_activation_scene()
+        .replace(
+            "entity Item",
+            "entity Tag { marked: bool = true } entity Item",
+        )
+        .replace("left: Store<Item>, right: Store<Item>", "left: Store<Item>")
+        .replace(
+            "store left: Item[0] store right: Item[0..1]",
+            "store left: Item[0..1] store tags_a: Tag[1] store tags_b: Tag[1]",
+        )
+        .replace("left: left, right: right", "left: left");
+    for backend in ["default", "SMT"] {
+        let result = check_activation_routing(&source, backend);
+        assert!(
+            matches!(result, super::VerificationResult::ScenePass { .. }),
+            "{backend}: {result:?}"
+        );
+    }
+}

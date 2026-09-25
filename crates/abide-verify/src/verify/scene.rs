@@ -39,6 +39,9 @@ use super::{
 use super::{VerificationResult, VerifyConfig};
 
 mod bindings;
+mod routing;
+
+pub(super) use routing::unsupported_activation_routing;
 
 // ── Scene helpers ────────────────────────────────────────────────────
 
@@ -813,6 +816,9 @@ pub(super) fn check_scene_block(
     config: &VerifyConfig,
     deadline: Option<Instant>,
 ) -> VerificationResult {
+    if let Some(result) = unsupported_activation_routing(ir, scene) {
+        return result;
+    }
     let start = Instant::now();
     let scope = match build_scene_scope(ir, scene) {
         Ok(scope) => scope,

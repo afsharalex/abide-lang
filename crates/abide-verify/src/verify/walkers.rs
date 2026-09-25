@@ -1138,20 +1138,9 @@ pub(super) fn scan_event_creates(
     all_systems: &[crate::ir::types::IRSystem],
 ) -> Vec<String> {
     let mut creates = Vec::new();
-    scan_event_creates_inner(actions, all_systems, &mut creates, 0);
-    creates
-}
-
-fn scan_event_creates_inner(
-    actions: &[IRAction],
-    all_systems: &[crate::ir::types::IRSystem],
-    creates: &mut Vec<String>,
-    depth: usize,
-) {
-    if depth > 10 {
-        return; // prevent infinite recursion on cyclic CrossCalls
-    }
-    for action in actions {
+    let mut pending: Vec<_> = actions.iter().rev().collect();
+    let mut visited = HashSet::new();
+    while let Some(action) = pending.pop() {
         match action {
             IRAction::Create { entity, .. } => {
                 if !creates.contains(entity) {
@@ -1159,18 +1148,60 @@ fn scan_event_creates_inner(
                 }
             }
             IRAction::Choose { ops, .. } | IRAction::ForAll { ops, .. } => {
-                scan_event_creates_inner(ops, all_systems, creates, depth);
+                pending.extend(ops.iter().rev());
             }
             IRAction::CrossCall {
                 system, command, ..
+            }
+            | IRAction::LetCrossCall {
+                system, command, ..
             } => {
-                if let Some(sys) = all_systems.iter().find(|s| s.name == *system) {
-                    for step in sys.actions.iter().filter(|s| s.name == *command) {
-                        scan_event_creates_inner(&step.body, all_systems, creates, depth + 1);
-                    }
+                enqueue_create_scan_call(system, command, all_systems, &mut pending, &mut visited);
+            }
+            IRAction::Match { scrutinee, arms } => {
+                for arm in arms.iter().rev() {
+                    pending.extend(arm.body.iter().rev());
+                }
+                if let crate::ir::types::IRActionMatchScrutinee::CrossCall {
+                    system, command, ..
+                } = scrutinee
+                {
+                    enqueue_create_scan_call(
+                        system,
+                        command,
+                        all_systems,
+                        &mut pending,
+                        &mut visited,
+                    );
                 }
             }
-            _ => {}
+            IRAction::Apply { .. } | IRAction::ExprStmt { .. } => {}
+        }
+    }
+    creates
+}
+
+fn enqueue_create_scan_call<'a>(
+    system: &str,
+    command: &str,
+    all_systems: &'a [IRSystem],
+    pending: &mut Vec<&'a IRAction>,
+    visited: &mut HashSet<(String, String)>,
+) {
+    if !visited.insert((system.to_owned(), command.to_owned())) {
+        return;
+    }
+    if let Some(system) = all_systems
+        .iter()
+        .find(|candidate| candidate.name == system)
+    {
+        for step in system
+            .actions
+            .iter()
+            .rev()
+            .filter(|step| step.name == command)
+        {
+            pending.extend(step.body.iter().rev());
         }
     }
 }
@@ -3321,6 +3352,78 @@ mod tests {
                 case.name
             );
         }
+    }
+
+    #[test]
+    fn activation_scan_follows_let_calls_and_both_match_locations() {
+        let create = IRAction::Create {
+            entity: "Order".to_owned(),
+            fields: vec![],
+        };
+        let systems = vec![test_system(
+            "Callee",
+            vec![test_step("make", vec![create.clone()])],
+        )];
+        let call = IRActionMatchScrutinee::CrossCall {
+            system: "Callee".to_owned(),
+            command: "make".to_owned(),
+            args: vec![],
+        };
+        for action in [
+            IRAction::LetCrossCall {
+                name: "made".to_owned(),
+                system: "Callee".to_owned(),
+                command: "make".to_owned(),
+                args: vec![],
+            },
+            IRAction::Match {
+                scrutinee: call,
+                arms: vec![],
+            },
+            IRAction::Match {
+                scrutinee: IRActionMatchScrutinee::Var {
+                    name: "outcome".to_owned(),
+                },
+                arms: vec![IRActionMatchArm {
+                    pattern: IRPattern::PWild,
+                    guard: None,
+                    body: vec![create],
+                }],
+            },
+        ] {
+            assert_eq!(scan_event_creates(&[action], &systems), vec!["Order"]);
+        }
+    }
+
+    #[test]
+    fn activation_scan_has_no_call_depth_cutoff_and_terminates_cycles() {
+        let call = |index: usize| IRAction::CrossCall {
+            system: format!("System{index}"),
+            command: "run".to_owned(),
+            args: vec![],
+        };
+        let mut systems = (0..15)
+            .map(|index| {
+                test_system(
+                    &format!("System{index}"),
+                    vec![test_step("run", vec![call(index + 1)])],
+                )
+            })
+            .collect::<Vec<_>>();
+        systems.push(test_system(
+            "System15",
+            vec![test_step(
+                "run",
+                vec![
+                    call(0),
+                    IRAction::Create {
+                        entity: "Order".to_owned(),
+                        fields: vec![],
+                    },
+                ],
+            )],
+        ));
+        assert_eq!(scan_event_creates(&[call(0)], &systems), vec!["Order"]);
     }
 
     #[test]
