@@ -341,17 +341,13 @@ fn scene_direct_create_result_binding_stays_explicitly_unsupported() {
 }
 
 #[test]
-fn scene_direct_create_store_dependent_guard_stays_unsupported() {
-    let source = direct_create_scene()
+fn scene_direct_create_helper_guard_stays_unsupported() {
+    let source = store_guard_scene()
         .replace(
-            "command add() {",
-            "command add() requires (not (exists i: Item in target | true)) {",
+            "entity Item",
+            "pred allowed(flag: bool) = flag\nentity Item",
         )
-        .replace("left: Item[0]", "left: Item[1]")
-        .replace(
-            "assert not (exists i: Item in left | true)",
-            "assert one i: Item in left | i.present == true",
-        );
+        .replace("in target | true", "in target | allowed(i.present)");
     for backend in ["default", "SMT", "relational"] {
         assert_activation_routing_rejected(&source, backend);
     }
@@ -368,6 +364,165 @@ fn scene_direct_create_supports_parameter_guards_and_initializers() {
     assert_direct_create(&source, true);
     assert_direct_create(
         &source.replace("available.add(1)", "available.add(0)"),
+        false,
+    );
+}
+
+fn store_guard_scene() -> String {
+    direct_create_scene()
+        .replace(
+            "command add() {",
+            "command add() requires (not (exists i: Item in target | true)) {",
+        )
+        .replace("left: Item[0]", "left: Item[1]")
+        .replace(
+            "assert not (exists i: Item in left | true)",
+            "assert one i: Item in left | i.present == true",
+        )
+}
+
+#[test]
+fn scene_direct_create_guard_queries_only_the_called_instances_store() {
+    assert_direct_create(&store_guard_scene(), true);
+}
+
+#[test]
+fn scene_direct_create_initializer_queries_the_called_instances_store() {
+    let source = store_guard_scene()
+        .replace("requires (not (exists i: Item in target | true))", "")
+        .replace(
+            "create Item in target {}",
+            "create Item in target { present = (not (exists i: Item in target | true)) }",
+        );
+    assert_direct_create(&source, true);
+}
+
+#[test]
+fn scene_command_store_queries_preserve_names_offsets_and_instance_wiring() {
+    for source in [
+        store_guard_scene()
+            .replace("target", "destination")
+            .replace("right", "inbox")
+            .replace("left", "archive"),
+        store_guard_scene().replace(
+            "store left: Item[1] store right: Item[0..1]",
+            "store right: Item[0..1] store left: Item[1]",
+        ),
+        store_guard_scene()
+            .replace("available.add()", "empty.add()")
+            .replace("target: left", "target: right"),
+    ] {
+        assert_direct_create(&source, true);
+    }
+    // Target has spare capacity, but its existing active member makes the guard false.
+    let source = store_guard_scene()
+        .replace("right: Item[0..1]", "right: Item[1..2]")
+        .replace(
+            "assert one i: Item in right | i.present == true",
+            "assert true",
+        );
+    assert_direct_create(&source, false);
+}
+
+#[test]
+fn scene_command_queries_observe_each_events_pre_state() {
+    let guarded = store_guard_scene()
+        .replace("right: Item[0..1]", "right: Item[0..2]")
+        .replace("available.add()", "available.add() available.add()")
+        .replace(
+            "assert one i: Item in right | i.present == true",
+            "assert true",
+        );
+    assert_direct_create(&guarded, false);
+    let initialized = guarded.replace("requires (not (exists i: Item in target | true))", "")
+        .replace("create Item in target {}", "create Item in target { present = (not (exists i: Item in target | true)) }")
+        .replace("assert true", "assert one i: Item in right | i.present == true assert one j: Item in right | j.present == false");
+    assert_direct_create(&initialized, true);
+}
+
+#[test]
+fn scene_command_queries_resolve_other_store_parameters_and_bound_fields() {
+    let source = store_guard_scene()
+        .replace(
+            "Items(target: Store<Item>)",
+            "Items(target: Store<Item>, source: Store<Item>)",
+        )
+        .replace("target: left", "target: left, source: right")
+        .replace("target: right }", "target: right, source: left }");
+    for query in [
+        "exists i: Item in source | i.present == true",
+        "one i: Item in source | i.present == true",
+        "lone i: Item in source | i.present == true",
+        "all i: Item in target | i.present == false",
+        "all i: Item in source | (not (exists j: Item in target | j.present == i.present))",
+    ] {
+        let variant = source.replace("not (exists i: Item in target | true)", query);
+        assert_direct_create(&variant, true);
+    }
+    assert_direct_create(
+        &source.replace(
+            "not (exists i: Item in target | true)",
+            "exists i: Item in source | i.present == false",
+        ),
+        false,
+    );
+}
+
+#[test]
+fn scene_command_store_queries_accept_scalar_parameters() {
+    let source = store_guard_scene()
+        .replace("command add()", "command add(value: int)")
+        .replace(
+            "not (exists i: Item in target | true)",
+            "(all i: Item in target | i.present == false) and value > 0",
+        )
+        .replace("available.add()", "available.add(1)");
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("available.add(1)", "available.add(0)"),
+        false,
+    );
+    let scoped = source
+        .replace("right: Item[0..1]", "right: Item[1..2]")
+        .replace(
+            "(all i: Item in target | i.present == false) and value > 0",
+            "all i: Item in target | i.present == (value > 0)",
+        )
+        .replace(
+            "assert one i: Item in right | i.present == true",
+            "assert all i: Item in right | i.present == true",
+        );
+    assert_direct_create(&scoped, true);
+    assert_direct_create(
+        &scoped.replace("available.add(1)", "available.add(0)"),
+        false,
+    );
+}
+
+#[test]
+fn scene_command_store_queries_work_in_same_step_groups() {
+    let source = r"
+module Grouped
+entity Item { present: bool = true }
+entity Flag { present: bool = true }
+system Items(target: Store<Item>) {
+ command add() requires (not (exists i: Item in target | true)) { create Item in target {} }
+}
+system Flags(target: Store<Flag>) {
+ command add() { create Flag in target { present = (not (exists f: Flag in target | true)) } }
+}
+scene grouped {
+ given { store left: Item[1] store right: Item[0..1]
+   store old: Flag[1] store fresh: Flag[0..1]
+   let items = Items { target: right } let flags = Flags { target: fresh } }
+ when { let a = items.add() let b = flags.add() assume a & b }
+ then { assert one i: Item in right | i.present == true
+        assert one f: Flag in fresh | f.present == true }
+}
+";
+    assert_direct_create(source, true);
+    assert_direct_create(
+        &source.replace("f.present == true", "f.present == false"),
         false,
     );
 }

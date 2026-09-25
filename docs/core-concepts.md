@@ -277,12 +277,16 @@ form; its scene syntax is not yet settled.
 binding. Different instances of the same system can activate different stores.
 A full or zero-capacity target cannot borrow space from another store; other
 members keep their state. These multi-store scenes use SMT checking. This
-fragment supports guards, initializers, and return expressions built from
-literals, scalar command parameters, enum constructors, and unary/binary
-operations on those values.
+fragment supports guards and initializers built from literals, scalar command
+parameters, enum constructors, unary/binary operations, and bounded entity
+queries (`exists`, `all`, `one`, `lone`). Queries can read fields of their bound
+members and use any store parameter wired on the called instance. They read
+the state immediately before that event, so a later event sees earlier
+activations. Nested queries use the same instance's store bindings.
+Return expressions currently support only the scalar forms.
 
 **Current limits:** multi-store activation through nested or compound commands,
-with store-dependent expressions or helper calls, without an explicit target,
+with helper calls or other unsupported expressions, without an explicit target,
 or with a referenced creation-result binding reports
 `SCENE UNKNOWN` with an unsupported-routing diagnostic. Events with `{no}` or
 `{0}` do not run and do not trigger this limitation. Single-store activation

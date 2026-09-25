@@ -2208,14 +2208,22 @@ fn scene_event_formula(
         .steps
         .iter()
         .map(|step_ir| {
+            let mut params = override_params.clone();
+            let prepared = routing::prepare_command_queries(
+                ctx,
+                event.scene_event,
+                step_ir,
+                step,
+                &mut params,
+            )?;
             let formula = try_encode_step_with_params(
                 ctx.pool,
                 ctx.vctx,
                 ctx.relevant_entities,
                 ctx.relevant_systems,
-                step_ir,
+                &prepared,
                 step,
-                override_params.clone(),
+                params,
             )?;
             Ok::<_, String>(routing::constrain_event_activation(
                 ctx,
@@ -2304,14 +2312,24 @@ fn scene_framed_event_formula(
     let override_params = scene_event_params(ctx, event, step)?;
     let mut branch_results = Vec::new();
     for step_ir in &event.steps {
+        let mut params = override_params.clone();
+        let prepared =
+            routing::prepare_command_queries(ctx, event.scene_event, step_ir, step, &mut params)
+                .map_err(|reason| {
+                    scene_fail(
+                        ctx.scene,
+                        format!("scene query encoding failed: {reason}"),
+                        None,
+                    )
+                })?;
         let encoded = harness::try_encode_step_inner(
             ctx.pool,
             ctx.vctx,
             ctx.relevant_entities,
             ctx.relevant_systems,
-            step_ir,
+            &prepared,
             step,
-            harness::StepEncodingOptions::with_override(0, override_params.clone()),
+            harness::StepEncodingOptions::with_override(0, params),
         )
         .map_err(|reason| {
             scene_fail(

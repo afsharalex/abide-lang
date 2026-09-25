@@ -64,11 +64,18 @@ fn direct_create_target(
     else {
         return None;
     };
+    let ranges = command_store_ranges(scene, event, system)?;
+    let supported = |expr| {
+        command_expr_supported(
+            expr,
+            &action.params,
+            &ranges,
+            &std::collections::HashMap::new(),
+        )
+    };
     if !system.let_bindings.is_empty()
-        || !routing_expr_supported(&action.guard, &action.params)
-        || fields
-            .iter()
-            .any(|field| !routing_expr_supported(&field.value, &action.params))
+        || !supported(&action.guard)
+        || fields.iter().any(|field| !supported(&field.value))
         || action
             .return_expr
             .as_ref()
@@ -76,29 +83,8 @@ fn direct_create_target(
     {
         return None;
     }
-    let params = system
-        .store_params
-        .iter()
-        .filter(|p| p.name == *parameter)
-        .collect::<Vec<_>>();
-    if params.len() != 1 || params[0].entity_type != *entity {
-        return None;
-    }
-    let bindings = event
-        .store_bindings
-        .iter()
-        .filter(|(p, _)| p == parameter)
-        .collect::<Vec<_>>();
-    if bindings.len() != 1 {
-        return None;
-    }
-    let target = &bindings[0].1;
-    let stores = scene
-        .stores
-        .iter()
-        .filter(|store| store.name == *target)
-        .collect::<Vec<_>>();
-    if stores.len() != 1 || stores[0].entity_type != *entity {
+    let range = ranges.get(parameter)?;
+    if range.entity_type != *entity {
         return None;
     }
     let mut referenced = super::referenced_scene_event_vars(scene);
@@ -108,13 +94,14 @@ fn direct_create_target(
     if referenced.contains(&event.var) {
         return None;
     }
-    let ranges = super::scene_store_ranges(scene);
-    let (_, start, count) = ranges.raw.get(target)?;
-    Some((entity.clone(), *start..start + count))
+    Some((
+        entity.clone(),
+        range.start_slot..range.start_slot + range.slot_count,
+    ))
 }
 
-/// Store queries and helper calls need instance-aware expression encoding too.
-/// Keep the first activation fragment closed over literal and scalar parameter values.
+/// Scalar expressions retain the ordinary transition encoder. Return values
+/// remain limited to this fragment until result binding supports store queries.
 fn routing_expr_supported(expr: &super::IRExpr, params: &[crate::ir::types::IRTransParam]) -> bool {
     use crate::ir::types::{IRExpr, IRType};
     match expr {
@@ -140,6 +127,57 @@ fn routing_expr_supported(expr: &super::IRExpr, params: &[crate::ir::types::IRTr
             .iter()
             .all(|(_, arg)| routing_expr_supported(arg, params)),
         _ => false,
+    }
+}
+
+/// Only bounded entity queries with known local stores and bound field receivers
+/// are admitted. Calls, primed values and arbitrary collection expressions still
+/// need their own context propagation and support checks.
+fn command_expr_supported(
+    expr: &super::IRExpr,
+    params: &[crate::ir::types::IRTransParam],
+    stores: &std::collections::HashMap<String, super::VerifyStoreRange>,
+    bound: &std::collections::HashMap<String, String>,
+) -> bool {
+    use crate::ir::types::{IRExpr, IRType};
+    let supported = |expr| command_expr_supported(expr, params, stores, bound);
+    match expr {
+        IRExpr::Forall {
+            var, domain, body, ..
+        }
+        | IRExpr::Exists {
+            var, domain, body, ..
+        }
+        | IRExpr::One {
+            var, domain, body, ..
+        }
+        | IRExpr::Lone {
+            var, domain, body, ..
+        } => {
+            let IRType::Entity { name } = domain else {
+                return false;
+            };
+            // Do not allow an outer scalar/store binding to capture the binder.
+            if params.iter().any(|p| p.name == *var) || stores.contains_key(var) {
+                return false;
+            }
+            let mut inner = bound.clone();
+            inner.insert(var.clone(), name.clone());
+            command_expr_supported(body, params, stores, &inner)
+        }
+        IRExpr::Field { expr, .. } => {
+            matches!(expr.as_ref(), IRExpr::Var { name, .. } if bound.contains_key(name))
+        }
+        IRExpr::Index { map, key, .. } => match (map.as_ref(), key.as_ref()) {
+            (IRExpr::Var { name: store, .. }, IRExpr::Var { name: var, .. }) => stores
+                .get(store)
+                .is_some_and(|range| bound.get(var) == Some(&range.entity_type)),
+            _ => false,
+        },
+        IRExpr::BinOp { left, right, .. } => supported(left) && supported(right),
+        IRExpr::UnOp { operand, .. } => supported(operand),
+        IRExpr::Ctor { args, .. } => args.iter().all(|(_, arg)| supported(arg)),
+        _ => routing_expr_supported(expr, params),
     }
 }
 
@@ -223,9 +261,258 @@ pub(super) fn restrict_activation_to_store(
     super::bool_and_values(constraints)
 }
 
+// Scene command expressions use local store parameter names, not scene names.
+fn command_store_ranges(
+    scene: &IRScene,
+    event: &super::IRSceneEvent,
+    system: &super::IRSystem,
+) -> Option<std::collections::HashMap<String, super::VerifyStoreRange>> {
+    let stores = super::scene_store_ranges(scene);
+    let mut ranges = std::collections::HashMap::new();
+    for parameter in &system.store_params {
+        let bindings = event
+            .store_bindings
+            .iter()
+            .filter(|(name, _)| name == &parameter.name)
+            .collect::<Vec<_>>();
+        let [(_, target)] = bindings.as_slice() else {
+            return None;
+        };
+        if scene
+            .stores
+            .iter()
+            .filter(|store| store.name == *target)
+            .count()
+            != 1
+        {
+            return None;
+        }
+        let range = stores.property.get(target)?;
+        if range.entity_type != parameter.entity_type
+            || ranges
+                .insert(parameter.name.clone(), range.clone())
+                .is_some()
+        {
+            return None;
+        }
+    }
+    Some(ranges)
+}
+
+struct CommandExprCtx<'a> {
+    pool: &'a super::harness::SlotPool,
+    vctx: &'a super::VerifyContext,
+    defs: &'a super::defenv::DefEnv,
+    property: &'a super::PropertyCtx,
+    step: usize,
+}
+
+fn materialize_store_queries(
+    expr: &super::IRExpr,
+    ctx: &CommandExprCtx<'_>,
+    params: &mut std::collections::HashMap<String, super::SmtValue>,
+) -> Result<super::IRExpr, String> {
+    use crate::ir::types::{IRExpr, IRType};
+    let mut result = expr.clone();
+    match &mut result {
+        IRExpr::Forall { .. }
+        | IRExpr::Exists { .. }
+        | IRExpr::One { .. }
+        | IRExpr::Lone { .. } => {
+            let value = super::encode_prop_expr_with_ctx(
+                ctx.pool,
+                ctx.vctx,
+                ctx.defs,
+                ctx.property,
+                expr,
+                ctx.step,
+            )?;
+            // This name is internal IR only; avoid even a synthetic parameter collision.
+            let mut index = params.len();
+            let name = loop {
+                let name = format!("$scene_query_{index}");
+                if !params.contains_key(&name) {
+                    break name;
+                }
+                index += 1;
+            };
+            params.insert(name.clone(), super::SmtValue::Bool(value));
+            result = IRExpr::Var {
+                name,
+                ty: IRType::Bool,
+                span: super::expr_span(expr),
+            };
+        }
+        IRExpr::BinOp { left, right, .. } => {
+            **left = materialize_store_queries(left, ctx, params)?;
+            **right = materialize_store_queries(right, ctx, params)?;
+        }
+        IRExpr::UnOp { operand, .. } => {
+            **operand = materialize_store_queries(operand, ctx, params)?
+        }
+        IRExpr::Ctor { args, .. } => {
+            for (_, arg) in args {
+                *arg = materialize_store_queries(arg, ctx, params)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(result)
+}
+
+/// Bind store queries once in the event's pre-state using the shared scene
+/// property encoder. The transition encoder consumes these Boolean values as
+/// ordinary parameters, preserving its activation, defaults and frame rules.
+pub(super) fn prepare_command_queries(
+    ctx: &super::SceneTransitionCtx<'_>,
+    event: &super::IRSceneEvent,
+    action: &super::IRSystemAction,
+    step: usize,
+    params: &mut std::collections::HashMap<String, super::SmtValue>,
+) -> Result<super::IRSystemAction, String> {
+    let mut prepared = action.clone();
+    let Some(system) = ctx
+        .relevant_systems
+        .iter()
+        .find(|system| system.name == event.system)
+    else {
+        return Ok(prepared);
+    };
+    if direct_create_target(ctx.scene, event, system, action).is_none() {
+        return Ok(prepared);
+    }
+    let ranges = command_store_ranges(ctx.scene, event, system)
+        .ok_or_else(|| "scene command store wiring is missing or ambiguous".to_owned())?;
+    let mut property = super::PropertyCtx::new().with_store_ranges(ranges);
+    property.locals.clone_from(params);
+    let expr_ctx = CommandExprCtx {
+        pool: ctx.pool,
+        vctx: ctx.vctx,
+        defs: ctx.defs,
+        property: &property,
+        step,
+    };
+    prepared.guard = materialize_store_queries(&action.guard, &expr_ctx, params)?;
+    if let [crate::ir::types::IRAction::Create { fields, .. }] = prepared.body.as_mut_slice() {
+        for field in fields {
+            field.value = materialize_store_queries(&field.value, &expr_ctx, params)?;
+        }
+    }
+    Ok(prepared)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scene_command_query_materialization_uses_store_range_and_current_step() {
+        use super::super::{smt, AbideSolver, SatResult, SmtValue, VerifyStoreRange};
+        use std::collections::HashMap;
+        let ir = crate::verify::tests::lower_source_file(
+            "query.ab",
+            r"
+module T
+entity Item { present: bool = true }
+system Items(target: Store<Item>) {
+ command add() requires (not (exists i: Item in target | true)) { create Item in target {} }
+}
+",
+        );
+        let pool = super::super::harness::create_slot_pool_with_systems(
+            &ir.entities,
+            &HashMap::from([("Item".to_owned(), 2)]),
+            1,
+            &ir.systems,
+        );
+        let vctx = super::super::VerifyContext::from_ir(&ir);
+        let defs = super::super::defenv::DefEnv::from_ir(&ir);
+        let property = super::super::PropertyCtx::new().with_store_ranges(HashMap::from([(
+            "target".to_owned(),
+            VerifyStoreRange {
+                entity_type: "Item".to_owned(),
+                start_slot: 1,
+                slot_count: 1,
+                min_active: 0,
+            },
+        )]));
+        for (step, expected) in [(0, SatResult::Sat), (1, SatResult::Unsat)] {
+            let mut params = HashMap::new();
+            let expr = materialize_store_queries(
+                &ir.systems[0].actions[0].guard,
+                &CommandExprCtx {
+                    pool: &pool,
+                    vctx: &vctx,
+                    defs: &defs,
+                    property: &property,
+                    step,
+                },
+                &mut params,
+            )
+            .unwrap();
+            let guard = super::super::harness::try_encode_guard_expr(
+                &pool,
+                &vctx,
+                &expr,
+                &params,
+                &HashMap::from([("target".to_owned(), "Item".to_owned())]),
+                step,
+            )
+            .unwrap();
+            let solver = AbideSolver::new();
+            solver.assert(guard);
+            for t in 0..=1 {
+                for slot in 0..2 {
+                    let Some(SmtValue::Bool(active)) = pool.active_at("Item", slot, t) else {
+                        panic!("active flag")
+                    };
+                    solver.assert(if slot == 0 || t == 1 {
+                        active.clone()
+                    } else {
+                        smt::bool_not(active)
+                    });
+                }
+            }
+            assert_eq!(
+                solver.check(),
+                expected,
+                "query must read only target slot at step {step}"
+            );
+        }
+    }
+
+    #[test]
+    fn scene_command_ranges_follow_each_instance_and_reject_missing_wiring() {
+        let mut ir = crate::verify::tests::lower_source_file(
+            "ranges.ab",
+            r"
+module T
+entity Item { present: bool = true }
+system Items(target: Store<Item>) { command add() { create Item in target {} } }
+scene selected {
+ given { store left: Item[1] store right: Item[0..2]
+   let first = Items { target: left } let second = Items { target: right } }
+ when { second.add() first.add() }
+ then { assert true }
+}
+",
+        );
+        let scene = &ir.scenes[0];
+        let system = &ir.systems[0];
+        for (idx, start, count) in [(0, 1, 2), (1, 0, 1)] {
+            let ranges = command_store_ranges(scene, &scene.events[idx], system).unwrap();
+            assert_eq!(
+                ranges.len(),
+                1,
+                "only local store parameter names belong in command scope"
+            );
+            let range = &ranges["target"];
+            assert_eq!((range.start_slot, range.slot_count), (start, count));
+        }
+        ir.scenes[0].events[0].store_bindings.clear();
+        let scene = &ir.scenes[0];
+        assert!(command_store_ranges(scene, &scene.events[0], &ir.systems[0]).is_none());
+    }
 
     #[test]
     fn routing_expression_support_rejects_store_and_unknown_names() {
