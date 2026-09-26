@@ -322,6 +322,15 @@ Initializer queries still read the event's pre-state, regardless of whether the
 action appears before or after the create. These mixed scenes use SMT checking,
 including when there is only one store per type.
 
+A direct command or the final body of a delegation chain may also consist of
+one `choose` block containing only explicit creates. The create initializers
+must be independent of the chosen member. The filter may read that member's
+fields, test store membership, and use the bounded queries described above.
+At least one active member must match in the event's pre-state. Multiple matches
+are allowed and execute the create body once. Selection leaves existing members
+unchanged. These scenes use SMT checking, including when there is only one store
+per type.
+
 For commands consisting of a single create, `let made = instance.add()` can bind the member activated
 by one mandatory firing (`{one}`, the default, or `{1}`). The binding follows
 the actual inactive slot selected in the target store, even when that store
@@ -331,8 +340,8 @@ A consuming event must occur strictly after the creating event. These referenced
 results use SMT checking, including scenes with only one store.
 
 **Current limits:** multi-store activation through cross-system delegation or
-other mixed action bodies (including nested selection or calls mixed with
-other effects),
+other mixed action bodies (including selection bodies beyond the create-only
+form above, deeper nesting, or calls mixed with other effects),
 with function/predicate calls or other unsupported expressions,
 or without an explicit target reports `SCENE UNKNOWN` with an
 unsupported-routing diagnostic. Referenced results from explicitly wired creates

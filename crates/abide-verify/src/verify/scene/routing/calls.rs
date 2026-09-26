@@ -69,14 +69,49 @@ fn delegated_argument_supported(
     }
 }
 
+/// A single selection may guard a create-only body independent of its witness.
+/// Its filter is validated as an existential query before this body is prepared.
+pub(super) fn creation_body(action: &IRSystemAction) -> &[IRAction] {
+    match action.body.as_slice() {
+        [IRAction::Choose { ops, .. }] => ops,
+        body => body,
+    }
+}
+
+pub(super) fn creation_selection(action: &IRSystemAction) -> Option<IRExpr> {
+    let [IRAction::Choose {
+        var,
+        entity,
+        filter,
+        ..
+    }] = action.body.as_slice()
+    else {
+        return None;
+    };
+    Some(IRExpr::Exists {
+        var: var.clone(),
+        domain: crate::ir::types::IRType::Entity {
+            name: entity.clone(),
+        },
+        body: filter.clone(),
+        span: super::super::expr_span(filter),
+    })
+}
+
 // The batch encoder sequences parameter updates and jointly frames creates.
 fn supported_leaf(action: &IRSystemAction) -> bool {
-    let has_create = action
-        .body
+    let body = creation_body(action);
+    if matches!(action.body.as_slice(), [IRAction::Choose { .. }]) {
+        return !body.is_empty()
+            && body
+                .iter()
+                .all(|effect| matches!(effect, IRAction::Create { .. }));
+    }
+    let has_create = body
         .iter()
         .any(|effect| matches!(effect, IRAction::Create { .. }));
     has_create
-        && action.body.iter().all(|effect| match effect {
+        && body.iter().all(|effect| match effect {
             IRAction::Create { .. } => true,
             IRAction::Apply {
                 target, refs, args, ..
@@ -162,7 +197,12 @@ pub(super) fn prepare_delegation(
             locals = bind_arguments(callee, args, &frame_ctx)?;
         } else {
             prepared.params.clone_from(&frame.params);
-            prepared.body.clone_from(&frame.body);
+            prepared.body = creation_body(frame).to_vec();
+            if let Some(selection) = creation_selection(frame) {
+                guards.push(super::super::encode_prop_expr_with_ctx(
+                    ctx.pool, ctx.vctx, ctx.defs, &property, &selection, ctx.step,
+                )?);
+            }
             super::materialize_create_initializers(&mut prepared.body, &frame_ctx, &mut locals)?;
         }
     }

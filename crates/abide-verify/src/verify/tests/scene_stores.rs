@@ -2250,3 +2250,230 @@ fn scene_macro_receiver_distinct_updates_share_the_atomic_frame() {
         false,
     );
 }
+
+fn choose_create_scene() -> &'static str {
+    r"
+module T
+entity Item { identity id value: int = 0 }
+system Items(source: Store<Item>, target: Store<Item>) {
+ command add(n: int) {
+  choose selected: Item where selected in source and selected.value == 0 {
+   create Item in target { value = n }
+  }
+ }
+}
+scene selected {
+ given { store archive: Item[1] store inbox: Item[0..1]
+  let old = one Item in archive where true let sys = Items { source: archive, target: inbox } }
+ when { sys.add(7) }
+ then { assert old.value == 0 assert one i: Item in inbox | i.value == 7 }
+}
+"
+}
+
+#[test]
+fn scene_choose_create_uses_the_wired_target_and_preserves_the_selected_member() {
+    assert_direct_create(choose_create_scene(), true);
+}
+
+#[test]
+fn scene_choose_create_requires_a_pre_state_match_and_target_capacity() {
+    assert_direct_create(
+        &choose_create_scene().replace("selected.value == 0", "selected.value == 1"),
+        false,
+    );
+    assert_direct_create(
+        &choose_create_scene()
+            .replace("archive: Item[1]", "archive: Item[1..3]")
+            .replace("inbox: Item[0..1]", "inbox: Item[0]"),
+        false,
+    );
+}
+
+#[test]
+fn scene_choose_create_multiple_matches_execute_the_body_once() {
+    let source = choose_create_scene()
+        .replace("archive: Item[1]", "archive: Item[2]")
+        .replace("let old = one Item in archive where true", "")
+        .replace(
+            "assert old.value == 0",
+            "assert all i: Item in archive | i.value == 0",
+        );
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("inbox: Item[0..1]", "inbox: Item[0]"),
+        false,
+    );
+}
+
+#[test]
+fn scene_choose_create_cannot_select_from_another_store_or_activate_its_own_source() {
+    let source = choose_create_scene()
+        .replace("archive: Item[1]", "archive: Item[0]")
+        .replace("inbox: Item[0..1]", "inbox: Item[1..2]")
+        .replace("let old = one Item in archive where true", "")
+        .replace(
+            "assert old.value == 0",
+            "assert not (exists i: Item in archive | true)",
+        );
+    assert_direct_create(&source, false);
+    // The create cannot supply the active source member needed by its own choose.
+    assert_direct_create(
+        &source
+            .replace("source: archive", "source: inbox")
+            .replace("inbox: Item[1..2]", "inbox: Item[0..1]")
+            .replace("selected.value == 0", "selected.value == 7"),
+        false,
+    );
+}
+
+#[test]
+fn scene_choose_create_repeated_creates_need_distinct_capacity_and_keep_pre_state_queries() {
+    let source = choose_create_scene().replace("value: int = 0", "value: int = 0 seen: bool = false")
+        .replace("{ value = n }", "{ value = n seen = (not (exists observed: Item in target | true)) } create Item in target { value = (n + 1) seen = (not (exists observed: Item in target | true)) }")
+        .replace("inbox: Item[0..1]", "inbox: Item[0..2]")
+        .replace("then {", "then { assert all i: Item in inbox | i.seen assert one i: Item in inbox | i.value == 8");
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("inbox: Item[0..2]", "inbox: Item[0..1]"),
+        false,
+    );
+}
+
+#[test]
+fn scene_choose_create_delegation_preserves_scalar_scopes_and_every_guard() {
+    let source = choose_create_scene().replace("command add(n: int) {",
+        "command add(n: int) requires n > 0 { Items::helper(n, 2) } command helper(n: int, delta: int) requires n > delta { Items::leaf(delta, n) } command leaf(delta: int, n: int) requires n == 7 {")
+        .replace("selected.value == 0", "selected.value < delta");
+    assert_direct_create(&source, true);
+    for (from, to) in [
+        ("requires n > 0", "requires n < 0"),
+        ("requires n > delta", "requires n < delta"),
+        ("requires n == 7", "requires n == 8"),
+        ("selected.value < delta", "selected.value > delta"),
+    ] {
+        assert_direct_create(&source.replace(from, to), false);
+    }
+}
+
+#[test]
+fn scene_choose_create_filter_queries_and_initializers_use_the_current_event_pre_state() {
+    let source = choose_create_scene().replace(
+        "selected.value == 0",
+        "selected.value == 0 and not (exists observed: Item in target | true)",
+    );
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source
+            .replace("inbox: Item[0..1]", "inbox: Item[0..2]")
+            .replace("when { sys.add(7) }", "when { sys.add(7) sys.add(8) }"),
+        false,
+    );
+    let source = choose_create_scene()
+        .replace("inbox: Item[0..1]", "inbox: Item[0..2]")
+        .replace("when { sys.add(7) }", "when { sys.add(7) sys.add(8) }")
+        .replace(
+            "then {",
+            "then { assert one i: Item in inbox | i.value == 8",
+        );
+    assert_direct_create(&source, true);
+}
+
+#[test]
+fn scene_choose_create_preserves_existing_target_members() {
+    let source = choose_create_scene()
+        .replace("inbox: Item[0..1]", "inbox: Item[1..2]")
+        .replace(
+            "let old =",
+            "let untouched = one Item in inbox where true let old =",
+        )
+        .replace("then {", "then { assert untouched.value == 0");
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("assert untouched.value == 0", "assert untouched.value == 7"),
+        false,
+    );
+    assert_direct_create(
+        &source.replace("inbox: Item[1..2]", "inbox: Item[1]"),
+        false,
+    );
+}
+
+#[test]
+fn scene_choose_create_single_store_uses_smt_and_preserves_capacity() {
+    let source = choose_create_scene()
+        .replace(
+            "store archive: Item[1] store inbox: Item[0..1]",
+            "store inbox: Item[1..2]",
+        )
+        .replace("one Item in archive", "one Item in inbox")
+        .replace("source: archive", "source: inbox");
+    let ir = super::lower_source_file("choose_single_store.ab", &source);
+    assert!(super::relational::try_check_scene_block_relational(&ir, &ir.scenes[0]).is_none());
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("inbox: Item[1..2]", "inbox: Item[1]"),
+        false,
+    );
+}
+
+#[test]
+fn scene_choose_create_can_select_a_different_entity_type() {
+    let source = choose_create_scene()
+        .replace(
+            "entity Item",
+            "entity Permit { value: int = 0 } entity Item",
+        )
+        .replace("source: Store<Item>", "source: Store<Permit>")
+        .replace("selected: Item", "selected: Permit")
+        .replace("archive: Item[1]", "archive: Permit[1]")
+        .replace("one Item in archive", "one Permit in archive");
+    assert_direct_create(&source, true);
+}
+
+#[test]
+fn scene_choose_create_optional_empty_selection_can_skip() {
+    let source = choose_create_scene()
+        .replace("selected.value == 0", "selected.value == 1")
+        .replace("sys.add(7)", "sys.add(7) {lone}")
+        .replace(
+            "assert one i: Item in inbox | i.value == 7",
+            "assert not (exists i: Item in inbox | true)",
+        );
+    assert_direct_create(&source, true);
+}
+
+#[test]
+fn scene_choose_create_dependent_and_other_nested_bodies_remain_unsupported() {
+    for source in [
+        choose_create_scene().replace("value = n", "value = selected.value"),
+        choose_create_scene()
+            .replace(
+                "value: int = 0",
+                "value: int = 0 action mark() { value' = 1 }",
+            )
+            .replace(
+                "create Item in target",
+                "selected.mark() create Item in target",
+            ),
+        choose_create_scene().replace(
+            "create Item in target { value = n }",
+            "choose inner: Item where true { create Item in target { value = n } }",
+        ),
+        choose_create_scene().replace(
+            "choose selected: Item where selected in source and selected.value == 0",
+            "for selected: Item",
+        ),
+        choose_create_scene().replace(
+            "command add(n: int) {",
+            "command add(n: int) { create Item in target { value = n }",
+        ),
+        choose_create_scene()
+            .replace("when { sys.add(7) }", "when { let made = sys.add(7) }")
+            .replace("then {", "then { assert made.value == 7"),
+    ] {
+        for backend in ["default", "SMT", "relational"] {
+            assert_activation_routing_rejected(&source, backend);
+        }
+    }
+}

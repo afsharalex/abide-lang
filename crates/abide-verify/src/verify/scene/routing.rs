@@ -82,10 +82,11 @@ fn create_targets(
     let path = calls::creation_path(system, action)?;
     let leaf = path.last()?;
     let ranges = command_store_ranges(scene, event, system)?;
-    let supported = |expr, params: &[_]| {
+    let supported = |expr: &super::IRExpr, params: &[_]| {
         command_expr_supported(expr, params, &ranges, &std::collections::HashMap::new())
     };
-    if !system.let_bindings.is_empty()
+    if calls::creation_selection(leaf).is_some_and(|selection| !supported(&selection, &leaf.params))
+        || !system.let_bindings.is_empty()
         || path
             .iter()
             .any(|frame| !supported(&frame.guard, &frame.params))
@@ -97,7 +98,7 @@ fn create_targets(
         return None;
     }
     if super::results::referenced(scene, &event.var)
-        && (leaf.body.len() != 1
+        && (!matches!(leaf.body.as_slice(), [IRAction::Create { .. }])
             || !super::results::supported_reference(scene, event)
             || system
                 .actions
@@ -108,7 +109,7 @@ fn create_targets(
     {
         return None;
     }
-    leaf.body
+    calls::creation_body(leaf)
         .iter()
         // creation_path has already checked every non-create effect.
         .filter(|action| !matches!(action, IRAction::Apply { .. }))
@@ -244,12 +245,13 @@ pub(in crate::verify) fn needs_smt_activation_routing(ir: &IRProgram, scene: &IR
                             targets.len() > 1
                                 || calls::creation_path(system, action).is_some_and(|path| {
                                     path.last().is_some_and(|leaf| {
-                                        leaf.body.iter().any(|effect| {
-                                            matches!(
-                                                effect,
-                                                crate::ir::types::IRAction::Apply { .. }
-                                            )
-                                        })
+                                        calls::creation_selection(leaf).is_some()
+                                            || leaf.body.iter().any(|effect| {
+                                                matches!(
+                                                    effect,
+                                                    crate::ir::types::IRAction::Apply { .. }
+                                                )
+                                            })
                                     })
                                 })
                                 || targets.iter().any(|(entity, _)| {
@@ -518,7 +520,7 @@ pub(super) fn prepare_command_queries(
     step: usize,
     params: &mut std::collections::HashMap<String, super::SmtValue>,
 ) -> Result<super::IRSystemAction, String> {
-    let mut prepared = action.clone();
+    let prepared = action.clone();
     let Some(system) = ctx
         .relevant_systems
         .iter()
@@ -542,17 +544,124 @@ pub(super) fn prepare_command_queries(
     };
     let path = calls::creation_path(system, action)
         .ok_or_else(|| "scene command delegation is unsupported".to_owned())?;
-    if path.len() > 1 {
-        return calls::prepare_delegation(&path, &expr_ctx, params);
-    }
-    prepared.guard = materialize_store_queries(&action.guard, &expr_ctx, params)?;
-    materialize_create_initializers(&mut prepared.body, &expr_ctx, params)?;
-    Ok(prepared)
+    calls::prepare_delegation(&path, &expr_ctx, params)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scene_choose_create_preparation_uses_active_source_members_at_the_current_step() {
+        use super::super::{harness, smt, AbideSolver, SatResult, SmtValue};
+        use std::collections::HashMap;
+        let ir = crate::verify::tests::lower_source_file(
+            "choose_prepare.ab",
+            r"
+module T
+entity Item { value: int = 0 }
+system Items(source: Store<Item>, target: Store<Item>) {
+ command add() { choose selected: Item where selected in source and selected.value == 0 {
+  create Item in target { value = 7 }
+ } }
+}
+scene selected {
+ given { store archive: Item[0..1] store inbox: Item[0..1]
+  let sys = Items { source: archive, target: inbox } }
+ when { sys.add() } then { assert true }
+}
+",
+        );
+        let scene = &ir.scenes[0];
+        let pool = harness::create_slot_pool_with_systems(
+            &ir.entities,
+            &HashMap::from([("Item".to_owned(), 2)]),
+            1,
+            &ir.systems,
+        );
+        let vctx = super::super::VerifyContext::from_ir(&ir);
+        let defs = super::super::defenv::DefEnv::from_ir(&ir);
+        for (source_active, source_value, step, expected) in [
+            (false, 0, 0, SatResult::Unsat),
+            (true, 0, 0, SatResult::Sat),
+            (true, 1, 0, SatResult::Unsat),
+            (false, 0, 1, SatResult::Sat),
+        ] {
+            let solver = AbideSolver::new();
+            let ctx = super::super::SceneTransitionCtx {
+                scene,
+                pool: &pool,
+                vctx: &vctx,
+                defs: &defs,
+                solver: &solver,
+                relevant_entities: &ir.entities,
+                relevant_systems: &ir.systems,
+                store_ranges: &super::super::scene_store_ranges(scene).property,
+                given_bindings: &HashMap::new(),
+                bound: 1,
+            };
+            let mut params = HashMap::new();
+            let prepared = prepare_command_queries(
+                &ctx,
+                &scene.events[0],
+                &ir.systems[0].actions[0],
+                step,
+                &mut params,
+            )
+            .unwrap();
+            let guard = harness::try_encode_guard_expr(
+                &pool,
+                &vctx,
+                &prepared.guard,
+                &params,
+                &HashMap::new(),
+                step,
+            )
+            .unwrap();
+            solver.assert(guard);
+            for slot in 0..2 {
+                for t in 0..=1 {
+                    let active = slot == 1 || t == 1 || source_active;
+                    solver.assert(
+                        smt::smt_eq(
+                            pool.active_at("Item", slot, t).unwrap(),
+                            &smt::bool_val(active),
+                        )
+                        .unwrap(),
+                    );
+                    let value = if slot == 0 && t == 0 { source_value } else { 0 };
+                    solver.assert(
+                        smt::smt_eq(
+                            pool.field_at("Item", slot, "value", t).unwrap(),
+                            &smt::int_val(value),
+                        )
+                        .unwrap(),
+                    );
+                }
+            }
+            assert_eq!(
+                solver.check(),
+                expected,
+                "active {source_active}, value {source_value}, step {step}"
+            );
+            assert!(matches!(
+                prepared.body.as_slice(),
+                [crate::ir::types::IRAction::Create { .. }]
+            ));
+            assert!(params
+                .values()
+                .any(|value| matches!(value, SmtValue::Bool(_))));
+        }
+        assert_eq!(
+            create_targets(
+                scene,
+                &scene.events[0],
+                &ir.systems[0],
+                &ir.systems[0].actions[0]
+            ),
+            Some(vec![("Item".to_owned(), 1..2)])
+        );
+    }
 
     #[test]
     fn scene_command_query_materialization_uses_store_range_and_current_step() {
