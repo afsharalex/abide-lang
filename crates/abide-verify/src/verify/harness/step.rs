@@ -65,32 +65,6 @@ pub fn try_encode_step(
     Ok(apply_global_frame(pool, entities, &touched, step, formula))
 }
 
-/// Encode an event with specific parameter values (for scene checking).
-///
-/// Scene events supply concrete argument values (resolved from given bindings)
-/// rather than fresh unconstrained Z3 variables.
-#[allow(clippy::implicit_hasher)]
-pub fn try_encode_step_with_params(
-    pool: &SlotPool,
-    vctx: &VerifyContext,
-    entities: &[IREntity],
-    all_systems: &[IRSystem],
-    event: &IRSystemAction,
-    step: usize,
-    params: HashMap<String, SmtValue>,
-) -> Result<Bool, String> {
-    let (formula, touched) = try_encode_step_inner(
-        pool,
-        vctx,
-        entities,
-        all_systems,
-        event,
-        step,
-        StepEncodingOptions::with_override(0, params),
-    )?;
-    Ok(apply_global_frame(pool, entities, &touched, step, formula))
-}
-
 /// Apply global frame for untouched slots to an event formula.
 /// Called once at the top level — never inside recursive `CrossCall` encoding.
 pub(crate) fn apply_global_frame(

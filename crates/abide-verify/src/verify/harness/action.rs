@@ -466,75 +466,12 @@ pub fn try_encode_create(
             store_param_types: &empty_ept,
         };
 
-        let mut conjuncts = Vec::new();
-
-        // Slot must be inactive at current step
-        if let Some(SmtValue::Bool(act_curr)) = pool.active_at(entity_name, slot, step) {
-            conjuncts.push(smt::bool_not(act_curr));
-        }
-        // Activate at next step
-        if let Some(SmtValue::Bool(act_next)) = pool.active_at(entity_name, slot, step + 1) {
-            conjuncts.push(act_next.clone());
-        }
-
-        // Set field values at next step from create block
-        let create_field_names: HashSet<&str> =
-            create_fields.iter().map(|(n, _)| n.as_str()).collect();
-        for (field_name, value_expr) in create_fields {
-            let (val, value_constraints) = try_encode_macro_value_expr(&ctx, value_expr, step)?;
-            conjuncts.extend(value_constraints);
-            if let Some(field_next) = pool.field_at(entity_name, slot, field_name, step + 1) {
-                conjuncts.push(smt::smt_eq(&val, field_next)?);
-            }
-        }
-
-        // Apply entity defaults for fields NOT specified in the create block.
-        // Without this, unconstrained fields could take any value, making the
-        // verification overly permissive.
-        //
-        // When `initial_constraint` is present (from `in {...}` or `where`),
-        // assert the constraint with `$` / field name substituted for the
-        // field's next-step value, instead of fixing to a single default.
-        if let Some(ent) = entity_ir {
-            for field in &ent.fields {
-                if create_field_names.contains(field.name.as_str()) {
-                    continue; // already set by create block
-                }
-                if let Some(ref constraint_expr) = field.initial_constraint {
-                    // Nondeterministic: encode the constraint with $ bound to field_next.
-                    if let Some(field_next) =
-                        pool.field_at(entity_name, slot, &field.name, step + 1)
-                    {
-                        let mut params = ctx.params.clone();
-                        params.insert("$".to_owned(), field_next.clone());
-                        params.insert(field.name.clone(), field_next.clone());
-                        let pred_ctx = SlotEncodeCtx {
-                            pool: ctx.pool,
-                            vctx: ctx.vctx,
-                            entity: ctx.entity,
-                            slot: ctx.slot,
-                            params,
-                            bindings: ctx.bindings.clone(),
-                            system_name: "",
-                            entity_param_types: &empty_ept,
-                            store_param_types: &empty_ept,
-                        };
-                        let val = try_encode_slot_expr(&pred_ctx, constraint_expr, step + 1)?;
-                        if let SmtValue::Bool(b) = val {
-                            conjuncts.push(b);
-                        }
-                    }
-                } else if let Some(ref default_expr) = field.default {
-                    // Deterministic: field_next == default
-                    let val = try_encode_field_default_expr(&ctx, default_expr, &field.ty, step)?;
-                    if let Some(field_next) =
-                        pool.field_at(entity_name, slot, &field.name, step + 1)
-                    {
-                        conjuncts.push(smt::smt_eq(&val, field_next)?);
-                    }
-                }
-            }
-        }
+        let mut conjuncts = vec![try_encode_create_at_slot(
+            &ctx,
+            entity_ir,
+            create_fields,
+            step,
+        )?];
 
         // Frame all OTHER slots of this entity within the disjunct
         if let Some(ent) = entity_ir {
@@ -555,6 +492,87 @@ pub fn try_encode_create(
     } else {
         Ok(smt::bool_or(&refs))
     }
+}
+
+/// Activate and initialize one selected slot, without framing other slots.
+/// Callers supply the selection and frame the slots not selected by the event.
+pub(crate) fn try_encode_create_at_slot(
+    ctx: &SlotEncodeCtx<'_>,
+    entity_ir: Option<&IREntity>,
+    create_fields: &[(String, IRExpr)],
+    step: usize,
+) -> Result<Bool, String> {
+    let pool = ctx.pool;
+    let entity_name = ctx.entity;
+    let slot = ctx.slot;
+    assert!(slot < pool.slots_for(entity_name) && step < pool.bound);
+    let empty_ept = HashMap::new();
+    let mut conjuncts = Vec::new();
+
+    // Slot must be inactive at current step
+    if let Some(SmtValue::Bool(act_curr)) = pool.active_at(entity_name, slot, step) {
+        conjuncts.push(smt::bool_not(act_curr));
+    }
+    // Activate at next step
+    if let Some(SmtValue::Bool(act_next)) = pool.active_at(entity_name, slot, step + 1) {
+        conjuncts.push(act_next.clone());
+    }
+
+    // Set field values at next step from create block
+    let create_field_names: HashSet<&str> = create_fields.iter().map(|(n, _)| n.as_str()).collect();
+    for (field_name, value_expr) in create_fields {
+        let (val, value_constraints) = try_encode_macro_value_expr(ctx, value_expr, step)?;
+        conjuncts.extend(value_constraints);
+        if let Some(field_next) = pool.field_at(entity_name, slot, field_name, step + 1) {
+            conjuncts.push(smt::smt_eq(&val, field_next)?);
+        }
+    }
+
+    // Apply entity defaults for fields NOT specified in the create block.
+    // Without this, unconstrained fields could take any value, making the
+    // verification overly permissive.
+    //
+    // When `initial_constraint` is present (from `in {...}` or `where`),
+    // assert the constraint with `$` / field name substituted for the
+    // field's next-step value, instead of fixing to a single default.
+    if let Some(ent) = entity_ir {
+        for field in &ent.fields {
+            if create_field_names.contains(field.name.as_str()) {
+                continue; // already set by create block
+            }
+            if let Some(ref constraint_expr) = field.initial_constraint {
+                // Nondeterministic: encode the constraint with $ bound to field_next.
+                if let Some(field_next) = pool.field_at(entity_name, slot, &field.name, step + 1) {
+                    let mut params = ctx.params.clone();
+                    params.insert("$".to_owned(), field_next.clone());
+                    params.insert(field.name.clone(), field_next.clone());
+                    let pred_ctx = SlotEncodeCtx {
+                        pool: ctx.pool,
+                        vctx: ctx.vctx,
+                        entity: ctx.entity,
+                        slot: ctx.slot,
+                        params,
+                        bindings: ctx.bindings.clone(),
+                        system_name: "",
+                        entity_param_types: &empty_ept,
+                        store_param_types: &empty_ept,
+                    };
+                    let val = try_encode_slot_expr(&pred_ctx, constraint_expr, step + 1)?;
+                    if let SmtValue::Bool(b) = val {
+                        conjuncts.push(b);
+                    }
+                }
+            } else if let Some(ref default_expr) = field.default {
+                // Deterministic: field_next == default
+                let val = try_encode_field_default_expr(ctx, default_expr, &field.ty, step)?;
+                if let Some(field_next) = pool.field_at(entity_name, slot, &field.name, step + 1) {
+                    conjuncts.push(smt::smt_eq(&val, field_next)?);
+                }
+            }
+        }
+    }
+
+    Ok(smt::bool_and(&conjuncts.iter().collect::<Vec<_>>()))
 }
 
 /// Build a `HashMap<String, SmtValue>` mapping action parameter names to Z3 values

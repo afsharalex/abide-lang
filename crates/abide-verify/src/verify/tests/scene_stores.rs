@@ -87,7 +87,7 @@ fn ambiguous_activation_scene() -> String {
 fn unsupported_activation_scene() -> String {
     ambiguous_activation_scene().replace(
         "command add() { create Item in left {} }",
-        "command make() { create Item in left {} create Item in left {} } command add() { Items::make() }",
+        "command noop() {} command make() { create Item in left {} Items::noop() } command add() { Items::make() }",
     )
 }
 
@@ -1052,4 +1052,216 @@ scene selected",
         ),
         false,
     );
+}
+
+fn repeated_create_scene() -> &'static str {
+    r"
+module T
+entity Item { identity id value: int = 0 }
+system Items(target: Store<Item>) {
+ command add() { create Item in target { value = 7 } create Item in target { value = 9 } }
+}
+scene selected {
+ given { store archive: Item[1] store inbox: Item[0..2] let sys = Items { target: inbox } }
+ when { sys.add() }
+ then { assert one i: Item in archive | i.value == 0
+   assert one i: Item in inbox | i.value == 7
+   assert one i: Item in inbox | i.value == 9 }
+}
+"
+}
+
+#[test]
+fn scene_repeated_create_activates_distinct_members_in_the_target() {
+    assert_direct_create(repeated_create_scene(), true);
+}
+
+#[test]
+fn scene_repeated_create_cannot_share_a_slot_or_borrow_other_store_capacity() {
+    let source = repeated_create_scene()
+        .replace("archive: Item[1]", "archive: Item[0..3]")
+        .replace("inbox: Item[0..2]", "inbox: Item[0..1]")
+        .replace("value = 9", "value = 7");
+    let source = format!(
+        "{} then {{ assert true }} }}",
+        source.split("then {").next().unwrap()
+    );
+    assert_direct_create(&source, false);
+}
+
+#[test]
+fn scene_repeated_create_preserves_existing_members_defaults_and_identity() {
+    let source = repeated_create_scene().replace("inbox: Item[0..2]", "inbox: Item[1..3]")
+        .replace("let sys =", "let old = one Item in inbox where old.value == 0 let sys =")
+        .replace("then {", "then { assert old.value == 0 assert all i: Item in inbox | (i.value != 0 implies i.id != old.id)");
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("inbox: Item[1..3]", "inbox: Item[1..2]"),
+        false,
+    );
+    assert_direct_create(
+        &repeated_create_scene()
+            .replace("{ value = 9 }", "{}")
+            .replace("i.value == 9", "i.value == 0"),
+        true,
+    );
+    let source = repeated_create_scene()
+        .replace("archive: Item[1]", "archive: Item[0..2]")
+        .replace(
+            "let sys =",
+            "let archived = one Item in archive where true let sys =",
+        )
+        .replace(
+            "one i: Item in archive | i.value == 0",
+            "not (one i: Item in archive | true)",
+        );
+    assert_direct_create(&source, false);
+}
+
+#[test]
+fn scene_repeated_create_uses_each_actions_store_range() {
+    let source = repeated_create_scene()
+        .replace(
+            "target: Store<Item>",
+            "left: Store<Item>, right: Store<Item>",
+        )
+        .replace(
+            "create Item in target { value = 7 }",
+            "create Item in left { value = 7 }",
+        )
+        .replace(
+            "create Item in target { value = 9 }",
+            "create Item in right { value = 9 }",
+        )
+        .replace("archive: Item[1]", "archive: Item[0..1]")
+        .replace("inbox: Item[0..2]", "inbox: Item[0..1]")
+        .replace("target: inbox", "left: archive, right: inbox")
+        .replace("assert one i: Item in archive | i.value == 0", "")
+        .replace(
+            "one i: Item in inbox | i.value == 7",
+            "one i: Item in archive | i.value == 7",
+        );
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("left: archive, right: inbox", "left: inbox, right: archive"),
+        false,
+    );
+    assert_direct_create(
+        &source
+            .replace("archive", "outbox")
+            .replace("inbox", "inbound")
+            .replace(
+                "store outbox: Item[0..1] store inbound: Item[0..1]",
+                "store inbound: Item[0..1] store outbox: Item[0..1]",
+            ),
+        true,
+    );
+}
+
+#[test]
+fn scene_repeated_create_preserves_delegation_guards_and_pre_state_queries() {
+    let source = repeated_create_scene()
+        .replace("command add() {", "command make(n: int) requires n > 0 {")
+        .replace("value = 7", "value = n")
+        .replace("value = 9", "value = (n + 2)")
+        .replace(
+            "}
+scene selected",
+            " command add() requires (not (exists i: Item in target | true)) { Items::make(7) } }
+scene selected",
+        );
+    assert_direct_create(&source, true);
+    assert_direct_create(&source.replace("n > 0", "n > 8"), false);
+    assert_direct_create(&source.replace("Items::make(7)", "Items::make(8)"), false);
+    let query = repeated_create_scene()
+        .replace("value: int = 0", "value: int = 0 empty: bool = false")
+        .replace(
+            "{ value = 7 }",
+            "{ value = 7 empty = (not (exists i: Item in target | true)) }",
+        )
+        .replace(
+            "{ value = 9 }",
+            "{ value = 9 empty = (not (exists i: Item in target | true)) }",
+        )
+        .replace("then {", "then { assert all i: Item in inbox | i.empty");
+    assert_direct_create(&query, true);
+    assert_direct_create(
+        &query.replace(
+            "assert all i: Item in inbox | i.empty",
+            "assert exists i: Item in inbox | not i.empty",
+        ),
+        false,
+    );
+}
+
+#[test]
+fn scene_repeated_create_single_store_and_identical_fields_need_two_slots() {
+    let source = repeated_create_scene()
+        .replace("store archive: Item[1]", "")
+        .replace("assert one i: Item in archive | i.value == 0", "")
+        .replace("value = 9", "value = 7")
+        .replace(
+            "assert one i: Item in inbox | i.value == 7",
+            "assert not (one i: Item in inbox | true)",
+        )
+        .replace(
+            "assert one i: Item in inbox | i.value == 9",
+            "assert all i: Item in inbox | i.value == 7",
+        );
+    let ir = super::lower_source_file("repeated_single.ab", &source);
+    assert!(super::relational::try_check_scene_block_relational(&ir, &ir.scenes[0]).is_none());
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("inbox: Item[0..2]", "inbox: Item[0..1]"),
+        false,
+    );
+}
+
+#[test]
+fn scene_repeated_create_supports_same_step_groups_without_unframed_members() {
+    let source = repeated_create_scene().replace("scene selected", "entity Flag { set: bool = true } system Flags(flags: Store<Flag>) { command mark() { create Flag in flags {} } } scene selected")
+        .replace("given {", "given { store flags: Flag[0..1] let flagger = Flags { flags: flags }")
+        .replace("when { sys.add() }", "when { let a = sys.add() let b = flagger.mark() assume a & b }")
+        .replace("then {", "then { assert one f: Flag in flags | f.set");
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("flags: Flag[0..1]", "flags: Flag[0]"),
+        false,
+    );
+}
+
+#[test]
+fn scene_repeated_create_result_binding_stays_unsupported() {
+    let source = repeated_create_scene()
+        .replace("when { sys.add() }", "when { let made = sys.add() }")
+        .replace("then {", "then { assert made.value == 7");
+    for backend in ["default", "SMT", "relational"] {
+        assert_activation_routing_rejected(&source, backend);
+    }
+}
+
+#[test]
+fn scene_repeated_create_selects_new_members_on_each_firing() {
+    let source = repeated_create_scene().replace("command add()", "command add(n: int)")
+        .replace("value = 7", "value = n").replace("value = 9", "value = (n + 1)")
+        .replace("inbox: Item[0..2]", "inbox: Item[0..4]")
+        .replace("when { sys.add() }", "when { sys.add(7) sys.add(9) }")
+        .replace("then {", "then { assert one i: Item in inbox | i.value == 8 assert one i: Item in inbox | i.value == 10");
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("inbox: Item[0..4]", "inbox: Item[0..3]"),
+        false,
+    );
+}
+
+#[test]
+fn scene_repeated_create_optional_event_can_skip_an_exhausted_target() {
+    let source = repeated_create_scene()
+        .replace("inbox: Item[0..2]", "inbox: Item[0]")
+        .replace("when { sys.add() }", "when { sys.add() {lone} }");
+    let source = format!(
+        "{} then {{ assert not (exists i: Item in inbox | true) }} }}",
+        source.split("then {").next().unwrap()
+    );
+    assert_direct_create(&source, true);
 }

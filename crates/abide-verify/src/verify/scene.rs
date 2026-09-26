@@ -20,7 +20,6 @@ use super::context::VerifyContext;
 use super::defenv;
 use super::harness::{
     self, create_slot_pool_with_systems, domain_constraints, store_active_cardinality_constraints,
-    try_encode_step_with_params,
 };
 use super::property::{encode_prop_expr_with_ctx, encode_prop_value_with_ctx, PropertyCtx};
 use super::scope::{
@@ -2224,27 +2223,17 @@ fn scene_event_formula(
         .steps
         .iter()
         .map(|step_ir| {
-            let mut params = override_params.clone();
-            let prepared = routing::prepare_command_queries(
+            let (formula, touched) = routing::encode_command(
                 ctx,
                 event.scene_event,
                 step_ir,
                 step,
-                &mut params,
+                override_params.clone(),
             )?;
-            let formula = try_encode_step_with_params(
+            Ok::<_, String>(harness::apply_global_frame(
                 ctx.pool,
-                ctx.vctx,
                 ctx.relevant_entities,
-                ctx.relevant_systems,
-                &prepared,
-                step,
-                params,
-            )?;
-            Ok::<_, String>(routing::constrain_event_activation(
-                ctx,
-                event.scene_event,
-                step_ir,
+                &touched,
                 step,
                 formula,
             ))
@@ -2328,24 +2317,12 @@ fn scene_framed_event_formula(
     let override_params = scene_event_params(ctx, event, step)?;
     let mut branch_results = Vec::new();
     for step_ir in &event.steps {
-        let mut params = override_params.clone();
-        let prepared =
-            routing::prepare_command_queries(ctx, event.scene_event, step_ir, step, &mut params)
-                .map_err(|reason| {
-                    scene_fail(
-                        ctx.scene,
-                        format!("scene query encoding failed: {reason}"),
-                        None,
-                    )
-                })?;
-        let encoded = harness::try_encode_step_inner(
-            ctx.pool,
-            ctx.vctx,
-            ctx.relevant_entities,
-            ctx.relevant_systems,
-            &prepared,
+        let encoded = routing::encode_command(
+            ctx,
+            event.scene_event,
+            step_ir,
             step,
-            harness::StepEncodingOptions::with_override(0, params),
+            override_params.clone(),
         )
         .map_err(|reason| {
             scene_fail(
@@ -2354,11 +2331,7 @@ fn scene_framed_event_formula(
                 None,
             )
         })?;
-        let (formula, touched) = encoded;
-        branch_results.push((
-            routing::constrain_event_activation(ctx, event.scene_event, step_ir, step, formula),
-            touched,
-        ));
+        branch_results.push(encoded);
     }
     let touched = branch_results
         .iter()

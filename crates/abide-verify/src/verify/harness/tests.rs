@@ -2137,9 +2137,16 @@ fn enabled_and_step_both_reject_out_of_domain_enum_params() {
     let pool = create_slot_pool(&[], &scopes, 1);
     let params = HashMap::from([("mode".to_owned(), smt::int_val(999))]);
 
-    let step_formula =
-        try_encode_step_with_params(&pool, &vctx, &[], &[], &event, 0, params.clone())
-            .expect("step formula");
+    let (step_formula, _) = try_encode_step_inner(
+        &pool,
+        &vctx,
+        &[],
+        &[],
+        &event,
+        0,
+        StepEncodingOptions::with_override(0, params.clone()),
+    )
+    .expect("step formula");
     let step_solver = AbideSolver::new();
     step_solver.assert(&step_formula);
     assert_eq!(

@@ -292,9 +292,11 @@ scope before binding the callee's parameters; guards and store queries read the
 event's pre-state throughout the chain. Delegation currently accepts scalar
 arguments and commands without return expressions.
 
-A final body may create several different entity types, at most once per type.
-Each create activates a member in its own target store, and all targets must have
-capacity for the event to run. All guards and initializer queries read the same
+A final body may contain multiple creates, including repeated creates of the
+same entity type. Each create activates a distinct inactive member in its own
+target store, even when its initializer matches another create. All targets must
+have enough capacity for every create in the event; no store grows or borrows
+another store's capacity. Members not selected for activation retain their state. All guards and initializer queries read the same
 pre-state; a create cannot observe another create from that event. The whole
 command takes one atomic step. These compound scenes use SMT checking even when
 each entity type has only one store.
@@ -308,11 +310,10 @@ A consuming event must occur strictly after the creating event. These referenced
 results use SMT checking, including scenes with only one store.
 
 **Current limits:** multi-store activation through cross-system delegation or
-mixed action bodies or repeated creates of the same entity type, with
-function/predicate calls or other unsupported expressions,
+mixed action bodies, with function/predicate calls or other unsupported expressions,
 or without an explicit target reports `SCENE UNKNOWN` with an
 unsupported-routing diagnostic. Referenced results from explicitly wired creates
-with multiple created entities, optional, repeated or exclusive-choice firings,
+with multiple creates, optional, repeated or exclusive-choice firings,
 multiple implementing clauses, or references from the initial `given` state are
 also unsupported.
 Unreferenced events with `{no}` or `{0}` do not run and do not trigger the routing

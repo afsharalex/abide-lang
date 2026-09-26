@@ -17,7 +17,7 @@ pub(super) fn creation_path<'a>(
         }
         path.push(current);
         match current.body.as_slice() {
-            body if independent_creates(body) => {
+            body if create_only(body) => {
                 if path.len() > 1 && current.return_expr.is_some() {
                     return None;
                 }
@@ -54,16 +54,11 @@ pub(super) fn creation_path<'a>(
     }
 }
 
-// The existing event encoder conjoins these activations at one pre/post state.
-// Repeated entity types would frame each other's writes and need a separate
-// multi-activation encoding; do not admit them through this fragment.
-fn independent_creates(body: &[IRAction]) -> bool {
-    let mut entities = std::collections::HashSet::new();
+fn create_only(body: &[IRAction]) -> bool {
     !body.is_empty()
-        && body.iter().all(|action| match action {
-            IRAction::Create { entity, .. } => entities.insert(entity),
-            _ => false,
-        })
+        && body
+            .iter()
+            .all(|action| matches!(action, IRAction::Create { .. }))
 }
 
 fn bind_arguments(
@@ -170,7 +165,7 @@ system Items(target: Store<Item>) {
     }
 
     #[test]
-    fn scene_creation_path_follows_single_calls_and_rejects_cycles_and_repeated_entities() {
+    fn scene_creation_path_follows_single_calls_and_rejects_cycles_and_mixed_bodies() {
         use crate::ir::types::IRAction;
         let mut ir = calls_ir();
         let system = &ir.systems[0];
@@ -195,7 +190,11 @@ system Items(target: Store<Item>) {
         assert!(creation_path(system, root).is_none());
         let mut ir = calls_ir();
         let leaf = &mut ir.systems[0].actions[index];
-        leaf.body.push(leaf.body[0].clone());
+        leaf.body.push(IRAction::CrossCall {
+            system: "Items".to_owned(),
+            command: "add".to_owned(),
+            args: vec![],
+        });
         let system = &ir.systems[0];
         assert!(creation_path(system, &system.actions[2]).is_none());
     }

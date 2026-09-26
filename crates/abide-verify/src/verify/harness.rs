@@ -27,6 +27,7 @@ mod framing;
 mod guard;
 mod step;
 mod temporal;
+pub(crate) use self::action::try_encode_create_at_slot;
 use self::action::*;
 pub use self::action::{
     encode_action, encode_action_with_vars, encode_create, try_encode_action,
@@ -43,9 +44,7 @@ pub use self::framing::{
 pub(crate) use self::guard::try_encode_guard_expr;
 use self::guard::*;
 use self::step::*;
-pub(crate) use self::step::{
-    apply_global_frame, try_encode_step_inner, try_encode_step_with_params, StepEncodingOptions,
-};
+pub(crate) use self::step::{apply_global_frame, try_encode_step_inner, StepEncodingOptions};
 pub use self::temporal::{
     encode_step_enabled, encode_step_enabled_with_params, lasso_loopback, transition_constraints,
     transition_constraints_with_fire, try_encode_step_enabled, try_encode_step_enabled_with_params,

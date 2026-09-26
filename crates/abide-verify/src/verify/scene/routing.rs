@@ -1,6 +1,7 @@
 //! Scene activation support checks shared by backend entry points.
 use super::{IRProgram, IRScene, VerificationResult};
 
+mod batch;
 mod calls;
 
 /// Multi-store activation supports explicit creates and deterministic
@@ -69,7 +70,7 @@ pub(super) fn create_target(
     }
 }
 
-/// Resolve one explicit create per entity type at the end of a deterministic
+/// Resolve each explicit create at the end of a deterministic
 /// same-instance call chain. Each target uses its own entity-local slot offset.
 fn create_targets(
     scene: &IRScene,
@@ -252,6 +253,67 @@ pub(in crate::verify) fn needs_smt_activation_routing(ir: &IRProgram, scene: &IR
                     })
             })
     })
+}
+
+/// Share prepared command encoding between ordinary and same-step scene events.
+/// Repeated creates need one joint selection/frame formula; the legacy encoder
+/// is retained for other supported bodies and for existing unrelated paths.
+pub(super) fn encode_command(
+    ctx: &super::SceneTransitionCtx<'_>,
+    event: &super::IRSceneEvent,
+    action: &super::IRSystemAction,
+    step: usize,
+    mut params: std::collections::HashMap<String, super::SmtValue>,
+) -> Result<(super::Bool, std::collections::HashSet<(String, usize)>), String> {
+    let mut prepared = prepare_command_queries(ctx, event, action, step, &mut params)?;
+    let targets = ctx
+        .relevant_systems
+        .iter()
+        .find(|system| system.name == event.system)
+        .and_then(|system| create_targets(ctx.scene, event, system, action));
+    let repeated = targets.as_ref().is_some_and(|targets| {
+        let mut entities = std::collections::HashSet::new();
+        targets.iter().any(|(entity, _)| !entities.insert(entity))
+    });
+    let body = if repeated {
+        std::mem::take(&mut prepared.body)
+    } else {
+        Vec::new()
+    };
+    let (formula, mut touched) = super::harness::try_encode_step_inner(
+        ctx.pool,
+        ctx.vctx,
+        ctx.relevant_entities,
+        ctx.relevant_systems,
+        &prepared,
+        step,
+        super::harness::StepEncodingOptions::with_override(0, params.clone()),
+    )?;
+    if repeated {
+        let targets = targets.expect("repeated creates have resolved targets");
+        crate::verify::property::push_harness_div_guard(formula.clone());
+        let activation = batch::encode(
+            &batch::BatchCtx {
+                pool: ctx.pool,
+                vctx: ctx.vctx,
+                entities: ctx.relevant_entities,
+                params: &params,
+                step,
+            },
+            &body,
+            &targets,
+        );
+        crate::verify::property::pop_harness_div_guard();
+        for (entity, _) in targets {
+            touched.extend((0..ctx.pool.slots_for(&entity)).map(|slot| (entity.clone(), slot)));
+        }
+        Ok((super::smt::bool_and(&[&formula, &activation?]), touched))
+    } else {
+        Ok((
+            constrain_event_activation(ctx, event, action, step, formula),
+            touched,
+        ))
+    }
 }
 
 pub(super) fn constrain_event_activation(
@@ -666,7 +728,7 @@ scene selected {
 module T
 entity Item { present: bool = true }
 system Items(left: Store<Item>, right: Store<Item>) {
-  command make() { create Item in left {} create Item in left {} }
+  command noop() {} command make() { create Item in left {} Items::noop() }
   command add() { Items::make() }
 }
 scene blocked {
