@@ -2086,3 +2086,167 @@ fn scene_repeated_create_updates_single_store_routes_to_smt() {
         false,
     );
 }
+
+fn macro_receiver_scene() -> &'static str {
+    r"
+module T
+entity Item { done: bool = false action mark(allowed: bool) requires allowed { done' = true } }
+entity Marker { done: bool = false action mark(allowed: bool) requires allowed { done' = true } }
+system Items(items: Store<Item>, markers: Store<Marker>) {
+ command allow() -> bool { return true }
+ command mark(Item: Marker) { let allowed = Items::allow() Item.mark(allowed) }
+}
+scene selected {
+ given { store items: Item[1] store markers: Marker[1]
+  let item = one Item in items where true let marker = one Marker in markers where true
+  let sys = Items { items: items, markers: markers } }
+ when { sys.mark(marker) }
+ then { assert marker.done assert not item.done }
+}
+"
+}
+
+#[test]
+fn scene_macro_receiver_parameter_shadows_same_named_entity() {
+    assert_direct_create(macro_receiver_scene(), true);
+}
+
+#[test]
+fn scene_macro_receiver_cannot_mutate_the_same_named_entity_instead() {
+    assert_direct_create(
+        &macro_receiver_scene().replace(
+            "assert marker.done assert not item.done",
+            "assert not marker.done assert item.done",
+        ),
+        false,
+    );
+}
+
+fn macro_receiver_with_another_member_scene() -> String {
+    macro_receiver_scene()
+        .replace("entity Marker {", "entity Marker { tag: int")
+        .replace("store markers: Marker[1]", "store markers: Marker[2]")
+        .replace("let marker = one Marker in markers where true", "let marker = one Marker in markers where marker.tag == 1 let other = one Marker in markers where other.tag == 2")
+}
+
+#[test]
+fn scene_macro_receiver_cannot_change_an_unselected_member() {
+    let source = macro_receiver_with_another_member_scene();
+    assert_direct_create(&source.replace("then {", "then { assert other.done"), false);
+}
+
+#[test]
+fn scene_macro_receiver_preserves_other_members_and_parameter_spelling_is_irrelevant() {
+    let source = macro_receiver_with_another_member_scene().replace(
+        "then {",
+        "then { assert not other.done assert other.tag == 2",
+    );
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source
+            .replace("Item: Marker", "chosen: Marker")
+            .replace("Item.mark(allowed)", "chosen.mark(allowed)"),
+        true,
+    );
+    assert_direct_create(
+        &source.replace("assert other.tag == 2", "assert other.tag == 3"),
+        false,
+    );
+}
+
+#[test]
+fn scene_macro_receiver_binding_selects_the_member_in_a_later_store_range() {
+    let source = macro_receiver_scene()
+        .replace(
+            "given {",
+            "given { store earlier: Marker[1] let other = one Marker in earlier where true",
+        )
+        .replace("then {", "then { assert not other.done");
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("assert not other.done", "assert other.done"),
+        false,
+    );
+}
+
+#[test]
+fn scene_macro_receiver_checks_action_guard_and_optional_skips() {
+    let source = macro_receiver_scene().replace("return true", "return false");
+    assert_direct_create(&source, false);
+    let skipped = source
+        .replace("sys.mark(marker)", "sys.mark(marker) {lone}")
+        .replace("assert marker.done", "assert not marker.done");
+    assert_direct_create(&skipped, true);
+    assert_direct_create(
+        &skipped.replace("assert not marker.done", "assert marker.done"),
+        false,
+    );
+}
+
+#[test]
+fn scene_macro_receiver_remains_bound_when_the_shadowed_type_lacks_the_action() {
+    let source = macro_receiver_scene().replace(
+        "entity Item { done: bool = false action mark(allowed: bool) requires allowed { done' = true } }",
+        "entity Item { done: bool = false }");
+    assert_direct_create(&source, true);
+}
+
+fn macro_match_receiver_scene() -> String {
+    macro_receiver_with_another_member_scene()
+        .replace("module T", "module T enum Decision = allow | deny")
+        .replace(
+            "command allow() -> bool { return true }",
+            "command decide() -> Decision { return @allow }",
+        )
+        .replace(
+            "let allowed = Items::allow() Item.mark(allowed)",
+            "match Items::decide() { allow => { Item.mark(true) } deny => {} }",
+        )
+        .replace(
+            "then {",
+            "then { assert not other.done assert other.tag == 2",
+        )
+}
+
+#[test]
+fn scene_macro_receiver_match_arms_keep_receiver_types_and_unselected_frames() {
+    let source = macro_match_receiver_scene();
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("assert not other.done", "assert other.done"),
+        false,
+    );
+    let no_update = source
+        .replace("return @allow", "return @deny")
+        .replace("assert marker.done", "assert not marker.done");
+    assert_direct_create(&no_update, true);
+    assert_direct_create(
+        &no_update.replace("assert not marker.done", "assert marker.done"),
+        false,
+    );
+    let through_local = source.replace(
+        "match Items::decide()",
+        "let decision = Items::decide() match decision",
+    );
+    assert_direct_create(&through_local, true);
+}
+
+#[test]
+fn scene_macro_receiver_distinct_updates_share_the_atomic_frame() {
+    let source = macro_receiver_with_another_member_scene()
+        .replace(
+            "command mark(Item: Marker)",
+            "command mark(Item: Marker, second: Marker)",
+        )
+        .replace(
+            "Item.mark(allowed)",
+            "Item.mark(allowed) second.mark(allowed)",
+        )
+        .replace("sys.mark(marker)", "sys.mark(marker, other)")
+        .replace("then {", "then { assert other.done assert other.tag == 2");
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("assert other.done", "assert not other.done"),
+        false,
+    );
+}

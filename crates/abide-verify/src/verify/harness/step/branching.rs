@@ -50,6 +50,151 @@ system Items(target: Store<Item>) {
     }
 
     #[test]
+    fn macro_apply_receiver_prefers_the_declared_parameter_type() {
+        let ir = crate::verify::tests::lower_source_file(
+            "macro_receiver.ab",
+            r"
+module T
+entity Item { done: bool = false action mark() { done' = true } }
+entity Marker { done: bool = false action mark() { done' = true } }
+system Items(items: Store<Item>, markers: Store<Marker>) {
+ command mark(Item: Marker) { Item.mark() }
+}
+",
+        );
+        let event = &ir.systems[0].actions[0];
+        let pool = create_slot_pool_with_systems(
+            &ir.entities,
+            &HashMap::from([("Item".to_owned(), 1), ("Marker".to_owned(), 1)]),
+            1,
+            &ir.systems,
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let scope = step_scope_metadata(&ir.systems, event);
+        let params = HashMap::from([("Item".to_owned(), smt::int_val(0))]);
+        let ctx = MacroActionCtx {
+            step: StepEncodingCtx {
+                pool: &pool,
+                vctx: &vctx,
+                entities: &ir.entities,
+                all_systems: &ir.systems,
+                step: 0,
+                depth: 0,
+            },
+            step_params: &params,
+            owning_system_name: &scope.owning_system_name,
+            entity_param_types: &scope.entity_param_types,
+            store_param_types: &scope.store_param_types,
+            var_to_entity: &scope.entity_param_types,
+        };
+        assert_eq!(
+            resolve_macro_apply_entity(&ctx, "Item", "mark")
+                .unwrap()
+                .name,
+            "Marker"
+        );
+    }
+
+    #[test]
+    fn macro_apply_frames_unselected_active_and_inactive_slots() {
+        let ir = crate::verify::tests::lower_source_file(
+            "macro_frame.ab",
+            r"
+module T
+entity Marker { done: bool = false action mark() { done' = true } }
+system Items(markers: Store<Marker>) {
+ command allow() -> bool { return true }
+ command mark(m: Marker) { let allowed = Items::allow() m.mark() }
+}
+",
+        );
+        let pool = create_slot_pool_with_systems(
+            &ir.entities,
+            &HashMap::from([("Marker".to_owned(), 3)]),
+            1,
+            &ir.systems,
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let (formula, touched) = try_encode_step_inner(
+            &pool,
+            &vctx,
+            &ir.entities,
+            &ir.systems,
+            &ir.systems[0].actions[1],
+            0,
+            StepEncodingOptions::with_override(
+                0,
+                HashMap::from([("m".to_owned(), smt::int_val(0))]),
+            ),
+        )
+        .unwrap();
+        let formula = apply_global_frame(&pool, &ir.entities, &touched, 0, formula);
+        for (after_active, after_done, expected) in [
+            ([true, true, false], [true, true, false], SatResult::Unsat),
+            ([true, true, false], [true, false, false], SatResult::Sat),
+            ([true, true, false], [true, false, true], SatResult::Unsat),
+            ([true, true, true], [true, false, false], SatResult::Unsat),
+            ([true, false, false], [true, false, false], SatResult::Unsat),
+        ] {
+            let solver = AbideSolver::new();
+            solver.assert(&formula);
+            for slot in 0..3 {
+                for (step, active, done) in [
+                    (0, slot < 2, false),
+                    (1, after_active[slot], after_done[slot]),
+                ] {
+                    for (value, expected) in [
+                        (pool.active_at("Marker", slot, step).unwrap(), active),
+                        (pool.field_at("Marker", slot, "done", step).unwrap(), done),
+                    ] {
+                        solver.assert(smt::smt_eq(value, &smt::bool_val(expected)).unwrap());
+                    }
+                }
+            }
+            assert_eq!(
+                solver.check(),
+                expected,
+                "active {after_active:?}, done {after_done:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn apply_receiver_resolution_preserves_type_lookup_and_unique_legacy_fallback() {
+        let ir = crate::verify::tests::lower_source_file(
+            "receiver_fallback.ab",
+            r"
+module T
+entity Item { action shared() {} action only_item() {} }
+entity Marker { action shared() {} }
+",
+        );
+        let empty = HashMap::new();
+        assert_eq!(
+            resolve_apply_entity(&ir.entities, &empty, "Marker", "shared")
+                .unwrap()
+                .name,
+            "Marker"
+        );
+        assert_eq!(
+            resolve_apply_entity(&ir.entities, &empty, "legacy", "only_item")
+                .unwrap()
+                .name,
+            "Item"
+        );
+        assert!(resolve_apply_entity(&ir.entities, &empty, "legacy", "shared").is_none());
+        assert!(resolve_apply_entity(&ir.entities, &empty, "legacy", "absent").is_none());
+        let bound = HashMap::from([("Item".to_owned(), "Marker".to_owned())]);
+        // Finding a same-named action elsewhere must not override an existing binding.
+        assert_eq!(
+            resolve_apply_entity(&ir.entities, &bound, "Item", "only_item")
+                .unwrap()
+                .name,
+            "Marker"
+        );
+    }
+
+    #[test]
     fn float_legacy_choose_binding_is_constrained_to_selected_value() {
         let eq = smt_value_eq(&smt::float_lit(1.0), &smt::float_lit(2.0))
             .expect("float binding equality");
@@ -1129,36 +1274,45 @@ fn encode_legacy_apply(
     Ok(())
 }
 
+// Both step encoders resolve explicit receiver bindings before type names.
+// Keep the unique-transition fallback for older, untyped Apply targets.
+fn resolve_apply_entity<'a>(
+    entities: &'a [IREntity],
+    var_to_entity: &HashMap<String, String>,
+    target: &str,
+    transition: &str,
+) -> Option<&'a IREntity> {
+    let entity_name = match var_to_entity.get(target) {
+        Some(name) => name.as_str(),
+        None => target,
+    };
+    entities
+        .iter()
+        .find(|entity| entity.name == entity_name)
+        .or_else(|| {
+            let mut candidates = entities.iter().filter(|entity| {
+                entity
+                    .transitions
+                    .iter()
+                    .any(|candidate| candidate.name == transition)
+            });
+            let candidate = candidates.next()?;
+            if candidates.next().is_none() {
+                Some(candidate)
+            } else {
+                None
+            }
+        })
+}
+
 fn resolve_legacy_apply_entity<'a>(
     ctx: &'a LegacyActionCtx<'_>,
     state: &LegacyStepState,
     target: &str,
     transition: &str,
 ) -> Result<&'a IREntity, String> {
-    // An explicit receiver binding shadows a type with the same spelling.
-    let entity_name = match state.var_to_entity.get(target) {
-        Some(name) => name.as_str(),
-        None => target,
-    };
-    ctx.step
-        .entities
-        .iter()
-        .find(|entity| entity.name == entity_name)
-        .or_else(|| {
-            let matches: Vec<_> = ctx
-                .step
-                .entities
-                .iter()
-                .filter(|entity| {
-                    entity
-                        .transitions
-                        .iter()
-                        .any(|candidate| candidate.name == *transition)
-                })
-                .collect();
-            (matches.len() == 1).then(|| matches[0])
-        })
-        .ok_or_else(|| {
+    resolve_apply_entity(ctx.step.entities, &state.var_to_entity, target, transition).ok_or_else(
+        || {
             format!(
                 "Apply target resolution failed: target={target:?}, transition={transition:?} \
                  — could not resolve entity (var_to_entity keys: {:?}, entity names: {:?})",
@@ -1169,7 +1323,8 @@ fn resolve_legacy_apply_entity<'a>(
                     .map(|e| &e.name)
                     .collect::<Vec<_>>()
             )
-        })
+        },
+    )
 }
 
 fn encode_legacy_apply_slot(
@@ -2557,29 +2712,7 @@ fn resolve_macro_apply_entity<'a>(
     target: &str,
     transition: &str,
 ) -> Result<&'a IREntity, String> {
-    ctx.step
-        .entities
-        .iter()
-        .find(|entity| entity.name == *target)
-        .or_else(|| {
-            ctx.var_to_entity
-                .get(target)
-                .and_then(|entity_name| ctx.step.entities.iter().find(|e| e.name == *entity_name))
-        })
-        .or_else(|| {
-            let matches: Vec<_> = ctx
-                .step
-                .entities
-                .iter()
-                .filter(|entity| {
-                    entity
-                        .transitions
-                        .iter()
-                        .any(|transition_ir| transition_ir.name == *transition)
-                })
-                .collect();
-            (matches.len() == 1).then(|| matches[0])
-        })
+    resolve_apply_entity(ctx.step.entities, ctx.var_to_entity, target, transition)
         .ok_or_else(|| {
             format!(
                 "Apply target resolution failed in macro-step: target={target}, transition={transition}"
@@ -2622,9 +2755,9 @@ fn encode_macro_apply_slot(
         )?);
     }
     let mut touched = branch.touched.clone();
-    for slot_idx in 0..ctx.step.pool.slots_for(&slot.entity.name) {
-        touched.insert((slot.entity.name.clone(), slot_idx));
-    }
+    // This branch updates exactly one receiver. Branch and global framing
+    // preserve the remaining slots, including members selected by other branches.
+    touched.insert((slot.entity.name.clone(), slot.slot));
     Ok(MacroBranch {
         formula: and_all(parts),
         touched,

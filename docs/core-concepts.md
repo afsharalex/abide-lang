@@ -67,6 +67,7 @@ capacity, which a proof result discloses in its assumptions.
 - `command` declares public operations and may include executable bodies inline.
 - `query` exposes pure read-only observations.
 - Public application-shaped commands usually take identity or value parameters and choose the target entity inside the command. Entity-valued parameters are still useful for concise specs and closed-world examples.
+- An action receiver passed as an entity-valued parameter uses that parameter's declared type and selected member. A parameter name may match an entity type name; it still refers to the parameter.
 - Entity and system `action` declarations are private implementation behavior, not the public API.
 - `pred` stays internal to the system.
 
