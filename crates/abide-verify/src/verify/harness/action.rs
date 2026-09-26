@@ -591,7 +591,7 @@ fn build_apply_params(
     try_build_apply_params(ctx, action, args, refs, step).unwrap_or_else(|msg| panic!("{msg}"))
 }
 
-pub(super) fn try_build_apply_params(
+pub(crate) fn try_build_apply_params(
     ctx: &SlotEncodeCtx<'_>,
     action: &IRTransition,
     args: &[IRExpr],

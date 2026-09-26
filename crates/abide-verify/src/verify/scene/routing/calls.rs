@@ -69,20 +69,15 @@ fn delegated_argument_supported(
     }
 }
 
-// The ordinary Apply encoder frames all other members of its entity type.
-// Keep each updated type separate from creates and other updates so those
-// frames cannot conflict with another effect in the same command.
+// Multiple updates of one entity type still need explicit sequencing semantics.
+// A single update may share its type with creates: the batch frame composes them.
 fn supported_leaf(action: &IRSystemAction) -> bool {
-    let created: std::collections::HashSet<_> = action
+    let has_create = action
         .body
         .iter()
-        .filter_map(|effect| match effect {
-            IRAction::Create { entity, .. } => Some(entity.as_str()),
-            _ => None,
-        })
-        .collect();
+        .any(|effect| matches!(effect, IRAction::Create { .. }));
     let mut updated = std::collections::HashSet::new();
-    !created.is_empty()
+    has_create
         && action.body.iter().all(|effect| match effect {
             IRAction::Create { .. } => true,
             IRAction::Apply {
@@ -97,7 +92,6 @@ fn supported_leaf(action: &IRSystemAction) -> bool {
                     return false;
                 };
                 refs.is_empty()
-                    && !created.contains(name.as_str())
                     && updated.insert(name)
                     && args
                         .iter()
@@ -310,12 +304,12 @@ system Items(items: Store<Item>, audits: Store<Audit>) {
         );
     }
     #[test]
-    fn scene_creation_path_accepts_only_disjoint_parameter_updates() {
+    fn scene_creation_path_accepts_one_parameter_update_per_entity_type() {
         let mut ir = crate::verify::tests::lower_source_file(
             "mixed.ab",
             r"
 module T
-entity Item { value: int = 0 }
+entity Item { value: int = 0 action mark() { value' = 1 } }
 entity Marker { done: bool = false action mark() { done' = true } }
 system Items(target: Store<Item>) {
  command add(m: Marker) { m.mark() create Item in target {} }
@@ -332,8 +326,8 @@ system Items(target: Store<Item>) {
         };
         let system = &ir.systems[0];
         assert!(
-            creation_path(system, &system.actions[0]).is_none(),
-            "creation and update may not share an entity type yet"
+            creation_path(system, &system.actions[0]).is_some(),
+            "one update may share its entity type with creates"
         );
         ir.systems[0].actions[0].params[0].ty = crate::ir::types::IRType::Entity {
             name: "Marker".to_owned(),

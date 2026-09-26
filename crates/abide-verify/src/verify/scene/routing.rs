@@ -268,8 +268,8 @@ pub(in crate::verify) fn needs_smt_activation_routing(ir: &IRProgram, scene: &IR
 }
 
 /// Share prepared command encoding between ordinary and same-step scene events.
-/// Repeated creates need one joint selection/frame formula; the legacy encoder
-/// is retained for other supported bodies and for existing unrelated paths.
+/// Repeated creates and mixed bodies need one joint selection/frame formula.
+/// The legacy encoder is retained for other existing paths.
 pub(super) fn encode_command(
     ctx: &super::SceneTransitionCtx<'_>,
     event: &super::IRSceneEvent,
@@ -283,16 +283,16 @@ pub(super) fn encode_command(
         .iter()
         .find(|system| system.name == event.system)
         .and_then(|system| create_targets(ctx.scene, event, system, action));
-    let repeated = targets.as_ref().is_some_and(|targets| {
+    let joint = targets.as_ref().is_some_and(|targets| {
         let mut entities = std::collections::HashSet::new();
         targets.iter().any(|(entity, _)| !entities.insert(entity))
+            || prepared
+                .body
+                .iter()
+                .any(|effect| matches!(effect, crate::ir::types::IRAction::Apply { .. }))
     });
-    let body = if repeated {
-        let (creates, updates) = std::mem::take(&mut prepared.body)
-            .into_iter()
-            .partition(|effect| matches!(effect, crate::ir::types::IRAction::Create { .. }));
-        prepared.body = updates;
-        creates
+    let body = if joint {
+        std::mem::take(&mut prepared.body)
     } else {
         Vec::new()
     };
@@ -305,8 +305,8 @@ pub(super) fn encode_command(
         step,
         super::harness::StepEncodingOptions::with_override(0, params.clone()),
     )?;
-    if repeated {
-        let targets = targets.expect("repeated creates have resolved targets");
+    if joint {
+        let targets = targets.expect("joint scene body has resolved targets");
         crate::verify::property::push_harness_div_guard(formula.clone());
         let activation = batch::encode(
             &batch::BatchCtx {
@@ -314,16 +314,19 @@ pub(super) fn encode_command(
                 vctx: ctx.vctx,
                 entities: ctx.relevant_entities,
                 params: &params,
+                param_decls: &prepared.params,
                 step,
             },
             &body,
             &targets,
         );
         crate::verify::property::pop_harness_div_guard();
-        for (entity, _) in targets {
-            touched.extend((0..ctx.pool.slots_for(&entity)).map(|slot| (entity.clone(), slot)));
-        }
-        Ok((super::smt::bool_and(&[&formula, &activation?]), touched))
+        let activation = activation?;
+        touched.extend(activation.touched);
+        Ok((
+            super::smt::bool_and(&[&formula, &activation.formula]),
+            touched,
+        ))
     } else {
         Ok((
             constrain_event_activation(ctx, event, action, step, formula),
@@ -1027,6 +1030,94 @@ scene selected {
                 expected,
                 "the Apply effect must survive batch creation"
             );
+        }
+    }
+    #[test]
+    fn scene_same_type_batch_combines_effects_and_frames_unselected_active_and_inactive_slots() {
+        use super::super::{harness, smt, AbideSolver, SatResult, SmtValue};
+        use std::collections::HashMap;
+        let ir = crate::verify::tests::lower_source_file(
+            "same_type_batch.ab",
+            r"
+module T
+entity Item { value: int = 0 action mark(n: int) requires value == 0 { value' = n } }
+system Items(target: Store<Item>) {
+ command add(old: Item, n: int) { old.mark(n) create Item in target { value = 7 } }
+}
+scene selected {
+ given { store archive: Item[0..2] store inbox: Item[0..2]
+   let old = one Item in archive where old.value == 0 let sys = Items { target: inbox } }
+ when { sys.add(old, 1) }
+ then { assert true }
+}
+",
+        );
+        let scene = &ir.scenes[0];
+        let pool = harness::create_slot_pool_with_systems(
+            &ir.entities,
+            &HashMap::from([("Item".to_owned(), 4)]),
+            1,
+            &ir.systems,
+        );
+        let vctx = super::super::VerifyContext::from_ir(&ir);
+        let defs = super::super::defenv::DefEnv::from_ir(&ir);
+        for (after, expected) in [
+            ([1, 3, 7, 13], SatResult::Sat),
+            ([0, 3, 7, 13], SatResult::Unsat),
+            ([1, 4, 7, 13], SatResult::Unsat),
+            ([1, 3, 7, 14], SatResult::Unsat),
+            ([1, 3, 8, 13], SatResult::Unsat),
+        ] {
+            let solver = AbideSolver::new();
+            let ctx = super::super::SceneTransitionCtx {
+                scene,
+                pool: &pool,
+                vctx: &vctx,
+                defs: &defs,
+                solver: &solver,
+                relevant_entities: &ir.entities,
+                relevant_systems: &ir.systems,
+                store_ranges: &super::super::scene_store_ranges(scene).property,
+                given_bindings: &HashMap::new(),
+                bound: 1,
+            };
+            let (formula, touched) = encode_command(
+                &ctx,
+                &scene.events[0],
+                &ir.systems[0].actions[0],
+                0,
+                HashMap::from([
+                    ("old".to_owned(), smt::int_val(0)),
+                    ("n".to_owned(), smt::int_val(1)),
+                ]),
+            )
+            .unwrap();
+            assert_eq!(touched.len(), 4);
+            solver.assert(formula);
+            // Model a pre-state with two existing members and two inactive slots.
+            for slot in 0..4 {
+                for (step, active, value) in [
+                    (0, slot < 2, [0, 3, 11, 13][slot]),
+                    (1, slot < 3, after[slot]),
+                ] {
+                    let Some(SmtValue::Bool(flag)) = pool.active_at("Item", slot, step) else {
+                        panic!("active")
+                    };
+                    solver.assert(if active {
+                        flag.clone()
+                    } else {
+                        smt::bool_not(flag)
+                    });
+                    solver.assert(
+                        smt::smt_eq(
+                            pool.field_at("Item", slot, "value", step).unwrap(),
+                            &smt::int_val(value),
+                        )
+                        .unwrap(),
+                    );
+                }
+            }
+            assert_eq!(solver.check(), expected, "post-state {after:?}");
         }
     }
 }

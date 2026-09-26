@@ -27,12 +27,12 @@ mod framing;
 mod guard;
 mod step;
 mod temporal;
-pub(crate) use self::action::try_encode_create_at_slot;
 use self::action::*;
 pub use self::action::{
     encode_action, encode_action_with_vars, encode_create, try_encode_action,
     try_encode_action_with_vars, try_encode_create,
 };
+pub(crate) use self::action::{try_build_apply_params, try_encode_create_at_slot};
 use self::expr::*;
 pub use self::expr::{encode_slot_expr, try_encode_slot_expr};
 pub use self::fairness::{fairness_constraints, try_fairness_constraints};

@@ -1,8 +1,8 @@
-//! Atomic create-only scene bodies with one distinct slot per create.
-use crate::ir::types::{IRAction, IREntity};
+//! Atomic scene creates and parameter updates with a joint slot frame.
+use crate::ir::types::{IRAction, IREntity, IRTransParam, IRType};
 use crate::verify::{context::VerifyContext, harness, smt};
 use smt::{Bool, SmtValue};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 pub(super) struct BatchCtx<'a> {
@@ -10,28 +10,66 @@ pub(super) struct BatchCtx<'a> {
     pub vctx: &'a VerifyContext,
     pub entities: &'a [IREntity],
     pub params: &'a HashMap<String, SmtValue>,
+    pub param_decls: &'a [IRTransParam],
     pub step: usize,
+}
+
+impl BatchCtx<'_> {
+    fn slot_ctx<'a>(
+        &'a self,
+        entity: &'a str,
+        slot: usize,
+        empty: &'a HashMap<String, String>,
+    ) -> harness::SlotEncodeCtx<'a> {
+        harness::SlotEncodeCtx {
+            pool: self.pool,
+            vctx: self.vctx,
+            entity,
+            slot,
+            params: self.params.clone(),
+            bindings: HashMap::new(),
+            system_name: "",
+            // The routing support check admits scalar Apply arguments and no refs.
+            entity_param_types: empty,
+            store_param_types: empty,
+        }
+    }
+}
+
+pub(super) struct BatchEncoding {
+    pub formula: Bool,
+    pub touched: HashSet<(String, usize)>,
 }
 
 pub(super) fn encode(
     ctx: &BatchCtx<'_>,
     body: &[IRAction],
     targets: &[(String, Range<usize>)],
-) -> Result<Bool, String> {
-    if body.len() != targets.len() {
+) -> Result<BatchEncoding, String> {
+    let creates = body
+        .iter()
+        .filter(|action| matches!(action, IRAction::Create { .. }))
+        .collect::<Vec<_>>();
+    if creates.len() != targets.len() {
         return Err("scene create target count mismatch".to_owned());
     }
+    if body
+        .iter()
+        .any(|action| !matches!(action, IRAction::Create { .. } | IRAction::Apply { .. }))
+    {
+        return Err("scene batch requires creates and parameter updates".to_owned());
+    }
     let mut formulas = Vec::new();
-    let mut selectors = Vec::new();
+    let mut selectors: Vec<(String, smt::Int)> = Vec::new();
     let empty = HashMap::new();
-    for (action, (entity, range)) in body.iter().zip(targets) {
+    for (action, (entity, range)) in creates.into_iter().zip(targets) {
         let IRAction::Create {
             entity: created,
             fields,
             ..
         } = action
         else {
-            return Err("create-only body required".to_owned());
+            unreachable!("create projection")
         };
         if created != entity || range.end > ctx.pool.slots_for(entity) {
             return Err("scene create target is outside its entity pool".to_owned());
@@ -44,7 +82,7 @@ pub(super) fn encode(
         let selector =
             smt::dynamic_as_int(&smt::dynamic_fresh("scene_create_slot", &smt::sort_int()))
                 .ok_or_else(|| "scene create selector is not an integer".to_owned())?;
-        for ((previous_entity, _), previous) in targets.iter().zip(&selectors) {
+        for (previous_entity, previous) in &selectors {
             if previous_entity == entity {
                 formulas.push(smt::bool_not(&smt::int_eq(&selector, previous)));
             }
@@ -56,17 +94,7 @@ pub(super) fn encode(
         let mut choices = Vec::new();
         for slot in range.clone() {
             let selected = smt::int_eq(&selector, &smt::int_lit(slot as i64));
-            let slot_ctx = harness::SlotEncodeCtx {
-                pool: ctx.pool,
-                vctx: ctx.vctx,
-                entity,
-                slot,
-                params: ctx.params.clone(),
-                bindings: HashMap::new(),
-                system_name: "",
-                entity_param_types: &empty,
-                store_param_types: &empty,
-            };
+            let slot_ctx = ctx.slot_ctx(entity, slot, &empty);
             crate::verify::property::push_harness_div_guard(selected.clone());
             let activation =
                 harness::try_encode_create_at_slot(&slot_ctx, Some(entity_ir), &fields, ctx.step);
@@ -74,33 +102,100 @@ pub(super) fn encode(
             choices.push(smt::bool_and(&[&selected, &activation?]));
         }
         formulas.push(smt::bool_or(&choices.iter().collect::<Vec<_>>()));
-        selectors.push(selector);
+        selectors.push((entity.clone(), selector));
     }
-    let entities = targets
+    // Creates require inactive pre-state slots; actions require active ones.
+    // Their selectors therefore cannot overlap, regardless of source order.
+    for action in body {
+        if let IRAction::Apply { .. } = action {
+            let (entity, selector, formula) = encode_update(ctx, action)?;
+            selectors.push((entity, selector));
+            formulas.push(formula);
+        }
+    }
+    let entities = selectors
         .iter()
         .map(|(entity, _)| entity)
-        .collect::<std::collections::HashSet<_>>();
+        .collect::<HashSet<_>>();
+    let mut touched = HashSet::new();
     for entity in entities {
         for slot in 0..ctx.pool.slots_for(entity) {
-            let selected = targets
+            let selected = selectors
                 .iter()
-                .zip(&selectors)
-                .filter(|((name, _), _)| name == entity)
+                .filter(|(name, _)| name == entity)
                 .map(|(_, selector)| smt::int_eq(selector, &smt::int_lit(slot as i64)))
                 .collect::<Vec<_>>();
-            let frame = harness::frame_specific_slots(
-                ctx.pool,
-                ctx.entities,
-                &std::collections::HashSet::from([(entity.clone(), slot)]),
-                ctx.step,
-            );
+            let framed_slot = HashSet::from([(entity.clone(), slot)]);
+            let frame =
+                harness::frame_specific_slots(ctx.pool, ctx.entities, &framed_slot, ctx.step);
             formulas.push(smt::bool_implies(
                 &smt::bool_not(&smt::bool_or(&selected.iter().collect::<Vec<_>>())),
                 &smt::bool_and(&frame.iter().collect::<Vec<_>>()),
             ));
+            touched.extend(framed_slot);
         }
     }
-    Ok(smt::bool_and(&formulas.iter().collect::<Vec<_>>()))
+    Ok(BatchEncoding {
+        formula: smt::bool_and(&formulas.iter().collect::<Vec<_>>()),
+        touched,
+    })
+}
+
+fn encode_update(
+    ctx: &BatchCtx<'_>,
+    action: &IRAction,
+) -> Result<(String, smt::Int, Bool), String> {
+    let IRAction::Apply {
+        target,
+        transition,
+        refs,
+        args,
+    } = action
+    else {
+        unreachable!("update projection")
+    };
+    let Some(IRType::Entity { name }) = ctx
+        .param_decls
+        .iter()
+        .find(|param| param.name == *target)
+        .map(|param| &param.ty)
+    else {
+        return Err("scene batch update requires a declared entity parameter".to_owned());
+    };
+    let Some(SmtValue::Int(receiver)) = ctx.params.get(target) else {
+        return Err("scene batch update receiver is missing or not a slot value".to_owned());
+    };
+    let entity = ctx
+        .entities
+        .iter()
+        .find(|entity| entity.name == *name)
+        .ok_or_else(|| format!("scene update entity not found: {name}"))?;
+    let transition = entity
+        .transitions
+        .iter()
+        .find(|candidate| candidate.name == *transition)
+        .ok_or_else(|| format!("scene update action not found: {name}::{transition}"))?;
+    let empty = HashMap::new();
+    let mut choices = Vec::new();
+    for slot in 0..ctx.pool.slots_for(name) {
+        let selected = smt::int_eq(receiver, &smt::int_lit(slot as i64));
+        let slot_ctx = ctx.slot_ctx(name, slot, &empty);
+        crate::verify::property::push_harness_div_guard(selected.clone());
+        let update = (|| {
+            let params =
+                harness::try_build_apply_params(&slot_ctx, transition, args, refs, ctx.step)?;
+            harness::try_encode_action(
+                ctx.pool, ctx.vctx, entity, transition, slot, ctx.step, &params,
+            )
+        })();
+        crate::verify::property::pop_harness_div_guard();
+        choices.push(smt::bool_and(&[&selected, &update?]));
+    }
+    Ok((
+        name.clone(),
+        receiver.clone(),
+        smt::bool_or(&choices.iter().collect::<Vec<_>>()),
+    ))
 }
 
 #[cfg(test)]
@@ -143,6 +238,7 @@ system Items(target: Store<Item>) {{
                     vctx: &vctx,
                     entities: &ir.entities,
                     params: &params,
+                    param_decls: &[],
                     step: 0,
                 },
                 &ir.systems[0].actions[0].body,
@@ -151,7 +247,8 @@ system Items(target: Store<Item>) {{
                     ("Item".to_owned(), 0..capacity),
                 ],
             )
-            .unwrap(),
+            .unwrap()
+            .formula,
         );
         solver.check()
     }

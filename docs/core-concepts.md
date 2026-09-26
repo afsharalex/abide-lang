@@ -308,9 +308,12 @@ each entity type has only one store.
 
 A direct command or the final body of a delegation chain may combine creates
 with entity actions on explicitly passed entity parameters, such as `m.mark()`.
-Each updated entity type must differ from every created type and may have only one action in that command. Action
-arguments use the scalar forms above; reference arguments are not supported.
-The entity action's guard must hold, and unselected members keep their state.
+Each entity type may have only one action in that command. The receiver must
+already be active before the event. Creates of that same type activate different,
+previously inactive members in their target stores. Unselected members retain
+both their fields and activity, including inactive slots. Action arguments use
+the scalar forms above; reference arguments are not supported. The entity
+action's guard must hold.
 Initializer queries still read the event's pre-state, regardless of whether the
 action appears before or after the create. These mixed scenes use SMT checking,
 including when there is only one store per type.
@@ -324,8 +327,8 @@ A consuming event must occur strictly after the creating event. These referenced
 results use SMT checking, including scenes with only one store.
 
 **Current limits:** multi-store activation through cross-system delegation or
-other mixed action bodies (including create/update of the same entity type,
-multiple updates of one type, nested selection, or calls mixed with other effects),
+other mixed action bodies (including multiple updates of one type, nested
+selection, or calls mixed with other effects),
 with function/predicate calls or other unsupported expressions,
 or without an explicit target reports `SCENE UNKNOWN` with an
 unsupported-routing diagnostic. Referenced results from explicitly wired creates
