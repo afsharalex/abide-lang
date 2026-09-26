@@ -323,13 +323,18 @@ action appears before or after the create. These mixed scenes use SMT checking,
 including when there is only one store per type.
 
 A direct command or the final body of a delegation chain may also consist of
-one `choose` block containing only explicit creates. The create initializers
-must be independent of the chosen member. The filter may read that member's
-fields, test store membership, and use the bounded queries described above.
-At least one active member must match in the event's pre-state. Multiple matches
-are allowed and execute the create body once. Selection leaves existing members
-unchanged. These scenes use SMT checking, including when there is only one store
-per type.
+one `choose` block containing only explicit creates. The filter and create
+initializers may read that member's fields, test store membership, and use the
+bounded queries described above. At least one active member must match in the
+event's pre-state. Multiple matches are allowed: the command selects one member
+and executes the create body once. Every initializer in that body reads the
+same selected member, including across multiple creates and inside queries.
+All reads use the event's pre-state. Copying the selected member's owning
+identity into an ordinary identity-valued field creates a reference; the newly
+activated member keeps its own distinct identity. Selection leaves existing
+members unchanged. Actions on the selected member and deeper or mixed selection
+bodies remain unsupported in this scene fragment. These scenes use SMT checking,
+including when there is only one store per type.
 
 For commands consisting of a single create, `let made = instance.add()` can bind the member activated
 by one mandatory firing (`{one}`, the default, or `{1}`). The binding follows

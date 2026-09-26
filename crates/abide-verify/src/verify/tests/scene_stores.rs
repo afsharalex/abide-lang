@@ -2444,9 +2444,8 @@ fn scene_choose_create_optional_empty_selection_can_skip() {
 }
 
 #[test]
-fn scene_choose_create_dependent_and_other_nested_bodies_remain_unsupported() {
+fn scene_choose_create_other_nested_bodies_remain_unsupported() {
     for source in [
-        choose_create_scene().replace("value = n", "value = selected.value"),
         choose_create_scene()
             .replace(
                 "value: int = 0",
@@ -2476,4 +2475,281 @@ fn scene_choose_create_dependent_and_other_nested_bodies_remain_unsupported() {
             assert_activation_routing_rejected(&source, backend);
         }
     }
+}
+
+fn chosen_initializer_scene() -> &'static str {
+    r"
+module T
+entity Item { identity id value: int tag: int }
+system Items(source: Store<Item>, target: Store<Item>) {
+ command copy() {
+  choose selected: Item where selected in source {
+   create Item in target { value = selected.value tag = selected.tag }
+  }
+ }
+}
+scene copied {
+ given { store archive: Item[2] store inbox: Item[0..1]
+  let left = one Item in archive where left.value == 3 and left.tag == 30
+  let right = one Item in archive where right.value == 7 and right.tag == 70
+  let sys = Items { source: archive, target: inbox } }
+ when { sys.copy() }
+ then { assert left.value == 3 assert left.tag == 30
+  assert right.value == 7 assert right.tag == 70
+  assert one i: Item in inbox | i.value == 3 and i.tag == 30 }
+}
+"
+}
+
+#[test]
+fn scene_chosen_initializers_copy_one_coherent_member() {
+    let source = chosen_initializer_scene();
+    assert_direct_create(source, true);
+    assert_direct_create(
+        &source.replace(
+            "i.value == 3 and i.tag == 30",
+            "i.value == 7 and i.tag == 70",
+        ),
+        true,
+    );
+    assert_direct_create(
+        &source.replace(
+            "i.value == 3 and i.tag == 30",
+            "i.value == 3 and i.tag == 70",
+        ),
+        false,
+    );
+}
+
+#[test]
+fn scene_chosen_initializers_respect_filter_store_offset_and_capacity() {
+    let source = chosen_initializer_scene()
+        .replace("given {", "given { store earlier: Item[1]")
+        .replace(
+            "where selected in source",
+            "where selected in source and selected.value == 3",
+        );
+    assert_direct_create(&source, true);
+    for (from, to) in [
+        (
+            "i.value == 3 and i.tag == 30",
+            "i.value == 7 and i.tag == 70",
+        ),
+        ("selected.value == 3", "selected.value == 9"),
+        ("inbox: Item[0..1]", "inbox: Item[0]"),
+    ] {
+        assert_direct_create(&source.replace(from, to), false);
+    }
+}
+
+#[test]
+fn scene_chosen_initializers_share_a_witness_across_repeated_creates() {
+    let source = chosen_initializer_scene()
+        .replace("inbox: Item[0..1]", "inbox: Item[0..2]")
+        .replace("create Item in target { value = selected.value tag = selected.tag }",
+            "create Item in target { value = selected.value tag = selected.tag } create Item in target { value = selected.value tag = selected.tag }")
+        .replace("assert one i: Item in inbox | i.value == 3 and i.tag == 30",
+            "assert all i: Item in inbox | i.value == 3 and i.tag == 30");
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace(
+            "assert all i: Item in inbox | i.value == 3 and i.tag == 30",
+            "assert one i: Item in inbox | i.value == 3 assert one i: Item in inbox | i.value == 7",
+        ),
+        false,
+    );
+    assert_direct_create(
+        &source.replace("inbox: Item[0..2]", "inbox: Item[0..1]"),
+        false,
+    );
+}
+
+#[test]
+fn scene_chosen_initializers_queries_keep_outer_bindings_and_inner_shadowing() {
+    let source = chosen_initializer_scene()
+        .replace("tag: int }", "tag: int seen: bool }")
+        .replace("tag = selected.tag", "tag = selected.tag seen = (exists other: Item in source | other.tag == selected.tag and selected.value == 3)")
+        .replace("i.tag == 30", "i.tag == 30 and i.seen");
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("i.tag == 30 and i.seen", "i.tag == 30 and not i.seen"),
+        false,
+    );
+    assert_direct_create(
+        &source.replace(
+            "i.value == 3 and i.tag == 30 and i.seen",
+            "i.value == 7 and i.tag == 70 and not i.seen",
+        ),
+        true,
+    );
+    let shadowed = source.replace(
+        "other: Item in source | other.tag == selected.tag and selected.value == 3",
+        "selected: Item in source | selected.value == 7",
+    );
+    assert_direct_create(&shadowed, true);
+    assert_direct_create(
+        &shadowed.replace(
+            "i.value == 3 and i.tag == 30",
+            "i.value == 7 and i.tag == 70",
+        ),
+        true,
+    );
+}
+
+#[test]
+fn scene_chosen_initializers_preserve_identity_boolean_and_enum_values() {
+    let source = chosen_initializer_scene()
+        .replace("module T", "module T enum Kind = first | second")
+        .replace("tag: int }", "tag: int origin: identity flag: bool kind: Kind }")
+        .replace("left.tag == 30", "left.tag == 30 and left.flag and left.kind == @first")
+        .replace("right.tag == 70", "right.tag == 70 and not right.flag and right.kind == @second")
+        .replace("tag = selected.tag", "tag = selected.tag origin = selected.id flag = selected.flag kind = selected.kind")
+        .replace("i.tag == 30", "i.tag == 30 and i.origin == left.id and i.id != left.id and i.flag and i.kind == @first");
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("i.origin == left.id", "i.origin == right.id"),
+        false,
+    );
+    assert_direct_create(
+        &source.replace("i.kind == @first", "i.kind == @second"),
+        false,
+    );
+}
+
+#[test]
+fn scene_chosen_initializers_delegation_keeps_scalar_scope_and_guards() {
+    let source = chosen_initializer_scene()
+        .replace("command copy() {", "command copy() requires true { Items::helper(2, 5) } command helper(a: int, b: int) requires a < b { Items::leaf(b, a) } command leaf(a: int, b: int) requires a == 5 {")
+        .replace("value = selected.value", "value = (selected.value + a - b)")
+        .replace("i.value == 3", "i.value == 6");
+    assert_direct_create(&source, true);
+    for (from, to) in [
+        ("requires true", "requires false"),
+        ("requires a < b", "requires a > b"),
+        ("requires a == 5", "requires a == 2"),
+    ] {
+        assert_direct_create(&source.replace(from, to), false);
+    }
+}
+
+#[test]
+fn scene_chosen_initializers_single_store_reads_each_event_pre_state() {
+    let source = choose_create_scene()
+        .replace(
+            "store archive: Item[1] store inbox: Item[0..1]",
+            "store inbox: Item[1..3]",
+        )
+        .replace("one Item in archive", "one Item in inbox")
+        .replace("source: archive", "source: inbox")
+        .replace("selected.value == 0", "selected.value == n")
+        .replace("value = n", "value = (selected.value + 1)")
+        .replace("sys.add(7)", "sys.add(0) sys.add(1)")
+        .replace("i.value == 7", "i.value == 2");
+    let ir = super::lower_source_file("chosen_single_store.ab", &source);
+    assert!(super::relational::try_check_scene_block_relational(&ir, &ir.scenes[0]).is_none());
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("sys.add(0) sys.add(1)", "sys.add(1) sys.add(0)"),
+        false,
+    );
+    assert_direct_create(
+        &source.replace("inbox: Item[1..3]", "inbox: Item[1..2]"),
+        false,
+    );
+}
+
+#[test]
+fn scene_chosen_initializers_empty_other_type_can_skip_but_cannot_fire() {
+    let source = choose_create_scene()
+        .replace(
+            "entity Item",
+            "entity Permit { value: int = 0 } entity Item",
+        )
+        .replace("source: Store<Item>", "source: Store<Permit>")
+        .replace("selected: Item", "selected: Permit")
+        .replace("archive: Item[1]", "archive: Permit[0]")
+        .replace("let old = one Item in archive where true", "")
+        .replace("assert old.value == 0", "")
+        .replace("value = n", "value = (selected.value + n)");
+    assert_direct_create(&source, false);
+    let skipped = source.replace("sys.add(7)", "sys.add(7) {lone}").replace(
+        "assert one i: Item in inbox | i.value == 7",
+        "assert not (exists i: Item in inbox | true)",
+    );
+    assert_direct_create(&skipped, true);
+    assert_direct_create(
+        &source.replace("archive: Permit[0]", "archive: Permit[1]"),
+        true,
+    );
+}
+
+#[test]
+fn scene_chosen_initializers_division_uses_only_the_selected_member() {
+    let source = chosen_initializer_scene()
+        .replace("right.value == 7", "right.value == 0")
+        .replace(
+            "where selected in source",
+            "where selected in source and selected.value > 0",
+        )
+        .replace(
+            "value = selected.value",
+            "value = (selected.tag / selected.value)",
+        )
+        .replace("i.value == 3", "i.value == 10");
+    assert_direct_create(&source, true);
+}
+
+#[test]
+fn scene_chosen_initializers_same_step_groups_preserve_selection_and_frames() {
+    let source = chosen_initializer_scene()
+        .replace("scene copied", "entity Flag { set: bool = true } system Flags(flags: Store<Flag>) { command mark() { create Flag in flags {} } } scene copied")
+        .replace("given {", "given { store flags: Flag[0..1] let flagger = Flags { flags: flags }")
+        .replace("when { sys.copy() }", "when { let a = sys.copy() let b = flagger.mark() assume a & b }")
+        .replace("then {", "then { assert one f: Flag in flags | f.set");
+    assert_direct_create(&source, true);
+    assert_direct_create(&source.replace("i.tag == 30", "i.tag == 70"), false);
+    assert_direct_create(
+        &source.replace("flags: Flag[0..1]", "flags: Flag[0]"),
+        false,
+    );
+}
+
+#[test]
+fn scene_chosen_initializers_preserve_existing_target_members() {
+    let source = chosen_initializer_scene()
+        .replace("inbox: Item[0..1]", "inbox: Item[1..2]")
+        .replace("let sys =", "let untouched = one Item in inbox where untouched.value == 9 and untouched.tag == 90 let sys =")
+        .replace("then {", "then { assert untouched.value == 9 assert untouched.tag == 90");
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("assert untouched.value == 9", "assert untouched.value == 3"),
+        false,
+    );
+    assert_direct_create(
+        &source.replace("inbox: Item[1..2]", "inbox: Item[1]"),
+        false,
+    );
+}
+
+#[test]
+fn scene_chosen_initializers_empty_selection_keeps_payload_enum_types() {
+    let source = r"
+module T
+enum Kind = number { value: int } | absent
+entity Permit { kind: Kind }
+entity Item { kind: Kind }
+system Items(source: Store<Permit>, target: Store<Item>) {
+ command copy() { choose selected: Permit where selected in source {
+  create Item in target { kind = selected.kind }
+ } }
+}
+scene empty {
+ given { store archive: Permit[0] store inbox: Item[0..1]
+  let sys = Items { source: archive, target: inbox } }
+ when { sys.copy() {lone} }
+ then { assert not (exists i: Item in inbox | true) }
+}
+";
+    assert_direct_create(source, true);
+    assert_direct_create(&source.replace("sys.copy() {lone}", "sys.copy()"), false);
 }

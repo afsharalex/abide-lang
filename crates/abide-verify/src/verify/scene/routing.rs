@@ -3,6 +3,7 @@ use super::{IRProgram, IRScene, VerificationResult};
 
 mod batch;
 mod calls;
+mod selection;
 
 /// Multi-store activation supports explicit creates and deterministic
 /// same-instance delegation. Other shapes retain an unsupported diagnostic.
@@ -109,6 +110,12 @@ fn create_targets(
     {
         return None;
     }
+    let bound = match leaf.body.as_slice() {
+        [IRAction::Choose { var, entity, .. }] => {
+            std::collections::HashMap::from([(var.clone(), entity.clone())])
+        }
+        _ => std::collections::HashMap::new(),
+    };
     calls::creation_body(leaf)
         .iter()
         // creation_path has already checked every non-create effect.
@@ -124,7 +131,7 @@ fn create_targets(
             };
             if fields
                 .iter()
-                .any(|field| !supported(&field.value, &leaf.params))
+                .any(|field| !command_expr_supported(&field.value, &leaf.params, &ranges, &bound))
             {
                 return None;
             }
@@ -435,6 +442,20 @@ fn bind_boolean(
     expr: &super::IRExpr,
     params: &mut std::collections::HashMap<String, super::SmtValue>,
 ) -> super::IRExpr {
+    bind_value(
+        super::SmtValue::Bool(value),
+        crate::ir::types::IRType::Bool,
+        expr,
+        params,
+    )
+}
+
+fn bind_value(
+    value: super::SmtValue,
+    ty: crate::ir::types::IRType,
+    expr: &super::IRExpr,
+    params: &mut std::collections::HashMap<String, super::SmtValue>,
+) -> super::IRExpr {
     // Internal IR name; avoid even a synthetic parameter collision.
     let mut index = params.len();
     let name = loop {
@@ -444,10 +465,10 @@ fn bind_boolean(
         }
         index += 1;
     };
-    params.insert(name.clone(), super::SmtValue::Bool(value));
+    params.insert(name.clone(), value);
     super::IRExpr::Var {
         name,
-        ty: crate::ir::types::IRType::Bool,
+        ty,
         span: super::expr_span(expr),
     }
 }
@@ -457,33 +478,50 @@ fn materialize_store_queries(
     ctx: &CommandExprCtx<'_>,
     params: &mut std::collections::HashMap<String, super::SmtValue>,
 ) -> Result<super::IRExpr, String> {
-    use crate::ir::types::IRExpr;
+    map_initializer_reads(expr, &mut |read, ty| {
+        let value = super::encode_prop_expr_with_ctx(
+            ctx.pool,
+            ctx.vctx,
+            ctx.defs,
+            ctx.property,
+            read,
+            ctx.step,
+        )?;
+        Ok(bind_value(
+            super::SmtValue::Bool(value),
+            ty.clone(),
+            read,
+            params,
+        ))
+    })
+}
+
+/// Keep arithmetic and constructors in the transition encoder. Only external
+/// pre-state reads are replaced, using the caller's binding context.
+fn map_initializer_reads(
+    expr: &super::IRExpr,
+    read: &mut impl FnMut(&super::IRExpr, &crate::ir::types::IRType) -> Result<super::IRExpr, String>,
+) -> Result<super::IRExpr, String> {
+    use crate::ir::types::{IRExpr, IRType};
     let mut result = expr.clone();
     match &mut result {
         IRExpr::Forall { .. }
         | IRExpr::Exists { .. }
         | IRExpr::One { .. }
         | IRExpr::Lone { .. } => {
-            let value = super::encode_prop_expr_with_ctx(
-                ctx.pool,
-                ctx.vctx,
-                ctx.defs,
-                ctx.property,
-                expr,
-                ctx.step,
-            )?;
-            result = bind_boolean(value, expr, params);
+            result = read(expr, &IRType::Bool)?;
+        }
+        IRExpr::Field { ty, .. } | IRExpr::Index { ty, .. } => {
+            result = read(expr, ty)?;
         }
         IRExpr::BinOp { left, right, .. } => {
-            **left = materialize_store_queries(left, ctx, params)?;
-            **right = materialize_store_queries(right, ctx, params)?;
+            **left = map_initializer_reads(left, read)?;
+            **right = map_initializer_reads(right, read)?;
         }
-        IRExpr::UnOp { operand, .. } => {
-            **operand = materialize_store_queries(operand, ctx, params)?
-        }
+        IRExpr::UnOp { operand, .. } => **operand = map_initializer_reads(operand, read)?,
         IRExpr::Ctor { args, .. } => {
             for (_, arg) in args {
-                *arg = materialize_store_queries(arg, ctx, params)?;
+                *arg = map_initializer_reads(arg, read)?;
             }
         }
         _ => {}

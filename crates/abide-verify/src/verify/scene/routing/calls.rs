@@ -69,7 +69,7 @@ fn delegated_argument_supported(
     }
 }
 
-/// A single selection may guard a create-only body independent of its witness.
+/// A single selection may bind a witness throughout a create-only body.
 /// Its filter is validated as an existential query before this body is prepared.
 pub(super) fn creation_body(action: &IRSystemAction) -> &[IRAction] {
     match action.body.as_slice() {
@@ -198,12 +198,28 @@ pub(super) fn prepare_delegation(
         } else {
             prepared.params.clone_from(&frame.params);
             prepared.body = creation_body(frame).to_vec();
-            if let Some(selection) = creation_selection(frame) {
-                guards.push(super::super::encode_prop_expr_with_ctx(
-                    ctx.pool, ctx.vctx, ctx.defs, &property, &selection, ctx.step,
+            if let [IRAction::Choose {
+                var,
+                entity,
+                filter,
+                ..
+            }] = frame.body.as_slice()
+            {
+                guards.push(super::selection::prepare(
+                    var,
+                    entity,
+                    filter,
+                    &mut prepared.body,
+                    &frame_ctx,
+                    &mut locals,
                 )?);
+            } else {
+                super::materialize_create_initializers(
+                    &mut prepared.body,
+                    &frame_ctx,
+                    &mut locals,
+                )?;
             }
-            super::materialize_create_initializers(&mut prepared.body, &frame_ctx, &mut locals)?;
         }
     }
     prepared.guard = super::bind_boolean(
@@ -225,6 +241,113 @@ mod tests {
         property::PropertyCtx,
         smt::{self, AbideSolver, SatResult},
     };
+
+    #[test]
+    fn scene_chosen_initializers_bind_one_active_pre_state_member() {
+        let ir = crate::verify::tests::lower_source_file(
+            "chosen.ab",
+            r"
+module T
+entity Item { value: int tag: int }
+system Items {
+ command copy() { choose selected: Item where selected.value > 0 {
+  create Item { value = selected.value tag = selected.tag }
+  create Item { value = selected.value tag = selected.tag }
+ } }
+}
+",
+        );
+        let pool = harness::create_slot_pool_with_systems(
+            &ir.entities,
+            &HashMap::from([("Item".to_owned(), 2)]),
+            1,
+            &ir.systems,
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = DefEnv::from_ir(&ir);
+        let property = PropertyCtx::new();
+        for (step, first, second, expected) in [
+            (0, (3, 30), (3, 30), SatResult::Sat),
+            (0, (7, 70), (7, 70), SatResult::Sat),
+            (0, (3, 70), (3, 70), SatResult::Unsat),
+            (0, (3, 30), (7, 70), SatResult::Unsat),
+            (1, (7, 70), (7, 70), SatResult::Unsat),
+            (1, (9, 90), (9, 90), SatResult::Sat),
+        ] {
+            let ctx = CommandExprCtx {
+                pool: &pool,
+                vctx: &vctx,
+                defs: &defs,
+                property: &property,
+                step,
+            };
+            let mut params = HashMap::new();
+            let prepared =
+                prepare_delegation(&[&ir.systems[0].actions[0]], &ctx, &mut params).unwrap();
+            let solver = AbideSolver::new();
+            for (slot, t, active, value, tag) in [
+                (0, 0, true, 3, 30),
+                (1, 0, true, 7, 70),
+                (0, 1, true, 9, 90),
+                (1, 1, false, 7, 70),
+            ] {
+                for (actual, expected) in [
+                    (
+                        pool.active_at("Item", slot, t).unwrap(),
+                        smt::bool_val(active),
+                    ),
+                    (
+                        pool.field_at("Item", slot, "value", t).unwrap(),
+                        smt::int_val(value),
+                    ),
+                    (
+                        pool.field_at("Item", slot, "tag", t).unwrap(),
+                        smt::int_val(tag),
+                    ),
+                ] {
+                    solver.assert(smt::smt_eq(actual, &expected).unwrap());
+                }
+            }
+            solver.assert(
+                harness::try_encode_guard_expr(
+                    &pool,
+                    &vctx,
+                    &prepared.guard,
+                    &params,
+                    &HashMap::new(),
+                    step,
+                )
+                .unwrap(),
+            );
+            let mut values_ctx = PropertyCtx::new();
+            values_ctx.locals = params;
+            for (effect, pair) in prepared.body.iter().zip([first, second]) {
+                let IRAction::Create { fields, .. } = effect else {
+                    panic!("create")
+                };
+                for (field, expected) in fields.iter().zip([pair.0, pair.1]) {
+                    let (value, constraints) = crate::verify::property::encode_prop_value_with_ctx(
+                        &pool,
+                        &vctx,
+                        &defs,
+                        &values_ctx,
+                        &field.value,
+                        step,
+                    )
+                    .unwrap();
+                    for constraint in constraints {
+                        solver.assert(constraint);
+                    }
+                    solver.assert(smt::smt_eq(&value, &smt::int_val(expected)).unwrap());
+                }
+            }
+            assert_eq!(
+                solver.check(),
+                expected,
+                "step {step}: {first:?}, {second:?}"
+            );
+        }
+    }
 
     fn calls_ir() -> crate::ir::types::IRProgram {
         crate::verify::tests::lower_source_file(
