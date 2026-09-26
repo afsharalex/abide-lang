@@ -87,7 +87,7 @@ fn ambiguous_activation_scene() -> String {
 fn unsupported_activation_scene() -> String {
     ambiguous_activation_scene().replace(
         "command add() { create Item in left {} }",
-        "command make() { create Item in left {} } command add() { Items::make() }",
+        "command make() { create Item in left {} create Item in left {} } command add() { Items::make() }",
     )
 }
 
@@ -507,6 +507,7 @@ entity Item { present: bool = true }
 entity Flag { present: bool = true }
 system Items(target: Store<Item>) {
  command add() requires (not (exists i: Item in target | true)) { create Item in target {} }
+
 }
 system Flags(target: Store<Flag>) {
  command add() { create Flag in target { present = (not (exists f: Flag in target | true)) } }
@@ -525,4 +526,145 @@ scene grouped {
         &source.replace("f.present == true", "f.present == false"),
         false,
     );
+    let delegated = source
+        .replace("create Item in target {} }", "create Item in target {} } command forward() { Items::add() }")
+        .replace("create Flag in target { present = (not (exists f: Flag in target | true)) } }", "create Flag in target { present = (not (exists f: Flag in target | true)) } } command forward() { Flags::add() }")
+        .replace("items.add()", "items.forward()").replace("flags.add()", "flags.forward()");
+    assert_direct_create(&delegated, true);
+    assert_direct_create(
+        &delegated.replace("f.present == true", "f.present == false"),
+        false,
+    );
+}
+
+fn nested_create_scene() -> String {
+    direct_create_scene().replace(
+        "command add() { create Item in target {} }",
+        "command make(value: int) requires value > 0 { create Item in target { present = (value == 7) } } command add() { Items::make(7) }",
+    )
+}
+
+#[test]
+fn scene_nested_create_uses_called_instances_store_and_arguments() {
+    assert_direct_create(&nested_create_scene(), true);
+}
+
+#[test]
+fn scene_nested_create_cannot_borrow_capacity() {
+    assert_direct_create(
+        &nested_create_scene().replace("available.add()", "empty.add()"),
+        false,
+    );
+    assert_direct_create(
+        &nested_create_scene()
+            .replace("left: Item[0]", "left: Item[0..1]")
+            .replace("right: Item[0..1]", "right: Item[1]"),
+        false,
+    );
+}
+
+#[test]
+fn scene_nested_create_preserves_caller_and_callee_guards() {
+    assert_direct_create(
+        &nested_create_scene().replace("command add() {", "command add() requires false {"),
+        false,
+    );
+    assert_direct_create(
+        &nested_create_scene().replace("requires value > 0", "requires value > 8"),
+        false,
+    );
+}
+
+#[test]
+fn scene_nested_create_keeps_store_queries_in_the_same_instance_pre_state() {
+    let source = nested_create_scene()
+        .replace("left: Item[0]", "left: Item[1]")
+        .replace(
+            "assert not (exists i: Item in left | true)",
+            "assert one i: Item in left | i.present == true",
+        )
+        .replace(
+            "requires value > 0",
+            "requires value > 0 requires (not (exists i: Item in target | true))",
+        )
+        .replace(
+            "present = (value == 7)",
+            "present = ((value == 7) and not (exists i: Item in target | true))",
+        );
+    assert_direct_create(&source, true);
+}
+
+#[test]
+fn scene_nested_create_scopes_each_call_frame_and_checks_intermediate_guards() {
+    let source = direct_create_scene().replace(
+        "command add() { create Item in target {} }",
+        "command make(a: int, b: int) requires a < b { create Item in target { present = (a == 7 and b == 9) } } command middle(a: int, b: int) requires a > b { Items::make(b, a) } command add() { Items::middle(9, 7) }",
+    );
+    assert_direct_create(&source, true);
+    assert_direct_create(&source.replace("requires a > b", "requires a < b"), false);
+    assert_direct_create(
+        &source.replace("Items::make(b, a)", "Items::make(a, b)"),
+        false,
+    );
+}
+
+#[test]
+fn scene_nested_create_preserves_instance_wiring_offsets_and_fixed_capacity() {
+    for source in [
+        nested_create_scene()
+            .replace("target", "destination")
+            .replace("left", "archive")
+            .replace("right", "inbox"),
+        nested_create_scene().replace(
+            "store left: Item[0] store right: Item[0..1]",
+            "store right: Item[0..1] store left: Item[0]",
+        ),
+        nested_create_scene()
+            .replace("left: Item[0]", "left: Item[1]")
+            .replace(
+                "assert not (exists i: Item in left | true)",
+                "assert one i: Item in left | i.present == true",
+            ),
+    ] {
+        assert_direct_create(&source, true);
+    }
+    let two = nested_create_scene()
+        .replace("left: Item[0]", "left: Item[0..1]")
+        .replace(
+            "when { available.add() }",
+            "when { available.add() empty.add() }",
+        )
+        .replace(
+            "assert not (exists i: Item in left | true)",
+            "assert one i: Item in left | i.present == true",
+        );
+    assert_direct_create(&two, true);
+    assert_direct_create(&two.replace("empty.add()", "available.add()"), false);
+    assert_direct_create(
+        &nested_create_scene().replace("target: right", "target: left"),
+        false,
+    );
+}
+
+#[test]
+fn scene_nested_create_rejects_cross_system_wiring_and_referenced_results() {
+    let cross_system = direct_create_scene().replace(
+        "system Items(target: Store<Item>) { command add() { create Item in target {} } }",
+        "system Other(target: Store<Item>) { command make() { create Item in target {} } } system Items(target: Store<Item>) { command add() { Other::make() } }",
+    );
+    let referenced = nested_create_scene()
+        .replace("available.add()", "let made = available.add()")
+        .replace("then {", "then { assert made.present == true");
+    for source in [&cross_system, &referenced] {
+        for backend in ["default", "SMT", "relational"] {
+            assert_activation_routing_rejected(source, backend);
+        }
+    }
+}
+
+#[test]
+fn scene_nested_create_native_backend_declines_to_smt() {
+    use super::*;
+    let ir = lower_source_file("nested_native.ab", &nested_create_scene());
+    assert!(relational::try_check_scene_block_relational(&ir, &ir.scenes[0]).is_none());
 }

@@ -285,8 +285,16 @@ the state immediately before that event, so a later event sees earlier
 activations. Nested queries use the same instance's store bindings.
 Return expressions currently support only the scalar forms.
 
-**Current limits:** multi-store activation through nested or compound commands,
-with helper calls or other unsupported expressions, without an explicit target,
+A command may also delegate to another command in the same system instance,
+through a finite chain with one call per body and one final explicit create.
+Every caller and callee guard must hold. Arguments are evaluated in the caller's
+scope before binding the callee's parameters; guards and store queries read the
+event's pre-state throughout the chain. Delegation currently accepts scalar
+arguments and commands without return expressions.
+
+**Current limits:** multi-store activation through cross-system delegation or
+compound bodies, with function/predicate calls or other unsupported expressions,
+without an explicit target,
 or with a referenced creation-result binding reports
 `SCENE UNKNOWN` with an unsupported-routing diagnostic. Events with `{no}` or
 `{0}` do not run and do not trigger this limitation. Single-store activation

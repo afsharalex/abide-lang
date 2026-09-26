@@ -1,8 +1,10 @@
 //! Scene activation support checks shared by backend entry points.
 use super::{IRProgram, IRScene, VerificationResult};
 
-/// Multi-store activation currently supports direct explicit creates with
-/// known instance wiring. Other shapes retain an unsupported diagnostic.
+mod calls;
+
+/// Multi-store activation supports explicit creates and deterministic
+/// same-instance delegation. Other shapes retain an unsupported diagnostic.
 /// Inspect potentially firing events only; this is a structural support check,
 /// not a claim that any particular branch or guard is reachable.
 pub(in crate::verify) fn unsupported_activation_routing(
@@ -32,7 +34,7 @@ pub(in crate::verify) fn unsupported_activation_routing(
                     .filter(|store| store.entity_type == entity)
                     .map(|store| store.name.as_str())
                     .collect::<Vec<_>>();
-                if stores.len() > 1 && direct_create_target(scene, event, system, step).is_none() {
+                if stores.len() > 1 && create_target(scene, event, system, step).is_none() {
                     return Some(VerificationResult::SceneUnknown {
                         name: scene.name.clone(),
                         reason: format!("unsupported scene activation routing: `{}::{}` may create `{entity}`, which has multiple stores ({}); target-store activation is not yet supported for this scene",
@@ -47,35 +49,36 @@ pub(in crate::verify) fn unsupported_activation_routing(
     None
 }
 
-/// Resolve only a direct explicit create with unambiguous instance wiring.
+/// Resolve the sole explicit create reached by same-instance delegation.
 /// Compound creation and references to the created result need separate support.
-fn direct_create_target(
+fn create_target(
     scene: &IRScene,
     event: &super::IRSceneEvent,
     system: &super::IRSystem,
     action: &super::IRSystemAction,
 ) -> Option<(String, std::ops::Range<usize>)> {
     use crate::ir::types::IRAction;
+    let path = calls::creation_path(system, action)?;
+    let leaf = path.last()?;
     let [IRAction::Create {
         entity,
         store: Some(parameter),
         fields,
-    }] = action.body.as_slice()
+    }] = leaf.body.as_slice()
     else {
         return None;
     };
     let ranges = command_store_ranges(scene, event, system)?;
-    let supported = |expr| {
-        command_expr_supported(
-            expr,
-            &action.params,
-            &ranges,
-            &std::collections::HashMap::new(),
-        )
+    let supported = |expr, params: &[_]| {
+        command_expr_supported(expr, params, &ranges, &std::collections::HashMap::new())
     };
     if !system.let_bindings.is_empty()
-        || !supported(&action.guard)
-        || fields.iter().any(|field| !supported(&field.value))
+        || path
+            .iter()
+            .any(|frame| !supported(&frame.guard, &frame.params))
+        || fields
+            .iter()
+            .any(|field| !supported(&field.value, &leaf.params))
         || action
             .return_expr
             .as_ref()
@@ -201,16 +204,14 @@ pub(in crate::verify) fn needs_smt_activation_routing(ir: &IRProgram, scene: &IR
                     .iter()
                     .filter(|action| action.name == event.event)
                     .any(|action| {
-                        direct_create_target(scene, event, system, action).is_some_and(
-                            |(entity, _)| {
-                                scene
-                                    .stores
-                                    .iter()
-                                    .filter(|store| store.entity_type == entity)
-                                    .count()
-                                    > 1
-                            },
-                        )
+                        create_target(scene, event, system, action).is_some_and(|(entity, _)| {
+                            scene
+                                .stores
+                                .iter()
+                                .filter(|store| store.entity_type == entity)
+                                .count()
+                                > 1
+                        })
                     })
             })
     })
@@ -228,7 +229,7 @@ pub(super) fn constrain_event_activation(
         .iter()
         .find(|system| system.name == event.system)
     {
-        if let Some((entity, range)) = direct_create_target(ctx.scene, event, system, action) {
+        if let Some((entity, range)) = create_target(ctx.scene, event, system, action) {
             return super::smt::bool_and(&[
                 &formula,
                 &restrict_activation_to_store(ctx.pool, &entity, range, step),
@@ -299,6 +300,7 @@ fn command_store_ranges(
     Some(ranges)
 }
 
+#[derive(Clone, Copy)]
 struct CommandExprCtx<'a> {
     pool: &'a super::harness::SlotPool,
     vctx: &'a super::VerifyContext,
@@ -307,12 +309,34 @@ struct CommandExprCtx<'a> {
     step: usize,
 }
 
+fn bind_boolean(
+    value: super::Bool,
+    expr: &super::IRExpr,
+    params: &mut std::collections::HashMap<String, super::SmtValue>,
+) -> super::IRExpr {
+    // Internal IR name; avoid even a synthetic parameter collision.
+    let mut index = params.len();
+    let name = loop {
+        let name = format!("$scene_query_{index}");
+        if !params.contains_key(&name) {
+            break name;
+        }
+        index += 1;
+    };
+    params.insert(name.clone(), super::SmtValue::Bool(value));
+    super::IRExpr::Var {
+        name,
+        ty: crate::ir::types::IRType::Bool,
+        span: super::expr_span(expr),
+    }
+}
+
 fn materialize_store_queries(
     expr: &super::IRExpr,
     ctx: &CommandExprCtx<'_>,
     params: &mut std::collections::HashMap<String, super::SmtValue>,
 ) -> Result<super::IRExpr, String> {
-    use crate::ir::types::{IRExpr, IRType};
+    use crate::ir::types::IRExpr;
     let mut result = expr.clone();
     match &mut result {
         IRExpr::Forall { .. }
@@ -327,21 +351,7 @@ fn materialize_store_queries(
                 expr,
                 ctx.step,
             )?;
-            // This name is internal IR only; avoid even a synthetic parameter collision.
-            let mut index = params.len();
-            let name = loop {
-                let name = format!("$scene_query_{index}");
-                if !params.contains_key(&name) {
-                    break name;
-                }
-                index += 1;
-            };
-            params.insert(name.clone(), super::SmtValue::Bool(value));
-            result = IRExpr::Var {
-                name,
-                ty: IRType::Bool,
-                span: super::expr_span(expr),
-            };
+            result = bind_boolean(value, expr, params);
         }
         IRExpr::BinOp { left, right, .. } => {
             **left = materialize_store_queries(left, ctx, params)?;
@@ -378,7 +388,7 @@ pub(super) fn prepare_command_queries(
     else {
         return Ok(prepared);
     };
-    if direct_create_target(ctx.scene, event, system, action).is_none() {
+    if create_target(ctx.scene, event, system, action).is_none() {
         return Ok(prepared);
     }
     let ranges = command_store_ranges(ctx.scene, event, system)
@@ -392,6 +402,11 @@ pub(super) fn prepare_command_queries(
         property: &property,
         step,
     };
+    let path = calls::creation_path(system, action)
+        .ok_or_else(|| "scene command delegation is unsupported".to_owned())?;
+    if path.len() > 1 {
+        return calls::prepare_delegation(&path, &expr_ctx, params);
+    }
     prepared.guard = materialize_store_queries(&action.guard, &expr_ctx, params)?;
     if let [crate::ir::types::IRAction::Create { fields, .. }] = prepared.body.as_mut_slice() {
         for field in fields {
@@ -599,7 +614,7 @@ scene selected {
 module T
 entity Item { present: bool = true }
 system Items(left: Store<Item>, right: Store<Item>) {
-  command make() { create Item in left {} }
+  command make() { create Item in left {} create Item in left {} }
   command add() { Items::make() }
 }
 scene blocked {
