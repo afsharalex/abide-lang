@@ -1265,3 +1265,210 @@ fn scene_repeated_create_optional_event_can_skip_an_exhausted_target() {
     );
     assert_direct_create(&source, true);
 }
+
+fn mixed_create_scene() -> &'static str {
+    r"
+module T
+entity Item { identity id value: int = 0 }
+entity Marker { done: bool = false action mark() requires not done { done' = true } }
+system Items(target: Store<Item>) {
+ command add(m: Marker) { m.mark() create Item in target { value = 7 } }
+}
+scene selected {
+ given { store archive: Item[1] store inbox: Item[0..1] store markers: Marker[1]
+   let marker = one Marker in markers where true let sys = Items { target: inbox } }
+ when { sys.add(marker) }
+ then { assert marker.done assert one i: Item in archive | i.value == 0
+   assert one i: Item in inbox | i.value == 7 }
+}
+"
+}
+
+#[test]
+fn scene_mixed_create_updates_the_given_member_and_activates_its_target_store() {
+    assert_direct_create(mixed_create_scene(), true);
+}
+
+#[test]
+fn scene_mixed_create_cannot_borrow_capacity_from_another_store() {
+    let source = mixed_create_scene()
+        .replace("archive: Item[1]", "archive: Item[0..2]")
+        .replace("inbox: Item[0..1]", "inbox: Item[0]");
+    let source = format!(
+        "{} then {{ assert marker.done }} }}",
+        source.split("then {").next().unwrap()
+    );
+    assert_direct_create(&source, false);
+}
+
+#[test]
+fn scene_mixed_repeated_create_keeps_the_update_and_distinct_activations() {
+    let source = mixed_create_scene()
+        .replace(
+            "create Item in target { value = 7 }",
+            "create Item in target { value = 7 } create Item in target { value = 9 }",
+        )
+        .replace("inbox: Item[0..1]", "inbox: Item[0..2]")
+        .replace(
+            "then {",
+            "then { assert one i: Item in inbox | i.value == 9",
+        );
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("inbox: Item[0..2]", "inbox: Item[0..1]"),
+        false,
+    );
+}
+
+#[test]
+fn scene_mixed_create_preserves_command_and_action_guards() {
+    assert_direct_create(
+        &mixed_create_scene().replace(
+            "command add(m: Marker) {",
+            "command add(m: Marker) requires false {",
+        ),
+        false,
+    );
+    assert_direct_create(
+        &mixed_create_scene().replace("requires not done", "requires done"),
+        false,
+    );
+    assert_direct_create(
+        &mixed_create_scene().replace("inbox: Item[0..1]", "inbox: Item[1]"),
+        false,
+    );
+}
+
+#[test]
+fn scene_mixed_create_updates_only_the_passed_member_with_scalar_arguments() {
+    let source = mixed_create_scene()
+        .replace(
+            "action mark() requires not done { done' = true }",
+            "action mark(n: int) requires n > 0 { done' = (n == 7) }",
+        )
+        .replace("command add(m: Marker)", "command add(m: Marker, n: int)")
+        .replace("m.mark()", "m.mark(n)")
+        .replace("sys.add(marker)", "sys.add(marker, 7)")
+        .replace(
+            "store markers:",
+            "store other: Marker[1] let untouched = one Marker in other where true store markers:",
+        )
+        .replace("then {", "then { assert not untouched.done");
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("sys.add(marker, 7)", "sys.add(marker, 8)"),
+        false,
+    );
+    assert_direct_create(
+        &source.replace("sys.add(marker, 7)", "sys.add(marker, 0)"),
+        false,
+    );
+    assert_direct_create(
+        &source.replace("assert not untouched.done", "assert untouched.done"),
+        false,
+    );
+}
+
+#[test]
+fn scene_mixed_create_queries_read_the_pre_state_in_either_body_order() {
+    let source = mixed_create_scene()
+        .replace("value: int = 0", "value: int = 0 seen: bool = false")
+        .replace(
+            "target: Store<Item>",
+            "target: Store<Item>, marks: Store<Marker>",
+        )
+        .replace("target: inbox", "target: inbox, marks: markers")
+        .replace(
+            "value = 7",
+            "value = 7 seen = (exists observed: Marker in marks | observed.done)",
+        )
+        .replace("then {", "then { assert all i: Item in inbox | not i.seen");
+    for source in [
+        source.clone(),
+        source
+            .replace("m.mark() create", "create")
+            .replace("observed.done) }", "observed.done) } m.mark()"),
+    ] {
+        assert_direct_create(&source, true);
+        assert_direct_create(&source.replace("| not i.seen", "| i.seen"), false);
+    }
+}
+
+#[test]
+fn scene_mixed_create_single_store_uses_smt_and_optional_skip_keeps_the_member() {
+    let source = mixed_create_scene()
+        .replace("store archive: Item[1]", "")
+        .replace("assert one i: Item in archive | i.value == 0", "");
+    let ir = super::lower_source_file("mixed_single.ab", &source);
+    assert!(super::relational::try_check_scene_block_relational(&ir, &ir.scenes[0]).is_none());
+    assert_direct_create(&source, true);
+    let source = source
+        .replace("inbox: Item[0..1]", "inbox: Item[0]")
+        .replace("sys.add(marker)", "sys.add(marker) {lone}");
+    let source = format!(
+        "{} then {{ assert not marker.done }} }}",
+        source.split("then {").next().unwrap()
+    );
+    assert_direct_create(&source, true);
+}
+
+#[test]
+fn scene_mixed_create_supports_same_step_groups_with_other_entity_types() {
+    let source = mixed_create_scene().replace("scene selected", "entity Flag { set: bool = true } system Flags(flags: Store<Flag>) { command mark() { create Flag in flags {} } } scene selected")
+        .replace("given {", "given { store flags: Flag[0..1] let flagger = Flags { flags: flags }")
+        .replace("when { sys.add(marker) }", "when { let a = sys.add(marker) let b = flagger.mark() assume a & b }")
+        .replace("then {", "then { assert one f: Flag in flags | f.set");
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("flags: Flag[0..1]", "flags: Flag[0]"),
+        false,
+    );
+}
+
+#[test]
+fn scene_mixed_create_rejects_overlapping_updates_delegation_and_result_bindings() {
+    let sources = [
+        mixed_create_scene().replace("m.mark()", "m.mark() m.mark()"),
+        mixed_create_scene()
+            .replace(
+                "command add(m: Marker)",
+                "command inner(m: Marker) { m.mark() } command add(m: Marker)",
+            )
+            .replace("m.mark() create", "Items::inner(m) create"),
+        mixed_create_scene()
+            .replace(
+                "when { sys.add(marker) }",
+                "when { let made = sys.add(marker) }",
+            )
+            .replace("then {", "then { assert made.value == 7"),
+        mixed_create_scene().replace(
+            "command add(m: Marker)",
+            "command add(m: Marker) { Items::inner(m) } command inner(m: Marker)",
+        ),
+        mixed_create_scene()
+            .replace(
+                "value: int = 0",
+                "value: int = 0 action touch() { value' = 1 }",
+            )
+            .replace("command add(m: Marker)", "command add(m: Item)")
+            .replace("m.mark()", "m.touch()")
+            .replace("sys.add(marker)", "sys.add(old)")
+            .replace(
+                "let marker =",
+                "let old = one Item in archive where true let marker =",
+            ),
+    ];
+    for source in sources {
+        for backend in ["default", "SMT", "relational"] {
+            assert_activation_routing_rejected(&source, backend);
+        }
+    }
+}
+
+#[test]
+fn scene_mixed_create_receiver_parameter_can_shadow_an_entity_name() {
+    let source = mixed_create_scene()
+        .replace("m: Marker", "Item: Marker")
+        .replace("m.mark()", "Item.mark()");
+    assert_direct_create(&source, true);
+}

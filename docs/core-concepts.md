@@ -301,7 +301,16 @@ pre-state; a create cannot observe another create from that event. The whole
 command takes one atomic step. These compound scenes use SMT checking even when
 each entity type has only one store.
 
-For commands with a single create, `let made = instance.add()` can bind the member activated
+A direct command may combine creates with entity actions on explicitly passed
+entity parameters, such as `m.mark()`. Each updated entity type must differ
+from every created type and may have only one action in that command. Action
+arguments use the scalar forms above; reference arguments are not supported.
+The entity action's guard must hold, and unselected members keep their state.
+Initializer queries still read the event's pre-state, regardless of whether the
+action appears before or after the create. These mixed scenes use SMT checking,
+including when there is only one store per type.
+
+For commands consisting of a single create, `let made = instance.add()` can bind the member activated
 by one mandatory firing (`{one}`, the default, or `{1}`). The binding follows
 the actual inactive slot selected in the target store, even when that store
 already contains members. It does not allocate another member. Assertions can
@@ -310,10 +319,12 @@ A consuming event must occur strictly after the creating event. These referenced
 results use SMT checking, including scenes with only one store.
 
 **Current limits:** multi-store activation through cross-system delegation or
-mixed action bodies, with function/predicate calls or other unsupported expressions,
+other mixed action bodies (including create/update of the same entity type,
+multiple updates of one type, or nested selection/calls), with function/predicate
+calls or other unsupported expressions,
 or without an explicit target reports `SCENE UNKNOWN` with an
 unsupported-routing diagnostic. Referenced results from explicitly wired creates
-with multiple creates, optional, repeated or exclusive-choice firings,
+with multiple creates or mixed bodies, optional, repeated or exclusive-choice firings,
 multiple implementing clauses, or references from the initial `given` state are
 also unsupported.
 Unreferenced events with `{no}` or `{0}` do not run and do not trigger the routing

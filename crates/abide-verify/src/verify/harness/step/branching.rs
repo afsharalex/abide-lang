@@ -8,6 +8,48 @@ mod extern_parameter_tests {
     use crate::verify::smt::{AbideSolver, SatResult};
 
     #[test]
+    fn legacy_apply_receiver_prefers_the_declared_parameter_type() {
+        let ir = crate::verify::tests::lower_source_file(
+            "receiver.ab",
+            r"
+module T
+entity Item { value: int = 0 }
+entity Marker { done: bool = false action mark() { done' = true } }
+system Items(target: Store<Item>) {
+ command add(Item: Marker) { Item.mark() create Item in target {} }
+}
+",
+        );
+        let event = &ir.systems[0].actions[0];
+        let pool = create_slot_pool_with_systems(
+            &ir.entities,
+            &HashMap::from([("Item".to_owned(), 1), ("Marker".to_owned(), 1)]),
+            1,
+            &ir.systems,
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let scope = step_scope_metadata(&ir.systems, event);
+        let state = LegacyStepState::new(event, None, 0, &scope);
+        let ctx = LegacyActionCtx {
+            step: StepEncodingCtx {
+                pool: &pool,
+                vctx: &vctx,
+                entities: &ir.entities,
+                all_systems: &ir.systems,
+                step: 0,
+                depth: 0,
+            },
+            scope: &scope,
+        };
+        assert_eq!(
+            resolve_legacy_apply_entity(&ctx, &state, "Item", "mark")
+                .unwrap()
+                .name,
+            "Marker"
+        );
+    }
+
+    #[test]
     fn float_legacy_choose_binding_is_constrained_to_selected_value() {
         let eq = smt_value_eq(&smt::float_lit(1.0), &smt::float_lit(2.0))
             .expect("float binding equality");
@@ -1093,16 +1135,15 @@ fn resolve_legacy_apply_entity<'a>(
     target: &str,
     transition: &str,
 ) -> Result<&'a IREntity, String> {
+    // An explicit receiver binding shadows a type with the same spelling.
+    let entity_name = match state.var_to_entity.get(target) {
+        Some(name) => name.as_str(),
+        None => target,
+    };
     ctx.step
         .entities
         .iter()
-        .find(|entity| entity.name == *target)
-        .or_else(|| {
-            state
-                .var_to_entity
-                .get(target)
-                .and_then(|name| ctx.step.entities.iter().find(|entity| entity.name == *name))
-        })
+        .find(|entity| entity.name == entity_name)
         .or_else(|| {
             let matches: Vec<_> = ctx
                 .step

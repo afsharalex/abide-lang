@@ -17,7 +17,7 @@ pub(super) fn creation_path<'a>(
         }
         path.push(current);
         match current.body.as_slice() {
-            body if create_only(body) => {
+            _ if supported_leaf(current) => {
                 if path.len() > 1 && current.return_expr.is_some() {
                     return None;
                 }
@@ -54,11 +54,42 @@ pub(super) fn creation_path<'a>(
     }
 }
 
-fn create_only(body: &[IRAction]) -> bool {
-    !body.is_empty()
-        && body
-            .iter()
-            .all(|action| matches!(action, IRAction::Create { .. }))
+// The ordinary Apply encoder frames all other members of its entity type.
+// Keep each updated type separate from creates and other updates so those
+// frames cannot conflict with another effect in the same command.
+fn supported_leaf(action: &IRSystemAction) -> bool {
+    let created: std::collections::HashSet<_> = action
+        .body
+        .iter()
+        .filter_map(|effect| match effect {
+            IRAction::Create { entity, .. } => Some(entity.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut updated = std::collections::HashSet::new();
+    !created.is_empty()
+        && action.body.iter().all(|effect| match effect {
+            IRAction::Create { .. } => true,
+            IRAction::Apply {
+                target, refs, args, ..
+            } => {
+                let Some(crate::ir::types::IRType::Entity { name }) = action
+                    .params
+                    .iter()
+                    .find(|param| param.name == *target)
+                    .map(|param| &param.ty)
+                else {
+                    return false;
+                };
+                refs.is_empty()
+                    && !created.contains(name.as_str())
+                    && updated.insert(name)
+                    && args
+                        .iter()
+                        .all(|arg| super::routing_expr_supported(arg, &action.params))
+            }
+            _ => false,
+        })
 }
 
 fn bind_arguments(
@@ -261,6 +292,43 @@ system Items(items: Store<Item>, audits: Store<Audit>) {
                 .map(|action| action.name.as_str())
                 .collect::<Vec<_>>()),
             Some(vec!["add", "make"])
+        );
+    }
+    #[test]
+    fn scene_creation_path_accepts_only_disjoint_parameter_updates() {
+        let mut ir = crate::verify::tests::lower_source_file(
+            "mixed.ab",
+            r"
+module T
+entity Item { value: int = 0 }
+entity Marker { done: bool = false action mark() { done' = true } }
+system Items(target: Store<Item>) {
+ command add(m: Marker) { m.mark() create Item in target {} }
+}
+",
+        );
+        let system = &ir.systems[0];
+        assert!(
+            creation_path(system, &system.actions[0]).is_some(),
+            "disjoint parameter update is supported"
+        );
+        ir.systems[0].actions[0].params[0].ty = crate::ir::types::IRType::Entity {
+            name: "Item".to_owned(),
+        };
+        let system = &ir.systems[0];
+        assert!(
+            creation_path(system, &system.actions[0]).is_none(),
+            "creation and update may not share an entity type yet"
+        );
+        ir.systems[0].actions[0].params[0].ty = crate::ir::types::IRType::Entity {
+            name: "Marker".to_owned(),
+        };
+        let apply = ir.systems[0].actions[0].body[0].clone();
+        ir.systems[0].actions[0].body.push(apply);
+        let system = &ir.systems[0];
+        assert!(
+            creation_path(system, &system.actions[0]).is_none(),
+            "repeated updates need joint framing"
         );
     }
 }

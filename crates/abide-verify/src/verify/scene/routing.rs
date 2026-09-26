@@ -110,6 +110,8 @@ fn create_targets(
     }
     leaf.body
         .iter()
+        // creation_path has already checked every non-create effect.
+        .filter(|action| !matches!(action, IRAction::Apply { .. }))
         .map(|action| {
             let IRAction::Create {
                 entity,
@@ -240,6 +242,16 @@ pub(in crate::verify) fn needs_smt_activation_routing(ir: &IRProgram, scene: &IR
                     .any(|action| {
                         create_targets(scene, event, system, action).is_some_and(|targets| {
                             targets.len() > 1
+                                || calls::creation_path(system, action).is_some_and(|path| {
+                                    path.last().is_some_and(|leaf| {
+                                        leaf.body.iter().any(|effect| {
+                                            matches!(
+                                                effect,
+                                                crate::ir::types::IRAction::Apply { .. }
+                                            )
+                                        })
+                                    })
+                                })
                                 || targets.iter().any(|(entity, _)| {
                                     super::results::referenced(scene, &event.var)
                                         || scene
@@ -276,7 +288,11 @@ pub(super) fn encode_command(
         targets.iter().any(|(entity, _)| !entities.insert(entity))
     });
     let body = if repeated {
-        std::mem::take(&mut prepared.body)
+        let (creates, updates) = std::mem::take(&mut prepared.body)
+            .into_iter()
+            .partition(|effect| matches!(effect, crate::ir::types::IRAction::Create { .. }));
+        prepared.body = updates;
+        creates
     } else {
         Vec::new()
     };
@@ -476,10 +492,11 @@ fn materialize_create_initializers(
     params: &mut std::collections::HashMap<String, super::SmtValue>,
 ) -> Result<(), String> {
     for action in body {
-        let crate::ir::types::IRAction::Create { fields, .. } = action else {
-            return Err(
-                "scene creation initializer preparation requires create-only bodies".to_owned(),
-            );
+        let fields = match action {
+            crate::ir::types::IRAction::Create { fields, .. } => fields,
+            // Approved Apply arguments are scalar and need no query binding.
+            crate::ir::types::IRAction::Apply { .. } => continue,
+            _ => return Err("unsupported scene creation initializer body".to_owned()),
         };
         for field in fields {
             field.value = materialize_store_queries(&field.value, ctx, params)?;
@@ -889,6 +906,127 @@ system Items(items: Store<Item>, audits: Store<Audit>) {
                 }
             }
             assert_eq!(solver.check(), expected);
+        }
+    }
+    #[test]
+    fn scene_mixed_targets_exclude_the_update_and_keep_create_offsets() {
+        let ir = crate::verify::tests::lower_source_file(
+            "mixed_targets.ab",
+            r"
+module T
+entity Item { value: int = 0 }
+entity Marker { done: bool = false action mark() { done' = true } }
+system Items(target: Store<Item>) {
+ command add(m: Marker) { m.mark() create Item in target {} }
+}
+scene selected {
+ given { store archive: Item[2] store inbox: Item[0..1] store markers: Marker[1]
+   let marker = one Marker in markers where true let sys = Items { target: inbox } }
+ when { sys.add(marker) }
+ then { assert true }
+}
+",
+        );
+        let scene = &ir.scenes[0];
+        assert_eq!(
+            create_targets(
+                scene,
+                &scene.events[0],
+                &ir.systems[0],
+                &ir.systems[0].actions[0]
+            ),
+            Some(vec![("Item".to_owned(), 2..3)])
+        );
+    }
+
+    #[test]
+    fn scene_mixed_batch_preserves_update_formula_and_touched_slots() {
+        use super::super::{harness, smt, AbideSolver, SatResult, SmtValue};
+        use std::collections::HashMap;
+        let ir = crate::verify::tests::lower_source_file(
+            "mixed_batch.ab",
+            r"
+module T
+entity Item { value: int = 0 }
+entity Marker { done: bool = false action mark() requires not done { done' = true } }
+system Items(target: Store<Item>) {
+ command add(m: Marker) { create Item in target {} m.mark() create Item in target {} }
+}
+scene selected {
+ given { store inbox: Item[0..2] store markers: Marker[1]
+   let marker = one Marker in markers where true let sys = Items { target: inbox } }
+ when { sys.add(marker) }
+ then { assert true }
+}
+",
+        );
+        let scene = &ir.scenes[0];
+        let pool = harness::create_slot_pool_with_systems(
+            &ir.entities,
+            &HashMap::from([("Item".to_owned(), 2), ("Marker".to_owned(), 1)]),
+            1,
+            &ir.systems,
+        );
+        let vctx = super::super::VerifyContext::from_ir(&ir);
+        let defs = super::super::defenv::DefEnv::from_ir(&ir);
+        for (done, expected) in [(true, SatResult::Sat), (false, SatResult::Unsat)] {
+            let solver = AbideSolver::new();
+            let ctx = super::super::SceneTransitionCtx {
+                scene,
+                pool: &pool,
+                vctx: &vctx,
+                defs: &defs,
+                solver: &solver,
+                relevant_entities: &ir.entities,
+                relevant_systems: &ir.systems,
+                store_ranges: &super::super::scene_store_ranges(scene).property,
+                given_bindings: &HashMap::new(),
+                bound: 1,
+            };
+            let (formula, touched) = encode_command(
+                &ctx,
+                &scene.events[0],
+                &ir.systems[0].actions[0],
+                0,
+                HashMap::from([("m".to_owned(), smt::int_val(0))]),
+            )
+            .expect("mixed command encoding");
+            assert_eq!(
+                touched,
+                std::collections::HashSet::from([
+                    ("Item".to_owned(), 0),
+                    ("Item".to_owned(), 1),
+                    ("Marker".to_owned(), 0)
+                ])
+            );
+            solver.assert(formula);
+            for (entity, slot, active) in
+                [("Item", 0, false), ("Item", 1, false), ("Marker", 0, true)]
+            {
+                let Some(SmtValue::Bool(value)) = pool.active_at(entity, slot, 0) else {
+                    panic!("active")
+                };
+                solver.assert(if active {
+                    value.clone()
+                } else {
+                    smt::bool_not(value)
+                });
+            }
+            for (step, value) in [(0, false), (1, done)] {
+                let Some(SmtValue::Bool(field)) = pool.field_at("Marker", 0, "done", step) else {
+                    panic!("done")
+                };
+                solver.assert(if value {
+                    field.clone()
+                } else {
+                    smt::bool_not(field)
+                });
+            }
+            assert_eq!(
+                solver.check(),
+                expected,
+                "the Apply effect must survive batch creation"
+            );
         }
     }
 }
