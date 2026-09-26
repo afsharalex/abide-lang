@@ -292,13 +292,22 @@ scope before binding the callee's parameters; guards and store queries read the
 event's pre-state throughout the chain. Delegation currently accepts scalar
 arguments and commands without return expressions.
 
+For these commands, `let made = instance.add()` can bind the member activated
+by one mandatory firing (`{one}`, the default, or `{1}`). The binding follows
+the actual inactive slot selected in the target store, even when that store
+already contains members. It does not allocate another member. Assertions can
+read its fields and owning identity; later event arguments can use them too.
+A consuming event must occur strictly after the creating event. These referenced
+results use SMT checking, including scenes with only one store.
+
 **Current limits:** multi-store activation through cross-system delegation or
 compound bodies, with function/predicate calls or other unsupported expressions,
-without an explicit target,
-or with a referenced creation-result binding reports
-`SCENE UNKNOWN` with an unsupported-routing diagnostic. Events with `{no}` or
-`{0}` do not run and do not trigger this limitation. Single-store activation
-remains supported.
+or without an explicit target reports `SCENE UNKNOWN` with an
+unsupported-routing diagnostic. Referenced results from explicitly wired creates
+with optional, repeated or exclusive-choice firings, multiple implementing
+clauses, or references from the initial `given` state are also unsupported.
+Unreferenced events with `{no}` or `{0}` do not run and do not trigger the routing
+limitation. Other single-store activation retains its existing support.
 
 #### Scene events
 

@@ -39,6 +39,7 @@ use super::{
 use super::{VerificationResult, VerifyConfig};
 
 mod bindings;
+mod results;
 mod routing;
 
 pub(super) use routing::{needs_smt_activation_routing, unsupported_activation_routing};
@@ -834,10 +835,12 @@ pub(super) fn check_scene_block(
         return *result;
     }
     let stores = scene_store_ranges(scene);
-    let domains = match bindings::binding_domains(scene, &stores, &scope.scope) {
+    let mut domains = match bindings::binding_domains(scene, &stores, &scope.scope) {
         Ok(domains) => domains,
         Err(result) => return *result,
     };
+    let result_domains = results::result_domains(scene, &scope.relevant_systems);
+    domains.extend(result_domains.iter().map(|domain| domain.slots.clone()));
     // All assignments share the scene's budget, including encoding time.
     let local_deadline = (config.bmc_timeout_ms > 0)
         .then(|| start.checked_add(std::time::Duration::from_millis(config.bmc_timeout_ms)))
@@ -865,11 +868,18 @@ pub(super) fn check_scene_block(
                     relevant_entities: &scope.relevant_entities,
                     stores: &stores,
                 },
-                slots,
+                &slots[..scene.givens.len()],
             ) {
                 Ok(bindings) => bindings,
                 Err(result) => return *result,
             };
+
+            for (domain, slot) in result_domains.iter().zip(&slots[scene.givens.len()..]) {
+                bindings.given.insert(
+                    scene.events[domain.event_index].var.clone(),
+                    (domain.entity.clone(), *slot),
+                );
+            }
 
             let plan = match build_scene_firing_plan(
                 scene,
@@ -916,6 +926,10 @@ pub(super) fn check_scene_block(
                 return *result;
             }
 
+            if let Err(result) = results::assert_activation(&transition_ctx, &plan, &result_domains)
+            {
+                return *result;
+            }
             assert_scene_result_activation(
                 scene,
                 &pool,
@@ -1666,7 +1680,9 @@ fn bind_scene_result_vars(
     given_bindings: &mut HashMap<String, (String, usize)>,
 ) -> SceneCheckResult<()> {
     for event in resolved_events {
-        if !referenced_vars.contains(&event.scene_event.var) {
+        if !referenced_vars.contains(&event.scene_event.var)
+            || given_bindings.contains_key(&event.scene_event.var)
+        {
             continue;
         }
         if let Some(entity) = scene_result_entity(scene, event, relevant_systems)? {

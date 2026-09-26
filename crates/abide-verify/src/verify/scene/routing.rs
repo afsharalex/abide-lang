@@ -13,8 +13,11 @@ pub(in crate::verify) fn unsupported_activation_routing(
 ) -> Option<VerificationResult> {
     use crate::ir::types::Cardinality;
     for event in &scene.events {
-        if matches!(&event.cardinality, Cardinality::Named(name) if name == "no")
-            || matches!(event.cardinality, Cardinality::Exact { exactly: 0 })
+        let referenced_result =
+            !event.store_bindings.is_empty() && super::results::referenced(scene, &event.var);
+        if !referenced_result
+            && (matches!(&event.cardinality, Cardinality::Named(name) if name == "no")
+                || matches!(event.cardinality, Cardinality::Exact { exactly: 0 }))
         {
             continue;
         }
@@ -34,10 +37,12 @@ pub(in crate::verify) fn unsupported_activation_routing(
                     .filter(|store| store.entity_type == entity)
                     .map(|store| store.name.as_str())
                     .collect::<Vec<_>>();
-                if stores.len() > 1 && create_target(scene, event, system, step).is_none() {
+                if (stores.len() > 1 || referenced_result)
+                    && create_target(scene, event, system, step).is_none()
+                {
                     return Some(VerificationResult::SceneUnknown {
                         name: scene.name.clone(),
-                        reason: format!("unsupported scene activation routing: `{}::{}` may create `{entity}`, which has multiple stores ({}); target-store activation is not yet supported for this scene",
+                        reason: format!("unsupported scene activation routing: `{}::{}` may create `{entity}`, in stores ({}); this activation shape or result binding is not yet supported for this scene",
                             event.system, event.event, stores.join(", ")),
                         span: scene.span,
                         file: scene.file.clone(),
@@ -50,8 +55,8 @@ pub(in crate::verify) fn unsupported_activation_routing(
 }
 
 /// Resolve the sole explicit create reached by same-instance delegation.
-/// Compound creation and references to the created result need separate support.
-fn create_target(
+/// Compound creation needs separate support.
+pub(super) fn create_target(
     scene: &IRScene,
     event: &super::IRSceneEvent,
     system: &super::IRSystem,
@@ -90,11 +95,15 @@ fn create_target(
     if range.entity_type != *entity {
         return None;
     }
-    let mut referenced = super::referenced_scene_event_vars(scene);
-    for expr in scene.assertions.iter().chain(&scene.given_constraints) {
-        super::collect_var_refs_in_expr(expr, &mut referenced);
-    }
-    if referenced.contains(&event.var) {
+    if super::results::referenced(scene, &event.var)
+        && (!super::results::supported_reference(scene, event)
+            || system
+                .actions
+                .iter()
+                .filter(|step| step.name == event.event)
+                .count()
+                != 1)
+    {
         return None;
     }
     Some((
@@ -205,12 +214,13 @@ pub(in crate::verify) fn needs_smt_activation_routing(ir: &IRProgram, scene: &IR
                     .filter(|action| action.name == event.event)
                     .any(|action| {
                         create_target(scene, event, system, action).is_some_and(|(entity, _)| {
-                            scene
-                                .stores
-                                .iter()
-                                .filter(|store| store.entity_type == entity)
-                                .count()
-                                > 1
+                            super::results::referenced(scene, &event.var)
+                                || scene
+                                    .stores
+                                    .iter()
+                                    .filter(|store| store.entity_type == entity)
+                                    .count()
+                                    > 1
                         })
                     })
             })
@@ -632,5 +642,25 @@ scene blocked {
             if reason.contains("Item") && reason.contains("left") && reason.contains("right")
                 && span == scene.span && file == scene.file)
         );
+    }
+    #[test]
+    fn scene_result_precheck_rejects_optional_reference_even_with_one_store() {
+        let ir = crate::verify::tests::lower_source_file(
+            "optional.ab",
+            r"
+module T
+entity Item { present: bool = true }
+system Items(target: Store<Item>) { command add() { create Item in target {} } }
+scene selected {
+ given { store items: Item[0..1] let sys = Items { target: items } }
+ when { let made = sys.add() {lone} }
+ then { assert made.present }
+}
+",
+        );
+        assert!(matches!(
+            unsupported_activation_routing(&ir, &ir.scenes[0]),
+            Some(VerificationResult::SceneUnknown { .. })
+        ));
     }
 }

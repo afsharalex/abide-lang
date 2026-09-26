@@ -331,9 +331,9 @@ fn scene_direct_create_native_backend_declines_to_smt() {
 }
 
 #[test]
-fn scene_direct_create_result_binding_stays_explicitly_unsupported() {
+fn scene_direct_create_optional_result_binding_stays_explicitly_unsupported() {
     let source = direct_create_scene()
-        .replace("available.add()", "let made = available.add()")
+        .replace("available.add()", "let made = available.add() {lone}")
         .replace("then {", "then { assert made.present == true");
     for backend in ["default", "SMT", "relational"] {
         assert_activation_routing_rejected(&source, backend);
@@ -647,13 +647,13 @@ fn scene_nested_create_preserves_instance_wiring_offsets_and_fixed_capacity() {
 }
 
 #[test]
-fn scene_nested_create_rejects_cross_system_wiring_and_referenced_results() {
+fn scene_nested_create_rejects_cross_system_wiring_and_optional_results() {
     let cross_system = direct_create_scene().replace(
         "system Items(target: Store<Item>) { command add() { create Item in target {} } }",
         "system Other(target: Store<Item>) { command make() { create Item in target {} } } system Items(target: Store<Item>) { command add() { Other::make() } }",
     );
     let referenced = nested_create_scene()
-        .replace("available.add()", "let made = available.add()")
+        .replace("available.add()", "let made = available.add() {lone}")
         .replace("then {", "then { assert made.present == true");
     for source in [&cross_system, &referenced] {
         for backend in ["default", "SMT", "relational"] {
@@ -667,4 +667,213 @@ fn scene_nested_create_native_backend_declines_to_smt() {
     use super::*;
     let ir = lower_source_file("nested_native.ab", &nested_create_scene());
     assert!(relational::try_check_scene_block_relational(&ir, &ir.scenes[0]).is_none());
+}
+
+fn referenced_create_scene() -> String {
+    direct_create_scene()
+        .replace("left: Item[0]", "left: Item[1]")
+        .replace("available.add()", "let made = available.add()")
+        .replace(
+            "assert not (exists i: Item in left | true)",
+            "assert one i: Item in left | i.present == true",
+        )
+        .replace(
+            "then {",
+            "then { assert made.present == true assert one i: Item in right | i.id == made.id",
+        )
+}
+
+#[test]
+fn scene_created_result_names_the_member_activated_in_the_target_store() {
+    assert_direct_create(&referenced_create_scene(), true);
+}
+
+#[test]
+fn scene_created_result_selects_an_inactive_member_after_existing_members() {
+    let source = referenced_create_scene()
+        .replace("right: Item[0..1]", "right: Item[1..2]")
+        .replace(
+            "let available =",
+            "let old = one Item in right where old.present == true let available =",
+        )
+        .replace(
+            "assert one i: Item in right | i.present == true",
+            "assert made.id != old.id",
+        );
+    assert_direct_create(&source, true);
+}
+
+fn result_consumer_scene(ordering: &str) -> String {
+    format!(
+        r"
+module T
+entity Item {{ identity id present: bool = true }}
+entity Receipt {{ item_id: identity }}
+system Items(target: Store<Item>) {{ command add() {{ create Item in target {{}} }} }}
+system Receipts(target: Store<Receipt>) {{ command record(id: identity) {{ create Receipt in target {{ item_id = id }} }} }}
+scene selected {{
+ given {{ store left: Item[1] store right: Item[0..1] store receipts: Receipt[0..1]
+   let items = Items {{ target: right }} let log = Receipts {{ target: receipts }} }}
+ when {{ let made = items.add() let recorded = log.record(made.id) assume {ordering} }}
+ then {{ assert one r: Receipt in receipts | r.item_id == made.id }}
+}}
+"
+    )
+}
+
+#[test]
+fn scene_created_result_cannot_be_consumed_before_its_creation() {
+    assert_direct_create(&result_consumer_scene("recorded -> made"), false);
+}
+
+#[test]
+fn scene_created_result_optional_single_store_stays_explicitly_unsupported() {
+    let source = referenced_create_scene()
+        .replace("store left: Item[1]", "")
+        .replace("let empty = Items { target: left }", "")
+        .replace("assert one i: Item in left | i.present == true", "")
+        .replace(
+            "let made = available.add()",
+            "let made = available.add() {lone}",
+        );
+    for backend in ["default", "SMT", "relational"] {
+        let result = check_activation_routing(&source, backend);
+        assert!(
+            matches!(result, super::VerificationResult::SceneUnknown { .. }),
+            "{backend}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn scene_created_result_preserves_identity_and_fixed_capacity() {
+    let source = referenced_create_scene()
+        .replace("right: Item[0..1]", "right: Item[1..2]")
+        .replace(
+            "let available =",
+            "let old = one Item in right where old.present == true let available =",
+        )
+        .replace(
+            "assert one i: Item in right | i.present == true",
+            "assert made.id != old.id",
+        );
+    assert_direct_create(
+        &source.replace("made.id != old.id", "made.id == old.id"),
+        false,
+    );
+    for capacity in ["0", "1"] {
+        assert_direct_create(
+            &referenced_create_scene()
+                .replace("right: Item[0..1]", &format!("right: Item[{capacity}]")),
+            false,
+        );
+    }
+    assert_direct_create(
+        &referenced_create_scene().replace(
+            "assert made.present == true",
+            "assert made.present == false",
+        ),
+        false,
+    );
+}
+
+#[test]
+fn scene_created_results_follow_each_activation_and_instance() {
+    let source = referenced_create_scene()
+        .replace("right: Item[0..1]", "right: Item[0..2]")
+        .replace(
+            "let made = available.add()",
+            "let made = available.add() let other = available.add()",
+        )
+        .replace(
+            "assert one i: Item in right | i.present == true",
+            "assert made.id != other.id",
+        );
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("made.id != other.id", "made.id == other.id"),
+        false,
+    );
+    assert_direct_create(
+        &source.replace("right: Item[0..2]", "right: Item[0..1]"),
+        false,
+    );
+    let instances = source
+        .replace("left: Item[1]", "left: Item[0..1]")
+        .replace("let other = available.add()", "let other = empty.add()")
+        .replace(
+            "assert made.id != other.id",
+            "assert made.id != other.id assert one i: Item in left | i.id == other.id",
+        );
+    assert_direct_create(&instances, true);
+}
+
+#[test]
+fn scene_created_result_supports_delegation_and_renamed_reordered_stores() {
+    let nested = referenced_create_scene().replace(
+        "command add() { create Item in target {} }",
+        "command make() { create Item in target {} } command add() { Items::make() }",
+    );
+    for source in [
+        nested,
+        referenced_create_scene()
+            .replace("target", "destination")
+            .replace("left", "archive")
+            .replace("right", "inbox"),
+        referenced_create_scene().replace(
+            "store left: Item[1] store right: Item[0..1]",
+            "store right: Item[0..1] store left: Item[1]",
+        ),
+        referenced_create_scene().replace(
+            "let made = available.add()",
+            "let made = available.add() {1}",
+        ),
+    ] {
+        assert_direct_create(&source, true);
+    }
+}
+
+#[test]
+fn scene_created_result_consumers_require_a_later_state() {
+    assert_direct_create(&result_consumer_scene("made -> recorded"), true);
+    assert_direct_create(&result_consumer_scene("made & recorded"), false);
+    assert_direct_create(&result_consumer_scene("made || recorded"), true);
+    let optional = result_consumer_scene("recorded -> made")
+        .replace("log.record(made.id)", "log.record(made.id) {lone}")
+        .replace(
+            "assert one r: Receipt in receipts | r.item_id == made.id",
+            "assert not (exists r: Receipt in receipts | true)",
+        );
+    assert_direct_create(&optional, true);
+}
+
+#[test]
+fn scene_created_result_single_store_uses_smt_binding() {
+    let source = referenced_create_scene()
+        .replace("store left: Item[1]", "")
+        .replace("let empty = Items { target: left }", "")
+        .replace("assert one i: Item in left | i.present == true", "");
+    let ir = super::lower_source_file("single_result.ab", &source);
+    assert!(super::relational::try_check_scene_block_relational(&ir, &ir.scenes[0]).is_none());
+    assert_direct_create(&source, true);
+}
+
+#[test]
+fn scene_created_result_repeated_and_exclusive_choice_stay_unsupported() {
+    for card in ["lone", "some", "2", "no", "0"] {
+        let source = referenced_create_scene().replace(
+            "let made = available.add()",
+            &format!("let made = available.add() {{{card}}}"),
+        );
+        for backend in ["default", "SMT", "relational"] {
+            assert_activation_routing_rejected(&source, backend);
+        }
+    }
+    let source = referenced_create_scene().replace(
+        "let made = available.add()",
+        "let made = available.add() let other = available.add() assume made ^| other",
+    );
+    for backend in ["default", "SMT", "relational"] {
+        assert_activation_routing_rejected(&source, backend);
+    }
 }
