@@ -877,3 +877,179 @@ fn scene_created_result_repeated_and_exclusive_choice_stay_unsupported() {
         assert_activation_routing_rejected(&source, backend);
     }
 }
+
+fn compound_create_scene() -> &'static str {
+    r"
+module T
+entity Item { identity id present: bool = true }
+entity Audit { recorded: bool = true }
+system Items(items: Store<Item>, audits: Store<Audit>) {
+ command add() { create Item in items {} create Audit in audits {} }
+}
+scene selected {
+ given { store archive: Item[1] store inbox: Item[0..1]
+   store history: Audit[1] store log: Audit[0..1]
+   let sys = Items { items: inbox, audits: log } }
+ when { sys.add() }
+ then { assert one i: Item in archive | i.present
+   assert one i: Item in inbox | i.present
+   assert one a: Audit in history | a.recorded
+   assert one a: Audit in log | a.recorded }
+}
+"
+}
+
+#[test]
+fn scene_compound_create_routes_each_entity_to_its_target_store() {
+    assert_direct_create(compound_create_scene(), true);
+}
+
+#[test]
+fn scene_compound_create_cannot_borrow_capacity_for_either_target() {
+    for target in ["inbox: Item[0..1]", "log: Audit[0..1]"] {
+        for capacity in ["[0]", "[1]"] {
+            let source =
+                compound_create_scene().replace(target, &target.replace("[0..1]", capacity));
+            assert_direct_create(&source, false);
+        }
+    }
+}
+
+#[test]
+fn scene_compound_create_initializers_read_each_store_in_the_event_pre_state() {
+    let source = compound_create_scene().replace(
+        "create Item in items {} create Audit in audits {}",
+        "create Item in items { present = (not (exists a: Audit in audits | true)) } create Audit in audits { recorded = (not (exists i: Item in items | true)) }",
+    );
+    assert_direct_create(&source, true);
+}
+
+#[test]
+fn scene_compound_create_rejects_exhausted_target_despite_spare_other_stores() {
+    let source = compound_create_scene()
+        .replace("archive: Item[1]", "archive: Item[0..2]")
+        .replace("history: Audit[1]", "history: Audit[0..2]");
+    let source = format!(
+        "{} then {{ assert true }} }}",
+        source.split("then {").next().unwrap()
+    );
+    for target in ["inbox: Item[0..1]", "log: Audit[0..1]"] {
+        for capacity in ["[0]", "[1]"] {
+            assert_direct_create(
+                &source.replace(target, &target.replace("[0..1]", capacity)),
+                false,
+            );
+        }
+    }
+}
+
+#[test]
+fn scene_compound_create_preserves_parameters_guards_and_delegation() {
+    let source = compound_create_scene()
+        .replace(
+            "command add() {",
+            "command make(value: int) requires value > 0 {",
+        )
+        .replace(
+            "create Item in items {}",
+            "create Item in items { present = (value == 7) }",
+        )
+        .replace(
+            "create Audit in audits {}",
+            "create Audit in audits { recorded = (value == 7) }",
+        )
+        .replace(
+            "}
+scene selected",
+            " command add() requires true { Items::make(7) } }
+scene selected",
+        );
+    assert_direct_create(&source, true);
+    assert_direct_create(&source.replace("Items::make(7)", "Items::make(8)"), false);
+    assert_direct_create(
+        &source.replace("requires value > 0", "requires value > 9"),
+        false,
+    );
+    assert_direct_create(&source.replace("requires true", "requires false"), false);
+}
+
+#[test]
+fn scene_compound_create_keeps_two_instances_and_reordered_store_offsets() {
+    let source = compound_create_scene()
+        .replace("archive: Item[1]", "archive: Item[0..1]")
+        .replace("history: Audit[1]", "history: Audit[0..1]")
+        .replace(
+            "let sys =",
+            "let other = Items { items: archive, audits: history } let sys =",
+        )
+        .replace("when { sys.add() }", "when { sys.add() other.add() }");
+    assert_direct_create(&source, true);
+    assert_direct_create(&source.replace("other.add()", "sys.add()"), false);
+    assert_direct_create(
+        &source
+            .replace("items", "destination")
+            .replace("audits", "trail")
+            .replace(
+                "store archive: Item[0..1] store inbox: Item[0..1]",
+                "store inbox: Item[0..1] store archive: Item[0..1]",
+            )
+            .replace(
+                "store history: Audit[0..1] store log: Audit[0..1]",
+                "store log: Audit[0..1] store history: Audit[0..1]",
+            ),
+        true,
+    );
+}
+
+#[test]
+fn scene_compound_create_native_declines_even_with_one_store_per_entity() {
+    let source = compound_create_scene()
+        .replace("store archive: Item[1]", "")
+        .replace("store history: Audit[1]", "")
+        .replace("assert one i: Item in archive | i.present", "")
+        .replace("assert one a: Audit in history | a.recorded", "");
+    let ir = super::lower_source_file("compound_native.ab", &source);
+    assert!(super::relational::try_check_scene_block_relational(&ir, &ir.scenes[0]).is_none());
+    assert_direct_create(&source, true);
+}
+
+#[test]
+fn scene_compound_create_referenced_result_stays_explicitly_unsupported() {
+    let source = compound_create_scene()
+        .replace("when { sys.add() }", "when { let made = sys.add() }")
+        .replace("then {", "then { assert made.present");
+    for backend in ["default", "SMT", "relational"] {
+        assert_activation_routing_rejected(&source, backend);
+    }
+}
+
+#[test]
+fn scene_compound_create_delegated_queries_share_the_same_pre_state() {
+    let source = compound_create_scene()
+        .replace(
+            "command add() {",
+            "command make() requires (not (exists i: Item in items | true)) {",
+        )
+        .replace(
+            "create Item in items {}",
+            "create Item in items { present = (not (exists a: Audit in audits | true)) }",
+        )
+        .replace(
+            "create Audit in audits {}",
+            "create Audit in audits { recorded = (not (exists i: Item in items | true)) }",
+        )
+        .replace(
+            "}
+scene selected",
+            " command add() { Items::make() } }
+scene selected",
+        );
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace(
+            "not (exists a: Audit in audits | true)",
+            "exists a: Audit in audits | true",
+        ),
+        false,
+    );
+}

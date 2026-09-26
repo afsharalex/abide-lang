@@ -38,7 +38,7 @@ pub(in crate::verify) fn unsupported_activation_routing(
                     .map(|store| store.name.as_str())
                     .collect::<Vec<_>>();
                 if (stores.len() > 1 || referenced_result)
-                    && create_target(scene, event, system, step).is_none()
+                    && create_targets(scene, event, system, step).is_none()
                 {
                     return Some(VerificationResult::SceneUnknown {
                         name: scene.name.clone(),
@@ -54,25 +54,32 @@ pub(in crate::verify) fn unsupported_activation_routing(
     None
 }
 
-/// Resolve the sole explicit create reached by same-instance delegation.
-/// Compound creation needs separate support.
+/// Resolve a single result-bearing create. Compound outputs stay unsupported.
 pub(super) fn create_target(
     scene: &IRScene,
     event: &super::IRSceneEvent,
     system: &super::IRSystem,
     action: &super::IRSystemAction,
 ) -> Option<(String, std::ops::Range<usize>)> {
+    let mut targets = create_targets(scene, event, system, action)?;
+    if targets.len() == 1 {
+        targets.pop()
+    } else {
+        None
+    }
+}
+
+/// Resolve one explicit create per entity type at the end of a deterministic
+/// same-instance call chain. Each target uses its own entity-local slot offset.
+fn create_targets(
+    scene: &IRScene,
+    event: &super::IRSceneEvent,
+    system: &super::IRSystem,
+    action: &super::IRSystemAction,
+) -> Option<Vec<(String, std::ops::Range<usize>)>> {
     use crate::ir::types::IRAction;
     let path = calls::creation_path(system, action)?;
     let leaf = path.last()?;
-    let [IRAction::Create {
-        entity,
-        store: Some(parameter),
-        fields,
-    }] = leaf.body.as_slice()
-    else {
-        return None;
-    };
     let ranges = command_store_ranges(scene, event, system)?;
     let supported = |expr, params: &[_]| {
         command_expr_supported(expr, params, &ranges, &std::collections::HashMap::new())
@@ -81,9 +88,6 @@ pub(super) fn create_target(
         || path
             .iter()
             .any(|frame| !supported(&frame.guard, &frame.params))
-        || fields
-            .iter()
-            .any(|field| !supported(&field.value, &leaf.params))
         || action
             .return_expr
             .as_ref()
@@ -91,12 +95,9 @@ pub(super) fn create_target(
     {
         return None;
     }
-    let range = ranges.get(parameter)?;
-    if range.entity_type != *entity {
-        return None;
-    }
     if super::results::referenced(scene, &event.var)
-        && (!super::results::supported_reference(scene, event)
+        && (leaf.body.len() != 1
+            || !super::results::supported_reference(scene, event)
             || system
                 .actions
                 .iter()
@@ -106,10 +107,33 @@ pub(super) fn create_target(
     {
         return None;
     }
-    Some((
-        entity.clone(),
-        range.start_slot..range.start_slot + range.slot_count,
-    ))
+    leaf.body
+        .iter()
+        .map(|action| {
+            let IRAction::Create {
+                entity,
+                store: Some(parameter),
+                fields,
+            } = action
+            else {
+                return None;
+            };
+            if fields
+                .iter()
+                .any(|field| !supported(&field.value, &leaf.params))
+            {
+                return None;
+            }
+            let range = ranges.get(parameter)?;
+            if range.entity_type != *entity {
+                return None;
+            }
+            Some((
+                entity.clone(),
+                range.start_slot..range.start_slot + range.slot_count,
+            ))
+        })
+        .collect()
 }
 
 /// Scalar expressions retain the ordinary transition encoder. Return values
@@ -213,14 +237,17 @@ pub(in crate::verify) fn needs_smt_activation_routing(ir: &IRProgram, scene: &IR
                     .iter()
                     .filter(|action| action.name == event.event)
                     .any(|action| {
-                        create_target(scene, event, system, action).is_some_and(|(entity, _)| {
-                            super::results::referenced(scene, &event.var)
-                                || scene
-                                    .stores
-                                    .iter()
-                                    .filter(|store| store.entity_type == entity)
-                                    .count()
-                                    > 1
+                        create_targets(scene, event, system, action).is_some_and(|targets| {
+                            targets.len() > 1
+                                || targets.iter().any(|(entity, _)| {
+                                    super::results::referenced(scene, &event.var)
+                                        || scene
+                                            .stores
+                                            .iter()
+                                            .filter(|store| store.entity_type == *entity)
+                                            .count()
+                                            > 1
+                                })
                         })
                     })
             })
@@ -239,11 +266,12 @@ pub(super) fn constrain_event_activation(
         .iter()
         .find(|system| system.name == event.system)
     {
-        if let Some((entity, range)) = create_target(ctx.scene, event, system, action) {
-            return super::smt::bool_and(&[
-                &formula,
-                &restrict_activation_to_store(ctx.pool, &entity, range, step),
-            ]);
+        if let Some(targets) = create_targets(ctx.scene, event, system, action) {
+            let mut constraints = vec![formula];
+            for (entity, range) in targets {
+                constraints.push(restrict_activation_to_store(ctx.pool, &entity, range, step));
+            }
+            return super::bool_and_values(constraints);
         }
     }
     formula
@@ -380,6 +408,24 @@ fn materialize_store_queries(
     Ok(result)
 }
 
+fn materialize_create_initializers(
+    body: &mut [crate::ir::types::IRAction],
+    ctx: &CommandExprCtx<'_>,
+    params: &mut std::collections::HashMap<String, super::SmtValue>,
+) -> Result<(), String> {
+    for action in body {
+        let crate::ir::types::IRAction::Create { fields, .. } = action else {
+            return Err(
+                "scene creation initializer preparation requires create-only bodies".to_owned(),
+            );
+        };
+        for field in fields {
+            field.value = materialize_store_queries(&field.value, ctx, params)?;
+        }
+    }
+    Ok(())
+}
+
 /// Bind store queries once in the event's pre-state using the shared scene
 /// property encoder. The transition encoder consumes these Boolean values as
 /// ordinary parameters, preserving its activation, defaults and frame rules.
@@ -398,7 +444,7 @@ pub(super) fn prepare_command_queries(
     else {
         return Ok(prepared);
     };
-    if create_target(ctx.scene, event, system, action).is_none() {
+    if create_targets(ctx.scene, event, system, action).is_none() {
         return Ok(prepared);
     }
     let ranges = command_store_ranges(ctx.scene, event, system)
@@ -418,11 +464,7 @@ pub(super) fn prepare_command_queries(
         return calls::prepare_delegation(&path, &expr_ctx, params);
     }
     prepared.guard = materialize_store_queries(&action.guard, &expr_ctx, params)?;
-    if let [crate::ir::types::IRAction::Create { fields, .. }] = prepared.body.as_mut_slice() {
-        for field in fields {
-            field.value = materialize_store_queries(&field.value, &expr_ctx, params)?;
-        }
-    }
+    materialize_create_initializers(&mut prepared.body, &expr_ctx, params)?;
     Ok(prepared)
 }
 
@@ -662,5 +704,129 @@ scene selected {
             unsupported_activation_routing(&ir, &ir.scenes[0]),
             Some(VerificationResult::SceneUnknown { .. })
         ));
+    }
+    #[test]
+    fn scene_compound_targets_keep_independent_entity_offsets_and_wiring() {
+        let ir = crate::verify::tests::lower_source_file(
+            "compound.ab",
+            r"
+module T
+entity Item { present: bool = true }
+entity Audit { recorded: bool = true }
+system Items(items: Store<Item>, audits: Store<Audit>) {
+ command add() { create Item in items {} create Audit in audits {} }
+}
+scene selected {
+ given { store archive: Item[2] store inbox: Item[0..1]
+   store history: Audit[3] store log: Audit[0..2]
+   let sys = Items { items: inbox, audits: log } }
+ when { sys.add() }
+ then { assert true }
+}
+",
+        );
+        let scene = &ir.scenes[0];
+        let targets = create_targets(
+            scene,
+            &scene.events[0],
+            &ir.systems[0],
+            &ir.systems[0].actions[0],
+        );
+        assert_eq!(
+            targets,
+            Some(vec![("Item".to_owned(), 2..3), ("Audit".to_owned(), 3..5)])
+        );
+    }
+
+    #[test]
+    fn scene_compound_initializers_materialize_every_query_at_the_requested_step() {
+        use super::super::{smt, AbideSolver, SatResult, SmtValue, VerifyStoreRange};
+        use std::collections::HashMap;
+        let ir = crate::verify::tests::lower_source_file(
+            "compound_queries.ab",
+            r"
+module T
+entity Item { present: bool = true }
+entity Audit { recorded: bool = true }
+system Items(items: Store<Item>, audits: Store<Audit>) {
+ command add() {
+   create Item in items { present = (not (exists a: Audit in audits | true)) }
+   create Audit in audits { recorded = (not (exists i: Item in items | true)) }
+ }
+}
+",
+        );
+        let pool = super::super::harness::create_slot_pool_with_systems(
+            &ir.entities,
+            &HashMap::from([("Item".to_owned(), 1), ("Audit".to_owned(), 1)]),
+            1,
+            &ir.systems,
+        );
+        let vctx = super::super::VerifyContext::from_ir(&ir);
+        let defs = super::super::defenv::DefEnv::from_ir(&ir);
+        let property = super::super::PropertyCtx::new().with_store_ranges(
+            [("items", "Item"), ("audits", "Audit")]
+                .into_iter()
+                .map(|(name, entity)| {
+                    (
+                        name.to_owned(),
+                        VerifyStoreRange {
+                            entity_type: entity.to_owned(),
+                            start_slot: 0,
+                            slot_count: 1,
+                            min_active: 0,
+                        },
+                    )
+                })
+                .collect(),
+        );
+        for (step, expected) in [(0, SatResult::Sat), (1, SatResult::Unsat)] {
+            let mut body = ir.systems[0].actions[0].body.clone();
+            let mut params = HashMap::new();
+            materialize_create_initializers(
+                &mut body,
+                &CommandExprCtx {
+                    pool: &pool,
+                    vctx: &vctx,
+                    defs: &defs,
+                    property: &property,
+                    step,
+                },
+                &mut params,
+            )
+            .unwrap();
+            let solver = AbideSolver::new();
+            for action in body {
+                let crate::ir::types::IRAction::Create { fields, .. } = action else {
+                    panic!("create")
+                };
+                for field in fields {
+                    solver.assert(
+                        super::super::harness::try_encode_guard_expr(
+                            &pool,
+                            &vctx,
+                            &field.value,
+                            &params,
+                            &HashMap::new(),
+                            step,
+                        )
+                        .expect("every create initializer must be prepared"),
+                    );
+                }
+            }
+            for entity in ["Item", "Audit"] {
+                for t in 0..=1 {
+                    let Some(SmtValue::Bool(active)) = pool.active_at(entity, 0, t) else {
+                        panic!("active flag")
+                    };
+                    solver.assert(if t == 0 {
+                        smt::bool_not(active)
+                    } else {
+                        active.clone()
+                    });
+                }
+            }
+            assert_eq!(solver.check(), expected);
+        }
     }
 }

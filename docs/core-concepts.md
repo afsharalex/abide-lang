@@ -286,13 +286,20 @@ activations. Nested queries use the same instance's store bindings.
 Return expressions currently support only the scalar forms.
 
 A command may also delegate to another command in the same system instance,
-through a finite chain with one call per body and one final explicit create.
+through a finite chain with one call per body and a final body of explicit creates.
 Every caller and callee guard must hold. Arguments are evaluated in the caller's
 scope before binding the callee's parameters; guards and store queries read the
 event's pre-state throughout the chain. Delegation currently accepts scalar
 arguments and commands without return expressions.
 
-For these commands, `let made = instance.add()` can bind the member activated
+A final body may create several different entity types, at most once per type.
+Each create activates a member in its own target store, and all targets must have
+capacity for the event to run. All guards and initializer queries read the same
+pre-state; a create cannot observe another create from that event. The whole
+command takes one atomic step. These compound scenes use SMT checking even when
+each entity type has only one store.
+
+For commands with a single create, `let made = instance.add()` can bind the member activated
 by one mandatory firing (`{one}`, the default, or `{1}`). The binding follows
 the actual inactive slot selected in the target store, even when that store
 already contains members. It does not allocate another member. Assertions can
@@ -301,11 +308,13 @@ A consuming event must occur strictly after the creating event. These referenced
 results use SMT checking, including scenes with only one store.
 
 **Current limits:** multi-store activation through cross-system delegation or
-compound bodies, with function/predicate calls or other unsupported expressions,
+mixed action bodies or repeated creates of the same entity type, with
+function/predicate calls or other unsupported expressions,
 or without an explicit target reports `SCENE UNKNOWN` with an
 unsupported-routing diagnostic. Referenced results from explicitly wired creates
-with optional, repeated or exclusive-choice firings, multiple implementing
-clauses, or references from the initial `given` state are also unsupported.
+with multiple created entities, optional, repeated or exclusive-choice firings,
+multiple implementing clauses, or references from the initial `given` state are
+also unsupported.
 Unreferenced events with `{no}` or `{0}` do not run and do not trigger the routing
 limitation. Other single-store activation retains its existing support.
 

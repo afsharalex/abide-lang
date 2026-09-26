@@ -17,7 +17,7 @@ pub(super) fn creation_path<'a>(
         }
         path.push(current);
         match current.body.as_slice() {
-            [IRAction::Create { .. }] => {
+            body if independent_creates(body) => {
                 if path.len() > 1 && current.return_expr.is_some() {
                     return None;
                 }
@@ -54,6 +54,18 @@ pub(super) fn creation_path<'a>(
     }
 }
 
+// The existing event encoder conjoins these activations at one pre/post state.
+// Repeated entity types would frame each other's writes and need a separate
+// multi-activation encoding; do not admit them through this fragment.
+fn independent_creates(body: &[IRAction]) -> bool {
+    let mut entities = std::collections::HashSet::new();
+    !body.is_empty()
+        && body.iter().all(|action| match action {
+            IRAction::Create { entity, .. } => entities.insert(entity),
+            _ => false,
+        })
+}
+
 fn bind_arguments(
     callee: &IRSystemAction,
     args: &[IRExpr],
@@ -84,7 +96,7 @@ fn bind_arguments(
     Ok(params)
 }
 
-/// There are no mutations before the leaf create, so every guard and argument
+/// There are no mutations before the leaf creates, so every guard and argument
 /// reads the event pre-state. Each call receives a fresh parameter environment.
 pub(super) fn prepare_delegation(
     path: &[&IRSystemAction],
@@ -119,12 +131,7 @@ pub(super) fn prepare_delegation(
         } else {
             prepared.params.clone_from(&frame.params);
             prepared.body.clone_from(&frame.body);
-            if let [IRAction::Create { fields, .. }] = prepared.body.as_mut_slice() {
-                for field in fields {
-                    field.value =
-                        super::materialize_store_queries(&field.value, &frame_ctx, &mut locals)?;
-                }
-            }
+            super::materialize_create_initializers(&mut prepared.body, &frame_ctx, &mut locals)?;
         }
     }
     prepared.guard = super::bind_boolean(
@@ -163,7 +170,7 @@ system Items(target: Store<Item>) {
     }
 
     #[test]
-    fn scene_creation_path_follows_single_calls_and_rejects_cycles_and_compounds() {
+    fn scene_creation_path_follows_single_calls_and_rejects_cycles_and_repeated_entities() {
         use crate::ir::types::IRAction;
         let mut ir = calls_ir();
         let system = &ir.systems[0];
@@ -232,5 +239,29 @@ system Items(target: Store<Item>) {
         );
         assert_eq!(params.len(), 2, "caller locals cannot leak into callee");
         assert!(bind_arguments(callee, &args[..1], &ctx).is_err());
+    }
+    #[test]
+    fn scene_creation_path_accepts_distinct_entity_creates_at_the_leaf() {
+        let ir = crate::verify::tests::lower_source_file(
+            "compound_path.ab",
+            r"
+module T
+entity Item { present: bool = true }
+entity Audit { recorded: bool = true }
+system Items(items: Store<Item>, audits: Store<Audit>) {
+ command make() { create Item in items {} create Audit in audits {} }
+ command add() { Items::make() }
+}
+",
+        );
+        let system = &ir.systems[0];
+        let path = creation_path(system, &system.actions[1]);
+        assert_eq!(
+            path.map(|path| path
+                .iter()
+                .map(|action| action.name.as_str())
+                .collect::<Vec<_>>()),
+            Some(vec!["add", "make"])
+        );
     }
 }
