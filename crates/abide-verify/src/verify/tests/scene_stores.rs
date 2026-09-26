@@ -1441,10 +1441,6 @@ fn scene_mixed_create_rejects_overlapping_updates_delegation_and_result_bindings
                 "when { let made = sys.add(marker) }",
             )
             .replace("then {", "then { assert made.value == 7"),
-        mixed_create_scene().replace(
-            "command add(m: Marker)",
-            "command add(m: Marker) { Items::inner(m) } command inner(m: Marker)",
-        ),
         mixed_create_scene()
             .replace(
                 "value: int = 0",
@@ -1471,4 +1467,187 @@ fn scene_mixed_create_receiver_parameter_can_shadow_an_entity_name() {
         .replace("m: Marker", "Item: Marker")
         .replace("m.mark()", "Item.mark()");
     assert_direct_create(&source, true);
+}
+
+fn entity_delegation_scene() -> &'static str {
+    r"
+module T
+entity Item { identity id value: int = 0 }
+entity Marker { done: bool = false action mark(n: int) requires n == 7 { done' = true } }
+system Items(target: Store<Item>) {
+ command make(chosen: Marker, n: int) requires n > 0 {
+   chosen.mark(n) create Item in target { value = n }
+ }
+ command middle(first: Marker, second: Marker, n: int) { Items::make(second, n) }
+ command add(first: Marker, second: Marker, n: int) { Items::middle(second, first, n) }
+}
+scene selected {
+ given { store archive: Item[1] store inbox: Item[0..1]
+   store untouched: Marker[1] store selected: Marker[1]
+   let other = one Marker in untouched where true let marker = one Marker in selected where true
+   let sys = Items { target: inbox } }
+ when { sys.add(marker, other, 7) }
+ then { assert marker.done assert not other.done
+   assert one i: Item in archive | i.value == 0 assert one i: Item in inbox | i.value == 7 }
+}
+"
+}
+
+#[test]
+fn scene_entity_delegation_preserves_the_selected_receiver_and_target_store() {
+    assert_direct_create(entity_delegation_scene(), true);
+    // This one-hop shape used to be an unsupported-routing regression.
+    assert_direct_create(
+        &mixed_create_scene().replace(
+            "command add(m: Marker)",
+            "command add(m: Marker) { Items::inner(m) } command inner(m: Marker)",
+        ),
+        true,
+    );
+}
+
+#[test]
+fn scene_entity_delegation_cannot_borrow_capacity_from_another_store() {
+    let source = entity_delegation_scene()
+        .replace("archive: Item[1]", "archive: Item[0..2]")
+        .replace("inbox: Item[0..1]", "inbox: Item[0]");
+    let source = format!(
+        "{} then {{ assert marker.done }} }}",
+        source.split("then {").next().unwrap()
+    );
+    assert_direct_create(&source, false);
+}
+
+#[test]
+fn scene_entity_delegation_preserves_every_command_and_action_guard() {
+    for (before, after) in [
+        (
+            "command add(first: Marker, second: Marker, n: int) {",
+            "command add(first: Marker, second: Marker, n: int) requires false {",
+        ),
+        (
+            "command middle(first: Marker, second: Marker, n: int) {",
+            "command middle(first: Marker, second: Marker, n: int) requires false {",
+        ),
+        ("requires n > 0", "requires n < 0"),
+        ("requires n == 7", "requires n == 8"),
+        ("inbox: Item[0..1]", "inbox: Item[1]"),
+    ] {
+        assert_direct_create(&entity_delegation_scene().replace(before, after), false);
+    }
+}
+
+#[test]
+fn scene_entity_delegation_preserves_aliases_receiver_names_and_store_offsets() {
+    let source = entity_delegation_scene();
+    assert_direct_create(
+        &source.replace("sys.add(marker, other, 7)", "sys.add(marker, marker, 7)"),
+        true,
+    );
+    assert_direct_create(
+        &source.replace("sys.add(marker, other, 7)", "sys.add(other, marker, 7)"),
+        false,
+    );
+    assert_direct_create(
+        &source
+            .replace("chosen: Marker", "Item: Marker")
+            .replace("chosen.mark", "Item.mark"),
+        true,
+    );
+    assert_direct_create(
+        &source
+            .replace(
+                "store archive: Item[1] store inbox: Item[0..1]",
+                "store inbox: Item[0..1] store archive: Item[1]",
+            )
+            .replace(
+                "store untouched: Marker[1] store selected: Marker[1]",
+                "store selected: Marker[1] store untouched: Marker[1]",
+            ),
+        true,
+    );
+}
+
+#[test]
+fn scene_entity_delegation_keeps_repeated_creates_and_pre_state_queries() {
+    let source = entity_delegation_scene()
+        .replace("value: int = 0", "value: int = 0 seen: bool = false")
+        .replace("target: Store<Item>", "target: Store<Item>, marks: Store<Marker>")
+        .replace("target: inbox", "target: inbox, marks: selected")
+        .replace("{ value = n }", "{ value = n seen = (exists observed: Marker in marks | observed.done) } create Item in target { value = (n + 2) seen = (exists observed: Marker in marks | observed.done) }")
+        .replace("inbox: Item[0..1]", "inbox: Item[0..2]")
+        .replace("then {", "then { assert one i: Item in inbox | i.value == 9 assert all i: Item in inbox | not i.seen");
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("inbox: Item[0..2]", "inbox: Item[0..1]"),
+        false,
+    );
+    assert_direct_create(&source.replace("| not i.seen", "| i.seen"), false);
+}
+
+#[test]
+fn scene_entity_delegation_uses_fresh_argument_bindings_for_each_firing() {
+    let source = entity_delegation_scene()
+        .replace(
+            "when { sys.add(marker, other, 7) }",
+            "when { sys.add(marker, other, 7) sys.add(other, marker, 7) }",
+        )
+        .replace("inbox: Item[0..1]", "inbox: Item[0..2]")
+        .replace("assert not other.done", "assert other.done")
+        .replace(
+            "assert one i: Item in inbox | i.value == 7",
+            "assert not (lone i: Item in inbox | i.value == 7)",
+        );
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("inbox: Item[0..2]", "inbox: Item[0..1]"),
+        false,
+    );
+}
+
+#[test]
+fn scene_entity_delegation_single_store_uses_smt_and_optional_skip_preserves_members() {
+    let source = entity_delegation_scene()
+        .replace("store archive: Item[1]", "")
+        .replace("assert one i: Item in archive | i.value == 0", "");
+    let ir = super::lower_source_file("entity_delegation_single.ab", &source);
+    assert!(super::relational::try_check_scene_block_relational(&ir, &ir.scenes[0]).is_none());
+    assert_direct_create(&source, true);
+    let source = source
+        .replace("inbox: Item[0..1]", "inbox: Item[0]")
+        .replace(
+            "sys.add(marker, other, 7)",
+            "sys.add(marker, other, 7) {lone}",
+        );
+    let source = format!(
+        "{} then {{ assert not marker.done assert not other.done }} }}",
+        source.split("then {").next().unwrap()
+    );
+    assert_direct_create(&source, true);
+}
+
+#[test]
+fn scene_entity_delegation_supports_same_step_groups() {
+    let source = entity_delegation_scene().replace("scene selected", "entity Flag { set: bool = true } system Flags(flags: Store<Flag>) { command mark() { create Flag in flags {} } } scene selected")
+        .replace("given {", "given { store flags: Flag[0..1] let flagger = Flags { flags: flags }")
+        .replace("when { sys.add(marker, other, 7) }", "when { let a = sys.add(marker, other, 7) let b = flagger.mark() assume a & b }")
+        .replace("then {", "then { assert one f: Flag in flags | f.set");
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("flags: Flag[0..1]", "flags: Flag[0]"),
+        false,
+    );
+}
+
+#[test]
+fn scene_entity_delegation_mixed_results_remain_unsupported() {
+    let source = entity_delegation_scene()
+        .replace(
+            "when { sys.add(marker, other, 7) }",
+            "when { let made = sys.add(marker, other, 7) }",
+        )
+        .replace("then {", "then { assert made.value == 7");
+    for backend in ["default", "SMT", "relational"] {
+        assert_activation_routing_rejected(&source, backend);
+    }
 }

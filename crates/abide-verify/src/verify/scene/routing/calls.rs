@@ -28,12 +28,7 @@ pub(super) fn creation_path<'a>(
                 command,
                 args,
             }] => {
-                if target != &system.name
-                    || current.return_expr.is_some()
-                    || args
-                        .iter()
-                        .any(|arg| !super::routing_expr_supported(arg, &current.params))
-                {
+                if target != &system.name || current.return_expr.is_some() {
                     return None;
                 }
                 let targets = system
@@ -44,13 +39,33 @@ pub(super) fn creation_path<'a>(
                 let [callee] = targets.as_slice() else {
                     return None;
                 };
-                if callee.params.len() != args.len() {
+                if callee.params.len() != args.len()
+                    || callee.params.iter().zip(args).any(|(param, arg)| {
+                        !delegated_argument_supported(arg, &param.ty, &current.params)
+                    })
+                {
                     return None;
                 }
                 current = callee;
             }
             _ => return None,
         }
+    }
+}
+
+// Entity slot values are meaningful only with their declared entity type.
+// Forward existing bindings; leave arbitrary entity expressions unsupported.
+fn delegated_argument_supported(
+    arg: &IRExpr,
+    expected: &crate::ir::types::IRType,
+    caller_params: &[crate::ir::types::IRTransParam],
+) -> bool {
+    if matches!(expected, crate::ir::types::IRType::Entity { .. }) {
+        matches!(arg, IRExpr::Var { name, .. } if caller_params.iter().any(|param| {
+            param.name == *name && param.ty == *expected
+        }))
+    } else {
+        super::routing_expr_supported(arg, caller_params)
     }
 }
 
@@ -330,5 +345,47 @@ system Items(target: Store<Item>) {
             creation_path(system, &system.actions[0]).is_none(),
             "repeated updates need joint framing"
         );
+    }
+    #[test]
+    fn scene_creation_path_accepts_only_matching_entity_parameter_forwarding() {
+        let ir = crate::verify::tests::lower_source_file(
+            "entity_calls.ab",
+            r"
+module T
+entity Item { value: int = 0 }
+entity Marker { done: bool = false action mark() { done' = true } }
+system Items(target: Store<Item>) {
+ command make(m: Marker, n: int) { m.mark() create Item in target { value = n } }
+ command add(m: Marker, n: int) { Items::make(m, n) }
+}
+",
+        );
+        let system = &ir.systems[0];
+        assert!(
+            creation_path(system, &system.actions[1]).is_some(),
+            "declared entity parameters can be forwarded"
+        );
+        // A slot number alone is not an entity reference of the expected type.
+        let mut wrong_type = ir.clone();
+        wrong_type.systems[0].actions[1].params[0].ty = crate::ir::types::IRType::Entity {
+            name: "Item".to_owned(),
+        };
+        let system = &wrong_type.systems[0];
+        assert!(creation_path(system, &system.actions[1]).is_none());
+        let mut scalar = ir.clone();
+        scalar.systems[0].actions[1].params[0].ty = crate::ir::types::IRType::Int;
+        let system = &scalar.systems[0];
+        assert!(creation_path(system, &system.actions[1]).is_none());
+        let mut undeclared = ir.clone();
+        undeclared.systems[0].actions[1].params.remove(0);
+        let system = &undeclared.systems[0];
+        assert!(creation_path(system, &system.actions[1]).is_none());
+        let mut expression = ir;
+        let IRAction::CrossCall { args, .. } = &mut expression.systems[0].actions[1].body[0] else {
+            panic!("call")
+        };
+        args[0] = args[1].clone();
+        let system = &expression.systems[0];
+        assert!(creation_path(system, &system.actions[1]).is_none());
     }
 }

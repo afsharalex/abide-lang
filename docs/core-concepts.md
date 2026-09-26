@@ -286,11 +286,16 @@ activations. Nested queries use the same instance's store bindings.
 Return expressions currently support only the scalar forms.
 
 A command may also delegate to another command in the same system instance,
-through a finite chain with one call per body and a final body of explicit creates.
+through a finite chain with one call per body and a final body of explicit creates
+(with the supported entity actions described below).
 Every caller and callee guard must hold. Arguments are evaluated in the caller's
 scope before binding the callee's parameters; guards and store queries read the
-event's pre-state throughout the chain. Delegation currently accepts scalar
-arguments and commands without return expressions.
+event's pre-state throughout the chain. Delegation accepts scalar arguments and
+forwards declared entity parameters to callee parameters of the same entity type.
+Forwarding preserves the selected member, including aliases; it does not select
+or activate another member. All arguments read the caller's bindings before any
+callee parameter is bound, so swapping parameters is safe. Other entity-valued
+expressions and commands with return expressions remain unsupported.
 
 A final body may contain multiple creates, including repeated creates of the
 same entity type. Each create activates a distinct inactive member in its own
@@ -301,9 +306,9 @@ pre-state; a create cannot observe another create from that event. The whole
 command takes one atomic step. These compound scenes use SMT checking even when
 each entity type has only one store.
 
-A direct command may combine creates with entity actions on explicitly passed
-entity parameters, such as `m.mark()`. Each updated entity type must differ
-from every created type and may have only one action in that command. Action
+A direct command or the final body of a delegation chain may combine creates
+with entity actions on explicitly passed entity parameters, such as `m.mark()`.
+Each updated entity type must differ from every created type and may have only one action in that command. Action
 arguments use the scalar forms above; reference arguments are not supported.
 The entity action's guard must hold, and unselected members keep their state.
 Initializer queries still read the event's pre-state, regardless of whether the
@@ -320,8 +325,8 @@ results use SMT checking, including scenes with only one store.
 
 **Current limits:** multi-store activation through cross-system delegation or
 other mixed action bodies (including create/update of the same entity type,
-multiple updates of one type, or nested selection/calls), with function/predicate
-calls or other unsupported expressions,
+multiple updates of one type, nested selection, or calls mixed with other effects),
+with function/predicate calls or other unsupported expressions,
 or without an explicit target reports `SCENE UNKNOWN` with an
 unsupported-routing diagnostic. Referenced results from explicitly wired creates
 with multiple creates or mixed bodies, optional, repeated or exclusive-choice firings,
