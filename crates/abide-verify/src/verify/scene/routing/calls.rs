@@ -69,21 +69,19 @@ fn delegated_argument_supported(
     }
 }
 
-// Multiple updates of one entity type still need explicit sequencing semantics.
-// A single update may share its type with creates: the batch frame composes them.
+// The batch encoder sequences parameter updates and jointly frames creates.
 fn supported_leaf(action: &IRSystemAction) -> bool {
     let has_create = action
         .body
         .iter()
         .any(|effect| matches!(effect, IRAction::Create { .. }));
-    let mut updated = std::collections::HashSet::new();
     has_create
         && action.body.iter().all(|effect| match effect {
             IRAction::Create { .. } => true,
             IRAction::Apply {
                 target, refs, args, ..
             } => {
-                let Some(crate::ir::types::IRType::Entity { name }) = action
+                let Some(crate::ir::types::IRType::Entity { .. }) = action
                     .params
                     .iter()
                     .find(|param| param.name == *target)
@@ -92,7 +90,6 @@ fn supported_leaf(action: &IRSystemAction) -> bool {
                     return false;
                 };
                 refs.is_empty()
-                    && updated.insert(name)
                     && args
                         .iter()
                         .all(|arg| super::routing_expr_supported(arg, &action.params))
@@ -304,7 +301,7 @@ system Items(items: Store<Item>, audits: Store<Audit>) {
         );
     }
     #[test]
-    fn scene_creation_path_accepts_one_parameter_update_per_entity_type() {
+    fn scene_creation_path_accepts_repeated_parameter_updates() {
         let mut ir = crate::verify::tests::lower_source_file(
             "mixed.ab",
             r"
@@ -336,8 +333,8 @@ system Items(target: Store<Item>) {
         ir.systems[0].actions[0].body.push(apply);
         let system = &ir.systems[0];
         assert!(
-            creation_path(system, &system.actions[0]).is_none(),
-            "repeated updates need joint framing"
+            creation_path(system, &system.actions[0]).is_some(),
+            "repeated updates use sequential action composition and joint framing"
         );
     }
     #[test]

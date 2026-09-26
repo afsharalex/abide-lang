@@ -1,5 +1,7 @@
 //! Atomic scene creates and parameter updates with a joint slot frame.
-use crate::ir::types::{IRAction, IREntity, IRTransParam, IRType};
+use crate::ir::types::{IRAction, IREntity, IRTransParam};
+
+mod updates;
 use crate::verify::{context::VerifyContext, harness, smt};
 use smt::{Bool, SmtValue};
 use std::collections::{HashMap, HashSet};
@@ -106,13 +108,11 @@ pub(super) fn encode(
     }
     // Creates require inactive pre-state slots; actions require active ones.
     // Their selectors therefore cannot overlap, regardless of source order.
-    for action in body {
-        if let IRAction::Apply { .. } = action {
-            let (entity, selector, formula) = encode_update(ctx, action)?;
-            selectors.push((entity, selector));
-            formulas.push(formula);
-        }
+    let updates = updates::resolve(ctx, body)?;
+    for update in &updates {
+        selectors.push((update.entity.name.clone(), update.receiver.clone()));
     }
+    formulas.extend(updates::encode(ctx, &updates)?);
     let entities = selectors
         .iter()
         .map(|(entity, _)| entity)
@@ -141,67 +141,91 @@ pub(super) fn encode(
     })
 }
 
-fn encode_update(
-    ctx: &BatchCtx<'_>,
-    action: &IRAction,
-) -> Result<(String, smt::Int, Bool), String> {
-    let IRAction::Apply {
-        target,
-        transition,
-        refs,
-        args,
-    } = action
-    else {
-        unreachable!("update projection")
-    };
-    let Some(IRType::Entity { name }) = ctx
-        .param_decls
-        .iter()
-        .find(|param| param.name == *target)
-        .map(|param| &param.ty)
-    else {
-        return Err("scene batch update requires a declared entity parameter".to_owned());
-    };
-    let Some(SmtValue::Int(receiver)) = ctx.params.get(target) else {
-        return Err("scene batch update receiver is missing or not a slot value".to_owned());
-    };
-    let entity = ctx
-        .entities
-        .iter()
-        .find(|entity| entity.name == *name)
-        .ok_or_else(|| format!("scene update entity not found: {name}"))?;
-    let transition = entity
-        .transitions
-        .iter()
-        .find(|candidate| candidate.name == *transition)
-        .ok_or_else(|| format!("scene update action not found: {name}::{transition}"))?;
-    let empty = HashMap::new();
-    let mut choices = Vec::new();
-    for slot in 0..ctx.pool.slots_for(name) {
-        let selected = smt::int_eq(receiver, &smt::int_lit(slot as i64));
-        let slot_ctx = ctx.slot_ctx(name, slot, &empty);
-        crate::verify::property::push_harness_div_guard(selected.clone());
-        let update = (|| {
-            let params =
-                harness::try_build_apply_params(&slot_ctx, transition, args, refs, ctx.step)?;
-            harness::try_encode_action(
-                ctx.pool, ctx.vctx, entity, transition, slot, ctx.step, &params,
-            )
-        })();
-        crate::verify::property::pop_harness_div_guard();
-        choices.push(smt::bool_and(&[&selected, &update?]));
-    }
-    Ok((
-        name.clone(),
-        receiver.clone(),
-        smt::bool_or(&choices.iter().collect::<Vec<_>>()),
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use smt::{AbideSolver, SatResult};
+
+    #[test]
+    fn scene_batch_repeated_updates_sequence_aliases_and_frame_other_slots() {
+        let ir = crate::verify::tests::lower_source_file(
+            "repeated_batch.ab",
+            r"
+module T
+entity Item { value: int = 0 action add(n: int) { value' = (value + n) } }
+system Items(target: Store<Item>) {
+ command add(a: Item, b: Item) { a.add(1) create Item in target { value = 7 } b.add(2) }
+}
+",
+        );
+        let pool = harness::create_slot_pool_with_systems(
+            &ir.entities,
+            &HashMap::from([("Item".to_owned(), 4)]),
+            1,
+            &ir.systems,
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        for (receiver, after, expected) in [
+            (0, [3, 0, 7, 13], SatResult::Sat),
+            (1, [1, 2, 7, 13], SatResult::Sat),
+            (0, [1, 0, 7, 13], SatResult::Unsat),
+            (0, [3, 1, 7, 13], SatResult::Unsat),
+            (0, [3, 0, 7, 14], SatResult::Unsat),
+            (2, [1, 0, 7, 13], SatResult::Unsat),
+            (-1, [1, 0, 7, 13], SatResult::Unsat),
+            (4, [1, 0, 7, 13], SatResult::Unsat),
+        ] {
+            let params = HashMap::from([
+                ("a".to_owned(), smt::int_val(0)),
+                ("b".to_owned(), smt::int_val(receiver)),
+            ]);
+            let solver = AbideSolver::new();
+            let encoded = encode(
+                &BatchCtx {
+                    pool: &pool,
+                    vctx: &vctx,
+                    entities: &ir.entities,
+                    params: &params,
+                    param_decls: &ir.systems[0].actions[0].params,
+                    step: 0,
+                },
+                &ir.systems[0].actions[0].body,
+                &[("Item".to_owned(), 2..4)],
+            )
+            .unwrap();
+            assert_eq!(encoded.touched.len(), 4);
+            solver.assert(encoded.formula);
+            for slot in 0..4 {
+                for (step, active, value) in [
+                    (0, slot < 2, [0, 0, 11, 13][slot]),
+                    (1, slot < 3, after[slot]),
+                ] {
+                    let flag = pool
+                        .active_at("Item", slot, step)
+                        .unwrap()
+                        .as_bool()
+                        .unwrap();
+                    solver.assert(if active {
+                        flag.clone()
+                    } else {
+                        smt::bool_not(flag)
+                    });
+                    solver.assert(
+                        smt::smt_eq(
+                            pool.field_at("Item", slot, "value", step).unwrap(),
+                            &smt::int_val(value),
+                        )
+                        .unwrap(),
+                    );
+                }
+            }
+            assert_eq!(
+                solver.check(),
+                expected,
+                "receiver {receiver}, post-state {after:?}"
+            );
+        }
+    }
 
     fn check_creates(capacity: usize, second: i64) -> SatResult {
         let ir = crate::verify::tests::lower_source_file(

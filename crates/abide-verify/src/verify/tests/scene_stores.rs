@@ -1426,9 +1426,8 @@ fn scene_mixed_create_supports_same_step_groups_with_other_entity_types() {
 }
 
 #[test]
-fn scene_mixed_create_rejects_repeated_updates_mixed_calls_and_result_bindings() {
+fn scene_mixed_create_rejects_mixed_calls_and_result_bindings() {
     let sources = [
-        mixed_create_scene().replace("m.mark()", "m.mark() m.mark()"),
         mixed_create_scene()
             .replace(
                 "command add(m: Marker)",
@@ -1835,19 +1834,15 @@ fn scene_same_type_create_update_optional_skip_and_later_firing_preserve_state()
 }
 
 #[test]
-fn scene_same_type_create_update_repeated_updates_and_results_stay_unsupported() {
-    for source in [
-        same_type_create_update_scene().replace("old.mark(n)", "old.mark(n) old.mark(n)"),
-        same_type_create_update_scene()
-            .replace(
-                "when { sys.add(old, 1) }",
-                "when { let made = sys.add(old, 1) }",
-            )
-            .replace("then {", "then { assert made.value == 7"),
-    ] {
-        for backend in ["default", "SMT", "relational"] {
-            assert_activation_routing_rejected(&source, backend);
-        }
+fn scene_same_type_create_update_results_stay_unsupported() {
+    let source = same_type_create_update_scene()
+        .replace(
+            "when { sys.add(old, 1) }",
+            "when { let made = sys.add(old, 1) }",
+        )
+        .replace("then {", "then { assert made.value == 7");
+    for backend in ["default", "SMT", "relational"] {
+        assert_activation_routing_rejected(&source, backend);
     }
 }
 
@@ -1861,4 +1856,233 @@ fn scene_same_type_create_update_checks_division_only_for_the_selected_receiver(
         .replace("let old = one Item in archive where true", "let untouched = one Item in inbox where untouched.value == 0 let old = one Item in archive where old.value == 1")
         .replace("then {", "then { assert untouched.value == 0");
     assert_direct_create(&source, true);
+}
+
+fn repeated_create_update_scene() -> &'static str {
+    r"
+module T
+entity Item {
+ identity id value: int = 0 keep: int = 19
+ action add(n: int) requires n > 0 { value' = (value + n) }
+ action finish() requires value == 3 { value' = 9 }
+}
+system Items(target: Store<Item>) {
+ command add(a: Item, b: Item) {
+  a.add(1) create Item in target { value = 7 } b.add(2) a.finish()
+ }
+}
+scene selected {
+ given { store archive: Item[1] store inbox: Item[0..1]
+  let old = one Item in archive where true let sys = Items { target: inbox } }
+ when { sys.add(old, old) }
+ then { assert old.value == 9 assert old.keep == 19
+  assert one i: Item in inbox | i.value == 7 }
+}
+"
+}
+
+#[test]
+fn scene_repeated_create_updates_sequence_aliased_receivers_atomically() {
+    assert_direct_create(repeated_create_update_scene(), true);
+    assert_direct_create(
+        &repeated_create_update_scene().replace("value == 3", "value == 4"),
+        false,
+    );
+}
+
+#[test]
+fn scene_repeated_create_updates_keep_distinct_receivers_separate() {
+    let source = repeated_create_update_scene()
+        .replace("store archive:", "store spare: Item[1] store archive:")
+        .replace(
+            "let old =",
+            "let other = one Item in spare where true let old =",
+        )
+        .replace("sys.add(old, old)", "sys.add(old, other)")
+        .replace("value == 3", "value == 1")
+        .replace(
+            "then {",
+            "then { assert other.value == 2 assert other.keep == 19",
+        );
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("assert other.value == 2", "assert other.value == 3"),
+        false,
+    );
+    assert_direct_create(&source.replace("value == 1", "value == 3"), false);
+}
+
+#[test]
+fn scene_repeated_create_updates_obey_order_and_each_action_guard() {
+    let source = repeated_create_update_scene();
+    assert_direct_create(
+        &source.replace("a.add(1) create", "a.finish() a.add(1) create"),
+        false,
+    );
+    assert_direct_create(
+        &same_type_create_update_scene().replace("old.mark(n)", "old.mark(n) old.mark(n)"),
+        false,
+    );
+    assert_direct_create(
+        &mixed_create_scene().replace("m.mark()", "m.mark() m.mark()"),
+        false,
+    );
+}
+
+#[test]
+fn scene_repeated_create_updates_preserve_capacity_and_untouched_members() {
+    let source = repeated_create_update_scene()
+        .replace("inbox: Item[0..1]", "inbox: Item[1..2]")
+        .replace(
+            "let old =",
+            "let untouched = one Item in inbox where true let old =",
+        )
+        .replace(
+            "then {",
+            "then { assert untouched.value == 0 assert untouched.keep == 19",
+        );
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("inbox: Item[1..2]", "inbox: Item[1]"),
+        false,
+    );
+    assert_direct_create(
+        &source.replace("assert untouched.value == 0", "assert untouched.value == 9"),
+        false,
+    );
+    assert_direct_create(
+        &repeated_create_update_scene()
+            .replace("inbox: Item[0..1]", "inbox: Item[0]")
+            .replace("archive: Item[1]", "archive: Item[1..3]"),
+        false,
+    );
+}
+
+#[test]
+fn scene_repeated_create_updates_keep_initializers_in_the_pre_state() {
+    let source = repeated_create_update_scene()
+        .replace("keep: int = 19", "keep: int = 19 seen: bool = false")
+        .replace("target: Store<Item>", "target: Store<Item>, source: Store<Item>")
+        .replace("target: inbox", "target: inbox, source: archive")
+        .replace("{ value = 7 }", "{ value = 7 seen = (exists observed: Item in source | observed.value == 0) } create Item in target { value = 8 }")
+        .replace("inbox: Item[0..1]", "inbox: Item[0..2]")
+        .replace("then {", "then { assert one i: Item in inbox | i.seen assert one i: Item in inbox | i.value == 8");
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("observed.value == 0", "observed.value == 1"),
+        false,
+    );
+    assert_direct_create(
+        &source.replace("inbox: Item[0..2]", "inbox: Item[0..1]"),
+        false,
+    );
+}
+
+#[test]
+fn scene_repeated_create_updates_forward_receivers_through_helpers() {
+    let source = repeated_create_update_scene().replace("command add(a: Item, b: Item)",
+        "command add(a: Item, b: Item) { Items::helper(b, a) } command helper(a: Item, b: Item) { Items::leaf(b, a) } command leaf(a: Item, b: Item)");
+    assert_direct_create(&source, true);
+    assert_direct_create(&source.replace("value == 3", "value == 4"), false);
+}
+
+#[test]
+fn scene_repeated_create_updates_can_skip_or_fire_again_on_the_same_member() {
+    let source = repeated_create_update_scene()
+        .replace("inbox: Item[0..1]", "inbox: Item[0]")
+        .replace("sys.add(old, old)", "sys.add(old, old) {lone}");
+    let skipped = format!(
+        "{} then {{ assert old.value == 0 }} }}",
+        source.split("then {").next().unwrap()
+    );
+    assert_direct_create(&skipped, true);
+    let repeated = repeated_create_update_scene()
+        .replace("b.add(2) a.finish()", "b.add(2)")
+        .replace(
+            "when { sys.add(old, old) }",
+            "when { sys.add(old, old) sys.add(old, old) }",
+        )
+        .replace("inbox: Item[0..1]", "inbox: Item[0..2]")
+        .replace("assert old.value == 9", "assert old.value == 6")
+        .replace(
+            "assert one i: Item in inbox | i.value == 7",
+            "assert not (lone i: Item in inbox | i.value == 7)",
+        );
+    assert_direct_create(&repeated, true);
+    assert_direct_create(
+        &repeated.replace("inbox: Item[0..2]", "inbox: Item[0..1]"),
+        false,
+    );
+}
+
+#[test]
+fn scene_repeated_create_updates_guard_division_by_the_selected_receiver() {
+    let source = repeated_create_update_scene()
+        .replace("inbox: Item[0..1]", "inbox: Item[1..2]")
+        .replace(
+            "let old =",
+            "let untouched = one Item in inbox where true let old =",
+        )
+        .replace(
+            "action finish() requires value == 3 { value' = 9 }",
+            "action finish() requires value > 0 { value' = (27 / value) }",
+        )
+        .replace("then {", "then { assert untouched.value == 0");
+    assert_direct_create(&source, true);
+}
+
+#[test]
+fn scene_repeated_create_updates_work_in_same_step_groups() {
+    let source = repeated_create_update_scene()
+        .replace("system Items", "entity Log { written: bool = true } system Logs(logs: Store<Log>) { command write() { create Log in logs {} } } system Items")
+        .replace("given {", "given { store logs: Log[0..1] let logger = Logs { logs: logs }")
+        .replace("when { sys.add(old, old) }", "when { let change = sys.add(old, old) let record = logger.write() assume change & record }")
+        .replace("then {", "then { assert one l: Log in logs | l.written");
+    assert_direct_create(&source, true);
+    assert_direct_create(&source.replace("logs: Log[0..1]", "logs: Log[0]"), false);
+}
+
+#[test]
+fn scene_repeated_create_updates_preserve_simultaneous_assignments_and_typed_fields() {
+    let source = r"
+module T
+entity Item {
+ identity id x: int = 1 y: int = 2 enabled: bool = false
+ amount: real = 0.5 sample: float = 0.5f
+ action move() { x' = y y' = x enabled' = not enabled amount' = (amount + 0.5) sample' = (sample + 0.5f) }
+}
+system Items(target: Store<Item>) {
+ command run(old: Item) { old.move() create Item in target {} old.move() }
+}
+scene selected {
+ given { store archive: Item[1] store inbox: Item[0..1]
+  let old = one Item in archive where true let sys = Items { target: inbox } }
+ when { sys.run(old) }
+ then { assert old.x == 1 assert old.y == 2 assert not old.enabled
+  assert old.amount == 1.5 assert old.sample == 1.5f
+  assert one i: Item in inbox | i.x == 1 and i.y == 2 and not i.enabled }
+}
+";
+    assert_direct_create(source, true);
+    assert_direct_create(
+        &source.replace("assert old.x == 1", "assert old.x == 2"),
+        false,
+    );
+}
+
+#[test]
+fn scene_repeated_create_updates_single_store_routes_to_smt() {
+    let source = repeated_create_update_scene()
+        .replace(
+            "store archive: Item[1] store inbox: Item[0..1]",
+            "store inbox: Item[1..2]",
+        )
+        .replace("one Item in archive", "one Item in inbox");
+    let ir = super::lower_source_file("repeated_updates_single_store.ab", &source);
+    assert!(super::relational::try_check_scene_block_relational(&ir, &ir.scenes[0]).is_none());
+    assert_direct_create(&source, true);
+    assert_direct_create(
+        &source.replace("inbox: Item[1..2]", "inbox: Item[1]"),
+        false,
+    );
 }
