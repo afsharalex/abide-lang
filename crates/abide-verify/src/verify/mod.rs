@@ -1540,6 +1540,7 @@ pub struct VerifyConfig {
     /// Timeout for Tier 2 BMC attempts, in milliseconds.
     pub bmc_timeout_ms: u64,
     /// Search bounded safety depths incrementally and stop at the first counterexample.
+    /// No-stutter safety always covers shorter prefixes, even when this is false.
     pub bmc_iterative_deepening: bool,
     /// End-to-end timeout for the full verification command, in milliseconds.
     pub overall_timeout_ms: u64,
@@ -5225,20 +5226,21 @@ fn check_verify_block_with_depth_search(
     verify_block: &IRVerify,
     config: &VerifyConfig,
 ) -> VerificationResult {
-    if !config.bmc_iterative_deepening {
-        return check_verify_block(ir, vctx, defs, verify_block, config);
-    }
-
     let Some(safety) = transition::TransitionSafetySpec::for_verify(ir, vctx, verify_block, defs)
     else {
         return check_verify_block(ir, vctx, defs, verify_block, config);
     };
     let final_bound = safety.system().bound();
-    if final_bound <= 1 {
+    // Without stutter, a legal prefix may have no extension to the full bound.
+    // Checking every prefix (including the initial state) is therefore required
+    // for safety coverage, independently of shortest-counterexample search.
+    let needs_prefix_coverage = !safety.system().assumptions().stutter();
+    if !config.bmc_iterative_deepening && !needs_prefix_coverage {
         return check_verify_block(ir, vctx, defs, verify_block, config);
     }
 
-    for depth in 1..final_bound {
+    let first_depth = usize::from(!needs_prefix_coverage);
+    for depth in first_depth..final_bound {
         let mut shallow_block = verify_block.clone();
         shallow_block.depth = Some(depth);
         let result = check_verify_block(ir, vctx, defs, &shallow_block, config);

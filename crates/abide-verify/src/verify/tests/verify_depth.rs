@@ -190,6 +190,66 @@ verify bounded [depth: {depth}] {{
 }
 
 #[test]
+fn smt_safety_covers_terminal_prefixes_independently_of_depth_minimization() {
+    for iterative in [false, true] {
+        for (initial, bound, violation_depth) in [
+            (" = @Start", 3, Some(1)),
+            ("", 1, Some(0)),
+            ("", 3, Some(0)),
+            (" = @Start", 0, None),
+            ("", 0, Some(0)),
+        ] {
+            let source = format!(
+                r"
+module TerminalPrefix
+enum Phase = Start | Live | Dead
+system Branching {{
+  phase: Phase{initial}
+  marker: int
+  command live() requires phase == @Start {{ phase' = @Live }}
+  command stop() requires phase == @Start {{ phase' = @Dead }}
+  command loop() requires phase == @Live {{ phase' = @Live }}
+}}
+verify safety [depth: {bound}] {{
+  assume {{ let sys = Branching {{}} no stutter }}
+  assert always phase != @Dead
+}}
+"
+            );
+            let ir = lower_source_file("terminal.ab", &source);
+            let vctx = VerifyContext::from_ir(&ir);
+            let defs = defenv::DefEnv::from_ir(&ir);
+            let config = VerifyConfig {
+                bmc_iterative_deepening: iterative,
+                ..short_solver_regression_config()
+            };
+            let result =
+                check_verify_block_with_depth_search(&ir, &vctx, &defs, &ir.verifies[0], &config);
+            if let Some(depth) = violation_depth {
+                assert!(
+                    matches!(result, VerificationResult::Counterexample { .. }),
+                    "iterative={iterative}, initial={initial}, bound={bound}: {result:?}"
+                );
+                assert_eq!(
+                    result
+                        .operational_witness()
+                        .unwrap()
+                        .behavior()
+                        .transitions()
+                        .len(),
+                    depth
+                );
+            } else {
+                assert!(
+                    matches!(result, VerificationResult::Checked { depth: 0, .. }),
+                    "{result:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn zero_depth_still_checks_initial_safety_and_unbounded_deadlock() {
     let ir = lower_source_file(
         "initial_false.ab",

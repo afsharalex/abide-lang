@@ -154,7 +154,9 @@ admission. Existing JSON readers must accept the new assumption kind.
 
 Safety BMC searches depths incrementally by default so counterexamples stop at
 the first failing bound. Use `--no-bmc-iterative-deepening` to run the selected
-bound as one solver query.
+bound directly when stuttering is allowed. With `no stutter`, BMC always checks
+every shorter prefix, including the initial state: a terminal branch may violate
+safety even though it cannot extend to the selected bound.
 
 Props are first tried with the proof-oriented tiers. If a prop falls back to
 bounded checking, `--prop-bmc-depth` controls that fallback depth.
