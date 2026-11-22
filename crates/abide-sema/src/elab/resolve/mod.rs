@@ -1680,11 +1680,8 @@ fn resolve_entities(env: &mut Env, ctx: &Ctx) {
                 .iter()
                 .map(|(n, t)| (n.clone(), ctx.resolve_ty(t)))
                 .collect();
-            let ref_bound: HashMap<String, Ty> = action
-                .refs
-                .iter()
-                .map(|(n, t)| (n.clone(), t.clone()))
-                .collect();
+            let mut ref_bound = entity_bound.clone();
+            ref_bound.extend(action.refs.iter().map(|(n, t)| (n.clone(), t.clone())));
             let (resolved_params, action_bound) = resolve_params_lr(ctx, &action.params, ref_bound);
             action.params = resolved_params;
             action.requires = action
@@ -2289,6 +2286,44 @@ mod tests {
         env.build_working_namespace();
         resolve(&mut env);
         env
+    }
+
+    #[test]
+    fn entity_action_scope_retains_collection_fields_and_parameter_shadowing() {
+        let env = elaborate_src(
+            r"
+entity Buffer {
+  items: Seq<int> = Seq(3, 4)
+  last: int = 0
+  action read() requires #items > 0 { last' = items[0] }
+  action shadow(items: int) requires items > 0 { last' = items }
+}
+",
+        );
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        let buffer = env.entities.get("Buffer").unwrap();
+        let EExpr::BinOp(_, _, left, _, _) = &buffer.actions[0].requires[0] else {
+            panic!("guard")
+        };
+        let EExpr::Card(_, items, _) = left.as_ref() else {
+            panic!("cardinality")
+        };
+        assert!(matches!(items.ty(), Ty::Seq(_)), "{:?}", items);
+        let EExpr::Assign(_, _, value, _) = &buffer.actions[0].body[0] else {
+            panic!("assignment")
+        };
+        let EExpr::Index(_, items, _, _) = value.as_ref() else {
+            panic!("index")
+        };
+        assert!(matches!(items.ty(), Ty::Seq(_)), "{:?}", items);
+        let EExpr::Assign(_, _, value, _) = &buffer.actions[1].body[0] else {
+            panic!("shadow assignment")
+        };
+        assert!(
+            matches!(value.ty(), Ty::Builtin(BuiltinTy::Int)),
+            "{:?}",
+            value
+        );
     }
 
     fn elaborate_all(

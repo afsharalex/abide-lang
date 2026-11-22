@@ -1372,6 +1372,9 @@ pub(super) fn find_unsupported_scene_expr(expr: &IRExpr) -> Option<&'static str>
         IRExpr::Sorry { .. } => Some("Sorry"),
         IRExpr::Todo { .. } => Some("Todo"),
         IRExpr::Card { expr, .. } => match expr.as_ref() {
+            inner if matches!(super::property::expr_type(inner), Some(IRType::Seq { .. })) => {
+                find_unsupported_scene_expr(inner)
+            }
             // Compile-time literal/set-algebra cardinality — always supported
             inner if is_finite_scene_cardinality_target(inner) => None,
             IRExpr::SetComp {
@@ -2567,6 +2570,26 @@ mod tests {
             ty,
             span: None,
         }
+    }
+
+    #[test]
+    fn scene_precheck_accepts_sequence_field_cardinality() {
+        let card = IRExpr::Card {
+            expr: Box::new(field(
+                var(
+                    "m",
+                    IRType::Entity {
+                        name: "Machine".to_owned(),
+                    },
+                ),
+                "code",
+                IRType::Seq {
+                    element: Box::new(IRType::Int),
+                },
+            )),
+            span: None,
+        };
+        assert_eq!(find_unsupported_scene_expr(&card), None);
     }
 
     fn bin(op: &str, left: IRExpr, right: IRExpr, ty: IRType) -> IRExpr {

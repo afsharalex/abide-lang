@@ -81,7 +81,7 @@ fn pop_path_guard() {
     PROP_PATH_GUARD.with(|v| v.borrow_mut().pop());
 }
 
-fn expr_type(expr: &IRExpr) -> Option<&IRType> {
+pub(super) fn expr_type(expr: &IRExpr) -> Option<&IRType> {
     match expr {
         IRExpr::Lit { ty, .. }
         | IRExpr::Var { ty, .. }
