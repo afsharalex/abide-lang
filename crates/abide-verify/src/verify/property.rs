@@ -3049,15 +3049,21 @@ fn encode_prop_field_value(
             if let Some(val) = enc.pool.system_field_at(sys_name, &compound, enc.step) {
                 return Ok(val.clone());
             }
+            return Err(format!(
+                "system struct field not found: {sys_name}.{compound} (step={})",
+                enc.step,
+            ));
         }
+        return Err(format!(
+            "unbound field receiver `{name}` for field `{field}` (step={})",
+            enc.step,
+        ));
     }
-    for (entity, slot) in enc.property.bindings.values() {
-        if let Some(val) = enc.pool.field_at(entity, *slot, field, enc.step) {
-            return Ok(val.clone());
-        }
-    }
+    // An explicit receiver is part of the expression's meaning. Only bare
+    // variables use implicit field lookup (encode_prop_var_value); a missing
+    // or unsupported receiver must never borrow another entity's field.
     Err(format!(
-        "field not found in any bound entity: {field} (step={step})",
+        "unsupported field receiver for field `{field}` (step={step})",
         step = enc.step,
     ))
 }
@@ -4755,6 +4761,87 @@ mod tests {
             derived_fields: vec![],
             invariants: vec![],
             fsm_decls: vec![],
+        }
+    }
+
+    #[test]
+    fn property_field_receivers_do_not_fall_back_to_another_binding() {
+        let entity = make_order_entity();
+        let ir = IRProgram {
+            entities: vec![entity.clone()],
+            ..empty_ir()
+        };
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let pool = create_slot_pool(&[entity], &HashMap::from([("Order".to_owned(), 2)]), 0);
+        let ctx = PropertyCtx::new().with_binding("known", "Order", 1);
+        let receiver = |name: &str| IRExpr::Var {
+            name: name.to_owned(),
+            ty: IRType::Entity {
+                name: "Order".to_owned(),
+            },
+            span: None,
+        };
+        let project = |recv| IRExpr::Field {
+            expr: Box::new(recv),
+            field: "status".to_owned(),
+            ty: IRType::Int,
+            span: None,
+        };
+        let unknown = project(receiver("outsider"));
+        let err = encode_prop_value_with_ctx(&pool, &vctx, &defs, &ctx, &unknown, 0)
+            .expect_err("outsider.status must not become known.status");
+        assert!(err.contains("outsider"), "{err}");
+
+        let computed = project(IRExpr::IfElse {
+            cond: Box::new(IRExpr::Lit {
+                value: LitVal::Bool { value: true },
+                ty: IRType::Bool,
+                span: None,
+            }),
+            then_body: Box::new(receiver("known")),
+            else_body: Some(Box::new(receiver("outsider"))),
+            span: None,
+        });
+        let err = encode_prop_value_with_ctx(&pool, &vctx, &defs, &ctx, &computed, 0)
+            .expect_err("computed receiver must not be ignored");
+        assert!(err.contains("unsupported field receiver"), "{err}");
+
+        // Explicit known receivers and ordinary implicit field access still
+        // select the intended slot, even when another slot has the same field.
+        for expr in [
+            project(receiver("known")),
+            IRExpr::Var {
+                name: "status".to_owned(),
+                ty: IRType::Int,
+                span: None,
+            },
+        ] {
+            let (value, obligations) =
+                encode_prop_value_with_ctx(&pool, &vctx, &defs, &ctx, &expr, 0)
+                    .expect("supported field access");
+            let solver = AbideSolver::new();
+            for obligation in obligations {
+                solver.assert(&obligation);
+            }
+            solver.assert(
+                &smt::smt_eq(
+                    pool.field_at("Order", 0, "status", 0).unwrap(),
+                    &smt::int_val(3),
+                )
+                .unwrap(),
+            );
+            solver.assert(
+                &smt::smt_eq(
+                    pool.field_at("Order", 1, "status", 0).unwrap(),
+                    &smt::int_val(7),
+                )
+                .unwrap(),
+            );
+            solver.assert(&smt::bool_not(
+                &smt::smt_eq(&value, &smt::int_val(7)).unwrap(),
+            ));
+            assert_eq!(solver.check(), SatResult::Unsat);
         }
     }
 
