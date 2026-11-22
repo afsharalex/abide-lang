@@ -2377,7 +2377,7 @@ fn deterministic_field_value(
         )));
     }
     if let Some(default) = &field.default {
-        // Only handle literal/ctor defaults here.
+        // Evaluate static defaults recursively, including collection elements.
         return eval_static_expr(default, fresh_identity);
     }
     zero_value_for_type(&field.ty, fresh_identity)
@@ -2385,6 +2385,15 @@ fn deterministic_field_value(
 
 fn eval_static_expr(expr: &IRExpr, fresh_identity: Option<usize>) -> Result<WitnessValue, String> {
     match expr {
+        IRExpr::SeqLit { elements, .. } => Ok(WitnessValue::Seq(
+            elements
+                .iter()
+                .map(|element| eval_static_expr(element, fresh_identity))
+                .collect::<Result<Vec<_>, _>>()?,
+        )),
+        IRExpr::UnOp { op, operand, .. } => {
+            eval_unop(op, &eval_static_expr(operand, fresh_identity)?)
+        }
         IRExpr::Lit { value, .. } => Ok(match value {
             LitVal::Int { value } => WitnessValue::Int(*value),
             LitVal::Real { value } => real_witness_value(*value),
@@ -3051,6 +3060,50 @@ mod tests {
         let mut file = std::fs::File::create(&path).expect("create source");
         write!(file, "{src}").expect("write source");
         driver::lower_files(std::slice::from_ref(&path)).expect("lower source")
+    }
+
+    #[test]
+    fn static_sequence_defaults_preserve_nested_order_and_signed_elements() {
+        let lowered = lower_source(
+            r"
+enum Op = Push | Halt
+system Defaults {
+  items: Seq<Seq<int>> = Seq(Seq(8, -2), Seq())
+  code: Seq<Op> = Seq(@Push, @Halt)
+  command noop() {}
+}
+",
+        );
+        let fields = &lowered.ir_program.systems[0].fields;
+        let items = fields.iter().find(|field| field.name == "items").unwrap();
+        assert_eq!(
+            deterministic_field_value(items, None).unwrap(),
+            WitnessValue::Seq(vec![
+                WitnessValue::Seq(vec![WitnessValue::Int(8), WitnessValue::Int(-2)]),
+                WitnessValue::Seq(vec![])
+            ])
+        );
+        let code = fields.iter().find(|field| field.name == "code").unwrap();
+        let WitnessValue::Seq(ops) = deterministic_field_value(code, None).unwrap() else {
+            panic!("sequence")
+        };
+        assert!(matches!(&ops[0], WitnessValue::EnumVariant { variant, .. } if variant == "Push"));
+        assert!(matches!(&ops[1], WitnessValue::EnumVariant { variant, .. } if variant == "Halt"));
+        let unsupported = IRExpr::SeqLit {
+            ty: IRType::Seq {
+                element: Box::new(IRType::Int),
+            },
+            elements: vec![IRExpr::Var {
+                name: "unbound".to_owned(),
+                ty: IRType::Int,
+                span: None,
+            }],
+            span: None,
+        };
+        assert!(
+            eval_static_expr(&unsupported, None).is_err(),
+            "invalid elements must not disappear from defaults"
+        );
     }
 
     #[test]
