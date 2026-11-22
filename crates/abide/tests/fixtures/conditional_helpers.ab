@@ -1,0 +1,17 @@
+fn magnitude(x: int): int { if x < 0 { 0 - x } else { x } }
+fn advance(x: int): int { magnitude(x) + 1 }
+entity Counter {
+  value: int = -3
+  action tick() { value' = advance(value) }
+}
+system Runner(counters: Store<Counter>) {
+  command tick() { choose c: Counter where true { c.tick() } }
+}
+verify helper_steps {
+  assume {
+    store counters: Counter[1]
+    let runner = Runner { counters: counters }
+    stutter
+  }
+  assert always all c: Counter | c.value >= -3
+}

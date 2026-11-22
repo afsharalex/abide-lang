@@ -31205,3 +31205,44 @@ fn forced_cvc5_on_float_program_yields_focused_diagnostic_not_panic() {
          diagnostic, got: {results:?}"
     );
 }
+
+#[test]
+fn bounded_transition_precheck_resolves_declared_helpers() {
+    let ir = lower_fixture("conditional_helpers.ab");
+    let vctx = VerifyContext::from_ir(&ir);
+    let verify = &ir.verifies[0];
+    let safety = bmc_safety_spec(&ir, &vctx, &vctx.defs, verify).unwrap();
+    let unsupported = validate_bmc_transitions(verify, safety.system());
+    assert!(
+        unsupported.is_none(),
+        "declared helpers are encodable: {unsupported:?}"
+    );
+}
+
+#[test]
+fn bounded_transition_precheck_preserves_unsupported_helper_bodies() {
+    let source = std::fs::read_to_string(fixture_path("conditional_helpers.ab")).unwrap();
+    for (body, expected) in [
+        ("sorry", "Sorry"),
+        ("assert true\n x", "Block"),
+        ("advance(x)", "recursive or excessively deep"),
+    ] {
+        let mut source = source.replace("magnitude(x) + 1", body);
+        if body == "advance(x)" {
+            source = source.replace(
+                "fn advance(x: int): int",
+                "fn advance(x: int): int decreases x",
+            );
+        }
+        let ir = lower_source_file("helper_control.ab", &source);
+        let vctx = VerifyContext::from_ir(&ir);
+        let verify = &ir.verifies[0];
+        let safety = bmc_safety_spec(&ir, &vctx, &vctx.defs, verify).unwrap();
+        let Some(VerificationResult::Unprovable { hint, .. }) =
+            validate_bmc_transitions(verify, safety.system())
+        else {
+            panic!("unsupported helper must be rejected: {body}");
+        };
+        assert!(hint.contains(expected), "{hint}");
+    }
+}

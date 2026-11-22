@@ -4392,3 +4392,65 @@ fn float_system_assignment_can_store_nan() {
         "storing NaN must not disable the transition"
     );
 }
+
+#[test]
+fn slot_conditional_values_preserve_selected_scalar_and_sequence_branches() {
+    let entity = make_order_entity();
+    let vctx = make_vctx();
+    let pool = create_slot_pool(
+        std::slice::from_ref(&entity),
+        &HashMap::from([(entity.name.clone(), 1_usize)]),
+        0,
+    );
+    let entity_param_types = HashMap::new();
+    let store_param_types = HashMap::new();
+    let lit = |value| IRExpr::Lit {
+        ty: IRType::Int,
+        value: LitVal::Int { value },
+        span: None,
+    };
+    for condition in [false, true] {
+        let ctx = SlotEncodeCtx {
+            pool: &pool,
+            vctx: &vctx,
+            entity: "Order",
+            slot: 0,
+            params: HashMap::from([("condition".to_owned(), smt::bool_val(condition))]),
+            bindings: HashMap::new(),
+            system_name: "",
+            entity_param_types: &entity_param_types,
+            store_param_types: &store_param_types,
+        };
+        for sequence in [false, true] {
+            let branch = |value| {
+                if sequence {
+                    IRExpr::SeqLit {
+                        ty: IRType::Seq {
+                            element: Box::new(IRType::Int),
+                        },
+                        elements: vec![lit(value)],
+                        span: None,
+                    }
+                } else {
+                    lit(value)
+                }
+            };
+            let expr = IRExpr::IfElse {
+                cond: Box::new(IRExpr::Var {
+                    name: "condition".to_owned(),
+                    ty: IRType::Bool,
+                    span: None,
+                }),
+                then_body: Box::new(branch(7)),
+                else_body: Some(Box::new(branch(9))),
+                span: None,
+            };
+            let value =
+                super::expr::try_encode_slot_expr(&ctx, &expr, 0).expect("conditional value");
+            let expected =
+                super::expr::try_encode_slot_expr(&ctx, &branch(if condition { 7 } else { 9 }), 0)
+                    .unwrap();
+            assert_value_eq(&value, &expected);
+        }
+    }
+}

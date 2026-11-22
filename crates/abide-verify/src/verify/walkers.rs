@@ -1299,20 +1299,52 @@ pub(super) fn collect_field_refs_in_expr(
 /// given constraints, event arguments, and then assertions. Some expression
 /// forms still panic there; reject those forms up front with `SceneFail`.
 pub(super) fn find_unsupported_scene_expr(expr: &IRExpr) -> Option<&'static str> {
+    find_unsupported_scene_expr_inner(expr, None, 0)
+}
+
+/// Validate state expressions without stripping assert/assume statements or
+/// mistaking declared pure calls for unresolved applications.
+pub(super) fn find_unsupported_transition_expr(
+    expr: &IRExpr,
+    defs: &super::defenv::DefEnv,
+) -> Option<&'static str> {
+    find_unsupported_scene_expr_inner(expr, Some(defs), 0)
+}
+
+fn find_unsupported_scene_expr_inner(
+    expr: &IRExpr,
+    defs: Option<&super::defenv::DefEnv>,
+    expansion_depth: usize,
+) -> Option<&'static str> {
+    let check = |expr: &IRExpr| find_unsupported_scene_expr_inner(expr, defs, expansion_depth);
+    if let Some(defs) = defs {
+        if let Some(expanded) = defs.expand_app(expr) {
+            if expansion_depth >= 64 {
+                return Some(
+                    "recursive or excessively deep function expansion in state expression",
+                );
+            }
+            let (_, args) = super::defenv::decompose_app_chain_public(expr)
+                .expect("expanded applications have a named function head");
+            return args.iter().find_map(check).or_else(|| {
+                find_unsupported_scene_expr_inner(&expanded, Some(defs), expansion_depth + 1)
+            });
+        }
+    }
     match expr {
         IRExpr::Lam { .. } => Some("Lam"),
         IRExpr::Let { bindings, body, .. } => bindings
             .iter()
-            .find_map(|binding| find_unsupported_scene_expr(&binding.expr))
-            .or_else(|| find_unsupported_scene_expr(body)),
+            .find_map(|binding| check(&binding.expr))
+            .or_else(|| check(body)),
         IRExpr::Match {
             scrutinee, arms, ..
-        } => find_unsupported_scene_expr(scrutinee).or_else(|| {
+        } => check(scrutinee).or_else(|| {
             arms.iter().find_map(|arm| {
                 arm.guard
                     .as_ref()
-                    .and_then(find_unsupported_scene_expr)
-                    .or_else(|| find_unsupported_scene_expr(&arm.body))
+                    .and_then(check)
+                    .or_else(|| check(&arm.body))
             })
         }),
         IRExpr::SetComp {
@@ -1320,13 +1352,9 @@ pub(super) fn find_unsupported_scene_expr(expr: &IRExpr) -> Option<&'static str>
             filter,
             projection,
             ..
-        } if is_supported_finite_setcomp_source(source) => find_unsupported_scene_expr(source)
-            .or_else(|| find_unsupported_scene_expr(filter))
-            .or_else(|| {
-                projection
-                    .as_ref()
-                    .and_then(|p| find_unsupported_scene_expr(p))
-            }),
+        } if is_supported_finite_setcomp_source(source) => check(source)
+            .or_else(|| check(filter))
+            .or_else(|| projection.as_ref().and_then(|p| check(p))),
         IRExpr::SetComp {
             domain: IRType::Entity { .. },
             source,
@@ -1337,13 +1365,9 @@ pub(super) fn find_unsupported_scene_expr(expr: &IRExpr) -> Option<&'static str>
             // Entity-domain comprehension is supported; check sub-expressions
             source
                 .as_ref()
-                .and_then(|source| find_unsupported_scene_expr(source))
-                .or_else(|| find_unsupported_scene_expr(filter))
-                .or_else(|| {
-                    projection
-                        .as_ref()
-                        .and_then(|p| find_unsupported_scene_expr(p))
-                })
+                .and_then(|source| check(source))
+                .or_else(|| check(filter))
+                .or_else(|| projection.as_ref().and_then(|p| check(p)))
         }
         IRExpr::SetComp {
             domain,
@@ -1351,11 +1375,9 @@ pub(super) fn find_unsupported_scene_expr(expr: &IRExpr) -> Option<&'static str>
             filter,
             projection,
             ..
-        } if is_finite_scene_domain(domain) => find_unsupported_scene_expr(filter).or_else(|| {
-            projection
-                .as_ref()
-                .and_then(|p| find_unsupported_scene_expr(p))
-        }),
+        } if is_finite_scene_domain(domain) => {
+            check(filter).or_else(|| projection.as_ref().and_then(|p| check(p)))
+        }
         IRExpr::SetComp { .. } => Some("SetComp with non-entity domain"),
         IRExpr::RelComp {
             projection,
@@ -1366,14 +1388,14 @@ pub(super) fn find_unsupported_scene_expr(expr: &IRExpr) -> Option<&'static str>
             .iter()
             // abide-audit: allow-silent-fallback -- iterator intentionally projects supported variants and drops nonmatching shapes
             .filter_map(|binding| binding.source.as_deref())
-            .find_map(find_unsupported_scene_expr)
-            .or_else(|| find_unsupported_scene_expr(projection))
-            .or_else(|| find_unsupported_scene_expr(filter)),
+            .find_map(check)
+            .or_else(|| check(projection))
+            .or_else(|| check(filter)),
         IRExpr::Sorry { .. } => Some("Sorry"),
         IRExpr::Todo { .. } => Some("Todo"),
         IRExpr::Card { expr, .. } => match expr.as_ref() {
             inner if matches!(super::property::expr_type(inner), Some(IRType::Seq { .. })) => {
-                find_unsupported_scene_expr(inner)
+                check(inner)
             }
             // Compile-time literal/set-algebra cardinality — always supported
             inner if is_finite_scene_cardinality_target(inner) => None,
@@ -1387,13 +1409,9 @@ pub(super) fn find_unsupported_scene_expr(expr: &IRExpr) -> Option<&'static str>
                 IRExpr::SetLit { .. } | IRExpr::SeqLit { .. }
             ) =>
             {
-                find_unsupported_scene_expr(source)
-                    .or_else(|| find_unsupported_scene_expr(filter))
-                    .or_else(|| {
-                        projection
-                            .as_ref()
-                            .and_then(|p| find_unsupported_scene_expr(p))
-                    })
+                check(source)
+                    .or_else(|| check(filter))
+                    .or_else(|| projection.as_ref().and_then(|p| check(p)))
             }
             IRExpr::SetComp {
                 domain,
@@ -1402,11 +1420,7 @@ pub(super) fn find_unsupported_scene_expr(expr: &IRExpr) -> Option<&'static str>
                 projection,
                 ..
             } if is_finite_scene_domain(domain) => {
-                find_unsupported_scene_expr(filter).or_else(|| {
-                    projection
-                        .as_ref()
-                        .and_then(|p| find_unsupported_scene_expr(p))
-                })
+                check(filter).or_else(|| projection.as_ref().and_then(|p| check(p)))
             }
             // Entity-domain set comprehension — bounded sum over slots
             IRExpr::SetComp {
@@ -1417,13 +1431,9 @@ pub(super) fn find_unsupported_scene_expr(expr: &IRExpr) -> Option<&'static str>
                 ..
             } => source
                 .as_ref()
-                .and_then(|source| find_unsupported_scene_expr(source))
-                .or_else(|| find_unsupported_scene_expr(filter))
-                .or_else(|| {
-                    projection
-                        .as_ref()
-                        .and_then(|p| find_unsupported_scene_expr(p))
-                }),
+                .and_then(|source| check(source))
+                .or_else(|| check(filter))
+                .or_else(|| projection.as_ref().and_then(|p| check(p))),
             // Anything else: unsupported (infinite domain, field expression, etc.)
             _ => Some("cardinality (#) of non-literal, non-comprehension expression"),
         },
@@ -1434,18 +1444,16 @@ pub(super) fn find_unsupported_scene_expr(expr: &IRExpr) -> Option<&'static str>
         | IRExpr::Eventually { body: expr, .. }
         | IRExpr::Historically { body: expr, .. }
         | IRExpr::Once { body: expr, .. }
-        | IRExpr::Previously { body: expr, .. } => find_unsupported_scene_expr(expr),
+        | IRExpr::Previously { body: expr, .. } => check(expr),
         // saw is a past-time operator; recurse into args.
         IRExpr::Saw { args, .. } => args
             .iter()
             // abide-audit: allow-silent-fallback -- iterator intentionally projects supported variants and drops nonmatching shapes
             .filter_map(|a| a.as_ref())
-            .find_map(|e| find_unsupported_scene_expr(e)),
+            .find_map(|e| check(e)),
         IRExpr::BinOp { left, right, .. }
         | IRExpr::Until { left, right, .. }
-        | IRExpr::Since { left, right, .. } => {
-            find_unsupported_scene_expr(left).or_else(|| find_unsupported_scene_expr(right))
-        }
+        | IRExpr::Since { left, right, .. } => check(left).or_else(|| check(right)),
         IRExpr::App { func, arg, .. } => {
             // After def expansion, remaining App(Var(name),...) means an
             // unresolvable function call that can't be encoded in Z3.
@@ -1456,32 +1464,25 @@ pub(super) fn find_unsupported_scene_expr(expr: &IRExpr) -> Option<&'static str>
             // beta-redex the encoder reduces; check the lambda body and the
             // argument rather than rejecting the lambda as an opaque value.
             if let IRExpr::Lam { body, .. } = func.as_ref() {
-                return find_unsupported_scene_expr(body)
-                    .or_else(|| find_unsupported_scene_expr(arg));
+                return check(body).or_else(|| check(arg));
             }
-            find_unsupported_scene_expr(func).or_else(|| find_unsupported_scene_expr(arg))
+            check(func).or_else(|| check(arg))
         }
         IRExpr::Forall { body, .. }
         | IRExpr::Exists { body, .. }
         | IRExpr::One { body, .. }
-        | IRExpr::Lone { body, .. } => find_unsupported_scene_expr(body),
-        IRExpr::Choose { predicate, .. } => {
-            predicate.as_deref().and_then(find_unsupported_scene_expr)
-        }
+        | IRExpr::Lone { body, .. } => check(body),
+        IRExpr::Choose { predicate, .. } => predicate.as_deref().and_then(check),
         IRExpr::MapUpdate {
             map, key, value, ..
-        } => find_unsupported_scene_expr(map)
-            .or_else(|| find_unsupported_scene_expr(key))
-            .or_else(|| find_unsupported_scene_expr(value)),
-        IRExpr::Index { map, key, .. } => {
-            find_unsupported_scene_expr(map).or_else(|| find_unsupported_scene_expr(key))
-        }
-        IRExpr::MapLit { entries, .. } => entries.iter().find_map(|(k, v)| {
-            find_unsupported_scene_expr(k).or_else(|| find_unsupported_scene_expr(v))
-        }),
+        } => check(map).or_else(|| check(key)).or_else(|| check(value)),
+        IRExpr::Index { map, key, .. } => check(map).or_else(|| check(key)),
+        IRExpr::MapLit { entries, .. } => entries
+            .iter()
+            .find_map(|(k, v)| check(k).or_else(|| check(v))),
         IRExpr::SetLit { elements, .. }
         | IRExpr::SeqLit { elements, .. }
-        | IRExpr::Tuple { elements, .. } => elements.iter().find_map(find_unsupported_scene_expr),
+        | IRExpr::Tuple { elements, .. } => elements.iter().find_map(check),
         IRExpr::Lit { .. } | IRExpr::Var { .. } | IRExpr::Ctor { .. } => None,
         // Aggregate over a finite scalar domain (bool/enum) or over an
         // entity-pool domain. The entity domain is finite in a bounded
@@ -1495,12 +1496,12 @@ pub(super) fn find_unsupported_scene_expr(expr: &IRExpr) -> Option<&'static str>
             in_filter,
             ..
         } if is_finite_scene_domain(domain) || matches!(domain, IRType::Entity { .. }) => {
-            let r = find_unsupported_scene_expr(body);
+            let r = check(body);
             if r.is_some() {
                 return r;
             }
             if let Some(f) = in_filter {
-                return find_unsupported_scene_expr(f);
+                return check(f);
             }
             None
         }
@@ -1515,13 +1516,9 @@ pub(super) fn find_unsupported_scene_expr(expr: &IRExpr) -> Option<&'static str>
             then_body,
             else_body,
             ..
-        } => find_unsupported_scene_expr(cond)
-            .or_else(|| find_unsupported_scene_expr(then_body))
-            .or_else(|| {
-                else_body
-                    .as_ref()
-                    .and_then(|e| find_unsupported_scene_expr(e))
-            }),
+        } => check(cond)
+            .or_else(|| check(then_body))
+            .or_else(|| else_body.as_ref().and_then(|e| check(e))),
     }
 }
 

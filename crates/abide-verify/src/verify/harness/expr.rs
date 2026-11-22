@@ -832,6 +832,20 @@ pub(super) fn try_encode_slot_control_expr(
     step: usize,
 ) -> Option<Result<SmtValue, String>> {
     match expr {
+        IRExpr::IfElse {
+            cond,
+            then_body,
+            else_body,
+            ..
+        } => Some((|| {
+            let else_body = else_body.as_deref().ok_or_else(|| {
+                "conditional value in state transition requires an else branch".to_owned()
+            })?;
+            let condition = try_encode_slot_expr(ctx, cond, step)?.to_bool()?;
+            let then_value = try_encode_slot_expr(ctx, then_body, step)?;
+            let else_value = try_encode_slot_expr(ctx, else_body, step)?;
+            Ok(smt::smt_ite(&condition, &then_value, &else_value))
+        })()),
         IRExpr::Prime { expr, .. } => Some(try_encode_slot_expr(ctx, expr, step + 1)),
         IRExpr::Exists {
             var,

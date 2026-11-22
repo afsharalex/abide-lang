@@ -131,6 +131,7 @@ entity Machine {
   }
 }
 
+
 system Runner(machines: Store<Machine>) {
   command tick() { choose m: Machine where true { m.tick() } }
 }
@@ -211,4 +212,54 @@ scene cleared {
             "{report}"
         );
     }
+}
+
+#[test]
+fn cli_nested_conditional_helpers_compose_in_entity_transitions() {
+    let source = r"
+fn magnitude(x: int): int { if x < 0 { 0 - x } else { x } }
+fn advance(x: int): int { magnitude(x) + 1 }
+entity Counter {
+  value: int = -3
+  action tick() { value' = advance(value) }
+}
+system Runner(counters: Store<Counter>) {
+  command tick() { choose c: Counter where true { c.tick() } }
+}
+scene advances {
+  given {
+    store counters: Counter[1]
+    let runner = Runner { counters: counters }
+    let c = one Counter in counters
+  }
+  when { runner.tick() }
+  then { assert c.value == 4 }
+}
+";
+    for (initial, expected) in [("-3", "4"), ("5", "6")] {
+        let source = source
+            .replace("value: int = -3", &format!("value: int = {initial}"))
+            .replace("c.value == 4", &format!("c.value == {expected}"));
+        let report = verify_source(&source);
+        assert_eq!(report["results"][0]["kind"], "scene_pass", "{report}");
+        let report =
+            verify_source(&source.replace(&format!("c.value == {expected}"), "c.value == 99"));
+        assert_eq!(report["results"][0]["kind"], "scene_fail", "{report}");
+        assert!(
+            report["results"][0]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("unsatisfiable"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn cli_bounded_checks_accept_resolved_conditional_helper_calls() {
+    let source = include_str!("fixtures/conditional_helpers.ab");
+    let report = verify_source(source);
+    assert_eq!(report["results"][0]["kind"], "checked", "{report}");
+    let report = verify_source(&source.replace("c.value >= -3", "c.value <= 4"));
+    assert_eq!(report["results"][0]["kind"], "counterexample", "{report}");
 }

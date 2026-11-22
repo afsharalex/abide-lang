@@ -5471,7 +5471,9 @@ fn validate_bmc_transitions(
 ) -> Option<VerificationResult> {
     for entity in system.relevant_entities() {
         for transition in &entity.transitions {
-            if let Some(kind) = find_unsupported_scene_expr(&transition.guard) {
+            if let Some(kind) =
+                find_unsupported_transition_expr(&transition.guard, &system.vctx.defs)
+            {
                 return Some(verify_unprovable(
                     verify_block,
                     format!(
@@ -5482,7 +5484,9 @@ fn validate_bmc_transitions(
                 ));
             }
             for update in &transition.updates {
-                if let Some(kind) = find_unsupported_scene_expr(&update.value) {
+                if let Some(kind) =
+                    find_unsupported_transition_expr(&update.value, &system.vctx.defs)
+                {
                     return Some(verify_unprovable(
                         verify_block,
                         format!(
