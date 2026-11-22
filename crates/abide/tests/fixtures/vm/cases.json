@@ -1,0 +1,607 @@
+{
+  "cases": [
+    {
+      "name": "demo",
+      "program": [
+        {
+          "op": "Push",
+          "value": 10
+        },
+        {
+          "op": "Push",
+          "value": 2
+        },
+        {
+          "op": "Push",
+          "value": 3
+        },
+        {
+          "op": "Push",
+          "value": 2
+        },
+        {
+          "op": "Sub"
+        },
+        {
+          "op": "PrintTop"
+        },
+        {
+          "op": "Pop"
+        },
+        {
+          "op": "Add"
+        },
+        {
+          "op": "PrintTop"
+        },
+        {
+          "op": "Halt"
+        }
+      ],
+      "initial": {
+        "pc": 0,
+        "stack": []
+      },
+      "expected": {
+        "ok": true,
+        "pc": 9,
+        "stack": [
+          12
+        ],
+        "output": [
+          1,
+          12
+        ]
+      }
+    },
+    {
+      "name": "empty",
+      "program": [],
+      "initial": {
+        "pc": 0,
+        "stack": []
+      },
+      "expected": {
+        "ok": true,
+        "pc": 0,
+        "stack": [],
+        "output": []
+      }
+    },
+    {
+      "name": "fallthrough",
+      "program": [
+        {
+          "op": "Push",
+          "value": 7
+        }
+      ],
+      "initial": {
+        "pc": 0,
+        "stack": []
+      },
+      "expected": {
+        "ok": true,
+        "pc": 1,
+        "stack": [
+          7
+        ],
+        "output": []
+      }
+    },
+    {
+      "name": "halt_early",
+      "program": [
+        {
+          "op": "Halt"
+        },
+        {
+          "op": "Push",
+          "value": 99
+        }
+      ],
+      "initial": {
+        "pc": 0,
+        "stack": []
+      },
+      "expected": {
+        "ok": true,
+        "pc": 0,
+        "stack": [],
+        "output": []
+      }
+    },
+    {
+      "name": "subtraction",
+      "program": [
+        {
+          "op": "Push",
+          "value": 99
+        },
+        {
+          "op": "Push",
+          "value": 2
+        },
+        {
+          "op": "Push",
+          "value": 5
+        },
+        {
+          "op": "Sub"
+        }
+      ],
+      "initial": {
+        "pc": 0,
+        "stack": []
+      },
+      "expected": {
+        "ok": true,
+        "pc": 4,
+        "stack": [
+          99,
+          -3
+        ],
+        "output": []
+      }
+    },
+    {
+      "name": "signed_addition",
+      "program": [
+        {
+          "op": "Push",
+          "value": 99
+        },
+        {
+          "op": "Push",
+          "value": -2
+        },
+        {
+          "op": "Push",
+          "value": 5
+        },
+        {
+          "op": "Add"
+        }
+      ],
+      "initial": {
+        "pc": 0,
+        "stack": []
+      },
+      "expected": {
+        "ok": true,
+        "pc": 4,
+        "stack": [
+          99,
+          3
+        ],
+        "output": []
+      }
+    },
+    {
+      "name": "pop",
+      "program": [
+        {
+          "op": "Push",
+          "value": 1
+        },
+        {
+          "op": "Push",
+          "value": 2
+        },
+        {
+          "op": "Pop"
+        }
+      ],
+      "initial": {
+        "pc": 0,
+        "stack": []
+      },
+      "expected": {
+        "ok": true,
+        "pc": 3,
+        "stack": [
+          1
+        ],
+        "output": []
+      }
+    },
+    {
+      "name": "underflow_Add",
+      "program": [
+        {
+          "op": "Add"
+        }
+      ],
+      "initial": {
+        "pc": 0,
+        "stack": []
+      },
+      "expected": {
+        "ok": false,
+        "pc": 0,
+        "stack": [],
+        "output": []
+      }
+    },
+    {
+      "name": "underflow_Sub",
+      "program": [
+        {
+          "op": "Sub"
+        }
+      ],
+      "initial": {
+        "pc": 0,
+        "stack": []
+      },
+      "expected": {
+        "ok": false,
+        "pc": 0,
+        "stack": [],
+        "output": []
+      }
+    },
+    {
+      "name": "underflow_Pop",
+      "program": [
+        {
+          "op": "Pop"
+        }
+      ],
+      "initial": {
+        "pc": 0,
+        "stack": []
+      },
+      "expected": {
+        "ok": false,
+        "pc": 0,
+        "stack": [],
+        "output": []
+      }
+    },
+    {
+      "name": "underflow_PrintTop",
+      "program": [
+        {
+          "op": "PrintTop"
+        }
+      ],
+      "initial": {
+        "pc": 0,
+        "stack": []
+      },
+      "expected": {
+        "ok": false,
+        "pc": 0,
+        "stack": [],
+        "output": []
+      }
+    },
+    {
+      "name": "singleton_Add",
+      "program": [
+        {
+          "op": "Push",
+          "value": 7
+        },
+        {
+          "op": "Add"
+        },
+        {
+          "op": "Push",
+          "value": 99
+        }
+      ],
+      "initial": {
+        "pc": 0,
+        "stack": []
+      },
+      "expected": {
+        "ok": false,
+        "pc": 1,
+        "stack": [
+          7
+        ],
+        "output": []
+      }
+    },
+    {
+      "name": "singleton_Sub",
+      "program": [
+        {
+          "op": "Push",
+          "value": 7
+        },
+        {
+          "op": "Sub"
+        },
+        {
+          "op": "Push",
+          "value": 99
+        }
+      ],
+      "initial": {
+        "pc": 0,
+        "stack": []
+      },
+      "expected": {
+        "ok": false,
+        "pc": 1,
+        "stack": [
+          7
+        ],
+        "output": []
+      }
+    },
+    {
+      "name": "repeated_print",
+      "program": [
+        {
+          "op": "Push",
+          "value": 7
+        },
+        {
+          "op": "PrintTop"
+        },
+        {
+          "op": "PrintTop"
+        }
+      ],
+      "initial": {
+        "pc": 0,
+        "stack": []
+      },
+      "expected": {
+        "ok": true,
+        "pc": 3,
+        "stack": [
+          7
+        ],
+        "output": [
+          7,
+          7
+        ]
+      }
+    },
+    {
+      "name": "output_before_error",
+      "program": [
+        {
+          "op": "Push",
+          "value": 7
+        },
+        {
+          "op": "PrintTop"
+        },
+        {
+          "op": "Pop"
+        },
+        {
+          "op": "Pop"
+        }
+      ],
+      "initial": {
+        "pc": 0,
+        "stack": []
+      },
+      "expected": {
+        "ok": false,
+        "pc": 3,
+        "stack": [],
+        "output": [
+          7
+        ]
+      }
+    },
+    {
+      "name": "resume",
+      "program": [
+        {
+          "op": "Halt"
+        },
+        {
+          "op": "Sub"
+        }
+      ],
+      "initial": {
+        "pc": 1,
+        "stack": [
+          8,
+          3
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "pc": 2,
+        "stack": [
+          5
+        ],
+        "output": []
+      }
+    },
+    {
+      "name": "beyond_end",
+      "program": [
+        {
+          "op": "Pop"
+        }
+      ],
+      "initial": {
+        "pc": 20,
+        "stack": [
+          8
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "pc": 20,
+        "stack": [
+          8
+        ],
+        "output": []
+      }
+    },
+    {
+      "name": "halted_again",
+      "program": [
+        {
+          "op": "Push",
+          "value": 10
+        },
+        {
+          "op": "Push",
+          "value": 2
+        },
+        {
+          "op": "Push",
+          "value": 3
+        },
+        {
+          "op": "Push",
+          "value": 2
+        },
+        {
+          "op": "Sub"
+        },
+        {
+          "op": "PrintTop"
+        },
+        {
+          "op": "Pop"
+        },
+        {
+          "op": "Add"
+        },
+        {
+          "op": "PrintTop"
+        },
+        {
+          "op": "Halt"
+        }
+      ],
+      "initial": {
+        "pc": 9,
+        "stack": [
+          12
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "pc": 9,
+        "stack": [
+          12
+        ],
+        "output": []
+      }
+    },
+    {
+      "name": "big_integer",
+      "program": [
+        {
+          "op": "Push",
+          "value": 18446744073709551616
+        },
+        {
+          "op": "Push",
+          "value": 18446744073709551616
+        },
+        {
+          "op": "Add"
+        }
+      ],
+      "initial": {
+        "pc": 0,
+        "stack": []
+      },
+      "expected": {
+        "ok": true,
+        "pc": 3,
+        "stack": [
+          36893488147419103232
+        ],
+        "output": []
+      }
+    }
+  ],
+  "resetCases": [
+    {
+      "name": "reset_existing",
+      "program": [
+        {
+          "op": "Pop"
+        }
+      ],
+      "initial": {
+        "pc": 20,
+        "stack": [
+          8,
+          3
+        ]
+      },
+      "expected": {
+        "pc": 0,
+        "stack": []
+      }
+    },
+    {
+      "name": "reset_and_replay",
+      "program": [
+        {
+          "op": "Push",
+          "value": 10
+        },
+        {
+          "op": "Push",
+          "value": 2
+        },
+        {
+          "op": "Push",
+          "value": 3
+        },
+        {
+          "op": "Push",
+          "value": 2
+        },
+        {
+          "op": "Sub"
+        },
+        {
+          "op": "PrintTop"
+        },
+        {
+          "op": "Pop"
+        },
+        {
+          "op": "Add"
+        },
+        {
+          "op": "PrintTop"
+        },
+        {
+          "op": "Halt"
+        }
+      ],
+      "initial": {
+        "pc": 9,
+        "stack": [
+          12
+        ]
+      },
+      "expected": {
+        "pc": 0,
+        "stack": []
+      },
+      "runExpected": {
+        "ok": true,
+        "pc": 9,
+        "stack": [
+          12
+        ],
+        "output": [
+          1,
+          12
+        ]
+      }
+    }
+  ]
+}

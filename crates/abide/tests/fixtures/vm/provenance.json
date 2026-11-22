@@ -1,0 +1,64 @@
+{
+  "imported": "2026-11-22",
+  "baseline_abide_commit": "fde74917",
+  "files": {
+    "vm.ab": {
+      "origin": "Abide/VM/vm.ab",
+      "sha256": "350019a539900ceff226128d42a873bc0b05188ec92fe07d4876a3b6feaed01a"
+    },
+    "checks.ab": {
+      "origin": "Abide/VM/checks.ab",
+      "sha256": "b7c48efb8c8218dcf04f29eae0741bc16e8aa5d3e65799477b7634025f88eace"
+    },
+    "capabilities.ab": {
+      "origin": "Abide/VM/capabilities.ab",
+      "sha256": "eb6b535c5b6b535fcc2eff00698edd0b191b06c55805a4d11550f76cd89bd6e1"
+    },
+    "cases.json": {
+      "origin": "Conformance/cases.json",
+      "sha256": "6c27df1fcae5be6e8ca9bc3593881eb778a1c8e186074b3e8e974e3fccd40a66"
+    },
+    "SPECIFICATION.md": {
+      "origin": "Conformance/SPECIFICATION.md",
+      "sha256": "63672e12b030654580235eb7c62dfe0153dbc9b17e07b91f108d787c07850e7b"
+    },
+    "repros/large-literal.ab": {
+      "origin": "Abide/VM/repros/large-literal.ab",
+      "sha256": "0d08cea8543d15fe53dfe66030f4ab2f97f4fce5c69d630cf66a0b7493f9bb84"
+    },
+    "repros/nested-assignment.ab": {
+      "origin": "Abide/VM/repros/nested-assignment.ab",
+      "sha256": "ddc682ffd8f7b616749f75e980c585837b6b628703e362be6f775c289c41e7d2"
+    },
+    "repros/sequence-simulation.ab": {
+      "origin": "Abide/VM/repros/sequence-simulation.ab",
+      "sha256": "2fc5411e13a697c56ee4be8ec970c712c7117ad4a4a18bdaa9b5c71150c2f1cf"
+    },
+    "repros/struct-expression.ab": {
+      "origin": "Abide/VM/repros/struct-expression.ab",
+      "sha256": "790d913191aa979beaf01f6342287094b9c57ca5933d760a4260b7a7b35e895e"
+    },
+    "repros/symbolic-tail.ab": {
+      "origin": "Abide/VM/repros/symbolic-tail.ab",
+      "sha256": "7e8922bf6aa27e7156bfc50d89d2d7a916c07522d530183d904ca65bafeffbc0"
+    }
+  },
+  "comparison_sources": {
+    "Dafny": {
+      "origin": "Dafny/VM/vm.dfy",
+      "sha256": "803d813355ef2e555f9f20ccd8e9e551088ee7a5c605583e9ba2c360665e7f9b"
+    },
+    "Viper": {
+      "origin": "Viper/VM/vm.vpr",
+      "sha256": "733ddffe5e2c3cfc915995603cd2ebee132e1c927d927cc41991791b9d3ac9b5"
+    },
+    "TLAPlus": {
+      "origin": "TLAPlus/VM/VM.tla",
+      "sha256": "1274e94a27c3681f598cf572ed74a7ee0cf6b0d8e85b7f8e38607cccd86ae9a9"
+    },
+    "Alloy6": {
+      "origin": "Alloy6/VM/vm.als",
+      "sha256": "932d1f13c54d17144b1e600926c7d95aa0f41be7ca02c17118a80ba0e7420b0a"
+    }
+  }
+}

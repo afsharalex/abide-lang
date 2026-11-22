@@ -1,0 +1,129 @@
+module VM
+
+// Program opcodes and Push operands are parallel sequences of equal length.
+enum Instruction = Push | Add | Sub | Pop | PrintTop | Halt
+
+fn needed(op: Instruction): int =
+  match op { Add => 2 Sub => 2 Pop => 1 PrintTop => 1 _ => 0 }
+
+fn underflow(op: Instruction, size: int): bool = size < needed(op)
+fn stop(op: Instruction, size: int): bool = op == @Halt or underflow(op, size)
+
+fn push_value(xs: Seq<int>, value: int): Seq<int>
+  ensures #result == #xs + 1 and result[0] == value
+  ensures result == Seq::concat(Seq(value), xs)
+{ Seq::concat(Seq(value), xs) }
+
+fn arithmetic(op: Instruction, lhs: int, rhs: int): int
+  requires op == @Add or op == @Sub
+  ensures op == @Add implies result == lhs + rhs
+  ensures op == @Sub implies result == lhs - rhs
+{ if op == @Add { lhs + rhs } else { lhs - rhs } }
+
+// Every continuing instruction consumes one of the remaining instructions.
+fn remaining_steps(length: int, pc: int): int
+  requires length >= 0 and pc >= 0
+  ensures result >= 1
+  ensures pc < length implies result > 1
+{ if pc >= length { 1 } else { length - pc + 1 } }
+
+fn next_pc(op: Instruction, size: int, pc: int): int
+  requires pc >= 0 and size >= 0
+  ensures result >= pc and result <= pc + 1
+  ensures stop(op, size) implies result == pc
+  ensures not stop(op, size) implies result == pc + 1
+{ if stop(op, size) { pc } else { pc + 1 } }
+
+// Stack is TOP-FIRST; output remains chronological.
+fn next_stack(op: Instruction, value: int, xs: Seq<int>): Seq<int>
+  ensures underflow(op, #xs) implies result == xs
+  ensures op == @Push implies #result == #xs + 1 and result[0] == value
+  ensures op == @Push implies result == Seq::concat(Seq(value), xs)
+  ensures (op == @Halt or op == @PrintTop) implies result == xs
+  ensures (op == @Add or op == @Sub or op == @Pop) and not underflow(op, #xs)
+    implies #result == #xs - 1
+  ensures op == @Add and #xs >= 2 implies result ==
+    Seq::concat(Seq(xs[1] + xs[0]), Seq::tail(Seq::tail(xs)))
+  ensures op == @Sub and #xs >= 2 implies result ==
+    Seq::concat(Seq(xs[1] - xs[0]), Seq::tail(Seq::tail(xs)))
+  ensures op == @Pop and #xs >= 1 implies result == Seq::tail(xs)
+{
+  if underflow(op, #xs) { xs } else {
+    match op {
+      Push => push_value(xs, value)
+      Add => Seq::concat(Seq(xs[1] + xs[0]), Seq::tail(Seq::tail(xs)))
+      Sub => Seq::concat(Seq(xs[1] - xs[0]), Seq::tail(Seq::tail(xs)))
+      Pop => Seq::tail(xs)
+      _ => xs
+    }
+  }
+}
+
+fn next_output(op: Instruction, xs: Seq<int>, output: Seq<int>): Seq<int>
+  ensures (op != @PrintTop or #xs == 0) implies result == output
+  ensures op == @PrintTop and #xs > 0 implies #result == #output + 1
+  ensures op == @PrintTop and #xs > 0 implies result[#output] == xs[0]
+  ensures op == @PrintTop and #xs > 0 implies result == Seq::concat(output, Seq(xs[0]))
+{
+  if op == @PrintTop and #xs > 0 { Seq::concat(output, Seq(xs[0])) } else { output }
+}
+
+// A Machine may start at any nonnegative pc, including beyond the program.
+// Defaults form an empty VM; the fixture runner specializes only these defaults.
+entity Machine {
+  id: identity
+  code: Seq<Instruction> = Seq()
+  operands: Seq<int> = Seq()
+  pc: int = 0
+  stack: Seq<int> = Seq()
+  output: Seq<int> = Seq()
+  stopped: bool = false
+  ok: bool = true
+
+  invariant well_formed { pc >= 0 and #code == #operands }
+
+  action tick() requires not stopped {
+    pc' = if pc >= #code { pc } else { next_pc(code[pc], #stack, pc) }
+    stack' = if pc >= #code { stack } else { next_stack(code[pc], operands[pc], stack) }
+    output' = if pc >= #code { output } else { next_output(code[pc], stack, output) }
+    stopped' = if pc >= #code { true } else { stop(code[pc], #stack) }
+    ok' = if pc >= #code { true } else { not underflow(code[pc], #stack) }
+  }
+
+  // Reset preserves code and operands by the implicit frame rule.
+  action reset() {
+    pc' = 0
+    stack' = Seq()
+    output' = Seq()
+    stopped' = false
+    ok' = true
+  }
+
+  // A new run starts a fresh output log, retaining the cursor and stack.
+  action resume() {
+    output' = Seq()
+    stopped' = false
+    ok' = true
+  }
+}
+
+system Runner(machines: Store<Machine>) {
+  command tick() {
+    choose vm: Machine where not vm.stopped { vm.tick() }
+  }
+}
+
+// Initialization is separate from running: a caller chooses the program and
+// initial state. Output/status use Machine's fresh-run defaults.
+system VMFactory(machines: Store<Machine>) {
+  command create_vm(code: Seq<Instruction>, operands: Seq<int>, initial_pc: int, initial_stack: Seq<int>)
+    requires #code == #operands
+    requires initial_pc >= 0 {
+    create Machine {
+      code = code
+      operands = operands
+      pc = initial_pc
+      stack = initial_stack
+    }
+  }
+}

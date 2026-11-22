@@ -1,0 +1,5 @@
+module SymbolicTail
+fn drop(xs: Seq<int>): Seq<int>
+  requires #xs > 0
+  ensures #result == #xs - 1
+{ Seq::tail(xs) }

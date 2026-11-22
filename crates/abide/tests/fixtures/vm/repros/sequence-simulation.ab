@@ -1,0 +1,5 @@
+module SequenceSimulation
+system Example {
+  items: Seq<int> = Seq(1)
+  command noop() { }
+}
