@@ -2227,7 +2227,7 @@ pub(super) fn try_check_verify_block_explicit(
                 name: verify_block.name.clone(),
                 evidence,
                 evidence_extraction_error: None,
-                step: index,
+                step: depths[index],
                 reason: "no enabled step in the explicit-state fragment and stutter is opted out"
                     .to_owned(),
                 event_diagnostics: model.deadlock_diagnostics(&node.state),
@@ -7360,6 +7360,71 @@ mod tests {
             matches!(result, VerificationResult::Checked { depth: 1, .. }),
             "an unexpanded frontier is not exhaustive: {result:?}"
         );
+    }
+
+    #[test]
+    fn explicit_deadlock_depth_is_independent_of_bfs_node_index() {
+        let source = r"
+module BranchingDeadlock
+enum Phase = Start | Live | Dead
+system Branching {
+  phase: Phase = @Start
+  command live() requires phase == @Start { phase' = @Live }
+  command stop() requires phase == @Start { phase' = @Dead }
+  command loop() requires phase == @Live { phase' = @Live }
+}
+verify safety [depth: 3] {
+  assume { let sys = Branching {} no stutter }
+  assert always true
+}
+";
+        let reordered = source.replace(
+            "  command live() requires phase == @Start { phase' = @Live }\n  command stop() requires phase == @Start { phase' = @Dead }",
+            "  command stop() requires phase == @Start { phase' = @Dead }\n  command live() requires phase == @Start { phase' = @Live }",
+        );
+        for source in [source, reordered.as_str()] {
+            for initial in ["Start", "Dead"] {
+                for depth in [0, 1, 2, 3] {
+                    let source = source
+                        .replace(
+                            "phase: Phase = @Start",
+                            &format!("phase: Phase = @{initial}"),
+                        )
+                        .replace("depth: 3", &format!("depth: {depth}"));
+                    let ir = crate::verify::tests::lower_source_file("branching.ab", &source);
+                    let result = try_check_verify_block_explicit(
+                        &ir,
+                        &VerifyContext::from_ir(&ir),
+                        &defenv::DefEnv::from_ir(&ir),
+                        &ir.verifies[0],
+                        &super::super::VerifyConfig::default(),
+                        None,
+                    )
+                    .expect("finite branching model");
+                    let deadlock_depth = usize::from(initial == "Start");
+                    if depth <= deadlock_depth {
+                        assert!(
+                            matches!(result, VerificationResult::Checked { depth: actual, .. } if actual == depth),
+                            "{result:?}"
+                        );
+                    } else {
+                        assert!(
+                            matches!(result, VerificationResult::Deadlock { step, .. } if step == deadlock_depth),
+                            "{result:?}"
+                        );
+                        assert_eq!(
+                            result
+                                .operational_witness()
+                                .unwrap()
+                                .behavior()
+                                .transitions()
+                                .len(),
+                            deadlock_depth
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// The explicit-state evaluator computes integer `/` and `%` with Euclidean
