@@ -3210,8 +3210,6 @@ dependencies = [
 [[package]]
 name = "z3"
 version = "0.19.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "107cca65ed27d28b11f7c492298a51383333fd48ba6ebe49a432aba96162f678"
 dependencies = [
  "log",
  "num",

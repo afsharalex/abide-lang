@@ -23,7 +23,7 @@ use std::time::Duration;
 use z3::ast::RoundingMode as Z3RoundingMode;
 use z3::ast::{
     Array as Z3Array, Ast as Z3Ast, Bool as Z3Bool, Dynamic as Z3Dynamic, Float as Z3Float,
-    Int as Z3Int, Real as Z3Real,
+    Int as Z3Int, Real as Z3Real, Seq as Z3Seq,
 };
 use z3::{
     DatatypeAccessor as Z3DatatypeAccessor, DatatypeBuilder as Z3DatatypeBuilder,
@@ -588,6 +588,23 @@ pub trait SolverBackend {
     fn dynamic_get_sort(ctx: &Self::Context, d: &Self::Dynamic) -> Self::Sort;
 
     // ── Array operations ────────────────────────────────────────────
+    // Native sequences keep equality, length and indexing consistent in all contexts.
+    fn seq_sort(ctx: &Self::Context, element: &Self::Sort) -> Self::Sort;
+    fn seq_empty(ctx: &Self::Context, element: &Self::Sort) -> Self::Dynamic;
+    fn seq_unit(ctx: &Self::Context, element: &Self::Dynamic) -> Self::Dynamic;
+    fn seq_concat(
+        ctx: &Self::Context,
+        left: &Self::Dynamic,
+        right: &Self::Dynamic,
+    ) -> Self::Dynamic;
+    fn seq_length(ctx: &Self::Context, seq: &Self::Dynamic) -> Self::Int;
+    fn seq_nth(ctx: &Self::Context, seq: &Self::Dynamic, index: &Self::Int) -> Self::Dynamic;
+    fn seq_extract(
+        ctx: &Self::Context,
+        seq: &Self::Dynamic,
+        offset: &Self::Int,
+        length: &Self::Int,
+    ) -> Self::Dynamic;
     fn array_new_const(
         ctx: &Self::Context,
         name: &str,
@@ -1092,6 +1109,40 @@ impl SolverBackend for Z3Backend {
 
     // ── Array operations ────────────────────────────────────────────
 
+    // Native sequences keep equality, length and indexing consistent in all contexts.
+    fn seq_sort(_ctx: &Self::Context, element: &Self::Sort) -> Self::Sort {
+        Z3Sort::seq(element)
+    }
+    fn seq_empty(_ctx: &Self::Context, element: &Self::Sort) -> Self::Dynamic {
+        Z3Dynamic::from_ast(&Z3Seq::empty(element))
+    }
+    fn seq_unit(_ctx: &Self::Context, element: &Self::Dynamic) -> Self::Dynamic {
+        Z3Dynamic::from_ast(&Z3Seq::unit(element))
+    }
+    fn seq_concat(
+        _ctx: &Self::Context,
+        left: &Self::Dynamic,
+        right: &Self::Dynamic,
+    ) -> Self::Dynamic {
+        Z3Dynamic::from_ast(&Z3Seq::concat(&[
+            &left.as_seq().expect("sequence"),
+            &right.as_seq().expect("sequence"),
+        ]))
+    }
+    fn seq_length(_ctx: &Self::Context, seq: &Self::Dynamic) -> Self::Int {
+        seq.as_seq().expect("sequence").length()
+    }
+    fn seq_nth(_ctx: &Self::Context, seq: &Self::Dynamic, index: &Self::Int) -> Self::Dynamic {
+        seq.as_seq().expect("sequence").nth(index)
+    }
+    fn seq_extract(
+        _ctx: &Self::Context,
+        seq: &Self::Dynamic,
+        offset: &Self::Int,
+        length: &Self::Int,
+    ) -> Self::Dynamic {
+        Z3Dynamic::from_ast(&seq.as_seq().expect("sequence").extract(offset, length))
+    }
     fn array_new_const(
         _ctx: &Self::Context,
         name: &str,
@@ -1721,6 +1772,46 @@ impl SolverBackend for Cvc5Backend {
         d.sort()
     }
 
+    // Native sequences keep equality, length and indexing consistent in all contexts.
+    fn seq_sort(ctx: &Self::Context, element: &Self::Sort) -> Self::Sort {
+        ctx.tm.mk_sequence_sort(element.clone())
+    }
+    fn seq_empty(ctx: &Self::Context, element: &Self::Sort) -> Self::Dynamic {
+        ctx.tm.mk_empty_sequence(element.clone())
+    }
+    fn seq_unit(ctx: &Self::Context, element: &Self::Dynamic) -> Self::Dynamic {
+        ctx.tm
+            .mk_term(Cvc5Kind::CVC5_KIND_SEQ_UNIT, std::slice::from_ref(element))
+    }
+    fn seq_concat(
+        ctx: &Self::Context,
+        left: &Self::Dynamic,
+        right: &Self::Dynamic,
+    ) -> Self::Dynamic {
+        ctx.tm.mk_term(
+            Cvc5Kind::CVC5_KIND_SEQ_CONCAT,
+            &[left.clone(), right.clone()],
+        )
+    }
+    fn seq_length(ctx: &Self::Context, seq: &Self::Dynamic) -> Self::Int {
+        ctx.tm
+            .mk_term(Cvc5Kind::CVC5_KIND_SEQ_LENGTH, std::slice::from_ref(seq))
+    }
+    fn seq_nth(ctx: &Self::Context, seq: &Self::Dynamic, index: &Self::Int) -> Self::Dynamic {
+        ctx.tm
+            .mk_term(Cvc5Kind::CVC5_KIND_SEQ_NTH, &[seq.clone(), index.clone()])
+    }
+    fn seq_extract(
+        ctx: &Self::Context,
+        seq: &Self::Dynamic,
+        offset: &Self::Int,
+        length: &Self::Int,
+    ) -> Self::Dynamic {
+        ctx.tm.mk_term(
+            Cvc5Kind::CVC5_KIND_SEQ_EXTRACT,
+            &[seq.clone(), offset.clone(), length.clone()],
+        )
+    }
     fn array_new_const(
         ctx: &Self::Context,
         name: &str,
@@ -3414,6 +3505,108 @@ impl SolverBackend for RuntimeBackend {
         }
     }
 
+    // Native sequences keep equality, length and indexing consistent in all contexts.
+    fn seq_sort(ctx: &Self::Context, element: &Self::Sort) -> Self::Sort {
+        match (ctx, element) {
+            (RuntimeContext::Z3(ctx), RuntimeSort::Z3(element)) => {
+                RuntimeSort::Z3(Z3Backend::seq_sort(ctx, element))
+            }
+            (RuntimeContext::Cvc5(ctx), RuntimeSort::Cvc5(element)) => {
+                RuntimeSort::Cvc5(Cvc5Backend::seq_sort(ctx, element))
+            }
+            (RuntimeContext::Z3(_), _) => panic_mixed_solver_terms(SolverFamily::Z3),
+            (RuntimeContext::Cvc5(_), _) => panic_mixed_solver_terms(SolverFamily::Cvc5),
+        }
+    }
+    fn seq_empty(ctx: &Self::Context, element: &Self::Sort) -> Self::Dynamic {
+        match (ctx, element) {
+            (RuntimeContext::Z3(ctx), RuntimeSort::Z3(element)) => {
+                RuntimeDynamic::Z3(Z3Backend::seq_empty(ctx, element))
+            }
+            (RuntimeContext::Cvc5(ctx), RuntimeSort::Cvc5(element)) => {
+                RuntimeDynamic::Cvc5(Cvc5Backend::seq_empty(ctx, element))
+            }
+            (RuntimeContext::Z3(_), _) => panic_mixed_solver_terms(SolverFamily::Z3),
+            (RuntimeContext::Cvc5(_), _) => panic_mixed_solver_terms(SolverFamily::Cvc5),
+        }
+    }
+    fn seq_unit(ctx: &Self::Context, element: &Self::Dynamic) -> Self::Dynamic {
+        match (ctx, element) {
+            (RuntimeContext::Z3(ctx), RuntimeDynamic::Z3(element)) => {
+                RuntimeDynamic::Z3(Z3Backend::seq_unit(ctx, element))
+            }
+            (RuntimeContext::Cvc5(ctx), RuntimeDynamic::Cvc5(element)) => {
+                RuntimeDynamic::Cvc5(Cvc5Backend::seq_unit(ctx, element))
+            }
+            (RuntimeContext::Z3(_), _) => panic_mixed_solver_terms(SolverFamily::Z3),
+            (RuntimeContext::Cvc5(_), _) => panic_mixed_solver_terms(SolverFamily::Cvc5),
+        }
+    }
+    fn seq_concat(
+        ctx: &Self::Context,
+        left: &Self::Dynamic,
+        right: &Self::Dynamic,
+    ) -> Self::Dynamic {
+        match (ctx, left, right) {
+            (RuntimeContext::Z3(ctx), RuntimeDynamic::Z3(left), RuntimeDynamic::Z3(right)) => {
+                RuntimeDynamic::Z3(Z3Backend::seq_concat(ctx, left, right))
+            }
+            (
+                RuntimeContext::Cvc5(ctx),
+                RuntimeDynamic::Cvc5(left),
+                RuntimeDynamic::Cvc5(right),
+            ) => RuntimeDynamic::Cvc5(Cvc5Backend::seq_concat(ctx, left, right)),
+            (RuntimeContext::Z3(_), _, _) => panic_mixed_solver_terms(SolverFamily::Z3),
+            (RuntimeContext::Cvc5(_), _, _) => panic_mixed_solver_terms(SolverFamily::Cvc5),
+        }
+    }
+    fn seq_length(ctx: &Self::Context, seq: &Self::Dynamic) -> Self::Int {
+        match (ctx, seq) {
+            (RuntimeContext::Z3(ctx), RuntimeDynamic::Z3(seq)) => {
+                RuntimeInt::Z3(Z3Backend::seq_length(ctx, seq))
+            }
+            (RuntimeContext::Cvc5(ctx), RuntimeDynamic::Cvc5(seq)) => {
+                RuntimeInt::Cvc5(Cvc5Backend::seq_length(ctx, seq))
+            }
+            (RuntimeContext::Z3(_), _) => panic_mixed_solver_terms(SolverFamily::Z3),
+            (RuntimeContext::Cvc5(_), _) => panic_mixed_solver_terms(SolverFamily::Cvc5),
+        }
+    }
+    fn seq_nth(ctx: &Self::Context, seq: &Self::Dynamic, index: &Self::Int) -> Self::Dynamic {
+        match (ctx, seq, index) {
+            (RuntimeContext::Z3(ctx), RuntimeDynamic::Z3(seq), RuntimeInt::Z3(index)) => {
+                RuntimeDynamic::Z3(Z3Backend::seq_nth(ctx, seq, index))
+            }
+            (RuntimeContext::Cvc5(ctx), RuntimeDynamic::Cvc5(seq), RuntimeInt::Cvc5(index)) => {
+                RuntimeDynamic::Cvc5(Cvc5Backend::seq_nth(ctx, seq, index))
+            }
+            (RuntimeContext::Z3(_), _, _) => panic_mixed_solver_terms(SolverFamily::Z3),
+            (RuntimeContext::Cvc5(_), _, _) => panic_mixed_solver_terms(SolverFamily::Cvc5),
+        }
+    }
+    fn seq_extract(
+        ctx: &Self::Context,
+        seq: &Self::Dynamic,
+        offset: &Self::Int,
+        length: &Self::Int,
+    ) -> Self::Dynamic {
+        match (ctx, seq, offset, length) {
+            (
+                RuntimeContext::Z3(ctx),
+                RuntimeDynamic::Z3(seq),
+                RuntimeInt::Z3(offset),
+                RuntimeInt::Z3(length),
+            ) => RuntimeDynamic::Z3(Z3Backend::seq_extract(ctx, seq, offset, length)),
+            (
+                RuntimeContext::Cvc5(ctx),
+                RuntimeDynamic::Cvc5(seq),
+                RuntimeInt::Cvc5(offset),
+                RuntimeInt::Cvc5(length),
+            ) => RuntimeDynamic::Cvc5(Cvc5Backend::seq_extract(ctx, seq, offset, length)),
+            (RuntimeContext::Z3(_), _, _, _) => panic_mixed_solver_terms(SolverFamily::Z3),
+            (RuntimeContext::Cvc5(_), _, _, _) => panic_mixed_solver_terms(SolverFamily::Cvc5),
+        }
+    }
     fn array_new_const(
         ctx: &Self::Context,
         name: &str,

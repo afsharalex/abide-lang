@@ -2,12 +2,17 @@ use serde_json::Value;
 use std::process::Command;
 
 fn verify_source(source: &str) -> Value {
+    verify_source_using(source, "z3")
+}
+
+fn verify_source_using(source: &str, solver: &str) -> Value {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("sequences.ab");
     std::fs::write(&path, source).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_abide"))
         .arg("verify")
         .arg(path)
+        .args(["--solver", solver])
         .args(["--bounded-only", "--timeout", "5", "--report", "json"])
         .arg(dir.path())
         .output()
@@ -19,6 +24,97 @@ fn verify_source(source: &str) -> Value {
     .unwrap();
     assert_eq!(json["diagnostics"], serde_json::json!([]), "{json}");
     json
+}
+
+#[test]
+fn cli_cvc5_sequence_literals_keep_extensional_equality() {
+    let report = verify_source_using(
+        r"
+fn same(xs: Seq<int>): bool
+  requires #xs == 0
+  ensures result
+{ xs == Seq() }
+",
+        "cvc5",
+    );
+    assert_eq!(
+        report["results"][0]["kind"], "fn_contract_proved",
+        "{report}"
+    );
+}
+
+#[test]
+fn cli_sequence_equality_ignores_storage_outside_its_length() {
+    let source = r"
+module SequenceEquality
+fn singleton_tail(xs: Seq<int>): Seq<int>
+  requires #xs == 1
+  ensures result == Seq()
+{ Seq::tail(xs) }
+
+fn reconstruct(xs: Seq<int>): Seq<int>
+  requires #xs > 0
+  ensures result == xs
+{ Seq::concat(Seq(xs[0]), Seq::tail(xs)) }
+";
+    let report = verify_source(source);
+    assert_eq!(report["results"].as_array().unwrap().len(), 2, "{report}");
+    for result in report["results"].as_array().unwrap() {
+        assert_eq!(result["kind"], "fn_contract_proved", "{report}");
+    }
+    let wrong = source
+        .replace("result == Seq()", "result == Seq(19)")
+        .replace("Seq(xs[0])", "Seq(xs[0] + 1)");
+    let report = verify_source(&wrong);
+    for result in report["results"].as_array().unwrap() {
+        assert_eq!(result["kind"], "fn_contract_failed", "{report}");
+    }
+}
+
+#[test]
+fn cli_symbolic_sequences_have_nonnegative_lengths() {
+    let report = verify_source(
+        r"
+fn length(xs: Seq<int>): int
+  ensures result >= 0
+{ #xs }
+",
+    );
+    assert_eq!(
+        report["results"][0]["kind"], "fn_contract_proved",
+        "{report}"
+    );
+}
+
+#[test]
+fn cli_vm_stack_contracts_prove_and_reject_wrong_arithmetic_and_suffixes() {
+    let source = include_str!("fixtures/vm/vm.ab");
+    let report = verify_source(source);
+    assert_eq!(report["results"].as_array().unwrap().len(), 6, "{report}");
+    for result in report["results"].as_array().unwrap() {
+        assert_eq!(result["kind"], "fn_contract_proved", "{report}");
+    }
+    for (correct, wrong) in [
+        (
+            "Add => Seq::concat(Seq(xs[1] + xs[0])",
+            "Add => Seq::concat(Seq(xs[1] - xs[0])",
+        ),
+        ("Pop => Seq::tail(xs)", "Pop => xs"),
+        (
+            "Sub => Seq::concat(Seq(xs[1] - xs[0]), Seq::tail(Seq::tail(xs)))",
+            "Sub => Seq(xs[1] - xs[0])",
+        ),
+    ] {
+        assert!(source.contains(correct));
+        let report = verify_source(&source.replace(correct, wrong));
+        let result = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|result| result["name"] == "next_stack" || result["name"] == "fn_next_stack")
+            .unwrap_or_else(|| panic!("missing next_stack result: {report}"));
+        assert_eq!(result["kind"], "fn_contract_failed", "{report}");
+    }
 }
 
 #[test]

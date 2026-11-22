@@ -113,7 +113,7 @@ pub(super) fn make_z3_var_ctx(
         IRType::Set { .. } | IRType::Map { .. } => smt::array_var(name, ty),
         IRType::Seq { element } => Ok(SmtValue::Dynamic(smt::dynamic_const(
             name,
-            &smt::seq_sort(element).sort(),
+            &smt::seq_sort(element),
         ))),
         IRType::Tuple { elements } => Ok(SmtValue::Dynamic(smt::dynamic_const(
             name,

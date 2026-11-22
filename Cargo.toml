@@ -1,4 +1,5 @@
 [workspace]
+exclude = ["vendor/z3-rs"]
 members = [
     "crates/abide",
     "crates/abide-lsp",
@@ -19,3 +20,6 @@ rust-version = "1.97.0"
 [profile.mutants]
 inherits = "test"
 debug = "none"
+
+[patch.crates-io]
+z3 = { path = "vendor/z3-rs" }

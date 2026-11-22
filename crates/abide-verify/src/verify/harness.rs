@@ -197,7 +197,7 @@ pub fn create_slot_pool_with_systems(
                             }
                             IRType::Seq { element } => SmtValue::Dynamic(smt::dynamic_const(
                                 &name,
-                                &smt::seq_sort(element).sort(),
+                                &smt::seq_sort(element),
                             )),
                             _ => smt::int_var(&name),
                         }
@@ -225,10 +225,9 @@ pub fn create_slot_pool_with_systems(
                         IRType::Float => smt::float_var(&name),
                         IRType::Map { .. } | IRType::Set { .. } => smt::array_var(&name, &field.ty)
                             .expect("internal: array sort expected for Map/Set field"),
-                        IRType::Seq { element } => SmtValue::Dynamic(smt::dynamic_const(
-                            &name,
-                            &smt::seq_sort(element).sort(),
-                        )),
+                        IRType::Seq { element } => {
+                            SmtValue::Dynamic(smt::dynamic_const(&name, &smt::seq_sort(element)))
+                        }
                         _ => smt::int_var(&name),
                     }
                 })

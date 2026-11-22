@@ -1722,10 +1722,9 @@ fn legacy_fresh_field_value(name: &str, ty: &IRType) -> SmtValue {
         IRType::Map { .. } | IRType::Set { .. } => {
             smt::array_var(name, ty).expect("internal: array sort expected for Map/Set field")
         }
-        IRType::Seq { element } => SmtValue::Dynamic(smt::dynamic_const(
-            name,
-            &smt::seq_sort(element.as_ref()).sort(),
-        )),
+        IRType::Seq { element } => {
+            SmtValue::Dynamic(smt::dynamic_const(name, &smt::seq_sort(element.as_ref())))
+        }
         _ => smt::int_var(name),
     }
 }

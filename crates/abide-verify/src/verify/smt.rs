@@ -53,8 +53,6 @@ thread_local! {
         const { RefCell::new(None) };
     static MAP_OPTION_SORT_CACHE: RefCell<HashMap<(SolverFamily, String), Rc<DatatypeSort>>> =
         RefCell::new(HashMap::new());
-    static SEQ_SORT_CACHE: RefCell<HashMap<(SolverFamily, String), Rc<DatatypeSort>>> =
-        RefCell::new(HashMap::new());
     static TUPLE_SORT_CACHE: RefCell<HashMap<(SolverFamily, String), Rc<DatatypeSort>>> =
         RefCell::new(HashMap::new());
 }
@@ -619,34 +617,8 @@ pub fn map_option_sort(value_ty: &IRType) -> Rc<DatatypeSort> {
     })
 }
 
-pub fn seq_sort(element_ty: &IRType) -> Rc<DatatypeSort> {
-    let family = AB::family();
-    let key = format!("{element_ty:?}");
-    SEQ_SORT_CACHE.with(|cache| {
-        if let Some(found) = cache.borrow().get(&(family, key.clone())) {
-            return Rc::clone(found);
-        }
-
-        let name = format!("SeqVal_{}", stable_hash_hex(&key));
-        let builder = datatype_builder_variant(
-            datatype_builder(&name),
-            "Seq",
-            vec![
-                ("len", datatype_accessor_sort(sort_int())),
-                (
-                    "data",
-                    datatype_accessor_sort(backend!(
-                        array_sort,
-                        &sort_int(),
-                        &ir_type_to_sort(element_ty)
-                    )),
-                ),
-            ],
-        );
-        let sort = Rc::new(datatype_builder_finish(builder));
-        cache.borrow_mut().insert((family, key), Rc::clone(&sort));
-        sort
-    })
+pub fn seq_sort(element_ty: &IRType) -> Sort {
+    backend!(seq_sort, &ir_type_to_sort(element_ty))
 }
 
 pub fn tuple_sort(elements: &[IRType]) -> Rc<DatatypeSort> {
@@ -906,23 +878,9 @@ fn seq_dynamic(value: &SmtValue) -> Result<Dynamic, String> {
     }
 }
 
-pub fn seq_make(element_ty: &IRType, len: &Int, data: &Array) -> SmtValue {
-    let sort = seq_sort(element_ty);
-    let len_dyn = int_to_dynamic(len);
-    let data_dyn = array_to_dynamic(data);
-    SmtValue::Dynamic(func_decl_apply(
-        &sort.variants[0].constructor,
-        &[&len_dyn, &data_dyn],
-    ))
-}
-
-pub fn seq_length(value: &SmtValue, element_ty: &IRType) -> Result<SmtValue, String> {
+pub fn seq_length(value: &SmtValue, _element_ty: &IRType) -> Result<SmtValue, String> {
     let seq = seq_dynamic(value)?;
-    let sort = seq_sort(element_ty);
-    Ok(SmtValue::Int(
-        dynamic_as_int(&func_decl_apply(&sort.variants[0].accessors[0], &[&seq]))
-            .expect("Seq len accessor must return Int"),
-    ))
+    Ok(SmtValue::Int(backend!(seq_length, &seq)))
 }
 
 pub fn tuple_value(element_tys: &[IRType], elements: Vec<SmtValue>) -> Result<SmtValue, String> {
@@ -945,21 +903,13 @@ pub fn tuple_value(element_tys: &[IRType], elements: Vec<SmtValue>) -> Result<Sm
     })
 }
 
-pub fn seq_data(value: &SmtValue, element_ty: &IRType) -> Result<Array, String> {
-    let seq = seq_dynamic(value)?;
-    let sort = seq_sort(element_ty);
-    dynamic_as_array(&func_decl_apply(&sort.variants[0].accessors[1], &[&seq]))
-        .ok_or_else(|| "Seq data accessor must return array".to_owned())
-}
-
 pub fn seq_literal(element_ty: &IRType, elements: &[SmtValue]) -> SmtValue {
-    let default = default_dynamic(element_ty);
-    let mut arr = const_array(&sort_int(), &default);
-    for (i, elem) in elements.iter().enumerate() {
-        let idx = int_to_dynamic(&int_lit(i as i64));
-        arr = arr.store(&idx, &elem.to_dynamic());
+    let mut seq = backend!(seq_empty, &ir_type_to_sort(element_ty));
+    for element in elements {
+        let unit = backend!(seq_unit, &element.to_dynamic());
+        seq = backend!(seq_concat, &seq, &unit);
     }
-    seq_make(element_ty, &int_lit(elements.len() as i64), &arr)
+    SmtValue::Dynamic(seq)
 }
 
 pub fn seq_index(
@@ -967,9 +917,10 @@ pub fn seq_index(
     key: &SmtValue,
     element_ty: &IRType,
 ) -> Result<SmtValue, String> {
-    let data = seq_data(value, element_ty)?;
+    let seq = seq_dynamic(value)?;
+    let index = key.as_int()?;
     Ok(dynamic_to_typed_value(
-        data.select(&key.to_dynamic()),
+        backend!(seq_nth, &seq, index),
         element_ty,
     ))
 }
@@ -978,41 +929,25 @@ pub fn seq_head(value: &SmtValue, element_ty: &IRType) -> Result<SmtValue, Strin
     seq_index(value, &int_val(0), element_ty)
 }
 
-pub fn seq_tail(value: &SmtValue, element_ty: &IRType) -> Result<SmtValue, String> {
-    let data = seq_data(value, element_ty)?;
-    let len = seq_length(value, element_ty)?.as_int()?.clone();
-    let idx = dynamic_fresh("st", &sort_int());
-    let idx_int = dynamic_as_int(&idx).ok_or_else(|| "Seq::tail expected Int index".to_owned())?;
-    let one = int_lit(1);
-    let shifted = int_add(&[&idx_int, &one]);
-    let body = data.select(&int_to_dynamic(&shifted));
-    let tail_data = lambda(&[&idx], &body);
-    let zero = int_lit(0);
-    let new_len = int_ite(&int_gt(&len, &zero), &int_sub(&[&len, &one]), &zero);
-    Ok(seq_make(element_ty, &new_len, &tail_data))
+pub fn seq_tail(value: &SmtValue, _element_ty: &IRType) -> Result<SmtValue, String> {
+    let seq = seq_dynamic(value)?;
+    let length = backend!(seq_length, &seq);
+    Ok(SmtValue::Dynamic(backend!(
+        seq_extract,
+        &seq,
+        &int_lit(1),
+        &length
+    )))
 }
 
 pub fn seq_concat(
     left: &SmtValue,
     right: &SmtValue,
-    element_ty: &IRType,
+    _element_ty: &IRType,
 ) -> Result<SmtValue, String> {
-    let left_data = seq_data(left, element_ty)?;
-    let right_data = seq_data(right, element_ty)?;
-    let left_len = seq_length(left, element_ty)?.as_int()?.clone();
-    let right_len = seq_length(right, element_ty)?.as_int()?.clone();
-    let idx = dynamic_fresh("sc", &sort_int());
-    let idx_int =
-        dynamic_as_int(&idx).ok_or_else(|| "Seq::concat expected Int index".to_owned())?;
-    let in_left = int_lt(&idx_int, &left_len);
-    let left_val = dynamic_to_typed_value(left_data.select(&idx), element_ty);
-    let shifted = int_sub(&[&idx_int, &left_len]);
-    let right_val =
-        dynamic_to_typed_value(right_data.select(&int_to_dynamic(&shifted)), element_ty);
-    let body = smt_ite(&in_left, &left_val, &right_val).to_dynamic();
-    let concat_data = lambda(&[&idx], &body);
-    let concat_len = int_add(&[&left_len, &right_len]);
-    Ok(seq_make(element_ty, &concat_len, &concat_data))
+    let left = seq_dynamic(left)?;
+    let right = seq_dynamic(right)?;
+    Ok(SmtValue::Dynamic(backend!(seq_concat, &left, &right)))
 }
 
 // ── Sort mapping ────────────────────────────────────────────────────
@@ -1036,7 +971,7 @@ pub fn ir_type_to_sort(ty: &IRType) -> Sort {
         IRType::Set { element } => {
             backend!(array_sort, &ir_type_to_sort(element), &backend!(bool_sort))
         }
-        IRType::Seq { element } => seq_sort(element).sort(),
+        IRType::Seq { element } => seq_sort(element),
         IRType::Map { key, value } => {
             let option_sort = map_option_sort(value);
             backend!(array_sort, &ir_type_to_sort(key), &option_sort.sort)
@@ -1177,11 +1112,7 @@ pub fn default_dynamic(ty: &IRType) -> Dynamic {
                 &backend!(array_const_array, &elem_sort, &false_val)
             )
         }
-        IRType::Seq { element } => {
-            let default = default_dynamic(element);
-            let data = backend!(array_const_array, &backend!(int_sort), &default);
-            seq_make(element, &backend!(int_lit, 0), &data).to_dynamic()
-        }
+        IRType::Seq { element } => seq_literal(element, &[]).to_dynamic(),
         _ => backend!(dynamic_from_int, &backend!(int_lit, 0)),
     }
 }
@@ -1880,6 +1811,50 @@ mod tests {
     }
 
     #[test]
+    fn symbolic_sequence_length_is_nonnegative() {
+        let xs = SmtValue::Dynamic(dynamic_const("xs", &seq_sort(&IRType::Int)));
+        let length = seq_length(&xs, &IRType::Int).unwrap();
+        assert_unsat_with(&int_lt(length.as_int().unwrap(), &int_lit(0)));
+    }
+
+    #[test]
+    fn sequence_equality_ignores_out_of_range_array_entries() {
+        let empty = seq_literal(&IRType::Int, &[]);
+        let one = seq_literal(&IRType::Int, &[int_val(42)]);
+        let tail = seq_tail(&one, &IRType::Int).unwrap();
+        assert_value_eq(&tail, &empty);
+        assert_bool_value(binop("OpEq", &tail, &empty).unwrap(), true);
+        assert_bool_value(binop("OpNEq", &tail, &empty).unwrap(), false);
+        assert_bool_value(binop("OpEq", &one, &empty).unwrap(), false);
+        let other = seq_literal(&IRType::Int, &[int_val(43)]);
+        assert_bool_value(binop("OpEq", &one, &other).unwrap(), false);
+        let nested_ty = IRType::Seq {
+            element: Box::new(IRType::Int),
+        };
+        let nested_tail = seq_literal(&nested_ty, &[tail]);
+        let nested_empty = seq_literal(&nested_ty, &[empty]);
+        assert_value_eq(&nested_tail, &nested_empty);
+        let nested_other = seq_literal(&nested_ty, &[other]);
+        assert_bool_value(binop("OpEq", &nested_tail, &nested_other).unwrap(), false);
+    }
+
+    #[test]
+    fn sequence_logical_equality_and_lengths_work_on_both_backends() {
+        for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+            solver::set_active_solver_family(family).unwrap();
+            let one = seq_literal(&IRType::Int, &[int_val(3)]);
+            let empty = seq_literal(&IRType::Int, &[]);
+            let tail = seq_tail(&one, &IRType::Int).unwrap();
+            assert_value_eq(&tail, &empty);
+            assert_int_value(seq_length(&tail, &IRType::Int).unwrap(), 0);
+            assert_value_eq(&seq_concat(&empty, &one, &IRType::Int).unwrap(), &one);
+            assert_bool_value(binop("OpEq", &one, &empty).unwrap(), false);
+            symbolic_sequence_length_is_nonnegative();
+        }
+        solver::set_active_solver_family(SolverFamily::Z3).unwrap();
+    }
+
+    #[test]
     fn smt_eq_proves_typed_and_dynamic_equalities() {
         let int_eq_true = smt_eq(&int_val(1), &int_val(1)).expect("int equality");
         assert_unsat_with(&bool_not(&int_eq_true));
@@ -2392,8 +2367,12 @@ mod tests {
         let set_size_error = unop("OpSetSize", &empty).expect_err("set size should be rejected");
         assert!(set_size_error.contains("cardinality"));
 
-        let seq = seq_literal(&IRType::Int, &[int_val(7), int_val(8)]);
-        let seq_data = SmtValue::Array(seq_data(&seq, &IRType::Int).expect("seq data"));
+        // Legacy raw-array operators remain separately covered.
+        let seq_data = SmtValue::Array(
+            const_array(&sort_int(), &int_val(0).to_dynamic())
+                .store(&int_val(0).to_dynamic(), &int_val(7).to_dynamic())
+                .store(&int_val(1).to_dynamic(), &int_val(8).to_dynamic()),
+        );
         let head = unop("OpSeqHead", &seq_data).expect("seq head");
         assert_value_eq(&head, &int_val(7));
 
