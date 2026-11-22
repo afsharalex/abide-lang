@@ -21,6 +21,23 @@ QA semantic temporal queries are lowered to synthetic `verify` blocks, not
 synthetic theorems. They therefore inherit the same default stuttering behavior
 as `verify`.
 
+## Deadlocks Without Stuttering
+
+With `no stutter`, a deadlock is a reachable state with no legal successor, even
+when another branch can continue. At bounded depth `k`, states before the
+frontier require a successor; the state at depth `k` does not. A reported deadlock
+step is the number of transitions in its witness, not its position in a search
+queue. Safety checks include shorter terminal prefixes and the initial state.
+
+The explicit-state backend checks this directly. Z3 bounded checking searches
+for a reachable prefix whose endpoint has no extension, quantifying over all
+successor-state and transition-choice variables. This symbolic probe currently
+supports quantifier-free transition formulas without uninterpreted functions.
+Unsupported formulas and inconclusive probes produce `UNPROVABLE`; they do not
+establish deadlock freedom. The corresponding general symbolic probe is not yet
+supported by cvc5. Finite explicit-state checking and the existing initial-state
+deadlock check remain available on that route.
+
 ## Reporting Contract
 
 Evidence-bearing verification results and machine-readable reports should expose

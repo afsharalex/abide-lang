@@ -3061,9 +3061,8 @@ pub(super) fn expr_span(e: &IRExpr) -> Option<crate::span::Span> {
 ///
 /// **Limitation:** the current check only catches deadlock at the
 /// initial state. Reaching-state deadlocks (system runs for a few
-/// steps then deadlocks) still surface via the BMC's full-bound
-/// trace-validity probe in `check_verify_block`. A more refined
-/// per-step diagnostic per is bookmarked for /// (counterexample presentation).
+/// steps then deadlocks) are handled by the reachable-prefix successor probe
+/// in `detect_bmc_deadlock`.
 fn check_for_deadlock(
     ir: &IRProgram,
     vctx: &VerifyContext,
@@ -3193,168 +3192,108 @@ fn check_for_deadlock(
     }
 }
 
-/// Find the exact step where a deadlock occurs via linear scan.
-///
-/// Called when the full-bound BMC trace is UNSAT (some step within
-/// `0..bound` deadlocks). Probes incrementally: for K = 1, 2,...,
-/// builds a solver with K transition steps. When step K makes the
-/// solver UNSAT, the deadlock is at state K (after K-1 valid
-/// transitions). Returns the trace prefix from the K-1 SAT model
-/// and per-event diagnostics at the deadlocked state.
-/// Returns `None` if no confirming UNSAT was found (all probes
-/// returned Unknown or the bound was exhausted without hitting UNSAT).
-fn find_deadlock_step(ctx: DeadlockProbeCtx<'_>) -> Option<DeadlockProbeOutcome> {
-    let DeadlockProbeCtx {
-        ir,
-        relevant_entities,
-        relevant_systems,
-        vctx,
-        scope,
-        store_ranges,
-        verify_block,
-        bound,
-        config,
-        witness_semantics,
-    } = ctx;
+/// Search for a reachable state with no legal successor before the frontier.
+/// Each query fixes the entire reachable prefix and existentially closes the
+/// successor relation over its remaining state and transition-choice symbols.
+fn find_deadlock_step(ctx: DeadlockProbeCtx<'_>) -> Result<Option<DeadlockProbeOutcome>, String> {
     let selected_parts_for_bound = |bound| transition::TransitionSelectedParts {
-        selected_system_names: relevant_systems
+        selected_system_names: ctx
+            .relevant_systems
             .iter()
             .map(|sys| sys.name.clone())
             .collect(),
-        relevant_entities: relevant_entities.to_vec(),
-        relevant_systems: relevant_systems.to_vec(),
-        slots_per_entity: scope.clone(),
+        relevant_entities: ctx.relevant_entities.to_vec(),
+        relevant_systems: ctx.relevant_systems.to_vec(),
+        slots_per_entity: ctx.scope.clone(),
         bound,
-        store_ranges: store_ranges.clone(),
-        activations: verify_block.activations.clone(),
-        initial_constraints: verify_block.initial_constraints.clone(),
+        store_ranges: ctx.store_ranges.clone(),
+        activations: ctx.verify_block.activations.clone(),
+        initial_constraints: ctx.verify_block.initial_constraints.clone(),
+    };
+    let encode = |bound| {
+        let system = transition::TransitionSystemSpec::from_selected(
+            ctx.ir,
+            ctx.vctx,
+            selected_parts_for_bound(bound),
+            &ctx.verify_block.assumption_set,
+        )
+        .ok_or_else(|| "could not construct symbolic deadlock obligation".to_owned())?;
+        transition::TransitionSmtEncoding::from_plan(
+            transition::TransitionExecutionPlan::for_prefix_probe(system, bound),
+        )
     };
 
-    // We know step 0 is fine (check_for_deadlock passed).
-    // Probe K = 1, 2,... until UNSAT.
-    let mut last_sat_solver: Option<AbideSolver> = None;
-    let mut last_sat_steps: Option<usize> = None;
-    let mut deadlock_step: Option<usize> = None;
-
-    for k in 1..=bound {
-        let system = transition::TransitionSystemSpec::from_selected(
-            ir,
-            vctx,
-            selected_parts_for_bound(k),
-            &verify_block.assumption_set,
-        )?;
-        let encoding = transition::TransitionSmtEncoding::from_plan(
-            transition::TransitionExecutionPlan::for_prefix_probe(system, k),
-        )
-        .ok()?;
-        let probe_solver = AbideSolver::new();
-        if config.bmc_timeout_ms > 0 {
-            probe_solver.set_timeout(config.bmc_timeout_ms);
-        }
-
-        for c in encoding.initial_constraints() {
-            probe_solver.assert(c);
-        }
-        for c in encoding.system_initial_constraints() {
-            probe_solver.assert(c);
-        }
-        for c in encoding.domain_constraints() {
-            probe_solver.assert(c);
-        }
-        let fire_tracking = encoding.fire_tracking();
-        for c in &fire_tracking.constraints {
-            probe_solver.assert(c);
-        }
-
-        match probe_solver.check() {
-            SatResult::Sat => {
-                last_sat_solver = Some(probe_solver);
-                last_sat_steps = Some(k);
+    for depth in 0..ctx.bound {
+        let prefix = encode(depth)?;
+        let extension = encode(depth + 1)?;
+        let pool = prefix.pool();
+        let inputs: Vec<_> = pool
+            .field_vars
+            .values()
+            .chain(pool.active_vars.values())
+            .chain(pool.system_field_vars.values())
+            .flat_map(|steps| steps.iter().map(SmtValue::to_dynamic))
+            .collect();
+        let successor_constraints: Vec<_> = extension
+            .initial_constraints()
+            .iter()
+            .chain(extension.system_initial_constraints())
+            .chain(extension.domain_constraints())
+            .chain(&extension.fire_tracking().constraints)
+            .collect();
+        let has_successor = smt::bool_and(&successor_constraints).exists_except(&inputs)?;
+        let solver = bmc_solver(ctx.config, &prefix);
+        solver.assert(smt::bool_not(&has_successor));
+        match solver.check() {
+            SatResult::Unsat => continue,
+            SatResult::Unknown(reason) => {
+                return Err(format!(
+                    "symbolic deadlock probe was inconclusive: {reason}"
+                ))
             }
-            SatResult::Unsat => {
-                deadlock_step = Some(k);
-                break;
-            }
-            SatResult::Unknown(_) => {
-                // Solver timeout/unknown — cannot confirm deadlock.
-                // Keep probing; if no UNSAT is found, return None.
-            }
+            SatResult::Sat => {}
         }
+        let evidence = match ctx.witness_semantics {
+            WitnessSemantics::Operational => extract_operational_deadlock_with_fire(
+                &solver,
+                pool,
+                ctx.vctx,
+                ctx.relevant_entities,
+                ctx.relevant_systems,
+                prefix.fire_tracking(),
+                depth,
+            )
+            .and_then(operational_evidence),
+            WitnessSemantics::Relational => extract_relational_deadlock(
+                &solver,
+                pool,
+                ctx.vctx,
+                ctx.relevant_entities,
+                ctx.relevant_systems,
+                depth,
+            )
+            .and_then(relational_evidence),
+        };
+        let (evidence, evidence_extraction_error) = match evidence {
+            Ok(evidence) => (Some(evidence), None),
+            Err(err) => (None, Some(err)),
+        };
+        let diagnostics = extract_deadlock_diagnostics(
+            &solver,
+            pool,
+            ctx.vctx,
+            ctx.relevant_entities,
+            ctx.relevant_systems,
+            depth,
+        );
+        return Ok(Some((
+            depth,
+            evidence,
+            evidence_extraction_error,
+            diagnostics,
+        )));
     }
-
-    let ds = deadlock_step?;
-
-    // Extract trace prefix from the last SAT model (K-1 steps).
-    let (evidence, evidence_extraction_error) =
-        if let (Some(ref sat_solver), Some(sat_steps)) = (&last_sat_solver, last_sat_steps) {
-            let sat_system = transition::TransitionSystemSpec::from_selected(
-                ir,
-                vctx,
-                selected_parts_for_bound(sat_steps),
-                &verify_block.assumption_set,
-            )?;
-            let sat_encoding = transition::TransitionSmtEncoding::from_plan(
-                transition::TransitionExecutionPlan::for_prefix_probe(sat_system, sat_steps),
-            )
-            .ok()?;
-            let sat_pool = sat_encoding.pool();
-            let sat_fire_tracking = sat_encoding.fire_tracking();
-            let evidence = match witness_semantics {
-                WitnessSemantics::Operational => extract_operational_deadlock_with_fire(
-                    sat_solver,
-                    sat_pool,
-                    vctx,
-                    relevant_entities,
-                    relevant_systems,
-                    sat_fire_tracking,
-                    ds.saturating_sub(1),
-                )
-                .and_then(operational_evidence),
-                WitnessSemantics::Relational => extract_relational_deadlock(
-                    sat_solver,
-                    sat_pool,
-                    vctx,
-                    relevant_entities,
-                    relevant_systems,
-                    ds.saturating_sub(1),
-                )
-                .and_then(relational_evidence),
-            };
-            match evidence {
-                Ok(evidence) => (Some(evidence), None),
-                Err(err) => (None, Some(err)),
-            }
-        } else {
-            return None;
-        };
-
-    // Extract per-event diagnostics at the deadlocked state.
-    let event_diagnostics =
-        if let (Some(ref sat_solver), Some(sat_steps)) = (&last_sat_solver, last_sat_steps) {
-            let sat_system = transition::TransitionSystemSpec::from_selected(
-                ir,
-                vctx,
-                selected_parts_for_bound(sat_steps),
-                &verify_block.assumption_set,
-            )?;
-            let sat_encoding = transition::TransitionSmtEncoding::from_plan(
-                transition::TransitionExecutionPlan::for_prefix_probe(sat_system, sat_steps),
-            )
-            .ok()?;
-            let sat_pool = sat_encoding.pool();
-            extract_deadlock_diagnostics(
-                sat_solver,
-                sat_pool,
-                vctx,
-                relevant_entities,
-                relevant_systems,
-                ds.saturating_sub(1),
-            )
-        } else {
-            vec![]
-        };
-
-    Some((ds, evidence, evidence_extraction_error, event_diagnostics))
+    Ok(None)
 }
 
 // ── Tiered dispatch for verify blocks ───────────────────────────────
@@ -3574,6 +3513,7 @@ fn check_verify_block_tiered(
         && config.no_ic3
         && !config.bounded_only
         && !has_liveness
+        && effective_block.assumption_set.stutter
         && config.chc_selection != ChcSelection::Cvc5;
     if cvc5_sygus_exclusive_proof_search {
         let Some(sygus_config) = clamp_config_to_deadline(config, deadline) else {
@@ -3663,6 +3603,30 @@ fn check_verify_block_tiered(
     }
 
     let proof_search_enabled = config.proof_search_enabled();
+    if !effective_block.assumption_set.stutter && (proof_search_enabled || has_liveness) {
+        let Some(probe_config) = clamp_config_to_deadline(config, deadline) else {
+            return verify_unprovable(
+                effective_block,
+                verification_timeout_hint(config),
+                effective_block.span,
+            );
+        };
+        if let Some(safety) = bmc_safety_spec(ir, vctx, defs, effective_block) {
+            if let Some(result) = detect_bmc_deadlock(DeadlockBmcCtx {
+                ir,
+                vctx,
+                system: safety.system(),
+                verify_block: effective_block,
+                bound: safety
+                    .system()
+                    .bound()
+                    .max(usize::from(proof_search_enabled)),
+                config: &probe_config,
+            }) {
+                return result;
+            }
+        }
+    }
 
     // Tier 1a: Try induction only for explicit proof-search modes.
     if proof_search_enabled
@@ -5330,17 +5294,14 @@ fn check_verify_block(
     let fire_tracking = encoding.fire_tracking();
     let solver = bmc_solver(config, &encoding);
 
-    if let Some(result) = detect_bmc_deadlock(
-        DeadlockBmcCtx {
-            ir,
-            vctx,
-            system,
-            verify_block,
-            bound,
-            config,
-        },
-        &solver,
-    ) {
+    if let Some(result) = detect_bmc_deadlock(DeadlockBmcCtx {
+        ir,
+        vctx,
+        system,
+        verify_block,
+        bound,
+        config,
+    }) {
         return result;
     }
 
@@ -5615,54 +5576,38 @@ struct DeadlockBmcCtx<'a> {
     config: &'a VerifyConfig,
 }
 
-fn detect_bmc_deadlock(
-    ctx: DeadlockBmcCtx<'_>,
-    solver: &AbideSolver,
-) -> Option<VerificationResult> {
+fn detect_bmc_deadlock(ctx: DeadlockBmcCtx<'_>) -> Option<VerificationResult> {
     if ctx.verify_block.assumption_set.stutter {
         return None;
     }
-    match solver.check() {
-        SatResult::Sat | SatResult::Unknown(_) => None,
-        SatResult::Unsat => Some(localize_bmc_deadlock(ctx)),
+    match find_deadlock_step(DeadlockProbeCtx {
+        ir: ctx.ir,
+        relevant_entities: ctx.system.relevant_entities(),
+        relevant_systems: ctx.system.relevant_systems(),
+        vctx: ctx.vctx,
+        scope: ctx.system.slots_per_entity(),
+        store_ranges: ctx.system.store_ranges(),
+        verify_block: ctx.verify_block,
+        bound: ctx.bound,
+        config: ctx.config,
+        witness_semantics: ctx.config.witness_semantics,
+    }) {
+        Ok(None) => None,
+        Err(hint) => Some(verify_unprovable(ctx.verify_block, hint, single_assert_span(ctx.verify_block))),
+        Ok(Some((step, evidence, evidence_extraction_error, event_diagnostics))) => {
+            Some(VerificationResult::Deadlock {
+                name: ctx.verify_block.name.clone(),
+                evidence,
+                evidence_extraction_error,
+                step,
+                reason: format!("the system deadlocks at step {step} — no events are enabled and stutter is opted out"),
+                event_diagnostics,
+                assumptions: verify_assumptions(ctx.ir, ctx.verify_block),
+                span: single_assert_span(ctx.verify_block),
+                file: None,
+            })
+        }
     }
-}
-
-fn localize_bmc_deadlock(ctx: DeadlockBmcCtx<'_>) -> VerificationResult {
-    let assert_span = single_assert_span(ctx.verify_block);
-    if let Some((deadlock_step, evidence, evidence_extraction_error, event_diagnostics)) =
-        find_deadlock_step(DeadlockProbeCtx {
-            ir: ctx.ir,
-            relevant_entities: ctx.system.relevant_entities(),
-            relevant_systems: ctx.system.relevant_systems(),
-            vctx: ctx.vctx,
-            scope: ctx.system.slots_per_entity(),
-            store_ranges: ctx.system.store_ranges(),
-            verify_block: ctx.verify_block,
-            bound: ctx.bound,
-            config: ctx.config,
-            witness_semantics: ctx.config.witness_semantics,
-        })
-    {
-        return VerificationResult::Deadlock {
-            name: ctx.verify_block.name.clone(),
-            evidence,
-            evidence_extraction_error,
-            step: deadlock_step,
-            reason: format!(
-                "the system deadlocks at step {deadlock_step} — no events are enabled and stutter is opted out"
-            ),
-            event_diagnostics,
-            assumptions: verify_assumptions(ctx.ir, ctx.verify_block),
-            span: assert_span,
-            file: None,
-        };
-    }
-    verify_unprovable(
-        ctx.verify_block,
-        "the full-bound trace is unsatisfiable (possible reaching-state deadlock) but the solver could not localize the exact step".to_owned(),
-        assert_span,
-    )
 }
 
 fn bmc_properties_all_steps(

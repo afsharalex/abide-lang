@@ -2071,6 +2071,53 @@ impl RuntimeDynamic {
 }
 
 impl RuntimeBool {
+    /// Existentially close a quantifier-free relation except for its state inputs.
+    /// Unsupported term forms must fail closed: omitting a choice variable could
+    /// turn a disabled parameter valuation into a false deadlock.
+    pub fn exists_except(&self, inputs: &[RuntimeDynamic]) -> Result<Self, String> {
+        fn constants(root: &Z3Dynamic) -> Result<BTreeMap<usize, Z3Dynamic>, String> {
+            let mut pending = vec![root.clone()];
+            let mut visited = std::collections::HashSet::new();
+            let mut constants = BTreeMap::new();
+            while let Some(term) = pending.pop() {
+                let id = term.get_z3_ast().as_ptr() as usize;
+                if !visited.insert(id) {
+                    continue;
+                }
+                if !term.is_app() {
+                    return Err("symbolic deadlock probing does not yet support quantified transition relations".to_owned());
+                }
+                if term.decl().kind() == z3::DeclKind::UNINTERPRETED {
+                    if !term.is_const() {
+                        return Err("symbolic deadlock probing does not yet support uninterpreted transition functions".to_owned());
+                    }
+                    constants.insert(id, term);
+                } else {
+                    pending.extend(term.children());
+                }
+            }
+            Ok(constants)
+        }
+
+        let Self::Z3(body) = self else {
+            return Err("symbolic deadlock probing is not yet supported by cvc5".to_owned());
+        };
+        let mut bound = constants(&Z3Dynamic::from_ast(body))?;
+        for input in inputs {
+            let RuntimeDynamic::Z3(input) = input else {
+                return Err("mixed solver families in deadlock state inputs".to_owned());
+            };
+            for id in constants(input)?.keys() {
+                bound.remove(id);
+            }
+        }
+        if bound.is_empty() {
+            return Ok(self.clone());
+        }
+        let bound: Vec<&dyn Z3Ast> = bound.values().map(|term| term as &dyn Z3Ast).collect();
+        Ok(Self::Z3(z3::ast::exists_const(&bound, &[], body)))
+    }
+
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             RuntimeBool::Z3(b) => b.as_bool(),
@@ -4171,6 +4218,33 @@ mod tests {
         assert_eq!(SatResult::Sat, SatResult::Sat);
         assert_eq!(SatResult::Unsat, SatResult::Unsat);
         assert_ne!(SatResult::Sat, SatResult::Unsat);
+    }
+
+    #[test]
+    fn deadlock_quantification_rejects_unsupported_relations() {
+        let x = Z3Backend::dynamic_const(&(), "deadlock_x", &Z3Backend::int_sort(&()));
+        let body = Z3Backend::dynamic_eq(&(), &x, &x);
+        let quantified = Z3Backend::forall(&(), &[&x], &body);
+        assert!(RuntimeBool::Z3(quantified)
+            .exists_except(&[])
+            .unwrap_err()
+            .contains("quantified transition relations"));
+
+        let int_sort = Z3Backend::int_sort(&());
+        let bool_sort = Z3Backend::bool_sort(&());
+        let function = Z3Backend::func_decl_new(&(), "deadlock_f", &[&int_sort], &bool_sort);
+        let application = Z3Backend::func_decl_apply(&(), &function, &[&x]);
+        let application = Z3Backend::dynamic_as_bool(&(), &application).unwrap();
+        assert!(RuntimeBool::Z3(application)
+            .exists_except(&[])
+            .unwrap_err()
+            .contains("uninterpreted transition functions"));
+
+        let ctx = Cvc5Backend::context_new();
+        assert!(RuntimeBool::Cvc5(Cvc5Backend::bool_const(&ctx, true))
+            .exists_except(&[])
+            .unwrap_err()
+            .contains("cvc5"));
     }
 
     #[test]

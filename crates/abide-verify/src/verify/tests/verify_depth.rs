@@ -250,6 +250,202 @@ verify safety [depth: {bound}] {{
 }
 
 #[test]
+fn smt_deadlock_probe_finds_a_dead_branch_with_a_live_sibling() {
+    for bound in [0, 1, 2, 3] {
+        let source = format!(
+            r"
+module BranchingDeadlock
+enum Phase = Start | Live | Dead
+system Branching {{
+  phase: Phase = @Start
+  marker: int
+  command live() requires phase == @Start {{ phase' = @Live }}
+  command stop() requires phase == @Start {{ phase' = @Dead }}
+  command loop() requires phase == @Live {{ phase' = @Live }}
+}}
+verify safety [depth: {bound}] {{
+  assume {{ let sys = Branching {{}} no stutter }}
+  assert always true
+}}
+"
+        );
+        let ir = lower_source_file("branching.ab", &source);
+        if bound == 3 {
+            let result = check_verify_block_tiered(
+                &ir,
+                &VerifyContext::from_ir(&ir),
+                &defenv::DefEnv::from_ir(&ir),
+                &ir.verifies[0],
+                &VerifyConfig {
+                    unbounded_only: true,
+                    ..short_solver_regression_config()
+                },
+                None,
+            );
+            assert!(
+                matches!(result, VerificationResult::Deadlock { step: 1, .. }),
+                "proof mode: {result:?}"
+            );
+        }
+        let result = check_verify_block_with_depth_search(
+            &ir,
+            &VerifyContext::from_ir(&ir),
+            &defenv::DefEnv::from_ir(&ir),
+            &ir.verifies[0],
+            &short_solver_regression_config(),
+        );
+        if bound <= 1 {
+            assert!(
+                matches!(result, VerificationResult::Checked { depth, .. } if depth == bound),
+                "{result:?}"
+            );
+        } else {
+            assert!(
+                matches!(result, VerificationResult::Deadlock { step: 1, .. }),
+                "{result:?}"
+            );
+            assert_eq!(
+                result
+                    .operational_witness()
+                    .unwrap()
+                    .behavior()
+                    .transitions()
+                    .len(),
+                1
+            );
+        }
+    }
+}
+
+#[test]
+fn smt_deadlock_probe_quantifies_parameters_and_preserves_initial_states() {
+    for (initial, destination, deadlock) in [
+        (" = @Start", "Dead", Some(1)),
+        (" = @Start", "Live", None),
+        ("", "Live", Some(0)),
+        (" = @Dead", "Live", Some(0)),
+    ] {
+        let source = format!(
+            r"
+module ParameterDeadlock
+enum Phase = Start | Live | Dead
+system Branching {{
+  phase: Phase{initial}
+  marker: int
+  command live(n: int) requires phase == @Start and n == marker {{ phase' = @Live }}
+  command stop() requires phase == @Start {{ phase' = @{destination} }}
+  command loop(n: int) requires phase == @Live and n == marker {{ phase' = @Live }}
+}}
+verify safety [depth: 3] {{
+  assume {{ let sys = Branching {{}} no stutter }}
+  assert always true
+}}
+"
+        );
+        let ir = lower_source_file("parameters.ab", &source);
+        let result = check_verify_block_with_depth_search(
+            &ir,
+            &VerifyContext::from_ir(&ir),
+            &defenv::DefEnv::from_ir(&ir),
+            &ir.verifies[0],
+            &short_solver_regression_config(),
+        );
+        if let Some(expected) = deadlock {
+            assert!(
+                matches!(result, VerificationResult::Deadlock { step, .. } if step == expected),
+                "{result:?}"
+            );
+            assert_eq!(
+                result
+                    .operational_witness()
+                    .unwrap()
+                    .behavior()
+                    .transitions()
+                    .len(),
+                expected
+            );
+        } else {
+            assert!(
+                matches!(result, VerificationResult::Checked { depth: 3, .. }),
+                "{result:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn smt_and_explicit_deadlock_agree_on_finite_branching_matrix() {
+    for initial in ["Start", "Dead"] {
+        for stutter in ["stutter", "no stutter"] {
+            for bound in 0..=3 {
+                let source = format!(
+                    r"
+module FiniteBranching
+enum Phase = Start | Live | Dead
+system Branching {{
+  phase: Phase = @{initial}
+  command live() requires phase == @Start {{ phase' = @Live }}
+  command stop() requires phase == @Start {{ phase' = @Dead }}
+  command loop() requires phase == @Live {{ phase' = @Live }}
+}}
+verify safety [depth: {bound}] {{
+  assume {{ let sys = Branching {{}} {stutter} }}
+  assert always true
+}}
+"
+                );
+                let ir = lower_source_file("finite_branching.ab", &source);
+                let vctx = VerifyContext::from_ir(&ir);
+                let defs = defenv::DefEnv::from_ir(&ir);
+                let config = VerifyConfig {
+                    bounded_only: true,
+                    ..short_solver_regression_config()
+                };
+                let symbolic = check_verify_block_with_depth_search(
+                    &ir,
+                    &vctx,
+                    &defs,
+                    &ir.verifies[0],
+                    &config,
+                );
+                let explicit = explicit::try_check_verify_block_explicit(
+                    &ir,
+                    &vctx,
+                    &defs,
+                    &ir.verifies[0],
+                    &config,
+                    None,
+                )
+                .unwrap();
+                let dead_depth = usize::from(initial == "Start");
+                for result in [symbolic, explicit] {
+                    if stutter == "no stutter" && bound > dead_depth {
+                        assert!(
+                            matches!(result, VerificationResult::Deadlock { step, .. } if step == dead_depth),
+                            "{result:?}"
+                        );
+                        assert_eq!(
+                            result
+                                .operational_witness()
+                                .unwrap()
+                                .behavior()
+                                .transitions()
+                                .len(),
+                            dead_depth
+                        );
+                    } else {
+                        assert!(
+                            matches!(result, VerificationResult::Checked { depth, .. } if depth == bound),
+                            "{result:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn zero_depth_still_checks_initial_safety_and_unbounded_deadlock() {
     let ir = lower_source_file(
         "initial_false.ab",
