@@ -34,6 +34,7 @@ entity Machine {
     pc' = pc + 1
   }
 }
+
 system Runner(machines: Store<Machine>) {
   command tick() { choose m: Machine where true { m.tick() } }
 }
@@ -51,6 +52,60 @@ scene reads_code {
     assert_eq!(report["results"][0]["kind"], "scene_pass", "{report}");
     for wrong in ["m.consumed == 9", "m.consumed == 5 and #m.code == 3"] {
         let report = verify_source(&source.replace("m.consumed == 5", wrong));
+        assert_eq!(report["results"][0]["kind"], "scene_fail", "{report}");
+        assert!(
+            report["results"][0]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("unsatisfiable"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn cli_empty_enum_sequences_keep_their_declared_element_sort() {
+    let source = r"
+module EmptySequenceState
+enum Opcode = Push | Halt
+entity Machine {
+  code: Seq<Opcode> = Seq()
+  action clear() { code' = Seq() }
+}
+system Runner(machines: Store<Machine>) {
+  command clear() { choose m: Machine where true { m.clear() } }
+}
+scene cleared {
+  given {
+    store machines: Machine[1]
+    let runner = Runner { machines: machines }
+    let m = one Machine in machines
+  }
+  when { runner.clear() }
+  then { assert m.code == Seq() and Seq() == m.code and #m.code == 0 }
+}
+";
+    for (ty, initial, clear, nonempty) in [
+        ("Seq<Opcode>", "Seq()", "Seq()", "Seq(@Push)"),
+        (
+            "Seq<Opcode>",
+            "Seq(@Push)",
+            "if true { Seq() } else { code }",
+            "Seq(@Halt)",
+        ),
+        ("Seq<bool>", "Seq(true, false)", "Seq()", "Seq(true)"),
+        ("Seq<Seq<Opcode>>", "Seq(Seq(@Push))", "Seq()", "Seq(Seq())"),
+    ] {
+        let source = source
+            .replace(
+                "code: Seq<Opcode> = Seq()",
+                &format!("code: {ty} = {initial}"),
+            )
+            .replace("code' = Seq()", &format!("code' = {clear}"));
+        let report = verify_source(&source);
+        assert_eq!(report["results"][0]["kind"], "scene_pass", "{report}");
+        let impossible = source.replace("m.code == Seq()", &format!("m.code == {nonempty}"));
+        let report = verify_source(&impossible);
         assert_eq!(report["results"][0]["kind"], "scene_fail", "{report}");
         assert!(
             report["results"][0]["reason"]

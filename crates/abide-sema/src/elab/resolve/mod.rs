@@ -15,7 +15,7 @@ use super::types::{
 use crate::ast::UseDecl;
 
 mod expr;
-use expr::{collect_epattern_vars, resolve_expr};
+use expr::{collect_epattern_vars, resolve_expr, resolve_expr_with_expected_type};
 mod collection;
 mod monomorphize;
 use monomorphize::{
@@ -1646,13 +1646,12 @@ fn resolve_entities(env: &mut Env, ctx: &Ctx) {
             field.ty = ctx.resolve_ty(&field.ty);
             match &mut field.default {
                 Some(crate::elab::types::EFieldDefault::Value(ref mut e)) => {
-                    *e = resolve_expr(ctx, &HashMap::new(), e);
-                    resolve_ctor_type_from_context(e, &field.ty);
+                    *e = resolve_expr_with_expected_type(ctx, &HashMap::new(), e, &field.ty);
                     coerce_int_literal_to_real_if_expected(e, &field.ty);
                 }
                 Some(crate::elab::types::EFieldDefault::In(ref mut es)) => {
                     for e in es.iter_mut() {
-                        *e = resolve_expr(ctx, &HashMap::new(), e);
+                        *e = resolve_expr_with_expected_type(ctx, &HashMap::new(), e, &field.ty);
                         coerce_int_literal_to_real_if_expected(e, &field.ty);
                     }
                 }
@@ -1707,13 +1706,12 @@ fn resolve_systems(env: &mut Env, ctx: &Ctx) {
             field.ty = ctx.resolve_ty(&field.ty);
             match &mut field.default {
                 Some(crate::elab::types::EFieldDefault::Value(ref mut e)) => {
-                    *e = resolve_expr(ctx, &HashMap::new(), e);
-                    resolve_ctor_type_from_context(e, &field.ty);
+                    *e = resolve_expr_with_expected_type(ctx, &HashMap::new(), e, &field.ty);
                     coerce_int_literal_to_real_if_expected(e, &field.ty);
                 }
                 Some(crate::elab::types::EFieldDefault::In(ref mut es)) => {
                     for e in es.iter_mut() {
-                        *e = resolve_expr(ctx, &HashMap::new(), e);
+                        *e = resolve_expr_with_expected_type(ctx, &HashMap::new(), e, &field.ty);
                         coerce_int_literal_to_real_if_expected(e, &field.ty);
                     }
                 }
@@ -2324,6 +2322,60 @@ entity Buffer {
             "{:?}",
             value
         );
+    }
+
+    #[test]
+    fn empty_sequences_use_field_assignment_and_comparison_contexts() {
+        let env = elaborate_src(
+            r"
+enum Opcode = Push | Halt
+entity Machine {
+  code: Seq<Opcode> = Seq()
+  action clear() { code' = Seq() }
+}
+system Runner(machines: Store<Machine>) {
+  code: Seq<Opcode> = Seq()
+  command noop() { }
+}
+scene empty {
+  given {
+    store machines: Machine[1]
+    let runner = Runner { machines: machines }
+    let m = one Machine in machines
+  }
+  when { runner.noop() }
+  then { assert m.code == Seq() }
+}
+",
+        );
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        let typed = |expr: &EExpr| {
+            assert!(
+                matches!(expr.ty(), Ty::Seq(element) if matches!(*element, Ty::Enum(ref name, _) if name == "Opcode")),
+                "{expr:?}"
+            );
+        };
+        let machine = env.entities.get("Machine").unwrap();
+        let EFieldDefault::Value(default) = machine.fields[0].default.as_ref().unwrap() else {
+            panic!("default")
+        };
+        typed(default);
+        let EExpr::Assign(_, _, rhs, _) = &machine.actions[0].body[0] else {
+            panic!("assignment")
+        };
+        typed(rhs);
+        let EFieldDefault::Value(default) = env.systems.get("Runner").unwrap().fields[0]
+            .default
+            .as_ref()
+            .unwrap()
+        else {
+            panic!("system default")
+        };
+        typed(default);
+        let EExpr::BinOp(_, _, _, rhs, _) = &env.scenes[0].thens[0] else {
+            panic!("comparison")
+        };
+        typed(rhs);
     }
 
     fn elaborate_all(

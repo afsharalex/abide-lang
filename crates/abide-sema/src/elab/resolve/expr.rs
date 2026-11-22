@@ -570,6 +570,16 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
             let mut resolved_left = resolve_expr(ctx, bound, a);
             let mut resolved_right = resolve_expr(ctx, bound, b);
             if matches!(op, BinOp::Eq | BinOp::NEq) {
+                // Supply missing literal element types without changing an
+                // already resolved collection's representation (Set vs Rel).
+                if has_missing_collection_type(&resolved_left.ty()) {
+                    resolved_left =
+                        resolve_expr_with_expected_type(ctx, bound, a, &resolved_right.ty());
+                }
+                if has_missing_collection_type(&resolved_right.ty()) {
+                    resolved_right =
+                        resolve_expr_with_expected_type(ctx, bound, b, &resolved_left.ty());
+                }
                 resolved_left =
                     resolve_comparison_ctor_from_context(ctx, resolved_left, &resolved_right.ty());
                 resolved_right =
@@ -746,12 +756,11 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
                 *sp,
             )
         }
-        EExpr::Assign(ty, lhs, rhs, sp) => EExpr::Assign(
-            ty.clone(),
-            Box::new(resolve_expr(ctx, bound, lhs)),
-            Box::new(resolve_expr(ctx, bound, rhs)),
-            *sp,
-        ),
+        EExpr::Assign(ty, lhs, rhs, sp) => {
+            let lhs = resolve_expr(ctx, bound, lhs);
+            let rhs = resolve_expr_with_expected_type(ctx, bound, rhs, &lhs.ty());
+            EExpr::Assign(ty.clone(), Box::new(lhs), Box::new(rhs), *sp)
+        }
         EExpr::NamedPair(ty, n, e, sp) => EExpr::NamedPair(
             ty.clone(),
             n.clone(),
@@ -1053,7 +1062,19 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
     }
 }
 
-fn resolve_expr_with_expected_type(
+fn has_missing_collection_type(ty: &Ty) -> bool {
+    match ty {
+        Ty::Error => true,
+        Ty::Seq(element) | Ty::Set(element) => has_missing_collection_type(element),
+        Ty::Map(key, value) => {
+            has_missing_collection_type(key) || has_missing_collection_type(value)
+        }
+        Ty::Tuple(items) | Ty::Relation(items) => items.iter().any(has_missing_collection_type),
+        _ => false,
+    }
+}
+
+pub(super) fn resolve_expr_with_expected_type(
     ctx: &Ctx,
     bound: &HashMap<String, Ty>,
     expr: &EExpr,
