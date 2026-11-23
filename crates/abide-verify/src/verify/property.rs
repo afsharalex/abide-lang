@@ -182,7 +182,7 @@ fn ir_type_to_prop_sort(vctx: &VerifyContext, ty: &IRType) -> smt::Sort {
         IRType::Enum { name, .. } => vctx
             .adt_sorts
             .get(name)
-            .map(smt::DatatypeSort::sort)
+            .map(|sort| sort.sort())
             .unwrap_or_else(|| smt::ir_type_to_sort(ty)),
         IRType::Refinement { base, .. } => ir_type_to_prop_sort(vctx, base),
         _ => smt::ir_type_to_sort(ty),
@@ -2810,7 +2810,17 @@ fn encode_prop_constructor_field_or_call_value(
     match expr {
         IRExpr::Field {
             expr: recv, field, ..
-        } => encode_prop_payload_field_value(enc, recv, field),
+        } => {
+            let flattened_system_field = matches!(recv.as_ref(), IRExpr::Var { name, .. } if enc.property.system_struct_bases.contains_key(name) && !enc.property.locals.contains_key(name));
+            if let Some(ty @ IRType::Record { .. }) =
+                expr_type(recv).filter(|_| !flattened_system_field)
+            {
+                let value =
+                    encode_prop_value(enc.pool, enc.vctx, enc.defs, enc.property, recv, enc.step)?;
+                return smt::record_field(&value, ty, field).map(Some);
+            }
+            encode_prop_payload_field_value(enc, recv, field)
+        }
         IRExpr::Ctor {
             enum_name,
             ctor,
@@ -3577,17 +3587,11 @@ fn encode_prop_tuple_value(
     elements: &[IRExpr],
     ty: &IRType,
 ) -> Result<SmtValue, String> {
-    let IRType::Tuple {
-        elements: element_tys,
-    } = ty
-    else {
-        return Err(format!("Tuple expression with non-Tuple type: {ty:?}"));
-    };
     let encoded = elements
         .iter()
         .map(|elem| encode_prop_value(enc.pool, enc.vctx, enc.defs, enc.property, elem, enc.step))
         .collect::<Result<Vec<_>, _>>()?;
-    smt::tuple_value(element_tys, encoded)
+    smt::product_value(ty, encoded)
 }
 
 fn encode_prop_set_comp_value(

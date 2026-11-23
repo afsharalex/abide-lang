@@ -31266,3 +31266,35 @@ fn bounded_transition_precheck_preserves_unsupported_helper_bodies() {
         assert!(hint.contains(expected), "{hint}");
     }
 }
+
+#[test]
+fn record_command_precheck_expands_nested_pure_helpers() {
+    let source = include_str!("../../../abide/tests/fixtures/record_values.ab").to_owned()
+        + "\nverify v { assume { let c = Counter {} stutter } assert always value >= 0 }";
+    let ir = lower_source_file("records.ab", &source);
+    let vctx = VerifyContext::from_ir(&ir);
+    let system =
+        transition::TransitionSystemSpec::for_verify_shallow(&ir, &vctx, &ir.verifies[0]).unwrap();
+    assert!(validate_bmc_events(&ir.verifies[0], &system).is_none());
+}
+
+#[test]
+fn record_command_call_results_retain_declared_types() {
+    let ir = lower_source_file(
+        "records.ab",
+        include_str!("../../../abide/tests/fixtures/record_values.ab"),
+    );
+    let IRAction::ExprStmt {
+        expr: IRExpr::BinOp { right, .. },
+    } = &ir.systems[0].actions[0].body[0]
+    else {
+        panic!("expected assignment");
+    };
+    let IRExpr::Field { expr: receiver, .. } = right.as_ref() else {
+        panic!("expected projection");
+    };
+    assert!(
+        matches!(receiver.as_ref(), IRExpr::Field { ty: IRType::Record { name, .. }, .. } if name == "Frame"),
+        "{receiver:?}"
+    );
+}

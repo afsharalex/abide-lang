@@ -4454,3 +4454,56 @@ fn slot_conditional_values_preserve_selected_scalar_and_sequence_branches() {
         }
     }
 }
+
+#[test]
+fn slot_record_product_preserves_named_projection() {
+    let entity = make_order_entity();
+    let vctx = make_vctx();
+    let pool = create_slot_pool(
+        std::slice::from_ref(&entity),
+        &HashMap::from([(entity.name.clone(), 1_usize)]),
+        0,
+    );
+    let entity_param_types = HashMap::new();
+    let store_param_types = HashMap::new();
+    let ctx = SlotEncodeCtx {
+        pool: &pool,
+        vctx: &vctx,
+        entity: "Order",
+        slot: 0,
+        params: HashMap::new(),
+        bindings: HashMap::new(),
+        system_name: "",
+        entity_param_types: &entity_param_types,
+        store_param_types: &store_param_types,
+    };
+    let ty = IRType::Record {
+        name: "Point".to_owned(),
+        fields: vec![crate::ir::types::IRRecordField {
+            name: "x".to_owned(),
+            ty: IRType::Int,
+        }],
+    };
+    let value = IRExpr::Tuple {
+        ty,
+        elements: vec![IRExpr::Lit {
+            ty: IRType::Int,
+            value: LitVal::Int { value: 7 },
+            span: None,
+        }],
+        span: None,
+    };
+    let expr = IRExpr::Field {
+        expr: Box::new(value),
+        field: "x".to_owned(),
+        ty: IRType::Int,
+        span: None,
+    };
+    let encoded = try_encode_slot_expr(&ctx, &expr, 0).expect("record projection in transition");
+    let solver = AbideSolver::new();
+    solver.assert(&smt::bool_not(&smt::int_eq(
+        encoded.as_int().unwrap(),
+        &smt::int_lit(7),
+    )));
+    assert_eq!(solver.check(), SatResult::Unsat);
+}

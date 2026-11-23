@@ -17,12 +17,31 @@ use Commerce::* as C
 enum OrderStatus = Pending | Paid | Shipped
 
 struct Address {
-  street: string
+  street: string,
   city: string
 }
 
 type Positive = int { $ > 0 }
 ```
+
+### Immutable record values
+
+Construct a record by supplying each named field exactly once. Field order is
+irrelevant. Records are nominal types; values of the same record type compare
+by their fields. Pure functions can accept and return records, including nested
+records, collection fields, and enum payload fields:
+
+```abide
+struct Position { pc: int, code: Seq<int> }
+fn advance(s: Position): Position
+  ensures result.pc == s.pc + 1 and result.code == s.code
+{ Position { code: s.code, pc: s.pc + 1 } }
+```
+
+A functional update constructs a new value and explicitly copies fields that
+must be preserved. These helpers work in function contracts, simulation, and
+state-update expressions. Existing system record fields remain flattened state
+fields; update their individual fields with primed assignments.
 
 ### Numeric literals
 

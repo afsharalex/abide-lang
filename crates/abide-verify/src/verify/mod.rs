@@ -5506,9 +5506,10 @@ fn validate_bmc_events(
     verify_block: &IRVerify,
     system: &transition::TransitionSystemSpec<'_>,
 ) -> Option<VerificationResult> {
+    let defs = &system.vctx.defs;
     for system in system.relevant_systems() {
         for event in &system.actions {
-            if let Some(kind) = find_unsupported_scene_expr(&event.guard) {
+            if let Some(kind) = find_unsupported_transition_expr(&event.guard, defs) {
                 if kind != crate::messages::PRECHECK_UNRESOLVED_FN {
                     return Some(verify_unprovable(
                         verify_block,
@@ -5520,7 +5521,7 @@ fn validate_bmc_events(
                     ));
                 }
             }
-            if let Some(kind) = find_unsupported_in_actions(&event.body) {
+            if let Some(kind) = find_unsupported_in_actions_inner(&event.body, Some(defs)) {
                 return Some(verify_unprovable(
                     verify_block,
                     format!(
@@ -7089,30 +7090,41 @@ fn collect_var_refs_in_expr(expr: &IRExpr, refs: &mut HashSet<String>) {
 /// Walks Choose/ForAll/Apply/Create/CrossCall/ExprStmt and checks guards,
 /// filters, create field values for unsupported expressions.
 pub(super) fn find_unsupported_in_actions(actions: &[IRAction]) -> Option<&'static str> {
+    find_unsupported_in_actions_inner(actions, None)
+}
+
+fn find_unsupported_in_actions_inner(
+    actions: &[IRAction],
+    defs: Option<&defenv::DefEnv>,
+) -> Option<&'static str> {
+    let check = |expr: &IRExpr| match defs {
+        Some(defs) => find_unsupported_transition_expr(expr, defs),
+        None => find_unsupported_scene_expr(expr),
+    };
     for action in actions {
         match action {
             IRAction::Choose { filter, ops, .. } => {
-                if let Some(kind) = find_unsupported_scene_expr(filter) {
+                if let Some(kind) = check(filter) {
                     return Some(kind);
                 }
-                if let Some(kind) = find_unsupported_in_actions(ops) {
+                if let Some(kind) = find_unsupported_in_actions_inner(ops, defs) {
                     return Some(kind);
                 }
             }
             IRAction::ForAll { ops, .. } => {
-                if let Some(kind) = find_unsupported_in_actions(ops) {
+                if let Some(kind) = find_unsupported_in_actions_inner(ops, defs) {
                     return Some(kind);
                 }
             }
             IRAction::Create { fields, .. } => {
                 for f in fields {
-                    if let Some(kind) = find_unsupported_scene_expr(&f.value) {
+                    if let Some(kind) = check(&f.value) {
                         return Some(kind);
                     }
                 }
             }
             IRAction::ExprStmt { expr } => {
-                if let Some(kind) = find_unsupported_scene_expr(expr) {
+                if let Some(kind) = check(expr) {
                     return Some(kind);
                 }
                 if !is_action_assignment_statement(expr) {
@@ -7123,7 +7135,7 @@ pub(super) fn find_unsupported_in_actions(actions: &[IRAction]) -> Option<&'stat
             | IRAction::CrossCall { args, .. }
             | IRAction::LetCrossCall { args, .. } => {
                 for arg in args {
-                    if let Some(kind) = find_unsupported_scene_expr(arg) {
+                    if let Some(kind) = check(arg) {
                         return Some(kind);
                     }
                 }
@@ -7131,11 +7143,11 @@ pub(super) fn find_unsupported_in_actions(actions: &[IRAction]) -> Option<&'stat
             IRAction::Match { arms, .. } => {
                 for arm in arms {
                     if let Some(guard) = &arm.guard {
-                        if let Some(kind) = find_unsupported_scene_expr(guard) {
+                        if let Some(kind) = check(guard) {
                             return Some(kind);
                         }
                     }
-                    if let Some(kind) = find_unsupported_in_actions(&arm.body) {
+                    if let Some(kind) = find_unsupported_in_actions_inner(&arm.body, defs) {
                         return Some(kind);
                     }
                 }

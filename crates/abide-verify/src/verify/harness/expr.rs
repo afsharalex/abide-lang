@@ -136,6 +136,13 @@ fn try_encode_slot_field_expr(
     field: &str,
     step: usize,
 ) -> Result<SmtValue, String> {
+    if let Some(ty @ IRType::Record { .. }) = expr_type(recv) {
+        let flattened_system_field = matches!(recv, IRExpr::Var { name, .. } if ctx.pool.is_system_struct_field(ctx.system_name, name));
+        if !flattened_system_field {
+            let value = try_encode_slot_expr(ctx, recv, step)?;
+            return smt::record_field(&value, ty, field);
+        }
+    }
     if let IRExpr::Var { name, .. } = recv {
         let qualified = format!("{name}.{field}");
         if let Some(val) = ctx.params.get(&qualified) {
@@ -544,6 +551,13 @@ pub(super) fn try_encode_slot_collection_expr(
     step: usize,
 ) -> Option<Result<SmtValue, String>> {
     match expr {
+        IRExpr::Tuple { elements, ty, .. } => Some(
+            elements
+                .iter()
+                .map(|element| try_encode_slot_expr(ctx, element, step))
+                .collect::<Result<Vec<_>, _>>()
+                .and_then(|values| smt::product_value(ty, values)),
+        ),
         IRExpr::MapUpdate {
             map, key, value, ..
         } => Some(try_encode_slot_map_update_expr(ctx, map, key, value, step)),

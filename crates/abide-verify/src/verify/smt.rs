@@ -55,6 +55,10 @@ thread_local! {
         RefCell::new(HashMap::new());
     static TUPLE_SORT_CACHE: RefCell<HashMap<(SolverFamily, String), Rc<DatatypeSort>>> =
         RefCell::new(HashMap::new());
+    static RECORD_SORT_CACHE: RefCell<HashMap<(SolverFamily, String), Rc<DatatypeSort>>> =
+        RefCell::new(HashMap::new());
+    static ENUM_SORT_CACHE: RefCell<HashMap<(SolverFamily, String), Rc<DatatypeSort>>> =
+        RefCell::new(HashMap::new());
 }
 
 fn with_backend_context<R>(f: impl FnOnce(&<AB as SolverBackend>::Context) -> R) -> R {
@@ -649,6 +653,91 @@ pub fn tuple_sort(elements: &[IRType]) -> Rc<DatatypeSort> {
     })
 }
 
+pub fn enum_sort(name: &str, variants: &[crate::ir::types::IRVariant]) -> Rc<DatatypeSort> {
+    let family = AB::family();
+    let key = format!("{name}:{variants:?}");
+    ENUM_SORT_CACHE.with(|cache| {
+        if let Some(found) = cache.borrow().get(&(family, key.clone())) {
+            return Rc::clone(found);
+        }
+        let mut builder = datatype_builder(name);
+        for variant in variants {
+            let fields = variant
+                .fields
+                .iter()
+                .map(|field| {
+                    (
+                        field.name.as_str(),
+                        datatype_accessor_sort(ir_type_to_sort(&field.ty)),
+                    )
+                })
+                .collect();
+            builder = datatype_builder_variant(builder, &variant.name, fields);
+        }
+        let sort = Rc::new(datatype_builder_finish(builder));
+        cache.borrow_mut().insert((family, key), Rc::clone(&sort));
+        sort
+    })
+}
+
+pub fn record_sort(name: &str, fields: &[crate::ir::types::IRRecordField]) -> Rc<DatatypeSort> {
+    let family = AB::family();
+    let key = format!("{name}:{fields:?}");
+    RECORD_SORT_CACHE.with(|cache| {
+        if let Some(found) = cache.borrow().get(&(family, key.clone())) {
+            return Rc::clone(found);
+        }
+        let sort_name = format!("RecordVal_{}", stable_hash_hex(&key));
+        let accessors = fields
+            .iter()
+            .map(|field| {
+                (
+                    field.name.as_str(),
+                    datatype_accessor_sort(ir_type_to_sort(&field.ty)),
+                )
+            })
+            .collect();
+        let builder = datatype_builder_variant(datatype_builder(&sort_name), "Record", accessors);
+        let sort = Rc::new(datatype_builder_finish(builder));
+        cache.borrow_mut().insert((family, key), Rc::clone(&sort));
+        sort
+    })
+}
+
+pub fn product_value(ty: &IRType, elements: Vec<SmtValue>) -> Result<SmtValue, String> {
+    match ty {
+        IRType::Tuple { elements: types } => tuple_value(types, elements),
+        IRType::Record { name, fields } => {
+            if fields.len() != elements.len() {
+                return Err("record arity mismatch".to_owned());
+            }
+            let sort = record_sort(name, fields);
+            let args = elements
+                .iter()
+                .map(SmtValue::to_dynamic)
+                .collect::<Vec<_>>();
+            Ok(SmtValue::Dynamic(func_decl_apply(
+                &sort.variants[0].constructor,
+                &args.iter().collect::<Vec<_>>(),
+            )))
+        }
+        _ => Err(format!("product literal with non-product type: {ty:?}")),
+    }
+}
+
+pub fn record_field(value: &SmtValue, ty: &IRType, field: &str) -> Result<SmtValue, String> {
+    let IRType::Record { name, fields } = ty else {
+        return Err("record projection requires record type".to_owned());
+    };
+    let index = fields
+        .iter()
+        .position(|f| f.name == field)
+        .ok_or_else(|| format!("unknown field `{field}` in record `{name}`"))?;
+    let sort = record_sort(name, fields);
+    let projected = func_decl_apply(&sort.variants[0].accessors[index], &[&value.to_dynamic()]);
+    Ok(dynamic_to_typed_value(projected, &fields[index].ty))
+}
+
 // ── Z3 value wrapper ────────────────────────────────────────────────
 
 /// An SMT AST value — wraps the concrete sort variants.
@@ -764,9 +853,8 @@ pub fn dynamic_to_typed_value(d: Dynamic, ty: &IRType) -> SmtValue {
         | IRType::String
         | IRType::Enum { .. }
         | IRType::Entity { .. }
-        | IRType::Fn { .. }
-        | IRType::Record { .. } => int_like_dynamic_to_smt_value(d),
-        IRType::Tuple { .. } => SmtValue::Dynamic(d),
+        | IRType::Fn { .. } => int_like_dynamic_to_smt_value(d),
+        IRType::Tuple { .. } | IRType::Record { .. } => SmtValue::Dynamic(d),
         IRType::Real => {
             dynamic_as_real(&d).map_or_else(|| SmtValue::Dynamic(d.clone()), SmtValue::Real)
         }
@@ -954,8 +1042,8 @@ pub fn seq_concat(
 
 /// Map an Abide IR type to a solver sort.
 ///
-/// Enums are encoded as Int (variant IDs).
-/// Records and entities are handled structurally (not as datatypes for now).
+/// Fieldless enums use integer variant IDs; payload enums and records use
+/// shared nominal datatype sorts, including inside collections and products.
 #[allow(clippy::match_same_arms)] // arms will diverge as encoding matures
 pub fn ir_type_to_sort(ty: &IRType) -> Sort {
     match ty {
@@ -964,10 +1052,13 @@ pub fn ir_type_to_sort(ty: &IRType) -> Sort {
         IRType::Real => backend!(real_sort),
         IRType::Float => backend!(float_sort),
         IRType::String => backend!(int_sort), // strings as uninterpreted ints for now
-        IRType::Enum { .. } => backend!(int_sort), // enums encoded as sequential int IDs
+        IRType::Enum { name, variants } if ty.has_variant_fields() => {
+            enum_sort(name, variants).sort()
+        }
+        IRType::Enum { .. } => backend!(int_sort),
         IRType::Entity { .. } => backend!(int_sort), // entity refs as slot indices
-        IRType::Fn { .. } => backend!(int_sort), // functions as uninterpreted for now
-        IRType::Record { .. } => backend!(int_sort), // records as uninterpreted for now
+        IRType::Fn { .. } => backend!(int_sort),     // functions as uninterpreted for now
+        IRType::Record { name, fields } => record_sort(name, fields).sort(),
         IRType::Set { element } => {
             backend!(array_sort, &ir_type_to_sort(element), &backend!(bool_sort))
         }

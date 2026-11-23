@@ -249,14 +249,26 @@ pub(super) fn lower_expr(e: &E::EExpr, ctx: &LowerCtx<'_>) -> IRExpr {
         E::EExpr::CtorRecord(ty, qual, ctor_name, fields, sp) => {
             lower_ctor_record_expr(ty, qual.as_deref(), ctor_name, fields, *sp, ctx)
         }
-        E::EExpr::StructCtor(_, name, _, sp) => {
-            // StructCtor should only appear in system field defaults, where
-            // flatten_system_fields() destructures it. If we reach here,
-            // the elab check pass failed to reject a StructCtor in a
-            // general expression position.
-            panic!(
-                "internal: StructCtor `{name}` reached lower_expr (should have been rejected at elab check; span={sp:?})"
-            )
+        E::EExpr::StructCtor(ty, _, values, sp) => {
+            let record_ty = lower_ty(ty, ctx);
+            let IRType::Record { fields, .. } = &record_ty else {
+                panic!("validated struct constructor must have a record type");
+            };
+            let elements = fields
+                .iter()
+                .map(|field| {
+                    let (_, value) = values
+                        .iter()
+                        .find(|(name, _)| name == &field.name)
+                        .expect("validated struct constructor has every field");
+                    lower_expr(value, ctx)
+                })
+                .collect();
+            IRExpr::Tuple {
+                ty: record_ty,
+                elements,
+                span: *sp,
+            }
         }
     }
 }

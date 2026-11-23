@@ -362,30 +362,8 @@ pub(super) fn check_ctor_records_in_expr(
                 check_ctor_records_in_expr(f, variant_fields, errors);
             }
         }
-        EExpr::StructCtor(_, name, fields, span) => {
-            // Struct constructors are only valid as system field defaults.
-            // In general expression positions they're rejected.
-            errors.push(if let Some(sp) = span {
-                ElabError::with_span(
-                    ErrorKind::TypeMismatch,
-                    format!(
-                        "struct constructor `{name} {{ ... }}` is not supported as a general expression; \
-                         it can only be used as a system field default"
-                    ),
-                    "",
-                    *sp,
-                )
-            } else {
-                ElabError::new(
-                    ErrorKind::TypeMismatch,
-                    format!(
-                        "struct constructor `{name} {{ ... }}` is not supported as a general expression; \
-                         it can only be used as a system field default"
-                    ),
-                    "",
-                )
-            });
-            // Still recurse to catch nested issues
+        EExpr::StructCtor(ty, name, fields, span) => {
+            check_struct_fields(ty, name, fields, *span, errors);
             for (_, e) in fields {
                 check_ctor_records_in_expr(e, variant_fields, errors);
             }
@@ -397,6 +375,52 @@ pub(super) fn check_ctor_records_in_expr(
         | EExpr::Unresolved(..)
         | EExpr::Sorry(_)
         | EExpr::Todo(_) => {}
+    }
+}
+
+fn check_struct_fields(
+    ty: &Ty,
+    name: &str,
+    fields: &[(String, EExpr)],
+    span: Option<crate::span::Span>,
+    errors: &mut Vec<ElabError>,
+) {
+    let mut report = |message| {
+        let mut error = ElabError::new(ErrorKind::TypeMismatch, message, name);
+        error.span = span;
+        errors.push(error);
+    };
+    let Ty::Record(_, declared) = ty else {
+        report(format!("unknown struct constructor `{name}`"));
+        return;
+    };
+    let mut seen = HashSet::new();
+    for (field, value) in fields {
+        if !seen.insert(field) {
+            report(format!(
+                "duplicate field `{field}` in struct constructor `{name}`"
+            ));
+        }
+        if let Some((_, expected)) = declared.iter().find(|(key, _)| key == field) {
+            if !super::types_compatible(expected, &value.ty()) {
+                report(format!(
+                    "field `{field}` in struct constructor `{name}` expects {}, found {}",
+                    expected.name(),
+                    value.ty().name()
+                ));
+            }
+        } else {
+            report(format!(
+                "unknown field `{field}` in struct constructor `{name}`"
+            ));
+        }
+    }
+    for (field, _) in declared {
+        if !seen.contains(field) {
+            report(format!(
+                "missing field `{field}` in struct constructor `{name}`"
+            ));
+        }
     }
 }
 
@@ -474,6 +498,35 @@ mod tests {
         let mut errors = Vec::new();
         check_ctor_records_in_expr(expr, &variant_fields(), &mut errors);
         errors
+    }
+
+    #[test]
+    fn immutable_struct_constructor_validates_named_field_values() {
+        let ty = Ty::Record(
+            "Point".to_owned(),
+            vec![("x".to_owned(), Ty::Builtin(BuiltinTy::Int))],
+        );
+        let valid = EExpr::StructCtor(
+            ty.clone(),
+            "Point".to_owned(),
+            vec![("x".to_owned(), int_lit(7))],
+            None,
+        );
+        assert!(collect_ctor_errors(&valid).is_empty());
+        for fields in [
+            vec![],
+            vec![("x".to_owned(), bool_lit(true))],
+            vec![("y".to_owned(), int_lit(7))],
+            vec![("x".to_owned(), int_lit(7)), ("x".to_owned(), int_lit(8))],
+        ] {
+            assert!(!collect_ctor_errors(&EExpr::StructCtor(
+                ty.clone(),
+                "Point".to_owned(),
+                fields,
+                None
+            ))
+            .is_empty());
+        }
     }
 
     #[test]

@@ -18193,46 +18193,33 @@ fn elab_errors(src: &str) -> Vec<String> {
     errors.iter().map(|e| format!("{e}")).collect()
 }
 
-/// Finding 1: StructCtor in a general expression position (pred body)
-/// is rejected at elab check time, not silently accepted.
+/// Immutable records may be constructed in ordinary value positions.
 #[test]
-fn struct_ctor_rejected_in_general_expr() {
+fn struct_ctor_allowed_in_general_expr() {
     let errors = elab_errors(
         r"module T
 struct Foo { x: int }
-pred p() = Foo { x: 1 }
-",
+pred p() = Foo { x: 1 } == Foo { x: 1 }",
     );
-    assert!(
-        errors
-            .iter()
-            .any(|e| e.contains("struct constructor") && e.contains("not supported")),
-        "expected struct constructor rejection, got: {errors:?}"
-    );
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
-/// Finding 1b: StructCtor in a action body is rejected at elab check time.
 #[test]
-fn struct_ctor_rejected_in_step_body() {
+fn struct_ctor_projection_allowed_in_step_body() {
     let errors = elab_errors(
         r"module T
 struct Foo { x: int }
 system S {
-  command go() { x' = Foo { x: 1 } }
+  x: int = 0
+  command go() { x' = (Foo { x: 1 }).x }
 }
 ",
     );
-    assert!(
-        errors
-            .iter()
-            .any(|e| e.contains("struct constructor") && e.contains("not supported")),
-        "expected struct constructor rejection in action body, got: {errors:?}"
-    );
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
-/// Finding 1c: StructCtor in a query body is rejected at elab check time.
 #[test]
-fn struct_ctor_rejected_in_query_body() {
+fn struct_ctor_allowed_in_query_body() {
     let errors = elab_errors(
         r"module T
 struct Foo { x: int }
@@ -18242,12 +18229,7 @@ system S {
 }
 ",
     );
-    assert!(
-        errors
-            .iter()
-            .any(|e| e.contains("struct constructor") && e.contains("not supported")),
-        "expected struct constructor rejection in query body, got: {errors:?}"
-    );
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
 /// Finding 2: unknown field in struct constructor default is caught.

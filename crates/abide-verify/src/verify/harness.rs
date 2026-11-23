@@ -87,6 +87,7 @@ fn expr_type(expr: &IRExpr) -> Option<&IRType> {
         | IRExpr::Index { ty, .. }
         | IRExpr::SetLit { ty, .. }
         | IRExpr::SeqLit { ty, .. }
+        | IRExpr::Tuple { ty, .. }
         | IRExpr::MapLit { ty, .. }
         | IRExpr::SetComp { ty, .. } => Some(ty),
         IRExpr::Prime { expr, .. } => expr_type(expr),

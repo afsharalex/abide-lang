@@ -115,6 +115,13 @@ pub(super) fn make_z3_var_ctx(
             name,
             &smt::seq_sort(element),
         ))),
+        IRType::Record {
+            name: record_name,
+            fields,
+        } => Ok(SmtValue::Dynamic(smt::dynamic_const(
+            name,
+            &smt::record_sort(record_name, fields).sort(),
+        ))),
         IRType::Tuple { elements } => Ok(SmtValue::Dynamic(smt::dynamic_const(
             name,
             &smt::tuple_sort(elements).sort(),
@@ -340,17 +347,11 @@ pub(super) fn encode_pure_expr_inner(
             Err("relation comprehension is not supported in fn contract encoding".to_owned())
         }
         IRExpr::Tuple { elements, ty, .. } => {
-            let IRType::Tuple {
-                elements: element_tys,
-            } = ty
-            else {
-                return Err(format!("Tuple expression with non-Tuple type: {ty:?}"));
-            };
             let encoded = elements
                 .iter()
                 .map(|element| encode_pure_expr_inner(element, env, vctx, defs, precheck))
                 .collect::<Result<Vec<_>, _>>()?;
-            smt::tuple_value(element_tys, encoded)
+            smt::product_value(ty, encoded)
         }
 
         IRExpr::Ctor {
@@ -704,8 +705,13 @@ pub(super) fn encode_pure_expr_inner(
         }
         IRExpr::Saw { .. } => Err(crate::messages::SAW_NOT_ALLOWED_IN_FN_BODY.to_owned()),
         IRExpr::Prime { .. } => Err("prime (next-state) not allowed in fn contracts".to_owned()),
-        IRExpr::Field { .. } => {
-            Err("entity field access not allowed in fn contracts".to_owned())
+        IRExpr::Field { expr: receiver, field, .. } => {
+            let ty = expr_type(receiver).ok_or_else(|| "record receiver has no resolved type".to_owned())?;
+            if !matches!(ty, IRType::Record { .. }) {
+                return Err("entity field access not allowed in fn contracts".to_owned());
+            }
+            let value = encode_pure_expr_inner(receiver, env, vctx, defs, precheck)?;
+            smt::record_field(&value, ty, field)
         }
         IRExpr::Lam { .. } => {
             encode_lambda(expr, env, vctx, defs, precheck)
@@ -2065,6 +2071,80 @@ mod tests {
             }],
             ..empty_ir()
         }
+    }
+
+    #[test]
+    fn record_payload_sort_agrees_with_enum_parameter_sort() {
+        use crate::verify::solver::{set_active_solver_family, SolverFamily};
+        for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+            set_active_solver_family(family).unwrap();
+            let ty = IRType::Enum {
+                name: "Value".to_owned(),
+                variants: vec![IRVariant {
+                    name: "Data".to_owned(),
+                    fields: vec![crate::ir::types::IRVariantField {
+                        name: "value".to_owned(),
+                        ty: IRType::Int,
+                    }],
+                }],
+            };
+            let ir = IRProgram {
+                types: vec![IRTypeEntry {
+                    name: "Value".to_owned(),
+                    ty: ty.clone(),
+                }],
+                ..empty_ir()
+            };
+            let vctx = VerifyContext::from_ir(&ir);
+            let value = make_z3_var_ctx("payload", &ty, Some(&vctx)).unwrap();
+            assert_eq!(
+                smt::sort_name(&smt::ir_type_to_sort(&ty)),
+                smt::sort_name(&smt::dynamic_sort(&value.to_dynamic()))
+            );
+        }
+        set_active_solver_family(SolverFamily::Z3).unwrap();
+    }
+
+    #[test]
+    fn record_product_encoding_preserves_named_projection() {
+        use crate::verify::solver::{set_active_solver_family, SolverFamily};
+        for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+            set_active_solver_family(family).unwrap();
+            let ir = empty_ir();
+            let vctx = VerifyContext::from_ir(&ir);
+            let defs = defenv::DefEnv::from_ir(&ir);
+            let ty = IRType::Record {
+                name: "Point".to_owned(),
+                fields: vec![crate::ir::types::IRRecordField {
+                    name: "x".to_owned(),
+                    ty: IRType::Int,
+                }],
+            };
+            let value = IRExpr::Tuple {
+                ty,
+                elements: vec![IRExpr::Lit {
+                    ty: IRType::Int,
+                    value: LitVal::Int { value: 7 },
+                    span: None,
+                }],
+                span: None,
+            };
+            let expr = IRExpr::Field {
+                expr: Box::new(value),
+                field: "x".to_owned(),
+                ty: IRType::Int,
+                span: None,
+            };
+            let result =
+                encode_pure_expr(&expr, &HashMap::new(), &vctx, &defs).expect("record projection");
+            let solver = AbideSolver::new();
+            solver.assert(&smt::bool_not(&smt::int_eq(
+                result.as_int().unwrap(),
+                &smt::int_lit(7),
+            )));
+            assert_eq!(solver.check(), SatResult::Unsat);
+        }
+        set_active_solver_family(SolverFamily::Z3).unwrap();
     }
 
     #[test]

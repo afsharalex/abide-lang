@@ -596,6 +596,8 @@ pub enum IRExpr {
         #[serde(skip)]
         span: Option<Span>,
     },
+    /// Product literal. Record elements follow declaration order; `ty` retains
+    /// nominal record identity and field names, or positional tuple types.
     Tuple {
         elements: Vec<IRExpr>,
         #[serde(rename = "type")]

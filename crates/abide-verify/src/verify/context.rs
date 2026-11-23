@@ -6,9 +6,10 @@
 //! `DatatypeSort` via the `smt` facade re-exports.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use super::defenv::DefEnv;
-use super::smt::{self, DatatypeAccessor, DatatypeSort};
+use super::smt::{self, DatatypeSort};
 
 use crate::ir::types::{
     IRAction, IRDecreases, IRExpr, IRMatchArm, IRPattern, IRProgram, IRQuery, IRType, LitVal,
@@ -115,7 +116,7 @@ fn register_enum_type(
     ty: &IRType,
     variants: &mut VariantMap,
     enum_ranges: &mut HashMap<String, (i64, i64)>,
-    adt_sorts: &mut HashMap<String, DatatypeSort>,
+    adt_sorts: &mut HashMap<String, Rc<DatatypeSort>>,
 ) {
     let IRType::Enum { name, variants: vs } = ty else {
         return;
@@ -129,22 +130,7 @@ fn register_enum_type(
     enum_ranges.insert(name.clone(), (min, max));
 
     if vs.iter().any(|v| !v.fields.is_empty()) {
-        let mut builder = smt::datatype_builder(name.as_str());
-        for v in vs {
-            let fields: Vec<(&str, DatatypeAccessor)> = v
-                .fields
-                .iter()
-                .map(|f| {
-                    (
-                        f.name.as_str(),
-                        smt::datatype_accessor_sort(crate::verify::smt::ir_type_to_sort(&f.ty)),
-                    )
-                })
-                .collect();
-            builder = smt::datatype_builder_variant(builder, &v.name, fields);
-        }
-        let dt = smt::datatype_builder_finish(builder);
-        adt_sorts.insert(name.clone(), dt);
+        adt_sorts.insert(name.clone(), smt::enum_sort(name, vs));
     }
 }
 
@@ -644,7 +630,7 @@ pub struct VerifyContext {
     pub entities: HashMap<String, EntityInfo>,
     /// Z3 algebraic datatypes for enums with constructor fields.
     /// Maps enum name → `DatatypeSort` (sort + variant constructors/testers/accessors).
-    pub adt_sorts: HashMap<String, DatatypeSort>,
+    pub adt_sorts: HashMap<String, Rc<DatatypeSort>>,
     /// command parameter metadata for `saw` encoding.
     /// Maps `(system_name, command_name)` → parameter list.
     /// Populated from declared commands, with executable action clauses as a

@@ -34,6 +34,7 @@ use validate::{
 /// Immutable context for expression resolution, cloned once from Env.
 pub(super) struct Ctx {
     types: HashMap<String, Ty>,
+    functions: HashMap<String, Ty>,
     entities: HashMap<String, crate::elab::types::EEntity>,
     /// Map from entity key (possibly alias) → canonical entity name.
     /// Used by `resolve_ty` to create `Ty::Entity` with canonical names.
@@ -65,6 +66,23 @@ impl Ctx {
         }
         Self {
             types: env.types.clone(),
+            functions: env
+                .fns
+                .iter()
+                .map(|(name, f)| {
+                    let ty = f
+                        .params
+                        .iter()
+                        .rev()
+                        .fold(f.ret_ty.clone(), |result, (_, param)| {
+                            Ty::Fn(Box::new(param.clone()), Box::new(result))
+                        });
+                    (
+                        name.clone(),
+                        resolve_ty(&env.types, &entity_canonical, &env.generic_types, &ty),
+                    )
+                })
+                .collect(),
             entities: env.entities.clone(),
             entity_canonical,
             aliases: env.aliases.clone(),

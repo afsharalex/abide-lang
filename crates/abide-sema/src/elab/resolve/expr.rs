@@ -11,6 +11,14 @@ use super::constructor::{
 use super::Ctx;
 
 fn infer_field_type(ctx: &Ctx, base: &EExpr, field_name: &str) -> Ty {
+    let base_ty = ctx.resolve_ty(&base.ty());
+    if let Ty::Record(_, fields) = super::unwrap_alias_ty(&base_ty) {
+        return fields
+            .iter()
+            .find(|(name, _)| name == field_name)
+            // abide-audit: allow-silent-fallback -- unresolved projection retains poison; record encoding rejects absent fields, never invents a value
+            .map_or(Ty::Error, |(_, ty)| ctx.resolve_ty(ty));
+    }
     let entity_name = match base.ty() {
         Ty::Entity(name) | Ty::Named(name) => name.clone(),
         other => other.name().to_owned(),
@@ -603,9 +611,26 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
         }
         EExpr::Call(ty, f, args, sp) => {
             let resolved_func = resolve_expr(ctx, bound, f);
-            let resolved_args: Vec<EExpr> =
-                args.iter().map(|e| resolve_expr(ctx, bound, e)).collect();
-            EExpr::Call(ty.clone(), Box::new(resolved_func), resolved_args, *sp)
+            let mut result_ty = resolved_func.ty();
+            let typed_call = matches!(result_ty, Ty::Fn(..))
+                || matches!(&resolved_func, EExpr::Var(_, name, _) if !bound.contains_key(name) && ctx.functions.contains_key(name));
+            let resolved_args = args
+                .iter()
+                .map(|arg| {
+                    if let Ty::Fn(param, result) = result_ty.clone() {
+                        result_ty = *result;
+                        resolve_expr_with_expected_type(ctx, bound, arg, &param)
+                    } else {
+                        resolve_expr(ctx, bound, arg)
+                    }
+                })
+                .collect();
+            EExpr::Call(
+                if typed_call { result_ty } else { ty.clone() },
+                Box::new(resolved_func),
+                resolved_args,
+                *sp,
+            )
         }
         EExpr::QualCall(_ty, type_name, func_name, args, sp) => {
             let resolved_args: Vec<EExpr> =
@@ -746,15 +771,24 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
             } else {
                 ty.clone()
             };
-            EExpr::StructCtor(
-                resolved_ty,
-                name.clone(),
-                fields
-                    .iter()
-                    .map(|(n, e)| (n.clone(), resolve_expr(ctx, bound, e)))
-                    .collect(),
-                *sp,
-            )
+            let resolved_fields = fields
+                .iter()
+                .map(|(name, expr)| {
+                    let expected = match &resolved_ty {
+                        Ty::Record(_, declared) => declared
+                            .iter()
+                            .find(|(field, _)| field == name)
+                            .map(|(_, ty)| ty),
+                        _ => None,
+                    };
+                    let value = expected.map_or_else(
+                        || resolve_expr(ctx, bound, expr),
+                        |ty| resolve_expr_with_expected_type(ctx, bound, expr, ty),
+                    );
+                    (name.clone(), value)
+                })
+                .collect();
+            EExpr::StructCtor(resolved_ty, name.clone(), resolved_fields, *sp)
         }
         EExpr::Assign(ty, lhs, rhs, sp) => {
             let lhs = resolve_expr(ctx, bound, lhs);

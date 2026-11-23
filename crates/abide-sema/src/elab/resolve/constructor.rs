@@ -163,6 +163,9 @@ fn enum_name_without_args(name: &str) -> &str {
 }
 
 pub(super) fn resolve_var_type(ctx: &Ctx, name: &str) -> Ty {
+    if let Some(ty) = ctx.functions.get(name) {
+        return ty.clone();
+    }
     if let Some(parent_ty) = find_constructor_type(ctx, name) {
         return parent_ty;
     }

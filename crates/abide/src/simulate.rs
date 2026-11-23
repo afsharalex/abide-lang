@@ -1724,7 +1724,7 @@ impl<'a> Runtime<'a> {
             IRExpr::App { .. } => self.eval_app(expr, env),
             IRExpr::SetLit { elements, .. } => self.eval_set_lit_expr(elements, env),
             IRExpr::SeqLit { elements, .. } => self.eval_seq_lit_expr(elements, env),
-            IRExpr::Tuple { elements, .. } => self.eval_tuple_expr(elements, env),
+            IRExpr::Tuple { elements, ty, .. } => self.eval_tuple_expr(elements, ty, env),
             IRExpr::MapLit { entries, .. } => self.eval_map_lit_expr(entries, env),
             IRExpr::MapUpdate {
                 map, key, value, ..
@@ -1775,13 +1775,14 @@ impl<'a> Runtime<'a> {
     fn eval_tuple_expr(
         &self,
         elements: &[IRExpr],
+        ty: &IRType,
         env: &EvalEnv<'_>,
     ) -> Result<WitnessValue, String> {
         elements
             .iter()
             .map(|element| self.eval_expr(element, env))
             .collect::<Result<Vec<_>, _>>()
-            .map(WitnessValue::Tuple)
+            .and_then(|values| product_witness_value(ty, values))
     }
 
     fn eval_var_expr(&self, name: &str, env: &EvalEnv<'_>) -> Result<WitnessValue, String> {
@@ -2416,6 +2417,22 @@ fn deterministic_field_value(
     zero_value_for_type(&field.ty, fresh_identity)
 }
 
+fn product_witness_value(ty: &IRType, values: Vec<WitnessValue>) -> Result<WitnessValue, String> {
+    match ty {
+        IRType::Record { fields, .. } if fields.len() == values.len() => Ok(WitnessValue::Record(
+            fields
+                .iter()
+                .map(|field| field.name.clone())
+                .zip(values)
+                .collect(),
+        )),
+        IRType::Tuple { elements } if elements.len() == values.len() => {
+            Ok(WitnessValue::Tuple(values))
+        }
+        _ => Err("product literal type or arity mismatch".to_owned()),
+    }
+}
+
 fn eval_static_expr(expr: &IRExpr, fresh_identity: Option<usize>) -> Result<WitnessValue, String> {
     match expr {
         IRExpr::SeqLit { elements, .. } => Ok(WitnessValue::Seq(
@@ -2456,6 +2473,13 @@ fn eval_static_expr(expr: &IRExpr, fresh_identity: Option<usize>) -> Result<Witn
                 }
                 Ok(WitnessValue::Record(fields))
             }
+        }
+        IRExpr::Tuple { elements, ty, .. } => {
+            let values = elements
+                .iter()
+                .map(|element| eval_static_expr(element, fresh_identity))
+                .collect::<Result<Vec<_>, _>>()?;
+            product_witness_value(ty, values)
         }
         IRExpr::Var { name, .. } if name == "$" => match fresh_identity {
             Some(index) => Ok(WitnessValue::Identity(format!("sim-{index}"))),
@@ -3120,6 +3144,33 @@ mod tests {
         let mut file = std::fs::File::create(&path).expect("create source");
         write!(file, "{src}").expect("write source");
         driver::lower_files(std::slice::from_ref(&path)).expect("lower source")
+    }
+
+    #[test]
+    fn record_product_default_keeps_named_field_values() {
+        let ty = IRType::Record {
+            name: "Point".to_owned(),
+            fields: vec![crate::ir::types::IRRecordField {
+                name: "x".to_owned(),
+                ty: IRType::Int,
+            }],
+        };
+        let expr = IRExpr::Tuple {
+            ty,
+            elements: vec![IRExpr::Lit {
+                ty: IRType::Int,
+                value: LitVal::Int { value: 7 },
+                span: None,
+            }],
+            span: None,
+        };
+        assert_eq!(
+            eval_static_expr(&expr, None),
+            Ok(WitnessValue::Record(BTreeMap::from([(
+                "x".to_owned(),
+                WitnessValue::Int(7)
+            )])))
+        );
     }
 
     #[test]

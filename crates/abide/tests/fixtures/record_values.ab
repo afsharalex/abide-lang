@@ -1,0 +1,26 @@
+struct Frame {
+  code: Seq<int>,
+  pc: int,
+  stack: Seq<int>
+}
+struct RunResult { state: Frame, ok: bool }
+
+fn advance(s: Frame): Frame
+  ensures result.pc == s.pc + 1
+  ensures result.code == s.code and result.stack == s.stack
+{ Frame { stack: s.stack, pc: s.pc + 1, code: s.code } }
+
+fn reset(s: Frame): Frame
+  ensures result == Frame { code: s.code, pc: 0, stack: Seq() }
+{ Frame { code: s.code, stack: Seq(), pc: 0 } }
+
+fn package(s: Frame): RunResult
+  ensures result.state == s and result.ok
+{ RunResult { ok: true, state: s } }
+
+system Counter {
+  value: int = 0
+  command step() {
+    value' = package(advance(Frame { code: Seq(7), pc: value, stack: Seq() })).state.pc
+  }
+}

@@ -705,7 +705,7 @@ pub(super) fn types_compatible(a: &Ty, b: &Ty) -> bool {
     match (a, b) {
         (Ty::Error, _) | (_, Ty::Error) => true,
         (Ty::Builtin(a), Ty::Builtin(b)) => a == b,
-        (Ty::Enum(na, _), Ty::Enum(nb, _)) => na == nb,
+        (Ty::Enum(na, _), Ty::Enum(nb, _)) | (Ty::Record(na, _), Ty::Record(nb, _)) => na == nb,
         (Ty::Set(a), Ty::Set(b)) => types_compatible(a, b),
         (Ty::Seq(a), Ty::Seq(b)) => types_compatible(a, b),
         (Ty::Map(ka, va), Ty::Map(kb, vb)) => types_compatible(ka, kb) && types_compatible(va, vb),
