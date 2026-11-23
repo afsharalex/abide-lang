@@ -443,6 +443,7 @@ pub trait SolverBackend {
     fn int_lit(ctx: &Self::Context, n: i64) -> Self::Int;
     fn int_var(ctx: &Self::Context, name: &str) -> Self::Int;
     fn int_add(ctx: &Self::Context, args: &[&Self::Int]) -> Self::Int;
+    /// Left-fold subtraction; one operand is unchanged. Use `int_neg` to negate.
     fn int_sub(ctx: &Self::Context, args: &[&Self::Int]) -> Self::Int;
     fn int_mul(ctx: &Self::Context, args: &[&Self::Int]) -> Self::Int;
     fn int_div(ctx: &Self::Context, a: &Self::Int, b: &Self::Int) -> Self::Int;
@@ -464,6 +465,7 @@ pub trait SolverBackend {
     fn exact_real_val(ctx: &Self::Context, value: abide_core::real::Real) -> Self::Real;
     fn real_var(ctx: &Self::Context, name: &str) -> Self::Real;
     fn real_add(ctx: &Self::Context, args: &[&Self::Real]) -> Self::Real;
+    /// Left-fold subtraction; one operand is unchanged. Use subtraction from zero to negate.
     fn real_sub(ctx: &Self::Context, args: &[&Self::Real]) -> Self::Real;
     fn real_mul(ctx: &Self::Context, args: &[&Self::Real]) -> Self::Real;
     fn real_div(ctx: &Self::Context, a: &Self::Real, b: &Self::Real) -> Self::Real;
@@ -829,15 +831,27 @@ impl SolverBackend for Z3Backend {
     }
 
     fn int_add(_ctx: &Self::Context, args: &[&Z3Int]) -> Z3Int {
-        Z3Int::add(args)
+        match args {
+            [] => Z3Int::from_i64(0),
+            [only] => (*only).clone(),
+            _ => Z3Int::add(args),
+        }
     }
 
     fn int_sub(_ctx: &Self::Context, args: &[&Z3Int]) -> Z3Int {
+        assert!(
+            !args.is_empty(),
+            "subtraction requires at least one operand"
+        );
         Z3Int::sub(args)
     }
 
     fn int_mul(_ctx: &Self::Context, args: &[&Z3Int]) -> Z3Int {
-        Z3Int::mul(args)
+        match args {
+            [] => Z3Int::from_i64(1),
+            [only] => (*only).clone(),
+            _ => Z3Int::mul(args),
+        }
     }
 
     fn int_div(_ctx: &Self::Context, a: &Z3Int, b: &Z3Int) -> Z3Int {
@@ -901,15 +915,27 @@ impl SolverBackend for Z3Backend {
     }
 
     fn real_add(_ctx: &Self::Context, args: &[&Z3Real]) -> Z3Real {
-        Z3Real::add(args)
+        match args {
+            [] => Z3Real::from_rational(0, 1),
+            [only] => (*only).clone(),
+            _ => Z3Real::add(args),
+        }
     }
 
     fn real_sub(_ctx: &Self::Context, args: &[&Z3Real]) -> Z3Real {
+        assert!(
+            !args.is_empty(),
+            "subtraction requires at least one operand"
+        );
         Z3Real::sub(args)
     }
 
     fn real_mul(_ctx: &Self::Context, args: &[&Z3Real]) -> Z3Real {
-        Z3Real::mul(args)
+        match args {
+            [] => Z3Real::from_rational(1, 1),
+            [only] => (*only).clone(),
+            _ => Z3Real::mul(args),
+        }
     }
 
     fn real_div(_ctx: &Self::Context, a: &Z3Real, b: &Z3Real) -> Z3Real {
@@ -1525,6 +1551,11 @@ impl SolverBackend for Cvc5Backend {
     }
 
     fn int_add(ctx: &Self::Context, args: &[&Self::Int]) -> Self::Int {
+        match args {
+            [] => return Self::int_lit(ctx, 0),
+            [only] => return (*only).clone(),
+            _ => {}
+        }
         ctx.tm.mk_term(
             Cvc5Kind::CVC5_KIND_ADD,
             &args.iter().map(|a| (*a).clone()).collect::<Vec<_>>(),
@@ -1532,6 +1563,13 @@ impl SolverBackend for Cvc5Backend {
     }
 
     fn int_sub(ctx: &Self::Context, args: &[&Self::Int]) -> Self::Int {
+        assert!(
+            !args.is_empty(),
+            "subtraction requires at least one operand"
+        );
+        if let [only] = args {
+            return (*only).clone();
+        }
         ctx.tm.mk_term(
             Cvc5Kind::CVC5_KIND_SUB,
             &args.iter().map(|a| (*a).clone()).collect::<Vec<_>>(),
@@ -1539,6 +1577,11 @@ impl SolverBackend for Cvc5Backend {
     }
 
     fn int_mul(ctx: &Self::Context, args: &[&Self::Int]) -> Self::Int {
+        match args {
+            [] => return Self::int_lit(ctx, 1),
+            [only] => return (*only).clone(),
+            _ => {}
+        }
         ctx.tm.mk_term(
             Cvc5Kind::CVC5_KIND_MULT,
             &args.iter().map(|a| (*a).clone()).collect::<Vec<_>>(),
@@ -1616,6 +1659,11 @@ impl SolverBackend for Cvc5Backend {
     }
 
     fn real_add(ctx: &Self::Context, args: &[&Self::Real]) -> Self::Real {
+        match args {
+            [] => return Self::real_val(ctx, 0, 1),
+            [only] => return (*only).clone(),
+            _ => {}
+        }
         ctx.tm.mk_term(
             Cvc5Kind::CVC5_KIND_ADD,
             &args.iter().map(|a| (*a).clone()).collect::<Vec<_>>(),
@@ -1623,6 +1671,13 @@ impl SolverBackend for Cvc5Backend {
     }
 
     fn real_sub(ctx: &Self::Context, args: &[&Self::Real]) -> Self::Real {
+        assert!(
+            !args.is_empty(),
+            "subtraction requires at least one operand"
+        );
+        if let [only] = args {
+            return (*only).clone();
+        }
         ctx.tm.mk_term(
             Cvc5Kind::CVC5_KIND_SUB,
             &args.iter().map(|a| (*a).clone()).collect::<Vec<_>>(),
@@ -1630,6 +1685,11 @@ impl SolverBackend for Cvc5Backend {
     }
 
     fn real_mul(ctx: &Self::Context, args: &[&Self::Real]) -> Self::Real {
+        match args {
+            [] => return Self::real_val(ctx, 1, 1),
+            [only] => return (*only).clone(),
+            _ => {}
+        }
         ctx.tm.mk_term(
             Cvc5Kind::CVC5_KIND_MULT,
             &args.iter().map(|a| (*a).clone()).collect::<Vec<_>>(),
@@ -4793,6 +4853,76 @@ mod tests {
         let result = f(&ctx);
         set_active_solver_family(SolverFamily::Z3).unwrap();
         result
+    }
+
+    #[test]
+    fn runtime_int_arithmetic_arities_agree_across_backends() {
+        for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+            with_runtime_family(family, |ctx| {
+                let lit = |n| RuntimeBackend::int_lit(ctx, n);
+                let seven = lit(7);
+                let two = lit(2);
+                let one = lit(1);
+                let cases = [
+                    (RuntimeBackend::int_add(ctx, &[]), 0),
+                    (RuntimeBackend::int_mul(ctx, &[]), 1),
+                    (RuntimeBackend::int_add(ctx, &[&seven]), 7),
+                    (RuntimeBackend::int_mul(ctx, &[&seven]), 7),
+                    (RuntimeBackend::int_sub(ctx, &[&seven]), 7),
+                    (RuntimeBackend::int_neg(ctx, &seven), -7),
+                    (RuntimeBackend::int_add(ctx, &[&seven, &two, &one]), 10),
+                    (RuntimeBackend::int_sub(ctx, &[&seven, &two, &one]), 4),
+                    (RuntimeBackend::int_mul(ctx, &[&seven, &two, &one]), 14),
+                ];
+                for (actual, expected) in cases {
+                    let solver = AbideSolver::<RuntimeBackend>::new();
+                    solver.assert(RuntimeBackend::bool_not(
+                        ctx,
+                        &RuntimeBackend::int_eq(ctx, &actual, &lit(expected)),
+                    ));
+                    assert_eq!(
+                        solver.check(),
+                        SatResult::Unsat,
+                        "{family:?}: expected {expected}"
+                    );
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn runtime_real_arithmetic_arities_agree_across_backends() {
+        for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+            with_runtime_family(family, |ctx| {
+                let lit = |n| RuntimeBackend::real_val(ctx, n, 1);
+                let seven = lit(7);
+                let two = lit(2);
+                let one = lit(1);
+                let cases = [
+                    (RuntimeBackend::real_add(ctx, &[]), 0),
+                    (RuntimeBackend::real_mul(ctx, &[]), 1),
+                    (RuntimeBackend::real_add(ctx, &[&seven]), 7),
+                    (RuntimeBackend::real_mul(ctx, &[&seven]), 7),
+                    (RuntimeBackend::real_sub(ctx, &[&seven]), 7),
+                    (RuntimeBackend::real_sub(ctx, &[&lit(0), &seven]), -7),
+                    (RuntimeBackend::real_add(ctx, &[&seven, &two, &one]), 10),
+                    (RuntimeBackend::real_sub(ctx, &[&seven, &two, &one]), 4),
+                    (RuntimeBackend::real_mul(ctx, &[&seven, &two, &one]), 14),
+                ];
+                for (actual, expected) in cases {
+                    let solver = AbideSolver::<RuntimeBackend>::new();
+                    solver.assert(RuntimeBackend::bool_not(
+                        ctx,
+                        &RuntimeBackend::real_eq(ctx, &actual, &lit(expected)),
+                    ));
+                    assert_eq!(
+                        solver.check(),
+                        SatResult::Unsat,
+                        "{family:?}: expected {expected}"
+                    );
+                }
+            });
+        }
     }
 
     #[test]

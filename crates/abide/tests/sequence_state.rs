@@ -263,3 +263,37 @@ fn cli_bounded_checks_accept_resolved_conditional_helper_calls() {
     let report = verify_source(&source.replace("c.value >= -3", "c.value <= 4"));
     assert_eq!(report["results"][0]["kind"], "counterexample", "{report}");
 }
+
+#[test]
+fn cli_cvc5_single_member_scene_preserves_cardinality_constraints() {
+    let source = r"entity Counter {
+  value: int = 0
+  action tick() { value' = value + 1 }
+}
+system Runner(counters: Store<Counter>) {
+  command tick() { choose c: Counter where true { c.tick() } }
+}
+scene advances {
+  given {
+    store counters: Counter[1]
+    let runner = Runner { counters: counters }
+    let c = one Counter in counters
+  }
+  when { runner.tick() }
+  then { assert c.value == 1 }
+}
+";
+    for solver in ["z3", "cvc5"] {
+        let report = verify_source_using(source, solver);
+        assert_eq!(report["results"][0]["kind"], "scene_pass", "{report}");
+        let report = verify_source_using(&source.replace("c.value == 1", "c.value == 99"), solver);
+        assert_eq!(report["results"][0]["kind"], "scene_fail", "{report}");
+        assert!(
+            report["results"][0]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("unsatisfiable"),
+            "{report}"
+        );
+    }
+}
