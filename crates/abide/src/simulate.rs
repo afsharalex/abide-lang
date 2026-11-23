@@ -435,6 +435,8 @@ struct Runtime<'a> {
     functions: BTreeMap<String, &'a IRFunction>,
     extern_assume_exprs: Vec<IRExpr>,
     state: RuntimeState,
+    // Command expressions read the atomic event pre-state; writes target `state`.
+    command_pre_state: Option<std::sync::Arc<RuntimeState>>,
     rng: LcgRng,
     next_identity: usize,
 }
@@ -482,12 +484,11 @@ impl<'a> Runtime<'a> {
         config: SimulateConfig,
         selected_systems: &[&'a IRSystem],
     ) -> Result<Self, String> {
-        let mut systems = BTreeMap::new();
-        let mut entry_systems = BTreeSet::new();
-        for system in selected_systems {
-            systems.insert(system.name.clone(), *system);
-            entry_systems.insert(system.name.clone());
-        }
+        let mut systems: BTreeMap<_, _> = selected_systems
+            .iter()
+            .map(|system| (system.name.clone(), *system))
+            .collect();
+        let entry_systems = systems.keys().cloned().collect();
 
         for system in selected_systems {
             for step in &system.actions {
@@ -578,6 +579,7 @@ impl<'a> Runtime<'a> {
             functions,
             extern_assume_exprs,
             state,
+            command_pre_state: None,
             rng: LcgRng::new(config.seed),
             next_identity: 1,
         };
@@ -588,6 +590,10 @@ impl<'a> Runtime<'a> {
             );
         }
         Ok(runtime)
+    }
+
+    fn read_state(&self) -> &RuntimeState {
+        self.command_pre_state.as_deref().unwrap_or(&self.state)
     }
 
     fn snapshot(&self) -> op::State {
@@ -790,7 +796,7 @@ impl<'a> Runtime<'a> {
 
     fn ints_in_state(&self) -> Vec<i64> {
         let mut values = Vec::new();
-        for slots in self.state.entity_slots.values() {
+        for slots in self.read_state().entity_slots.values() {
             for slot in slots {
                 for value in slot.fields.values() {
                     if let WitnessValue::Int(v) = value {
@@ -799,7 +805,7 @@ impl<'a> Runtime<'a> {
                 }
             }
         }
-        for fields in self.state.system_fields.values() {
+        for fields in self.read_state().system_fields.values() {
             for value in fields.values() {
                 if let WitnessValue::Int(v) = value {
                     values.push(*v);
@@ -811,7 +817,7 @@ impl<'a> Runtime<'a> {
 
     fn strings_in_state(&self) -> Vec<String> {
         let mut values = Vec::new();
-        for slots in self.state.entity_slots.values() {
+        for slots in self.read_state().entity_slots.values() {
             for slot in slots {
                 for value in slot.fields.values() {
                     match value {
@@ -828,7 +834,7 @@ impl<'a> Runtime<'a> {
 
     fn identities_in_state(&self) -> Vec<String> {
         let mut values = Vec::new();
-        for slots in self.state.entity_slots.values() {
+        for slots in self.read_state().entity_slots.values() {
             for slot in slots {
                 if !slot.active {
                     continue;
@@ -847,7 +853,7 @@ impl<'a> Runtime<'a> {
         if !system.entities.iter().any(|entity| entity == entity_name) {
             return Vec::new();
         }
-        self.state
+        self.read_state()
             .entity_slots
             .get(entity_name)
             .into_iter()
@@ -897,6 +903,26 @@ impl<'a> Runtime<'a> {
     }
 
     fn execute_step(
+        &mut self,
+        system: &IRSystem,
+        step: &IRSystemAction,
+        params: &BTreeMap<String, WitnessValue>,
+        top_level: bool,
+    ) -> Result<AtomicCapture, String> {
+        // Nested delegation belongs to the same atomic event. Restore the read
+        // scope on both success and error so candidate probes cannot leak it.
+        let owns_snapshot = self.command_pre_state.is_none();
+        if owns_snapshot {
+            self.command_pre_state = Some(std::sync::Arc::new(self.state.clone()));
+        }
+        let result = self.execute_step_body(system, step, params, top_level);
+        if owns_snapshot {
+            self.command_pre_state = None;
+        }
+        result
+    }
+
+    fn execute_step_body(
         &mut self,
         system: &IRSystem,
         step: &IRSystemAction,
@@ -1500,7 +1526,12 @@ impl<'a> Runtime<'a> {
             current_slot: Some(slot.clone()),
             locals,
         };
-        if !self.eval_bool(&transition.guard, &local_env)? {
+        // Entity calls compose in source order. Their guards and simultaneous
+        // updates read the state before this call, while call arguments above
+        // still read the enclosing event's pre-state.
+        let mut action_runtime = self.clone();
+        action_runtime.command_pre_state = None;
+        if !action_runtime.eval_bool(&transition.guard, &local_env)? {
             return Err(format!(
                 "entity transition guard failed for {}[{}].{}",
                 slot.entity(),
@@ -1513,7 +1544,8 @@ impl<'a> Runtime<'a> {
             .updates
             .iter()
             .map(|update| {
-                self.eval_expr(&update.value, &local_env)
+                action_runtime
+                    .eval_expr(&update.value, &local_env)
                     .map(|value| (update.field.clone(), value))
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -1760,7 +1792,7 @@ impl<'a> Runtime<'a> {
                 return Ok(value.clone());
             }
         }
-        if let Some(fields) = self.state.system_fields.get(env.current_system) {
+        if let Some(fields) = self.read_state().system_fields.get(env.current_system) {
             if let Some(value) = fields.get(name) {
                 return Ok(value.clone());
             }
@@ -2182,7 +2214,7 @@ impl<'a> Runtime<'a> {
     }
 
     fn slot_field<'b>(&'b self, slot: &EntitySlotRef, field: &str) -> Option<&'b WitnessValue> {
-        self.state
+        self.read_state()
             .entity_slots
             .get(slot.entity())
             .and_then(|slots| slots.get(slot.slot()))
@@ -2767,6 +2799,12 @@ fn eval_binop(op: &str, left: &WitnessValue, right: &WitnessValue) -> Result<Wit
         return result;
     }
     match op {
+        "OpSeqConcat" | "OpSeqCons" => match (left, right) {
+            (WitnessValue::Seq(left), WitnessValue::Seq(right)) => Ok(WitnessValue::Seq(
+                left.iter().chain(right).cloned().collect(),
+            )),
+            _ => Err(format!("`{op}` requires two sequences in simulation")),
+        },
         "==" | "OpEq" => Ok(WitnessValue::Bool(witness_values_equal(left, right))),
         "!=" | "OpNEq" => Ok(WitnessValue::Bool(!witness_values_equal(left, right))),
         "and" | "&&" | "OpAnd" => Ok(WitnessValue::Bool(
@@ -2859,6 +2897,22 @@ fn normalize_type_name(name: &str) -> &str {
 
 fn eval_unop(op: &str, value: &WitnessValue) -> Result<WitnessValue, String> {
     match op {
+        "OpSeqHead" | "OpSeqTail" | "OpSeqLength" | "OpSeqEmpty" => {
+            let WitnessValue::Seq(values) = value else {
+                return Err(format!("`{op}` requires a sequence in simulation"));
+            };
+            match op {
+                "OpSeqHead" => values
+                    .first()
+                    .cloned()
+                    .ok_or_else(|| "Seq::head is undefined for an empty sequence".to_owned()),
+                "OpSeqTail" => Ok(WitnessValue::Seq(values.iter().skip(1).cloned().collect())),
+                "OpSeqLength" => i64::try_from(values.len())
+                    .map(WitnessValue::Int)
+                    .map_err(|_| "sequence length exceeds supported integer range".to_owned()),
+                _ => Ok(WitnessValue::Bool(values.is_empty())),
+            }
+        }
         "not" | "!" | "OpNot" => Ok(WitnessValue::Bool(!expect_bool(value)?)),
         // Real negation uses the exact-rational contract.
         "-" | "OpNeg" if real_operand(value).is_some() => {
@@ -3060,6 +3114,116 @@ mod tests {
         let mut file = std::fs::File::create(&path).expect("create source");
         write!(file, "{src}").expect("write source");
         driver::lower_files(std::slice::from_ref(&path)).expect("lower source")
+    }
+
+    #[test]
+    fn command_assignments_read_atomic_prestate() {
+        let lowered = lower_source(
+            r"
+system Swap {
+  x: int = 1
+  y: int = 2
+  command swap() { x' = y y' = x }
+}",
+        );
+        let result = simulate_program(
+            &lowered.ir_program,
+            &SimulateConfig {
+                steps: 1,
+                ..SimulateConfig::default()
+            },
+        )
+        .expect("simulate swap");
+        let fields = &result.behavior.states()[1].system_fields()["Swap"];
+        assert_eq!(fields["x"], WitnessValue::Int(2));
+        assert_eq!(fields["y"], WitnessValue::Int(1));
+    }
+
+    #[test]
+    fn sequential_entity_calls_keep_local_prestate_and_command_reads_use_event_prestate() {
+        let lowered = lower_source(
+            r"
+entity Counter {
+  value: int = 0
+  old: int = -1
+  action increment() { value' = value + 1 old' = value }
+}
+system Demo(counters: Store<Counter>) {
+  ready: bool = false
+  observed: int = -1
+  command initialize() requires not ready { create Counter {} ready' = true }
+  command twice() requires ready {
+    choose c: Counter where true {
+      c.increment()
+      c.increment()
+      observed' = c.value
+    }
+  }
+}",
+        );
+        let result = simulate_program(
+            &lowered.ir_program,
+            &SimulateConfig {
+                steps: 2,
+                slots_per_entity: 1,
+                ..SimulateConfig::default()
+            },
+        )
+        .expect("simulate repeated calls");
+        let state = &result.behavior.states()[2];
+        let slot = state
+            .entity_slots()
+            .values()
+            .find(|slot| slot.active())
+            .unwrap();
+        assert_eq!(slot.fields()["value"], WitnessValue::Int(2));
+        assert_eq!(slot.fields()["old"], WitnessValue::Int(1));
+        assert_eq!(
+            state.system_fields()["Demo"]["observed"],
+            WitnessValue::Int(0)
+        );
+    }
+
+    #[test]
+    fn sequence_runtime_head_tail_preserve_order_and_reject_invalid_head() {
+        use WitnessValue::{Int, Seq};
+        let values = Seq(vec![Int(4), Int(8)]);
+        assert_eq!(eval_unop("OpSeqHead", &values), Ok(Int(4)));
+        assert_eq!(eval_unop("OpSeqTail", &values), Ok(Seq(vec![Int(8)])));
+        assert_eq!(eval_unop("OpSeqTail", &Seq(vec![])), Ok(Seq(vec![])));
+        assert!(eval_unop("OpSeqHead", &Seq(vec![])).is_err());
+        assert!(eval_unop("OpSeqTail", &Int(1)).is_err());
+    }
+
+    #[test]
+    fn sequence_runtime_concat_preserves_both_sides_and_empty_identity() {
+        use WitnessValue::{Int, Seq};
+        let left = Seq(vec![Int(4), Int(8)]);
+        let right = Seq(vec![Int(9)]);
+        assert_eq!(
+            eval_binop("OpSeqConcat", &left, &right),
+            Ok(Seq(vec![Int(4), Int(8), Int(9)]))
+        );
+        assert_eq!(
+            eval_binop("OpSeqConcat", &left, &Seq(vec![])),
+            Ok(left.clone())
+        );
+        assert_eq!(
+            eval_binop("OpSeqConcat", &Seq(vec![]), &left),
+            Ok(left.clone())
+        );
+        assert!(eval_binop("OpSeqConcat", &left, &Int(1)).is_err());
+    }
+
+    #[test]
+    fn sequence_runtime_length_and_empty_agree() {
+        use WitnessValue::{Bool, Int, Seq};
+        for (values, length) in [(vec![], 0), (vec![Int(4), Int(8)], 2)] {
+            let seq = Seq(values);
+            assert_eq!(eval_unop("OpSeqLength", &seq), Ok(Int(length)));
+            assert_eq!(eval_unop("OpSeqEmpty", &seq), Ok(Bool(length == 0)));
+        }
+        assert!(eval_unop("OpSeqLength", &Int(1)).is_err());
     }
 
     #[test]
@@ -3826,7 +3990,7 @@ system Bank(accounts: Store<Account>) {
     }
 
     #[test]
-    fn simulate_same_step_create_then_choose_then_apply_executes() {
+    fn simulate_next_step_choose_can_apply_to_created_members() {
         let lowered = lower_source(
             r"module T
 
@@ -3846,7 +4010,8 @@ entity Account {
 }
 
 system Bank(accounts: Store<Account>) {
-  command settle() {
+  ready: bool = false
+  command initialize() requires not ready {
     create Account {
       key = 1
       balance = 10
@@ -3855,6 +4020,9 @@ system Bank(accounts: Store<Account>) {
       key = 2
       balance = 0
     }
+    ready' = true
+  }
+  command settle() requires ready {
     choose from: Account where from.key == 1 {
       choose to: Account where to.key == 2 {
         from.transfer_out[to](3)
@@ -3867,7 +4035,7 @@ system Bank(accounts: Store<Account>) {
         let result = simulate_program(
             &lowered.ir_program,
             &SimulateConfig {
-                steps: 1,
+                steps: 2,
                 seed: 0,
                 slots_per_entity: 2,
                 entity_slot_overrides: BTreeMap::new(),
