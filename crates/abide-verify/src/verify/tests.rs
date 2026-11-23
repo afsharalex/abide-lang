@@ -21260,6 +21260,108 @@ fn fn_contract_mixed_branch_assignment_updates_result() {
 }
 
 #[test]
+fn recursive_callee_equations_are_congruent_and_domain_guarded() {
+    let mut ir = lower_source_file(
+        "recursive_calls.ab",
+        r#"
+module RecursiveCalls
+fn down(n: int): int
+  requires n >= 0 ensures result == 0 decreases n
+{ if n == 0 { 0 } else { down(n - 1) } }
+fn unfold(n: int): int
+  requires n > 0 ensures result == down(n - 1)
+{ down(n) }
+fn congruent(n: int): int
+  requires n >= 0 ensures result == down(n)
+{ down(n) }
+fn wrong(n: int): int
+  requires n >= 0 ensures result == 1
+{ down(n) }
+fn outside_domain(n: int): int ensures result == 0 { down(n) }
+"#,
+    );
+    // Force callers before their recursive dependency in the input IR.
+    ir.functions.sort_by_key(|f| f.name == "down");
+    for solver_selection in [SolverSelection::Z3, SolverSelection::Cvc5] {
+        let results = verify_all(
+            &ir,
+            &VerifyConfig {
+                solver_selection,
+                ..VerifyConfig::default()
+            },
+        );
+        for expected in ["down", "unfold", "congruent"] {
+            assert!(results.iter().any(|r| matches!(r, VerificationResult::FnContractProved {name, ..} if name == expected)), "{results:#?}");
+        }
+        assert!(
+            results.iter().any(
+                |r| matches!(r, VerificationResult::FnContractFailed {name, ..} if name == "wrong")
+            ),
+            "{results:#?}"
+        );
+        assert!(results.iter().any(|r| matches!(r, VerificationResult::Unprovable {name, ..} if name == "fn_outside_domain")), "{results:#?}");
+    }
+}
+
+#[test]
+fn recursive_callee_with_unproved_termination_exports_no_equation() {
+    for measure in ["n", "*"] {
+        let source = format!(
+            r#"
+module RecursiveCalls
+fn diverge(n: int): int requires n >= 0 ensures false decreases {measure}
+{{ diverge(n) }}
+fn caller(n: int): int requires n >= 0 ensures false {{ diverge(n) }}
+"#
+        );
+        let ir = lower_source_file("unproved_recursive_call.ab", &source);
+        for solver_selection in [SolverSelection::Z3, SolverSelection::Cvc5] {
+            let results = verify_all(
+                &ir,
+                &VerifyConfig {
+                    solver_selection,
+                    ..VerifyConfig::default()
+                },
+            );
+            assert!(
+                results
+                    .iter()
+                    .all(|r| matches!(r, VerificationResult::Unprovable { .. })),
+                "{results:#?}"
+            );
+            assert_eq!(results.len(), 2, "{results:#?}");
+        }
+    }
+}
+
+#[test]
+fn recursive_termination_must_visit_record_payloads_and_assignments() {
+    for source in [
+        "module Rec\nstruct Box { value: int }\nfn diverge(n: int): Box requires n >= 0 ensures false decreases n { Box { value: diverge(n).value } }",
+        "module Rec\nfn diverge(n: int): int requires n > 0 ensures false decreases n { var x = n x = x + 1 diverge(x - 1) }",
+    ] {
+        let ir = lower_source_file("hidden_recursion.ab", source);
+        let results = verify_all(&ir, &VerifyConfig::default());
+        assert!(results.iter().all(|r| matches!(r, VerificationResult::Unprovable {..})), "{results:#?}");
+    }
+}
+
+#[test]
+fn recursive_function_without_termination_cannot_prove_false() {
+    let ir = lower_source_file(
+        "nonterminating.ab",
+        "module Recursive\nfn diverge(n: int): int decreases * ensures false { diverge(n) }",
+    );
+    let results = verify_all(&ir, &VerifyConfig::default());
+    assert!(
+        results.iter().any(|r| matches!(r,
+            VerificationResult::Unprovable { name, .. } if name == "fn_diverge"
+        )),
+        "a recursive hypothesis needs a well-founded induction: {results:#?}"
+    );
+}
+
+#[test]
 fn fn_contract_recursive_self_call_uses_ensures_constraint() {
     let ir = lower_source_file(
         "recursive_ensures.ab",

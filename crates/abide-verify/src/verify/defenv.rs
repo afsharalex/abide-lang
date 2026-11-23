@@ -30,6 +30,9 @@ pub struct DefEntry {
 #[derive(Debug)]
 pub struct DefEnv {
     defs: HashMap<String, DefEntry>,
+    pub(super) recursive_functions: std::cell::RefCell<
+        HashMap<String, std::rc::Rc<super::recursive::VerifiedRecursiveFunction>>,
+    >,
     /// per-entity derived field bodies.
     /// Key: entity name → derived field name → body.
     entity_derived: HashMap<String, HashMap<String, IRExpr>>,
@@ -56,6 +59,7 @@ impl DefEnv {
     pub fn empty() -> Self {
         Self {
             defs: HashMap::new(),
+            recursive_functions: Default::default(),
             entity_derived: HashMap::new(),
             entity_field_names: HashMap::new(),
         }
@@ -154,6 +158,7 @@ impl DefEnv {
 
         Self {
             defs,
+            recursive_functions: Default::default(),
             entity_derived,
             entity_field_names,
         }

@@ -119,7 +119,8 @@ struct RecursiveCallSearch<'a, 'b> {
     call_sites: &'b mut Vec<RecursiveCallSite>,
 }
 
-// Thread-local accumulator for lambda definitional axioms.
+// Thread-local accumulator for definitional facts: lambda axioms and guarded
+// ground equations of already-proved terminating recursive functions.
 // When a lambda is encoded as a Z3 uninterpreted function, its
 // definitional axiom (forall params. f(params) == body) is pushed here.
 // The caller asserts them on the main solver.
@@ -167,7 +168,19 @@ pub(super) fn verify_fn_contracts(
     deadline: Option<Instant>,
     results: &mut Vec<VerificationResult>,
 ) {
-    for func in &ir.functions {
+    let ordered = match super::recursive::ordered_functions(ir) {
+        Ok(ordered) => ordered,
+        Err(hint) => {
+            results.push(VerificationResult::Unprovable {
+                name: "fn_dependencies".to_owned(),
+                hint,
+                span: None,
+                file: None,
+            });
+            return;
+        }
+    };
+    for func in ordered {
         if !super::should_run_target(config, super::VerifyTargetKind::Fn, &func.name) {
             continue;
         }
@@ -198,7 +211,8 @@ pub(super) fn verify_fn_contracts(
         } else {
             None
         };
-        if func.ensures.is_empty() && !has_asserts && admitted_stub.is_none() {
+        let recursive = super::recursive::is_recursive(func);
+        if func.ensures.is_empty() && !has_asserts && admitted_stub.is_none() && !recursive {
             continue;
         }
 
@@ -218,6 +232,19 @@ pub(super) fn verify_fn_contracts(
             });
             continue;
         }
+
+        if recursive && !func.decreases.as_ref().is_some_and(|dec| !dec.star) {
+            results.push(VerificationResult::Unprovable {
+                name: format!("fn_{}", func.name),
+                hint: "recursive induction requires a proved termination measure".to_owned(),
+                span: func.span,
+                file: func.file.clone(),
+            });
+            continue;
+        }
+
+        clear_lambda_axioms();
+        take_recursive_call_constraints();
 
         // Termination verification: for fns with decreases, prove
         // recursive calls decrease the measure AND satisfy the callee's requires.
@@ -272,6 +299,9 @@ pub(super) fn verify_fn_contracts(
         let time_ms = elapsed_ms(&start);
 
         let has_assume = body_contains_assume(&func.body);
+        if recursive && result.is_ok() && !has_assume {
+            super::recursive::register(func, defs);
+        }
         let vr = match result {
             Ok(()) if has_assume => VerificationResult::FnContractAdmitted {
                 name: func.name.clone(),
@@ -1628,8 +1658,15 @@ fn collect_recursive_calls(
             collect_recursive_calls(left, env, search)?;
             collect_recursive_calls(right, env, search)?;
         }
-        IRExpr::UnOp { operand, .. } => {
+        IRExpr::Field { expr: operand, .. }
+        | IRExpr::Card { expr: operand, .. }
+        | IRExpr::UnOp { operand, .. } => {
             collect_recursive_calls(operand, env, search)?;
+        }
+        IRExpr::Tuple { elements, .. } | IRExpr::SeqLit { elements, .. } => {
+            for element in elements {
+                collect_recursive_calls(element, env, search)?;
+            }
         }
         IRExpr::IfElse {
             cond,
@@ -1722,6 +1759,12 @@ fn collect_recursive_calls(
         }
         IRExpr::Assert { expr, .. } | IRExpr::Assume { expr, .. } => {
             collect_recursive_calls(expr, env, search)?;
+        }
+        IRExpr::Var { .. } => {}
+        _ if defenv::free_vars(expr).contains(search.fn_name) => {
+            return Err(
+                "termination checking does not yet support this recursive expression".to_owned(),
+            );
         }
         _ => {}
     }

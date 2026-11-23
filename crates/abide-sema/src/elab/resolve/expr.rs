@@ -359,11 +359,12 @@ fn resolve_var_decl_expr(
     } else {
         resolve_expr(ctx, bound, init)
     };
+    let inferred_ty = resolved_ty.unwrap_or_else(|| resolved_init.ty());
     let mut inner_bound = bound.clone();
-    inner_bound.insert(name.to_owned(), resolved_ty.clone().unwrap_or(Ty::Error));
+    inner_bound.insert(name.to_owned(), inferred_ty.clone());
     EExpr::VarDecl(
         name.to_owned(),
-        resolved_ty,
+        Some(inferred_ty),
         Box::new(resolved_init),
         Box::new(resolve_expr(ctx, &inner_bound, rest)),
         sp,
@@ -2833,5 +2834,44 @@ mod tests {
             matches!(resolve_var_type(&monomorphized_ctx, "Some"), Ty::Enum(name, _) if name == "Option<int>"),
             "single monomorphized constructor match should still resolve"
         );
+    }
+}
+
+#[cfg(test)]
+mod inferred_local_record_tests {
+    use super::*;
+    #[test]
+    fn inferred_local_record_type_survives_into_field_projection() {
+        use crate::elab::{env::Env, types::BuiltinTy};
+        let ty = Ty::Record(
+            "Frame".to_owned(),
+            vec![("pc".to_owned(), Ty::Builtin(BuiltinTy::Int))],
+        );
+        let expr = EExpr::VarDecl(
+            "state".to_owned(),
+            None,
+            Box::new(EExpr::StructCtor(
+                ty.clone(),
+                "Frame".to_owned(),
+                vec![(
+                    "pc".to_owned(),
+                    EExpr::Lit(Ty::Builtin(BuiltinTy::Int), Literal::Int(7), None),
+                )],
+                None,
+            )),
+            Box::new(EExpr::Field(
+                Ty::Error,
+                Box::new(EExpr::Var(Ty::Error, "state".to_owned(), None)),
+                "pc".to_owned(),
+                None,
+            )),
+            None,
+        );
+        let resolved = resolve_expr(&Ctx::from_env(&Env::new()), &HashMap::new(), &expr);
+        let EExpr::VarDecl(_, resolved_ty, _, rest, _) = resolved else {
+            panic!("local binding");
+        };
+        assert!(matches!(resolved_ty, Some(Ty::Record(ref name, _)) if name == "Frame"));
+        assert!(matches!(rest.ty(), Ty::Builtin(BuiltinTy::Int)), "{rest:?}");
     }
 }

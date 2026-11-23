@@ -1,0 +1,81 @@
+module VM
+
+// Pure snapshot used by the total specification and imperative implementation.
+// The stack is top-first, matching Machine and the shared-fixture adapter.
+struct VMState {
+  code: Seq<Instruction>, operands: Seq<int>, pc: int,
+  stack: Seq<int>, output: Seq<int>, stopped: bool, ok: bool
+}
+
+fn valid_state(s: VMState): bool = s.pc >= 0 and #s.code == #s.operands
+
+fn state_remaining(s: VMState): int
+  requires valid_state(s)
+  ensures result >= 0
+  ensures s.stopped implies result == 0
+  ensures not s.stopped implies result > 0
+{ if s.stopped { 0 } else { remaining_steps(#s.code, s.pc) } }
+
+fn tick_state(s: VMState): VMState
+  requires valid_state(s)
+  ensures valid_state(result)
+  ensures result.pc >= s.pc
+  ensures result.code == s.code and result.operands == s.operands
+  ensures not s.stopped implies state_remaining(result) < state_remaining(s)
+{
+  if s.stopped { s } else {
+    if s.pc >= #s.code {
+      VMState { code: s.code, operands: s.operands, pc: s.pc,
+        stack: s.stack, output: s.output, stopped: true, ok: true }
+    } else {
+      VMState { code: s.code, operands: s.operands,
+        pc: next_pc(s.code[s.pc], #s.stack, s.pc),
+        stack: next_stack(s.code[s.pc], s.operands[s.pc], s.stack),
+        output: next_output(s.code[s.pc], s.stack, s.output),
+        stopped: stop(s.code[s.pc], #s.stack),
+        ok: not underflow(s.code[s.pc], #s.stack) }
+    }
+  }
+}
+
+fn execute_state(s: VMState): VMState
+  requires valid_state(s)
+  ensures result.stopped
+  ensures result.code == s.code and result.operands == s.operands
+  ensures result.pc >= s.pc
+  decreases state_remaining(s)
+{ if s.stopped { s } else { execute_state(tick_state(s)) } }
+
+fn resume_state(s: VMState): VMState
+  requires valid_state(s)
+  ensures valid_state(result)
+  ensures result.code == s.code and result.operands == s.operands
+  ensures result.pc == s.pc and result.stack == s.stack
+  ensures result.output == Seq() and not result.stopped and result.ok
+{ VMState { code: s.code, operands: s.operands, pc: s.pc,
+    stack: s.stack, output: Seq(), stopped: false, ok: true } }
+
+fn reset_state(s: VMState): VMState
+  requires valid_state(s)
+  ensures valid_state(result)
+  ensures result.code == s.code and result.operands == s.operands
+  ensures result.pc == 0 and result.stack == Seq() and result.output == Seq()
+  ensures not result.stopped and result.ok
+{ VMState { code: s.code, operands: s.operands, pc: 0,
+    stack: Seq(), output: Seq(), stopped: false, ok: true } }
+
+fn run_state(s: VMState): VMState
+  requires valid_state(s)
+  ensures result == execute_state(resume_state(s))
+  ensures result.stopped and result.code == s.code and result.operands == s.operands
+{
+  var initial = resume_state(s)
+  var answer = initial
+  while not answer.stopped
+    invariant valid_state(answer)
+    invariant execute_state(answer) == execute_state(initial)
+    invariant answer.code == s.code and answer.operands == s.operands
+    decreases state_remaining(answer)
+  { answer = tick_state(answer) }
+  answer
+}

@@ -27,7 +27,14 @@ original runner's unsupported direct scene invocation without changing reset
 semantics. Large integers are emitted directly, without an arithmetic workaround.
 
 Passing this regression gate alone does not establish general run refinement or
-arbitrary-input termination. Those guarantees require separate proofs. The
+arbitrary-input termination. `full_run.ab` supplies those separate proofs over
+immutable snapshots: the imperative loop returns exactly the recursive execution
+result, with a decreasing measure, preserved program, and exact reset/resume
+contracts. The `vm_full_run` CLI tests check these obligations on Z3 and CVC5 and
+require a counterexample for a mutation that discards the final stack/output.
+These proofs use the helper definitions in `vm.ab` and no admitted claims.
+
+The
 comparison's Viper model supplies exact general run contracts and termination;
 TLA+ supplies exhaustive configured finite-state checks; Alloy supplies bounded
 lasso checks and a deliberate unfair-termination counterexample. Evidence must

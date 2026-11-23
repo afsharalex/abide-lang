@@ -881,6 +881,9 @@ fn encode_pure_app(expr: &IRExpr, scope: PureEncodingScope<'_>) -> Result<SmtVal
     if let Some(value) = encode_recursive_app(expr, scope)? {
         return Ok(value);
     }
+    if let Some(value) = super::recursive::encode_call(expr, scope)? {
+        return Ok(value);
+    }
     if let Some(value) = encode_func_application(expr, scope)? {
         return Ok(value);
     }
