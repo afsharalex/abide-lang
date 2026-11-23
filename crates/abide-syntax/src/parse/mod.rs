@@ -2200,10 +2200,6 @@ impl Parser {
                     span: start.merge(end),
                 })
             }
-            Some(Token::IntLit(_)) => {
-                let (value, span) = self.expect_int()?;
-                Ok(InvocArg::Int { value, span })
-            }
             Some(Token::DoubleLit(_)) => {
                 let (tok, span) = self.advance();
                 if let Token::DoubleLit(v) = tok {
@@ -2240,7 +2236,15 @@ impl Parser {
                     })
                 }
             }
-            Some(Token::LParen | Token::Choose | Token::If | Token::Match | Token::Let) => {
+            Some(
+                Token::IntLit(_)
+                | Token::Minus
+                | Token::LParen
+                | Token::Choose
+                | Token::If
+                | Token::Match
+                | Token::Let,
+            ) => {
                 let expr = self.expr()?;
                 Ok(InvocArg::Expr {
                     span: expr.span,

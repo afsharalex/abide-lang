@@ -153,3 +153,46 @@ verify bounded_values {
         }
     }
 }
+
+#[test]
+fn cli_scene_accepts_exact_signed_integer_arguments() {
+    for number in ["18446744073709551616", "-18446744073709551616"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("argument.ab");
+        std::fs::write(
+            &path,
+            format!(
+                r"
+entity Cell {{
+  value: int = 0
+  action set_value(n: int) {{ value' = n }}
+}}
+system S(cells: Store<Cell>) {{
+  command set_value(n: int) {{ choose c: Cell where true {{ c.set_value(n) }} }}
+}}
+scene exact_argument {{
+  given {{ store cells: Cell[1] let s = S {{ cells: cells }} let c = one Cell in cells }}
+  when {{ s.set_value({number}) }}
+  then {{ assert c.value == {number} }}
+}}
+"
+            ),
+        )
+        .unwrap();
+        for solver in ["z3", "cvc5"] {
+            let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+                .arg("verify")
+                .arg(&path)
+                .args(["--solver", solver, "--timeout", "5", "--report", "json"])
+                .arg(dir.path())
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let report: Value = serde_json::from_str(
+                &std::fs::read_to_string(dir.path().join("argument.report.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(report["results"][0]["kind"], "scene_pass", "{report}");
+        }
+    }
+}

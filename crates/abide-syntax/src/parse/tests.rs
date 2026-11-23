@@ -4999,3 +4999,18 @@ program Shop(orders: Store<Order>) {
         other => panic!("expected top-level Or, got {other:?}"),
     }
 }
+
+#[test]
+fn invocation_integer_arguments_are_exact_expressions() {
+    for text in ["18446744073709551616", "-18446744073709551616"] {
+        let mut parser = Parser::new(lex::lex(text).unwrap());
+        let arg = parser.invoc_arg().expect("mathematical integer argument");
+        assert!(parser.at_end());
+        match arg {
+            InvocArg::Expr { expr, .. } => {
+                assert!(matches!(expr.kind, ExprKind::BigInt(_) | ExprKind::Neg(..)));
+            }
+            other => panic!("expected exact expression, got {other:?}"),
+        }
+    }
+}
