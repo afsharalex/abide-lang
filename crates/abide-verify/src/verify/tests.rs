@@ -22299,7 +22299,27 @@ fn verify_all_with_cvc5_chc_selection_is_honest_about_current_chc_limit() {
 
 #[test]
 fn ic3_unknown_reason_is_preserved_on_checked_bmc_fallback() {
-    let ir = make_two_counter_ir();
+    // The independent clock prevents finite-state closure, so this still tests
+    // the symbolic fallback and its backend diagnostic rather than enumeration.
+    let ir = lower_source_file(
+        "ic3_fallback.ab",
+        r"
+entity Counter {
+  x: int = 0
+  y: int = 0
+  action step() requires x < 10 { x' = x + 1 y' = y + 1 }
+}
+system S(counters: Store<Counter>) {
+  clock: int = 0
+  command tick() { choose c: Counter where true { c.step() } }
+  command advance_clock() { clock' = clock + 1 }
+}
+verify v [depth: 2] {
+  assume { store counters: Counter[1] let s = S { counters: counters } stutter }
+  assert always all c: Counter | c.y <= 10
+}
+",
+    );
     let config = VerifyConfig {
         chc_selection: ChcSelection::Cvc5,
         no_ic3: false,
@@ -26375,7 +26395,7 @@ fn lasso_encoding_rejects_empty_buchi_automaton() {
 fn oversized_liveness_verify_block_is_unprovable_not_checked() {
     let mut ir = lower_source_file(
         "oversized_liveness.ab",
-        "module M\n\nsystem S {\n  x: int = 0\n  command noop() { }\n}\n\n\
+        "module M\n\nsystem S {\n  x: int = 0\n  command tick() { x' = x + 1 }\n}\n\n\
          verify big {\n  assume { let s = S {} }\n  assert eventually (x == 0)\n}\n",
     );
 

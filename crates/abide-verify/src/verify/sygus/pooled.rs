@@ -178,7 +178,10 @@ fn unsupported_expr(
 fn diagnose_pooled_sygus_expr_support_inner(expr: &IRExpr) -> Option<PooledSyGuSUnsupportedExpr> {
     match expr {
         IRExpr::Lit { value, .. } => match value {
-            LitVal::Int { .. } | LitVal::Real { .. } | LitVal::Bool { .. } => None,
+            LitVal::Int { .. }
+            | LitVal::BigInt { .. }
+            | LitVal::Real { .. }
+            | LitVal::Bool { .. } => None,
             LitVal::Float { .. } | LitVal::Str { .. } => Some(unsupported_expr(
                 expr,
                 "literal",
@@ -3925,6 +3928,7 @@ fn encode_pooled_expr(
     match expr {
         IRExpr::Lit { value, .. } => match value {
             LitVal::Int { value } => Ok(tm.mk_integer(*value)),
+            LitVal::BigInt { value } => Ok(tm.mk_integer_from_str(&value.to_string())),
             LitVal::Real { value } => real_lit_term(tm, *value),
             LitVal::Bool { value } => Ok(tm.mk_boolean(*value)),
             LitVal::Float { .. } | LitVal::Str { .. } => Err(

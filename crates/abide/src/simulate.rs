@@ -1663,6 +1663,7 @@ impl<'a> Runtime<'a> {
         match expr {
             IRExpr::Lit { value, .. } => Ok(match value {
                 LitVal::Int { value } => WitnessValue::Int(*value),
+                LitVal::BigInt { value } => WitnessValue::BigInt(value.clone()),
                 LitVal::Real { value } => real_witness_value(*value),
                 LitVal::Float { value } => float_witness_value(*value),
                 LitVal::Bool { value } => WitnessValue::Bool(*value),
@@ -2428,6 +2429,7 @@ fn eval_static_expr(expr: &IRExpr, fresh_identity: Option<usize>) -> Result<Witn
         }
         IRExpr::Lit { value, .. } => Ok(match value {
             LitVal::Int { value } => WitnessValue::Int(*value),
+            LitVal::BigInt { value } => WitnessValue::BigInt(value.clone()),
             LitVal::Real { value } => real_witness_value(*value),
             LitVal::Float { value } => float_witness_value(*value),
             LitVal::Bool { value } => WitnessValue::Bool(*value),
@@ -2788,6 +2790,34 @@ fn try_real_binop(
     })())
 }
 
+/// Mathematical integers share one evaluator regardless of storage width.
+fn try_integer_binop(
+    op: &str,
+    left: &WitnessValue,
+    right: &WitnessValue,
+) -> Option<Result<WitnessValue, String>> {
+    let (l, r) = (left.as_integer()?, right.as_integer()?);
+    let value = WitnessValue::from_integer;
+    Some(match op {
+        "+" | "OpAdd" | "OpConc" => Ok(value(l + r)),
+        "-" | "OpSub" => Ok(value(l - r)),
+        "*" | "OpMul" => Ok(value(l * r)),
+        "/" | "OpDiv" => abide_core::integer::div_rem_euclid(&l, &r)
+            .map(|(q, _)| value(q))
+            .map_err(|err| err.to_string()),
+        "%" | "mod" | "OpMod" => abide_core::integer::div_rem_euclid(&l, &r)
+            .map(|(_, rem)| value(rem))
+            .map_err(|_| "modulo by zero".to_owned()),
+        "==" | "OpEq" => Ok(WitnessValue::Bool(l == r)),
+        "!=" | "OpNEq" => Ok(WitnessValue::Bool(l != r)),
+        ">=" | "OpGe" => Ok(WitnessValue::Bool(l >= r)),
+        ">" | "OpGt" => Ok(WitnessValue::Bool(l > r)),
+        "<=" | "OpLe" => Ok(WitnessValue::Bool(l <= r)),
+        "<" | "OpLt" => Ok(WitnessValue::Bool(l < r)),
+        _ => return None,
+    })
+}
+
 fn eval_binop(op: &str, left: &WitnessValue, right: &WitnessValue) -> Result<WitnessValue, String> {
     // `real` operands use exact-rational arithmetic and `float` operands use
     // host f64 (IEEE-754 binary64) — both matching the SMT backend — before the
@@ -2796,6 +2826,9 @@ fn eval_binop(op: &str, left: &WitnessValue, right: &WitnessValue) -> Result<Wit
         return result;
     }
     if let Some(result) = try_float_binop(op, left, right) {
+        return result;
+    }
+    if let Some(result) = try_integer_binop(op, left, right) {
         return result;
     }
     match op {
@@ -2817,9 +2850,6 @@ fn eval_binop(op: &str, left: &WitnessValue, right: &WitnessValue) -> Result<Wit
             !expect_bool(left)? || expect_bool(right)?,
         )),
         "+" | "OpAdd" | "OpConc" => match (left, right) {
-            (WitnessValue::Int(l), WitnessValue::Int(r)) => abide_core::arith::add(*l, *r)
-                .map(WitnessValue::Int)
-                .map_err(|err| err.to_string()),
             (WitnessValue::String(l), WitnessValue::String(r)) => {
                 Ok(WitnessValue::String(format!("{l}{r}")))
             }
@@ -2843,20 +2873,6 @@ fn eval_binop(op: &str, left: &WitnessValue, right: &WitnessValue) -> Result<Wit
                 render_value(right)
             )),
         },
-        // Integer arithmetic follows the shared contract in
-        // `abide_core::arith`: `-`/`*` are checked (overflow is an error, never
-        // a wrap or panic), and `/`/`%` are EUCLIDEAN with zero/`MIN`-over-`-1`
-        // rejected — the same semantics the explicit-state checker and the SMT
-        // backends' `div`/`mod` use, so a verified property and the concrete
-        // witness agree on negative operands and undefined cases.
-        "-" | "OpSub" => sim_int_op(abide_core::arith::sub, left, right),
-        "*" | "OpMul" => sim_int_op(abide_core::arith::mul, left, right),
-        "/" | "OpDiv" => sim_int_op(abide_core::arith::div_euclid, left, right),
-        "%" | "mod" | "OpMod" => sim_int_op(abide_core::arith::rem_euclid, left, right),
-        ">=" | "OpGe" => Ok(WitnessValue::Bool(expect_int(left)? >= expect_int(right)?)),
-        ">" | "OpGt" => Ok(WitnessValue::Bool(expect_int(left)? > expect_int(right)?)),
-        "<=" | "OpLe" => Ok(WitnessValue::Bool(expect_int(left)? <= expect_int(right)?)),
-        "<" | "OpLt" => Ok(WitnessValue::Bool(expect_int(left)? < expect_int(right)?)),
         "in" => match right {
             WitnessValue::Set(values) | WitnessValue::Seq(values) => {
                 Ok(WitnessValue::Bool(values.contains(left)))
@@ -2927,9 +2943,10 @@ fn eval_unop(op: &str, value: &WitnessValue) -> Result<WitnessValue, String> {
             .map(|f| float_witness(-f)),
         // Checked integer negation via the shared contract: `-i64::MIN` is an
         // error, never a panic or wrap, matching the explicit-state checker and SMT.
-        "-" | "OpNeg" => abide_core::arith::neg(expect_int(value)?)
-            .map(WitnessValue::Int)
-            .map_err(|err| err.to_string()),
+        "-" | "OpNeg" => value
+            .as_integer()
+            .map(|value| WitnessValue::from_integer(-value))
+            .ok_or_else(|| format!("expected int, found {}", render_value(value))),
         _ => Err(format!("unsupported unary operator `{op}` in simulation")),
     }
 }
@@ -2946,18 +2963,6 @@ fn expect_int(value: &WitnessValue) -> Result<i64, String> {
         WitnessValue::Int(value) => Ok(*value),
         other => Err(format!("expected int, found {}", render_value(other))),
     }
-}
-
-/// Apply a shared integer-arithmetic operation to two witness values, mapping
-/// its typed error into the simulator's diagnostic vocabulary.
-fn sim_int_op(
-    op: fn(i64, i64) -> abide_core::arith::IntResult,
-    left: &WitnessValue,
-    right: &WitnessValue,
-) -> Result<WitnessValue, String> {
-    op(expect_int(left)?, expect_int(right)?)
-        .map(WitnessValue::Int)
-        .map_err(|err| err.to_string())
 }
 
 fn expr_kind(expr: &IRExpr) -> &'static str {
@@ -3022,6 +3027,7 @@ fn render_value(value: &WitnessValue) -> String {
     match value {
         WitnessValue::Unknown => "?".to_owned(),
         WitnessValue::Int(value) => value.to_string(),
+        WitnessValue::BigInt(value) => value.to_string(),
         WitnessValue::Bool(value) => value.to_string(),
         WitnessValue::Real(value)
         | WitnessValue::Float(value)
@@ -3114,6 +3120,55 @@ mod tests {
         let mut file = std::fs::File::create(&path).expect("create source");
         write!(file, "{src}").expect("write source");
         driver::lower_files(std::slice::from_ref(&path)).expect("lower source")
+    }
+
+    #[test]
+    fn exact_integer_runtime_promotes_and_demotes_without_overflow() {
+        use WitnessValue::{BigInt, Int};
+        let large = BigInt("9223372036854775808".parse().unwrap());
+        assert_eq!(
+            eval_binop("OpAdd", &Int(i64::MAX), &Int(1)),
+            Ok(large.clone())
+        );
+        assert_eq!(eval_binop("OpSub", &large, &Int(1)), Ok(Int(i64::MAX)));
+        assert_eq!(eval_unop("OpNeg", &Int(i64::MIN)), Ok(large.clone()));
+        assert_eq!(eval_unop("OpNeg", &large), Ok(Int(i64::MIN)));
+        assert_eq!(
+            eval_binop("OpDiv", &Int(i64::MIN), &Int(-1)),
+            Ok(large.clone())
+        );
+        let operand = BigInt("18446744073709551616".parse().unwrap());
+        assert_eq!(
+            eval_binop("OpMul", &operand, &operand),
+            Ok(BigInt(
+                "340282366920938463463374607431768211456".parse().unwrap()
+            ))
+        );
+        assert_eq!(
+            eval_binop("OpGt", &large, &Int(i64::MAX)),
+            Ok(WitnessValue::Bool(true))
+        );
+        assert_eq!(
+            eval_binop("OpLt", &Int(i64::MAX), &large),
+            Ok(WitnessValue::Bool(true))
+        );
+    }
+
+    #[test]
+    fn exact_integer_runtime_division_is_euclidean_for_all_signs() {
+        use WitnessValue::{BigInt, Int};
+        for (a, b, quotient, remainder) in [
+            ("18446744073709551617", 3, 6_148_914_691_236_517_205, 2),
+            ("-18446744073709551617", 3, -6_148_914_691_236_517_206, 1),
+            ("18446744073709551617", -3, -6_148_914_691_236_517_205, 2),
+            ("-18446744073709551617", -3, 6_148_914_691_236_517_206, 1),
+        ] {
+            let a = BigInt(a.parse().unwrap());
+            assert_eq!(eval_binop("OpDiv", &a, &Int(b)), Ok(Int(quotient)));
+            assert_eq!(eval_binop("OpMod", &a, &Int(b)), Ok(Int(remainder)));
+            assert!(eval_binop("OpDiv", &a, &Int(0)).is_err());
+            assert!(eval_binop("OpMod", &a, &Int(0)).is_err());
+        }
     }
 
     #[test]
@@ -3320,30 +3375,6 @@ system Defaults {
         // Division / modulo by zero is rejected, never a panic.
         assert!(eval_binop("OpDiv", &Int(1), &Int(0)).is_err());
         assert!(eval_binop("OpMod", &Int(1), &Int(0)).is_err());
-    }
-
-    #[test]
-    fn eval_binop_int_overflow_is_an_error_not_a_wrap_or_panic() {
-        use WitnessValue::Int;
-        // The shared `abide_core::arith` contract makes `+`/`-`/`*` reject i64
-        // overflow instead of wrapping (which would diverge from the SMT
-        // backend's unbounded `Int`) or panicking.
-        assert!(eval_binop("OpAdd", &Int(i64::MAX), &Int(1)).is_err());
-        assert!(eval_binop("OpSub", &Int(i64::MIN), &Int(1)).is_err());
-        assert!(eval_binop("OpMul", &Int(i64::MAX), &Int(2)).is_err());
-        assert!(eval_binop("OpDiv", &Int(i64::MIN), &Int(-1)).is_err());
-        // In-range arithmetic is unchanged.
-        assert!(matches!(eval_binop("OpAdd", &Int(2), &Int(3)), Ok(Int(5))));
-    }
-
-    #[test]
-    fn eval_unop_neg_overflow_is_an_error_not_a_wrap_or_panic() {
-        use WitnessValue::Int;
-        // `-i64::MIN` is rejected via the shared contract, never a panic or
-        // wrap, matching the explicit-state checker and the SMT backend.
-        assert!(eval_unop("OpNeg", &Int(i64::MIN)).is_err());
-        assert!(matches!(eval_unop("OpNeg", &Int(5)), Ok(Int(-5))));
-        assert!(matches!(eval_unop("OpNeg", &Int(-5)), Ok(Int(5))));
     }
 
     #[test]

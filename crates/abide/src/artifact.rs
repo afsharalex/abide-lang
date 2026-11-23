@@ -1043,6 +1043,7 @@ fn render_trace_value(value: &WitnessValue) -> String {
     match value {
         WitnessValue::Unknown => "?".to_owned(),
         WitnessValue::Int(value) => value.to_string(),
+        WitnessValue::BigInt(value) => value.to_string(),
         WitnessValue::Bool(value) => value.to_string(),
         WitnessValue::Real(value) | WitnessValue::Float(value) | WitnessValue::String(value) => {
             value.clone()

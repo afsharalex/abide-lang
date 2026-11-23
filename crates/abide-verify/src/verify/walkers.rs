@@ -81,6 +81,7 @@ fn render_observation_witness_value(value: &op::WitnessValue) -> String {
     match value {
         op::WitnessValue::Unknown => "?".to_owned(),
         op::WitnessValue::Int(v) => v.to_string(),
+        op::WitnessValue::BigInt(v) => v.to_string(),
         op::WitnessValue::Bool(v) => v.to_string(),
         op::WitnessValue::Real(v)
         | op::WitnessValue::Float(v)
@@ -744,10 +745,9 @@ fn decode_ic3_value(
                 ty: Some("Bool".to_owned()),
             },
         },
-        IRType::Int | IRType::Refinement { .. } => raw
-            .parse::<i64>()
-            .map(op::WitnessValue::Int)
-            .unwrap_or_else(|_| op::WitnessValue::Opaque {
+        IRType::Int | IRType::Refinement { .. } => abide_core::integer::parse_solver_integer(raw)
+            .map(op::WitnessValue::from_integer)
+            .unwrap_or_else(|| op::WitnessValue::Opaque {
                 display: raw.to_owned(),
                 ty: Some(render_ir_type(ty)),
             }),
@@ -1599,8 +1599,8 @@ pub(super) fn extract_witness_value(
         IRType::Int | IRType::Refinement { .. } => match val {
             SmtValue::Int(i) => model
                 .eval(i, true)
-                .and_then(|v| v.as_i64())
-                .map(op::WitnessValue::Int)
+                .and_then(|v| v.as_integer())
+                .map(op::WitnessValue::from_integer)
                 .ok_or_else(|| "failed to evaluate Int witness value".to_owned()),
             _ => Err("expected Int SMT value for Int witness extraction".to_owned()),
         },
@@ -2299,6 +2299,7 @@ pub(super) fn render_witness_value(value: &op::WitnessValue) -> String {
     match value {
         op::WitnessValue::Unknown => "?".to_owned(),
         op::WitnessValue::Int(v) => v.to_string(),
+        op::WitnessValue::BigInt(v) => v.to_string(),
         op::WitnessValue::Bool(v) => v.to_string(),
         op::WitnessValue::Real(v)
         | op::WitnessValue::Float(v)
@@ -2450,6 +2451,32 @@ mod tests {
     };
     use crate::verify::find_unsupported_in_actions;
     use crate::verify::unsupported_corpus;
+
+    #[test]
+    fn exact_integer_witness_extraction_preserves_signed_large_models() {
+        use crate::verify::solver::{set_active_solver_family, SolverFamily};
+        let ir = crate::verify::tests::lower_source_file("empty.ab", "");
+        let vctx = VerifyContext::from_ir(&ir);
+        for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+            set_active_solver_family(family).unwrap();
+            for text in ["18446744073709551616", "-18446744073709551616"] {
+                let value = text.parse().unwrap();
+                let term = smt::big_int_val(&value);
+                let solver = AbideSolver::new();
+                assert_eq!(solver.check(), smt::SatResult::Sat);
+                assert_eq!(
+                    extract_witness_value(
+                        &solver.get_model().unwrap(),
+                        &term,
+                        &vctx.variants,
+                        &IRType::Int
+                    ),
+                    Ok(op::WitnessValue::BigInt(value))
+                );
+            }
+        }
+        set_active_solver_family(SolverFamily::Z3).unwrap();
+    }
 
     #[test]
     fn extern_extraction_uses_call_fires_and_scoped_arguments_without_scheduled_clauses() {

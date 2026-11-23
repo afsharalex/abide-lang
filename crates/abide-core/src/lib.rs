@@ -20,3 +20,5 @@ pub mod diagnostic;
 pub mod messages;
 pub mod real;
 pub mod span;
+
+pub mod integer;

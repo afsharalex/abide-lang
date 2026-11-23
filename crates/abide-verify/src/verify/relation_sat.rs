@@ -1071,6 +1071,7 @@ fn atom_value(expr: &IRExpr) -> Result<String, String> {
     match expr {
         IRExpr::Lit { value, .. } => Ok(match value {
             LitVal::Int { value } => value.to_string(),
+            LitVal::BigInt { value } => value.to_string(),
             LitVal::Real { value } => value.to_string(),
             LitVal::Float { value } => value.to_string(),
             LitVal::Bool { value } => value.to_string(),

@@ -1151,6 +1151,7 @@ fn update_upper_bound(bounds: &mut IntChooseBounds, upper: i64) -> bool {
 pub(super) fn encode_slot_literal(lit: &LitVal) -> SmtValue {
     match lit {
         LitVal::Int { value } => smt::int_val(*value),
+        LitVal::BigInt { value } => smt::big_int_val(value),
         LitVal::Bool { value } => smt::bool_val(*value),
         LitVal::Real { value } => smt::real_literal(*value),
         // `float` is IEEE-754 binary64, a distinct sort from `real` (DDR-059).

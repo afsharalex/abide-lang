@@ -26,6 +26,11 @@ type Positive = int { $ > 0 }
 
 ### Numeric literals
 
+`int` denotes mathematical integers. Literals and arithmetic preserve exact
+values beyond machine ranges, including in simulation and counterexample
+artifacts. Integer division and remainder are Euclidean: `-7 / 2 == -4` and
+`-7 % 2 == 1`. Division or remainder by zero is rejected.
+
 Unsuffixed decimals denote exact `real` values: `0.0000009` is nonzero, and
 `9007199254740993.25` retains its fractional part. A decimal with an `f` suffix,
 such as `0.5f`, is a separate binary64 `float` literal.

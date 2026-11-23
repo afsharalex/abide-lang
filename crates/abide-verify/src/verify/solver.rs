@@ -441,6 +441,7 @@ pub trait SolverBackend {
 
     // ── Int operations ──────────────────────────────────────────────
     fn int_lit(ctx: &Self::Context, n: i64) -> Self::Int;
+    fn exact_int_val(ctx: &Self::Context, value: &abide_core::integer::LargeInt) -> Self::Int;
     fn int_var(ctx: &Self::Context, name: &str) -> Self::Int;
     fn int_add(ctx: &Self::Context, args: &[&Self::Int]) -> Self::Int;
     /// Left-fold subtraction; one operand is unchanged. Use `int_neg` to negate.
@@ -824,6 +825,13 @@ impl SolverBackend for Z3Backend {
 
     fn int_lit(_ctx: &Self::Context, n: i64) -> Z3Int {
         Z3Int::from_i64(n)
+    }
+
+    fn exact_int_val(_ctx: &Self::Context, value: &abide_core::integer::LargeInt) -> Z3Int {
+        value
+            .to_string()
+            .parse()
+            .expect("validated integer numeral")
     }
 
     fn int_var(_ctx: &Self::Context, name: &str) -> Z3Int {
@@ -1544,6 +1552,10 @@ impl SolverBackend for Cvc5Backend {
 
     fn int_lit(ctx: &Self::Context, n: i64) -> Self::Int {
         ctx.tm.mk_integer(n)
+    }
+
+    fn exact_int_val(ctx: &Self::Context, value: &abide_core::integer::LargeInt) -> Self::Int {
+        ctx.tm.mk_integer_from_str(&value.to_string())
     }
 
     fn int_var(ctx: &Self::Context, name: &str) -> Self::Int {
@@ -2278,6 +2290,10 @@ impl RuntimeBool {
 }
 
 impl RuntimeInt {
+    pub fn as_integer(&self) -> Option<abide_core::integer::BigInt> {
+        abide_core::integer::parse_solver_integer(&self.to_string())
+    }
+
     pub fn as_i64(&self) -> Option<i64> {
         match self {
             RuntimeInt::Z3(i) => i.as_i64(),
@@ -2696,6 +2712,13 @@ impl SolverBackend for RuntimeBackend {
         match ctx {
             RuntimeContext::Z3(ctx) => RuntimeInt::Z3(Z3Backend::int_lit(ctx, n)),
             RuntimeContext::Cvc5(ctx) => RuntimeInt::Cvc5(Cvc5Backend::int_lit(ctx, n)),
+        }
+    }
+
+    fn exact_int_val(ctx: &Self::Context, value: &abide_core::integer::LargeInt) -> Self::Int {
+        match ctx {
+            RuntimeContext::Z3(ctx) => RuntimeInt::Z3(Z3Backend::exact_int_val(ctx, value)),
+            RuntimeContext::Cvc5(ctx) => RuntimeInt::Cvc5(Cvc5Backend::exact_int_val(ctx, value)),
         }
     }
 

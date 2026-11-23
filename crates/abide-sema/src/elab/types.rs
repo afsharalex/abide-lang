@@ -1291,6 +1291,7 @@ impl EExpr {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Literal {
     Int(i64),
+    BigInt(abide_core::integer::LargeInt),
     Real(abide_core::real::Real),
     Float(f64),
     Str(String),

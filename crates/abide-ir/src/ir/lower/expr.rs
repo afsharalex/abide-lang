@@ -1224,6 +1224,7 @@ fn variant_name(variant: &E::EVariant) -> &str {
 pub(super) fn lower_lit(lit: &E::Literal) -> LitVal {
     match lit {
         E::Literal::Int(i) => LitVal::Int { value: *i },
+        E::Literal::BigInt(i) => LitVal::BigInt { value: i.clone() },
         E::Literal::Real(d) => LitVal::Real { value: *d },
         E::Literal::Float(d) => LitVal::Float { value: *d },
         E::Literal::Str(s) => LitVal::Str { value: s.clone() },

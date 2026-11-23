@@ -1,24 +1,10 @@
-//! Shared integer-arithmetic semantics for the concrete evaluators.
+//! Checked arithmetic for callers that require compact i64 results.
 //!
-//! The explicit-state checker (`abide-verify`) and the witness/QA simulator
-//! (`abide`) must agree with each other — and with the SMT backend's `div`/`mod`
-//! — on integer arithmetic. This module is the single source of truth for that
-//! contract so the semantics can never drift between the two re-implementations:
-//!
-//! - `+`, `-`, `*` are **checked**: an `i64` overflow is a conservative error,
-//!   never a panic and never a silent two's-complement wrap. Wrapping would
-//!   diverge from the SMT backend, whose `Int` is unbounded; erroring keeps the
-//!   concrete evaluators from materializing a value the solver never computed.
-//! - `/` and `%` are **Euclidean** (remainder in `[0, |b|)`), matching the
-//!   SMT-LIB `div`/`mod` the solver backends emit, so a verified property and a
-//!   concrete witness agree on negative operands. Division/modulo by zero, and
-//!   the `i64::MIN / -1` overflow, are undefined and rejected.
-//!
-//! The SMT backend keeps `div`/`mod` total and instead discharges a
-//! reachability-aware div-by-zero well-definedness obligation, so a reachable
-//! zero divisor surfaces as `Unprovable` rather than an arbitrary solver value.
-//! The two sides are therefore consistent: the concrete evaluators refuse to
-//! evaluate a zero divisor, and the solver path refuses to *prove around* one.
+//! These helpers reject overflow instead of wrapping. Mathematical integer
+//! execution uses arbitrary precision in [`crate::integer`]; its division and
+//! remainder follow the same Euclidean convention. Zero divisors are rejected
+//! in either representation. Compact range failures are storage limitations,
+//! not undefined operations on mathematical integers.
 
 use core::fmt;
 

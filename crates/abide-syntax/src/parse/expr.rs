@@ -794,11 +794,14 @@ impl Parser {
             Some(Token::Sorry) => self.consume_fixed_atom(start, ExprKind::Sorry),
             Some(Token::Todo) => self.consume_fixed_atom(start, ExprKind::Todo),
             Some(Token::IntLit(_)) => {
-                let (n, span) = self.expect_int()?;
-                Ok(Expr {
-                    kind: ExprKind::Int(n),
-                    span,
-                })
+                let (Token::IntLit(n), span) = self.advance() else {
+                    unreachable!()
+                };
+                let kind = match n.parse::<i64>() {
+                    Ok(n) => ExprKind::Int(n),
+                    Err(_) => ExprKind::BigInt(n.parse().expect("lexer supplies integer digits")),
+                };
+                Ok(Expr { kind, span })
             }
             Some(Token::DoubleLit(_)) => {
                 let (tok, span) = self.advance();

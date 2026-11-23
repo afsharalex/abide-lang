@@ -129,6 +129,7 @@ pub(in crate::verify::ic3) fn expr_to_smt_scoped(
                     Ok(value.to_string())
                 }
             }
+            LitVal::BigInt { value } => Ok(value.to_smtlib()),
             LitVal::Bool { value } => Ok(value.to_string()),
             LitVal::Real { value } => Ok(format!("{value}")),
             LitVal::Float { .. } => Err(FLOAT_UNSUPPORTED.to_owned()),

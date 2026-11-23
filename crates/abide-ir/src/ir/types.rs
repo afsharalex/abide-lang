@@ -885,6 +885,9 @@ pub struct IRRelCompBinding {
 pub enum LitVal {
     /// Integer literal.
     Int { value: i64 },
+    BigInt {
+        value: abide_core::integer::LargeInt,
+    },
     /// Real-number literal.
     Real { value: abide_core::real::Real },
     /// IEEE float literal.

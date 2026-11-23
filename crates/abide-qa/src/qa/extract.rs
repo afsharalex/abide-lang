@@ -589,6 +589,7 @@ fn display_ir_expr(expr: &IRExpr) -> String {
     match expr {
         IRExpr::Lit { value, .. } => match value {
             crate::ir::types::LitVal::Int { value } => value.to_string(),
+            crate::ir::types::LitVal::BigInt { value } => value.to_string(),
             crate::ir::types::LitVal::Bool { value } => value.to_string(),
             crate::ir::types::LitVal::Real { value } => value.to_string(),
             crate::ir::types::LitVal::Float { value } => value.to_string(),

@@ -50,6 +50,8 @@ pub enum WitnessValue {
     Unknown,
     /// Signed 64-bit integer.
     Int(i64),
+    /// Exact integer outside the compact signed 64-bit representation.
+    BigInt(abide_core::integer::LargeInt),
     /// Boolean.
     Bool(bool),
     /// Real number, kept as the solver's exact textual form.
@@ -88,4 +90,22 @@ pub enum WitnessValue {
         #[serde(skip_serializing_if = "Option::is_none")]
         ty: Option<String>,
     },
+}
+
+impl WitnessValue {
+    /// Preserve the compact representation whenever the exact result fits.
+    pub fn from_integer(value: abide_core::integer::BigInt) -> Self {
+        match i64::try_from(&value) {
+            Ok(value) => Self::Int(value),
+            Err(_) => Self::BigInt(value.try_into().expect("value is outside i64 range")),
+        }
+    }
+
+    pub fn as_integer(&self) -> Option<abide_core::integer::BigInt> {
+        match self {
+            Self::Int(value) => Some((*value).into()),
+            Self::BigInt(value) => Some(value.as_bigint().clone()),
+            _ => None,
+        }
+    }
 }

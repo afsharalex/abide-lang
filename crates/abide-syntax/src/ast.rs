@@ -1367,6 +1367,7 @@ pub enum ExprKind {
     TupleLit(Vec<Expr>),
     Var(String),
     Int(i64),
+    BigInt(abide_core::integer::LargeInt),
     Real(abide_core::real::Real),
     Float(String),
     Str(String),

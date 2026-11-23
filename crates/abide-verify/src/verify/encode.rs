@@ -1772,6 +1772,7 @@ pub(super) fn encode_pure_lit(
     use crate::ir::types::LitVal;
     match value {
         LitVal::Int { value } => Ok(smt::int_val(*value)),
+        LitVal::BigInt { value } => Ok(smt::big_int_val(value)),
         LitVal::Bool { value } => Ok(smt::bool_val(*value)),
         LitVal::Real { value } => Ok(smt::real_literal(*value)),
         // `float` is IEEE-754 binary64, a distinct sort from `real` (DDR-059).

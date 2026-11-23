@@ -12,13 +12,17 @@ ABIDE=/path/to/abide python3 tools/check_vm.py
 ```
 
 Reports default to `target/vm-conformance`; `VM_REPORT_DIR` overrides that path.
+`VM_SOLVER` selects a solver (default `z3`); `VM_TIMEOUT` sets each verification
+budget in seconds (default `5`). The current full-corpus acceptance run uses
+`VM_SOLVER=cvc5 VM_TIMEOUT=15`. The report records the actual commands and verdicts.
 The runner checks helper contracts, whole-machine checks, and all 22 fixtures.
 It exits nonzero on missing or unsuccessful results. Unsupported features,
 unknowns, timeouts, and admissions never count as passing fixtures.
 
 The imported model uses a top-first stack; public observations in `cases.json`
 are bottom-first. Generation reverses only that representation. Reset/replay
-scenes use a system-command adapter for the entity actions. This corrects the
+scenes use a system-command adapter for the entity actions. Generated events
+are explicitly ordered, so reset precedes replay and ticks follow program order. This corrects the
 original runner's unsupported direct scene invocation without changing reset
 semantics. Large integers are emitted directly, without an arithmetic workaround.
 

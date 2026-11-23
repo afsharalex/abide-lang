@@ -988,6 +988,11 @@ pub fn int_val(v: i64) -> SmtValue {
     SmtValue::Int(backend!(int_lit, v))
 }
 
+/// Create an exact integer constant beyond the compact representation.
+pub fn big_int_val(value: &abide_core::integer::LargeInt) -> SmtValue {
+    SmtValue::Int(backend!(exact_int_val, value))
+}
+
 /// Create a Bool constant.
 pub fn bool_val(v: bool) -> SmtValue {
     SmtValue::Bool(backend!(bool_const, v))

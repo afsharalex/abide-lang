@@ -364,6 +364,7 @@ pub(super) fn collect_expr(expr: &ast::Expr) -> EExpr {
         ast::ExprKind::Error(_) => EExpr::Todo(sp),
         ast::ExprKind::Var(n) => EExpr::Var(u(), n.clone(), sp),
         ast::ExprKind::Int(i) => EExpr::Lit(int_ty(), Literal::Int(*i), sp),
+        ast::ExprKind::BigInt(i) => EExpr::Lit(int_ty(), Literal::BigInt(i.clone()), sp),
         ast::ExprKind::Real(d) => EExpr::Lit(Ty::Builtin(BuiltinTy::Real), Literal::Real(*d), sp),
         ast::ExprKind::Float(s) => EExpr::Lit(
             Ty::Builtin(BuiltinTy::Float),

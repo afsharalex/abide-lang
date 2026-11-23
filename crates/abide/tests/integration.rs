@@ -264,7 +264,7 @@ fn cli_lex_directory_diagnostics_include_file_paths() {
 }
 
 #[test]
-fn cli_lex_reports_integer_literal_overflow_without_panicking() {
+fn cli_lex_preserves_integer_literals_beyond_machine_range() {
     let binary = env!("CARGO_BIN_EXE_abide");
     let dir = tempfile::tempdir().expect("tempdir");
     let bad = dir.path().join("overflow.ab");
@@ -284,23 +284,9 @@ fn cli_lex_reports_integer_literal_overflow_without_panicking() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
 
-    assert!(
-        !output.status.success(),
-        "expected lex to reject overflowing integer: stdout={stdout}, stderr={stderr}"
-    );
-    assert!(
-        !stderr.contains("panicked"),
-        "overflow must be a normal diagnostic, not a panic: {stderr}"
-    );
-    assert!(
-        stderr.contains(&bad.display().to_string()),
-        "lex diagnostic should include the source file path: {stderr}"
-    );
-    assert!(
-        stderr.contains("integer literal")
-            && (stderr.contains("too large") || stderr.contains("overflow")),
-        "lex diagnostic should describe integer overflow: {stderr}"
-    );
+    assert!(output.status.success(), "{stdout} {stderr}");
+    assert!(stdout.contains("9223372036854775808"), "{stdout}");
+    assert!(!stderr.contains("panicked"), "{stderr}");
 }
 
 #[test]
@@ -5196,25 +5182,23 @@ theorem strengthened_counter for S
         .expect("report should include results array");
     assert_eq!(arr.len(), 3, "expected the verify and both theorem results");
 
-    let result_kind = |name: &str| {
-        arr.iter()
-            .find(|v| v.get("name").and_then(serde_json::Value::as_str) == Some(name))
-            .and_then(|v| v.get("kind").and_then(serde_json::Value::as_str))
-    };
+    let finite = arr
+        .iter()
+        .find(|result| result["name"] == "counter_verify")
+        .unwrap();
+    assert_eq!(finite["kind"], "proved");
     assert_eq!(
-        result_kind("counter_verify"),
-        Some("unprovable"),
-        "expected the CHC-dependent unbounded verify block to stay honest instead of claiming proof: {value}"
+        finite["method"],
+        "explicit-state exhaustive search (finite entity scope: Counter=1)"
     );
-    assert_eq!(
-        result_kind("counter_theorem"),
-        Some("unprovable"),
-        "y <= 10 needs the missing x == y invariant; induction cannot prove it: {value}"
-    );
+    assert!(finite["assumptions"].as_array().unwrap().contains(
+        &serde_json::json!({"kind": "finite_entity_scope", "entity": "Counter", "slots": 1})
+    ));
     let theorem = arr
         .iter()
         .find(|result| result["name"] == "counter_theorem")
         .unwrap();
+    assert_eq!(theorem["kind"], "unprovable");
     assert_eq!(
         theorem["hint"],
         "inductive step found a counterexample to induction; reachability is not confirmed"
@@ -9877,7 +9861,13 @@ fn nondet_in_wrong_type_rejected() {
 #[test]
 fn nondet_where_false_vacuous_bmc() {
     // `where false` makes entity uncreatable — bounded checking should be vacuously CHECKED.
-    let results = verify_file("tests/fixtures/nondet_where_false.ab");
+    let results = verify_file_with_config(
+        "tests/fixtures/nondet_where_false.ab",
+        abide::verify::VerifyConfig {
+            bounded_only: true,
+            ..Default::default()
+        },
+    );
     let r = results.iter().find(|r| match r {
         abide::verify::VerificationResult::Checked { name, depth: 3, .. } => {
             name == "where_false_vacuous"

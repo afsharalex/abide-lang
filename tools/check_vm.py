@@ -16,6 +16,10 @@ HERE = ROOT / 'crates/abide/tests/fixtures/vm'
 BUILD = Path(os.environ.get('VM_REPORT_DIR', ROOT / 'target/vm-conformance')).resolve()
 BUILD.mkdir(parents=True, exist_ok=True)
 SOURCE = ROOT
+SOLVER = os.environ.get('VM_SOLVER', 'z3')
+SOLVER_TIMEOUT = int(os.environ.get('VM_TIMEOUT', '5'))
+if SOLVER_TIMEOUT <= 0:
+    raise SystemExit('VM_TIMEOUT must be a positive number of seconds.')
 ABIDE = os.environ.get('ABIDE') or shutil.which('abide') or str(ROOT / 'target/debug/abide')
 if not Path(ABIDE).is_file():
     raise SystemExit('Set ABIDE to the built CLI; see README.md for the isolated build command.')
@@ -26,7 +30,7 @@ def command(name, args, timeout=30):
     for old in output.glob('*.json'):
         old.unlink()
     cmd = [ABIDE] + args
-    if args[0] == 'verify': cmd += ['--timeout', '5', '--report', 'json', str(output)]
+    if args[0] == 'verify': cmd += ['--solver', SOLVER, '--timeout', str(SOLVER_TIMEOUT), '--report', 'json', str(output)]
     with (output / 'command.log').open('w') as log:
         try:
             r = subprocess.run(cmd, cwd=HERE, stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
@@ -87,7 +91,9 @@ for c in cases['cases'] + cases['resetCases']:
         scenarios.append(('run', ['runner.tick()'] * (e['pc'] - i['pc'] + 1), expected(e)))
     for label, actions, assertion in scenarios:
         expected_scenes += 1
-        calls = '\n    '.join(actions)
+        calls = '\n    '.join(f'let action_{index} = {action}' for index, action in enumerate(actions))
+        if len(actions) > 1:
+            calls += '\n    assume ' + ' -> '.join(f'action_{index}' for index in range(len(actions)))
         source += f'''\nscene fixture_{c['name']}_{label} {{
   given {{
     store machines: Machine[1]

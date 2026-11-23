@@ -28,6 +28,7 @@ use super::{
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum ExplicitValue {
     Int(i64),
+    BigInt(abide_core::integer::LargeInt),
     IntDomain(ExplicitIntDomain),
     Real(String),
     Bool(bool),
@@ -40,6 +41,33 @@ enum ExplicitValue {
     Tuple(Vec<ExplicitValue>),
     Identity(String),
     SlotRef(op::EntitySlotRef),
+}
+
+impl ExplicitValue {
+    fn has_abstract_integer(&self) -> bool {
+        match self {
+            Self::IntDomain(_) => true,
+            Self::Tuple(values) => values.iter().any(Self::has_abstract_integer),
+            Self::Enum { fields, .. } => {
+                fields.iter().any(|(_, value)| value.has_abstract_integer())
+            }
+            _ => false,
+        }
+    }
+
+    fn as_integer(&self) -> Option<abide_core::integer::BigInt> {
+        match self {
+            Self::Int(value) => Some((*value).into()),
+            Self::BigInt(value) => Some(value.as_bigint().clone()),
+            _ => None,
+        }
+    }
+    fn from_integer(value: abide_core::integer::BigInt) -> Self {
+        match i64::try_from(&value) {
+            Ok(value) => Self::Int(value),
+            Err(_) => Self::BigInt(value.try_into().expect("outside compact integer range")),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -794,13 +822,10 @@ impl<'a> ExplicitModel<'a> {
         !self.liveness_monitors.is_empty()
     }
 
-    fn has_unbounded_int_state(&self) -> bool {
+    fn has_integer_state(&self) -> bool {
         if self.steps.is_empty() {
             return false;
         }
-        // Defaults and initial constraints bound only the initial state. Until
-        // transition-preserved integer bounds are established, decline exhaustive
-        // search even for guarded or refined integer fields.
         self.system_fields
             .iter()
             .any(|field| matches!(explicit_runtime_type(&field.ty), IRType::Int))
@@ -2087,6 +2112,7 @@ fn params_match(expected: &[ExplicitParamBinding], actual: &[op::Binding]) -> bo
 fn witness_to_explicit_value(value: &op::WitnessValue) -> Option<ExplicitValue> {
     match value {
         op::WitnessValue::Int(value) => Some(ExplicitValue::Int(*value)),
+        op::WitnessValue::BigInt(value) => Some(ExplicitValue::BigInt(value.clone())),
         op::WitnessValue::Float(_) => None,
         op::WitnessValue::Real(value) => Some(ExplicitValue::Real(value.clone())),
         op::WitnessValue::Bool(value) => Some(ExplicitValue::Bool(*value)),
@@ -2137,9 +2163,10 @@ pub(super) fn try_check_verify_block_explicit(
         }
         Err(_) => return None,
     };
-    if !config.bounded_only && model.has_unbounded_int_state() {
-        return None;
-    }
+    let speculative_integer_search = !limit_depth && model.has_integer_state();
+    // A work budget, not a semantic bound: only a closed graph can prove the
+    // obligation. Growing integer graphs are delegated to symbolic verification.
+    const INTEGER_SEARCH_STATE_LIMIT: usize = 4096;
 
     let started = Instant::now();
     let assumptions =
@@ -2175,6 +2202,24 @@ pub(super) fn try_check_verify_block_explicit(
         }
 
         let node = nodes[index].clone();
+        // A finite graph of representative ranges is not an enumeration of
+        // concrete states. Keep those obligations on the symbolic path.
+        if speculative_integer_search
+            && node
+                .state
+                .system_values
+                .iter()
+                .chain(
+                    node.state
+                        .entity_slots
+                        .iter()
+                        .flatten()
+                        .flat_map(|slot| &slot.values),
+                )
+                .any(ExplicitValue::has_abstract_integer)
+        {
+            return None;
+        }
         let safe = match model.property_holds(&node.state) {
             Ok(value) => value,
             Err(_) => return None,
@@ -2258,6 +2303,9 @@ pub(super) fn try_check_verify_block_explicit(
             let next_index = if let Some(existing) = seen.get(&next_product).copied() {
                 existing
             } else {
+                if speculative_integer_search && nodes.len() >= INTEGER_SEARCH_STATE_LIMIT {
+                    return None;
+                }
                 let next_index = nodes.len();
                 seen.insert(next_product.clone(), next_index);
                 nodes.push(next_product);
@@ -4668,7 +4716,11 @@ fn supports_state_expr(
         IRExpr::Lit { value, .. } => {
             matches!(
                 value,
-                LitVal::Bool { .. } | LitVal::Int { .. } | LitVal::Real { .. } | LitVal::Str { .. }
+                LitVal::Bool { .. }
+                    | LitVal::Int { .. }
+                    | LitVal::BigInt { .. }
+                    | LitVal::Real { .. }
+                    | LitVal::Str { .. }
             )
         }
         IRExpr::Ctor { args, .. } => args.iter().all(|(_, arg)| {
@@ -5356,6 +5408,7 @@ fn eval_expr_with_store_ranges(
                     .to_owned(),
             ),
             LitVal::Bool { value } => Ok(ExplicitValue::Bool(*value)),
+            LitVal::BigInt { value } => Ok(ExplicitValue::BigInt(value.clone())),
             LitVal::Str { value } => Ok(ExplicitValue::Str(value.clone())),
         },
         IRExpr::Ctor {
@@ -6519,23 +6572,35 @@ fn eval_binop(
     left: ExplicitValue,
     right: ExplicitValue,
 ) -> Result<ExplicitValue, String> {
+    if let (Some(l), Some(r)) = (left.as_integer(), right.as_integer()) {
+        let value = ExplicitValue::from_integer;
+        return match op {
+            "+" | "OpAdd" => Ok(value(l + r)),
+            "-" | "OpSub" => Ok(value(l - r)),
+            "*" | "OpMul" => Ok(value(l * r)),
+            "/" | "OpDiv" => abide_core::integer::div_rem_euclid(&l, &r)
+                .map(|(q, _)| value(q))
+                .map_err(|err| err.to_string()),
+            "%" | "OpMod" => abide_core::integer::div_rem_euclid(&l, &r)
+                .map(|(_, r)| value(r))
+                .map_err(|_| "modulo by zero".to_owned()),
+            "==" | "OpEq" => Ok(ExplicitValue::Bool(l == r)),
+            "!=" | "OpNEq" => Ok(ExplicitValue::Bool(l != r)),
+            "<" | "OpLt" => Ok(ExplicitValue::Bool(l < r)),
+            "<=" | "OpLe" => Ok(ExplicitValue::Bool(l <= r)),
+            ">" | "OpGt" => Ok(ExplicitValue::Bool(l > r)),
+            ">=" | "OpGe" => Ok(ExplicitValue::Bool(l >= r)),
+            _ => Err(format!(
+                "unsupported explicit-state integer operator `{op}`"
+            )),
+        };
+    }
     match op {
         "==" | "OpEq" => eval_eq(left, right),
         "!=" | "OpNEq" => eval_neq(left, right),
         "<" | "OpLt" | "<=" | "OpLe" | ">" | "OpGt" | ">=" | "OpGe" => {
             eval_int_comparison(op, left, right)
         }
-        // Integer arithmetic follows the shared contract in
-        // `abide_core::arith`: `+`/`-`/`*` are checked (overflow is an error,
-        // never a wrap or panic), and `/`/`%` are EUCLIDEAN with zero/`MIN`-over-
-        // `-1` rejected — the same semantics the simulator and the SMT backends'
-        // `div`/`mod` use, so the explicit-state checker, the concrete witness,
-        // and the solver agree on negative operands and undefined cases.
-        "+" | "OpAdd" => explicit_int_op(abide_core::arith::add, left, right),
-        "-" | "OpSub" => explicit_int_op(abide_core::arith::sub, left, right),
-        "*" | "OpMul" => explicit_int_op(abide_core::arith::mul, left, right),
-        "/" | "OpDiv" => explicit_int_op(abide_core::arith::div_euclid, left, right),
-        "%" | "OpMod" => explicit_int_op(abide_core::arith::rem_euclid, left, right),
         "and" | "&&" | "OpAnd" => Ok(ExplicitValue::Bool(
             expect_bool(left)? && expect_bool(right)?,
         )),
@@ -6551,6 +6616,11 @@ fn eval_binop(
 
 fn eval_eq(left: ExplicitValue, right: ExplicitValue) -> Result<ExplicitValue, String> {
     match (left, right) {
+        (ExplicitValue::IntDomain(_), ExplicitValue::BigInt(_))
+        | (ExplicitValue::BigInt(_), ExplicitValue::IntDomain(_)) => {
+            Err("explicit-state abstract integer equality needs symbolic reasoning".to_owned())
+        }
+
         (ExplicitValue::IntDomain(domain), ExplicitValue::Int(value))
         | (ExplicitValue::Int(value), ExplicitValue::IntDomain(domain)) => {
             let result = if int_domain_is_singleton_value(&domain, value) {
@@ -6680,33 +6750,13 @@ fn int_domain_is_singleton_value(domain: &ExplicitIntDomain, value: i64) -> bool
         && int_domain_contains(domain, value)
 }
 
-fn expect_int(value: ExplicitValue) -> Result<i64, String> {
-    match value {
-        ExplicitValue::Int(value) => Ok(value),
-        other => Err(format!("expected int, found {other:?}")),
-    }
-}
-
-/// Apply a shared integer-arithmetic operation to two explicit-state values,
-/// mapping its typed error into the explicit-state diagnostic vocabulary.
-fn explicit_int_op(
-    op: fn(i64, i64) -> abide_core::arith::IntResult,
-    left: ExplicitValue,
-    right: ExplicitValue,
-) -> Result<ExplicitValue, String> {
-    op(expect_int(left)?, expect_int(right)?)
-        .map(ExplicitValue::Int)
-        .map_err(|err| format!("{err} in explicit-state fragment"))
-}
-
 fn eval_unop(op: &str, value: ExplicitValue) -> Result<ExplicitValue, String> {
     match op {
         "not" | "!" | "OpNot" => Ok(ExplicitValue::Bool(!expect_bool(value)?)),
-        // Checked negation via the shared contract: `-i64::MIN` is an error,
-        // never a panic or wrap, matching the simulator and the SMT backend.
-        "-" | "OpNeg" => abide_core::arith::neg(expect_int(value)?)
-            .map(ExplicitValue::Int)
-            .map_err(|err| format!("{err} in explicit-state fragment")),
+        "-" | "OpNeg" => value
+            .as_integer()
+            .map(|v| ExplicitValue::from_integer(-v))
+            .ok_or_else(|| format!("expected int, found {value:?}")),
         _ => Err(format!("unsupported explicit-state unary operator `{op}`")),
     }
 }
@@ -6723,7 +6773,7 @@ fn finite_default_value(field: &IRField) -> Result<ExplicitValue, String> {
     match (runtime_ty, field.default.as_ref()) {
         (IRType::Int, Some(default)) => match eval_static_finite_expr_for_type(default, &field.ty)?
         {
-            ExplicitValue::Int(value) => Ok(ExplicitValue::Int(value)),
+            value @ (ExplicitValue::Int(_) | ExplicitValue::BigInt(_)) => Ok(value),
             _ => Err(format!(
                 "unsupported explicit-state field `{}`; int default must evaluate to int",
                 field.name
@@ -6888,6 +6938,10 @@ fn eval_static_finite_expr_with_locals(
             value: LitVal::Int { value },
             ..
         } => Ok(ExplicitValue::Int(*value)),
+        IRExpr::Lit {
+            value: LitVal::BigInt { value },
+            ..
+        } => Ok(ExplicitValue::BigInt(value.clone())),
         IRExpr::Lit {
             value: LitVal::Str { value },
             ..
@@ -7139,6 +7193,7 @@ fn finite_values_for_fair_param(
 fn witness_value(value: &ExplicitValue) -> op::WitnessValue {
     match value {
         ExplicitValue::Int(value) => op::WitnessValue::Int(*value),
+        ExplicitValue::BigInt(value) => op::WitnessValue::BigInt(value.clone()),
         ExplicitValue::IntDomain(domain) => op::WitnessValue::Int(domain.representative),
         ExplicitValue::Real(value) => op::WitnessValue::Real(value.clone()),
         ExplicitValue::Bool(value) => op::WitnessValue::Bool(*value),
@@ -7196,6 +7251,7 @@ fn render_choice_suffix(tuple: &[ExplicitChoiceBinding]) -> String {
 fn render_explicit_value(value: &ExplicitValue) -> String {
     match value {
         ExplicitValue::Int(value) => value.to_string(),
+        ExplicitValue::BigInt(value) => value.to_string(),
         ExplicitValue::IntDomain(domain) => domain.representative.to_string(),
         ExplicitValue::Real(value) => value.clone(),
         ExplicitValue::Bool(value) => value.to_string(),
@@ -7300,6 +7356,67 @@ mod tests {
         IRUpdate, IRVariant,
     };
     use crate::verify::unsupported_corpus;
+
+    #[test]
+    fn exact_integer_explicit_arithmetic_preserves_values_beyond_machine_range() {
+        use ExplicitValue::Int;
+        let result = eval_binop("OpAdd", Int(i64::MAX), Int(1)).unwrap();
+        assert_eq!(render_explicit_value(&result), "9223372036854775808");
+        assert_eq!(
+            eval_binop("OpSub", result.clone(), Int(1)),
+            Ok(Int(i64::MAX))
+        );
+        assert_eq!(eval_unop("OpNeg", result.clone()), Ok(Int(i64::MIN)));
+        assert_eq!(
+            eval_binop("OpGt", result, Int(i64::MAX)),
+            Ok(ExplicitValue::Bool(true))
+        );
+        let result = eval_unop("OpNeg", Int(i64::MIN)).unwrap();
+        assert_eq!(render_explicit_value(&result), "9223372036854775808");
+    }
+
+    fn integer_graph(guard: &str) -> Option<VerificationResult> {
+        let source = format!(
+            r"
+system Counter {{
+  value: int = 0
+  command tick() requires {guard} {{ value' = value + 1 }}
+}}
+verify safe {{
+  assume {{ let counter = Counter {{}} stutter }}
+  assert always value >= 0
+}}
+"
+        );
+        let ir = crate::verify::tests::lower_source_file("integer_graph.ab", &source);
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        try_check_verify_block_explicit(
+            &ir,
+            &vctx,
+            &defs,
+            &ir.verifies[0],
+            &super::super::VerifyConfig {
+                unbounded_only: true,
+                ..super::super::VerifyConfig::default()
+            },
+            None,
+        )
+    }
+
+    #[test]
+    fn finite_integer_graph_is_proved_only_after_closure() {
+        let result = integer_graph("value < 2");
+        assert!(
+            matches!(result, Some(VerificationResult::Proved { ref method, .. }) if method == "explicit-state exhaustive search"),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn infinite_integer_graph_declines_for_symbolic_fallback() {
+        assert!(integer_graph("true").is_none());
+    }
 
     fn frontier_source(stutter: &str) -> String {
         format!(
@@ -7445,30 +7562,6 @@ verify safety [depth: 3] {
         // Division / modulo by zero is rejected, never a panic.
         assert!(eval_binop("OpDiv", Int(1), Int(0)).is_err());
         assert!(eval_binop("OpMod", Int(1), Int(0)).is_err());
-    }
-
-    #[test]
-    fn eval_binop_int_overflow_is_an_error_not_a_wrap_or_panic() {
-        use ExplicitValue::Int;
-        // The shared `abide_core::arith` contract makes `+`/`-`/`*` reject i64
-        // overflow instead of wrapping (which would diverge from the SMT
-        // backend's unbounded `Int`) or panicking.
-        assert!(eval_binop("OpAdd", Int(i64::MAX), Int(1)).is_err());
-        assert!(eval_binop("OpSub", Int(i64::MIN), Int(1)).is_err());
-        assert!(eval_binop("OpMul", Int(i64::MAX), Int(2)).is_err());
-        assert!(eval_binop("OpDiv", Int(i64::MIN), Int(-1)).is_err());
-        // In-range arithmetic is unchanged.
-        assert_eq!(eval_binop("OpAdd", Int(2), Int(3)), Ok(Int(5)));
-    }
-
-    #[test]
-    fn eval_unop_neg_overflow_is_an_error_not_a_wrap_or_panic() {
-        use ExplicitValue::Int;
-        // `-i64::MIN` is rejected via the shared contract, never a panic or
-        // wrap, matching the simulator and the SMT backend's unbounded neg.
-        assert!(eval_unop("OpNeg", Int(i64::MIN)).is_err());
-        assert_eq!(eval_unop("OpNeg", Int(5)), Ok(Int(-5)));
-        assert_eq!(eval_unop("OpNeg", Int(-5)), Ok(Int(5)));
     }
 
     fn tiny_float_literal() -> IRExpr {

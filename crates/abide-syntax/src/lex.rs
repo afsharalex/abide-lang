@@ -284,8 +284,8 @@ pub enum Token {
     #[regex(r"[0-9]+\.[0-9]+", |lex| lex.slice().parse::<abide_core::real::Real>().ok())]
     DoubleLit(abide_core::real::Real),
 
-    #[regex(r"[0-9]+", |lex| lex.slice().parse::<i64>().ok())]
-    IntLit(i64),
+    #[regex(r"[0-9]+", |lex| lex.slice().to_owned())]
+    IntLit(String),
 
     #[regex(r#""[^"]*""#, |lex| {
         let s = lex.slice();
@@ -526,6 +526,14 @@ mod tests {
     }
 
     #[test]
+    fn integer_literals_preserve_digits_beyond_machine_range() {
+        let digits = "18446744073709551616";
+        let tokens = lex(digits).expect("mathematical integers have no machine bound");
+        assert_eq!(tokens.len(), 1);
+        assert_eq!(tokens[0].0.to_string(), digits);
+    }
+
+    #[test]
     fn keywords() {
         let src = "module include as use const fn type enum struct entity system action command query fair strong sorry todo mut";
         let tokens = lex_ok(src);
@@ -754,10 +762,10 @@ mod tests {
         assert_eq!(
             tokens,
             vec![
-                Token::IntLit(0),
-                Token::IntLit(42),
-                Token::IntLit(500),
-                Token::IntLit(999),
+                Token::IntLit("0".to_owned()),
+                Token::IntLit("42".to_owned()),
+                Token::IntLit("500".to_owned()),
+                Token::IntLit("999".to_owned()),
             ]
         );
     }
@@ -826,9 +834,9 @@ mod tests {
             vec![
                 Token::Name("Commerce".into()),
                 Token::LBracket,
-                Token::IntLit(0),
+                Token::IntLit("0".to_owned()),
                 Token::DotDot,
-                Token::IntLit(500),
+                Token::IntLit("500".to_owned()),
                 Token::RBracket,
             ]
         );
@@ -887,23 +895,10 @@ mod tests {
     }
 
     #[test]
-    fn integer_literal_overflow_reports_lex_error() {
-        let result = lex("9223372036854775808");
-        assert!(result.is_err());
-        let errors = result.unwrap_err();
-        assert_eq!(errors.len(), 1);
-
-        let diagnostic = errors[0].to_diagnostic();
-        assert_eq!(
-            diagnostic.code.as_deref(),
-            Some("abide::lex::integer_overflow")
-        );
-        assert_eq!(diagnostic.span, Some(Span { start: 0, end: 19 }));
-        assert!(
-            diagnostic.message.contains("integer literal")
-                && diagnostic.message.contains("too large"),
-            "{diagnostic:?}"
-        );
+    fn integer_literal_just_above_i64_preserves_span_and_digits() {
+        let tokens = lex("9223372036854775808").unwrap();
+        assert_eq!(tokens[0].0.to_string(), "9223372036854775808");
+        assert_eq!(tokens[0].1, Span { start: 0, end: 19 });
     }
 
     #[test]

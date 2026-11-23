@@ -810,6 +810,7 @@ fn render_witness_value(value: &WitnessValue) -> String {
     match value {
         WitnessValue::Unknown => "?".to_owned(),
         WitnessValue::Int(v) => v.to_string(),
+        WitnessValue::BigInt(v) => v.to_string(),
         WitnessValue::Bool(v) => v.to_string(),
         WitnessValue::Real(v) | WitnessValue::Float(v) | WitnessValue::String(v) => v.clone(),
         WitnessValue::Identity(v) => v.clone(),

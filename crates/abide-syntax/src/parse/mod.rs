@@ -564,7 +564,13 @@ impl Parser {
             Some(Token::IntLit(_)) => {
                 let (tok, span) = self.advance();
                 if let Token::IntLit(n) = tok {
-                    Ok((n, span))
+                    n.parse::<i64>().map(|n| (n, span)).map_err(|_| {
+                        ParseError::expected(
+                            "integer within supported bound range",
+                            &format!("`{n}`"),
+                            span,
+                        )
+                    })
                 } else {
                     unreachable!()
                 }
@@ -1562,7 +1568,7 @@ impl Parser {
                     let (Token::IntLit(n), span) = self.advance() else {
                         unreachable!()
                     };
-                    usize::try_from(n).map_err(|_| {
+                    n.parse::<usize>().map_err(|_| {
                         ParseError::expected("non-negative integer", &format!("`{n}`"), span)
                     })?
                 }

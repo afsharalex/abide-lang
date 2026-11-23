@@ -28,6 +28,7 @@ name = "abide-core"
 version = "0.1.0"
 dependencies = [
  "miette",
+ "num-bigint",
  "serde",
  "thiserror 2.0.18",
 ]

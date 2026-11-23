@@ -4080,7 +4080,7 @@ mod tests {
     }
 
     #[test]
-    fn lsp_diagnostics_publish_integer_literal_overflow() {
+    fn lsp_diagnostics_accept_exact_integer_literals() {
         let mut state = LspState::new(PathBuf::from("."));
         let file_id = state.snapshot.set_file_source(
             "/tmp/overflow.ab",
@@ -4095,27 +4095,10 @@ mod tests {
             .values()
             .flat_map(|diagnostics| diagnostics.iter())
             .collect::<Vec<_>>();
-        assert_eq!(
-            all.len(),
-            1,
-            "expected one integer overflow diagnostic: {all:#?}"
-        );
-
-        let diagnostic = all[0];
-        assert_eq!(
-            diagnostic.code,
-            Some(NumberOrString::String(
-                "abide::lex::integer_overflow".to_owned()
-            ))
-        );
         assert!(
-            diagnostic.message.contains("integer literal")
-                && diagnostic.message.contains("too large"),
-            "unexpected diagnostic message: {}",
-            diagnostic.message
+            all.is_empty(),
+            "mathematical integer literals are valid: {all:#?}"
         );
-        assert_eq!(diagnostic.range.start, Position::new(2, 13));
-        assert_eq!(diagnostic.range.end, Position::new(2, 32));
     }
 
     #[test]

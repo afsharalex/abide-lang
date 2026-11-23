@@ -2623,7 +2623,7 @@ fn expr_kind_name(kind: &ExprKind) -> &'static str {
         ExprKind::Qual3(_, _, _) => "triple-qualified name",
         ExprKind::TupleLit(_) => "tuple literal",
         ExprKind::Var(_) => "variable",
-        ExprKind::Int(_) => "integer literal",
+        ExprKind::Int(_) | ExprKind::BigInt(_) => "integer literal",
         ExprKind::Real(_) => "real literal",
         ExprKind::Float(_) => "float literal",
         ExprKind::Str(_) => "string literal",
@@ -2937,6 +2937,7 @@ impl TemporalTargetCollector {
             | ExprKind::State1(_)
             | ExprKind::State2(_, _)
             | ExprKind::Int(_)
+            | ExprKind::BigInt(_)
             | ExprKind::Real(_)
             | ExprKind::Float(_)
             | ExprKind::Str(_)

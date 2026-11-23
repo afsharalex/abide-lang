@@ -2924,6 +2924,7 @@ fn encode_prop_match_value(
 fn encode_prop_lit_value(value: &crate::ir::types::LitVal) -> Result<SmtValue, String> {
     match value {
         crate::ir::types::LitVal::Int { value } => Ok(smt::int_val(*value)),
+        crate::ir::types::LitVal::BigInt { value } => Ok(smt::big_int_val(value)),
         crate::ir::types::LitVal::Bool { value } => Ok(smt::bool_val(*value)),
         crate::ir::types::LitVal::Real { value } => Ok(smt::real_literal(*value)),
         // `float` is IEEE-754 binary64, a distinct sort from `real` (DDR-059).

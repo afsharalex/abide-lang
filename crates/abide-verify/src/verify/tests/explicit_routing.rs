@@ -88,10 +88,13 @@ fn assert_exhaustive_route_declined(entity: bool, constrained: bool) {
         &vctx,
         &defs,
         &ir.verifies[0],
-        &VerifyConfig::default(),
-        // An expired deadline makes accidentally entering search fail immediately.
-        // Unsupported exhaustive domains must decline before search starts.
-        Some(std::time::Instant::now()),
+        &VerifyConfig {
+            unbounded_only: true,
+            ..VerifyConfig::default()
+        },
+        // Search may try concrete integer states, but must decline this growing
+        // graph at its work budget, never confuse initialization with finiteness.
+        Some(std::time::Instant::now() + std::time::Duration::from_secs(10)),
     );
     assert!(
         result.is_none(),

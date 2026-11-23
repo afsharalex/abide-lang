@@ -142,7 +142,7 @@ system SequenceRun {
 }
 
 #[test]
-fn cli_simulation_matches_shared_vm_cases_with_machine_integer_inputs() {
+fn cli_simulation_matches_all_shared_vm_cases() {
     let cases: Value = serde_json::from_str(include_str!("fixtures/vm/cases.json")).unwrap();
     let seq = |values: Vec<String>| format!("Seq({})", values.join(", "));
     let ints = |values: &Value, reverse: bool| {
@@ -150,7 +150,7 @@ fn cli_simulation_matches_shared_vm_cases_with_machine_integer_inputs() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|v| v.as_i64().unwrap().to_string())
+            .map(ToString::to_string)
             .collect::<Vec<_>>();
         if reverse {
             values.reverse();
@@ -160,10 +160,6 @@ fn cli_simulation_matches_shared_vm_cases_with_machine_integer_inputs() {
     let mut checked = 0;
     for (reset, collection) in [(false, "cases"), (true, "resetCases")] {
         for case in cases[collection].as_array().unwrap() {
-            // Exact arbitrary integers have their own pending acceptance gate.
-            if case["name"] == "big_integer" {
-                continue;
-            }
             let program = case["program"].as_array().unwrap();
             let code = seq(program
                 .iter()
@@ -173,8 +169,7 @@ fn cli_simulation_matches_shared_vm_cases_with_machine_integer_inputs() {
                 .iter()
                 .map(|op| {
                     op.get("value")
-                        .map_or(0, |v| v.as_i64().unwrap())
-                        .to_string()
+                        .map_or_else(|| "0".to_owned(), ToString::to_string)
                 })
                 .collect());
             let initial = &case["initial"];
@@ -203,7 +198,7 @@ fn cli_simulation_matches_shared_vm_cases_with_machine_integer_inputs() {
             }
         }
     }
-    assert_eq!(checked, 21);
+    assert_eq!(checked, 22);
 }
 
 fn run_vm_scenario(
@@ -284,7 +279,7 @@ fn assert_vm_result(result: &SimulationResult, case: &Value, expected: &Value, r
             .as_array()
             .unwrap()
             .iter()
-            .map(|v| WitnessValue::Int(v.as_i64().unwrap()))
+            .map(|v| WitnessValue::from_integer(v.to_string().parse().unwrap()))
             .collect::<Vec<_>>();
         if reverse {
             values.reverse();

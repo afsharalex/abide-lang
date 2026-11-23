@@ -359,6 +359,7 @@ fn render_witness_value(value: &op::WitnessValue) -> String {
     match value {
         op::WitnessValue::Unknown => "?".to_owned(),
         op::WitnessValue::Int(v) => v.to_string(),
+        op::WitnessValue::BigInt(v) => v.to_string(),
         op::WitnessValue::Bool(v) => v.to_string(),
         op::WitnessValue::Real(v)
         | op::WitnessValue::Float(v)
