@@ -511,14 +511,19 @@ pub(in crate::verify::ic3) fn guard_to_smt_two_slots_scoped(
             let inner = guard_to_smt_two_slots_scoped(operand, ctx, locals, entity_locals)?;
             Ok(format!("(not {inner})"))
         }
+        IRExpr::UnOp { op, operand, .. } if op == "OpNeg" => {
+            let inner = guard_to_smt_two_slots_scoped(operand, ctx, locals, entity_locals)?;
+            Ok(format!("(- {inner})"))
+        }
         IRExpr::Lit { value, .. } => match value {
             LitVal::Int { value } => {
                 if *value < 0 {
-                    Ok(format!("(- {})", -value))
+                    Ok(format!("(- {})", value.unsigned_abs()))
                 } else {
                     Ok(value.to_string())
                 }
             }
+            LitVal::BigInt { value } => Ok(value.to_smtlib()),
             _ => Err("unsupported literal in inter-entity property".to_owned()),
         },
         IRExpr::Ctor {

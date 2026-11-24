@@ -733,16 +733,24 @@ pub(in crate::verify::ic3) fn guard_to_smt_sys_two_scoped(
             let inner = guard_to_smt_sys_two_scoped(operand, ctx, locals)?;
             Ok(format!("(not {inner})"))
         }
+        IRExpr::UnOp { op, operand, .. } if op == "OpNeg" => {
+            let inner = guard_to_smt_sys_two_scoped(operand, ctx, locals)?;
+            Ok(format!("(- {inner})"))
+        }
         IRExpr::Lit {
             value: LitVal::Int { value },
             ..
         } => {
             if *value < 0 {
-                Ok(format!("(- {})", -value))
+                Ok(format!("(- {})", value.unsigned_abs()))
             } else {
                 Ok(value.to_string())
             }
         }
+        IRExpr::Lit {
+            value: LitVal::BigInt { value },
+            ..
+        } => Ok(value.to_smtlib()),
         IRExpr::Ctor {
             enum_name,
             ctor,

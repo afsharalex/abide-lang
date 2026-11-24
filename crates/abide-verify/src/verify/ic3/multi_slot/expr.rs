@@ -124,7 +124,7 @@ pub(in crate::verify::ic3) fn expr_to_smt_scoped(
         IRExpr::Lit { value, .. } => match value {
             LitVal::Int { value } => {
                 if *value < 0 {
-                    Ok(format!("(- {})", -value))
+                    Ok(format!("(- {})", value.unsigned_abs()))
                 } else {
                     Ok(value.to_string())
                 }

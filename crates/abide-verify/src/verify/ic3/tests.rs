@@ -3,6 +3,75 @@ use crate::ir::types::*;
 use crate::verify::context::VerifyContext;
 use crate::verify::unsupported_corpus;
 
+#[test]
+fn ic3_specialized_literal_translators_preserve_signed_boundaries() {
+    let (entity, types) = make_simple_entity();
+    let ir = make_ir_for_entity(&entity, types);
+    let vctx = VerifyContext::from_ir(&ir);
+    let two = Ic3TwoSlotPropertyCtx {
+        entity: &entity,
+        vctx: &vctx,
+        left: Ic3SlotBinding {
+            var: "lhs",
+            slot: 0,
+        },
+        right: Ic3SlotBinding {
+            var: "rhs",
+            slot: 1,
+        },
+        n_slots: 2,
+    };
+    let system = Ic3SystemTwoSlotCtx {
+        left: Ic3SystemSlotCtx {
+            entity: &entity,
+            ent_name: "Order",
+            slot: 0,
+            var: "lhs",
+        },
+        right: Ic3SystemSlotCtx {
+            entity: &entity,
+            ent_name: "Order",
+            slot: 1,
+            var: "rhs",
+        },
+        vctx: &vctx,
+    };
+    let cases = [
+        (LitVal::Int { value: i64::MIN }, "(- 9223372036854775808)"),
+        (
+            LitVal::BigInt {
+                value: "18446744073709551616".parse().unwrap(),
+            },
+            "18446744073709551616",
+        ),
+        (
+            LitVal::BigInt {
+                value: "-18446744073709551616".parse().unwrap(),
+            },
+            "(- 18446744073709551616)",
+        ),
+    ];
+    for (value, expected) in cases {
+        let expr = IRExpr::Lit {
+            ty: IRType::Int,
+            value,
+            span: None,
+        };
+        assert_eq!(expr_to_smt(&expr, &entity, &vctx).unwrap(), expected);
+        assert_eq!(guard_to_smt_two_slots(&expr, two).unwrap(), expected);
+        assert_eq!(guard_to_smt_sys_two(&expr, system).unwrap(), expected);
+        let negated = IRExpr::UnOp {
+            op: "OpNeg".to_owned(),
+            operand: Box::new(expr),
+            ty: IRType::Int,
+            span: None,
+        };
+        let expected = format!("(- {expected})");
+        assert_eq!(guard_to_smt_two_slots(&negated, two).unwrap(), expected);
+        assert_eq!(guard_to_smt_sys_two(&negated, system).unwrap(), expected);
+    }
+}
+
 const UNBOUNDED_PROOF_TEST_ENV: &str = "ABIDE_RUN_UNBOUNDED_PROOF_TESTS";
 
 #[test]
