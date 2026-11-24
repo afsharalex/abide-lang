@@ -72,11 +72,11 @@ fn cli_proves_general_vm_run_refinement_and_termination() {
 fn cli_rejects_vm_run_that_discards_the_final_state() {
     let source = vm_source().replace(
         "  answer\n}",
-        r#"  VMState {
+        r"  VMState {
       code: answer.code, operands: answer.operands, pc: answer.pc,
       stack: Seq(), output: Seq(), stopped: answer.stopped, ok: answer.ok
     }
-}"#,
+}",
     );
     assert_ne!(source, vm_source());
     for solver in ["z3", "cvc5"] {

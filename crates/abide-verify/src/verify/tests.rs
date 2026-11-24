@@ -21260,6 +21260,62 @@ fn fn_contract_mixed_branch_assignment_updates_result() {
 }
 
 #[test]
+fn imperative_call_preconditions_cover_initializers_assignments_and_loop_bodies() {
+    for body in [
+        "var x = positive(0)\nx",
+        "var x = 1\nx = positive(0)\nx",
+        "var x = 0\nwhile x < 1 invariant x >= 0 and x <= 1 decreases 1 - x { positive(0)\nx = x + 1 }\nx",
+        "n = 0\npositive(n)",
+    ] {
+        let source = format!("module Calls\nfn positive(x: int): int requires x > 0 ensures result == x {{ x }}\nfn caller(n: int): int requires n > 0 ensures true {{ {body} }}");
+        let ir = lower_source_file("imperative_calls.ab", &source);
+        let results = verify_all(&ir, &VerifyConfig::default());
+        assert!(results.iter().any(|r| matches!(r, VerificationResult::Unprovable { name, hint, .. } if name == "fn_caller" && hint.contains("precondition"))), "body: {body}\n{results:#?}");
+    }
+}
+
+#[test]
+fn imperative_call_preconditions_cover_loop_conditions() {
+    let ir = lower_source_file(
+        "condition.ab",
+        r#"
+module Calls
+fn stopped(n: int): bool requires n > 0 ensures not result { false }
+fn caller(): int ensures result == 0 {
+ var n = 0
+ while stopped(0) invariant n == 0 decreases 1 { n = 0 }
+ n
+}
+"#,
+    );
+    let results = verify_all(&ir, &VerifyConfig::default());
+    assert!(results.iter().any(|r| matches!(r, VerificationResult::Unprovable {name, hint, ..} if name == "fn_caller" && hint.contains("precondition"))), "{results:#?}");
+}
+
+#[test]
+fn imperative_call_preconditions_use_post_loop_facts() {
+    let ir = lower_source_file(
+        "post_loop.ab",
+        r#"
+module Calls
+fn positive(x: int): int requires x > 0 ensures result == x { x }
+fn caller(): int ensures result == 1 {
+ var x = 0
+ while x < 1 invariant x >= 0 and x <= 1 decreases 1 - x { x = x + 1 }
+ positive(x)
+}
+"#,
+    );
+    let results = verify_all(&ir, &VerifyConfig::default());
+    assert!(
+        results.iter().any(
+            |r| matches!(r, VerificationResult::FnContractProved { name, .. } if name == "caller")
+        ),
+        "{results:#?}"
+    );
+}
+
+#[test]
 fn recursive_callee_equations_are_congruent_and_domain_guarded() {
     let mut ir = lower_source_file(
         "recursive_calls.ab",

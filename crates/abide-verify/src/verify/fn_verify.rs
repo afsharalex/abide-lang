@@ -410,12 +410,14 @@ pub(super) fn verify_single_fn_contract(
         env.insert(name.clone(), var);
     }
 
-    // Assert requires as assumptions
+    // Freeze requires in the entry environment: parameters may later mutate.
+    let mut entry_assumptions = Vec::new();
     for req in &func.requires {
         let req_val =
             encode_pure_expr(req, &env, vctx, defs).map_err(FnContractError::EncodingError)?;
         let req_bool = req_val.to_bool().map_err(FnContractError::EncodingError)?;
         solver.assert(&req_bool);
+        entry_assumptions.push(req_bool);
     }
 
     // Encode the body using the imperative-aware encoder.
@@ -426,8 +428,8 @@ pub(super) fn verify_single_fn_contract(
     // - Updates env with fresh post-loop variables
     let mut solver_constraints = Vec::new();
     let body_ctx = FnBodyCtx {
-        fn_requires: &func.requires,
-        extra_assumptions: &[],
+        fn_requires: &[],
+        extra_assumptions: &entry_assumptions,
         self_fn: Some(func),
         vctx,
         defs,
@@ -519,6 +521,19 @@ pub(super) fn encode_fn_body(
     solver_constraints: &mut Vec<Bool>,
     ctx: FnBodyCtx<'_>,
 ) -> Result<SmtValue, FnContractError> {
+    // Previously established facts refer to their symbolic state, so they
+    // remain valid after assignments without reinterpreting old expressions.
+    let facts: Vec<_> = ctx
+        .extra_assumptions
+        .iter()
+        .chain(solver_constraints.iter())
+        .cloned()
+        .collect();
+    let ctx = FnBodyCtx {
+        extra_assumptions: &facts,
+        ..ctx
+    };
+    let precheck = ctx.precheck();
     match expr {
         // Lam: peel off the lambda, bind the param, recurse
         IRExpr::Lam {
@@ -538,7 +553,7 @@ pub(super) fn encode_fn_body(
         IRExpr::VarDecl {
             name, init, rest, ..
         } => {
-            let val = encode_pure_expr(init, env, ctx.vctx, ctx.defs)
+            let val = encode_pure_expr_checked(init, env, ctx.vctx, ctx.defs, &precheck)
                 .map_err(FnContractError::EncodingError)?;
             env.insert(name.clone(), val);
             encode_fn_body(rest, env, solver_constraints, ctx)
@@ -581,7 +596,7 @@ pub(super) fn encode_fn_body(
             op, left, right, ..
         } if op == "OpAssign" && matches!(left.as_ref(), IRExpr::Var { .. }) => {
             if let IRExpr::Var { name, .. } = left.as_ref() {
-                let val = encode_pure_expr(right, env, ctx.vctx, ctx.defs)
+                let val = encode_pure_expr_checked(right, env, ctx.vctx, ctx.defs, &precheck)
                     .map_err(FnContractError::EncodingError)?;
                 env.insert(name.clone(), val);
             }
@@ -619,8 +634,9 @@ pub(super) fn encode_fn_body(
             expr: assert_expr,
             span,
         } => {
-            let assert_val = encode_pure_expr(assert_expr, env, ctx.vctx, ctx.defs)
-                .map_err(FnContractError::EncodingError)?;
+            let assert_val =
+                encode_pure_expr_checked(assert_expr, env, ctx.vctx, ctx.defs, &precheck)
+                    .map_err(FnContractError::EncodingError)?;
             let assert_bool = assert_val
                 .to_bool()
                 .map_err(FnContractError::EncodingError)?;
@@ -665,8 +681,9 @@ pub(super) fn encode_fn_body(
         IRExpr::Assume {
             expr: assume_expr, ..
         } => {
-            let assume_val = encode_pure_expr(assume_expr, env, ctx.vctx, ctx.defs)
-                .map_err(FnContractError::EncodingError)?;
+            let assume_val =
+                encode_pure_expr_checked(assume_expr, env, ctx.vctx, ctx.defs, &precheck)
+                    .map_err(FnContractError::EncodingError)?;
             let assume_bool = assume_val
                 .to_bool()
                 .map_err(FnContractError::EncodingError)?;
@@ -890,9 +907,15 @@ fn verify_loop_preservation(
         inner_assumptions.push(inv_bool);
     }
 
-    // Assume condition holds (we're inside the loop)
-    let cond_val = encode_pure_expr(cond, &pre_env, ctx.vctx, ctx.defs)
-        .map_err(FnContractError::EncodingError)?;
+    // Evaluating the condition must be valid even when its result is false.
+    // Check its calls before assuming the condition for the body.
+    let precheck = PrecheckCtx {
+        fn_requires: ctx.fn_requires,
+        extra_assumptions: &inner_assumptions,
+        self_fn: None,
+    };
+    let cond_val = encode_pure_expr_checked(cond, &pre_env, ctx.vctx, ctx.defs, &precheck)
+        .map_err(FnContractError::from)?;
     let cond_bool = cond_val.to_bool().map_err(FnContractError::EncodingError)?;
     vc_solver.assert(&cond_bool);
     inner_assumptions.push(cond_bool);
@@ -1107,6 +1130,17 @@ fn execute_loop_body(
     vctx: &VerifyContext,
     defs: &defenv::DefEnv,
 ) -> Result<(), FnContractError> {
+    let facts: Vec<_> = assumptions
+        .iter()
+        .chain(constraints.iter())
+        .cloned()
+        .collect();
+    let assumptions = facts.as_slice();
+    let precheck = PrecheckCtx {
+        fn_requires: &[],
+        extra_assumptions: assumptions,
+        self_fn: None,
+    };
     match body {
         IRExpr::Block { exprs, .. } => {
             for e in exprs {
@@ -1118,8 +1152,8 @@ fn execute_loop_body(
         IRExpr::VarDecl {
             name, init, rest, ..
         } => {
-            let val =
-                encode_pure_expr(init, env, vctx, defs).map_err(FnContractError::EncodingError)?;
+            let val = encode_pure_expr_checked(init, env, vctx, defs, &precheck)
+                .map_err(FnContractError::EncodingError)?;
             env.insert(name.clone(), val);
             execute_loop_body(rest, env, constraints, assumptions, vctx, defs)
         }
@@ -1130,7 +1164,7 @@ fn execute_loop_body(
             op, left, right, ..
         } if op == "OpAssign" => {
             if let IRExpr::Var { name, .. } = left.as_ref() {
-                let val = encode_pure_expr(right, env, vctx, defs)
+                let val = encode_pure_expr_checked(right, env, vctx, defs, &precheck)
                     .map_err(FnContractError::EncodingError)?;
                 env.insert(name.clone(), val);
                 Ok(())
@@ -1147,8 +1181,8 @@ fn execute_loop_body(
             else_body,
             ..
         } => {
-            let cond_val =
-                encode_pure_expr(cond, env, vctx, defs).map_err(FnContractError::EncodingError)?;
+            let cond_val = encode_pure_expr_checked(cond, env, vctx, defs, &precheck)
+                .map_err(FnContractError::EncodingError)?;
             let cond_bool = cond_val.to_bool().map_err(FnContractError::EncodingError)?;
 
             // Then-branch: collect constraints separately, guard with cond
@@ -1274,7 +1308,7 @@ fn execute_loop_body(
             expr: assert_expr,
             span,
         } => {
-            let assert_val = encode_pure_expr(assert_expr, env, vctx, defs)
+            let assert_val = encode_pure_expr_checked(assert_expr, env, vctx, defs, &precheck)
                 .map_err(FnContractError::EncodingError)?;
             let assert_bool = assert_val
                 .to_bool()
@@ -1309,7 +1343,7 @@ fn execute_loop_body(
         IRExpr::Assume {
             expr: assume_expr, ..
         } => {
-            let assume_val = encode_pure_expr(assume_expr, env, vctx, defs)
+            let assume_val = encode_pure_expr_checked(assume_expr, env, vctx, defs, &precheck)
                 .map_err(FnContractError::EncodingError)?;
             let assume_bool = assume_val
                 .to_bool()
@@ -1318,8 +1352,10 @@ fn execute_loop_body(
             Ok(())
         }
 
-        // Ignore other expressions in the body (pure, no side effects — correct to drop)
-        _ => Ok(()),
+        // A discarded value still evaluates its calls and must meet their domains.
+        _ => encode_pure_expr_checked(body, env, vctx, defs, &precheck)
+            .map(|_| ())
+            .map_err(FnContractError::from),
     }
 }
 
@@ -1783,8 +1819,8 @@ pub(super) fn encode_imperative_if_else(
     solver_constraints: &mut Vec<Bool>,
     ctx: FnBodyCtx<'_>,
 ) -> Result<SmtValue, FnContractError> {
-    let cond_val =
-        encode_pure_expr(cond, env, ctx.vctx, ctx.defs).map_err(FnContractError::EncodingError)?;
+    let cond_val = encode_pure_expr_checked(cond, env, ctx.vctx, ctx.defs, &ctx.precheck())
+        .map_err(FnContractError::EncodingError)?;
     let cond_bool = cond_val.to_bool().map_err(FnContractError::EncodingError)?;
 
     // Then-branch: condition is known true → add it as assumption.
