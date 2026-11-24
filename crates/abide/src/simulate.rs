@@ -448,6 +448,37 @@ struct CommandCandidate {
     params: BTreeMap<String, WitnessValue>,
 }
 
+/// Expected disabledness is separate from an evaluator/implementation failure.
+/// Candidate probing may discard only the former.
+#[derive(Debug)]
+enum ExecutionError {
+    Disabled(String),
+    Evaluation(String),
+}
+
+impl From<String> for ExecutionError {
+    fn from(reason: String) -> Self {
+        Self::Evaluation(reason)
+    }
+}
+
+impl std::fmt::Display for ExecutionError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Disabled(reason) | Self::Evaluation(reason) => formatter.write_str(reason),
+        }
+    }
+}
+
+impl ExecutionError {
+    fn in_command(self, system: &str, command: &str) -> Self {
+        match self {
+            Self::Disabled(reason) => Self::Disabled(format!("{system}::{command}: {reason}")),
+            Self::Evaluation(reason) => Self::Evaluation(format!("{system}::{command}: {reason}")),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct AtomicCapture {
     atomic_step: op::AtomicStep,
@@ -650,8 +681,12 @@ impl<'a> Runtime<'a> {
                     };
                     if self.eval_bool(&step.guard, &env)? {
                         let mut probe = self.clone();
-                        if probe.execute_step(system, step, &params, false).is_err() {
-                            continue;
+                        match probe.execute_step(system, step, &params, false) {
+                            Ok(_) => {}
+                            Err(ExecutionError::Disabled(_)) => continue,
+                            Err(error @ ExecutionError::Evaluation(_)) => {
+                                return Err(error.to_string())
+                            }
                         }
                         if !probe.state_satisfies_extern_assumptions()? {
                             continue;
@@ -887,7 +922,9 @@ impl<'a> Runtime<'a> {
                 )
             })?;
 
-        let capture = self.execute_step(system, step, &candidate.params, true)?;
+        let capture = self
+            .execute_step(system, step, &candidate.params, true)
+            .map_err(|error| error.to_string())?;
         if !self.state_satisfies_extern_assumptions()? {
             return Err(
                 "extern assume expression is not satisfied after simulation step".to_owned(),
@@ -908,14 +945,16 @@ impl<'a> Runtime<'a> {
         step: &IRSystemAction,
         params: &BTreeMap<String, WitnessValue>,
         top_level: bool,
-    ) -> Result<AtomicCapture, String> {
+    ) -> Result<AtomicCapture, ExecutionError> {
         // Nested delegation belongs to the same atomic event. Restore the read
         // scope on both success and error so candidate probes cannot leak it.
         let owns_snapshot = self.command_pre_state.is_none();
         if owns_snapshot {
             self.command_pre_state = Some(std::sync::Arc::new(self.state.clone()));
         }
-        let result = self.execute_step_body(system, step, params, top_level);
+        let result = self
+            .execute_step_body(system, step, params, top_level)
+            .map_err(|error| error.in_command(&system.name, &step.name));
         if owns_snapshot {
             self.command_pre_state = None;
         }
@@ -928,14 +967,14 @@ impl<'a> Runtime<'a> {
         step: &IRSystemAction,
         params: &BTreeMap<String, WitnessValue>,
         top_level: bool,
-    ) -> Result<AtomicCapture, String> {
+    ) -> Result<AtomicCapture, ExecutionError> {
         let mut locals = params.clone();
         let env = Self::eval_env(&system.name, None, &locals);
         if !self.eval_bool(&step.guard, &env)? {
-            return Err(format!(
+            return Err(ExecutionError::Disabled(format!(
                 "step guard became false during execution: {}::{}",
                 system.name, step.name
-            ));
+            )));
         }
 
         let step_id = AtomicStepId::new(format!(
@@ -1004,7 +1043,7 @@ impl<'a> Runtime<'a> {
         ctx: ActionExecutionCtx<'_>,
         locals: &mut BTreeMap<String, WitnessValue>,
         effects: &mut ActionEffects<'_>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ExecutionError> {
         match action {
             IRAction::Choose { .. } => self.execute_choose_action(action, ctx, locals, effects),
             IRAction::ForAll { .. } => self.execute_forall_action(action, ctx, locals, effects),
@@ -1026,10 +1065,11 @@ impl<'a> Runtime<'a> {
                 let slot = match target_value {
                     WitnessValue::SlotRef(slot) => slot.clone(),
                     other => {
-                        return Err(format!(
+                        return Err((format!(
                             "apply target `{target}` must be an entity slot, found {}",
                             render_value(other)
                         ))
+                        .into())
                     }
                 };
                 let env = Self::eval_env(ctx.current_system, ctx.current_slot, locals);
@@ -1054,7 +1094,7 @@ impl<'a> Runtime<'a> {
         ctx: ActionExecutionCtx<'_>,
         locals: &BTreeMap<String, WitnessValue>,
         effects: &mut ActionEffects<'_>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ExecutionError> {
         let IRAction::Choose {
             var,
             entity,
@@ -1062,23 +1102,28 @@ impl<'a> Runtime<'a> {
             ops,
         } = action
         else {
-            return Err("internal simulation error: expected choose action".to_owned());
+            return Err(("internal simulation error: expected choose action".to_owned()).into());
         };
-        let candidates = self
-            .active_slots_for_entity(ctx.system, entity)
-            .into_iter()
-            .filter(|slot| {
-                let mut local_locals = locals.clone();
-                local_locals.insert(var.to_owned(), WitnessValue::SlotRef(slot.clone()));
-                let local_env = Self::eval_env(ctx.current_system, None, &local_locals);
-                self.eval_bool(filter, &local_env).unwrap_or(false)
-            })
-            .collect::<Vec<_>>();
+        let mut candidates = Vec::new();
+        for slot in self.active_slots_for_entity(ctx.system, entity) {
+            let mut local_locals = locals.clone();
+            local_locals.insert(var.to_owned(), WitnessValue::SlotRef(slot.clone()));
+            let local_env = Self::eval_env(ctx.current_system, None, &local_locals);
+            let matches = self.eval_bool(filter, &local_env).map_err(|reason| {
+                ExecutionError::Evaluation(format!(
+                    "choose `{var}: {entity}` in {}: {reason}",
+                    ctx.current_system
+                ))
+            })?;
+            if matches {
+                candidates.push(slot);
+            }
+        }
         if candidates.is_empty() {
-            return Err(format!(
+            return Err(ExecutionError::Disabled(format!(
                 "choose `{var}: {entity}` found no active matching slot in {}::{}",
                 ctx.system.name, ctx.current_system
-            ));
+            )));
         }
         let selected = candidates[self.rng.next_index(candidates.len())].clone();
         effects.choices.push(Choice::Choose {
@@ -1103,9 +1148,9 @@ impl<'a> Runtime<'a> {
         ctx: ActionExecutionCtx<'_>,
         locals: &BTreeMap<String, WitnessValue>,
         effects: &mut ActionEffects<'_>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ExecutionError> {
         let IRAction::ForAll { var, entity, ops } = action else {
-            return Err("internal simulation error: expected forall action".to_owned());
+            return Err(("internal simulation error: expected forall action".to_owned()).into());
         };
         let iterated = self.active_slots_for_entity(ctx.system, entity);
         effects.choices.push(Choice::ForAll {
@@ -1132,14 +1177,16 @@ impl<'a> Runtime<'a> {
         ctx: ActionExecutionCtx<'_>,
         locals: &BTreeMap<String, WitnessValue>,
         effects: &mut ActionEffects<'_>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ExecutionError> {
         let IRAction::CrossCall {
             system: target_system,
             command,
             args,
         } = action
         else {
-            return Err("internal simulation error: expected cross-call action".to_owned());
+            return Err(
+                ("internal simulation error: expected cross-call action".to_owned()).into(),
+            );
         };
         let capture = self.execute_cross_call(
             target_system,
@@ -1150,6 +1197,7 @@ impl<'a> Runtime<'a> {
             locals,
         )?;
         Self::record_cross_call_observations(target_system, command, &capture, effects.observations)
+            .map_err(Into::into)
     }
 
     fn execute_let_cross_call_action(
@@ -1158,7 +1206,7 @@ impl<'a> Runtime<'a> {
         ctx: ActionExecutionCtx<'_>,
         locals: &mut BTreeMap<String, WitnessValue>,
         effects: &mut ActionEffects<'_>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ExecutionError> {
         let IRAction::LetCrossCall {
             name,
             system: target_system,
@@ -1166,7 +1214,9 @@ impl<'a> Runtime<'a> {
             args,
         } = action
         else {
-            return Err("internal simulation error: expected let cross-call action".to_owned());
+            return Err(
+                ("internal simulation error: expected let cross-call action".to_owned()).into(),
+            );
         };
         let capture = self.execute_cross_call(
             target_system,
@@ -1192,9 +1242,9 @@ impl<'a> Runtime<'a> {
         ctx: ActionExecutionCtx<'_>,
         locals: &BTreeMap<String, WitnessValue>,
         effects: &mut ActionEffects<'_>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ExecutionError> {
         let IRAction::Match { scrutinee, arms } = action else {
-            return Err("internal simulation error: expected match action".to_owned());
+            return Err(("internal simulation error: expected match action".to_owned()).into());
         };
         let scrutinee_value = self.eval_action_match_scrutinee(scrutinee, ctx, locals, effects)?;
         let (locals, body) = self
@@ -1221,12 +1271,11 @@ impl<'a> Runtime<'a> {
         ctx: ActionExecutionCtx<'_>,
         locals: &BTreeMap<String, WitnessValue>,
         effects: &mut ActionEffects<'_>,
-    ) -> Result<WitnessValue, String> {
+    ) -> Result<WitnessValue, ExecutionError> {
         match scrutinee {
-            IRActionMatchScrutinee::Var { name } => locals
-                .get(name)
-                .cloned()
-                .ok_or_else(|| format!("unknown match scrutinee `{name}`")),
+            IRActionMatchScrutinee::Var { name } => locals.get(name).cloned().ok_or_else(|| {
+                ExecutionError::Evaluation(format!("unknown match scrutinee `{name}`"))
+            }),
             IRActionMatchScrutinee::CrossCall {
                 system: target_system,
                 command,
@@ -1257,9 +1306,11 @@ impl<'a> Runtime<'a> {
         ctx: ActionExecutionCtx<'_>,
         locals: &mut BTreeMap<String, WitnessValue>,
         effects: &mut ActionEffects<'_>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ExecutionError> {
         let IRAction::ExprStmt { expr } = action else {
-            return Err("internal simulation error: expected expr statement action".to_owned());
+            return Err(
+                ("internal simulation error: expected expr statement action".to_owned()).into(),
+            );
         };
         if self.try_execute_assignment(expr, ctx.current_system, ctx.current_slot, locals)? {
             return Ok(());
@@ -1280,7 +1331,7 @@ impl<'a> Runtime<'a> {
         current_system: &str,
         current_slot: Option<&EntitySlotRef>,
         locals: &BTreeMap<String, WitnessValue>,
-    ) -> Result<AtomicCapture, String> {
+    ) -> Result<AtomicCapture, ExecutionError> {
         let env = Self::eval_env(current_system, current_slot, locals);
         let params = self.eval_call_args(target_system, command, args, &env)?;
         let target = self
@@ -1294,9 +1345,9 @@ impl<'a> Runtime<'a> {
             .filter(|step| step.name == command)
             .collect::<Vec<_>>();
         if steps.is_empty() {
-            return Err(format!(
-                "unknown cross-call command `{target_system}::{command}`"
-            ));
+            return Err(
+                (format!("unknown cross-call command `{target_system}::{command}`")).into(),
+            );
         }
         let mut executable_steps = Vec::new();
         for step in steps {
@@ -1305,16 +1356,20 @@ impl<'a> Runtime<'a> {
                 continue;
             }
             let mut probe = self.clone();
-            if probe.execute_step(target, step, &params, false).is_ok()
-                && probe.state_satisfies_extern_assumptions()?
-            {
-                executable_steps.push(step);
+            match probe.execute_step(target, step, &params, false) {
+                Ok(_) => {
+                    if probe.state_satisfies_extern_assumptions()? {
+                        executable_steps.push(step);
+                    }
+                }
+                Err(ExecutionError::Disabled(_)) => {}
+                Err(error @ ExecutionError::Evaluation(_)) => return Err(error),
             }
         }
         if executable_steps.is_empty() {
-            return Err(format!(
+            return Err(ExecutionError::Disabled(format!(
                 "cross-call command `{target_system}::{command}` has no executable outcome"
-            ));
+            )));
         }
         let selected_index = self.rng.next_index(executable_steps.len());
         let step = executable_steps[selected_index];
@@ -1462,7 +1517,7 @@ impl<'a> Runtime<'a> {
         entity_name: &str,
         fields: &[IRCreateField],
         env: &EvalEnv<'_>,
-    ) -> Result<EntitySlotRef, String> {
+    ) -> Result<EntitySlotRef, ExecutionError> {
         let entity = self
             .entities
             .get(entity_name)
@@ -1481,10 +1536,9 @@ impl<'a> Runtime<'a> {
             .entity_slots
             .get_mut(entity_name)
             .ok_or_else(|| format!("entity `{entity_name}` is not in simulation scope"))?;
-        let slot_index = slots
-            .iter()
-            .position(|slot| !slot.active)
-            .ok_or_else(|| format!("no inactive slot available for `{entity_name}`"))?;
+        let slot_index = slots.iter().position(|slot| !slot.active).ok_or_else(|| {
+            ExecutionError::Disabled(format!("no inactive slot available for `{entity_name}`"))
+        })?;
         let slot = slots
             .get_mut(slot_index)
             .ok_or_else(|| format!("missing slot {slot_index} for `{entity_name}`"))?;
@@ -1501,7 +1555,7 @@ impl<'a> Runtime<'a> {
         refs: &[String],
         args: &[IRExpr],
         env: &EvalEnv<'_>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ExecutionError> {
         let entity = self
             .entities
             .get(slot.entity())
@@ -1532,12 +1586,12 @@ impl<'a> Runtime<'a> {
         let mut action_runtime = self.clone();
         action_runtime.command_pre_state = None;
         if !action_runtime.eval_bool(&transition.guard, &local_env)? {
-            return Err(format!(
+            return Err(ExecutionError::Disabled(format!(
                 "entity transition guard failed for {}[{}].{}",
                 slot.entity(),
                 slot.slot(),
                 transition_name
-            ));
+            )));
         }
 
         let new_values = transition
@@ -1659,6 +1713,28 @@ impl<'a> Runtime<'a> {
         }
     }
 
+    fn eval_binary_expr(
+        &self,
+        op: &str,
+        left: &IRExpr,
+        right: &IRExpr,
+        env: &EvalEnv<'_>,
+    ) -> Result<WitnessValue, String> {
+        let left = self.eval_expr(left, env)?;
+        match (op, &left) {
+            ("and" | "&&" | "OpAnd", WitnessValue::Bool(false)) => {
+                return Ok(WitnessValue::Bool(false));
+            }
+            ("or" | "||" | "OpOr", WitnessValue::Bool(true))
+            | ("implies" | "=>" | "OpImplies", WitnessValue::Bool(false)) => {
+                return Ok(WitnessValue::Bool(true));
+            }
+            _ => {}
+        }
+        let right = self.eval_expr(right, env)?;
+        eval_binop(op, &left, &right)
+    }
+
     fn eval_expr(&self, expr: &IRExpr, env: &EvalEnv<'_>) -> Result<WitnessValue, String> {
         match expr {
             IRExpr::Lit { value, .. } => Ok(match value {
@@ -1678,11 +1754,7 @@ impl<'a> Runtime<'a> {
             } => self.eval_ctor_expr(enum_name, ctor, args, env),
             IRExpr::BinOp {
                 op, left, right, ..
-            } => {
-                let left = self.eval_expr(left, env)?;
-                let right = self.eval_expr(right, env)?;
-                eval_binop(op, &left, &right)
-            }
+            } => self.eval_binary_expr(op, left, right, env),
             IRExpr::UnOp { op, operand, .. } => {
                 let operand = self.eval_expr(operand, env)?;
                 eval_unop(op, &operand)
@@ -3144,6 +3216,129 @@ mod tests {
         let mut file = std::fs::File::create(&path).expect("create source");
         write!(file, "{src}").expect("write source");
         driver::lower_files(std::slice::from_ref(&path)).expect("lower source")
+    }
+
+    #[test]
+    fn choose_evaluation_errors_survive_execution_and_candidate_probing() {
+        for (filter, update) in [("1 / c.zero == 0", "value + 1"), ("true", "1 / zero")] {
+            let lowered = lower_source(&format!(
+                r"
+entity Counter {{
+  zero: int = 0
+  value: int = 0
+  action tick() {{ value' = {update} }}
+}}
+system Demo(counters: Store<Counter>) {{
+  ready: bool = false
+  command initialize() requires not ready {{ create Counter {{}} ready' = true }}
+  command step() requires ready {{ choose c: Counter where {filter} {{ c.tick() }} }}
+}}
+"
+            ));
+            let config = SimulateConfig {
+                slots_per_entity: 1,
+                ..SimulateConfig::default()
+            };
+            let selected = select_systems(&lowered.ir_program, &config).unwrap();
+            let mut runtime = Runtime::new(&lowered.ir_program, config, &selected).unwrap();
+            let candidates = runtime.command_candidates().unwrap();
+            runtime.execute_candidate(&candidates[0]).unwrap();
+            let system = selected[0];
+            let step = system
+                .actions
+                .iter()
+                .find(|step| step.name == "step")
+                .unwrap();
+            let direct = runtime
+                .clone()
+                .execute_step(system, step, &BTreeMap::new(), false);
+            let reason = direct
+                .expect_err("invalid expression must fail")
+                .to_string();
+            assert!(reason.contains("division by zero"), "{reason}");
+            let reason = runtime
+                .command_candidates()
+                .expect_err("invalid commands must not disappear");
+            assert!(reason.contains("division by zero"), "{reason}");
+        }
+    }
+
+    #[test]
+    fn delegated_evaluation_errors_survive_outcome_probing() {
+        let lowered = lower_source(
+            r"
+system Worker {
+  zero: int = 0
+  command fail() { zero' = 1 / zero }
+}
+system Caller { command step() { Worker::fail() } }
+",
+        );
+        let result = simulate_program(
+            &lowered.ir_program,
+            &SimulateConfig {
+                system: Some("Caller".to_owned()),
+                steps: 1,
+                ..SimulateConfig::default()
+            },
+        );
+        let reason = result.expect_err("delegated evaluation failure must propagate");
+        assert!(reason.contains("division by zero"), "{reason}");
+    }
+
+    #[test]
+    fn boolean_guards_short_circuit_only_unreachable_operands() {
+        for (guard, expected) in [
+            ("false and 1 / zero == 0", Some(false)),
+            ("true or 1 / zero == 0", Some(true)),
+            ("false implies 1 / zero == 0", Some(true)),
+            ("true and 1 / zero == 0", None),
+            ("false or 1 / zero == 0", None),
+            ("true implies 1 / zero == 0", None),
+        ] {
+            let lowered = lower_source(&format!(
+                "system Guard {{ zero: int = 0 command step() requires {guard} {{}} }}"
+            ));
+            let config = SimulateConfig::default();
+            let selected = select_systems(&lowered.ir_program, &config).unwrap();
+            let runtime = Runtime::new(&lowered.ir_program, config, &selected).unwrap();
+            let env = EvalEnv {
+                current_system: "Guard",
+                current_slot: None,
+                locals: BTreeMap::new(),
+            };
+            let result = runtime.eval_bool(&selected[0].actions[0].guard, &env);
+            match expected {
+                Some(value) => assert_eq!(result, Ok(value), "{guard}"),
+                None => assert!(
+                    matches!(result, Err(ref reason) if reason.contains("division by zero")),
+                    "{guard}: {result:?}"
+                ),
+            }
+        }
+    }
+
+    #[test]
+    fn expected_disabled_outcomes_remain_deadlocks() {
+        for (source, expected_steps) in [
+            ("entity Item {} system Demo(items: Store<Item>) { command pick() { choose item: Item where true {} } }", 0),
+            ("system Demo { command disabled() requires false {} }", 0),
+            ("entity Item {} system Demo(items: Store<Item>) { command create_item() { create Item {} } }", 1),
+            (r"entity Item { action disabled() requires false {} }
+system Demo(items: Store<Item>) {
+  ready: bool = false
+  command initialize() requires not ready { create Item {} ready' = true }
+  command disabled() requires ready { choose item: Item where true { item.disabled() } }
+}", 1),
+            ("system Worker { command disabled() requires false {} } system Demo { command disabled() { Worker::disabled() } }", 0),
+        ] {
+            let lowered = lower_source(source);
+            let result = simulate_program(&lowered.ir_program, &SimulateConfig {
+                system: Some("Demo".to_owned()), steps: 2, slots_per_entity: 1, ..SimulateConfig::default()
+            }).unwrap();
+            assert_eq!(result.steps_executed, expected_steps, "{source}");
+            assert!(matches!(result.termination, SimulationTermination::Deadlock { .. }), "{result:?}");
+        }
     }
 
     #[test]
