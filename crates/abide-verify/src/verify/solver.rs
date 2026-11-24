@@ -1363,6 +1363,43 @@ fn cvc5_apply_term(ctx: &Cvc5Context, func: &Cvc5Term, args: &[&Cvc5Term]) -> Cv
     ctx.tm.mk_term(cvc5_apply_kind(func), &children)
 }
 
+/// The facade accepts constants to bind, as Z3's `*_const` API does.
+/// CVC5 requires VARIABLE terms and does not bind constants implicitly.
+fn cvc5_binder(
+    ctx: &Cvc5Context,
+    kind: Cvc5Kind,
+    bound: &[&Cvc5Term],
+    body: &Cvc5Term,
+) -> Cvc5Term {
+    if bound.is_empty() && kind != Cvc5Kind::CVC5_KIND_LAMBDA {
+        return body.clone();
+    }
+    let mut originals = Vec::new();
+    let mut replacements = Vec::new();
+    let variables: Vec<_> = bound
+        .iter()
+        .map(|term| match term.kind() {
+            Cvc5Kind::CVC5_KIND_VARIABLE => (*term).clone(),
+            Cvc5Kind::CVC5_KIND_CONSTANT => {
+                let variable = ctx.tm.mk_anonymous_var(term.sort());
+                originals.push((*term).clone());
+                replacements.push(variable.clone());
+                variable
+            }
+            other => panic!("cannot bind non-variable CVC5 term of kind {other:?}"),
+        })
+        .collect();
+    let body = if originals.is_empty() {
+        body.clone()
+    } else {
+        body.substitute_terms(&originals, &replacements)
+    };
+    let variables = ctx
+        .tm
+        .mk_term(Cvc5Kind::CVC5_KIND_VARIABLE_LIST, &variables);
+    ctx.tm.mk_term(kind, &[variables, body])
+}
+
 fn cvc5_bool_term(ctx: &Cvc5Context, kind: Cvc5Kind, args: &[Cvc5Term]) -> Cvc5Term {
     match (kind, args) {
         (Cvc5Kind::CVC5_KIND_AND, []) => return ctx.tm.mk_boolean(true),
@@ -1942,30 +1979,15 @@ impl SolverBackend for Cvc5Backend {
     }
 
     fn forall(ctx: &Self::Context, bound: &[&Self::Dynamic], body: &Self::Bool) -> Self::Bool {
-        let vars = ctx.tm.mk_term(
-            Cvc5Kind::CVC5_KIND_VARIABLE_LIST,
-            &bound.iter().map(|b| (*b).clone()).collect::<Vec<_>>(),
-        );
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_FORALL, &[vars, body.clone()])
+        cvc5_binder(ctx, Cvc5Kind::CVC5_KIND_FORALL, bound, body)
     }
 
     fn exists(ctx: &Self::Context, bound: &[&Self::Dynamic], body: &Self::Bool) -> Self::Bool {
-        let vars = ctx.tm.mk_term(
-            Cvc5Kind::CVC5_KIND_VARIABLE_LIST,
-            &bound.iter().map(|b| (*b).clone()).collect::<Vec<_>>(),
-        );
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_EXISTS, &[vars, body.clone()])
+        cvc5_binder(ctx, Cvc5Kind::CVC5_KIND_EXISTS, bound, body)
     }
 
     fn lambda(ctx: &Self::Context, bound: &[&Self::Dynamic], body: &Self::Dynamic) -> Self::Array {
-        let vars = ctx.tm.mk_term(
-            Cvc5Kind::CVC5_KIND_VARIABLE_LIST,
-            &bound.iter().map(|b| (*b).clone()).collect::<Vec<_>>(),
-        );
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_LAMBDA, &[vars, body.clone()])
+        cvc5_binder(ctx, Cvc5Kind::CVC5_KIND_LAMBDA, bound, body)
     }
 
     fn func_decl_new(
@@ -5254,6 +5276,46 @@ mod tests {
                 let projected_array =
                     RuntimeBackend::dynamic_as_array(ctx, &array_dynamic).expect("array dynamic");
                 assert!(!projected_array.to_string().is_empty());
+            });
+        }
+    }
+
+    #[test]
+    fn runtime_quantifiers_bind_constants_without_capturing_free_or_nested_variables() {
+        for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+            with_runtime_family(family, |ctx| {
+                let sort = RuntimeBackend::int_sort(ctx);
+                let x = RuntimeBackend::dynamic_const(ctx, "scope_x", &sort);
+                let y = RuntimeBackend::dynamic_const(ctx, "scope_y", &sort);
+                let free = RuntimeBackend::dynamic_const(ctx, "scope_free", &sort);
+                let xi = RuntimeBackend::dynamic_as_int(ctx, &x).unwrap();
+                let yi = RuntimeBackend::dynamic_as_int(ctx, &y).unwrap();
+                let fi = RuntimeBackend::dynamic_as_int(ctx, &free).unwrap();
+                let check = |formula: &RuntimeBool, expected| {
+                    let solver = RuntimeBackend::solver_new(ctx);
+                    solver.solver_assert(formula);
+                    assert_eq!(solver.solver_check(), expected, "{family:?}");
+                };
+                let all_equal_free =
+                    RuntimeBackend::forall(ctx, &[&x], &RuntimeBackend::int_eq(ctx, &xi, &fi));
+                check(&all_equal_free, SatResult::Unsat);
+                let some_greater_free =
+                    RuntimeBackend::exists(ctx, &[&x], &RuntimeBackend::int_gt(ctx, &xi, &fi));
+                check(&some_greater_free, SatResult::Sat);
+                let inner =
+                    RuntimeBackend::exists(ctx, &[&y], &RuntimeBackend::int_gt(ctx, &yi, &xi));
+                let nested = RuntimeBackend::forall(ctx, &[&x], &inner);
+                check(&RuntimeBackend::bool_not(ctx, &nested), SatResult::Unsat);
+                // A separately quantified occurrence of x must not capture the free x
+                // used outside that binder, even if both originated from the same term.
+                let inner_x =
+                    RuntimeBackend::exists(ctx, &[&x], &RuntimeBackend::int_gt(ctx, &xi, &yi));
+                let body = RuntimeBackend::bool_and(
+                    ctx,
+                    &[&inner_x, &RuntimeBackend::int_eq(ctx, &xi, &fi)],
+                );
+                let outer = RuntimeBackend::forall(ctx, &[&x], &body);
+                check(&outer, SatResult::Unsat);
             });
         }
     }
