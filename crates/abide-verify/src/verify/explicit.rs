@@ -39,6 +39,7 @@ enum ExplicitValue {
         fields: Vec<(String, ExplicitValue)>,
     },
     Tuple(Vec<ExplicitValue>),
+    Seq(Vec<ExplicitValue>),
     Identity(String),
     SlotRef(op::EntitySlotRef),
 }
@@ -47,7 +48,9 @@ impl ExplicitValue {
     fn has_abstract_integer(&self) -> bool {
         match self {
             Self::IntDomain(_) => true,
-            Self::Tuple(values) => values.iter().any(Self::has_abstract_integer),
+            Self::Tuple(values) | Self::Seq(values) => {
+                values.iter().any(Self::has_abstract_integer)
+            }
             Self::Enum { fields, .. } => {
                 fields.iter().any(|(_, value)| value.has_abstract_integer())
             }
@@ -822,17 +825,17 @@ impl<'a> ExplicitModel<'a> {
         !self.liveness_monitors.is_empty()
     }
 
-    fn has_integer_state(&self) -> bool {
+    fn has_potentially_unbounded_state(&self) -> bool {
         if self.steps.is_empty() {
             return false;
         }
         self.system_fields
             .iter()
-            .any(|field| matches!(explicit_runtime_type(&field.ty), IRType::Int))
+            .any(|field| potentially_unbounded_type(&field.ty))
             || self.entity_specs.iter().any(|spec| {
                 spec.fields
                     .iter()
-                    .any(|field| matches!(explicit_runtime_type(&field.ty), IRType::Int))
+                    .any(|field| potentially_unbounded_type(&field.ty))
             })
     }
 
@@ -2111,6 +2114,11 @@ fn params_match(expected: &[ExplicitParamBinding], actual: &[op::Binding]) -> bo
 
 fn witness_to_explicit_value(value: &op::WitnessValue) -> Option<ExplicitValue> {
     match value {
+        op::WitnessValue::Seq(values) => values
+            .iter()
+            .map(witness_to_explicit_value)
+            .collect::<Option<Vec<_>>>()
+            .map(ExplicitValue::Seq),
         op::WitnessValue::Int(value) => Some(ExplicitValue::Int(*value)),
         op::WitnessValue::BigInt(value) => Some(ExplicitValue::BigInt(value.clone())),
         op::WitnessValue::Float(_) => None,
@@ -2163,10 +2171,10 @@ pub(super) fn try_check_verify_block_explicit(
         }
         Err(_) => return None,
     };
-    let speculative_integer_search = !limit_depth && model.has_integer_state();
+    let speculative_search = !limit_depth && model.has_potentially_unbounded_state();
     // A work budget, not a semantic bound: only a closed graph can prove the
     // obligation. Growing integer graphs are delegated to symbolic verification.
-    const INTEGER_SEARCH_STATE_LIMIT: usize = 4096;
+    const EXPLICIT_SEARCH_STATE_LIMIT: usize = 4096;
 
     let started = Instant::now();
     let assumptions =
@@ -2204,7 +2212,7 @@ pub(super) fn try_check_verify_block_explicit(
         let node = nodes[index].clone();
         // A finite graph of representative ranges is not an enumeration of
         // concrete states. Keep those obligations on the symbolic path.
-        if speculative_integer_search
+        if speculative_search
             && node
                 .state
                 .system_values
@@ -2303,7 +2311,7 @@ pub(super) fn try_check_verify_block_explicit(
             let next_index = if let Some(existing) = seen.get(&next_product).copied() {
                 existing
             } else {
-                if speculative_integer_search && nodes.len() >= INTEGER_SEARCH_STATE_LIMIT {
+                if speculative_search && nodes.len() >= EXPLICIT_SEARCH_STATE_LIMIT {
                     return None;
                 }
                 let next_index = nodes.len();
@@ -2654,6 +2662,7 @@ fn inactive_field_placeholder_value(
 
 fn inactive_field_placeholder_for_type(ty: &IRType) -> Result<ExplicitValue, String> {
     match explicit_runtime_type(ty) {
+        IRType::Seq { .. } => Ok(ExplicitValue::Seq(vec![])),
         IRType::Int => Ok(ExplicitValue::Int(0)),
         IRType::String => Ok(ExplicitValue::Str(String::new())),
         IRType::Bool => Ok(ExplicitValue::Bool(false)),
@@ -4637,6 +4646,8 @@ fn explicit_expr_type(expr: &IRExpr) -> Option<&IRType> {
         | IRExpr::Field { ty, .. }
         | IRExpr::App { ty, .. }
         | IRExpr::Tuple { ty, .. }
+        | IRExpr::SeqLit { ty, .. }
+        | IRExpr::Index { ty, .. }
         | IRExpr::Choose { ty, .. }
         | IRExpr::Lam { param_type: ty, .. } => Some(ty),
         IRExpr::Card { .. } => Some(&IRType::Int),
@@ -4734,17 +4745,19 @@ fn supports_state_expr(
                 slot_locals,
             )
         }),
-        IRExpr::Tuple { elements, .. } => elements.iter().all(|element| {
-            supports_state_expr(
-                element,
-                current_system,
-                system_fields,
-                system_field_types,
-                entity_specs,
-                value_locals,
-                slot_locals,
-            )
-        }),
+        IRExpr::Tuple { elements, .. } | IRExpr::SeqLit { elements, .. } => {
+            elements.iter().all(|element| {
+                supports_state_expr(
+                    element,
+                    current_system,
+                    system_fields,
+                    system_field_types,
+                    entity_specs,
+                    value_locals,
+                    slot_locals,
+                )
+            })
+        }
         IRExpr::Var { name, .. } => {
             resolve_system_field_index(name, current_system, system_fields).is_some()
                 || value_locals.contains(name)
@@ -4780,6 +4793,25 @@ fn supports_state_expr(
                     )
             }
         },
+        IRExpr::Index { map, key, .. } if is_sequence_expr(map) => {
+            supports_state_expr(
+                map,
+                current_system,
+                system_fields,
+                system_field_types,
+                entity_specs,
+                value_locals,
+                slot_locals,
+            ) && supports_state_expr(
+                key,
+                current_system,
+                system_fields,
+                system_field_types,
+                entity_specs,
+                value_locals,
+                slot_locals,
+            )
+        }
         IRExpr::Index { map, key, .. } => match map.as_ref() {
             IRExpr::SetLit { elements, .. } => {
                 supports_state_expr(
@@ -4933,6 +4965,7 @@ fn supports_state_expr(
                     | "OpGe"
                     | "+"
                     | "OpAdd"
+                    | "OpSeqConcat"
                     | "-"
                     | "OpSub"
                     | "*"
@@ -4969,16 +5002,18 @@ fn supports_state_expr(
             )
         }
         IRExpr::UnOp { op, operand, .. } => {
-            matches!(op.as_str(), "not" | "!" | "OpNot" | "-" | "OpNeg")
-                && supports_state_expr(
-                    operand,
-                    current_system,
-                    system_fields,
-                    system_field_types,
-                    entity_specs,
-                    value_locals,
-                    slot_locals,
-                )
+            matches!(
+                op.as_str(),
+                "not" | "!" | "OpNot" | "-" | "OpNeg" | "OpSeqHead" | "OpSeqTail"
+            ) && supports_state_expr(
+                operand,
+                current_system,
+                system_fields,
+                system_field_types,
+                entity_specs,
+                value_locals,
+                slot_locals,
+            )
         }
         IRExpr::Card { expr, .. } => supports_cardinality_expr(
             expr,
@@ -5241,6 +5276,17 @@ fn supports_cardinality_expr(
     value_locals: &HashSet<String>,
     slot_locals: &HashMap<String, usize>,
 ) -> bool {
+    if is_sequence_expr(expr) {
+        return supports_state_expr(
+            expr,
+            current_system,
+            system_fields,
+            system_field_types,
+            entity_specs,
+            value_locals,
+            slot_locals,
+        );
+    }
     match expr {
         IRExpr::SetLit { elements, .. } | IRExpr::SeqLit { elements, .. } => {
             elements.iter().all(|element| {
@@ -5400,6 +5446,15 @@ fn eval_expr_with_store_ranges(
     let value_locals = eval_ctx.value_locals;
     let slot_locals = eval_ctx.slot_locals;
     match expr {
+        IRExpr::SeqLit { elements, .. } => elements
+            .iter()
+            .map(|e| eval_expr_with_store_ranges(eval_ctx, e))
+            .collect::<Result<Vec<_>, _>>()
+            .map(ExplicitValue::Seq),
+        IRExpr::Index { map, key, .. } if is_sequence_expr(map) => sequence_index(
+            eval_expr_with_store_ranges(eval_ctx, map)?,
+            eval_expr_with_store_ranges(eval_ctx, key)?,
+        ),
         IRExpr::Lit { value, .. } => match value {
             LitVal::Int { value } => Ok(ExplicitValue::Int(*value)),
             LitVal::Real { value } => Ok(ExplicitValue::Real(value.to_string())),
@@ -5546,6 +5601,8 @@ fn eval_expr_with_store_ranges(
             op, left, right, ..
         } => {
             if matches!(op.as_str(), "==" | "OpEq" | "!=" | "OpNEq")
+                && !is_sequence_expr(left)
+                && !is_sequence_expr(right)
                 && is_finite_set_expr(left)
                 && is_finite_set_expr(right)
             {
@@ -5611,6 +5668,16 @@ fn eval_expr_with_store_ranges(
                 value_locals,
                 slot_locals,
             )?;
+            match (op.as_str(), &left) {
+                ("and" | "&&" | "OpAnd", ExplicitValue::Bool(false)) => {
+                    return Ok(ExplicitValue::Bool(false))
+                }
+                ("or" | "||" | "OpOr", ExplicitValue::Bool(true))
+                | ("implies" | "=>" | "OpImplies", ExplicitValue::Bool(false)) => {
+                    return Ok(ExplicitValue::Bool(true))
+                }
+                _ => {}
+            }
             let right = eval_expr(
                 state,
                 right,
@@ -6080,6 +6147,22 @@ fn eval_cardinality_expr(
     value_locals: &HashMap<String, ExplicitValue>,
     slot_locals: &HashMap<String, ExplicitSlotBinding>,
 ) -> Result<i64, String> {
+    if is_sequence_expr(expr) {
+        let ExplicitValue::Seq(values) = eval_expr(
+            state,
+            expr,
+            current_system,
+            system_fields,
+            entity_specs,
+            value_locals,
+            slot_locals,
+        )?
+        else {
+            return Err("expected sequence for cardinality".to_owned());
+        };
+        return i64::try_from(values.len())
+            .map_err(|_| "sequence length exceeds host capacity".to_owned());
+    }
     match expr {
         IRExpr::SetLit { elements, .. } => {
             let mut unique = HashSet::new();
@@ -6596,6 +6679,13 @@ fn eval_binop(
         };
     }
     match op {
+        "OpSeqConcat" => match (left, right) {
+            (ExplicitValue::Seq(mut left), ExplicitValue::Seq(right)) => {
+                left.extend(right);
+                Ok(ExplicitValue::Seq(left))
+            }
+            _ => Err("sequence concat requires sequences".to_owned()),
+        },
         "==" | "OpEq" => eval_eq(left, right),
         "!=" | "OpNEq" => eval_neq(left, right),
         "<" | "OpLt" | "<=" | "OpLe" | ">" | "OpGt" | ">=" | "OpGe" => {
@@ -6752,6 +6842,19 @@ fn int_domain_is_singleton_value(domain: &ExplicitIntDomain, value: i64) -> bool
 
 fn eval_unop(op: &str, value: ExplicitValue) -> Result<ExplicitValue, String> {
     match op {
+        "OpSeqHead" => match value {
+            ExplicitValue::Seq(values) => values
+                .first()
+                .cloned()
+                .ok_or_else(|| "head of empty sequence".to_owned()),
+            _ => Err("sequence head requires a sequence".to_owned()),
+        },
+        "OpSeqTail" => match value {
+            ExplicitValue::Seq(values) => {
+                Ok(ExplicitValue::Seq(values.into_iter().skip(1).collect()))
+            }
+            _ => Err("sequence tail requires a sequence".to_owned()),
+        },
         "not" | "!" | "OpNot" => Ok(ExplicitValue::Bool(!expect_bool(value)?)),
         "-" | "OpNeg" => value
             .as_integer()
@@ -6771,6 +6874,7 @@ fn expect_bool(value: ExplicitValue) -> Result<bool, String> {
 fn finite_default_value(field: &IRField) -> Result<ExplicitValue, String> {
     let runtime_ty = explicit_runtime_type(&field.ty);
     match (runtime_ty, field.default.as_ref()) {
+        (IRType::Seq { .. }, Some(default)) => eval_static_finite_expr_for_type(default, &field.ty),
         (IRType::Int, Some(default)) => match eval_static_finite_expr_for_type(default, &field.ty)?
         {
             value @ (ExplicitValue::Int(_) | ExplicitValue::BigInt(_)) => Ok(value),
@@ -6930,6 +7034,29 @@ fn eval_static_finite_expr_with_locals(
     expected_ty: Option<&IRType>,
 ) -> Result<ExplicitValue, String> {
     match expr {
+        IRExpr::SeqLit { elements, ty, .. } => {
+            let element = match ty {
+                IRType::Seq { element } => Some(element.as_ref()),
+                _ => None,
+            };
+            elements
+                .iter()
+                .map(|e| eval_static_finite_expr_with_locals(e, value_locals, element))
+                .collect::<Result<Vec<_>, _>>()
+                .map(ExplicitValue::Seq)
+        }
+        IRExpr::Index { map, key, .. } if is_sequence_expr(map) => sequence_index(
+            eval_static_finite_expr_with_locals(map, value_locals, None)?,
+            eval_static_finite_expr_with_locals(key, value_locals, None)?,
+        ),
+        IRExpr::Card { expr, .. } if is_sequence_expr(expr) => {
+            let ExplicitValue::Seq(values) =
+                eval_static_finite_expr_with_locals(expr, value_locals, None)?
+            else {
+                return Err("expected sequence".to_owned());
+            };
+            Ok(ExplicitValue::from_integer(values.len().into()))
+        }
         IRExpr::Lit {
             value: LitVal::Bool { value },
             ..
@@ -7057,6 +7184,37 @@ fn eval_static_finite_expr_with_locals(
 
 fn supports_explicit_param_type(ty: &IRType) -> bool {
     matches!(explicit_runtime_type(ty), IRType::Entity { .. }) || finite_values_for_type(ty).is_ok()
+}
+
+fn potentially_unbounded_type(ty: &IRType) -> bool {
+    match explicit_runtime_type(ty) {
+        IRType::Int | IRType::Seq { .. } => true,
+        IRType::Tuple { elements } => elements.iter().any(potentially_unbounded_type),
+        IRType::Record { fields, .. } => fields.iter().any(|f| potentially_unbounded_type(&f.ty)),
+        IRType::Enum { variants, .. } => variants
+            .iter()
+            .any(|v| v.fields.iter().any(|f| potentially_unbounded_type(&f.ty))),
+        _ => false,
+    }
+}
+
+fn is_sequence_expr(expr: &IRExpr) -> bool {
+    explicit_expr_type(expr)
+        .is_some_and(|ty| matches!(explicit_runtime_type(ty), IRType::Seq { .. }))
+}
+
+fn sequence_index(value: ExplicitValue, index: ExplicitValue) -> Result<ExplicitValue, String> {
+    let ExplicitValue::Seq(values) = value else {
+        return Err("sequence indexing requires a sequence".to_owned());
+    };
+    let index = index
+        .as_integer()
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| "sequence index must be a nonnegative integer".to_owned())?;
+    values
+        .get(index)
+        .cloned()
+        .ok_or_else(|| "sequence index out of bounds".to_owned())
 }
 
 fn explicit_runtime_type(ty: &IRType) -> &IRType {
@@ -7192,6 +7350,9 @@ fn finite_values_for_fair_param(
 
 fn witness_value(value: &ExplicitValue) -> op::WitnessValue {
     match value {
+        ExplicitValue::Seq(values) => {
+            op::WitnessValue::Seq(values.iter().map(witness_value).collect())
+        }
         ExplicitValue::Int(value) => op::WitnessValue::Int(*value),
         ExplicitValue::BigInt(value) => op::WitnessValue::BigInt(value.clone()),
         ExplicitValue::IntDomain(domain) => op::WitnessValue::Int(domain.representative),
@@ -7250,6 +7411,14 @@ fn render_choice_suffix(tuple: &[ExplicitChoiceBinding]) -> String {
 
 fn render_explicit_value(value: &ExplicitValue) -> String {
     match value {
+        ExplicitValue::Seq(values) => format!(
+            "Seq({})",
+            values
+                .iter()
+                .map(render_explicit_value)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         ExplicitValue::Int(value) => value.to_string(),
         ExplicitValue::BigInt(value) => value.to_string(),
         ExplicitValue::IntDomain(domain) => domain.representative.to_string(),
@@ -7356,6 +7525,129 @@ mod tests {
         IRUpdate, IRVariant,
     };
     use crate::verify::unsupported_corpus;
+
+    fn sequence_literal(values: &[i64]) -> IRExpr {
+        IRExpr::SeqLit {
+            elements: values.iter().copied().map(int_lit).collect(),
+            ty: IRType::Seq {
+                element: Box::new(IRType::Int),
+            },
+            span: None,
+        }
+    }
+
+    #[test]
+    fn explicit_sequence_equality_preserves_order_and_multiplicity() {
+        let state = ExplicitState {
+            system_values: vec![],
+            entity_slots: vec![],
+        };
+        for (left, right) in [(&[1, 2][..], &[2, 1][..]), (&[1, 1][..], &[1][..])] {
+            let expr = bin("OpEq", sequence_literal(left), sequence_literal(right));
+            let value = eval_expr(
+                &state,
+                &expr,
+                None,
+                &HashMap::new(),
+                &[],
+                &HashMap::new(),
+                &HashMap::new(),
+            )
+            .unwrap();
+            assert_eq!(value, ExplicitValue::Bool(false));
+        }
+    }
+
+    #[test]
+    fn explicit_sequence_default_is_an_ordered_concrete_value() {
+        let ir = crate::verify::tests::lower_source_file(
+            "sequence.ab",
+            "module Sequences\nentity Queue { values: Seq<int> = Seq(2, 1, 2) }",
+        );
+        let value =
+            finite_default_value(&ir.entities[0].fields[0]).expect("concrete sequence default");
+        assert_eq!(
+            witness_value(&value),
+            op::WitnessValue::Seq(vec![
+                op::WitnessValue::Int(2),
+                op::WitnessValue::Int(1),
+                op::WitnessValue::Int(2)
+            ])
+        );
+        assert_eq!(
+            witness_to_explicit_value(&witness_value(&value)),
+            Some(value)
+        );
+    }
+
+    #[test]
+    fn explicit_sequence_graph_preserves_every_ordered_output_prefix() {
+        let ir = crate::verify::tests::lower_source_file(
+            "queue.ab",
+            include_str!("../../../abide/tests/fixtures/sequence_temporal.ab"),
+        );
+        let graph = explore_verify_state_space(
+            &ir,
+            &ir.verifies[0],
+            &super::super::VerifyConfig::default(),
+        )
+        .unwrap()
+        .expect("concrete sequence graph");
+        assert_eq!(graph.depth_bound, None);
+        assert_eq!(graph.states.len(), 4);
+        let outputs: Vec<_> = graph
+            .states
+            .iter()
+            .map(|state| state.entity_slots().values().next().unwrap().fields()["output"].clone())
+            .collect();
+        assert_eq!(
+            outputs,
+            [vec![], vec![2], vec![2, 1], vec![2, 1, 2]]
+                .into_iter()
+                .map(|values| op::WitnessValue::Seq(
+                    values.into_iter().map(op::WitnessValue::Int).collect()
+                ))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn explicit_sequence_with_unbounded_elements_never_claims_finite_closure() {
+        let ir = crate::verify::tests::lower_source_file(
+            "growing.ab",
+            r"
+module Growing
+entity Counter {
+  values: Seq<int> = Seq(0)
+  action tick() { values' = Seq(values[0] + 1) }
+}
+system Counting(counters: Store<Counter>) {
+  command tick() { choose c: Counter where true { c.tick() } }
+}
+verify growing {
+  assume { store counters: Counter[1] let counting = Counting { counters: counters } }
+  assert always all c: Counter | #c.values == 1
+}
+",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let result = try_check_verify_block_explicit(
+            &ir,
+            &vctx,
+            &defs,
+            &ir.verifies[0],
+            &super::super::VerifyConfig {
+                unbounded_only: true,
+                ..super::super::VerifyConfig::default()
+            },
+            None,
+        );
+        assert!(
+            result.is_none(),
+            "a sequence of fixed length can still have infinitely many states: {result:?}"
+        );
+    }
 
     #[test]
     fn exact_integer_explicit_arithmetic_preserves_values_beyond_machine_range() {

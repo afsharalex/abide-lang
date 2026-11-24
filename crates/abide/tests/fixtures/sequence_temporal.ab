@@ -1,0 +1,27 @@
+module SequenceTemporal
+
+entity Queue {
+  pending: Seq<int> = Seq(2, 1, 2)
+  output: Seq<int> = Seq()
+  done: bool = false
+  action tick() requires not done {
+    pending' = if #pending > 0 { Seq::tail(pending) } else { pending }
+    output' = if #pending > 0 { Seq::concat(output, Seq(pending[0])) } else { output }
+    done' = #pending <= 1
+  }
+}
+system Drain(queues: Store<Queue>) {
+  command tick() { choose q: Queue where not q.done { q.tick() } }
+}
+verify fair_drain {
+  assume { store queues: Queue[1] let drain = Drain { queues: queues } fair Drain::tick }
+  assert all q: Queue | eventually q.done
+}
+verify unfair_drain {
+  assume { store queues: Queue[1] let drain = Drain { queues: queues } }
+  assert all q: Queue | eventually q.done
+}
+verify ordered_output {
+  assume { store queues: Queue[1] let drain = Drain { queues: queues } }
+  assert always all q: Queue | q.done implies q.output == Seq(2, 1, 2)
+}
