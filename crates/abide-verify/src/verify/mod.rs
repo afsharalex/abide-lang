@@ -4468,7 +4468,7 @@ fn liveness_slot_accepting_step1(
     let prefix = liveness_monitor_prefix(recipe, target_slot);
     let pending_0 = smt::bool_named(&format!("{prefix}_pending_t0"));
     let pending_1 = smt::bool_named(&format!("{prefix}_pending_t1"));
-    let saved_state = liveness_saved_state(ctx.pool, ctx.system, &prefix);
+    let saved_state = liveness_saved_state(ctx.pool, ctx.system, &prefix)?;
     let justice = liveness_justice_vars(ctx.fair_event_keys, &prefix);
     let prop_ctx = liveness_property_ctx(recipe, target_slot);
     let trigger_0 = encode_prop_expr(
@@ -4539,19 +4539,23 @@ fn liveness_saved_state(
     pool: &SlotPool,
     system: &transition::TransitionSystemSpec<'_>,
     prefix: &str,
-) -> LivenessSavedState {
+) -> Option<LivenessSavedState> {
     let mut fields = Vec::new();
     let mut active = Vec::new();
     for entity in system.relevant_entities() {
         for slot in 0..pool.slots_for(&entity.name) {
             for field in &entity.fields {
                 let name = format!("{prefix}_saved_{}_s{}_{}", entity.name, slot, field.name);
-                let var = match &field.ty {
-                    IRType::Bool => smt::bool_var(&name),
-                    IRType::Real => smt::real_var(&name),
-                    IRType::Float => smt::float_var(&name),
-                    _ => smt::int_var(&name),
-                };
+                // Snapshot the actual storage sort, including sequences and
+                // collection arrays. A missing time slice cannot justify a
+                // monitor that silently omits part of the state.
+                let current = pool.field_at(&entity.name, slot, &field.name, 0)?;
+                let next = pool.field_at(&entity.name, slot, &field.name, 1)?;
+                let sort = smt::dynamic_sort(&current.to_dynamic());
+                if smt::sort_name(&sort) != smt::sort_name(&smt::dynamic_sort(&next.to_dynamic())) {
+                    return None;
+                }
+                let var = dynamic_to_smt_value(smt::dynamic_const(&name, &sort));
                 fields.push((entity.name.clone(), slot, field.name.clone(), var));
             }
             active.push((
@@ -4561,7 +4565,7 @@ fn liveness_saved_state(
             ));
         }
     }
-    LivenessSavedState { fields, active }
+    Some(LivenessSavedState { fields, active })
 }
 
 fn liveness_justice_vars(

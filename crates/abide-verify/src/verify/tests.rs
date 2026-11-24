@@ -21260,6 +21260,30 @@ fn fn_contract_mixed_branch_assignment_updates_result() {
 }
 
 #[test]
+fn temporal_monitor_saved_fields_have_the_pool_field_sorts() {
+    let ir = lower_source_file(
+        "saved.ab",
+        include_str!("../../../abide/tests/fixtures/sequence_temporal.ab"),
+    );
+    let vctx = VerifyContext::from_ir(&ir);
+    let defs = defenv::DefEnv::from_ir(&ir);
+    let obligation =
+        transition::TransitionVerifyObligation::for_verify(&ir, &vctx, &ir.verifies[0], &defs)
+            .unwrap();
+    let pool =
+        harness::create_slot_pool(&ir.entities, &HashMap::from([("Queue".to_owned(), 1)]), 1);
+    let saved = liveness_saved_state(&pool, obligation.system(), "test").unwrap();
+    for (entity, slot, field, value) in &saved.fields {
+        let original = pool.field_at(entity, *slot, field, 0).unwrap();
+        assert_eq!(
+            smt::sort_name(&smt::dynamic_sort(&value.to_dynamic())),
+            smt::sort_name(&smt::dynamic_sort(&original.to_dynamic())),
+            "saved field {field}"
+        );
+    }
+}
+
+#[test]
 fn imperative_call_preconditions_cover_initializers_assignments_and_loop_bodies() {
     for body in [
         "var x = positive(0)\nx",
