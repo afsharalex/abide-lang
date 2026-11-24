@@ -40,12 +40,26 @@ These proofs use the helper definitions in `vm.ab` and no admitted claims.
 Push(1), Add, Sub, Pop, PrintTop and Halt. It compares every reachable state
 and edge with an independent bottom-first VM: 1,611 single-run states and
 1,683 interactive states with arbitrary reset/resume. Those counts match the
-TLA+ comparison configurations. Four named initializations also match their
+TLA+ comparison configurations. Named initializations also match their
 reference graphs. The production verifier proves fair single-run termination
 and safety by complete graph closure, without a trace-depth cutoff. Negative
 controls require liveness counterexamples without fairness and with arbitrary
-resets, even when ticks are fair. This scope does not cover Alloy's wider
-five-bit Push range; that comparison remains a separate gate.
+resets, even when ticks are fair.
+
+Four additional test shards cover Alloy's general assertion input scope:
+22,300 programs of length 0–3, Push values -16 through 15, and at most two
+distinct Push values (scope seven includes five mandatory instruction atoms).
+They specialize only program defaults in the production-lowered VM, then
+check 80,664 single-run states and 85,144 interactive states. Every edge matches
+the independent VM and satisfies the applicable cursor, terminal-stability,
+halt/underflow-frame, output-prefix, reset/resume and error-causality properties.
+Every active tick strictly decreases the remaining-step measure; the production
+verifier also proves fair termination for every program. Unlike the comparison's
+1–6-step lassos, these graphs are closed without a horizon cutoff. Arithmetic
+and resulting collections remain exact, so overflow prevention or finite
+output capacity cannot silently remove an execution. Programs with three
+distinct Push values are outside this particular input scope; the separate
+general function proofs have no such restriction.
 
 The comparison's Viper model supplies exact general run contracts and termination;
 TLA+ supplies exhaustive configured finite-state checks; Alloy supplies bounded

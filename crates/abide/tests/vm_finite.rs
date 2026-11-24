@@ -1,6 +1,7 @@
 //! Exhaustive comparison scope: all 585 programs over eight instructions,
 //! lengths 0..3, with an independent bottom-first operational reference.
 use abide::driver;
+use abide::ir::types::{IRExpr, IRProgram, IRType, LitVal};
 use abide::verify::{explore_verify_state_space, verify_all, VerificationResult, VerifyConfig};
 use abide::witness::op::{State, WitnessValue};
 use std::collections::{HashSet, VecDeque};
@@ -236,12 +237,88 @@ fn reference_states(
     seen
 }
 
-fn check_program(code: &[Instruction], initial: &Snapshot, interactive: bool) -> usize {
+fn lower_program(code: &[Instruction], initial: &Snapshot, interactive: bool) -> IRProgram {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("vm.ab");
     std::fs::write(&path, source(code, initial, interactive)).unwrap();
-    let lowered = driver::lower_files(&[path]).unwrap();
-    let ir = lowered.ir_program;
+    driver::lower_files(&[path]).unwrap().ir_program
+}
+
+fn check_program(code: &[Instruction], initial: &Snapshot, interactive: bool) -> usize {
+    check_lowered_program(
+        &lower_program(code, initial, interactive),
+        code,
+        initial,
+        interactive,
+    )
+}
+
+fn check_vm_edge(
+    code: &[Instruction],
+    from: &Snapshot,
+    to: &Snapshot,
+    label: &str,
+    interactive: bool,
+) {
+    let expected = if label == "stutter" {
+        from.clone()
+    } else if label.contains("::tick") {
+        from.tick(code)
+    } else if label.contains("::reset") {
+        assert!(interactive);
+        Snapshot::initial(0, vec![])
+    } else if label.contains("::resume") {
+        assert!(interactive && from.stopped);
+        from.resume()
+    } else {
+        panic!("unexpected edge: {label}")
+    };
+    assert_eq!(*to, expected, "{code:?}: {label}: {from:?} -> {to:?}");
+    if label == "stutter" || label.contains("::tick") {
+        // Alloy's single-run safety properties, checked on every edge of
+        // the closed graph (including every loopback, with no lasso bound).
+        assert!(to.pc >= from.pc);
+        assert!(to.output.starts_with(&from.output));
+        if from.stopped {
+            assert_eq!(from, to);
+        }
+        if label.contains("::tick") {
+            let remaining = |s: &Snapshot| {
+                if s.stopped {
+                    0
+                } else {
+                    code.len().saturating_sub(s.pc) + 1
+                }
+            };
+            assert!(remaining(to) < remaining(from));
+            if to.stopped {
+                assert_eq!(
+                    (to.pc, &to.stack, &to.output),
+                    (from.pc, &from.stack, &from.output)
+                );
+            }
+            if !to.ok {
+                assert!(!from.stopped && from.pc < code.len());
+                let needed = match code[from.pc] {
+                    Instruction::Add | Instruction::Sub => 2,
+                    Instruction::Pop | Instruction::PrintTop => 1,
+                    _ => 0,
+                };
+                assert!(from.stack.len() < needed);
+            }
+        }
+    }
+    // Initially ok is true; only the underflow edge above can introduce
+    // Error, and reset/resume clear it. Thus every Error has a past cause.
+    assert!(to.ok || to.stopped);
+}
+
+fn check_lowered_program(
+    ir: &IRProgram,
+    code: &[Instruction],
+    initial: &Snapshot,
+    interactive: bool,
+) -> usize {
     // General helper contracts are proved separately by vm_full_run. This
     // check evaluates their actual bodies for every reachable concrete state.
     let config = VerifyConfig {
@@ -251,7 +328,7 @@ fn check_program(code: &[Instruction], initial: &Snapshot, interactive: bool) ->
         overall_timeout_ms: 2000,
         ..VerifyConfig::default()
     };
-    let graph = explore_verify_state_space(&ir, &ir.verifies[0], &config)
+    let graph = explore_verify_state_space(ir, &ir.verifies[0], &config)
         .unwrap()
         .expect("VM must have a complete explicit graph");
     assert_eq!(graph.depth_bound, None);
@@ -275,21 +352,13 @@ fn check_program(code: &[Instruction], initial: &Snapshot, interactive: bool) ->
         assert_eq!(fields["operands"], original["operands"]);
     }
     for edge in &graph.transitions {
-        let from = &states[edge.from];
-        let expected = if edge.label == "stutter" {
-            from.clone()
-        } else if edge.label.contains("::tick") {
-            from.tick(code)
-        } else if edge.label.contains("::reset") {
-            assert!(interactive);
-            Snapshot::initial(0, vec![])
-        } else if edge.label.contains("::resume") {
-            assert!(interactive && from.stopped);
-            from.resume()
-        } else {
-            panic!("unexpected edge: {edge:?}")
-        };
-        assert_eq!(states[edge.to], expected, "{code:?}: {edge:?}");
+        check_vm_edge(
+            code,
+            &states[edge.from],
+            &states[edge.to],
+            &edge.label,
+            interactive,
+        );
     }
     for (index, state) in states.iter().enumerate() {
         let edges: Vec<_> = graph
@@ -308,7 +377,7 @@ fn check_program(code: &[Instruction], initial: &Snapshot, interactive: bool) ->
             }
         }
     }
-    let results = verify_all(&ir, &config);
+    let results = verify_all(ir, &config);
     assert_eq!(results.len(), if interactive { 1 } else { 2 });
     assert!(results.iter().all(|r| matches!(r, VerificationResult::Proved { method, .. } if method.contains("explicit-state"))), "{code:?}: {results:#?}");
     states.len()
@@ -353,6 +422,14 @@ fn exhaustive_vm_family_matches_reference_states_edges_and_fair_termination() {
 #[test]
 fn named_vm_scenarios_match_reference_state_counts() {
     use Instruction::{Add, Halt, Pop, PrintTop, Push, Sub};
+    assert_eq!(
+        check_program(
+            &[Push(8), Push(3), Sub, Halt],
+            &Snapshot::initial(0, vec![]),
+            false
+        ),
+        5
+    );
     assert_eq!(
         check_program(
             &[
@@ -424,4 +501,121 @@ verify fair_termination {
             "interactive={interactive}: {results:#?}"
         );
     }
+}
+
+// Reuse the production-lowered model and specialize ONLY input defaults. The
+// TLA gate above separately parses/lowers every program; wider value coverage
+// need not reparse identical function/transition bodies tens of thousands of times.
+fn specialize_program(ir: &mut IRProgram, code: &[Instruction]) {
+    let machine = ir
+        .entities
+        .iter_mut()
+        .find(|entity| entity.name == "Machine")
+        .unwrap();
+    for field in &mut machine.fields {
+        if !matches!(field.name.as_str(), "code" | "operands") {
+            continue;
+        }
+        let Some(IRExpr::SeqLit { elements, ty, .. }) = &mut field.default else {
+            panic!("sequence default")
+        };
+        let IRType::Seq { element } = ty else {
+            panic!("sequence type")
+        };
+        *elements = code
+            .iter()
+            .map(|op| {
+                if field.name == "code" {
+                    let IRType::Enum { name, .. } = element.as_ref() else {
+                        panic!("instruction type")
+                    };
+                    IRExpr::Ctor {
+                        enum_name: name.clone(),
+                        ctor: op.name().to_owned(),
+                        args: vec![],
+                        span: None,
+                    }
+                } else {
+                    IRExpr::Lit {
+                        ty: IRType::Int,
+                        value: LitVal::Int {
+                            value: op.operand(),
+                        },
+                        span: None,
+                    }
+                }
+            })
+            .collect();
+    }
+}
+
+fn check_alloy_integer_scope(shard: usize) {
+    let mut alphabet: Vec<_> = (-16..=15).map(Instruction::Push).collect();
+    alphabet.extend([
+        Instruction::Add,
+        Instruction::Sub,
+        Instruction::Pop,
+        Instruction::PrintTop,
+        Instruction::Halt,
+    ]);
+    let initial = Snapshot::initial(0, vec![]);
+    let mut single = lower_program(&[], &initial, false);
+    let mut interactive = lower_program(&[], &initial, true);
+    let mut programs = 0;
+    let mut checked = 0;
+    let mut single_states = 0;
+    let mut interactive_states = 0;
+    for length in 0..=3 {
+        for mut index in 0..37_usize.pow(length) {
+            let code: Vec<_> = (0..length)
+                .map(|_| {
+                    let op = alphabet[index % 37];
+                    index /= 37;
+                    op
+                })
+                .collect();
+            let pushes: HashSet<_> = code
+                .iter()
+                .filter_map(|op| match op {
+                    Instruction::Push(value) => Some(*value),
+                    _ => None,
+                })
+                .collect();
+            // Alloy scope 7 = five mandatory instructions + at most two Push
+            // atoms. Two atoms may have equal values; identity is unobservable.
+            if pushes.len() > 2 {
+                continue;
+            }
+            let selected = programs % 4 == shard;
+            programs += 1;
+            if !selected {
+                continue;
+            }
+            specialize_program(&mut single, &code);
+            specialize_program(&mut interactive, &code);
+            single_states += check_lowered_program(&single, &code, &initial, false);
+            interactive_states += check_lowered_program(&interactive, &code, &initial, true);
+            checked += 1;
+        }
+    }
+    assert_eq!(programs, 22300);
+    assert_eq!(checked, 5575);
+    println!("Alloy value scope shard {shard}: {checked} programs, {single_states} single-run states, {interactive_states} interactive states; exact arithmetic and complete graphs");
+}
+
+#[test]
+fn alloy_value_scope_shard_0() {
+    check_alloy_integer_scope(0);
+}
+#[test]
+fn alloy_value_scope_shard_1() {
+    check_alloy_integer_scope(1);
+}
+#[test]
+fn alloy_value_scope_shard_2() {
+    check_alloy_integer_scope(2);
+}
+#[test]
+fn alloy_value_scope_shard_3() {
+    check_alloy_integer_scope(3);
 }
