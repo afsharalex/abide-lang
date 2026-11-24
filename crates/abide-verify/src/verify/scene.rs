@@ -172,6 +172,16 @@ fn scene_solver_result(
         },
         SatResult::Unknown(reason) => VerificationResult::SceneUnknown {
             name: scene.name.clone(),
+            category: match reason.as_str() {
+                // Solver APIs expose these standardized reason strings. Classify
+                // at the boundary; report consumers never need to parse them.
+                "timeout" | "TIMEOUT" | "scene binding search deadline exceeded" => {
+                    super::VerificationErrorCategory::Timeout
+                }
+                _ => super::VerificationErrorCategory::SolverUnknown,
+            },
+            phase: super::VerificationPhase::Solver,
+            backend: super::solver_label(super::active_solver_family()).to_owned(),
             reason: if reason.is_empty() {
                 crate::messages::SCENE_UNKNOWN.to_owned()
             } else {
@@ -970,16 +980,49 @@ pub(super) fn check_scene_block(
     )
 }
 
-fn scene_fail(
+fn scene_encoding_error(
     scene: &IRScene,
     reason: String,
     span: Option<crate::span::Span>,
 ) -> Box<VerificationResult> {
-    Box::new(VerificationResult::SceneFail {
-        name: scene.name.clone(),
+    scene_error_at(
+        scene,
+        super::VerificationErrorCategory::Unsupported,
+        super::VerificationPhase::SceneEncoding,
         reason,
         span,
-        file: None,
+    )
+}
+
+fn scene_input_error(
+    scene: &IRScene,
+    reason: String,
+    span: Option<crate::span::Span>,
+) -> Box<VerificationResult> {
+    scene_error_at(
+        scene,
+        super::VerificationErrorCategory::InvalidInput,
+        super::VerificationPhase::SceneEncoding,
+        reason,
+        span,
+    )
+}
+
+fn scene_error_at(
+    scene: &IRScene,
+    category: super::VerificationErrorCategory,
+    phase: super::VerificationPhase,
+    reason: String,
+    span: Option<crate::span::Span>,
+) -> Box<VerificationResult> {
+    Box::new(VerificationResult::VerificationError {
+        name: scene.name.clone(),
+        category,
+        phase,
+        backend: super::solver_label(super::active_solver_family()).to_owned(),
+        reason,
+        span: span.or(scene.span),
+        file: scene.file.clone(),
     })
 }
 
@@ -1005,7 +1048,7 @@ fn build_scene_scope(ir: &IRProgram, scene: &IRScene) -> SceneCheckResult<SceneS
     let mut system_names = scene_system_names(scene);
     expand_scene_system_scope(ir, scene, bound, &mut scope, &mut system_names);
     if scope.is_empty() {
-        return Err(scene_fail(
+        return Err(scene_encoding_error(
             scene,
             crate::messages::SCENE_EMPTY_SCOPE.to_owned(),
             None,
@@ -1211,7 +1254,7 @@ fn validate_scene_givens(scene: &IRScene, defs: &defenv::DefEnv) -> SceneCheckRe
     for given in &scene.givens {
         let expanded = expand_through_defs(&given.constraint, defs);
         if let Some(kind) = find_unsupported_scene_expr(&expanded) {
-            return Err(scene_fail(
+            return Err(scene_encoding_error(
                 scene,
                 format!(
                     "unsupported expression kind in scene given for {}: {kind}",
@@ -1267,7 +1310,7 @@ fn assert_scene_given_constraint(
             ctx.solver.assert(&constraint);
             Ok(())
         }
-        Err(msg) => Err(scene_fail(
+        Err(msg) => Err(scene_encoding_error(
             ctx.scene,
             format!(
                 "encoding error in given constraint for {}: {msg}",
@@ -1296,7 +1339,7 @@ fn assert_scene_given_uniqueness(
         0,
     )
     .map_err(|msg| {
-        scene_fail(
+        scene_encoding_error(
             ctx.scene,
             format!(
                 "encoding error in given uniqueness for {}: {msg}",
@@ -1360,7 +1403,7 @@ fn assert_scene_initial_fields(
                     field_ctx, field, value,
                 )
                 .map_err(|reason| {
-                    scene_fail(
+                    scene_encoding_error(
                         ctx.scene,
                         format!("scene initial field encoding failed: {reason}"),
                         None,
@@ -1396,7 +1439,7 @@ fn encode_scene_activations(
 ) -> SceneCheckResult<()> {
     for activation in &ctx.scene.activations {
         let Some((entity_type, start, count)) = ctx.stores.raw.get(&activation.store_name) else {
-            return Err(scene_fail(
+            return Err(scene_input_error(
                 ctx.scene,
                 format!("unknown store '{}'", activation.store_name),
                 None,
@@ -1428,7 +1471,7 @@ fn allocate_activation_slot(
     next: &mut usize,
 ) -> SceneCheckResult<usize> {
     if *next >= start + count {
-        return Err(scene_fail(
+        return Err(scene_input_error(
             scene,
             format!(
                 "store '{}' is full: allocated {} of {} slots",
@@ -1451,7 +1494,7 @@ fn encode_scene_given_constraints(
     for constraint in &ctx.scene.given_constraints {
         let expanded = expand_through_defs(constraint, ctx.defs);
         if let Some(kind) = find_unsupported_scene_expr(&expanded) {
-            return Err(scene_fail(
+            return Err(scene_encoding_error(
                 ctx.scene,
                 format!("unsupported expression kind in scene given constraint: {kind}"),
                 expr_span(constraint),
@@ -1463,7 +1506,7 @@ fn encode_scene_given_constraints(
         match encode_prop_expr_with_ctx(ctx.pool, ctx.vctx, ctx.defs, &prop_ctx, constraint, 0) {
             Ok(encoded) => ctx.solver.assert(&encoded),
             Err(msg) => {
-                return Err(scene_fail(
+                return Err(scene_encoding_error(
                     ctx.scene,
                     format!("encoding error in given constraint: {msg}"),
                     expr_span(constraint),
@@ -1530,7 +1573,7 @@ fn validate_scene_assertions(scene: &IRScene, defs: &defenv::DefEnv) -> SceneChe
     for assertion in &scene.assertions {
         let expanded = strip_assert_assume(&expand_through_defs(assertion, defs));
         if let Some(kind) = find_unsupported_scene_expr(&expanded) {
-            return Err(scene_fail(
+            return Err(scene_encoding_error(
                 scene,
                 format!("unsupported expression kind in scene then assertion: {kind}"),
                 expr_span(assertion),
@@ -1561,7 +1604,7 @@ fn resolve_scene_events<'a>(
             .iter()
             .find(|system| system.name == scene_event.system)
         else {
-            return Err(scene_fail(
+            return Err(scene_input_error(
                 scene,
                 format!(
                     "system {} not found for event {}",
@@ -1589,7 +1632,7 @@ fn resolve_scene_event_steps<'a>(
         .filter(|step| step.name == scene_event.event)
         .collect();
     if matching_steps.is_empty() {
-        return Err(scene_fail(
+        return Err(scene_input_error(
             scene,
             format!(
                 "event {} not found in system {}",
@@ -1612,7 +1655,7 @@ fn validate_scene_event_arity(
     if scene_event.args.len() == first_step.params.len() {
         return Ok(());
     }
-    Err(scene_fail(
+    Err(scene_input_error(
         scene,
         format!(
             "arity mismatch: scene provides {} args for {}::{} but event expects {} params",
@@ -1633,7 +1676,7 @@ fn validate_scene_event_args(
     for arg in &scene_event.args {
         let expanded = expand_through_defs(arg, defs);
         if let Some(kind) = find_unsupported_scene_expr(&expanded) {
-            return Err(scene_fail(
+            return Err(scene_encoding_error(
                 scene,
                 format!(
                     "unsupported expression kind in scene event arg for {}::{}: {kind}",
@@ -1654,10 +1697,10 @@ fn validate_scene_event_steps(
 ) -> SceneCheckResult<()> {
     for step in steps {
         if let Err(reason) = validate_crosscall_arities(&step.body, relevant_systems, 0) {
-            return Err(scene_fail(scene, reason, None));
+            return Err(scene_input_error(scene, reason, None));
         }
         if let Some(kind) = find_unsupported_in_actions(&step.body) {
-            return Err(scene_fail(
+            return Err(scene_encoding_error(
                 scene,
                 format!(
                     "unsupported action in scene event {}::{}: {kind}",
@@ -1712,7 +1755,7 @@ fn scene_result_entity(
         return Ok(None);
     }
     if non_empty.len() != per_step_creates.len() && per_step_creates.len() > 1 {
-        return Err(scene_fail(
+        return Err(scene_encoding_error(
             scene,
             format!(
                 "multi-clause command {}::{} creates an entity in some steps \
@@ -1735,7 +1778,7 @@ fn validate_scene_result_entity_agreement(
     let first_entity = &creates[0][0];
     for other in &creates[1..] {
         if other[0] != *first_entity {
-            return Err(scene_fail(
+            return Err(scene_encoding_error(
                 scene,
                 format!(
                     "multi-clause command {}::{} creates different entity types \
@@ -1843,7 +1886,7 @@ fn named_scene_event_card(
             min_fires: 1,
             has_fire_tracking: true,
         }),
-        other => Err(scene_fail(
+        other => Err(scene_encoding_error(
             scene,
             format!(
                 "unsupported cardinality '{other}' for scene event {}::{}",
@@ -1862,7 +1905,7 @@ fn exact_scene_event_card(
 ) -> SceneCheckResult<EventCard> {
     let n = exactly as usize;
     if is_xor && n > 1 {
-        return Err(scene_fail(
+        return Err(scene_encoding_error(
             scene,
             format!(
                 "event '{}' has cardinality {{{n}}} but appears in `^|`; \
@@ -2024,7 +2067,7 @@ fn validate_scene_same_step_cardinality(
     if plan.event_cards[left].n_instances <= 1 && plan.event_cards[right].n_instances <= 1 {
         return Ok(());
     }
-    Err(scene_fail(
+    Err(scene_encoding_error(
         scene,
         crate::messages::scene_same_step_multi_instance(
             &scene.name,
@@ -2072,7 +2115,7 @@ fn validate_scene_group_entity_conflicts(
         }
         for entity_name in &event_entities {
             if !seen_entities.insert(entity_name.clone()) {
-                return Err(scene_fail(
+                return Err(scene_encoding_error(
                     ctx.scene,
                     crate::messages::scene_same_step_entity_conflict(&ctx.scene.name, entity_name),
                     None,
@@ -2140,7 +2183,7 @@ fn assert_scene_ordering_constraints(
             ctx.solver,
             &ctx.scene.name,
         ) {
-            return Err(scene_fail(ctx.scene, reason, None));
+            return Err(scene_encoding_error(ctx.scene, reason, None));
         }
     }
     Ok(())
@@ -2154,7 +2197,7 @@ fn validate_scene_ordering_vars(
     for ordering_expr in &scene.ordering {
         for var_name in collect_ordering_leaf_vars(ordering_expr) {
             if !var_to_idx.contains_key(var_name) {
-                return Err(scene_fail(
+                return Err(scene_encoding_error(
                     scene,
                     crate::messages::scene_ordering_unknown_var(
                         &scene.name,
@@ -2240,8 +2283,10 @@ fn scene_event_formula(
         })
         .collect::<Result<Vec<_>, _>>()
         .map_err(|reason| {
-            scene_fail(
+            scene_error_at(
                 ctx.scene,
+                super::VerificationErrorCategory::Unsupported,
+                super::VerificationPhase::SceneTransitionEncoding,
                 format!("transition encoding error: {reason}"),
                 None,
             )
@@ -2265,7 +2310,7 @@ fn scene_event_params(
             step,
         },
     )
-    .map_err(|reason| scene_fail(ctx.scene, reason, None))
+    .map_err(|reason| scene_encoding_error(ctx.scene, reason, None))
 }
 
 fn scene_same_step_group_branch(
@@ -2325,7 +2370,7 @@ fn scene_framed_event_formula(
             override_params.clone(),
         )
         .map_err(|reason| {
-            scene_fail(
+            scene_encoding_error(
                 ctx.scene,
                 format!("scene step encoding failed: {reason}"),
                 None,
@@ -2451,7 +2496,7 @@ fn assert_scene_then_assertions(ctx: &SceneTransitionCtx<'_>) -> SceneCheckResul
             ctx.pool, ctx.vctx, ctx.defs, &then_ctx, assertion, final_step,
         )
         .map_err(|msg| {
-            scene_fail(
+            scene_encoding_error(
                 ctx.scene,
                 format!("encoding error in then assertion: {msg}"),
                 expr_span(assertion),
@@ -2683,6 +2728,31 @@ mod tests {
             matches!(solver.check(), SatResult::Unsat),
             "skipping the event cannot write its field"
         );
+    }
+
+    #[test]
+    fn scene_encoding_failure_has_structured_error_category() {
+        let scene = empty_scene();
+        let result = scene_encoding_error(&scene, "unsupported value expression".to_owned(), None);
+        let json = serde_json::to_value(&result).unwrap();
+        assert_eq!(json["kind"], "verification_error", "{json}");
+        assert_eq!(json["category"], "unsupported", "{json}");
+        assert_eq!(json["phase"], "scene_encoding", "{json}");
+        assert_eq!(json["backend"], "z3", "{json}");
+    }
+
+    #[test]
+    fn scene_unknown_has_distinct_timeout_and_solver_unknown_categories() {
+        let scene = empty_scene();
+        for (reason, category) in [("timeout", "timeout"), ("incomplete", "solver_unknown")] {
+            let result =
+                scene_solver_result(&scene, SatResult::Unknown(reason.to_owned()), 7, None);
+            let json = serde_json::to_value(&result).unwrap();
+            assert_eq!(json["kind"], "scene_unknown");
+            assert_eq!(json["category"], category, "{json}");
+            assert_eq!(json["phase"], "solver", "{json}");
+            assert_eq!(json["backend"], "z3", "{json}");
+        }
     }
 
     #[test]
@@ -3159,7 +3229,7 @@ mod tests {
         );
         assert!(matches!(
             result,
-            VerificationResult::SceneFail { name, reason, .. }
+            VerificationResult::VerificationError { name, reason, .. }
                 if name == "empty_scene" && reason == crate::messages::SCENE_EMPTY_SCOPE
         ));
     }
@@ -3223,7 +3293,7 @@ mod tests {
         assert!(
             matches!(
                 result,
-                VerificationResult::SceneFail { ref name, ref reason, .. }
+                VerificationResult::VerificationError { ref name, ref reason, .. }
                     if name == "reject_state_assume"
                         && reason.contains("unsupported scene ordering expression")
             ),
@@ -3246,7 +3316,7 @@ mod tests {
         );
         assert!(matches!(
             result,
-            VerificationResult::SceneFail { name, reason, .. }
+            VerificationResult::VerificationError { name, reason, .. }
                 if name == "unsupported_given"
                     && reason.contains("unsupported expression kind in scene given")
         ));
@@ -3276,7 +3346,7 @@ mod tests {
         );
         assert!(matches!(
             mismatch,
-            VerificationResult::SceneFail { reason, .. } if reason.contains("entity type mismatch")
+            VerificationResult::VerificationError { category: super::super::VerificationErrorCategory::InvalidInput, reason, .. } if reason.contains("entity type mismatch")
         ));
 
         let unknown_store = check_scene_block(
@@ -3296,7 +3366,7 @@ mod tests {
         );
         assert!(matches!(
             unknown_store,
-            VerificationResult::SceneFail { reason, .. } if reason.contains("unknown store 'missing'")
+            VerificationResult::VerificationError { category: super::super::VerificationErrorCategory::InvalidInput, reason, .. } if reason.contains("unknown store 'missing'")
         ));
 
         let full_store = check_scene_block(
@@ -3320,7 +3390,7 @@ mod tests {
         );
         assert!(matches!(
             full_store,
-            VerificationResult::SceneFail { reason, .. } if reason.contains("store 'tasks' is full")
+            VerificationResult::VerificationError { category: super::super::VerificationErrorCategory::InvalidInput, reason, .. } if reason.contains("store 'tasks' is full")
         ));
     }
 
@@ -3441,7 +3511,7 @@ mod tests {
         );
         assert!(matches!(
             unknown_activation_store,
-            VerificationResult::SceneFail { reason, .. } if reason.contains("unknown store 'missing'")
+            VerificationResult::VerificationError { category: super::super::VerificationErrorCategory::InvalidInput, reason, .. } if reason.contains("unknown store 'missing'")
         ));
 
         let unsupported_given_constraint = check_scene_block(
@@ -3461,7 +3531,7 @@ mod tests {
         );
         assert!(matches!(
             unsupported_given_constraint,
-            VerificationResult::SceneFail { reason, .. }
+            VerificationResult::VerificationError { reason, .. }
                 if reason.contains("unsupported expression kind in scene given constraint")
         ));
 
@@ -3482,7 +3552,7 @@ mod tests {
         );
         assert!(matches!(
             unsupported_assertion,
-            VerificationResult::SceneFail { reason, .. }
+            VerificationResult::VerificationError { reason, .. }
                 if reason.contains("unsupported expression kind in scene then assertion")
         ));
     }
@@ -3513,7 +3583,7 @@ mod tests {
             assert!(
                 matches!(
                     result,
-                    VerificationResult::SceneFail { ref reason, .. }
+                    VerificationResult::VerificationError { ref reason, .. }
                         if reason.contains("unsupported expression kind in scene then assertion")
                 ),
                 "unsupported scene corpus case `{}` must fail conservatively, got: {result:?}",

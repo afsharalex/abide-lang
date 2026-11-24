@@ -304,20 +304,26 @@ fn make_order_ir(assert_expr: IRExpr, bound: usize) -> IRProgram {
 }
 
 #[test]
-fn verification_panic_boundary_converts_panics_to_unprovable() {
-    let result =
-        catch_verification_panic("panic_case", None, None, "checking verify block", || {
+fn verification_panic_boundary_reports_structured_internal_error() {
+    let result = catch_verification_panic(
+        "panic_case",
+        Some(crate::span::Span { start: 4, end: 9 }),
+        Some("source.ab".to_owned()),
+        "checking verify block",
+        || {
             panic!("boom");
-        });
+        },
+    );
 
-    match result {
-        VerificationResult::Unprovable { name, hint, .. } => {
-            assert_eq!(name, "panic_case");
-            assert!(hint.contains("internal verifier error while checking verify block"));
-            assert!(hint.contains("boom"));
-        }
-        other => panic!("expected Unprovable, got {other:?}"),
-    }
+    let json = serde_json::to_value(&result).unwrap();
+    assert_eq!(json["kind"], "verification_error", "{json}");
+    assert_eq!(json["category"], "internal", "{json}");
+    assert_eq!(json["phase"], "verification", "{json}");
+    assert_eq!(json["name"], "panic_case");
+    assert_eq!(json["backend"], "z3");
+    assert_eq!(json["file"], "source.ab");
+    assert_eq!(json["span"]["start"], 4);
+    assert!(json["reason"].as_str().unwrap().contains("boom"));
 }
 
 #[test]
@@ -10904,11 +10910,11 @@ fn scene_still_rejects_lambda_in_given_constraint() {
     let results = verify_all(&ir, &VerifyConfig::default());
     assert_eq!(results.len(), 1);
     match &results[0] {
-        VerificationResult::SceneFail { reason, .. } => {
+        VerificationResult::VerificationError { reason, .. } => {
             assert!(reason.contains("unsupported expression kind in scene given"));
             assert!(reason.contains("Lam"));
         }
-        other => panic!("expected SceneFail, got {other:?}"),
+        other => panic!("expected VerificationError, got {other:?}"),
     }
 }
 
@@ -11027,11 +11033,11 @@ fn scene_reports_crosscall_arity_mismatch() {
     let results = verify_all(&ir, &VerifyConfig::default());
     assert_eq!(results.len(), 1);
     match &results[0] {
-        VerificationResult::SceneFail { reason, .. } => {
+        VerificationResult::VerificationError { reason, .. } => {
             assert!(reason.contains("CrossCall arity mismatch"));
             assert!(reason.contains("Callee::run"));
         }
-        other => panic!("expected SceneFail, got {other:?}"),
+        other => panic!("expected VerificationError, got {other:?}"),
     }
 }
 
@@ -30895,6 +30901,7 @@ fn quantified_liveness_theorems_do_not_use_ic3_bas_proof_claims() {
         | VerificationResult::ScenePass { name, .. }
         | VerificationResult::SceneFail { name, .. }
         | VerificationResult::SceneUnknown { name, .. }
+        | VerificationResult::VerificationError { name, .. }
         | VerificationResult::FnContractProved { name, .. }
         | VerificationResult::FnContractFailed { name, .. }
         | VerificationResult::FnContractAdmitted { name, .. } => name == target,

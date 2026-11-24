@@ -253,7 +253,7 @@ pub const SCENE_UNSATISFIABLE: &str =
     "scenario is unsatisfiable — no execution matches given+when+then";
 
 /// Scene check: Z3 returned unknown.
-pub const SCENE_UNKNOWN: &str = "Z3 returned unknown";
+pub const SCENE_UNKNOWN: &str = "Solver returned unknown";
 
 /// Scene check: no systems or entities found.
 pub const SCENE_EMPTY_SCOPE: &str = "no systems or entities found";

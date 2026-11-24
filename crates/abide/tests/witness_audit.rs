@@ -101,6 +101,7 @@ fn result_named<'a>(results: &'a [VerificationResult], name: &str) -> &'a Verifi
             | VerificationResult::ScenePass { name: n, .. }
             | VerificationResult::SceneFail { name: n, .. }
             | VerificationResult::SceneUnknown { name: n, .. }
+            | VerificationResult::VerificationError { name: n, .. }
             | VerificationResult::Unprovable { name: n, .. }
             | VerificationResult::FnContractProved { name: n, .. }
             | VerificationResult::FnContractAdmitted { name: n, .. }

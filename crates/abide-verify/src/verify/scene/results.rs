@@ -125,7 +125,7 @@ pub(super) fn assert_activation(
         }
         for step in 0..ctx.bound {
             let activation = newly_active(ctx.pool, &domain.entity, *slot, step)
-                .map_err(|msg| scene_fail(ctx.scene, msg, None))?;
+                .map_err(|msg| scene_encoding_error(ctx.scene, msg, None))?;
             ctx.solver.assert(smt::bool_implies(
                 &smt::int_eq(&instance.step_var, &smt::int_lit(step as i64)),
                 &activation,

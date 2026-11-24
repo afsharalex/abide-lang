@@ -2336,6 +2336,7 @@ fn semantic_result_name(result: &VerificationResult) -> &str {
         | VerificationResult::ScenePass { name, .. }
         | VerificationResult::SceneFail { name, .. }
         | VerificationResult::SceneUnknown { name, .. }
+        | VerificationResult::VerificationError { name, .. }
         | VerificationResult::Unprovable { name, .. }
         | VerificationResult::FnContractProved { name, .. }
         | VerificationResult::FnContractAdmitted { name, .. }

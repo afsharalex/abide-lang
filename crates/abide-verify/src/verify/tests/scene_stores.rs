@@ -112,7 +112,7 @@ fn check_activation_routing(source: &str, backend: &str) -> super::VerificationR
 
 fn assert_activation_routing_rejected(source: &str, backend: &str) {
     let result = check_activation_routing(source, backend);
-    assert!(matches!(&result, super::VerificationResult::SceneUnknown { reason, .. }
+    assert!(matches!(&result, super::VerificationResult::VerificationError { reason, .. }
         if reason.contains("unsupported scene activation routing") && reason.contains("Item")),
         "{backend} must report unsupported routing instead of borrowing another store's capacity: {result:?}");
 }
@@ -739,7 +739,7 @@ fn scene_created_result_optional_single_store_stays_explicitly_unsupported() {
     for backend in ["default", "SMT", "relational"] {
         let result = check_activation_routing(&source, backend);
         assert!(
-            matches!(result, super::VerificationResult::SceneUnknown { .. }),
+            matches!(result, super::VerificationResult::VerificationError { .. }),
             "{backend}: {result:?}"
         );
     }

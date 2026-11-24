@@ -387,8 +387,11 @@ impl<'a> RelationalSceneObligation<'a> {
         let (cnf, _) = self.sat.into_cnf();
         let mut solver = BasicSolver::default();
         if let Err(err) = solver.add_cnf(cnf) {
-            return VerificationResult::SceneUnknown {
+            return VerificationResult::VerificationError {
                 name: self.scene.name.clone(),
+                category: super::VerificationErrorCategory::Internal,
+                phase: super::VerificationPhase::Solver,
+                backend: "rustsat".to_owned(),
                 reason: format!("RustSAT setup failed: {err}"),
                 span: None,
                 file: None,
@@ -410,12 +413,18 @@ impl<'a> RelationalSceneObligation<'a> {
             },
             Ok(SolverResult::Interrupted) => VerificationResult::SceneUnknown {
                 name: self.scene.name.clone(),
+                category: super::VerificationErrorCategory::SolverUnknown,
+                phase: super::VerificationPhase::Solver,
+                backend: "rustsat".to_owned(),
                 reason: crate::messages::SCENE_UNKNOWN.to_owned(),
                 span: None,
                 file: None,
             },
-            Err(err) => VerificationResult::SceneUnknown {
+            Err(err) => VerificationResult::VerificationError {
                 name: self.scene.name.clone(),
+                category: super::VerificationErrorCategory::Internal,
+                phase: super::VerificationPhase::Solver,
+                backend: "rustsat".to_owned(),
                 reason: format!("RustSAT solve failed: {err}"),
                 span: None,
                 file: None,

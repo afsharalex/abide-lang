@@ -50,8 +50,7 @@ pub(super) fn search_bindings(
             );
         }
         match check(&slots) {
-            VerificationResult::SceneFail { ref reason, .. }
-                if reason == crate::messages::SCENE_UNSATISFIABLE => {}
+            VerificationResult::SceneFail { .. } => {}
             result @ VerificationResult::SceneUnknown { .. } => {
                 unknown.get_or_insert(result);
             }
@@ -92,14 +91,14 @@ pub(super) fn binding_domains(
                 return Ok(0..scope[&given.entity]);
             };
             let Some((entity, start, count)) = stores.raw.get(store_name) else {
-                return Err(super::scene_fail(
+                return Err(super::scene_input_error(
                     scene,
                     format!("unknown store '{}' in given for {}", store_name, given.var),
                     None,
                 ));
             };
             if *entity != given.entity {
-                return Err(super::scene_fail(
+                return Err(super::scene_input_error(
                     scene,
                     format!(
                 "entity type mismatch: `let {} = one {} in {}` but store '{}' holds `{}`, not `{}`",
@@ -221,10 +220,16 @@ mod tests {
             Instant::now(),
             None,
             binding_assignments(vec![0..2, 0..2]),
-            |_| *super::super::scene_fail(&scene, "unsupported expression".to_owned(), None),
+            |_| {
+                *super::super::scene_encoding_error(
+                    &scene,
+                    "unsupported expression".to_owned(),
+                    None,
+                )
+            },
         );
         assert!(
-            matches!(result, VerificationResult::SceneFail { reason, .. }
+            matches!(result, VerificationResult::VerificationError { reason, .. }
             if reason == "unsupported expression")
         );
     }

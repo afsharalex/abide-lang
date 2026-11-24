@@ -541,6 +541,31 @@ impl BackendDiagnostic {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerificationErrorCategory {
+    Unsupported,
+    InvalidInput,
+    Internal,
+    Timeout,
+    #[default]
+    SolverUnknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerificationPhase {
+    Verification,
+    SceneEncoding,
+    SceneTransitionEncoding,
+    #[default]
+    Solver,
+}
+
+fn unknown_backend() -> String {
+    "unknown".to_owned()
+}
+
 /// One verifier verdict.
 ///
 /// This is the top-level result type emitted per verification target
@@ -628,6 +653,23 @@ pub enum VerificationResult {
     /// Scene could not be decided because the solver returned unknown.
     SceneUnknown {
         name: String,
+        #[serde(default)]
+        category: VerificationErrorCategory,
+        #[serde(default)]
+        phase: VerificationPhase,
+        #[serde(default = "unknown_backend")]
+        backend: String,
+        reason: String,
+        span: Option<crate::span::Span>,
+        file: Option<String>,
+    },
+    /// Verification could not run correctly. This is not a counterexample or
+    /// an unsatisfiability claim; category/phase/backend are machine-readable.
+    VerificationError {
+        name: String,
+        category: VerificationErrorCategory,
+        phase: VerificationPhase,
+        backend: String,
         reason: String,
         span: Option<crate::span::Span>,
         file: Option<String>,
@@ -806,11 +848,34 @@ impl VerificationResult {
             },
             Self::SceneUnknown {
                 name,
+                category,
+                phase,
+                backend,
                 reason,
                 span,
                 file,
             } => Self::SceneUnknown {
                 name,
+                category,
+                phase,
+                backend,
+                reason,
+                span: span.or(block_span),
+                file: file.or(block_file),
+            },
+            Self::VerificationError {
+                name,
+                category,
+                phase,
+                backend,
+                reason,
+                span,
+                file,
+            } => Self::VerificationError {
+                name,
+                category,
+                phase,
+                backend,
                 reason,
                 span: span.or(block_span),
                 file: file.or(block_file),
@@ -965,6 +1030,7 @@ impl VerificationResult {
             Self::Counterexample { .. }
             | Self::SceneFail { .. }
             | Self::SceneUnknown { .. }
+            | Self::VerificationError { .. }
             | Self::Unprovable { .. }
             | Self::FnContractFailed { .. }
             | Self::LivenessViolation { .. }
@@ -980,6 +1046,7 @@ impl VerificationResult {
             Self::Counterexample { .. }
                 | Self::SceneFail { .. }
                 | Self::SceneUnknown { .. }
+                | Self::VerificationError { .. }
                 | Self::Unprovable { .. }
                 | Self::FnContractFailed { .. }
                 | Self::LivenessViolation { .. }
@@ -997,6 +1064,7 @@ impl VerificationResult {
             | Self::ScenePass { span, .. }
             | Self::SceneFail { span, .. }
             | Self::SceneUnknown { span, .. }
+            | Self::VerificationError { span, .. }
             | Self::Unprovable { span, .. }
             | Self::FnContractProved { span, .. }
             | Self::FnContractAdmitted { span, .. }
@@ -1016,6 +1084,7 @@ impl VerificationResult {
             | Self::ScenePass { file, .. }
             | Self::SceneFail { file, .. }
             | Self::SceneUnknown { file, .. }
+            | Self::VerificationError { file, .. }
             | Self::Unprovable { file, .. }
             | Self::FnContractProved { file, .. }
             | Self::FnContractAdmitted { file, .. }
@@ -1187,6 +1256,7 @@ impl VerificationResult {
             Self::ScenePass { .. }
             | Self::SceneFail { .. }
             | Self::SceneUnknown { .. }
+            | Self::VerificationError { .. }
             | Self::Unprovable { .. }
             | Self::FnContractProved { .. }
             | Self::FnContractAdmitted { .. }
@@ -1817,6 +1887,7 @@ fn result_name(result: &VerificationResult) -> &str {
         | VerificationResult::ScenePass { name, .. }
         | VerificationResult::SceneFail { name, .. }
         | VerificationResult::SceneUnknown { name, .. }
+        | VerificationResult::VerificationError { name, .. }
         | VerificationResult::Unprovable { name, .. }
         | VerificationResult::FnContractProved { name, .. }
         | VerificationResult::FnContractAdmitted { name, .. }
@@ -1833,6 +1904,12 @@ fn result_signature(result: &VerificationResult) -> String {
         VerificationResult::Checked { name, depth, .. } => format!("checked:{name}:{depth}"),
         VerificationResult::Counterexample { name, .. } => format!("counterexample:{name}"),
         VerificationResult::ScenePass { name, .. } => format!("scene-pass:{name}"),
+        VerificationResult::VerificationError {
+            name,
+            category,
+            phase,
+            ..
+        } => format!("verification-error:{category:?}:{phase:?}:{name}"),
         VerificationResult::SceneFail { name, .. } => format!("scene-fail:{name}"),
         VerificationResult::SceneUnknown { name, .. } => format!("scene-unknown:{name}"),
         VerificationResult::Unprovable { name, .. } => format!("unprovable:{name}"),
@@ -1949,9 +2026,12 @@ where
 {
     match panic::catch_unwind(AssertUnwindSafe(f)) {
         Ok(result) => result,
-        Err(payload) => VerificationResult::Unprovable {
+        Err(payload) => VerificationResult::VerificationError {
             name: name.to_owned(),
-            hint: internal_verifier_hint(context, &panic_message(payload)),
+            category: VerificationErrorCategory::Internal,
+            phase: VerificationPhase::Verification,
+            backend: solver_label(active_solver_family()).to_owned(),
+            reason: internal_verifier_hint(context, &panic_message(payload)),
             span,
             file,
         },
@@ -7560,6 +7640,19 @@ impl std::fmt::Display for VerificationResult {
             }
             VerificationResult::SceneFail { name, reason, .. } => {
                 write!(f, "FAIL    {name}: {reason}")
+            }
+            VerificationResult::VerificationError {
+                name,
+                category,
+                phase,
+                backend,
+                reason,
+                ..
+            } => {
+                write!(
+                    f,
+                    "ERROR   {name} ({category:?}, {phase:?}, {backend}): {reason}"
+                )
             }
             VerificationResult::SceneUnknown { name, reason, .. } => {
                 write!(f, "UNKNOWN {name}: {reason}")

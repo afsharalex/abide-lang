@@ -152,6 +152,16 @@ source store declarations. The human-readable method includes the same capacitie
 `CHECKED` remains a bounded trace-prefix result; `ADMITTED` remains a trusted
 admission. Existing JSON readers must accept the new assumption kind.
 
+Scene outcomes distinguish evidence from execution errors. `scene_pass` means a
+witness was found; `scene_fail` means the scenario is unsatisfiable.
+`scene_unknown` carries `category: "timeout"` or `"solver_unknown"` when the
+solver cannot decide. `verification_error` carries `category: "unsupported"`,
+`"invalid_input"`, or `"internal"` when verification cannot run correctly.
+Errors and unknowns include `phase` and `backend`, plus the source location when
+available. They are failures for the command exit status, but do not claim a
+counterexample or an impossible scene. Other completed results remain in the
+report. Clients should inspect these fields instead of parsing reason text.
+
 Safety BMC searches depths incrementally by default so counterexamples stop at
 the first failing bound. Use `--no-bmc-iterative-deepening` to run the selected
 bound directly when stuttering is allowed. With `no stutter`, BMC always checks

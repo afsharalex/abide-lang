@@ -475,7 +475,8 @@ pub(crate) fn report_verification_result(
                         VerificationResult::SceneFail { name, reason, .. } => {
                             crate::messages::label_scene_fail(name, reason)
                         }
-                        VerificationResult::SceneUnknown { name, reason, .. } => {
+                        VerificationResult::SceneUnknown { name, reason, .. }
+                        | VerificationResult::VerificationError { name, reason, .. } => {
                             crate::messages::label_unprovable(name, reason)
                         }
                         VerificationResult::Unprovable { name, hint, .. } => {
@@ -1244,6 +1245,9 @@ fn render_markdown_failure_explanation(
             out.push('\n');
             Some(("Why This Is Unprovable", out))
         }
+        verify::VerificationResult::VerificationError { reason, .. } => {
+            Some(("Why Verification Stopped", format!("- {reason}\n")))
+        }
         verify::VerificationResult::SceneFail { reason, .. } => {
             Some(("Why This Scene Fails", format!("- {reason}\n")))
         }
@@ -1335,6 +1339,9 @@ fn render_result_html_explanation(result: &verify::VerificationResult) -> Option
         verify::VerificationResult::Unprovable { hint, .. } => {
             Some(render_unprovable_html_explanation(hint))
         }
+        verify::VerificationResult::VerificationError { reason, .. } => Some(
+            render_short_reason_html_explanation("Why verification stopped", reason),
+        ),
         verify::VerificationResult::SceneFail { reason, .. } => Some(
             render_short_reason_html_explanation("Why this scene fails", reason),
         ),
@@ -1830,6 +1837,7 @@ fn render_result_heading_kind(result: &verify::VerificationResult) -> &'static s
         verify::VerificationResult::ScenePass { .. } => "PASS",
         verify::VerificationResult::SceneFail { .. } => "SCENE FAIL",
         verify::VerificationResult::SceneUnknown { .. } => "SCENE UNKNOWN",
+        verify::VerificationResult::VerificationError { .. } => "ERROR",
         verify::VerificationResult::Unprovable { .. } => "UNPROVABLE",
         verify::VerificationResult::FnContractProved { .. } => "PROVED",
         verify::VerificationResult::FnContractAdmitted { .. } => "ADMITTED",
@@ -1850,6 +1858,7 @@ fn result_time_ms(result: &verify::VerificationResult) -> Option<u64> {
         verify::VerificationResult::Counterexample { .. }
         | verify::VerificationResult::SceneFail { .. }
         | verify::VerificationResult::SceneUnknown { .. }
+        | verify::VerificationResult::VerificationError { .. }
         | verify::VerificationResult::Unprovable { .. }
         | verify::VerificationResult::FnContractFailed { .. }
         | verify::VerificationResult::LivenessViolation { .. }
@@ -1903,6 +1912,13 @@ fn result_terminal_detail(result: &verify::VerificationResult) -> String {
         verify::VerificationResult::ScenePass { .. } => "scene satisfied".to_owned(),
         verify::VerificationResult::SceneFail { reason, .. }
         | verify::VerificationResult::SceneUnknown { reason, .. } => reason.clone(),
+        verify::VerificationResult::VerificationError {
+            category,
+            phase,
+            backend,
+            reason,
+            ..
+        } => format!("{category:?}, {phase:?}, {backend}: {reason}"),
         verify::VerificationResult::Unprovable { hint, .. } => hint.clone(),
         verify::VerificationResult::FnContractProved { .. } => {
             "function contract proved".to_owned()
@@ -3433,6 +3449,7 @@ fn result_primary_name(result: &verify::VerificationResult) -> String {
         | verify::VerificationResult::ScenePass { name, .. }
         | verify::VerificationResult::SceneFail { name, .. }
         | verify::VerificationResult::SceneUnknown { name, .. }
+        | verify::VerificationResult::VerificationError { name, .. }
         | verify::VerificationResult::Unprovable { name, .. }
         | verify::VerificationResult::LivenessViolation { name, .. }
         | verify::VerificationResult::Deadlock { name, .. } => name.clone(),
@@ -3496,6 +3513,13 @@ fn result_secondary_summary(result: &verify::VerificationResult) -> String {
         }
         verify::VerificationResult::SceneFail { reason, .. } => reason.clone(),
         verify::VerificationResult::SceneUnknown { reason, .. } => reason.clone(),
+        verify::VerificationResult::VerificationError {
+            category,
+            phase,
+            backend,
+            reason,
+            ..
+        } => format!("{category:?}, {phase:?}, {backend}: {reason}"),
         verify::VerificationResult::Unprovable { hint, .. } => hint.clone(),
         verify::VerificationResult::FnContractProved { time_ms, .. } => {
             format!("function contract proved in {time_ms}ms")
@@ -3534,6 +3558,7 @@ fn render_result_verdict_pill(result: &verify::VerificationResult) -> String {
         verify::VerificationResult::Counterexample { .. } => ("Counterexample", "verdict-failure"),
         verify::VerificationResult::SceneFail { .. } => ("Scene Fail", "verdict-failure"),
         verify::VerificationResult::SceneUnknown { .. } => ("Scene Unknown", "verdict-failure"),
+        verify::VerificationResult::VerificationError { .. } => ("Error", "verdict-failure"),
         verify::VerificationResult::Unprovable { .. } => ("Unprovable", "verdict-failure"),
         verify::VerificationResult::FnContractProved { .. } => ("Proved", "verdict-success"),
         verify::VerificationResult::FnContractFailed { .. } => ("Failed", "verdict-failure"),
