@@ -2,6 +2,7 @@
 
 #![allow(clippy::type_complexity)]
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
@@ -124,7 +125,7 @@ struct ExplicitEntitySpec<'a> {
     slot_count: usize,
     fields: Vec<IRField>,
     field_indices: HashMap<String, usize>,
-    transitions: HashMap<String, &'a IRTransition>,
+    transitions: HashMap<String, Cow<'a, IRTransition>>,
     fsm_decls: Vec<IRFsm>,
 }
 
@@ -432,6 +433,7 @@ impl<'a> ExplicitModel<'a> {
         include_extern_calls: bool,
     ) -> Result<Option<(Self, Vec<ExplicitState>)>, String> {
         let system = obligation.system();
+        let defs = defenv::DefEnv::from_ir(system.ir);
 
         let mut system_fields = Vec::new();
         let mut system_field_indices = HashMap::new();
@@ -443,14 +445,26 @@ impl<'a> ExplicitModel<'a> {
             let Some(&slot_count) = system.slots_per_entity().get(entity.name.as_str()) else {
                 continue;
             };
-            let spec = match build_entity_spec(entity, slot_count, vctx.entities.get(&entity.name))
-            {
-                Ok(spec) => spec,
-                Err(err) if err.contains("unsupported explicit-state unconstrained int field") => {
-                    return Ok(None);
+            let mut spec =
+                match build_entity_spec(entity, slot_count, vctx.entities.get(&entity.name)) {
+                    Ok(spec) => spec,
+                    Err(err)
+                        if err.contains("unsupported explicit-state unconstrained int field") =>
+                    {
+                        return Ok(None);
+                    }
+                    Err(err) => return Err(err),
+                };
+            for transition in spec.transitions.values_mut() {
+                let transition = transition.to_mut();
+                expand_entity_state_expr(&mut transition.guard, &defs)?;
+                for update in &mut transition.updates {
+                    expand_entity_state_expr(&mut update.value, &defs)?;
                 }
-                Err(err) => return Err(err),
-            };
+                if let Some(postcondition) = &mut transition.postcondition {
+                    expand_entity_state_expr(postcondition, &defs)?;
+                }
+            }
             entity_indices.insert(spec.name.clone(), entity_specs.len());
             entity_specs.push(spec);
         }
@@ -648,7 +662,18 @@ impl<'a> ExplicitModel<'a> {
                     });
                 }
             }
-            (liveness.safety_obligations().to_vec(), monitors)
+            // The graph visits every reachable state, so an invariant G(P)
+            // contributes P to each state's safety check. Keep other temporal
+            // forms intact: the state-expression validator must reject them.
+            let safety = liveness
+                .safety_obligations()
+                .iter()
+                .map(|expr| match expr {
+                    IRExpr::Always { body, .. } => body.as_ref().clone(),
+                    other => other.clone(),
+                })
+                .collect();
+            (safety, monitors)
         } else {
             (obligation.safety().step_properties().to_vec(), Vec::new())
         };
@@ -3085,6 +3110,125 @@ fn collect_initial_int_equality_candidate(
     }
 }
 
+/// Expand actual pure bodies, without the property normalizer's assert/assume
+/// erasure. The raw call precheck rejects admissions, imperative bodies and
+/// recursive expansion (including arguments discarded by substitution).
+fn expand_entity_state_expr(expr: &mut IRExpr, defs: &defenv::DefEnv) -> Result<(), String> {
+    if matches!(expr, IRExpr::App { .. }) {
+        if let Some(reason) = super::walkers::find_unsupported_transition_expr(expr, defs) {
+            return Err(format!("unsupported explicit-state helper: {reason}"));
+        }
+        if let Some(expanded) = defs.expand_app(expr) {
+            *expr = expanded;
+            return expand_entity_state_expr(expr, defs);
+        }
+    }
+    let expand = |expr: &mut IRExpr| expand_entity_state_expr(expr, defs);
+    match expr {
+        IRExpr::BinOp { left, right, .. }
+        | IRExpr::Index {
+            map: left,
+            key: right,
+            ..
+        } => {
+            expand(left)?;
+            expand(right)?;
+        }
+        IRExpr::UnOp { operand: inner, .. }
+        | IRExpr::Field { expr: inner, .. }
+        | IRExpr::Card { expr: inner, .. }
+        | IRExpr::Prime { expr: inner, .. }
+        | IRExpr::Forall { body: inner, .. }
+        | IRExpr::Exists { body: inner, .. }
+        | IRExpr::One { body: inner, .. }
+        | IRExpr::Lone { body: inner, .. } => expand(inner)?,
+        IRExpr::IfElse {
+            cond,
+            then_body,
+            else_body,
+            ..
+        } => {
+            expand(cond)?;
+            expand(then_body)?;
+            if let Some(body) = else_body {
+                expand(body)?;
+            }
+        }
+        IRExpr::Let { bindings, body, .. } => {
+            for binding in bindings {
+                expand(&mut binding.expr)?;
+            }
+            expand(body)?;
+        }
+        IRExpr::Match {
+            scrutinee, arms, ..
+        } => {
+            expand(scrutinee)?;
+            for arm in arms {
+                if let Some(guard) = &mut arm.guard {
+                    expand(guard)?;
+                }
+                expand(&mut arm.body)?;
+            }
+        }
+        IRExpr::SeqLit { elements, .. }
+        | IRExpr::SetLit { elements, .. }
+        | IRExpr::Tuple { elements, .. } => {
+            for element in elements {
+                expand(element)?;
+            }
+        }
+        IRExpr::Ctor { args, .. } => {
+            for (_, arg) in args {
+                expand(arg)?;
+            }
+        }
+        IRExpr::MapLit { entries, .. } => {
+            for (key, value) in entries {
+                expand(key)?;
+                expand(value)?;
+            }
+        }
+        IRExpr::MapUpdate {
+            map, key, value, ..
+        } => {
+            expand(map)?;
+            expand(key)?;
+            expand(value)?;
+        }
+        IRExpr::Choose {
+            predicate: Some(predicate),
+            ..
+        } => expand(predicate)?,
+        IRExpr::SetComp {
+            source,
+            filter,
+            projection,
+            ..
+        } => {
+            if let Some(source) = source {
+                expand(source)?;
+            }
+            expand(filter)?;
+            if let Some(projection) = projection {
+                expand(projection)?;
+            }
+        }
+        IRExpr::Aggregate {
+            body, in_filter, ..
+        } => {
+            expand(body)?;
+            if let Some(filter) = in_filter {
+                expand(filter)?;
+            }
+        }
+        // Leave other forms intact for the existing explicit-state support
+        // validator. In particular, never erase statement/admission nodes.
+        _ => {}
+    }
+    Ok(())
+}
+
 fn build_entity_spec<'a>(
     entity: &'a IREntity,
     slot_count: usize,
@@ -3135,7 +3279,7 @@ fn build_entity_spec<'a>(
         for param in &transition.params {
             ensure_supported_explicit_param_type(&param.ty)?;
         }
-        transitions.insert(transition.name.clone(), transition);
+        transitions.insert(transition.name.clone(), Cow::Borrowed(transition));
     }
     Ok(ExplicitEntitySpec {
         name: entity.name.clone(),
@@ -7537,6 +7681,167 @@ mod tests {
     }
 
     #[test]
+    fn explicit_entity_helpers_preserve_guards_and_atomic_updates() {
+        let ir = crate::verify::tests::lower_source_file(
+            "helpers.ab",
+            r"
+module Helpers
+fn enabled(n: int): bool = n < 2
+fn increment(n: int): int = n + 1
+fn twice(n: int): int = increment(increment(n))
+entity Counter {
+  value: int = 0
+  previous: int = 0
+  action tick() requires enabled(value) {
+    value' = twice(value)
+    previous' = increment(value)
+  }
+}
+system Counting(counters: Store<Counter>) {
+  command tick() { choose c: Counter where true { c.tick() } }
+}
+verify safety {
+  assume { store counters: Counter[1] let counting = Counting { counters: counters } }
+  assert always all c: Counter | c.value <= 2
+}
+",
+        );
+        let graph = explore_verify_state_space(
+            &ir,
+            &ir.verifies[0],
+            &super::super::VerifyConfig::default(),
+        )
+        .unwrap()
+        .expect("pure helpers in entity actions");
+        assert_eq!(graph.depth_bound, None);
+        let values: Vec<_> = graph
+            .states
+            .iter()
+            .map(|state| {
+                let fields = state.entity_slots().values().next().unwrap().fields();
+                (fields["value"].clone(), fields["previous"].clone())
+            })
+            .collect();
+        assert_eq!(
+            values,
+            vec![
+                (op::WitnessValue::Int(0), op::WitnessValue::Int(0)),
+                (op::WitnessValue::Int(2), op::WitnessValue::Int(1)),
+            ]
+        );
+    }
+
+    #[test]
+    fn explicit_entity_helpers_reject_recursive_and_admitted_bodies() {
+        for body in ["sorry", "todo", "increment(n)"] {
+            let source = format!(
+                r"
+module UnsafeHelpers
+fn increment(n: int): int decreases * {{ {body} }}
+entity Counter {{
+  value: int = 0
+  action tick() {{ value' = increment(value) }}
+}}
+system Counting(counters: Store<Counter>) {{
+  command tick() {{ choose c: Counter where true {{ c.tick() }} }}
+}}
+verify safety {{
+  assume {{ store counters: Counter[1] let counting = Counting {{ counters: counters }} }}
+  assert always all c: Counter | c.value == 0
+}}
+"
+            );
+            let ir = crate::verify::tests::lower_source_file("unsafe.ab", &source);
+            let result = explore_verify_state_space(
+                &ir,
+                &ir.verifies[0],
+                &super::super::VerifyConfig::default(),
+            );
+            assert!(
+                matches!(result, Err(ref reason) if reason.contains("unsupported explicit-state helper")),
+                "{body}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_collection_invariant_detects_a_bad_update() {
+        let ir = crate::verify::tests::lower_source_file(
+            "invariant.ab",
+            r"
+module Invariant
+entity Queue {
+  values: Seq<int> = Seq(1)
+  invariant size { #values == 1 }
+  action grow() { values' = Seq(1, 2) }
+}
+system Queuing(queues: Store<Queue>) {
+  command grow() { choose q: Queue where true { q.grow() } }
+}
+verify safety {
+  assume { store queues: Queue[1] let queuing = Queuing { queues: queues } }
+  assert true
+}
+",
+        );
+        let results = super::super::verify_all(
+            &ir,
+            &super::super::VerifyConfig {
+                unbounded_only: true,
+                ..super::super::VerifyConfig::default()
+            },
+        );
+        assert!(
+            matches!(&results[0], VerificationResult::Counterexample { replay: Some(replay), .. } if replay.checked && replay.steps == 1 && replay.property_violated),
+            "{results:#?}"
+        );
+    }
+
+    #[test]
+    fn explicit_liveness_checks_invariants_instead_of_discarding_them() {
+        for invariant in ["true", "not done"] {
+            let ir = crate::verify::tests::lower_source_file(
+                "live.ab",
+                &format!(
+                    r"
+module Live
+entity Job {{
+  done: bool = false
+  invariant safety {{ {invariant} }}
+  action finish() requires not done {{ done' = true }}
+}}
+system Jobs(jobs: Store<Job>) {{
+  command finish() {{ choose j: Job where true {{ j.finish() }} }}
+}}
+verify completion {{
+  assume {{ store jobs: Job[1] let runner = Jobs {{ jobs: jobs }} fair Jobs::finish }}
+  assert all j: Job | eventually j.done
+}}
+"
+                ),
+            );
+            let results = super::super::verify_all(
+                &ir,
+                &super::super::VerifyConfig {
+                    unbounded_only: true,
+                    ..super::super::VerifyConfig::default()
+                },
+            );
+            if invariant == "true" {
+                assert!(
+                    matches!(&results[0], VerificationResult::Proved { method, .. } if method.contains("explicit-state")),
+                    "{results:#?}"
+                );
+            } else {
+                assert!(
+                    matches!(&results[0], VerificationResult::Counterexample { replay: Some(replay), .. } if replay.checked && replay.steps == 1),
+                    "{results:#?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn explicit_sequence_equality_preserves_order_and_multiplicity() {
         let state = ExplicitState {
             system_values: vec![],
@@ -8985,7 +9290,7 @@ verify safety [depth: 3] {
             postcondition: None,
         }));
         let mut spec = entity_spec();
-        spec.transitions = HashMap::from([("close".to_owned(), close)]);
+        spec.transitions = HashMap::from([("close".to_owned(), Cow::Borrowed(close))]);
         let model = ExplicitModel {
             roots: vec!["Sys".to_owned()],
             system_fields: vec![],
@@ -9394,7 +9699,7 @@ verify safety [depth: 3] {
             slot_count: 1,
             fields: vec![status_field],
             field_indices: HashMap::from([("status".to_owned(), 0usize)]),
-            transitions: HashMap::from([("close".to_owned(), close)]),
+            transitions: HashMap::from([("close".to_owned(), Cow::Borrowed(close))]),
             fsm_decls: Vec::new(),
         };
         let action = IRAction::Apply {
@@ -9522,7 +9827,7 @@ verify safety [depth: 3] {
             slot_count: 2,
             fields: vec![status_field],
             field_indices: HashMap::from([("status".to_owned(), 0usize)]),
-            transitions: HashMap::from([("mirror".to_owned(), mirror)]),
+            transitions: HashMap::from([("mirror".to_owned(), Cow::Borrowed(mirror))]),
             fsm_decls: Vec::new(),
         };
         let action = IRAction::Apply {
@@ -9657,7 +9962,7 @@ verify safety [depth: 3] {
             slot_count: 1,
             fields: vec![status_field],
             field_indices: HashMap::from([("status".to_owned(), 0usize)]),
-            transitions: HashMap::from([("close".to_owned(), close)]),
+            transitions: HashMap::from([("close".to_owned(), Cow::Borrowed(close))]),
             fsm_decls: Vec::new(),
         }];
         let pick_open: &'static IRSystemAction = Box::leak(Box::new(IRSystemAction {

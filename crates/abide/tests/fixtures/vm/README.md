@@ -25,6 +25,8 @@ scenes use a system-command adapter for the entity actions. Generated events
 are explicitly ordered, so reset precedes replay and ticks follow program order. This corrects the
 original runner's unsupported direct scene invocation without changing reset
 semantics. Large integers are emitted directly, without an arithmetic workaround.
+`identity id` exposes the machine's owning identity; the imported `id: identity`
+declaration denoted an unconstrained reference under the current language rules.
 
 Passing this regression gate alone does not establish general run refinement or
 arbitrary-input termination. `full_run.ab` supplies those separate proofs over
@@ -34,8 +36,18 @@ contracts. The `vm_full_run` CLI tests check these obligations on Z3 and CVC5 an
 require a counterexample for a mutation that discards the final stack/output.
 These proofs use the helper definitions in `vm.ab` and no admitted claims.
 
-The
-comparison's Viper model supplies exact general run contracts and termination;
+`vm_finite` checks all 585 programs of length 0–3 over Push(-1), Push(0),
+Push(1), Add, Sub, Pop, PrintTop and Halt. It compares every reachable state
+and edge with an independent bottom-first VM: 1,611 single-run states and
+1,683 interactive states with arbitrary reset/resume. Those counts match the
+TLA+ comparison configurations. Four named initializations also match their
+reference graphs. The production verifier proves fair single-run termination
+and safety by complete graph closure, without a trace-depth cutoff. Negative
+controls require liveness counterexamples without fairness and with arbitrary
+resets, even when ticks are fair. This scope does not cover Alloy's wider
+five-bit Push range; that comparison remains a separate gate.
+
+The comparison's Viper model supplies exact general run contracts and termination;
 TLA+ supplies exhaustive configured finite-state checks; Alloy supplies bounded
 lasso checks and a deliberate unfair-termination counterexample. Evidence must
 state which guarantee was established and under which bounds and assumptions.

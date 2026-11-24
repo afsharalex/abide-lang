@@ -342,11 +342,9 @@ fn rewrite_self_field_refs_inner(
                 span,
             }
         }
-        IRExpr::Var { .. }
-        | IRExpr::Lit { .. }
-        | IRExpr::Ctor { .. }
-        | IRExpr::Sorry { .. }
-        | IRExpr::Todo { .. } => expr,
+        IRExpr::Var { .. } | IRExpr::Lit { .. } | IRExpr::Sorry { .. } | IRExpr::Todo { .. } => {
+            expr
+        }
         IRExpr::Field {
             expr: inner,
             field,
@@ -654,11 +652,414 @@ fn rewrite_self_field_refs_inner(
                 span: None,
             }
         }
-        // For other variants, fall back to a deep clone. If a new
-        // IRExpr variant with field references is added later, the
-        // compiler won't catch it here — but it will be caught by
-        // the broader free_vars_inner walker which is exhaustive.
-        other => other,
+        IRExpr::SetLit { elements, ty, span } => IRExpr::SetLit {
+            elements: elements
+                .into_iter()
+                .map(|e| rewrite_self_field_refs_inner(e, receiver, field_names, bound))
+                .collect(),
+            ty,
+            span,
+        },
+        IRExpr::SeqLit { elements, ty, span } => IRExpr::SeqLit {
+            elements: elements
+                .into_iter()
+                .map(|e| rewrite_self_field_refs_inner(e, receiver, field_names, bound))
+                .collect(),
+            ty,
+            span,
+        },
+        IRExpr::Tuple { elements, ty, span } => IRExpr::Tuple {
+            elements: elements
+                .into_iter()
+                .map(|e| rewrite_self_field_refs_inner(e, receiver, field_names, bound))
+                .collect(),
+            ty,
+            span,
+        },
+        IRExpr::Card { expr, span } => IRExpr::Card {
+            expr: Box::new(rewrite_self_field_refs_inner(
+                *expr,
+                receiver,
+                field_names,
+                bound,
+            )),
+            span,
+        },
+        IRExpr::Assert { expr, span } => IRExpr::Assert {
+            expr: Box::new(rewrite_self_field_refs_inner(
+                *expr,
+                receiver,
+                field_names,
+                bound,
+            )),
+            span,
+        },
+        IRExpr::Assume { expr, span } => IRExpr::Assume {
+            expr: Box::new(rewrite_self_field_refs_inner(
+                *expr,
+                receiver,
+                field_names,
+                bound,
+            )),
+            span,
+        },
+        IRExpr::Ctor {
+            enum_name,
+            ctor,
+            args,
+            span,
+        } => IRExpr::Ctor {
+            enum_name,
+            ctor,
+            args: args
+                .into_iter()
+                .map(|(name, value)| {
+                    (
+                        name,
+                        rewrite_self_field_refs_inner(value, receiver, field_names, bound),
+                    )
+                })
+                .collect(),
+            span,
+        },
+        IRExpr::MapLit { entries, ty, span } => IRExpr::MapLit {
+            entries: entries
+                .into_iter()
+                .map(|(k, v)| {
+                    (
+                        rewrite_self_field_refs_inner(k, receiver, field_names, bound),
+                        rewrite_self_field_refs_inner(v, receiver, field_names, bound),
+                    )
+                })
+                .collect(),
+            ty,
+            span,
+        },
+        IRExpr::Index { map, key, ty, span } => IRExpr::Index {
+            map: Box::new(rewrite_self_field_refs_inner(
+                *map,
+                receiver,
+                field_names,
+                bound,
+            )),
+            key: Box::new(rewrite_self_field_refs_inner(
+                *key,
+                receiver,
+                field_names,
+                bound,
+            )),
+            ty,
+            span,
+        },
+        IRExpr::MapUpdate {
+            map,
+            key,
+            value,
+            ty,
+            span,
+        } => IRExpr::MapUpdate {
+            map: Box::new(rewrite_self_field_refs_inner(
+                *map,
+                receiver,
+                field_names,
+                bound,
+            )),
+            key: Box::new(rewrite_self_field_refs_inner(
+                *key,
+                receiver,
+                field_names,
+                bound,
+            )),
+            value: Box::new(rewrite_self_field_refs_inner(
+                *value,
+                receiver,
+                field_names,
+                bound,
+            )),
+            ty,
+            span,
+        },
+        IRExpr::IfElse {
+            cond,
+            then_body,
+            else_body,
+            span,
+        } => IRExpr::IfElse {
+            cond: Box::new(rewrite_self_field_refs_inner(
+                *cond,
+                receiver,
+                field_names,
+                bound,
+            )),
+            then_body: Box::new(rewrite_self_field_refs_inner(
+                *then_body,
+                receiver,
+                field_names,
+                bound,
+            )),
+            else_body: else_body.map(|e| {
+                Box::new(rewrite_self_field_refs_inner(
+                    *e,
+                    receiver,
+                    field_names,
+                    bound,
+                ))
+            }),
+            span,
+        },
+        IRExpr::SetComp {
+            var,
+            domain,
+            source,
+            filter,
+            projection,
+            ty,
+            span,
+        } => {
+            let source = source.map(|e| {
+                Box::new(rewrite_self_field_refs_inner(
+                    *e,
+                    receiver,
+                    field_names,
+                    bound,
+                ))
+            });
+            let was_new = bound.insert(var.clone());
+            let filter = Box::new(rewrite_self_field_refs_inner(
+                *filter,
+                receiver,
+                field_names,
+                bound,
+            ));
+            let projection = projection.map(|e| {
+                Box::new(rewrite_self_field_refs_inner(
+                    *e,
+                    receiver,
+                    field_names,
+                    bound,
+                ))
+            });
+            if was_new {
+                bound.remove(&var);
+            }
+            IRExpr::SetComp {
+                var,
+                domain,
+                source,
+                filter,
+                projection,
+                ty,
+                span,
+            }
+        }
+        IRExpr::Choose {
+            var,
+            domain,
+            predicate,
+            ty,
+            span,
+        } => {
+            let was_new = bound.insert(var.clone());
+            let predicate = predicate.map(|e| {
+                Box::new(rewrite_self_field_refs_inner(
+                    *e,
+                    receiver,
+                    field_names,
+                    bound,
+                ))
+            });
+            if was_new {
+                bound.remove(&var);
+            }
+            IRExpr::Choose {
+                var,
+                domain,
+                predicate,
+                ty,
+                span,
+            }
+        }
+        IRExpr::Aggregate {
+            kind,
+            var,
+            domain,
+            body,
+            in_filter,
+            span,
+        } => {
+            let was_new = bound.insert(var.clone());
+            let body = Box::new(rewrite_self_field_refs_inner(
+                *body,
+                receiver,
+                field_names,
+                bound,
+            ));
+            let in_filter = in_filter.map(|e| {
+                Box::new(rewrite_self_field_refs_inner(
+                    *e,
+                    receiver,
+                    field_names,
+                    bound,
+                ))
+            });
+            if was_new {
+                bound.remove(&var);
+            }
+            IRExpr::Aggregate {
+                kind,
+                var,
+                domain,
+                body,
+                in_filter,
+                span,
+            }
+        }
+        IRExpr::RelComp {
+            projection,
+            mut bindings,
+            filter,
+            ty,
+            span,
+        } => {
+            let mut added = Vec::new();
+            for binding in &mut bindings {
+                binding.source = binding.source.take().map(|e| {
+                    Box::new(rewrite_self_field_refs_inner(
+                        *e,
+                        receiver,
+                        field_names,
+                        bound,
+                    ))
+                });
+                if bound.insert(binding.var.clone()) {
+                    added.push(binding.var.clone());
+                }
+            }
+            let projection = Box::new(rewrite_self_field_refs_inner(
+                *projection,
+                receiver,
+                field_names,
+                bound,
+            ));
+            let filter = Box::new(rewrite_self_field_refs_inner(
+                *filter,
+                receiver,
+                field_names,
+                bound,
+            ));
+            for name in added {
+                bound.remove(&name);
+            }
+            IRExpr::RelComp {
+                projection,
+                bindings,
+                filter,
+                ty,
+                span,
+            }
+        }
+        IRExpr::Saw {
+            system_name,
+            event_name,
+            args,
+            span,
+        } => IRExpr::Saw {
+            system_name,
+            event_name,
+            args: args
+                .into_iter()
+                .map(|arg| {
+                    arg.map(|e| {
+                        Box::new(rewrite_self_field_refs_inner(
+                            *e,
+                            receiver,
+                            field_names,
+                            bound,
+                        ))
+                    })
+                })
+                .collect(),
+            span,
+        },
+        IRExpr::Block { exprs, span } => IRExpr::Block {
+            exprs: exprs
+                .into_iter()
+                .map(|e| rewrite_self_field_refs_inner(e, receiver, field_names, bound))
+                .collect(),
+            span,
+        },
+        IRExpr::VarDecl {
+            name,
+            ty,
+            init,
+            rest,
+            span,
+        } => {
+            let init = Box::new(rewrite_self_field_refs_inner(
+                *init,
+                receiver,
+                field_names,
+                bound,
+            ));
+            let was_new = bound.insert(name.clone());
+            let rest = Box::new(rewrite_self_field_refs_inner(
+                *rest,
+                receiver,
+                field_names,
+                bound,
+            ));
+            if was_new {
+                bound.remove(&name);
+            }
+            IRExpr::VarDecl {
+                name,
+                ty,
+                init,
+                rest,
+                span,
+            }
+        }
+        IRExpr::While {
+            cond,
+            invariants,
+            mut decreases,
+            body,
+            span,
+        } => {
+            let cond = Box::new(rewrite_self_field_refs_inner(
+                *cond,
+                receiver,
+                field_names,
+                bound,
+            ));
+            let invariants = invariants
+                .into_iter()
+                .map(|e| rewrite_self_field_refs_inner(e, receiver, field_names, bound))
+                .collect();
+            if let Some(decreases) = &mut decreases {
+                for measure in &mut decreases.measures {
+                    *measure = rewrite_self_field_refs_inner(
+                        measure.clone(),
+                        receiver,
+                        field_names,
+                        bound,
+                    );
+                }
+            }
+            let body = Box::new(rewrite_self_field_refs_inner(
+                *body,
+                receiver,
+                field_names,
+                bound,
+            ));
+            IRExpr::While {
+                cond,
+                invariants,
+                decreases,
+                body,
+                span,
+            }
+        }
     }
 }
 
@@ -2490,11 +2891,13 @@ mod tests {
 
         let mut free = HashSet::new();
         for expr in exprs {
-            free.extend(free_vars(&rewrite_self_field_refs(
-                expr,
-                &receiver,
-                &field_names,
-            )));
+            let rewritten = rewrite_self_field_refs(expr.clone(), &receiver, &field_names);
+            let rewritten_free = free_vars(&rewritten);
+            assert!(
+                rewritten_free.is_disjoint(&field_names),
+                "unqualified field in {expr:?}: {rewritten:?}"
+            );
+            free.extend(rewritten_free);
         }
         assert!(free.contains("self"));
     }

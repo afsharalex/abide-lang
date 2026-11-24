@@ -71,7 +71,7 @@ fn next_output(op: Instruction, xs: Seq<int>, output: Seq<int>): Seq<int>
 // A Machine may start at any nonnegative pc, including beyond the program.
 // Defaults form an empty VM; the fixture runner specializes only these defaults.
 entity Machine {
-  id: identity
+  identity id
   code: Seq<Instruction> = Seq()
   operands: Seq<int> = Seq()
   pc: int = 0
