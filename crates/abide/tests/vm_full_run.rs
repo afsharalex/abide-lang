@@ -92,3 +92,32 @@ fn cli_rejects_vm_run_that_discards_the_final_state() {
         );
     }
 }
+
+#[test]
+fn cli_finds_counterexamples_for_vm_semantic_mutations() {
+    let mutations = [
+        ("arithmetic", "if op == @Add { lhs + rhs } else { lhs - rhs }", "if op == @Add { lhs - rhs } else { lhs - rhs }"),
+        ("next_stack", "Pop => Seq::tail(xs)", "Pop => Seq()"),
+        ("next_pc", "if stop(op, size) { pc } else { pc + 1 }", "if stop(op, size) { pc + 1 } else { pc + 1 }"),
+        ("execute_state", "{ if s.stopped { s } else { execute_state(tick_state(s)) } }", "{ s }"),
+        ("reset_state", "code: s.code, operands: s.operands, pc: 0,", "code: Seq(), operands: Seq(), pc: 0,"),
+        ("resume_state", "code: s.code, operands: s.operands, pc: s.pc,\n    stack: s.stack, output: Seq(), stopped: false", "code: s.code, operands: s.operands, pc: s.pc,\n    stack: Seq(), output: Seq(), stopped: false"),
+    ];
+    for (name, original, replacement) in mutations {
+        let source = vm_source();
+        assert_eq!(source.matches(original).count(), 1, "mutation {name}");
+        let source = source.replace(original, replacement);
+        for solver in ["z3", "cvc5"] {
+            let (report, status, _) = verify_vm(&source, solver);
+            assert!(!status.success(), "{name}: {report}");
+            assert!(
+                report["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["name"] == name && r["kind"] == "fn_contract_failed"),
+                "{name}: {report}"
+            );
+        }
+    }
+}
