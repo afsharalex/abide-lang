@@ -1,5 +1,9 @@
 # Roadmap
 
+“Implemented” below describes available language features, not universal backend
+coverage. See the [tested capability matrix](capabilities.md) for supported
+combinations, executable evidence, and explicit limitations.
+
 Abide is in active design and implementation. This page tracks what works, what's next, and what's deferred.
 
 Syntax and semantics are evolving. Early feedback is welcome.

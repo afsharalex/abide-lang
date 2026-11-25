@@ -1,0 +1,109 @@
+# Tested capabilities and verification limits
+
+Language acceptance, execution, and proof support are separate promises. This
+matrix describes tested combinations, rather than implying that every accepted
+type works with every backend. Links point to executable regression probes; their
+assertions require the stated verdicts and run in the workspace test gate.
+
+`PROVED` establishes the reported obligation under its assumptions. `CHECKED`
+covers the reported trace bound. A scene witness establishes existence only.
+`UNPROVABLE`/unknown and timeout are inconclusive; unsupported and internal errors
+provide no evidence about the proposition. `ADMITTED` records trust, not a checked
+proof. **Untested** below means no claim is made for that combination.
+
+| Context | Tested support and evidence | Boundary |
+| --- | --- | --- |
+| Parsing and elaboration | [Exact integer literals](../crates/abide/tests/exact_integers.rs); [ordinary record values, nested fields and enum payloads](../crates/abide/tests/record_values.rs) | Malformed, missing, duplicate and wrongly typed record fields are rejected before lowering. Acceptance alone is not a verification result. |
+| Simulation and defaults | [Ordered and empty sequence defaults, helper calls, all shared VM cases](../crates/abide/tests/sequence_simulation.rs); [record construction/projection](../crates/abide/tests/record_values.rs); [exact integer arithmetic and trace output](../crates/abide/tests/exact_integer_runtime.rs) | A run is one execution, not exhaustive exploration. Record-valued state beyond the tested helper/default combinations is untested here. |
+| Scenes | [Sequence guards, updates, empty enum sequences and cardinality](../crates/abide/tests/sequence_state.rs); [exact signed integer arguments](../crates/abide/tests/exact_integers.rs); [22 VM run/reset/replay fixtures](../tools/check_vm.py) | Fixed entity capacity and the scene's ordering/initial predicates constrain each witness. The full VM runner uses CVC5 with a 15-second budget; arbitrary larger cases are not promised. |
+| Bounded safety | [Sequence helpers in state transitions](../crates/abide/tests/sequence_state.rs); [record helpers in updates](../crates/abide/tests/record_values.rs) | These tests require `CHECKED`, not an unbounded proof. Record helpers are covered on Z3 and CVC5; arbitrary symbolic record-valued state combinations remain untested here. |
+| Temporal safety and liveness | [Sequence drain and unfair negative control](../crates/abide/tests/sequence_temporal.rs); [complete VM graphs and reset/fairness controls](../crates/abide/tests/vm_finite.rs) | Finite graph closure can establish `PROVED` for that model. It is not arbitrary-input temporal verification. Infinite/growing state spaces must not be reported as exhausted: see `explicit_sequence_with_unbounded_elements_never_claims_finite_closure` in [the explicit-state tests](../crates/abide-verify/src/verify/explicit.rs). |
+| Induction and IC3 | [Specialized multi-slot and cross-entity IC3 with signed integers outside machine range](../crates/abide/tests/ic3_exact_integers.rs) | Removes time-depth bounds, not entity-capacity bounds. The VM's sequence temporal acceptance uses explicit graph closure, not a claim of general sequence/record IC3 support. General record and payload-enum IC3 combinations are untested by this matrix. |
+| Function verification | [Exact run/refinement/termination and semantic mutants](../crates/abide/tests/vm_full_run.rs); [sequence extensional equality, nonnegative lengths and helper contracts](../crates/abide/tests/sequence_state.rs); [immutable records and enum payload fields](../crates/abide/tests/record_values.rs) | Z3 and CVC5 prove the tested arbitrary-input contracts and reject deliberately false contracts. Recursive calls require verified termination/contracts. This is a manually stated refinement proof, not automatic refinement inference. |
+| External proof artifacts | `theorem_by_file_is_admitted_with_proof_artifact_evidence` in [the verifier tests](../crates/abide-verify/src/verify/tests.rs) | An external filename records an admission and provenance. Abide does not check a Lean, Rocq or Agda certificate through this route. No external artifact is used to satisfy the VM acceptance gate. |
+| Failure reporting | [SAT/UNSAT versus encoding errors](../crates/abide/tests/scene_error_categories.rs); [native worker failure](../crates/abide/tests/solver_isolation.rs) | Unsupported, invalid input, internal failure, timeout and solver unknown stay separate from counterexamples and unsatisfiable scenes. Completed backend results survive CLI worker crashes. See [CLI reports](cli.md). |
+
+## Numeric and collection boundaries
+
+`int` uses exact mathematical integers in the tested parser, simulator, function
+VCs, scene encoders and specialized IC3 paths. [Integer regressions](../crates/abide/tests/exact_integers.rs)
+require exact counterexample values as well as proofs; [runtime regressions](../crates/abide/tests/exact_integer_runtime.rs)
+cross the machine-integer boundary without wrapping. Collection indices, state
+counts, entity capacities and host memory remain finite implementation resources.
+These limits do not authorize silently narrowing arithmetic or dropping states.
+
+The sequence tests cover empty values, enum element sorts, ordered contents,
+length, concatenation and tail behavior used by the VM. The VM uses nullary
+instruction enums with a parallel exact operand sequence. Payload enums are
+separately covered in record/function contracts; that does not certify every
+payload-enum temporal/backend combination.
+
+CVC5 is partial. Symbolic `Set::union` currently reaches a native array/lambda
+representation error; [the isolation regression](../crates/abide/tests/solver_isolation.rs)
+requires an explicit worker error and retains Z3's completed proof in dual-solver
+mode. Related symbolic map/lambda combinations are not promised. This restriction
+does not affect the tested sequence VM. An internal error is never a false
+contract or an impossible scene.
+
+With `no stutter`, bounded safety includes terminal and initial prefixes, as
+enforced by [the terminal-prefix regressions](../crates/abide/tests/terminal_prefix.rs).
+Deadlock evidence reports trace depth, checked by [the depth regression](../crates/abide/tests/deadlock_depth.rs).
+General quantified or uninterpreted transition functions and CVC5 symbolic
+deadlock probing remain restricted and may return `UNPROVABLE`; the finite VM
+acceptance uses complete explicit-state graphs instead.
+
+## Atomic actions and imperative functions
+
+Entity actions describe one atomic next-state relation. Put primed assignments at
+the action's top level, and put conditional computation on their right-hand side:
+
+```abide
+action advance() {
+  pc' = if stopped { pc } else { pc + 1 }
+}
+```
+
+Nested primed assignments, such as `if cond { pc' = pc + 1 }`, are deliberately
+rejected. The [negative source probe](../crates/abide/tests/fixtures/vm/repros/nested-assignment.ab)
+and [VM runner](../tools/check_vm.py) enforce this boundary. Pure helpers may
+compute the next field values, as tested by [sequence state transitions](../crates/abide/tests/sequence_state.rs).
+Ordinary function bodies support sequential variables, conditionals and loops;
+[the exact VM run proof](../crates/abide/tests/fixtures/vm/full_run.ab) connects
+such an imperative loop to a recursive pure execution model.
+
+## VM guarantee coverage
+
+The [owned VM corpus](../crates/abide/tests/fixtures/vm/README.md) pins the source,
+observations and reference provenance. Its acceptance comprises three different
+forms of evidence:
+
+- All 22 shared run/reset/replay fixtures agree in simulation and scene witnesses.
+- General function contracts prove exact final state, output, reset/resume and
+  termination for arbitrary inputs satisfying the stated preconditions. Seven
+  semantic mutations must produce counterexamples on both solvers.
+- Complete reachable graphs cover the TLA+ comparison's 585-program family and
+  the Alloy comparison's 22,300-program input scope. Every state/edge matches an
+  independent VM. Fair single-run termination holds; unfair execution and
+  arbitrary reset have required negative controls. Unlike a fixed lasso horizon,
+  graph closure covers all reachable behavior within those finite input scopes.
+
+These match the relevant general-contract and configured temporal guarantees of
+the comparison models. They do not constitute a single arbitrary-input theorem
+about every reactive execution or an automatic compiler refinement proof.
+
+| Reference VM | Abide evidence for the corresponding guarantee |
+| --- | --- |
+| Dafny: safety, termination and reset; the supplied `Run` has no full functional postcondition | Exact arbitrary-input run/reset/resume contracts and termination additionally constrain the final stack, cursor, status and output. |
+| Viper: exact general run/reset contracts and termination | The immutable snapshot model and imperative run function prove those observable contracts. This does not claim Viper-style heap-permission verification for a generated mutable implementation. |
+| TLA+: exhaustive configured finite-state families | The same 585-program family, complete states/edges, safety and fair termination, plus unfair/reset negative controls. |
+| Alloy: finite input scopes and bounded lassos | The corresponding 22,300-program input scope with complete reachable graphs, exact arithmetic and the applicable safety/progress controls. |
+
+Run the executable probes with `cargo nextest run --workspace`. The complete
+fixture runner is an additional gate:
+
+```sh
+ABIDE=/path/to/abide VM_SOLVER=cvc5 VM_TIMEOUT=15 python3 tools/check_vm.py
+```
+
+Both gates reject unexpected verdict changes. Unknown, timeout, unsupported and
+admitted results cannot substitute for their required positive or negative evidence.

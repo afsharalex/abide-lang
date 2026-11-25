@@ -23,6 +23,7 @@
 | [QA Language](qa-language.md) | Structural query language plus verification/simulation artifact scripting |
 | [Editor Integration](editor-integration.md) | LSP verification policy, freshness guarantees, and editor status codes |
 | [Roadmap](roadmap.md) | What works now, what's next, what's deferred |
+| [Tested Capabilities](capabilities.md) | Execution and proof support by context, executable evidence, and limits |
 | [Error Reference](errors.md) | Error codes (E001–E010), descriptions, and fix guidance |
 | [FAQ](faq.md) | Common questions and clarifications |
 
