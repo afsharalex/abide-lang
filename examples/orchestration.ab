@@ -60,8 +60,20 @@ program Publishing(documents: Store<Document>[..4]) {
 
 verify published_documents_leave_draft {
   assume {
-    store documents: Document[0..4]
+    store documents: Document[1..4]
     let editorial = Editorial { documents: documents }
   }
-  assert always all d: Document | d.status == @Published implies not (d.status == @Draft)
+  assert always all d: Document | d.status == @Published implies once (d.status == @Approved)
+}
+
+/// Publishing is reachable after review with a nonempty document store.
+scene document_can_publish {
+  given { store documents: Document[1] let editorial = Editorial { documents: documents } let document = one Document in documents }
+  when {
+    let submit = editorial.submit_pending()
+    let approve = editorial.approve_pending()
+    let publish = editorial.publish_pending()
+    assume submit -> approve -> publish
+  }
+  then { assert document.status == @Published }
 }
