@@ -31,7 +31,7 @@ Expected bounded verify targets:
 | `commerce.ab` | `payment_integrity` | `CHECKED` |
 | `healthcare.ab` | `admitted_patients_have_rooms` | `CHECKED` |
 | `order.ab` | `shipped_orders_have_positive_totals` | `CHECKED` |
-| `orchestration.ab` | `published_documents_leave_draft` | `PROVED` |
+| `orchestration.ab` | `published_documents_leave_draft` | `CHECKED` |
 | `proofs_and_boundaries.ab` | `closed_tickets_stay_closed` | `CHECKED` |
 | `proofs_and_boundaries.ab` | `open_tickets_eventually_close` | `CHECKED` |
 | `relations.ab` | `stage_lane_join` | `CHECKED` |
@@ -263,3 +263,14 @@ abide verify examples/intentional_timeout.ab --target verify:large_scope_search 
 The first two commands demonstrate counterexamples, the third demonstrates
 deadlock reporting under explicit `no stutter`, and the timeout example is a
 budget-stress demo whose exact outcome depends on local solver speed.
+
+The ticket and publishing examples use nonempty initial populations and reachable
+scene witnesses. Their history requirements reject reopening and approval bypass
+mutations. These are bounded checks, not unbounded proofs.
+
+`external_payment_provider.ab` retains both approved and declined outcomes. With
+`--ic3`, Z3 proves `paid_requires_approval` for the declared one-order scope;
+CVC5 checks the declared depth of 2. Separate scenes witness approved payment and
+declined nonpayment, alongside the original call-observation scene. The example
+uses a command-level external result binding and an explicit entity parameter;
+nested result bindings inside selection bodies are outside this supported slice.

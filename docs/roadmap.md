@@ -33,6 +33,7 @@ Syntax and semantics are evolving. Early feedback is welcome.
 | Counterexample and witness traces | Implemented |
 | Verification reports (`--report`, `--verbose`, `--debug-evidence`) | Implemented |
 | [REPL](repl.md) (interactive specification exploration) | Implemented |
+| Language server (`abide-lsp`) | Implemented: diagnostics, completion, navigation, rename and QA commands |
 | [QA language](qa-language.md) (`ask`/`explain`/`assert`) | Implemented |
 | QA scripts (`.qa` files for CI/CD) | Implemented |
 | Native artifact inspection in REPL/QA | Implemented |
@@ -84,7 +85,7 @@ Syntax and semantics are evolving. Early feedback is welcome.
 | Explicit-state model checker | Implemented on a bounded finite-state fragment; broader coverage is still widening |
 | Relational/SAT backend | Implemented on a bounded routed fragment; broader coverage is still widening |
 | Visual analyzer | Graphical state machine visualization and interactive simulation |
-| Editor integration | LSP server, Tree-sitter grammar, VS Code/Neovim/Emacs plugins |
+| Editor packaging | Broader editor distribution and integration; the LSP server is already implemented |
 
 ## What this means in practice
 

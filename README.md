@@ -59,6 +59,35 @@ verify paid_orders_can_ship {
 }
 ```
 
+The shipping requirement above is universal liveness, not merely a claim that
+shipping is possible. Running it currently reports **LIVENESS VIOLATION**: after
+an order is paid, the model permits stuttering forever. This is an intentional
+counterexample example. Do not interpret a bounded `CHECKED` result as a proof
+that every paid order eventually ships.
+
+For a small finite example where weak fairness establishes progress:
+
+```abide
+system Delivery {
+  shipped: bool = false
+  command ship() requires not shipped { shipped' = true }
+}
+
+verify delivery_eventually_ships {
+  assume {
+    let delivery = Delivery {}
+    fair Delivery::ship
+  }
+  assert eventually shipped
+}
+```
+
+This example is **PROVED** by exhaustive finite-state checking. Removing the
+`fair` assumption produces a **LIVENESS VIOLATION**. Fairness is an explicit model
+assumption; this small result does not establish arbitrary parameterized shipping
+or implementation conformance. See [tested capabilities](docs/capabilities.md)
+for the current verification boundaries.
+
 ## What Abide Covers
 
 Abide spans five specification layers under one language:
@@ -69,9 +98,9 @@ Abide spans five specification layers under one language:
 
 3. **Temporal modeling** — Assert safety (`always`) and liveness (`eventually`) properties. Explore system behavior with bounded model checking. Construct scenario witnesses with `scene` blocks. Query specifications interactively with the [REPL](docs/repl.md) and [QA language](docs/qa-language.md).
 
-4. **Algorithm verification** *(planned)* — Verify function correctness with loop invariants, termination measures, and refinement types. Prove algorithms correct against their contracts.
+4. **Algorithm verification** — Check function contracts, loop invariants, termination measures, and refinement types using the implemented SMT verification paths. Supported combinations and limits are listed in the [capability matrix](docs/capabilities.md).
 
-5. **Proof escape hatch** *(planned)* — For properties beyond bounded checking, export proof obligations to a dependent type theory backend (Agda, Lean 4, or Rocq — under evaluation).
+5. **Proof boundaries** — Unbounded SMT proofs and explicitly trusted `by "file"` references are implemented. An external reference is an admission, not a checked proof; automatic external proof export and checking remain future work.
 
 ## Start Here
 
