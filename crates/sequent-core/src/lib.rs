@@ -2,7 +2,10 @@
 //!
 //! Validated finite inputs and outcome contracts. No Abide route uses them yet.
 
+pub mod bmc;
+pub mod execution;
 pub mod finite;
+pub mod replay;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Verdict {
