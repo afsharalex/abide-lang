@@ -17,6 +17,7 @@
 | [Getting Started](getting-started.md) | Build the compiler, write and check your first spec |
 | [Syntax at a Glance](syntax-at-a-glance.md) | One-page cheat sheet with compact examples |
 | [Core Concepts](core-concepts.md) | The modeling ladder and how the main constructs fit together |
+| [Keyword Reference](keywords.md) | Current reserved words, legal contexts, and context-sensitive meanings |
 | [Examples](examples.md) | Curated examples with commentary |
 | [CLI Reference](cli.md) | Current command surface, flags, reporting modes, and file conventions |
 | [REPL](repl.md) | Interactive specification authoring, verification, simulation, and artifact exploration |
