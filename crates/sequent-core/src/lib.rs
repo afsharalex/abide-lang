@@ -1,6 +1,8 @@
 //! Solver-free contracts for verification strategies.
 //!
-//! This first port slice defines outcomes only. No Abide route uses it yet.
+//! Validated finite inputs and outcome contracts. No Abide route uses them yet.
+
+pub mod finite;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Verdict {
