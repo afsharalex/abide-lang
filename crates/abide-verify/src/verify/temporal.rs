@@ -1007,8 +1007,11 @@ pub(super) fn contains_temporal(expr: &IRExpr) -> bool {
     }
 }
 
-/// Structural scan for any integer `/` or `%` anywhere in an expression,
-/// descending through temporal operators (`always`/`eventually`/`until`/…),
+/// Structural scan for partial numeric `/` or `%` anywhere in an expression.
+/// IEEE float division is total; integer/real division and all modulo operations
+/// still require nonzero divisors. Operand scans remain necessary even when the
+/// outer operation is total.
+/// The scan descends through temporal operators (`always`/`eventually`/`until`/…),
 /// quantifiers, branches, and every other sub-expression. Used to gate the
 /// div-by-zero well-definedness discharge: unlike a single-step property
 /// encoding (which does not descend into temporal bodies), this never misses a
@@ -1016,9 +1019,13 @@ pub(super) fn contains_temporal(expr: &IRExpr) -> bool {
 pub(super) fn contains_integer_div(expr: &IRExpr) -> bool {
     match expr {
         IRExpr::BinOp {
-            op, left, right, ..
+            op,
+            left,
+            right,
+            ty,
+            ..
         } => {
-            matches!(op.as_str(), "OpDiv" | "OpMod")
+            (op == "OpMod" || (op == "OpDiv" && *ty != crate::ir::types::IRType::Float))
                 || contains_integer_div(left)
                 || contains_integer_div(right)
         }
@@ -1295,6 +1302,56 @@ pub(super) fn contains_past_time(expr: &IRExpr) -> bool {
 mod tests {
     use super::*;
     use crate::ir::types::{IRAssumptionSet, IRProgram, IRType, IRVerify};
+
+    #[test]
+    fn division_scan_distinguishes_ieee_division_from_partial_operations() {
+        let operation = |op: &str, ty: IRType| IRExpr::BinOp {
+            op: op.to_owned(),
+            left: Box::new(IRExpr::Var {
+                name: "a".to_owned(),
+                ty: ty.clone(),
+                span: None,
+            }),
+            right: Box::new(IRExpr::Var {
+                name: "b".to_owned(),
+                ty: ty.clone(),
+                span: None,
+            }),
+            ty,
+            span: None,
+        };
+        assert!(!contains_integer_div(&operation("OpDiv", IRType::Float)));
+        for ty in [IRType::Int, IRType::Real, IRType::Float] {
+            assert!(contains_integer_div(&operation("OpMod", ty)));
+        }
+        for ty in [IRType::Int, IRType::Real] {
+            assert!(contains_integer_div(&operation("OpDiv", ty)));
+        }
+        let nested = IRExpr::BinOp {
+            op: "OpDiv".to_owned(),
+            left: Box::new(IRExpr::App {
+                func: Box::new(IRExpr::Var {
+                    name: "to_float".to_owned(),
+                    ty: IRType::Float,
+                    span: None,
+                }),
+                arg: Box::new(operation("OpDiv", IRType::Int)),
+                ty: IRType::Float,
+                span: None,
+            }),
+            right: Box::new(IRExpr::Var {
+                name: "b".to_owned(),
+                ty: IRType::Float,
+                span: None,
+            }),
+            ty: IRType::Float,
+            span: None,
+        };
+        assert!(
+            contains_integer_div(&nested),
+            "IEEE division must still scan its operands"
+        );
+    }
 
     fn bool_var(name: &str) -> IRExpr {
         IRExpr::Var {

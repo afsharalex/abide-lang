@@ -292,3 +292,59 @@ fn public_chc_float_state_reports_unsupported() {
         );
     }
 }
+
+#[test]
+fn cli_ieee_division_is_defined_in_assertions_and_contracts() {
+    let source = r"
+system Numbers { command idle() {} }
+verify ieee_division [depth: 1] {
+  assume { let numbers = Numbers {} stutter }
+  assert always ((0.0f / 0.0f) != (0.0f / 0.0f))
+}
+";
+    let (report, status) = verify_report(source, "z3");
+    assert_eq!(report["results"][0]["kind"], "checked", "{report}");
+    assert!(status.success());
+    let (report, status) = verify_report(
+        "fn nan(): float ensures result != result { 0.0f / 0.0f }",
+        "z3",
+    );
+    assert_eq!(
+        report["results"][0]["kind"], "fn_contract_proved",
+        "{report}"
+    );
+    assert!(status.success());
+    for (ty, zero) in [("int", "0"), ("real", "0.0")] {
+        let source = format!(
+            r"
+system Numbers {{ divisor: {ty} = {zero} command idle() {{}} }}
+verify undefined_division [depth: 1] {{
+  assume {{ let numbers = Numbers {{}} stutter }}
+  assert always (1 / divisor == 0)
+}}
+"
+        );
+        let (report, status) = verify_report(&source, "z3");
+        assert_eq!(report["results"][0]["kind"], "unprovable", "{report}");
+        assert!(!status.success());
+        assert!(
+            report["results"][0]["hint"]
+                .as_str()
+                .unwrap()
+                .contains("division"),
+            "{report}"
+        );
+    }
+    let source = source.replace(
+        "((0.0f / 0.0f) != (0.0f / 0.0f))",
+        "((sum b: bool | 0.0f / 0.0f) == 0.0f)",
+    );
+    let (report, status) = verify_report(&source, "z3");
+    assert_eq!(report["results"][0]["kind"], "unprovable", "{report}");
+    assert!(!status.success());
+    let hint = report["results"][0]["hint"].as_str().unwrap();
+    assert!(
+        hint.contains("float") && !hint.contains("non-zero divisor"),
+        "{hint}"
+    );
+}
