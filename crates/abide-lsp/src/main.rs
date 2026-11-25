@@ -712,17 +712,25 @@ struct LspState {
 }
 
 impl LspState {
+    #[cfg(test)]
     fn new(root_dir: impl AsRef<Path>) -> Self {
         Self::new_with_policy(root_dir, EditorVerificationPolicy::default())
+            .expect("test project discovery")
     }
 
     fn new_with_policy(
         root_dir: impl AsRef<Path>,
         verification_policy: EditorVerificationPolicy,
-    ) -> Self {
+    ) -> io::Result<Self> {
         let root_dir = root_dir.as_ref();
-        let snapshot = ProjectSnapshot::discover(root_dir)
-            .unwrap_or_else(|_| ProjectSnapshot::empty(root_dir));
+        let snapshot = ProjectSnapshot::discover(root_dir)?;
+        Ok(Self::from_snapshot(snapshot, verification_policy))
+    }
+
+    fn from_snapshot(
+        snapshot: ProjectSnapshot,
+        verification_policy: EditorVerificationPolicy,
+    ) -> Self {
         Self {
             snapshot,
             documents: HashMap::new(),
@@ -840,7 +848,13 @@ impl LanguageServer for Backend {
             .and_then(|uri| uri.to_file_path().ok())
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_else(|| PathBuf::from("."));
-        *self.state.lock().await = LspState::new_with_policy(root_dir, verification_policy);
+        let state = LspState::new_with_policy(&root_dir, verification_policy).map_err(|error| {
+            Error::invalid_params(format!(
+                "Failed to discover Abide project at {}: {error}",
+                root_dir.display()
+            ))
+        })?;
+        *self.state.lock().await = state;
         *self.diagnostic_scheduler.lock().await = DiagnosticScheduler::default();
 
         Ok(InitializeResult {
@@ -2486,8 +2500,10 @@ async fn main() {
     let stdout = tokio::io::stdout();
     let (service, socket) = LspService::new(|client| Backend {
         client,
-        state: Arc::new(Mutex::new(LspState::new(
-            std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+        // No project is loaded until the client's initialize request succeeds.
+        state: Arc::new(Mutex::new(LspState::from_snapshot(
+            ProjectSnapshot::empty(PathBuf::from(".")),
+            EditorVerificationPolicy::default(),
         ))),
         diagnostic_scheduler: Arc::new(Mutex::new(DiagnosticScheduler::default())),
     });
@@ -2497,6 +2513,13 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn empty_lsp_state() -> LspState {
+        LspState::from_snapshot(
+            ProjectSnapshot::empty(PathBuf::from(".")),
+            EditorVerificationPolicy::default(),
+        )
+    }
 
     fn only_code_action<'a>(actions: &'a [CodeActionOrCommand], title: &str) -> &'a CodeAction {
         let matches = actions
@@ -2512,6 +2535,54 @@ mod tests {
             "expected exactly one `{title}` code action: {actions:#?}"
         );
         matches[0]
+    }
+
+    #[tokio::test]
+    async fn initialize_reports_discovery_failure_and_accepts_empty_project() {
+        let dir = tempfile::tempdir().expect("temp project");
+        let missing = dir.path().join("missing-project");
+        let (service, _socket) = LspService::new(|client| Backend {
+            client,
+            state: Arc::new(Mutex::new(LspState::new(dir.path()))),
+            diagnostic_scheduler: Arc::new(Mutex::new(DiagnosticScheduler::default())),
+        });
+        let params = |root: &Path| InitializeParams {
+            root_uri: Some(Url::from_directory_path(root).expect("root URI")),
+            ..InitializeParams::default()
+        };
+        let error = service
+            .inner()
+            .initialize(params(&missing))
+            .await
+            .expect_err("failed discovery must be visible to the editor");
+        assert!(
+            error.message.contains(&missing.display().to_string()),
+            "{error}"
+        );
+        assert!(error.message.contains("discover"), "{error}");
+        let result = service
+            .inner()
+            .initialize(params(dir.path()))
+            .await
+            .expect("an existing empty project is valid");
+        assert_eq!(result.server_info.expect("server info").name, "abide-lsp");
+    }
+
+    #[test]
+    fn state_construction_preserves_discovery_errors() {
+        let dir = tempfile::tempdir().expect("temp project");
+        let missing = dir.path().join("missing-project");
+        let result = LspState::new_with_policy(&missing, EditorVerificationPolicy::default());
+        let error = result
+            .err()
+            .expect("missing directory must not become an empty project");
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        let file = dir.path().join("not-a-directory");
+        std::fs::write(&file, "").expect("write file");
+        assert!(LspState::new_with_policy(&file, EditorVerificationPolicy::default()).is_err());
+        let state = LspState::new_with_policy(dir.path(), EditorVerificationPolicy::default())
+            .expect("empty directory is valid");
+        assert!(state.snapshot.files.is_empty());
     }
 
     #[test]
@@ -2909,7 +2980,7 @@ mod tests {
 
     #[test]
     fn rejects_stale_document_versions() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         let uri = Url::parse("file:///tmp/example.ab").expect("uri");
         let file_id = state
             .snapshot
@@ -2934,7 +3005,7 @@ mod tests {
 
     #[test]
     fn published_diagnostics_track_other_roots_only() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         let root_a = state
             .snapshot
             .set_file_source("/tmp/a.ab", "system A { }".to_owned());
@@ -2960,7 +3031,7 @@ mod tests {
 
     #[test]
     fn stale_diagnostics_clear_only_when_no_other_root_publishes_uri() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         let root_a = state
             .snapshot
             .set_file_source("/tmp/a.ab", "system A { }".to_owned());
@@ -3053,7 +3124,7 @@ mod tests {
 
     #[test]
     fn navigation_rename_and_references_resolve_imported_symbols_semantically() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         let inventory_path = "/tmp/inventory_nav.ab";
         let billing_path = "/tmp/billing_nav.ab";
         let storefront_path = "/tmp/storefront_nav.ab";
@@ -3215,7 +3286,7 @@ mod tests {
 
     #[test]
     fn lsp_code_actions_create_missing_qa_load_target() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         let uri = Url::parse("file:///tmp/missing_load_action.qa").expect("uri");
         let source = "load \"missing.ab\"\nask entities\n";
         let file_id = state
@@ -3258,7 +3329,7 @@ mod tests {
 
     #[test]
     fn lsp_code_actions_close_unclosed_qa_abide_blocks() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         let uri = Url::parse("file:///tmp/unclosed_block_action.qa").expect("uri");
         let source = "ask entities\nabide {\n  entity Ticket {\n";
         let file_id = state
@@ -3297,7 +3368,7 @@ mod tests {
 
     #[test]
     fn lsp_code_actions_remove_removed_field_keyword_in_abide_sources() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         let uri = Url::parse("file:///tmp/field_keyword_action.ab").expect("uri");
         let source = "entity Ticket { field status: int }\n";
         let file_id = state
@@ -3496,7 +3567,7 @@ mod tests {
 
     #[test]
     fn lsp_completion_uses_qa_commands_for_qa_documents() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         let uri = Url::parse("file:///tmp/commands.qa").expect("uri");
         let file_id = state
             .snapshot
@@ -3522,7 +3593,7 @@ mod tests {
 
     #[test]
     fn lsp_completion_uses_qa_query_subcommands_for_qa_documents() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         let uri = Url::parse("file:///tmp/query.qa").expect("uri");
         let file_id = state
             .snapshot
@@ -3695,7 +3766,7 @@ mod tests {
 
     #[test]
     fn lsp_completion_uses_abide_keywords_inside_embedded_qa_blocks() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         let uri = Url::parse("file:///tmp/embedded_completion.qa").expect("uri");
         let source = "ask entities\nabide {\n  ent\n}\n";
         let file_id = state
@@ -3737,7 +3808,7 @@ mod tests {
 
     #[test]
     fn lsp_completion_offers_interface_names_from_workspace_index() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         let uri = Url::parse("file:///tmp/interface_completion.ab").expect("uri");
         let source = "module InterfaceCompletion\n\n\
              interface PaymentProcessor {\n\
@@ -3784,7 +3855,7 @@ mod tests {
 
     #[test]
     fn lsp_completion_uses_visible_imports_for_general_abide_context() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         state.snapshot.set_file_source(
             "/tmp/inventory.ab",
             "module Inventory\n\
@@ -3825,7 +3896,7 @@ mod tests {
 
     #[test]
     fn lsp_completion_filters_members_after_dot() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         let uri = Url::parse("file:///tmp/member_completion.ab").expect("uri");
         let source = "module MemberCompletion\n\
              entity Order { status: int action submit() { true } }\n\
@@ -3858,7 +3929,7 @@ mod tests {
 
     #[test]
     fn lsp_completion_filters_variants_after_at() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         let uri = Url::parse("file:///tmp/variant_completion.ab").expect("uri");
         let source = "module VariantCompletion\n\
              enum OrderStatus = Pending | Paid\n\
@@ -3891,7 +3962,7 @@ mod tests {
 
     #[test]
     fn lsp_completion_filters_exports_after_scope_resolution() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         state.snapshot.set_file_source(
             "/tmp/inventory_scope.ab",
             "module Inventory\n\
@@ -3962,7 +4033,7 @@ mod tests {
 
     #[test]
     fn lsp_diagnostics_include_function_contract_failures() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         let file_id = state.snapshot.set_file_source(
             "/tmp/fn_lsp.ab",
             "module FnLsp\n\n\
@@ -3998,7 +4069,7 @@ mod tests {
 
     #[test]
     fn lsp_diagnostics_do_not_lower_valid_qa_as_abide_source() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         let file_id = state
             .snapshot
             .set_file_source("/tmp/valid.qa", "ask entities\n");
@@ -4015,7 +4086,7 @@ mod tests {
 
     #[test]
     fn lsp_diagnostics_publish_qa_parse_errors_for_qa_documents() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         let file_id = state
             .snapshot
             .set_file_source("/tmp/bad.qa", "query entities\n");
@@ -4048,7 +4119,7 @@ mod tests {
 
     #[test]
     fn lsp_diagnostics_publish_missing_qa_load_targets() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         let file_id = state.snapshot.set_file_source(
             "/tmp/missing_load.qa",
             "load \"missing.ab\"\nask entities\n",
@@ -4081,7 +4152,7 @@ mod tests {
 
     #[test]
     fn lsp_diagnostics_accept_exact_integer_literals() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         let file_id = state.snapshot.set_file_source(
             "/tmp/overflow.ab",
             "module Overflow\n\nconst huge = 9223372036854775808\n",
@@ -4103,7 +4174,7 @@ mod tests {
 
     #[test]
     fn lsp_diagnostics_map_embedded_qa_abide_blocks_to_qa_source() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         let source = "ask entities\nabide {\n  entity Broken {\n    status: MissingType\n  }\n}\n";
         let file_id = state
             .snapshot
@@ -4130,7 +4201,7 @@ mod tests {
 
     #[test]
     fn lsp_diagnostics_map_embedded_qa_abide_parse_spans_to_qa_source() {
-        let mut state = LspState::new(PathBuf::from("."));
+        let mut state = empty_lsp_state();
         let source = "ask entities\nabide {\n  entity Broken {\n    status:\n  }\n}\n";
         let file_id = state
             .snapshot
