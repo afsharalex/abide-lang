@@ -100,7 +100,7 @@ pub(super) fn encode_call(
         return Ok(Some(result));
     }
     let _guard = UnfoldGuard(&verified.unfolding);
-    let call_env: HashMap<_, _> = entry
+    let mut call_env: HashMap<_, _> = entry
         .params
         .iter()
         .zip(values)
@@ -116,6 +116,15 @@ pub(super) fn encode_call(
     let body = encode::encode_pure_expr(&entry.body, &call_env, vctx, defs)?;
     let equation = smt::smt_eq(&result, &body)?;
     fn_verify::push_lambda_axiom(smt::bool_implies(&domain, &equation));
+    // Registration requires proof of termination and the contract. Its
+    // postconditions are therefore available at every call in its domain,
+    // including when one unfolding cannot expose enough of a recursive body.
+    call_env.insert("result".to_owned(), result.clone());
+    for postcondition in &verified.function.ensures {
+        let postcondition =
+            encode::encode_pure_expr(postcondition, &call_env, vctx, defs)?.to_bool()?;
+        fn_verify::push_lambda_axiom(smt::bool_implies(&domain, &postcondition));
+    }
     Ok(Some(result))
 }
 
@@ -169,4 +178,44 @@ pub(super) fn ordered_functions(ir: &IRProgram) -> Result<Vec<&IRFunction>, Stri
         visit(f, &functions, &mut active, &mut visited, &mut ordered)?;
     }
     Ok(ordered)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::verify::{context::VerifyContext, tests::lower_source_file};
+
+    #[test]
+    fn registered_recursive_call_exposes_domain_guarded_postcondition() {
+        let ir = lower_source_file("post.ab", "fn f(n: int): int requires n >= 0 ensures result >= 0 decreases n { if n == 0 { 0 } else { f(n - 1) } }\nfn caller(n: int): int { f(n) }");
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let f = ir.functions.iter().find(|f| f.name == "f").unwrap();
+        register(f, &defs);
+        for in_domain in [true, false] {
+            fn_verify::clear_lambda_axioms();
+            let n = smt::int_var("n");
+            let env = HashMap::from([("n".to_owned(), n.clone())]);
+            let result =
+                encode::encode_pure_expr(&defs.get("caller").unwrap().body, &env, &vctx, &defs)
+                    .unwrap();
+            let solver = smt::AbideSolver::new();
+            fn_verify::assert_lambda_axioms_on(&solver);
+            let domain = smt::int_ge(n.as_int().unwrap(), &smt::int_lit(0));
+            solver.assert(if in_domain {
+                domain
+            } else {
+                smt::bool_not(&domain)
+            });
+            solver.assert(smt::int_lt(result.as_int().unwrap(), &smt::int_lit(0)));
+            assert_eq!(
+                solver.check(),
+                if in_domain {
+                    smt::SatResult::Unsat
+                } else {
+                    smt::SatResult::Sat
+                }
+            );
+        }
+    }
 }

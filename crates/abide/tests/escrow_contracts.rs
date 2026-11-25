@@ -27,6 +27,73 @@ fn verify_with_timeout(source: &str, solver: &str, extra: &[&str], timeout: &str
 }
 
 #[test]
+fn cli_proves_exact_escrow_bulk_retry_and_rejects_added_stock() {
+    let source = include_str!("fixtures/escrow_bulk.ab");
+    for solver in ["z3", "cvc5"] {
+        let report = verify_with_timeout(source, solver, &[], "15");
+        let results = report["results"].as_array().unwrap();
+        assert_eq!(results.len(), 10, "{report}");
+        assert!(
+            results.iter().all(|r| r["kind"] == "fn_contract_proved"),
+            "{report}"
+        );
+        let mutant = source.replace(
+            "cancel_all(first_pass)",
+            "Ledger { stock: first_pass.stock + 1, cells: first_pass.cells }",
+        );
+        assert_ne!(mutant, source);
+        let bad = verify_with_timeout(&mutant, solver, &[], "15");
+        assert!(
+            bad["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["name"] == "cancel_retry" && r["kind"] == "fn_contract_failed"),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn cli_reuses_verified_recursive_postconditions_at_subsequent_calls() {
+    let source = r"
+fn nonnegative(n: int): int
+ requires n >= 0
+ ensures result >= 0
+ decreases n
+{ if n == 0 { 0 } else { nonnegative(n - 1) } }
+fn twice(n: int): int
+ requires n >= 0
+ ensures result >= 0
+{ var first_pass = nonnegative(n)
+  nonnegative(first_pass) }
+";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver, &[]);
+        let results = report["results"].as_array().unwrap();
+        assert_eq!(results.len(), 2, "{report}");
+        assert!(
+            results.iter().all(|r| r["kind"] == "fn_contract_proved"),
+            "{report}"
+        );
+        let bad = verify(
+            &source.replace("nonnegative(first_pass)", "nonnegative(-1)"),
+            solver,
+            &[],
+        );
+        assert!(
+            bad["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["kind"] == "unprovable"
+                    && r["hint"].as_str().unwrap_or("").contains("precondition")),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn cli_rejects_nondecreasing_recursion_after_sibling_local_binding() {
     for solver in ["z3", "cvc5"] {
         for binding in ["let n = 0 in 0", "var n = 0\n0"] {
