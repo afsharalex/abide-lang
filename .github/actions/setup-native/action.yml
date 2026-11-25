@@ -1,0 +1,22 @@
+name: Native verification toolchain
+description: Install the pinned Rust tools and native solver build dependencies.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install --yes build-essential clang libclang-dev cmake ninja-build pkg-config libgmp-dev autoconf libtool
+        rustup show
+    - uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          ~/.cargo/bin/cargo-nextest
+          target
+        key: native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', '.github/actions/setup-native/action.yml') }}
+    - shell: bash
+      run: |
+        cargo fetch --locked
+        cargo install cargo-nextest --version 0.9.133 --locked

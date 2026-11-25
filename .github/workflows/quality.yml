@@ -1,0 +1,47 @@
+name: Quality and soundness
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 4 * * 1'
+permissions:
+  contents: read
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  RUSTC_WRAPPER: ''
+  CC: clang
+  CXX: clang++
+jobs:
+  quality:
+    name: Required quality and soundness
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-native
+      - name: Gate failure propagation and toolchain contract
+        run: python3 -m unittest discover -s tools -p 'test_*.py'
+      - name: Format, compile, lint, default tests, inventory, proof smoke and VM acceptance
+        run: bash tools/ci_quality.sh
+  heavy:
+    name: Native proof and semantic mutation controls
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-native
+      - name: Strict unbounded native proof lane
+        run: make test-unbounded UNBOUNDED_NEXTEST_ARGS='--test-threads 1'
+      - name: Full fallback soundness controls
+        run: cargo nextest run --workspace --locked --run-ignored only -E 'test(fallback_soundness_full_gate)' --no-tests fail --test-threads 1
+      - name: General VM proofs and semantic mutation controls
+        run: cargo nextest run --workspace --locked -E 'binary(vm_full_run) | binary(example_requirements) | binary(solver_isolation)' --no-tests fail --test-threads 1

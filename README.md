@@ -188,3 +188,23 @@ changes as fully validated.
 ## License
 
 Released under Apache-2.0 with an added Commons Clause condition. See [LICENSE](LICENSE) for details.
+
+## Automated quality gates
+
+[Quality and soundness](.github/workflows/quality.yml) runs on every pushed commit
+and pull request. Its required job runs formatting, compilation, strict Clippy,
+all default workspace tests and doctests, the ignored-test inventory, the static fallback
+audit, strict induction smoke tests, and the 22-fixture VM acceptance gate.
+The default tests include exact example and VM semantic mutation controls.
+Run the same gate locally with `bash tools/ci_quality.sh`.
+
+Scheduled and manually dispatched runs additionally execute the opt-in native
+proof tests, full fallback soundness gate, and VM/example/worker controls.
+Native proof lanes run serially under their existing solver budgets; a timeout,
+unknown result, or admission cannot satisfy a required proof assertion.
+
+Repository policy should require **Required quality and soundness** before
+integration. Adding this workflow does not configure GitHub branch protection;
+the repository owner must enable that required check after its first hosted run.
+Scheduled heavy failures require investigation before integration. The local
+workflow has been checked, but a cold hosted native build still needs validation.

@@ -1,0 +1,32 @@
+"""Exercise gate exit propagation with a failing tool, without native builds."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class QualityGateFailureTests(unittest.TestCase):
+    def test_default_test_failure_stops_before_later_gates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = Path(tmp)
+            log = tools / "calls"
+            for name in ("cargo", "git", "python3"):
+                tool = tools / name
+                tool.write_text('#!/bin/bash\nprintf "%s\\n" "$0 $*" >> "$GATE_LOG"\n'
+                                'if [[ "$1 $2 $3" == "nextest run --workspace" ]]; then exit 17; fi\n')
+                tool.chmod(0o755)
+            env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}", GATE_LOG=str(log))
+            result = subprocess.run(["bash", str(ROOT / "tools/ci_quality.sh")],
+                                    env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
+            calls = log.read_text()
+            self.assertIn("nextest run --workspace --locked", calls)
+            self.assertNotIn("ignored_tests_inventory", calls)
+            self.assertNotIn("check_vm.py", calls)
+
+
+if __name__ == "__main__":
+    unittest.main()
