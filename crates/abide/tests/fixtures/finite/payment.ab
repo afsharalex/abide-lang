@@ -1,0 +1,15 @@
+enum Status = Pending | Paid
+entity Order {
+  approved: bool = false
+  status: Status = @Pending
+  action approve() { approved' = true }
+  action pay() requires approved { status' = @Paid }
+}
+system Shop(orders: Store<Order>) {
+  command approve() { choose o: Order where true { o.approve() } }
+  command pay() { choose o: Order where true { o.pay() } }
+}
+verify payment [depth: 2] {
+  assume { store orders: Order[1] let shop = Shop { orders: orders } stutter }
+  assert all o: Order | o.status == @Paid implies o.approved
+}

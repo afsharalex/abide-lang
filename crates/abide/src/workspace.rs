@@ -41,6 +41,7 @@ struct CachedQuery<T> {
 #[allow(clippy::struct_excessive_bools)]
 struct VerifyConfigKey {
     bounded_only: bool,
+    finite_bmc: bool,
     unbounded_only: bool,
     overall_timeout_ms: u64,
     induction_timeout_ms: u64,
@@ -62,6 +63,7 @@ impl From<&VerifyConfig> for VerifyConfigKey {
     fn from(config: &VerifyConfig) -> Self {
         Self {
             bounded_only: config.bounded_only,
+            finite_bmc: config.finite_bmc,
             unbounded_only: config.unbounded_only,
             overall_timeout_ms: config.overall_timeout_ms,
             induction_timeout_ms: config.induction_timeout_ms,
@@ -656,6 +658,19 @@ mod tests {
             !Arc::ptr_eq(&first, &third),
             "verify query cache should distinguish configs"
         );
+        let finite = VerifyConfig {
+            finite_bmc: true,
+            ..config
+        };
+        let fourth = workspace.verify(root_id, &finite).expect("finite verify");
+        assert!(
+            !Arc::ptr_eq(&first, &fourth),
+            "finite route must not reuse legacy results"
+        );
+        let fifth = workspace
+            .verify(root_id, &finite)
+            .expect("cached finite verify");
+        assert!(Arc::ptr_eq(&fourth, &fifth));
     }
 
     #[test]

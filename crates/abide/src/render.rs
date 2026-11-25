@@ -558,6 +558,7 @@ pub(crate) struct VerificationReportConfig<'a> {
 pub(crate) struct VerificationSolverConfig<'a> {
     pub solver_name: &'a str,
     pub chc_solver_name: &'a str,
+    pub finite_bmc: bool,
 }
 
 pub(crate) struct VerificationModeConfig {
@@ -652,6 +653,7 @@ fn build_verification_report_json(input: &VerificationReportInput<'_>) -> serde_
             "solver": config.solver.solver_name,
             "chc_solver": config.solver.chc_solver_name,
             "bounded_only": config.mode.bounded_only,
+            "finite_bmc": config.solver.finite_bmc,
             "unbounded_only": config.mode.unbounded_only,
             "overall_timeout_ms": config.timeouts.overall_secs.saturating_mul(1000),
             "bounded_timeout_ms": config.timeouts.bounded_secs.saturating_mul(1000),
@@ -2937,6 +2939,14 @@ fn render_trusted_assumption(assumption: &verify::TrustedAssumption) -> String {
     match assumption {
         verify::TrustedAssumption::FiniteEntityScope { entity, slots } => {
             format!("finite entity scope: {entity}={slots}")
+        }
+        verify::TrustedAssumption::FiniteStoreScope {
+            store,
+            entity,
+            min_active,
+            capacity,
+        } => {
+            format!("finite store scope: {store}: {entity}[{min_active}..{capacity}]")
         }
         verify::TrustedAssumption::DefaultStutter => "default stutter".to_owned(),
         verify::TrustedAssumption::Stutter => "stutter".to_owned(),

@@ -257,6 +257,7 @@ pub struct VerifyArtifactConfig<'a> {
     pub solver: &'a str,
     pub chc_solver: &'a str,
     pub bounded_only: bool,
+    pub finite_bmc: bool,
     pub unbounded_only: bool,
     pub overall_timeout_ms: u64,
     pub bounded_timeout_ms: u64,
@@ -338,6 +339,7 @@ fn verification_artifact(
             .option("solver", config.solver)
             .option("chc_solver", config.chc_solver)
             .option("bounded_only", config.bounded_only)
+            .option("finite_bmc", config.finite_bmc)
             .option("unbounded_only", config.unbounded_only)
             .option("overall_timeout_ms", config.overall_timeout_ms)
             .option("bounded_timeout_ms", config.bounded_timeout_ms)
@@ -1194,6 +1196,7 @@ mod tests {
             solver: "z3",
             chc_solver: "z3",
             bounded_only: true,
+            finite_bmc: false,
             unbounded_only: false,
             overall_timeout_ms: 3_000,
             bounded_timeout_ms: 2_000,

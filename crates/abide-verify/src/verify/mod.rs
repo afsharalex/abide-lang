@@ -15,6 +15,7 @@ mod collections;
 pub mod context;
 pub mod defenv;
 mod explicit;
+mod finite_bmc;
 mod float_route;
 pub use float_route::program_uses_float;
 pub mod harness;
@@ -176,6 +177,13 @@ pub struct DeadlockEventDiag {
 pub enum TrustedAssumption {
     /// Materialized entity capacity used by this proof, not an all-instance claim.
     FiniteEntityScope { entity: String, slots: usize },
+    /// Explicit store population range for bounded checking.
+    FiniteStoreScope {
+        store: String,
+        entity: String,
+        min_active: usize,
+        capacity: usize,
+    },
     /// Default stuttering assumption.
     DefaultStutter,
     /// Stuttering assumption (`assume { stutter }`).
@@ -1622,6 +1630,9 @@ pub struct VerifyConfig {
     pub chc_selection: ChcSelection,
     /// Skip Tier 1 (induction), only run bounded model checking.
     pub bounded_only: bool,
+    /// Explicit experimental finite bounded route for verify blocks.
+    #[serde(default)]
+    pub finite_bmc: bool,
     /// Skip Tier 2 (BMC), only try induction.
     pub unbounded_only: bool,
     /// Timeout for Tier 1 induction attempts, in milliseconds.
@@ -1665,6 +1676,7 @@ impl Default for VerifyConfig {
             solver_selection: SolverSelection::Z3,
             chc_selection: ChcSelection::Z3,
             bounded_only: false,
+            finite_bmc: false,
             unbounded_only: false,
             induction_timeout_ms: 1_200_000,
             bmc_timeout_ms: 1_200_000,
@@ -3509,6 +3521,10 @@ fn check_verify_block_tiered(
         };
         &verify_block_with_invariants
     };
+
+    if config.finite_bmc {
+        return finite_bmc::check(ir, effective_block, config);
+    }
 
     let verify_spec =
         transition::TransitionVerifyObligation::for_verify(ir, vctx, effective_block, defs);

@@ -77,6 +77,7 @@ Selected flags:
 - `--solver {z3,cvc5,auto,both}`
 - `--chc-solver {z3,cvc5,auto}`
 - `--bounded-only`
+- `--finite-bmc` (experimental finite safety route, Z3)
 - `--unbounded-only`
 - `--timeout <secs>`
 - `--bounded-timeout <secs>`
@@ -136,6 +137,35 @@ attempt, Abide reports that and suggests an explicit proof-mode rerun. Use
 when you want proof search without the bounded fallback. Scenes and
 `run`/`simulate` remain bounded/execution workflows and do not use proof
 engines.
+
+`--finite-bmc --solver z3` explicitly selects the experimental finite bounded
+safety route for verify blocks. It checks every prefix from depth zero through
+the declared bound and reports `CHECKED`, never `PROVED`. With `no stutter`, a
+reachable deadlock is checked before extending each prefix; a deadlock at the
+final bound is outside that check. Inconsistent initialization is an input error.
+Counterexamples require both finite-core and source-level concrete replay;
+deadlocks require finite-core replay. Reports preserve source locations and
+include `finite_store_scope` assumptions with each store's exact minimum and
+capacity. [The payment regression](../crates/abide/tests/fixtures/finite/payment.ab)
+is a runnable example:
+
+```sh
+abide verify crates/abide/tests/fixtures/finite/payment.ab --finite-bmc --solver z3
+```
+
+The initial fragment supports one system, Boolean and fieldless-enum state,
+state invariants, sequential direct system assignments and chosen entity actions
+with simultaneous field updates. Stores must be explicit, with one store per
+entity type and their parameter names retained. Minimum active population is
+currently limited to zero, one or full capacity; population is fixed during a
+trace. Equality, Boolean connectives and entity quantifiers are supported.
+Unsupported inputs fail explicitly, including inside empty scopes. Numeric
+state, identity, creation, command parameters, choose-binder shadowing, cross-system
+calls, fairness and temporal goals beyond invariant `always` wrappers are outside
+this route. It does not fall back to another verifier. Other commands and the
+default verification route retain their existing behavior. Hard wall deadlines
+use the existing CLI worker supervisor; library calls do not gain process
+isolation from this flag.
 
 Behavioral `PROVED` results disclose the entity capacities actually used by their
 backend. Induction and IC3 remove the time-depth bound, not the entity bound;

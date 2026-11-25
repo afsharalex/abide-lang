@@ -5,6 +5,7 @@ edition = "2021"
 rust-version.workspace = true
 
 [dependencies]
+sequent-core = { path = "../sequent-core" }
 abide-core = { path = "../abide-core" }
 abide-ir = { path = "../abide-ir" }
 abide-witness = { path = "../abide-witness" }

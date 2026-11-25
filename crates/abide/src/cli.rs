@@ -143,6 +143,10 @@ enum Command {
         #[arg(long, conflicts_with = "unbounded_only")]
         bounded_only: bool,
 
+        /// Use the experimental finite bounded engine for verify blocks
+        #[arg(long, conflicts_with = "unbounded_only")]
+        finite_bmc: bool,
+
         /// Skip bounded model checking, only try induction
         #[arg(long, conflicts_with = "bounded_only")]
         unbounded_only: bool,
@@ -362,12 +366,8 @@ pub fn run() -> miette::Result<()> {
 fn run_command(command: Command) -> miette::Result<()> {
     match command {
         Command::SolverWorker => crate::solver_worker::run_entry()?,
-        Command::Lex { file } => {
-            run_lex_command(file)?;
-        }
-        Command::Parse { file } => {
-            run_parse_command(file)?;
-        }
+        Command::Lex { file } => run_lex_command(file)?,
+        Command::Parse { file } => run_parse_command(file)?,
         Command::Elaborate { files } => {
             run_elaborate_command(files)?;
         }
@@ -382,6 +382,7 @@ fn run_command(command: Command) -> miette::Result<()> {
             solver,
             chc_solver,
             bounded_only,
+            finite_bmc,
             unbounded_only,
             timeout,
             bounded_timeout,
@@ -423,6 +424,7 @@ fn run_command(command: Command) -> miette::Result<()> {
                     bmc_iterative_deepening: !no_bmc_iterative_deepening,
                 },
                 solver_flags: VerifySolverFlags {
+                    finite_bmc,
                     cvc5_sygus,
                     relational_symmetry_breaking: !no_relational_symmetry_breaking,
                 },
@@ -685,6 +687,7 @@ struct VerifyModeOptions {
 }
 
 struct VerifySolverFlags {
+    finite_bmc: bool,
     cvc5_sygus: bool,
     relational_symmetry_breaking: bool,
 }
@@ -823,6 +826,7 @@ fn build_verify_config(args: &VerifyCommand) -> miette::Result<crate::verify::Ve
         solver_selection: solver_selection(args.solver),
         chc_selection: chc_selection(args.chc_solver),
         bounded_only: args.mode.bounded_only,
+        finite_bmc: args.solver_flags.finite_bmc,
         unbounded_only: args.mode.unbounded_only,
         overall_timeout_ms: timeouts.overall.saturating_mul(1000),
         induction_timeout_ms: timeouts.induction.saturating_mul(1000),
@@ -873,6 +877,7 @@ fn verify_report_config<'a>(
         solver: render::VerificationSolverConfig {
             solver_name: &names.solver,
             chc_solver_name: &names.chc_solver,
+            finite_bmc: args.solver_flags.finite_bmc,
         },
         mode: render::VerificationModeConfig {
             bounded_only: args.mode.bounded_only,
@@ -956,6 +961,7 @@ fn write_verify_trace_artifact(
         solver: &names.solver,
         chc_solver: &names.chc_solver,
         bounded_only: args.mode.bounded_only,
+        finite_bmc: args.solver_flags.finite_bmc,
         unbounded_only: args.mode.unbounded_only,
         overall_timeout_ms: timeouts.overall.saturating_mul(1000),
         bounded_timeout_ms: timeouts.bounded.saturating_mul(1000),
@@ -1394,6 +1400,7 @@ mod tests {
                 bmc_iterative_deepening: true,
             },
             solver_flags: VerifySolverFlags {
+                finite_bmc: false,
                 cvc5_sygus: false,
                 relational_symmetry_breaking: true,
             },
