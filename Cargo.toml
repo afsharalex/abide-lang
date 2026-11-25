@@ -10,6 +10,7 @@ members = [
     "crates/abide-witness",
     "crates/abide-verify",
     "crates/abide-qa",
+    "crates/sequent-core",
 ]
 default-members = ["crates/abide"]
 resolver = "2"
