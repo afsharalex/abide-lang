@@ -12864,23 +12864,20 @@ fn ic3_proves_property_induction_cannot() {
     };
     let results = verify_all(&ir, &config);
 
-    // We expect:
-    // - verify block: induction fails, IC3 proves → PROVED (method: IC3/PDR)
-    // OR: induction fails, IC3 fails, BMC checks → CHECKED
-    // - theorem: IC3 proves → PROVED (method: IC3/PDR)
-    // OR: induction fails, IC3 fails → UNPROVABLE
-
-    // At minimum, the verify block should succeed (BMC fallback if IC3 can't)
-    assert!(!results.is_empty(), "expected at least 1 result");
-
-    // Verify block: induction fails → IC3 proves
-    let verify_result = &results[0];
+    assert_eq!(results.len(), 2, "expected verify and theorem results");
     assert!(
-        matches!(
-            verify_result,
-            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("IC3/PDR")
-        ),
-        "expected PROVED (method: IC3/PDR) for verify block, got: {verify_result}"
+        matches!(&results[0], VerificationResult::Proved { .. }),
+        "{results:?}"
+    );
+    // The automatic portfolio may close this finite graph first. Exercise IC3
+    // directly on the same property, scope and original solver budget as well.
+    let vctx = VerifyContext::from_ir(&ir);
+    let defs = defenv::DefEnv::from_ir(&ir);
+    let direct = try_ic3_on_verify(&ir, &vctx, &defs, &ir.verifies[0], &config);
+    assert!(
+        matches!(&direct, Some(VerificationResult::Proved { method, .. })
+        if method.split(" (finite entity scope: ").next() == Some("IC3/PDR")),
+        "IC3 itself must prove the unchanged obligation: {direct:?}"
     );
 
     // Theorem: IC3 proves before staged induction is needed.
@@ -12900,7 +12897,7 @@ fn ic3_proves_property_induction_cannot() {
 fn no_ic3_flag_skips_ic3_verify_falls_to_bmc() {
     // Same IR as ic3_proves_property_induction_cannot, but with verify IC3 disabled.
     // Verify block: induction fails, IC3 skipped, falls to BMC → CHECKED.
-    let ir = make_two_counter_ir();
+    let ir = make_two_counter_ir_with_unbounded_clock();
     let config = VerifyConfig {
         no_ic3: true,
         ..VerifyConfig::default()
@@ -12958,7 +12955,7 @@ fn bounded_only_skips_theorem_proving() {
 #[ignore = "opt-in unbounded proof backend test; run make test-unbounded or cargo nextest run --run-ignored only with the appropriate backend opt-ins"]
 fn unbounded_only_no_ic3_gives_accurate_hint() {
     // --unbounded-only with verify IC3 disabled: hint should say IC3 was not enabled.
-    let ir = make_two_counter_ir();
+    let ir = make_two_counter_ir_with_unbounded_clock();
     let config = VerifyConfig {
         unbounded_only: true,
         no_ic3: true,
@@ -12978,6 +12975,21 @@ fn unbounded_only_no_ic3_gives_accurate_hint() {
 /// Helper: build the two-counter IR used by multiple IC3 flag tests.
 fn make_two_counter_ir() -> IRProgram {
     make_two_counter_ir_with_verify_hi(2)
+}
+
+// Keep the same counter contracts, capacities and depth, but add an independent
+// unbounded clock so exhaustive finite enumeration cannot mask these symbolic
+// fallback tests. This enlarges the behavior set; it does not relax the property.
+fn make_two_counter_ir_with_unbounded_clock() -> IRProgram {
+    let mut ir = make_two_counter_ir();
+    let mut clock = lower_source_file(
+        "independent_clock.ab",
+        "system S { clock: int = 0 command advance_clock() { clock' = clock + 1 } }",
+    );
+    let clock = clock.systems.remove(0);
+    ir.systems[0].fields.extend(clock.fields);
+    ir.systems[0].actions.extend(clock.actions);
+    ir
 }
 
 fn make_two_counter_ir_with_verify_hi(verify_hi: i64) -> IRProgram {
@@ -22440,11 +22452,32 @@ fn verify_all_with_independent_z3_chc_selection_preserves_ic3_proofs() {
     let results = verify_all(&ir, &config);
 
     assert!(
-        matches!(
-            &results[0],
-            VerificationResult::Proved { method, .. } if method.split(" (finite entity scope: ").next() == Some("IC3/PDR")
-        ),
-        "expected verify block to still prove via Z3 CHC under cvc5 SMT selection, got: {results:?}"
+        matches!(&results[0], VerificationResult::Proved { .. }),
+        "automatic routing must still prove the verify block: {results:?}"
+    );
+    // Automatic routing can now close the finite graph before reaching IC3.
+    // Retain a separate mandatory IC3 probe on the unchanged obligation and
+    // budget: an explicit proof, CHECKED or unknown cannot satisfy this probe.
+    let previous_solver = active_solver_family();
+    let previous_chc = chc::active_chc_family();
+    set_active_solver_family(SolverFamily::Cvc5).unwrap();
+    chc::set_active_chc_family(SolverFamily::Z3).unwrap();
+    let vctx = VerifyContext::from_ir(&ir);
+    let defs = defenv::DefEnv::from_ir(&ir);
+    let ic3 = try_ic3_on_verify(&ir, &vctx, &defs, &ir.verifies[0], &config);
+    assert!(
+        matches!(&ic3, Some(VerificationResult::Proved { method, .. })
+            if method.split(" (finite entity scope: ").next() == Some("IC3/PDR")),
+        "selected Z3 CHC must independently prove the verify obligation: {ic3:?}"
+    );
+    // The same probe with the unsupported CHC engine must not borrow the
+    // automatic explicit-state proof or silently switch back to Z3.
+    chc::set_active_chc_family(SolverFamily::Cvc5).unwrap();
+    let unsupported = try_ic3_on_verify(&ir, &vctx, &defs, &ir.verifies[0], &config);
+    chc::set_active_chc_family(SolverFamily::Z3).unwrap();
+    assert!(
+        unsupported.is_none(),
+        "unsupported CHC selection: {unsupported:?}"
     );
     assert!(
         matches!(
@@ -22453,12 +22486,14 @@ fn verify_all_with_independent_z3_chc_selection_preserves_ic3_proofs() {
         ),
         "expected theorem to still prove via Z3 CHC under cvc5 SMT selection, got: {results:?}"
     );
+    set_active_solver_family(previous_solver).unwrap();
+    chc::set_active_chc_family(previous_chc).unwrap();
 }
 
 #[test]
 #[ignore = "opt-in unbounded proof backend test; run make test-unbounded or cargo nextest run --run-ignored only with the appropriate backend opt-ins"]
 fn verify_all_with_cvc5_chc_selection_is_honest_about_current_chc_limit() {
-    let ir = make_two_counter_ir();
+    let ir = make_two_counter_ir_with_unbounded_clock();
     let config = VerifyConfig {
         solver_selection: SolverSelection::Cvc5,
         chc_selection: ChcSelection::Cvc5,
