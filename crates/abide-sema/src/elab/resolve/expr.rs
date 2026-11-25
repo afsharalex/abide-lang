@@ -825,9 +825,9 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
                     } else {
                         resolve_expr(ctx, &inner_bound, e)
                     };
-                    let resolved = (n.clone(), resolved_mt.clone(), resolved_init);
-                    inner_bound.insert(n.clone(), resolved_mt.unwrap_or(Ty::Error));
-                    resolved
+                    let binding_ty = resolved_mt.unwrap_or_else(|| resolved_init.ty());
+                    inner_bound.insert(n.clone(), binding_ty.clone());
+                    (n.clone(), Some(binding_ty), resolved_init)
                 })
                 .collect();
             EExpr::Let(bs, Box::new(resolve_expr(ctx, &inner_bound, body)), *sp)
@@ -1783,6 +1783,39 @@ mod tests {
             ]),
         );
         Ctx::from_env(&env)
+    }
+
+    #[test]
+    fn resolve_let_infers_sequential_record_bindings_and_preserves_outer_scope() {
+        let ctx = Ctx::from_env(&Env::new());
+        let record = Ty::Record("Cell".to_owned(), vec![("qty".to_owned(), int_ty())]);
+        let bound = HashMap::from([("c".to_owned(), record.clone())]);
+        let resolved = resolve_expr(
+            &ctx,
+            &bound,
+            &EExpr::Let(
+                vec![
+                    ("d".to_owned(), None, var("c", Ty::Error)),
+                    ("e".to_owned(), None, var("d", Ty::Error)),
+                ],
+                Box::new(EExpr::Field(
+                    Ty::Error,
+                    Box::new(var("e", Ty::Error)),
+                    "qty".to_owned(),
+                    None,
+                )),
+                None,
+            ),
+        );
+        let EExpr::Let(bindings, body, _) = resolved else {
+            panic!("expected let")
+        };
+        for (_, ty, init) in bindings {
+            assert_eq!(format!("{ty:?}"), format!("{:?}", Some(record.clone())));
+            assert_eq!(format!("{:?}", init.ty()), format!("{record:?}"));
+        }
+        assert!(matches!(body.ty(), Ty::Builtin(BuiltinTy::Int)));
+        assert_eq!(bound.len(), 1);
     }
 
     #[test]

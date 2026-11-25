@@ -555,8 +555,16 @@ pub(super) fn encode_fn_body(
         } => {
             let val = encode_pure_expr_checked(init, env, ctx.vctx, ctx.defs, &precheck)
                 .map_err(FnContractError::EncodingError)?;
-            env.insert(name.clone(), val);
-            encode_fn_body(rest, env, solver_constraints, ctx)
+            let previous = env.insert(name.clone(), val);
+            let result = encode_fn_body(rest, env, solver_constraints, ctx);
+            // A declaration scopes over `rest`, not the enclosing branch join.
+            // Keep assignments to other variables while restoring a shadowed local.
+            if let Some(previous) = previous {
+                env.insert(name.clone(), previous);
+            } else {
+                env.remove(name);
+            }
+            result
         }
 
         // Block: thread env through each expression sequentially
@@ -1154,8 +1162,14 @@ fn execute_loop_body(
         } => {
             let val = encode_pure_expr_checked(init, env, vctx, defs, &precheck)
                 .map_err(FnContractError::EncodingError)?;
-            env.insert(name.clone(), val);
-            execute_loop_body(rest, env, constraints, assumptions, vctx, defs)
+            let previous = env.insert(name.clone(), val);
+            let result = execute_loop_body(rest, env, constraints, assumptions, vctx, defs);
+            if let Some(previous) = previous {
+                env.insert(name.clone(), previous);
+            } else {
+                env.remove(name);
+            }
+            result
         }
 
         // Assignment (`=`): var = expr. Keyed on the dedicated `OpAssign`
@@ -1488,8 +1502,8 @@ fn verify_fn_termination(
     let dec = func.decreases.as_ref().ok_or_else(|| {
         "internal error: verify_fn_termination called without decreases".to_owned()
     })?;
-    if dec.star {
-        return Ok(()); // decreases * — skip termination checking
+    if dec.star || !super::recursive::is_recursive(func) {
+        return Ok(()); // Loop termination is checked independently by Hoare VCs.
     }
 
     // Uncurry the function to get params and body
@@ -1646,6 +1660,23 @@ fn verify_fn_termination(
     Ok(())
 }
 
+// A recursive initializer's value is unavailable until its contract and
+// termination have been proved. Use an unconstrained value of its declared
+// type, never a stale shadowed binding or an assumed recursive postcondition.
+fn termination_binding_value(
+    expr: &IRExpr,
+    ty: &crate::ir::types::IRType,
+    env: &HashMap<String, SmtValue>,
+    search: &RecursiveCallSearch<'_, '_>,
+) -> Result<SmtValue, String> {
+    if defenv::free_vars(expr).contains(search.fn_name) {
+        let id = LOOP_VAR_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        make_z3_var(&format!("__termination_result_{id}"), ty)
+    } else {
+        encode_pure_expr(expr, env, search.vctx, search.defs)
+    }
+}
+
 /// Recursively walk a function body to find all recursive call sites.
 ///
 /// Collects `(path_conditions, actual_arguments)` for each call to `fn_name`.
@@ -1690,6 +1721,16 @@ fn collect_recursive_calls(
             }
             collect_recursive_calls(body, env, search)?;
         }
+        IRExpr::BinOp {
+            op, left, right, ..
+        } if op == "OpAssign" => {
+            let IRExpr::Var { name, .. } = left.as_ref() else {
+                return Err("unsupported assignment target in termination checking".to_owned());
+            };
+            collect_recursive_calls(right, env, search)?;
+            let value = encode_pure_expr(right, env, search.vctx, search.defs)?;
+            env.insert(name.clone(), value);
+        }
         IRExpr::BinOp { left, right, .. } => {
             collect_recursive_calls(left, env, search)?;
             collect_recursive_calls(right, env, search)?;
@@ -1713,14 +1754,19 @@ fn collect_recursive_calls(
             let cond_val = encode_pure_expr(cond, env, search.vctx, search.defs)?;
             let cond_bool = cond_val.to_bool()?;
 
+            let mut then_env = env.clone();
             search.path_conds.push(cond_bool.clone());
-            collect_recursive_calls(then_body, env, search)?;
+            collect_recursive_calls(then_body, &mut then_env, search)?;
             search.path_conds.pop();
 
+            let mut else_env = env.clone();
             if let Some(eb) = else_body {
                 search.path_conds.push(smt::bool_not(&cond_bool));
-                collect_recursive_calls(eb, env, search)?;
+                collect_recursive_calls(eb, &mut else_env, search)?;
                 search.path_conds.pop();
+            }
+            for (name, value) in env.iter_mut() {
+                *value = encode_ite(&cond_bool, &then_env[name], &else_env[name])?;
             }
         }
         IRExpr::Match {
@@ -1769,14 +1815,13 @@ fn collect_recursive_calls(
             }
         }
         IRExpr::Let { bindings, body, .. } => {
+            let mut local_env = env.clone();
             for b in bindings {
-                collect_recursive_calls(&b.expr, env, search)?;
-                // Extend env with the binding so it's available in the body
-                if let Ok(val) = encode_pure_expr(&b.expr, env, search.vctx, search.defs) {
-                    env.insert(b.name.clone(), val);
-                }
+                collect_recursive_calls(&b.expr, &mut local_env, search)?;
+                let val = termination_binding_value(&b.expr, &b.ty, &local_env, search)?;
+                local_env.insert(b.name.clone(), val);
             }
-            collect_recursive_calls(body, env, search)?;
+            collect_recursive_calls(body, &mut local_env, search)?;
         }
         IRExpr::Block { exprs, .. } => {
             for e in exprs {
@@ -1784,17 +1829,31 @@ fn collect_recursive_calls(
             }
         }
         IRExpr::VarDecl {
-            name, init, rest, ..
+            name,
+            ty,
+            init,
+            rest,
+            ..
         } => {
             collect_recursive_calls(init, env, search)?;
-            // Extend env with the var declaration
-            if let Ok(val) = encode_pure_expr(init, env, search.vctx, search.defs) {
-                env.insert(name.clone(), val);
+            let val = termination_binding_value(init, ty, env, search)?;
+            let previous = env.insert(name.clone(), val);
+            let result = collect_recursive_calls(rest, env, search);
+            if let Some(previous) = previous {
+                env.insert(name.clone(), previous);
+            } else {
+                env.remove(name);
             }
-            collect_recursive_calls(rest, env, search)?;
+            result?;
         }
         IRExpr::Assert { expr, .. } | IRExpr::Assume { expr, .. } => {
             collect_recursive_calls(expr, env, search)?;
+        }
+        IRExpr::While { .. } => {
+            return Err(
+                "termination checking for recursive functions containing loops is unsupported"
+                    .to_owned(),
+            );
         }
         IRExpr::Var { .. } => {}
         _ if defenv::free_vars(expr).contains(search.fn_name) => {
@@ -2246,6 +2305,56 @@ mod fn_contract_residual_mutation_tests {
     }
 
     #[test]
+    fn branch_scope_preserves_outer_updates_without_exporting_locals() {
+        let ir = empty_ir();
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let ctx = FnBodyCtx {
+            fn_requires: &[],
+            extra_assumptions: &[],
+            self_fn: None,
+            vctx: &vctx,
+            defs: &defs,
+        };
+        let branch = |n| IRExpr::VarDecl {
+            name: "local".to_owned(),
+            ty: IRType::Int,
+            init: Box::new(int_lit(n)),
+            rest: Box::new(IRExpr::Block {
+                exprs: vec![assign("outer", int_var("local")), int_var("local")],
+                span: None,
+            }),
+            span: None,
+        };
+        for loop_body in [false, true] {
+            let mut env = HashMap::from([("outer".to_owned(), smt::int_val(0))]);
+            let mut constraints = vec![];
+            let expr = IRExpr::IfElse {
+                cond: Box::new(bool_lit(true)),
+                then_body: Box::new(branch(7)),
+                else_body: Some(Box::new(branch(8))),
+                span: None,
+            };
+            if loop_body {
+                execute_loop_body(&expr, &mut env, &mut constraints, &[], &vctx, &defs)
+                    .unwrap_or_else(|e| panic!("{}", e.into_message_and_span().0));
+            } else {
+                encode_fn_body(&expr, &mut env, &mut constraints, ctx)
+                    .unwrap_or_else(|e| panic!("{}", e.into_message_and_span().0));
+            }
+            assert!(
+                !env.contains_key("local"),
+                "branch local escaped (loop={loop_body})"
+            );
+            let solver = AbideSolver::new();
+            solver.assert(smt::bool_not(
+                &smt::smt_eq(&env["outer"], &smt::int_val(7)).unwrap(),
+            ));
+            assert_eq!(solver.check(), SatResult::Unsat);
+        }
+    }
+
+    #[test]
     fn fn_contract_encode_fn_body_peels_direct_lambda_and_binds_parameter() {
         let ir = empty_ir();
         let vctx = VerifyContext::from_ir(&ir);
@@ -2275,6 +2384,63 @@ mod fn_contract_residual_mutation_tests {
         assert!(encoded.as_int().is_ok());
         assert!(env.contains_key("x"));
         assert!(solver_constraints.is_empty());
+    }
+
+    #[test]
+    fn recursive_call_sites_keep_lexical_scope_and_current_assignment_values() {
+        for body in [
+            "if n == 0 { let n = 0 in 0 } else { f(n) }",
+            "if n == 0 { var n = 0\n0 } else { f(n) }",
+            "var k = n - 1\nk = n\nf(k)",
+            "var k = n - 1\nif n > 0 { k = n } else { k = n }\nf(k)",
+        ] {
+            let ir = crate::verify::tests::lower_source_file(
+                "scope.ab",
+                &format!("fn f(n: int): int decreases n {{ {body} }}"),
+            );
+            let vctx = VerifyContext::from_ir(&ir);
+            let defs = defenv::DefEnv::from_ir(&ir);
+            let entry = defs.get("f").unwrap();
+            let original = smt::int_var("n");
+            let mut env = HashMap::from([("n".to_owned(), original.clone())]);
+            let mut sites = vec![];
+            let mut paths = vec![];
+            let mut search = RecursiveCallSearch {
+                fn_name: "f",
+                params: &entry.params,
+                vctx: &vctx,
+                defs: &defs,
+                path_conds: &mut paths,
+                call_sites: &mut sites,
+            };
+            collect_recursive_calls(&entry.body, &mut env, &mut search).unwrap();
+            assert_eq!(sites.len(), 1);
+            let (_, args, call_env, _) = &sites[0];
+            let actual = encode_pure_expr(&args[0], call_env, &vctx, &defs).unwrap();
+            let solver = AbideSolver::new();
+            solver.assert(smt::bool_not(&smt::smt_eq(&actual, &original).unwrap()));
+            assert_eq!(solver.check(), SatResult::Unsat, "{body}");
+        }
+    }
+
+    #[test]
+    fn recursive_call_collection_rejects_unmodeled_loop_effects() {
+        let ir = crate::verify::tests::lower_source_file("loop.ab", "fn f(n: int): int decreases n { var k = n\nwhile k < n invariant k >= 0 decreases n - k { k = k + 1 }\nf(k) }");
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let entry = defs.get("f").unwrap();
+        let mut env = HashMap::from([("n".to_owned(), smt::int_var("n"))]);
+        let mut sites = vec![];
+        let mut paths = vec![];
+        let mut search = RecursiveCallSearch {
+            fn_name: "f",
+            params: &entry.params,
+            vctx: &vctx,
+            defs: &defs,
+            path_conds: &mut paths,
+            call_sites: &mut sites,
+        };
+        assert!(collect_recursive_calls(&entry.body, &mut env, &mut search).is_err());
     }
 
     #[test]

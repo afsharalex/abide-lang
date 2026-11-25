@@ -4,6 +4,87 @@ use std::process::Command;
 const SOURCE: &str = include_str!("fixtures/record_values.ab");
 
 #[test]
+fn cli_keeps_disjoint_branch_records_local() {
+    let source = "struct A { x: int }\nstruct B { y: int }\nfn branch(flag: bool): int ensures result == 1 { if flag { var r = A { x: 1 } r.x } else { var r = B { y: 1 } r.y } }";
+    for solver in ["z3", "cvc5"] {
+        for mutant in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("branch.ab");
+            std::fs::write(
+                &path,
+                if mutant {
+                    source.replace("y: 1", "y: 2")
+                } else {
+                    source.to_owned()
+                },
+            )
+            .unwrap();
+            let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+                .arg("verify")
+                .arg(&path)
+                .args(["--solver", solver, "--timeout", "5", "--report", "json"])
+                .arg(dir.path())
+                .output()
+                .unwrap();
+            let report: Value = serde_json::from_str(
+                &std::fs::read_to_string(dir.path().join("branch.report.json"))
+                    .unwrap_or_else(|e| panic!("{e}: {output:?}")),
+            )
+            .unwrap();
+            assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+            assert_eq!(
+                report["results"][0]["kind"],
+                if mutant {
+                    "fn_contract_failed"
+                } else {
+                    "fn_contract_proved"
+                },
+                "{solver}: {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn cli_proves_lexical_let_records_and_rejects_changed_projection() {
+    let source = "struct Cell { qty: int }\nfn projection(c: Cell): int\n ensures result == c.qty\n{ let d = c in d.qty }\n";
+    for solver in ["z3", "cvc5"] {
+        for mutant in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("locals.ab");
+            let source = if mutant {
+                source.replace("in d.qty", "in d.qty + 1")
+            } else {
+                source.to_owned()
+            };
+            std::fs::write(&path, source).unwrap();
+            let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+                .arg("verify")
+                .arg(&path)
+                .args(["--solver", solver, "--timeout", "5", "--report", "json"])
+                .arg(dir.path())
+                .output()
+                .unwrap();
+            let report: Value = serde_json::from_str(
+                &std::fs::read_to_string(dir.path().join("locals.report.json"))
+                    .unwrap_or_else(|e| panic!("{e}: {output:?}")),
+            )
+            .unwrap();
+            assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+            assert_eq!(
+                report["results"][0]["kind"],
+                if mutant {
+                    "fn_contract_failed"
+                } else {
+                    "fn_contract_proved"
+                },
+                "{solver}: {report}"
+            );
+        }
+    }
+}
+
+#[test]
 fn cli_proves_immutable_record_updates_and_rejects_lost_fields() {
     for solver in ["z3", "cvc5"] {
         for lose_code in [false, true] {
