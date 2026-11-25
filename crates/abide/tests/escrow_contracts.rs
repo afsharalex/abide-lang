@@ -118,6 +118,54 @@ fn faulty(c: Cell): int
 }
 
 #[test]
+fn cli_selected_function_proves_recursive_dependencies_and_rejects_bad_ones() {
+    let source = r"
+fn identity(n: int): int
+ requires n >= 0 ensures result == n decreases n
+{ if n == 0 { 0 } else { 1 + identity(n - 1) } }
+fn selected(n: int): int requires n >= 0 ensures result == n { identity(n) }
+fn unrelated(n: int): int ensures result != n { n }
+";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver, &["--target", "fn:selected"]);
+        let results = report["results"].as_array().unwrap();
+        assert!(
+            results
+                .iter()
+                .any(|r| r["name"] == "selected" && r["kind"] == "fn_contract_proved"),
+            "{report}"
+        );
+        assert!(
+            results
+                .iter()
+                .all(|r| r["kind"] == "fn_contract_proved" && r["name"] != "unrelated"),
+            "{report}"
+        );
+        let bad = verify(
+            &source.replace("1 + identity", "2 + identity"),
+            solver,
+            &["--target", "fn:selected"],
+        );
+        assert!(
+            bad["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["name"] == "identity" && r["kind"] == "fn_contract_failed"),
+            "{bad}"
+        );
+        assert!(
+            !bad["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["name"] == "selected" && r["kind"] == "fn_contract_proved"),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn cli_rejects_nondecreasing_recursion_after_sibling_local_binding() {
     for solver in ["z3", "cvc5"] {
         for binding in ["let n = 0 in 0", "var n = 0\n0"] {

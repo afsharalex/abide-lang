@@ -128,8 +128,49 @@ pub(super) fn encode_call(
     Ok(Some(result))
 }
 
+fn function_dependencies(f: &IRFunction) -> HashSet<String> {
+    let mut dependencies = defenv::free_vars(&f.body);
+    for expr in f.requires.iter().chain(&f.ensures) {
+        dependencies.extend(defenv::free_vars(expr));
+    }
+    if let Some(dec) = &f.decreases {
+        for expr in &dec.measures {
+            dependencies.extend(defenv::free_vars(expr));
+        }
+    }
+    dependencies.remove(&f.name);
+    dependencies
+}
+
+/// Selected functions need the same proved prerequisites as whole-file runs.
+/// Keep unrelated functions out of targeted execution and obligation planning.
+pub(super) fn required_function_names(
+    ir: &IRProgram,
+    config: &super::VerifyConfig,
+) -> HashSet<String> {
+    let functions: HashMap<_, _> = ir.functions.iter().map(|f| (f.name.as_str(), f)).collect();
+    let mut pending: Vec<_> = ir
+        .functions
+        .iter()
+        .filter(|f| super::should_run_target(config, super::VerifyTargetKind::Fn, &f.name))
+        .map(|f| f.name.clone())
+        .collect();
+    let mut required = HashSet::new();
+    while let Some(name) = pending.pop() {
+        if let Some(f) = functions.get(name.as_str()) {
+            if required.insert(name) {
+                pending.extend(function_dependencies(f));
+            }
+        }
+    }
+    required
+}
+
 /// Dependencies are checked before callers, independently of source/hash order.
-pub(super) fn ordered_functions(ir: &IRProgram) -> Result<Vec<&IRFunction>, String> {
+pub(super) fn ordered_functions<'a>(
+    ir: &'a IRProgram,
+    required: &HashSet<String>,
+) -> Result<Vec<&'a IRFunction>, String> {
     let functions: HashMap<_, _> = ir.functions.iter().map(|f| (f.name.as_str(), f)).collect();
     let mut active = HashSet::new();
     let mut visited = HashSet::new();
@@ -150,19 +191,7 @@ pub(super) fn ordered_functions(ir: &IRProgram) -> Result<Vec<&IRFunction>, Stri
                 f.name
             ));
         }
-        let mut dependencies = defenv::free_vars(&f.body);
-        for expr in f.requires.iter().chain(&f.ensures) {
-            dependencies.extend(defenv::free_vars(expr));
-        }
-        if let Some(dec) = &f.decreases {
-            for expr in &dec.measures {
-                dependencies.extend(defenv::free_vars(expr));
-            }
-        }
-        let mut names: Vec<_> = dependencies
-            .into_iter()
-            .filter(|name| name != &f.name)
-            .collect();
+        let mut names: Vec<_> = function_dependencies(f).into_iter().collect();
         names.sort();
         for name in names {
             if let Some(dep) = functions.get(name.as_str()) {
@@ -175,7 +204,9 @@ pub(super) fn ordered_functions(ir: &IRProgram) -> Result<Vec<&IRFunction>, Stri
         Ok(())
     }
     for f in &ir.functions {
-        visit(f, &functions, &mut active, &mut visited, &mut ordered)?;
+        if required.contains(&f.name) {
+            visit(f, &functions, &mut active, &mut visited, &mut ordered)?;
+        }
     }
     Ok(ordered)
 }

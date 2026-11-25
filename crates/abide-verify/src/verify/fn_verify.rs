@@ -168,7 +168,8 @@ pub(super) fn verify_fn_contracts(
     deadline: Option<Instant>,
     emit: &mut dyn FnMut(VerificationResult),
 ) {
-    let ordered = match super::recursive::ordered_functions(ir) {
+    let required = super::recursive::required_function_names(ir, config);
+    let ordered = match super::recursive::ordered_functions(ir, &required) {
         Ok(ordered) => ordered,
         Err(hint) => {
             emit(VerificationResult::Unprovable {
@@ -181,9 +182,6 @@ pub(super) fn verify_fn_contracts(
         }
     };
     for func in ordered {
-        if !super::should_run_target(config, super::VerifyTargetKind::Fn, &func.name) {
-            continue;
-        }
         if matches!(remaining_budget_ms(deadline), Some(0)) {
             emit(VerificationResult::Unprovable {
                 name: format!("fn_{}", func.name),

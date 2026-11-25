@@ -72,6 +72,27 @@ Ordinary function bodies support sequential variables, conditionals and loops;
 [the exact VM run proof](../crates/abide/tests/fixtures/vm/full_run.ab) connects
 such an imperative loop to a recursive pure execution model.
 
+Local `let` bindings retain inferred record types, and branch-local variables
+do not escape their scope. Verified recursive postconditions are available to
+subsequent calls within their proved preconditions. The
+[escrow contract regressions](../crates/abide/tests/escrow_contracts.rs) cover
+exact arbitrary-length bulk cancellation and retry idempotency on both solvers,
+plus accounting and termination mutation controls. Targeted function checks
+also verify their transitive prerequisites.
+
+Recursive functions that themselves contain imperative loops currently report
+`UNPROVABLE`: their termination analysis cannot yet compose loop post-states
+with recursive calls. It must not use stale pre-loop values to claim termination.
+Nonrecursive imperative loops retain their separate invariant/decreases checks.
+Quantified whole-ledger and collection frame proofs can still time out; the
+successful recursive-predicate encoding does not establish universal support for
+equivalent quantified encodings.
+
+Function counterexamples decode nested records and sequences, including exact
+integer values. Decoding more than 10,000 value nodes reports an extraction
+error rather than silently truncating the model. This is a reporting resource
+limit, not a bound on the verified input domain.
+
 ## VM guarantee coverage
 
 The [owned VM corpus](../crates/abide/tests/fixtures/vm/README.md) pins the source,

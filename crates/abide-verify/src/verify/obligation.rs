@@ -982,8 +982,9 @@ fn collect_function_obligations(
     if selected_target_kind(ir, config) != Some(VerifyTargetKind::Fn) {
         fn_config.target = None;
     }
+    let required = super::recursive::required_function_names(ir, &fn_config);
     for func in &ir.functions {
-        if !should_collect_function(func, &fn_config) {
+        if !should_collect_function(func, &required) {
             continue;
         }
         if function_has_postcondition_obligation(func) {
@@ -1007,9 +1008,9 @@ fn collect_function_obligations(
     }
 }
 
-fn should_collect_function(func: &IRFunction, config: &VerifyConfig) -> bool {
+fn should_collect_function(func: &IRFunction, required: &HashSet<String>) -> bool {
     func.prop_target.is_none()
-        && should_run_target(config, VerifyTargetKind::Fn, &func.name)
+        && required.contains(&func.name)
         && (function_has_postcondition_obligation(func)
             || function_has_termination_obligation(func))
 }
@@ -1272,6 +1273,38 @@ mod tests {
     };
     use crate::span::Span;
     use crate::verify::VerifyConfig;
+
+    #[test]
+    fn selected_function_obligations_include_transitive_prerequisites_only() {
+        let ir = crate::verify::tests::lower_source_file(
+            "selected.ab",
+            r"
+fn base(n: int): int requires n >= 0 ensures result == n decreases n
+{ if n == 0 { 0 } else { 1 + base(n - 1) } }
+fn middle(n: int): int requires n >= 0 ensures result == n { base(n) }
+fn selected(n: int): int requires n >= 0 ensures result == n { middle(n) }
+fn unrelated(n: int): int ensures result != n { n }
+",
+        );
+        let config = VerifyConfig {
+            target: Some("fn:selected".parse().unwrap()),
+            ..VerifyConfig::default()
+        };
+        let obligations = collect_verification_obligations(&ir, &config);
+        let names = obligations
+            .iter()
+            .map(|o| o.id.as_str())
+            .collect::<HashSet<_>>();
+        assert_eq!(
+            names,
+            HashSet::from([
+                "fn:base/postcondition",
+                "fn:base/termination",
+                "fn:middle/postcondition",
+                "fn:selected/postcondition"
+            ])
+        );
+    }
 
     fn bool_lit(value: bool, start: usize) -> IRExpr {
         IRExpr::Lit {
