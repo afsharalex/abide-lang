@@ -95,6 +95,7 @@ about every reactive execution or an automatic compiler refinement proof.
 | --- | --- |
 | Dafny: safety, termination and reset; the supplied `Run` has no full functional postcondition | Exact arbitrary-input run/reset/resume contracts and termination additionally constrain the final stack, cursor, status and output. |
 | Viper: exact general run/reset contracts and termination | The immutable snapshot model and imperative run function prove those observable contracts. This does not claim Viper-style heap-permission verification for a generated mutable implementation. |
+| Lean: kernel-checked total execution, reset, program preservation and end-of-program laws, plus concrete examples | The shared 22 observations also pass as closed Lean kernel theorems. Abide separately proves its arbitrary-input run/reset/resume contracts and termination with SMT; there is no machine-checked cross-language equivalence theorem. |
 | TLA+: exhaustive configured finite-state families | The same 585-program family, complete states/edges, safety and fair termination, plus unfair/reset negative controls. |
 | Alloy: finite input scopes and bounded lassos | The corresponding 22,300-program input scope with complete reachable graphs, exact arithmetic and the applicable safety/progress controls. |
 

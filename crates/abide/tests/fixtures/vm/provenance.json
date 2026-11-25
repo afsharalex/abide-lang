@@ -46,7 +46,9 @@
   "comparison_sources": {
     "Dafny": {
       "origin": "Dafny/VM/vm.dfy",
-      "sha256": "803d813355ef2e555f9f20ccd8e9e551088ee7a5c605583e9ba2c360665e7f9b"
+      "sha256": "803d813355ef2e555f9f20ccd8e9e551088ee7a5c605583e9ba2c360665e7f9b",
+      "reviewed_sha256": "bd798d01dd46dcd3f4fb25e097734439ae14e92494128a8fa9cd2008b99dfc2d",
+      "reviewed": "2026-11-24"
     },
     "Viper": {
       "origin": "Viper/VM/vm.vpr",
@@ -59,6 +61,16 @@
     "Alloy6": {
       "origin": "Alloy6/VM/vm.als",
       "sha256": "932d1f13c54d17144b1e600926c7d95aa0f41be7ca02c17118a80ba0e7420b0a"
+    },
+    "Lean": {
+      "origin": "Lean/VM/VM.lean",
+      "sha256": "854112afed259cbb06cc42189428288aa0f534c8ba915741df71fd665574a669",
+      "reviewed": "2026-11-24"
+    },
+    "LeanTests": {
+      "origin": "Lean/VM/VMTests.lean",
+      "sha256": "c5f866caa2e31451e0cf181dcb7899042898da6dd9582c5841b02d6595e9d7c0",
+      "reviewed": "2026-11-24"
     }
   }
 }

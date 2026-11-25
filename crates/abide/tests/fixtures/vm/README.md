@@ -65,3 +65,17 @@ The comparison's Viper model supplies exact general run contracts and terminatio
 TLA+ supplies exhaustive configured finite-state checks; Alloy supplies bounded
 lasso checks and a deliberate unfair-termination counterexample. Evidence must
 state which guarantee was established and under which bounds and assumptions.
+
+The Lean reference is separately checked with `lake build`. Its total `VM.run`,
+reset/program-preservation laws and end-of-program theorem are kernel checked.
+All 22 owned observations were also translated into closed Lean equalities and
+checked with `decide +kernel`, with matching true/false subtraction controls.
+The reviewed model/test hashes are recorded in `provenance.json`. This is
+independent fixture evidence, not a proof of equivalence between the Lean and
+Abide implementations. Abide's general SMT contracts and complete finite graphs
+remain separate acceptance requirements.
+
+The original imported Dafny hash is retained alongside a reviewed source hash:
+the current reference was rechecked with four verified obligations and zero
+errors. Its `Run` still has no full functional postcondition. No stronger claim
+is inferred from verification of that source alone.
