@@ -1977,6 +1977,11 @@ fn resolve_scenes(env: &mut Env, ctx: &Ctx) {
                 given.condition = Some(resolve_expr(ctx, &scene_bound, c));
             }
         }
+        scene.given_constraints = scene
+            .given_constraints
+            .iter()
+            .map(|expr| resolve_expr(ctx, &scene_bound, expr))
+            .collect();
         for when in &mut scene.whens {
             match when {
                 ESceneWhen::Action { var, args, .. } => {
@@ -3713,6 +3718,36 @@ scene empty {
                 other => panic!("expected Var on lhs of pred body binop, got {other:?}"),
             },
             other => panic!("expected BinOp for pred body, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn scene_given_constraint_quantifier_domain_resolved() {
+        let env = elaborate_src(
+            r"
+module GivenQuery
+entity Item { value: int = 0 }
+system Items(target: Store<Item>) { command idle() {} }
+scene selected {
+  given { store items: Item[1]
+    let sys = Items { target: items }
+    assume all i: Item in items | i.value == 0
+  }
+  when { sys.idle() }
+  then { assert true }
+}
+",
+        );
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        let EExpr::Assume(_, constraint, _) = &env.scenes[0].given_constraints[0] else {
+            panic!("expected given assumption");
+        };
+        match constraint.as_ref() {
+            EExpr::Quant(_, _, _, domain_ty, _, _) => assert!(
+                matches!(domain_ty, Ty::Entity(name) if name == "Item"),
+                "scene initial quantifier must resolve its entity domain: {domain_ty:?}"
+            ),
+            other => panic!("expected quantified constraint, got {other:?}"),
         }
     }
 
