@@ -7,6 +7,58 @@ use serde::{Deserialize, Serialize};
 
 use crate::span::Span;
 
+thread_local! {
+    static TRANSPORT_ENCODING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Include diagnostic locations and exact float bits in internal transport, retaining the
+/// compact public IR export by default. Nested calls and unwinding restore it.
+pub fn with_transport_encoding<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TRANSPORT_ENCODING.with(|flag| flag.set(self.0));
+        }
+    }
+    let _restore = Restore(TRANSPORT_ENCODING.with(|flag| flag.replace(true)));
+    f()
+}
+
+fn omit_source_location<T>(value: &Option<T>) -> bool {
+    value.is_none() || !TRANSPORT_ENCODING.with(std::cell::Cell::get)
+}
+
+mod float_transport {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+        if super::TRANSPORT_ENCODING.with(std::cell::Cell::get) {
+            use serde::ser::SerializeMap;
+            let mut map = serializer.serialize_map(Some(1))?;
+            map.serialize_entry("binary64_bits", &value.to_bits().to_string())?;
+            map.end()
+        } else {
+            serializer.serialize_f64(*value)
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Some(bits) = value
+            .get("binary64_bits")
+            .and_then(serde_json::Value::as_str)
+        {
+            return bits
+                .parse::<u64>()
+                .map(f64::from_bits)
+                .map_err(serde::de::Error::custom);
+        }
+        value
+            .as_f64()
+            .ok_or_else(|| serde::de::Error::custom("expected binary64 bits or a float"))
+    }
+}
+
 // ── Types ────────────────────────────────────────────────────────────
 
 /// Lowered, fully-resolved Abide type.
@@ -15,7 +67,7 @@ use crate::span::Span;
 /// `Refinement` is the only variant whose semantics involves an
 /// expression — the contained predicate evaluates over a fresh `$`
 /// binding of the base type.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "tag")]
 pub enum IRType {
     Int,
@@ -59,7 +111,7 @@ pub enum IRType {
 }
 
 /// Field of a record/struct type.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRRecordField {
     /// Field name.
     pub name: std::string::String,
@@ -69,15 +121,15 @@ pub struct IRRecordField {
 }
 
 /// A constructor variant of an enum type.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRVariant {
     pub name: std::string::String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<IRVariantField>,
 }
 
 /// A field within a constructor variant.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRVariantField {
     pub name: std::string::String,
     #[serde(rename = "type")]
@@ -356,27 +408,27 @@ impl TryFrom<&str> for IRUnOp {
 /// flow through `BinOp { op: "and" | "or" | "implies", … }` rather
 /// than dedicated variants.
 ///
-/// `Span` is preserved out-of-band (it does not serialize) so the
+/// `Span` is omitted from the public export (retained in worker transport) so the
 /// verifier can map counterexamples back to source locations.
 ///
 /// Note the deliberate split between [`Self::App`] (pure call) and the
 /// operational nodes in [`IRAction`]: only the former is legal in
 /// contracts and queries.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "tag")]
 pub enum IRExpr {
     Lit {
         #[serde(rename = "type")]
         ty: IRType,
         value: LitVal,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     Var {
         name: std::string::String,
         #[serde(rename = "type")]
         ty: IRType,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     Ctor {
@@ -385,9 +437,9 @@ pub enum IRExpr {
         ctor: std::string::String,
         /// Field arguments for record constructors (e.g., `@Some { value: 1 }`).
         /// Empty for fieldless constructors.
-        #[serde(skip_serializing_if = "Vec::is_empty")]
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         args: Vec<(std::string::String, IRExpr)>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     BinOp {
@@ -396,7 +448,7 @@ pub enum IRExpr {
         right: Box<IRExpr>,
         #[serde(rename = "type")]
         ty: IRType,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     UnOp {
@@ -404,7 +456,7 @@ pub enum IRExpr {
         operand: Box<IRExpr>,
         #[serde(rename = "type")]
         ty: IRType,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     /// Expression-level application.
@@ -423,7 +475,7 @@ pub enum IRExpr {
         arg: Box<IRExpr>,
         #[serde(rename = "type")]
         ty: IRType,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     Lam {
@@ -431,27 +483,27 @@ pub enum IRExpr {
         #[serde(rename = "paramType")]
         param_type: IRType,
         body: Box<IRExpr>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     Let {
         bindings: Vec<LetBinding>,
         body: Box<IRExpr>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     Forall {
         var: std::string::String,
         domain: IRType,
         body: Box<IRExpr>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     Exists {
         var: std::string::String,
         domain: IRType,
         body: Box<IRExpr>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     /// `one x: T | P(x)` — exactly one x satisfies P.
@@ -459,7 +511,7 @@ pub enum IRExpr {
         var: std::string::String,
         domain: IRType,
         body: Box<IRExpr>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     /// `lone x: T | P(x)` — at most one x satisfies P.
@@ -467,7 +519,7 @@ pub enum IRExpr {
         var: std::string::String,
         domain: IRType,
         body: Box<IRExpr>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     Field {
@@ -475,50 +527,50 @@ pub enum IRExpr {
         field: std::string::String,
         #[serde(rename = "type")]
         ty: IRType,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     Prime {
         expr: Box<IRExpr>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     Always {
         body: Box<IRExpr>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     Eventually {
         body: Box<IRExpr>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     /// `P until Q` — P holds at every step until Q becomes true.
     Until {
         left: Box<IRExpr>,
         right: Box<IRExpr>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     /// `historically P` — P held at every past
     /// step (including the current one). Past-time dual of `always`.
     Historically {
         body: Box<IRExpr>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     /// `once P` — P held at some past step
     /// (including the current one). Past-time dual of `eventually`.
     Once {
         body: Box<IRExpr>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     /// `previously P` — P held in the immediately
     /// previous step. False at trace position 0. Past-time dual of `next`.
     Previously {
         body: Box<IRExpr>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     /// `P since Q` — Q held at some past step and
@@ -526,7 +578,7 @@ pub enum IRExpr {
     Since {
         left: Box<IRExpr>,
         right: Box<IRExpr>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     /// arithmetic aggregator over a domain.
@@ -536,7 +588,7 @@ pub enum IRExpr {
         domain: IRType,
         body: Box<IRExpr>,
         in_filter: Option<Box<IRExpr>>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     /// `saw Sys::event(args)` — past-time event observation.
@@ -546,13 +598,13 @@ pub enum IRExpr {
         system_name: std::string::String,
         event_name: std::string::String,
         args: Vec<Option<Box<IRExpr>>>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     Match {
         scrutinee: Box<IRExpr>,
         arms: Vec<IRMatchArm>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     Choose {
@@ -562,7 +614,7 @@ pub enum IRExpr {
         predicate: Option<Box<IRExpr>>,
         #[serde(rename = "type")]
         ty: IRType,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     MapUpdate {
@@ -571,7 +623,7 @@ pub enum IRExpr {
         value: Box<IRExpr>,
         #[serde(rename = "type")]
         ty: IRType,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     Index {
@@ -579,21 +631,21 @@ pub enum IRExpr {
         key: Box<IRExpr>,
         #[serde(rename = "type")]
         ty: IRType,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     SetLit {
         elements: Vec<IRExpr>,
         #[serde(rename = "type")]
         ty: IRType,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     SeqLit {
         elements: Vec<IRExpr>,
         #[serde(rename = "type")]
         ty: IRType,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     /// Product literal. Record elements follow declaration order; `ty` retains
@@ -602,14 +654,14 @@ pub enum IRExpr {
         elements: Vec<IRExpr>,
         #[serde(rename = "type")]
         ty: IRType,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     MapLit {
         entries: Vec<(IRExpr, IRExpr)>,
         #[serde(rename = "type")]
         ty: IRType,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     SetComp {
@@ -620,7 +672,7 @@ pub enum IRExpr {
         projection: Option<Box<IRExpr>>,
         #[serde(rename = "type")]
         ty: IRType,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     RelComp {
@@ -629,41 +681,41 @@ pub enum IRExpr {
         filter: Box<IRExpr>,
         #[serde(rename = "type")]
         ty: IRType,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     /// Cardinality: `#S` — count of elements in a set/collection.
     Card {
         expr: Box<IRExpr>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     Sorry {
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     Todo {
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     /// `assert expr` — verification condition: prove expr holds at this point.
     /// After the assert, expr can be assumed true for subsequent code.
     Assert {
         expr: Box<IRExpr>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     /// `assume expr` — add expr as an assumption without proof.
     /// The user takes responsibility for its truth. Emits a warning.
     Assume {
         expr: Box<IRExpr>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     // Imperative constructs
     Block {
         exprs: Vec<IRExpr>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     VarDecl {
@@ -672,7 +724,7 @@ pub enum IRExpr {
         ty: IRType,
         init: Box<IRExpr>,
         rest: Box<IRExpr>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     While {
@@ -681,7 +733,7 @@ pub enum IRExpr {
         #[serde(skip_serializing_if = "Option::is_none")]
         decreases: Option<IRDecreases>,
         body: Box<IRExpr>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     IfElse {
@@ -691,7 +743,7 @@ pub enum IRExpr {
         #[serde(rename = "else")]
         #[serde(skip_serializing_if = "Option::is_none")]
         else_body: Option<Box<IRExpr>>,
-        #[serde(skip)]
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
 }
@@ -805,7 +857,7 @@ mod operator_tests {
 /// Mirrors the surface aggregators (`sum`, `product`, `min`, `max`,
 /// `count`); `Count` differs in that its body is constrained to
 /// produce a boolean predicate over the domain.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum IRAggKind {
     /// `sum x: T | body`.
     Sum,
@@ -821,7 +873,7 @@ pub enum IRAggKind {
 
 /// One arm of an [`IRExpr::Match`] expression: an optional guard
 /// `if cond` plus a body.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRMatchArm {
     pub pattern: IRPattern,
     pub guard: Option<IRExpr>,
@@ -833,7 +885,7 @@ pub struct IRMatchArm {
 /// `POr` is reserved for surface `p | q` patterns; the elaborator
 /// expands record patterns into a fixed `fields` order so the verifier
 /// can encode them positionally.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "tag")]
 pub enum IRPattern {
     /// Variable binding (`x`).
@@ -853,14 +905,14 @@ pub enum IRPattern {
 }
 
 /// One `field: pattern` entry inside an [`IRPattern::PCtor`].
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRFieldPat {
     pub name: std::string::String,
     pub pattern: IRPattern,
 }
 
 /// One binding inside an [`IRExpr::Let`].
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LetBinding {
     pub name: std::string::String,
     #[serde(rename = "type")]
@@ -870,7 +922,7 @@ pub struct LetBinding {
 
 /// One binding inside an [`IRExpr::RelComp`] (relation
 /// comprehension): `var ∈ domain` (or `var ∈ source` when present).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRRelCompBinding {
     pub var: std::string::String,
     pub domain: IRType,
@@ -882,7 +934,7 @@ pub struct IRRelCompBinding {
 /// `Real` and `Float` are split because Abide treats them as separate
 /// numeric types: `Real` is exact, `Float` is IEEE-754. They are
 /// stored as a checked exact rational and binary64 respectively.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "tag")]
 pub enum LitVal {
     /// Integer literal.
@@ -893,7 +945,10 @@ pub enum LitVal {
     /// Real-number literal.
     Real { value: abide_core::real::Real },
     /// IEEE float literal.
-    Float { value: f64 },
+    Float {
+        #[serde(with = "float_transport")]
+        value: f64,
+    },
     /// Boolean literal.
     Bool { value: bool },
     /// String literal.
@@ -908,7 +963,7 @@ pub enum LitVal {
 /// (`action`), and any contracts (`invariant`, `derived`, `fsm`)
 /// declared inside the body. Per-entity invariants travel with the
 /// entity into every system that pools it via `Store<E>`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IREntity {
     pub name: std::string::String,
     pub fields: Vec<IRField>,
@@ -940,7 +995,7 @@ pub struct IREntity {
 /// flattened transition table (one entry per `(from, to)` pair from
 /// the source rows). Empty `transitions` denotes a fully-terminal fsm
 /// (every state is terminal — pathological but legal).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRFsm {
     pub field: std::string::String,
     pub enum_name: std::string::String,
@@ -950,7 +1005,7 @@ pub struct IRFsm {
 /// one `(from, to)` transition pair in an fsm
 /// table. The original row form `@from -> @to1 | @to2` is flattened
 /// into separate `IRFsmTransition` entries (one per target).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRFsmTransition {
     pub from: std::string::String,
     pub to: std::string::String,
@@ -959,7 +1014,7 @@ pub struct IRFsmTransition {
 /// a derived field on an entity or system.
 /// `name` is the declaration name, `body` is the lowered expression,
 /// and `ty` is the field's type (inferred from `body` at elab time).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRDerivedField {
     pub name: std::string::String,
     pub body: IRExpr,
@@ -970,7 +1025,7 @@ pub struct IRDerivedField {
 /// a named invariant on an entity or system.
 /// `name` is mandatory. `body` is the lowered Boolean expression that must be
 /// preserved by every event boundary in the verification scope.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRInvariant {
     pub name: std::string::String,
     pub body: IRExpr,
@@ -984,7 +1039,7 @@ pub struct IRInvariant {
 /// constraint (`where expr` using `$` as the bound variable). The
 /// verifier uses `initial_constraint` for IC3's initial-state encoding
 /// when present.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRField {
     /// Read-only projection of the entity's intrinsic identity, not a reference field.
     #[serde(default)]
@@ -1010,7 +1065,7 @@ pub struct IRField {
 /// is the precondition, `updates` is the list of `field' = expr`
 /// rewrites, and `postcondition` is an optional explicit `requires` /
 /// `ensures` clause.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRTransition {
     pub name: std::string::String,
     pub refs: Vec<IRTransRef>,
@@ -1021,14 +1076,14 @@ pub struct IRTransition {
 }
 
 /// One named entity reference in an entity-local transition.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRTransRef {
     pub name: std::string::String,
     pub entity: std::string::String,
 }
 
 /// One typed parameter of a transition, action, query, or proc.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRTransParam {
     pub name: std::string::String,
     #[serde(rename = "type")]
@@ -1036,7 +1091,7 @@ pub struct IRTransParam {
 }
 
 /// One `field' = value` rewrite inside a transition's update set.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRUpdate {
     pub field: std::string::String,
     pub value: IRExpr,
@@ -1047,7 +1102,7 @@ pub struct IRUpdate {
 /// a public read-only observation on a system.
 /// `query name(params) = body` declares a pure expression that can
 /// be referenced by external tools and verification blocks.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRQuery {
     pub name: std::string::String,
     pub params: Vec<IRTransParam>,
@@ -1063,7 +1118,7 @@ pub struct IRQuery {
 /// Interfaces are contract metadata over concrete systems and externs.
 /// They are not executable verifier systems; downstream tools can use
 /// them to discover capability surfaces and implementation boundaries.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRInterface {
     pub name: std::string::String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1075,7 +1130,7 @@ pub struct IRInterface {
 }
 
 /// Command signature declared by an interface.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRInterfaceCommand {
     pub name: std::string::String,
     pub params: Vec<IRTransParam>,
@@ -1084,7 +1139,7 @@ pub struct IRInterfaceCommand {
 }
 
 /// Query signature declared by an interface.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRInterfaceQuery {
     pub name: std::string::String,
     pub params: Vec<IRTransParam>,
@@ -1092,7 +1147,7 @@ pub struct IRInterfaceQuery {
 }
 
 /// Kind of concrete declaration that implements an interface.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IRInterfaceImplementorKind {
     System,
@@ -1100,7 +1155,7 @@ pub enum IRInterfaceImplementorKind {
 }
 
 /// Concrete declaration that claims conformance to an interface.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IRInterfaceImplementor {
     pub name: std::string::String,
     pub kind: IRInterfaceImplementorKind,
@@ -1109,7 +1164,7 @@ pub struct IRInterfaceImplementor {
 /// R4: a let binding in a program system. Each let binding instantiates a
 /// composed system with store bindings that wire the program's stores to
 /// the composed system's store parameters.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRLetBinding {
     pub name: std::string::String,
     pub system_type: std::string::String,
@@ -1125,7 +1180,7 @@ pub struct IRLetBinding {
 /// actions, contracts, and queries. Programs (top-level composition
 /// units) carry `let_bindings` and `procs` for the composition
 /// topology; non-program systems leave both empty.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRSystem {
     pub name: std::string::String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1174,7 +1229,7 @@ pub struct IRSystem {
 
 /// A `Store<E>` parameter on a system: the system pools entity type
 /// `entity_type` under the local name `name`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRStoreParam {
     pub name: std::string::String,
     pub entity_type: std::string::String,
@@ -1185,7 +1240,7 @@ pub struct IRStoreParam {
 }
 
 /// proc declaration in IR — a named DAG of command invocations.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRProc {
     pub name: std::string::String,
     pub params: Vec<IRTransParam>,
@@ -1196,7 +1251,7 @@ pub struct IRProc {
 }
 
 /// proc node — a named command invocation via an instance handle.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRProcNode {
     pub name: std::string::String,
     pub instance: std::string::String,
@@ -1205,13 +1260,13 @@ pub struct IRProcNode {
 }
 
 /// proc dependency edge.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRProcEdge {
     pub target: std::string::String,
     pub condition: IRProcDepCond,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "tag")]
 pub enum IRProcDepCond {
     Fact {
@@ -1236,7 +1291,7 @@ pub enum IRProcDepCond {
 /// Carries the command name, parameter types, and optional return type
 /// so downstream proc outcome port resolution can validate
 /// outcome ports and payload shapes.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRCommand {
     pub name: std::string::String,
     pub params: Vec<IRTransParam>,
@@ -1254,7 +1309,7 @@ pub struct IRCommand {
 /// under the precondition `guard`. `return_expr` carries an outcome
 /// variant used by `proc` composition; the verifier itself ignores
 /// return values.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRSystemAction {
     pub name: std::string::String,
     pub params: Vec<IRTransParam>,
@@ -1273,7 +1328,7 @@ pub struct IRSystemAction {
 /// contracts. The split between [`IRExpr::App`] and the call-shaped
 /// variants here (`Apply`, `CrossCall`, `LetCrossCall`) preserves the
 /// pure/effectful distinction across lowering.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "tag")]
 pub enum IRAction {
     /// `choose x: Entity where filter` — bind a nondeterministically
@@ -1333,7 +1388,7 @@ pub enum IRAction {
     ExprStmt { expr: IRExpr },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "tag")]
 pub enum IRActionMatchScrutinee {
     Var {
@@ -1346,7 +1401,7 @@ pub enum IRActionMatchScrutinee {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRActionMatchArm {
     pub pattern: IRPattern,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1354,7 +1409,7 @@ pub struct IRActionMatchArm {
     pub body: Vec<IRAction>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRCreateField {
     pub name: std::string::String,
     pub value: IRExpr,
@@ -1369,7 +1424,7 @@ pub struct IRCreateField {
 /// `UNPROVABLE`. The `assumption_set` field carries the post-resolve
 /// stutter/fairness context that determines which backends are
 /// dispatchable.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRVerify {
     pub name: std::string::String,
     /// optional BMC depth override from `verify name [depth: N]`.
@@ -1394,10 +1449,10 @@ pub struct IRVerify {
     pub initial_constraints: Vec<IRExpr>,
     pub asserts: Vec<IRExpr>,
     /// Source span of the verify block (not serialized — diagnostic use only).
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "omit_source_location")]
     pub span: Option<Span>,
-    /// Source file path (not serialized — diagnostic use only).
-    #[serde(skip)]
+    /// Source file path (omitted from public export; retained in worker transport).
+    #[serde(default, skip_serializing_if = "omit_source_location")]
     pub file: Option<std::string::String>,
 }
 
@@ -1407,7 +1462,7 @@ pub struct IRVerify {
 /// `hi` is the materialized capacity. Each store has its own entity type and
 /// range, enabling independent active-cardinality constraints across stores
 /// that bind different entity types.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRStoreDecl {
     pub name: std::string::String,
     pub entity_type: std::string::String,
@@ -1418,7 +1473,7 @@ pub struct IRStoreDecl {
 /// One entry in `IRVerify::systems`: the system under check and its
 /// scope bounds. The bounds inform how many entity instances the
 /// verifier will materialize for that system.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRVerifySystem {
     pub name: std::string::String,
     pub lo: i64,
@@ -1568,7 +1623,7 @@ impl IRAssumptionSet {
 /// `TIMEOUT` / `UNPROVABLE`. The optional `by_file` attaches an
 /// external proof artifact; `by_lemmas` injects previously-proved
 /// lemma conclusions as hypotheses.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRTheorem {
     pub name: std::string::String,
     pub systems: Vec<std::string::String>,
@@ -1581,13 +1636,13 @@ pub struct IRTheorem {
     pub by_file: Option<std::string::String>,
     /// Lemma names referenced via `by L1, L2,...`.
     /// Conclusions are injected as assumptions during proof.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub by_lemmas: Vec<std::string::String>,
     /// Source span of the theorem block (not serialized — diagnostic use only).
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "omit_source_location")]
     pub span: Option<Span>,
-    /// Source file path (not serialized — diagnostic use only).
-    #[serde(skip)]
+    /// Source file path (omitted from public export; retained in worker transport).
+    #[serde(default, skip_serializing_if = "omit_source_location")]
     pub file: Option<std::string::String>,
 }
 
@@ -1596,7 +1651,7 @@ pub struct IRTheorem {
 /// Axioms are accepted without proof. When backed by `by "file"`, the
 /// artifact is checked by an external prover (Agda / Lean / Rocq); the
 /// abide verifier trusts the result either way.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRAxiom {
     pub name: std::string::String,
     pub body: IRExpr,
@@ -1604,10 +1659,10 @@ pub struct IRAxiom {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by_file: Option<std::string::String>,
     /// Source span of the axiom declaration (not serialized — diagnostic use only).
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "omit_source_location")]
     pub span: Option<Span>,
-    /// Source file path (not serialized — diagnostic use only).
-    #[serde(skip)]
+    /// Source file path (omitted from public export; retained in worker transport).
+    #[serde(default, skip_serializing_if = "omit_source_location")]
     pub file: Option<std::string::String>,
 }
 
@@ -1616,17 +1671,17 @@ pub struct IRAxiom {
 /// Lemmas are proved in isolation and then attached to theorems via
 /// `by lemma_name`, where their conclusions are injected as
 /// hypotheses. Like theorems they default to stutter-on.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRLemma {
     pub name: std::string::String,
     /// Normalized assumption set. See `IRVerify::assumption_set`.
     pub assumption_set: IRAssumptionSet,
     pub body: Vec<IRExpr>,
     /// Source span of the lemma block (not serialized — diagnostic use only).
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "omit_source_location")]
     pub span: Option<Span>,
-    /// Source file path (not serialized — diagnostic use only).
-    #[serde(skip)]
+    /// Source file path (omitted from public export; retained in worker transport).
+    #[serde(default, skip_serializing_if = "omit_source_location")]
     pub file: Option<std::string::String>,
 }
 
@@ -1635,7 +1690,7 @@ pub struct IRLemma {
 /// Unlike `verify` (refute a universal), a scene asks the verifier to
 /// *construct* a witness: a state and trace satisfying the `givens`,
 /// firing the `events` under `ordering`, and matching the `assertions`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRScene {
     pub name: std::string::String,
     pub systems: Vec<std::string::String>,
@@ -1654,22 +1709,22 @@ pub struct IRScene {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub activations: Vec<IRActivation>,
     /// Source span of the scene block (not serialized — diagnostic use only).
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "omit_source_location")]
     pub span: Option<Span>,
-    /// Source file path (not serialized — diagnostic use only).
-    #[serde(skip)]
+    /// Source file path (omitted from public export; retained in worker transport).
+    #[serde(default, skip_serializing_if = "omit_source_location")]
     pub file: Option<std::string::String>,
 }
 
 /// Activation declaration in the IR. Maps named instances to a store.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRActivation {
     pub instances: Vec<std::string::String>,
     pub store_name: std::string::String,
 }
 
 /// One `given x: Entity [in store] [where p]` binding in a scene.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRSceneGiven {
     pub var: std::string::String,
     pub entity: std::string::String,
@@ -1683,7 +1738,7 @@ pub struct IRSceneGiven {
 
 /// One `when` event firing inside a scene: a system command, its
 /// arguments, and an expected cardinality.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRSceneEvent {
     /// Store parameter to scene store wiring of this event's system instance.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1697,7 +1752,7 @@ pub struct IRSceneEvent {
 
 /// Cardinality constraint on a scene event — either a named multiplicity
 /// (`one`, `lone`, `some`, `no`) or an exact integer count.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Cardinality {
     /// `one`, `lone`, `some`, `no`.
@@ -1709,7 +1764,7 @@ pub enum Cardinality {
 // ── Constants and Functions ──────────────────────────────────────────
 
 /// A top-level `const NAME: T = expr` declaration.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRConst {
     pub name: std::string::String,
     #[serde(rename = "type")]
@@ -1723,7 +1778,7 @@ pub struct IRConst {
 /// piece is `prop_target`: present for `prop` (the system it tracks),
 /// `None` for `fn` and `pred`. Imperative functions may carry
 /// `requires` / `ensures` / `decreases` clauses.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRFunction {
     pub name: std::string::String,
     #[serde(rename = "type")]
@@ -1734,26 +1789,26 @@ pub struct IRFunction {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prop_target: Option<std::string::String>,
     /// Requires clauses.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<IRExpr>,
     /// Ensures clauses.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ensures: Vec<IRExpr>,
     /// Decreases clause.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decreases: Option<IRDecreases>,
-    /// Source span (not serialized — diagnostic use only).
-    #[serde(skip)]
+    /// Source span (omitted from public export; retained in worker transport).
+    #[serde(default, skip_serializing_if = "omit_source_location")]
     pub span: Option<Span>,
-    /// Source file path (not serialized — diagnostic use only).
-    #[serde(skip)]
+    /// Source file path (omitted from public export; retained in worker transport).
+    #[serde(default, skip_serializing_if = "omit_source_location")]
     pub file: Option<std::string::String>,
 }
 
 /// Decreases clause: termination measure for recursive functions.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRDecreases {
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub measures: Vec<IRExpr>,
     pub star: bool,
 }
@@ -1766,7 +1821,7 @@ pub struct IRDecreases {
 /// The field grouping is deliberately flat so external tools (Invaria,
 /// JSON consumers) can iterate one section at a time without walking a
 /// nested AST. Order within each `Vec` mirrors source order.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRProgram {
     /// Type aliases and named records / enums.
     pub types: Vec<IRTypeEntry>,
@@ -1795,7 +1850,7 @@ pub struct IRProgram {
 
 /// One `type` declaration entry — a name paired with its lowered
 /// [`IRType`].
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRTypeEntry {
     pub name: std::string::String,
     #[serde(rename = "type")]

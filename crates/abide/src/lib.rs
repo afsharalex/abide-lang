@@ -77,3 +77,5 @@ pub mod repl;
 pub mod simulate;
 pub mod targets;
 pub mod workspace;
+
+mod solver_worker;

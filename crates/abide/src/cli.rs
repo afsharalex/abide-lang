@@ -92,6 +92,8 @@ enum VerifyWitnessSemantics {
 
 #[derive(Subcommand)]
 enum Command {
+    #[command(name = "__solver-worker", hide = true)]
+    SolverWorker,
     /// Lex a source file or directory and print tokens
     Lex {
         #[arg(value_name = "FILE_OR_DIR")]
@@ -359,6 +361,7 @@ pub fn run() -> miette::Result<()> {
 
 fn run_command(command: Command) -> miette::Result<()> {
     match command {
+        Command::SolverWorker => crate::solver_worker::run_entry()?,
         Command::Lex { file } => {
             run_lex_command(file)?;
         }
@@ -753,24 +756,20 @@ fn verify_files_for_cli(
     args: &VerifyCommand,
     config: &crate::verify::VerifyConfig,
 ) -> Result<driver::VerifiedFiles, Vec<Diagnostic>> {
-    if !args.output.stream {
-        return driver::verify_files(&args.files, config);
-    }
     let lowered = driver::lower_files(&args.files)?;
     if has_error_diagnostics(&lowered.diagnostics) {
         return Err(lowered.diagnostics);
     }
-    let results = {
-        let sources = &lowered.sources;
-        crate::verify::verify_all_with_events(&lowered.ir_program, config, |event| {
-            report_verification_stream_event(
-                event,
-                sources,
+    let results = crate::solver_worker::verify(&lowered.ir_program, config, &mut |result| {
+        if args.output.stream {
+            render::report_verification_result(
+                result,
+                &lowered.sources,
                 args.output.verbose,
                 args.output.debug_evidence,
             );
-        })
-    };
+        }
+    });
     Ok(driver::VerifiedFiles { lowered, results })
 }
 
@@ -1010,17 +1009,6 @@ fn report_verify_results(
     }
     if !all_passed {
         std::process::exit(1);
-    }
-}
-
-fn report_verification_stream_event(
-    event: &crate::verify::VerificationStreamEvent,
-    sources: &[(String, String)],
-    verbose: bool,
-    debug_evidence: bool,
-) {
-    if let crate::verify::VerificationStreamEvent::ResultReady { result } = event {
-        render::report_verification_result(result, sources, verbose, debug_evidence);
     }
 }
 

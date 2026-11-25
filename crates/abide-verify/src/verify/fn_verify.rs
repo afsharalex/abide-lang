@@ -166,12 +166,12 @@ pub(super) fn verify_fn_contracts(
     defs: &defenv::DefEnv,
     config: &VerifyConfig,
     deadline: Option<Instant>,
-    results: &mut Vec<VerificationResult>,
+    emit: &mut dyn FnMut(VerificationResult),
 ) {
     let ordered = match super::recursive::ordered_functions(ir) {
         Ok(ordered) => ordered,
         Err(hint) => {
-            results.push(VerificationResult::Unprovable {
+            emit(VerificationResult::Unprovable {
                 name: "fn_dependencies".to_owned(),
                 hint,
                 span: None,
@@ -185,7 +185,7 @@ pub(super) fn verify_fn_contracts(
             continue;
         }
         if matches!(remaining_budget_ms(deadline), Some(0)) {
-            results.push(VerificationResult::Unprovable {
+            emit(VerificationResult::Unprovable {
                 name: format!("fn_{}", func.name),
                 hint: verification_timeout_hint(config),
                 span: func.span,
@@ -223,7 +223,7 @@ pub(super) fn verify_fn_contracts(
         // disclosure. Checked before termination so recursive bodies don't
         // report spurious termination failures.
         if let Some(keyword) = admitted_stub {
-            results.push(VerificationResult::FnContractAdmitted {
+            emit(VerificationResult::FnContractAdmitted {
                 name: func.name.clone(),
                 reason: format!("{keyword} in body"),
                 time_ms: 0,
@@ -234,7 +234,7 @@ pub(super) fn verify_fn_contracts(
         }
 
         if recursive && !func.decreases.as_ref().is_some_and(|dec| !dec.star) {
-            results.push(VerificationResult::Unprovable {
+            emit(VerificationResult::Unprovable {
                 name: format!("fn_{}", func.name),
                 hint: "recursive induction requires a proved termination measure".to_owned(),
                 span: func.span,
@@ -266,7 +266,7 @@ pub(super) fn verify_fn_contracts(
                 let _time_ms = elapsed_ms(&start);
                 if let Err(err) = term_result {
                     let (hint, obligation_span) = err.into_message_and_span();
-                    results.push(VerificationResult::Unprovable {
+                    emit(VerificationResult::Unprovable {
                         name: format!("fn_{}", func.name),
                         hint,
                         span: obligation_span.or(func.span),
@@ -333,7 +333,7 @@ pub(super) fn verify_fn_contracts(
             }
         };
 
-        results.push(vr);
+        emit(vr);
     }
 }
 

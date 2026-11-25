@@ -1021,6 +1021,7 @@ fn scene_error_at(
         phase,
         backend: super::solver_label(super::active_solver_family()).to_owned(),
         reason,
+        completed_results: Vec::new(),
         span: span.or(scene.span),
         file: scene.file.clone(),
     })

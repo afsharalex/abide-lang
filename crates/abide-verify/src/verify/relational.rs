@@ -393,6 +393,7 @@ impl<'a> RelationalSceneObligation<'a> {
                 phase: super::VerificationPhase::Solver,
                 backend: "rustsat".to_owned(),
                 reason: format!("RustSAT setup failed: {err}"),
+                completed_results: Vec::new(),
                 span: None,
                 file: None,
             };
@@ -426,6 +427,7 @@ impl<'a> RelationalSceneObligation<'a> {
                 phase: super::VerificationPhase::Solver,
                 backend: "rustsat".to_owned(),
                 reason: format!("RustSAT solve failed: {err}"),
+                completed_results: Vec::new(),
                 span: None,
                 file: None,
             },

@@ -49,6 +49,7 @@ pub(in crate::verify) fn unsupported_activation_routing(
                         backend: super::super::solver_label(super::super::active_solver_family()).to_owned(),
                         reason: format!("unsupported scene activation routing: `{}::{}` may create `{entity}`, in stores ({}); this activation shape or result binding is not yet supported for this scene",
                             event.system, event.event, stores.join(", ")),
+                        completed_results: Vec::new(),
                         span: scene.span,
                         file: scene.file.clone(),
                     });

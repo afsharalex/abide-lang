@@ -162,6 +162,16 @@ available. They are failures for the command exit status, but do not claim a
 counterexample or an impossible scene. Other completed results remain in the
 report. Clients should inspect these fields instead of parsing reason text.
 
+CLI verification runs native solvers in child processes. A native crash reports
+`verification_error` with `phase: "worker"` and `category: "internal"`; expiration
+of the overall command deadline reports `category: "timeout"`. Completed results
+survive either failure. With `--solver both`, each backend runs separately; if one
+fails, its error retains the other backend's verdict in `completed_results`, with
+the backend name. That partial verdict does not count as agreement between solvers.
+Streaming output also preserves results emitted before failure. The overall
+timeout covers both backend runs together; setting it to zero disables this
+process deadline. Direct library calls remain in-process.
+
 Safety BMC searches depths incrementally by default so counterexamples stop at
 the first failing bound. Use `--no-bmc-iterative-deepening` to run the selected
 bound directly when stuttering is allowed. With `no stutter`, BMC always checks
@@ -171,10 +181,11 @@ safety even though it cannot extend to the selected bound.
 Props are first tried with the proof-oriented tiers. If a prop falls back to
 bounded checking, `--prop-bmc-depth` controls that fallback depth.
 
-`--solver cvc5` can use cvc5 for supported SMT checks. In-process cvc5
-SyGuS invariant synthesis is disabled by default because the cvc5 Rust API
-does not provide a hard cancellation hook. Use `--solver cvc5 --cvc5-sygus`
-or `--solver both --cvc5-sygus` only for isolated proof experiments. Unsupported
+`--solver cvc5` can use cvc5 for supported SMT checks. Cvc5
+SyGuS invariant synthesis is experimental and disabled by default. Use
+`--solver cvc5 --cvc5-sygus` or `--solver both --cvc5-sygus` to enable it.
+CLI workers enforce the overall deadline even though the cvc5 Rust API has no
+hard cancellation hook; library callers must supply their own isolation. Unsupported
 SyGuS fragments report `Unprovable` under `--unbounded-only`; otherwise the
 verifier falls back to the ordinary bounded tiers instead of claiming a proof.
 

@@ -17,7 +17,7 @@ use super::solver::z3_check_chc;
 ///
 /// `Auto` picks the strongest available CHC backend (currently Z3's
 /// Spacer engine); `Z3`/`Cvc5` force a specific family.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ChcSelection {
     /// Force Z3's Spacer.
     Z3,

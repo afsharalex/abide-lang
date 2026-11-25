@@ -16,6 +16,7 @@ pub mod context;
 pub mod defenv;
 mod explicit;
 mod float_route;
+pub use float_route::program_uses_float;
 pub mod harness;
 pub mod ic3;
 #[cfg_attr(not(test), allow(dead_code))]
@@ -558,12 +559,20 @@ pub enum VerificationPhase {
     Verification,
     SceneEncoding,
     SceneTransitionEncoding,
+    Worker,
     #[default]
     Solver,
 }
 
 fn unknown_backend() -> String {
     "unknown".to_owned()
+}
+
+/// A completed backend verdict retained when another backend fails.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompletedBackendResult {
+    pub backend: String,
+    pub result: Box<VerificationResult>,
 }
 
 /// One verifier verdict.
@@ -671,6 +680,8 @@ pub enum VerificationResult {
         phase: VerificationPhase,
         backend: String,
         reason: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        completed_results: Vec<CompletedBackendResult>,
         span: Option<crate::span::Span>,
         file: Option<String>,
     },
@@ -744,6 +755,10 @@ pub enum VerificationResult {
 }
 
 impl VerificationResult {
+    pub fn name(&self) -> &str {
+        result_name(self)
+    }
+
     /// Attach source location to this result (called by `verify_all` after dispatch).
     ///
     /// Only fills in span/file when the result doesn't already carry a more specific
@@ -869,6 +884,7 @@ impl VerificationResult {
                 phase,
                 backend,
                 reason,
+                completed_results,
                 span,
                 file,
             } => Self::VerificationError {
@@ -877,6 +893,7 @@ impl VerificationResult {
                 phase,
                 backend,
                 reason,
+                completed_results,
                 span: span.or(block_span),
                 file: file.or(block_file),
             },
@@ -1437,7 +1454,7 @@ struct DeadlockProbeCtx<'a> {
 /// Which SMT backend ordinary (non-CHC) verification goes to. `Auto`
 /// picks Z3 by default and falls back per-routing rule; `Both` runs
 /// every check on both and warns on disagreement.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SolverSelection {
     /// Force Z3.
     Z3,
@@ -1452,7 +1469,7 @@ pub enum SolverSelection {
 /// Which native witness family the verifier prefers when both
 /// extraction paths apply (e.g. relational and operational checks
 /// converge on the same target).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WitnessSemantics {
     /// Default. Behavioral traces.
     Operational,
@@ -1463,7 +1480,7 @@ pub enum WitnessSemantics {
 /// Verification-target kind selector. Used by
 /// [`VerifyTargetSelector`] to narrow `--target` matching when a name
 /// is ambiguous across declaration kinds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum VerifyTargetKind {
     /// `verify` block.
     Verify,
@@ -1530,7 +1547,7 @@ pub enum VerificationStreamEvent {
 /// Optional `--target` filter. Parsed from the CLI as `[kind:]name`;
 /// when `kind` is `None` the name must resolve unambiguously across
 /// every declaration kind in scope.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct VerifyTargetSelector {
     pub kind: Option<VerifyTargetKind>,
     pub name: String,
@@ -1596,7 +1613,7 @@ impl FromStr for VerifyTargetSelector {
 /// `verify`) clone-and-tweak this default rather than constructing
 /// the struct directly.
 #[allow(clippy::struct_excessive_bools)]
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct VerifyConfig {
     /// Solver selection mode for ordinary SAT/BMC/property/theorem/scene paths.
     pub solver_selection: SolverSelection,
@@ -1921,7 +1938,7 @@ fn result_signature(result: &VerificationResult) -> String {
     }
 }
 
-fn reconcile_solver_results(
+pub fn reconcile_solver_results(
     left_family: SolverFamily,
     left: Vec<VerificationResult>,
     right_family: SolverFamily,
@@ -2032,6 +2049,7 @@ where
             phase: VerificationPhase::Verification,
             backend: solver_label(active_solver_family()).to_owned(),
             reason: internal_verifier_hint(context, &panic_message(payload)),
+            completed_results: Vec::new(),
             span,
             file,
         },
@@ -2175,25 +2193,40 @@ fn verify_all_on_worker<F>(
 where
     F: FnMut(&VerificationStreamEvent),
 {
-    let (tx, rx) = std::sync::mpsc::channel::<VerificationStreamEvent>();
+    let (tx, rx) = std::sync::mpsc::channel::<AcknowledgedEvent>();
     std::thread::scope(|scope| {
         let worker = std::thread::Builder::new()
             .stack_size(VERIFY_WORKER_STACK_SIZE)
             .spawn_scoped(scope, move || {
                 let mut sink = |event: &VerificationStreamEvent| {
-                    // Best-effort: a dropped receiver never aborts the run.
-                    let _ = tx.send(event.clone());
+                    forward_worker_event(&tx, event);
                 };
                 verify_all_inner(ir, config, &mut sink, streaming)
             })
             .expect("spawn verification worker thread");
         // Forward events on the caller thread while the worker runs; `rx`
         // closes when the worker drops its `tx`, ending the loop.
-        for event in &rx {
+        for (event, delivered) in &rx {
             event_sink(&event);
+            let _ = delivered.send(());
         }
         worker.join().expect("verification worker thread panicked")
     })
+}
+
+type AcknowledgedEvent = (VerificationStreamEvent, std::sync::mpsc::Sender<()>);
+
+fn forward_worker_event(
+    tx: &std::sync::mpsc::Sender<AcknowledgedEvent>,
+    event: &VerificationStreamEvent,
+) {
+    let (delivered, acknowledgement) = std::sync::mpsc::channel();
+    if tx.send((event.clone(), delivered)).is_ok() {
+        // The next native solver call may terminate the process. Do not advance
+        // until the caller has persisted this result, not merely queued it.
+        // A dropped sink unblocks the verifier rather than deadlocking it.
+        let _ = acknowledgement.recv();
+    }
 }
 
 fn verify_all_inner(
@@ -2844,19 +2877,20 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
         if let Err(hint) = set_active_solver_family(self.solver_family) {
             self.push_result(unavailable_solver_result("fn_verification", hint));
         } else {
-            let first_new_result = self.results.len();
+            let config = self.function_preflight_config();
+            let event_sink = &mut self.event_sink;
+            let results = &mut self.results;
             verify_fn_contracts(
                 self.ir,
                 &self.vctx,
                 &self.defs,
-                &self.function_preflight_config(),
+                &config,
                 self.deadline,
-                &mut self.results,
+                &mut |result| {
+                    emit_stream_result(event_sink, &result);
+                    results.push(result);
+                },
             );
-            let new_results = self.results.split_off(first_new_result);
-            for result in new_results {
-                self.push_result(result);
-            }
         }
     }
 

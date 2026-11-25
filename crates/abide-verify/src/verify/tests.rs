@@ -31487,3 +31487,26 @@ fn record_command_call_results_retain_declared_types() {
         "{receiver:?}"
     );
 }
+
+#[test]
+fn worker_waits_for_result_delivery_before_next_obligation() {
+    let (events, receive) = std::sync::mpsc::channel();
+    let (advanced, next) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        forward_worker_event(
+            &events,
+            &VerificationStreamEvent::RunCompleted { result_count: 1 },
+        );
+        advanced.send(()).unwrap();
+    });
+    let (_event, delivered) = receive.recv().unwrap();
+    assert!(
+        next.recv_timeout(std::time::Duration::from_millis(50))
+            .is_err(),
+        "worker advanced before the result sink acknowledged delivery"
+    );
+    delivered.send(()).unwrap();
+    next.recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap();
+    worker.join().unwrap();
+}
