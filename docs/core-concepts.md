@@ -388,6 +388,14 @@ Abide’s temporal surface includes:
 - past-time operators such as `historically`, `once`, `previously`, `since`
 - `saw` for observation-style command reasoning
 
+Assertions in `verify` blocks are implicitly global. Use explicit `always`
+when writing response requirements so their intended scope is clear.
+The finite checker distinguishes recurrence (`always eventually P`) from
+persistence (`eventually always P`): persistence needs permanent satisfaction
+after some point, while recurrence permits repeated changes between true and
+false. See the [capability matrix](capabilities.md) for supported contexts and
+the distinction between bounded checking and proof.
+
 Fairness is declared at the verification site, not on commands:
 
 ```abide
@@ -398,7 +406,7 @@ verify fair_toggle {
     fair Traffic::toggle
     strong fair Traffic::reset
   }
-  assert all s: Signal | s.color == @Red implies eventually s.color == @Green
+  assert always all s: Signal | s.color == @Red implies eventually s.color == @Green
 }
 ```
 

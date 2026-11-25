@@ -815,17 +815,7 @@ impl<'a> TransitionVerifySpec<'a> {
         let compiled_asserts: Vec<CompiledTemporalFormula> = verify_block
             .asserts
             .iter()
-            .map(|assert_expr| {
-                let expanded = super::expand_through_defs(assert_expr, defs);
-                let temporal_scope = match expanded {
-                    IRExpr::Always { .. } => expanded,
-                    other => IRExpr::Always {
-                        body: Box::new(other),
-                        span: None,
-                    },
-                };
-                CompiledTemporalFormula::from_expanded(temporal_scope)
-            })
+            .map(|assert_expr| CompiledTemporalFormula::for_verify_assert(assert_expr, defs))
             .collect();
         let step_properties = compiled_asserts
             .iter()
@@ -1223,6 +1213,8 @@ pub struct TransitionLivenessMonitorRecipe {
     quant_entity: Option<String>,
     slot_count: usize,
     is_oneshot: bool,
+    is_persistence: bool,
+    initial_scope: bool,
 }
 
 impl TransitionLivenessMonitorRecipe {
@@ -1253,6 +1245,7 @@ impl TransitionLivenessMonitorRecipe {
                 var,
                 entity,
                 response,
+                ..
             }
             | LivenessPattern::QuantifiedEventuality {
                 var,
@@ -1268,6 +1261,7 @@ impl TransitionLivenessMonitorRecipe {
                 var,
                 entity,
                 condition,
+                ..
             } => (
                 None,
                 condition.clone(),
@@ -1288,6 +1282,8 @@ impl TransitionLivenessMonitorRecipe {
             quant_entity,
             slot_count,
             is_oneshot: pattern.is_oneshot(),
+            is_persistence: pattern.is_persistence(),
+            initial_scope: pattern.has_initial_scope(),
         }
     }
 
@@ -1313,6 +1309,13 @@ impl TransitionLivenessMonitorRecipe {
 
     pub fn is_quantified(&self) -> bool {
         self.quant_entity.is_some()
+    }
+
+    pub fn is_persistence(&self) -> bool {
+        self.is_persistence
+    }
+    pub fn has_initial_scope(&self) -> bool {
+        self.initial_scope
     }
 
     pub fn is_oneshot(&self) -> bool {

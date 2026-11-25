@@ -203,6 +203,8 @@ struct ExplicitLivenessMonitor {
     trigger: IRExpr,
     response: IRExpr,
     oneshot: bool,
+    persistence: bool,
+    initial_scope: bool,
     slot_binding: Option<(String, ExplicitSlotBinding)>,
 }
 
@@ -261,13 +263,6 @@ struct ExplicitModel<'a> {
     weak_fair: Vec<(String, String)>,
     strong_fair: Vec<(String, String)>,
     per_tuple_fair: Vec<(String, String)>,
-}
-
-struct CycleSearchCtx<'a> {
-    nodes: &'a [ExplicitProductState],
-    adjacency: &'a [Vec<(usize, ExplicitEdge)>],
-    scc: &'a HashSet<usize>,
-    start: usize,
 }
 
 struct ExplicitValidationCtx<'a, 'spec> {
@@ -658,6 +653,8 @@ impl<'a> ExplicitModel<'a> {
                         trigger: trigger.clone(),
                         response: response.clone(),
                         oneshot: recipe.is_oneshot(),
+                        persistence: recipe.is_persistence(),
+                        initial_scope: recipe.has_initial_scope(),
                         slot_binding,
                     });
                 }
@@ -996,6 +993,23 @@ impl<'a> ExplicitModel<'a> {
         })
     }
 
+    fn initial_monitors(&self, state: &ExplicitState) -> Vec<MonitorStatus> {
+        self.liveness_monitors
+            .iter()
+            .map(|monitor| {
+                if monitor.initial_scope
+                    && monitor.slot_binding.as_ref().is_some_and(|(_, binding)| {
+                        !state.entity_slots[binding.entity_index][binding.slot].active
+                    })
+                {
+                    MonitorStatus::Done
+                } else {
+                    MonitorStatus::Idle
+                }
+            })
+            .collect()
+    }
+
     fn advance_monitors(
         &self,
         monitors: &[MonitorStatus],
@@ -1041,6 +1055,7 @@ impl<'a> ExplicitModel<'a> {
             };
             let next = match status {
                 MonitorStatus::Done => MonitorStatus::Done,
+                _ if monitor.oneshot && response => MonitorStatus::Done,
                 MonitorStatus::Pending if response => {
                     if monitor.oneshot {
                         MonitorStatus::Done
@@ -1374,9 +1389,24 @@ impl<'a> ExplicitModel<'a> {
         cycle_nodes: &[usize],
         cycle_edges: &[ExplicitEdge],
     ) -> Result<Option<Vec<FairnessEventAnalysis>>, String> {
+        self.evaluate_fair_cycle_kind(nodes, adjacency, cycle_nodes, cycle_edges, None)
+    }
+
+    fn evaluate_fair_cycle_kind(
+        &self,
+        nodes: &[ExplicitProductState],
+        adjacency: &[Vec<(usize, ExplicitEdge)>],
+        cycle_nodes: &[usize],
+        cycle_edges: &[ExplicitEdge],
+        kind: Option<FairnessKind>,
+    ) -> Result<Option<Vec<FairnessEventAnalysis>>, String> {
         let mut analyses = Vec::new();
 
-        for (system, command) in &self.weak_fair {
+        for (system, command) in self
+            .weak_fair
+            .iter()
+            .filter(|_| !matches!(kind, Some(FairnessKind::Strong)))
+        {
             if let Some(tuples) = self.fair_param_tuples(system, command)? {
                 for tuple in &tuples {
                     let mut enabled_everywhere = true;
@@ -1482,7 +1512,11 @@ impl<'a> ExplicitModel<'a> {
             });
         }
 
-        for (system, command) in &self.strong_fair {
+        for (system, command) in self
+            .strong_fair
+            .iter()
+            .filter(|_| !matches!(kind, Some(FairnessKind::Weak)))
+        {
             if let Some(tuples) = self.fair_param_tuples(system, command)? {
                 for tuple in &tuples {
                     let mut enabled_somewhere = false;
@@ -1609,19 +1643,27 @@ impl<'a> ExplicitModel<'a> {
                 continue;
             }
 
-            for scc in strongly_connected_components(adjacency, &pending_nodes) {
+            // G F response is violated by a cycle that stays pending. F G
+            // response is violated by a cycle visiting pending infinitely often,
+            // even if it also visits response states. Keep those criteria distinct.
+            let allowed = if self.liveness_monitors[monitor_index].persistence {
+                (0..nodes.len()).collect()
+            } else {
+                pending_nodes.clone()
+            };
+            for scc in strongly_connected_components(adjacency, &allowed) {
                 let has_cycle = scc.len() > 1
                     || scc.iter().any(|node| {
                         adjacency[*node]
                             .iter()
-                            .any(|(next, _)| *next == *node && pending_nodes.contains(next))
+                            .any(|(next, _)| *next == *node && allowed.contains(next))
                     });
                 if !has_cycle {
                     continue;
                 }
 
                 if let Some((cycle_nodes, cycle_edges, fairness_analysis)) =
-                    self.find_fair_cycle_in_scc(nodes, adjacency, &scc)?
+                    self.find_fair_cycle_in_scc(nodes, adjacency, &scc, &pending_nodes)?
                 {
                     let (behavior, loop_start) =
                         self.build_liveness_trace(nodes, parents, &cycle_nodes, &cycle_edges)?;
@@ -1652,69 +1694,82 @@ impl<'a> ExplicitModel<'a> {
         nodes: &[ExplicitProductState],
         adjacency: &[Vec<(usize, ExplicitEdge)>],
         scc: &HashSet<usize>,
+        required: &HashSet<usize>,
     ) -> Result<Option<(Vec<usize>, Vec<ExplicitEdge>, Vec<FairnessEventAnalysis>)>, String> {
-        for start in scc {
-            let mut path_nodes = vec![*start];
-            let mut path_edges = Vec::new();
-            let mut in_path = HashSet::from([*start]);
-            let search = CycleSearchCtx {
-                nodes,
-                adjacency,
-                scc,
-                start: *start,
+        let mut candidates = vec![scc.clone()];
+        while let Some(candidate) = candidates.pop() {
+            let Some(start) = candidate.intersection(required).copied().min() else {
+                continue;
             };
-            if let Some(found) = self.search_cycle_from(
-                &search,
-                *start,
-                &mut path_nodes,
-                &mut path_edges,
-                &mut in_path,
-            )? {
-                return Ok(Some(found));
+            let mut vertices: Vec<_> = candidate.iter().copied().collect();
+            vertices.sort_unstable();
+            let internal_edges: Vec<_> = vertices
+                .iter()
+                .flat_map(|from| {
+                    adjacency[*from]
+                        .iter()
+                        .filter(|(to, _)| candidate.contains(to))
+                        .map(|(_, edge)| edge.clone())
+                })
+                .collect();
+            if internal_edges.is_empty() {
+                continue;
             }
-        }
-        Ok(None)
-    }
 
-    fn search_cycle_from(
-        &self,
-        search: &CycleSearchCtx<'_>,
-        current: usize,
-        path_nodes: &mut Vec<usize>,
-        path_edges: &mut Vec<ExplicitEdge>,
-        in_path: &mut HashSet<usize>,
-    ) -> Result<Option<(Vec<usize>, Vec<ExplicitEdge>, Vec<FairnessEventAnalysis>)>, String> {
-        for (next, edge) in &search.adjacency[current] {
-            if !search.scc.contains(next) {
-                continue;
-            }
-            if *next == search.start {
-                let mut cycle_edges = path_edges.clone();
-                cycle_edges.push(edge.clone());
-                if let Some(fairness_analysis) = self.evaluate_fair_cycle(
-                    search.nodes,
-                    search.adjacency,
-                    path_nodes,
-                    &cycle_edges,
-                )? {
-                    return Ok(Some((path_nodes.clone(), cycle_edges, fairness_analysis)));
-                }
-                continue;
-            }
-            if in_path.contains(next) {
-                continue;
-            }
-            in_path.insert(*next);
-            path_nodes.push(*next);
-            path_edges.push(edge.clone());
-            if let Some(found) =
-                self.search_cycle_from(search, *next, path_nodes, path_edges, in_path)?
+            // A strongly connected component has a closed walk covering every
+            // internal edge. Unlike a simple cycle, that walk can satisfy several
+            // fairness obligations whose cycles share a vertex.
+            if self
+                .evaluate_fair_cycle(nodes, adjacency, &vertices, &internal_edges)?
+                .is_some()
             {
-                return Ok(Some(found));
+                let (walk_nodes, walk_edges) =
+                    closed_walk_covering_scc(adjacency, &candidate, start)?;
+                let analysis = self
+                    .evaluate_fair_cycle(nodes, adjacency, &walk_nodes, &walk_edges)?
+                    .ok_or_else(|| {
+                        "constructed closed walk does not satisfy its SCC fairness obligations"
+                            .to_owned()
+                    })?;
+                return Ok(Some((walk_nodes, walk_edges, analysis)));
             }
-            path_edges.pop();
-            path_nodes.pop();
-            in_path.remove(next);
+
+            // If an unfired weak-fair command is enabled everywhere in this
+            // component, no subcycle can be fair. For strong fairness, every
+            // node enabling an unfired command must be absent from a fair
+            // subcycle. Remove exactly those nodes and recompute SCCs; removing
+            // nodes may remove firing edges and expose another obligation.
+            if self
+                .evaluate_fair_cycle_kind(
+                    nodes,
+                    adjacency,
+                    &vertices,
+                    &internal_edges,
+                    Some(FairnessKind::Weak),
+                )?
+                .is_none()
+            {
+                continue;
+            }
+            let mut eligible = HashSet::new();
+            for node in &vertices {
+                if self
+                    .evaluate_fair_cycle_kind(
+                        nodes,
+                        adjacency,
+                        &[*node],
+                        &internal_edges,
+                        Some(FairnessKind::Strong),
+                    )?
+                    .is_some()
+                {
+                    eligible.insert(*node);
+                }
+            }
+            if eligible.len() == candidate.len() {
+                return Err("fair SCC rejection made no progress".to_owned());
+            }
+            candidates.extend(strongly_connected_components(adjacency, &eligible));
         }
         Ok(None)
     }
@@ -2207,9 +2262,9 @@ pub(super) fn try_check_verify_block_explicit(
 
     let mut nodes = initial_states
         .into_iter()
-        .map(|state| ExplicitProductState {
-            state,
-            monitors: vec![MonitorStatus::Idle; model.liveness_monitors.len()],
+        .map(|state| {
+            let monitors = model.initial_monitors(&state);
+            ExplicitProductState { state, monitors }
         })
         .collect::<Vec<_>>();
     let mut parents: Vec<Option<(usize, ExplicitEdge)>> = vec![None; nodes.len()];
@@ -2420,6 +2475,73 @@ fn operational_evidence_from_behavior(
         .map_err(|err| format!("explicit-state witness envelope validation failed: {err}"))?;
     EvidenceEnvelope::witness(witness)
         .map_err(|err| format!("explicit-state evidence validation failed: {err}"))
+}
+
+// Return a real edge-by-edge closed walk, with the final duplicate start
+// omitted from `nodes` (the same representation used by lasso witnesses).
+fn closed_walk_covering_scc(
+    adjacency: &[Vec<(usize, ExplicitEdge)>],
+    scc: &HashSet<usize>,
+    start: usize,
+) -> Result<(Vec<usize>, Vec<ExplicitEdge>), String> {
+    let mut nodes = vec![start];
+    let mut edges = Vec::new();
+    let mut vertices: Vec<_> = scc.iter().copied().collect();
+    vertices.sort_unstable();
+    for from in vertices {
+        for (to, edge) in &adjacency[from] {
+            if scc.contains(to) {
+                append_scc_path(adjacency, scc, from, &mut nodes, &mut edges)?;
+                edges.push(edge.clone());
+                nodes.push(*to);
+            }
+        }
+    }
+    append_scc_path(adjacency, scc, start, &mut nodes, &mut edges)?;
+    if edges.is_empty() || nodes.pop() != Some(start) {
+        return Err("SCC has no nonempty closed walk".to_owned());
+    }
+    Ok((nodes, edges))
+}
+
+fn append_scc_path(
+    adjacency: &[Vec<(usize, ExplicitEdge)>],
+    scc: &HashSet<usize>,
+    target: usize,
+    nodes: &mut Vec<usize>,
+    edges: &mut Vec<ExplicitEdge>,
+) -> Result<(), String> {
+    let start = *nodes
+        .last()
+        .ok_or_else(|| "closed walk is empty".to_owned())?;
+    let mut queue = VecDeque::from([start]);
+    let mut seen = HashSet::from([start]);
+    let mut parents = HashMap::new();
+    while let Some(from) = queue.pop_front() {
+        if from == target {
+            let mut reversed = Vec::new();
+            let mut at = target;
+            while at != start {
+                let (previous, edge): &(usize, ExplicitEdge) = parents
+                    .get(&at)
+                    .ok_or_else(|| "missing closed-walk path predecessor".to_owned())?;
+                reversed.push((at, edge.clone()));
+                at = *previous;
+            }
+            for (to, edge) in reversed.into_iter().rev() {
+                nodes.push(to);
+                edges.push(edge);
+            }
+            return Ok(());
+        }
+        for (to, edge) in &adjacency[from] {
+            if scc.contains(to) && seen.insert(*to) {
+                parents.insert(*to, (from, edge.clone()));
+                queue.push_back(*to);
+            }
+        }
+    }
+    Err("SCC is missing a path needed by its closed walk".to_owned())
 }
 
 fn strongly_connected_components(
@@ -7678,6 +7800,144 @@ mod tests {
             },
             span: None,
         }
+    }
+
+    #[test]
+    fn explicit_fair_figure_eight_has_a_counterexample() {
+        let ir = crate::verify::tests::lower_source_file(
+            "fairwalk.ab",
+            r"
+        enum Place = Hub | Left | Right
+        system Walk {
+            place: Place = @Hub
+            command left() requires place == @Hub { place' = @Left }
+            command right() requires place == @Hub { place' = @Right }
+            command back_left() requires place == @Left { place' = @Hub }
+            command back_right() requires place == @Right { place' = @Hub }
+        }
+        verify v {
+            assume { let walk = Walk {} strong fair Walk::left strong fair Walk::right fair Walk::back_left fair Walk::back_right }
+            assert eventually false
+        }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let obligation =
+            transition::TransitionVerifyObligation::for_verify(&ir, &vctx, &ir.verifies[0], &defs)
+                .unwrap();
+        let (model, initial) = ExplicitModel::from_obligation(&obligation, &vctx)
+            .unwrap()
+            .expect("finite fair model");
+        assert_eq!(model.strong_fair.len(), 2);
+        assert_eq!(initial.len(), 1);
+        let mut nodes = vec![ExplicitProductState {
+            state: initial[0].clone(),
+            monitors: vec![MonitorStatus::Pending],
+        }];
+        let mut adjacency = Vec::new();
+        let mut index = 0;
+        while index < nodes.len() {
+            let mut edges = vec![(index, ExplicitEdge::Stutter)];
+            for (state, edge) in model.step_successors(&nodes[index].state).unwrap() {
+                let target = match nodes.iter().position(|node| node.state == state) {
+                    Some(target) => target,
+                    None => {
+                        nodes.push(ExplicitProductState {
+                            state,
+                            monitors: vec![MonitorStatus::Pending],
+                        });
+                        nodes.len() - 1
+                    }
+                };
+                edges.push((target, edge));
+            }
+            adjacency.push(edges);
+            index += 1;
+        }
+        assert_eq!(nodes.len(), 3);
+        let all: HashSet<_> = (0..nodes.len()).collect();
+        let cycle = model
+            .find_fair_cycle_in_scc(&nodes, &adjacency, &all, &all)
+            .unwrap();
+        assert!(cycle.is_some(), "a fair closed walk can visit Hub twice; simple cycles cannot satisfy both branch obligations");
+    }
+
+    #[test]
+    fn oneshot_monitor_completes_on_its_initial_response() {
+        let mut model = simple_model(leaked_step("idle", vec![]));
+        model.liveness_monitors.push(ExplicitLivenessMonitor {
+            trigger: bool_lit(true),
+            response: bool_lit(true),
+            oneshot: true,
+            persistence: false,
+            initial_scope: false,
+            slot_binding: None,
+        });
+        assert_eq!(
+            model
+                .advance_monitors(&[MonitorStatus::Idle], &empty_state())
+                .unwrap(),
+            vec![MonitorStatus::Done]
+        );
+    }
+
+    #[test]
+    fn persistence_monitor_accepts_a_fair_cycle_with_intermittent_false_states() {
+        let ir = crate::verify::tests::lower_source_file("persistence.ab",
+            "system Signal { ready: bool = true command flip() { ready' = not ready } }\nverify v { assume { let signal = Signal {} fair Signal::flip } assert eventually always ready }");
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let obligation =
+            transition::TransitionVerifyObligation::for_verify(&ir, &vctx, &ir.verifies[0], &defs)
+                .unwrap();
+        let (model, initial) = ExplicitModel::from_obligation(&obligation, &vctx)
+            .unwrap()
+            .unwrap();
+        let first = ExplicitProductState {
+            state: initial[0].clone(),
+            monitors: vec![MonitorStatus::Idle],
+        };
+        let (second_state, edge0) = model.step_successors(&first.state).unwrap().remove(0);
+        let second = ExplicitProductState {
+            state: second_state,
+            monitors: model
+                .advance_monitors(&first.monitors, &first.state)
+                .unwrap(),
+        };
+        let (third_state, edge1) = model.step_successors(&second.state).unwrap().remove(0);
+        let third = ExplicitProductState {
+            state: third_state,
+            monitors: model
+                .advance_monitors(&second.monitors, &second.state)
+                .unwrap(),
+        };
+        let (fourth_state, edge2) = model.step_successors(&third.state).unwrap().remove(0);
+        assert_eq!(fourth_state, second.state);
+        assert_eq!(
+            model
+                .advance_monitors(&third.monitors, &third.state)
+                .unwrap(),
+            second.monitors
+        );
+        let adjacency = vec![
+            vec![(1, edge0.clone())],
+            vec![(2, edge1.clone())],
+            vec![(1, edge2)],
+        ];
+        let parents = vec![None, Some((0, edge0)), Some((1, edge1))];
+        let result = model
+            .find_liveness_violation(
+                &[first, second, third],
+                &adjacency,
+                &parents,
+                &ir.verifies[0],
+                vec![],
+            )
+            .unwrap();
+        assert!(
+            matches!(result, Some(VerificationResult::LivenessViolation { .. })),
+            "{result:?}"
+        );
     }
 
     #[test]

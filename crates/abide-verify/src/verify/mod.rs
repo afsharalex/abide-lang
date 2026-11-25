@@ -21,6 +21,7 @@ pub mod harness;
 pub mod ic3;
 #[cfg_attr(not(test), allow(dead_code))]
 mod ltl;
+mod quantified_lasso;
 pub mod smt;
 mod sygus;
 mod temporal;
@@ -4429,6 +4430,16 @@ pub(super) fn try_liveness_reduction(
     let obligation =
         transition::TransitionVerifyObligation::for_verify(ir, vctx, verify_block, defs)?;
     let liveness = obligation.liveness()?;
+    // The symbolic reduction uses a response/recurrence monitor. It cannot
+    // certify F G by silently treating it as G F; the finite checker handles
+    // persistence with a distinct accepting-cycle condition.
+    if liveness
+        .recipes()
+        .iter()
+        .any(transition::TransitionLivenessMonitorRecipe::is_persistence)
+    {
+        return None;
+    }
     let system = obligation.system();
     let safety_obligations = liveness.safety_obligations().to_vec();
     if !liveness_transition_inputs_supported(system) {
@@ -6015,12 +6026,12 @@ fn check_lasso_asserts(
     solver: &AbideSolver,
 ) -> Option<VerificationResult> {
     for assert_expr in &ctx.verify_block.asserts {
-        let expanded = expand_through_defs(assert_expr, ctx.defs);
+        let compiled = CompiledTemporalFormula::for_verify_assert(assert_expr, ctx.defs);
         let violation = match encode_lasso_liveness_violation(
             ctx.pool,
             ctx.vctx,
             ctx.defs,
-            &expanded,
+            compiled.expanded(),
             &ctx.lasso.loop_indicators,
             ctx.bound,
         ) {
@@ -6140,14 +6151,9 @@ fn lasso_witness_ctx<'a>(
     }
 }
 
-/// Encode a liveness violation condition for the lasso loop.
-///
-/// Recursively handles:
-/// - `eventually P`: violation = P never holds on loop
-/// - `always body`: strips Always, examines body for response patterns
-/// - Entity quantifiers `all o: E | body`: expands over active slots
-/// - `P implies eventually Q`: response pattern — P triggers, Q never responds
-/// - Safety properties (no `eventually`): returns `false` (no lasso violation)
+/// Encode the negation of a source property on the selected lasso. Preserve
+/// quantifier scope and evaluation time when propositional Buchi compilation
+/// cannot represent a temporal entity quantifier.
 fn encode_lasso_liveness_violation(
     pool: &SlotPool,
     vctx: &VerifyContext,
@@ -6156,216 +6162,23 @@ fn encode_lasso_liveness_violation(
     loop_indicators: &[Bool],
     bound: usize,
 ) -> Result<Bool, String> {
-    let ctx = PropertyCtx::new();
-    encode_lasso_violation_inner(pool, vctx, defs, assert_expr, loop_indicators, bound, &ctx)
-}
-
-/// Inner recursive helper for lasso liveness violation encoding.
-/// Carries a `PropertyCtx` for entity quantifier bindings.
-fn encode_lasso_violation_inner(
-    pool: &SlotPool,
-    vctx: &VerifyContext,
-    defs: &defenv::DefEnv,
-    expr: &IRExpr,
-    loop_indicators: &[Bool],
-    bound: usize,
-    ctx: &PropertyCtx,
-) -> Result<Bool, String> {
-    // Entity quantifier: `all o: Entity | body` — expand over active slots
-    // and check each for liveness violations (disjunction: ANY slot violated).
-    // The active guard per step is handled inside the inner encoding
-    // (response pattern guards P(t) with active(slot, t)).
-    if let IRExpr::Forall {
-        var,
-        domain: crate::ir::types::IRType::Entity { name: entity_name },
-        body,
-        ..
-    } = expr
-    {
-        let n_slots = pool.slots_for(entity_name);
-        let mut slot_violations = Vec::new();
-        for slot in 0..n_slots {
-            let inner_ctx = ctx.with_binding(var, entity_name, slot);
-            let v = encode_lasso_violation_inner(
-                pool,
-                vctx,
-                defs,
-                body,
-                loop_indicators,
-                bound,
-                &inner_ctx,
-            )?;
-            let active_somewhere = {
-                let mut active_terms = Vec::new();
-                for step in 0..=bound {
-                    if let Some(SmtValue::Bool(active)) = pool.active_at(entity_name, slot, step) {
-                        active_terms.push(active.clone());
-                    }
-                }
-                if active_terms.is_empty() {
-                    smt::bool_const(false)
-                } else {
-                    let refs: Vec<&Bool> = active_terms.iter().collect();
-                    smt::bool_or(&refs)
-                }
-            };
-            slot_violations.push(smt::bool_and(&[&active_somewhere, &v]));
-        }
-        if slot_violations.is_empty() {
-            return Ok(smt::bool_const(false));
-        }
-        let refs: Vec<&Bool> = slot_violations.iter().collect();
-        return Ok(smt::bool_or(&refs));
+    if !contains_liveness(assert_expr) {
+        // Safety is checked separately on every required finite prefix.
+        return Ok(smt::bool_const(false));
     }
-
-    if contains_liveness(expr) {
-        let violation_expr = negate_temporal_expr(expr);
-        let compiled = CompiledTemporalFormula::from_expanded(violation_expr);
-        if let Some(buchi) = compiled.buchi() {
-            return encode_buchi_lasso_violation(
-                pool,
-                vctx,
-                defs,
-                buchi,
-                loop_indicators,
-                bound,
-                ctx,
-            );
-        }
+    let compiled = CompiledTemporalFormula::from_expanded(negate_temporal_expr(assert_expr));
+    if let Some(buchi) = compiled.buchi() {
+        return encode_buchi_lasso_violation(
+            pool,
+            vctx,
+            defs,
+            buchi,
+            loop_indicators,
+            bound,
+            &PropertyCtx::new(),
+        );
     }
-
-    match expr {
-        // `eventually P` — violation: P never holds on the loop
-        IRExpr::Eventually { body, .. } => {
-            let mut loop_violations = Vec::new();
-            for (l, loop_ind) in loop_indicators.iter().enumerate() {
-                let mut p_never = Vec::new();
-                for step in l..=bound {
-                    let p = encode_prop_expr(pool, vctx, defs, ctx, body, step)?;
-                    p_never.push(smt::bool_not(&p));
-                }
-                let p_never_refs: Vec<&Bool> = p_never.iter().collect();
-                let violation_at_l = smt::bool_and(&[loop_ind, &smt::bool_and(&p_never_refs)]);
-                loop_violations.push(violation_at_l);
-            }
-            if loop_violations.is_empty() {
-                return Ok(smt::bool_const(false));
-            }
-            let refs: Vec<&Bool> = loop_violations.iter().collect();
-            Ok(smt::bool_or(&refs))
-        }
-
-        // `always body` — strip always, examine body for liveness patterns
-        IRExpr::Always { body, .. } => {
-            encode_lasso_violation_inner(pool, vctx, defs, body, loop_indicators, bound, ctx)
-        }
-
-        // `P implies eventually Q` — response pattern
-        //
-        // Violation on a lasso with loop l..bound:
-        // P triggers at some step t (anywhere in trace) AND
-        // Q never holds on the LOOP (steps l..bound).
-        //
-        // Since the loop repeats forever, Q absent from the loop means Q
-        // never holds in the infinite future — regardless of where P triggered.
-        // The trigger can be in the prefix (t < l) or on the loop (t >= l).
-        //
-        // Entity-bound triggers are guarded by the entity's active flag.
-        //
-        // Correct encoding: for each trigger step t, Q must be absent from
-        // step t through the end of the trace [t, bound]. Since the trace
-        // after step bound loops back to step l, and [t, bound] includes
-        // the entire loop [l, bound], Q absent from [t, bound] means Q
-        // never holds in the infinite future from the trigger point.
-        //
-        // Encoding: ∃l. loop_l ∧ ∃t ∈ [0,bound]. active(t) ∧ P(t) ∧ (∀s ∈ [t,bound]. ¬Q(s))
-        IRExpr::BinOp {
-            op,
-            left: trigger,
-            right: response_box,
-            ..
-        } if op == "OpImplies" => {
-            if let IRExpr::Eventually { body: response, .. } = response_box.as_ref() {
-                let mut loop_violations = Vec::new();
-                for (l, loop_ind) in loop_indicators.iter().enumerate() {
-                    // Precompute Q absence on the full loop [l, bound].
-                    // Reused for all triggers at t ≥ l (loop-internal triggers
-                    // wrap around: future is [t,bound] ∪ [l,t-1] = [l,bound]).
-                    let mut q_loop_never = Vec::new();
-                    for s in l..=bound {
-                        let q = encode_prop_expr(pool, vctx, defs, ctx, response, s)?;
-                        q_loop_never.push(smt::bool_not(&q));
-                    }
-                    let q_loop_refs: Vec<&Bool> = q_loop_never.iter().collect();
-                    let q_absent_on_loop = smt::bool_and(&q_loop_refs);
-
-                    // For each possible trigger step t in the full trace
-                    let mut per_trigger = Vec::new();
-                    for t in 0..=bound {
-                        // Guard with entity active flags at step t
-                        let mut guards = Vec::new();
-                        for (entity_name, slot) in ctx.bindings.values() {
-                            if let Some(SmtValue::Bool(act)) = pool.active_at(entity_name, *slot, t)
-                            {
-                                guards.push(act.clone());
-                            }
-                        }
-                        let p = encode_prop_expr(pool, vctx, defs, ctx, trigger, t)?;
-                        let p_guarded = if guards.is_empty() {
-                            p
-                        } else {
-                            let guard_refs: Vec<&Bool> = guards.iter().collect();
-                            smt::bool_and(&[&smt::bool_and(&guard_refs), &p])
-                        };
-
-                        // Q absent from the infinite future starting at step t.
-                        //
-                        // On the lasso s₀..s_l..s_bound → s_l:
-                        // - Trigger in prefix (t < l): future = [t,l-1] ∪ loop.
-                        // Q absent from [t, bound] covers both (since [t,bound] ⊇ loop).
-                        // - Trigger on loop (t ≥ l): future wraps: [t,bound] ∪ [l,t-1].
-                        // Q must be absent from the entire loop [l, bound].
-                        //
-                        // Combined: Q absent from [min(t, l), bound].
-                        let q_absent = if t <= l {
-                            // Prefix trigger: need Q absent from [t, l-1] AND on loop
-                            if t < l {
-                                let mut q_prefix = Vec::new();
-                                for s in t..l {
-                                    let q = encode_prop_expr(pool, vctx, defs, ctx, response, s)?;
-                                    q_prefix.push(smt::bool_not(&q));
-                                }
-                                let prefix_refs: Vec<&Bool> = q_prefix.iter().collect();
-                                smt::bool_and(&[&smt::bool_and(&prefix_refs), &q_absent_on_loop])
-                            } else {
-                                // t == l: just the loop
-                                q_absent_on_loop.clone()
-                            }
-                        } else {
-                            // Loop-internal trigger: Q absent on entire loop
-                            q_absent_on_loop.clone()
-                        };
-
-                        per_trigger.push(smt::bool_and(&[&p_guarded, &q_absent]));
-                    }
-                    let trigger_refs: Vec<&Bool> = per_trigger.iter().collect();
-                    let some_trigger_violated = smt::bool_or(&trigger_refs);
-
-                    loop_violations.push(smt::bool_and(&[loop_ind, &some_trigger_violated]));
-                }
-                if loop_violations.is_empty() {
-                    return Ok(smt::bool_const(false));
-                }
-                let refs: Vec<&Bool> = loop_violations.iter().collect();
-                return Ok(smt::bool_or(&refs));
-            }
-            // P implies Q (no eventually) — safety, not liveness
-            Ok(smt::bool_const(false))
-        }
-
-        // Safety properties or other patterns — no lasso violation
-        _ => Ok(smt::bool_const(false)),
-    }
+    quantified_lasso::violation(pool, vctx, defs, assert_expr, loop_indicators, bound)
 }
 
 fn negate_temporal_expr(expr: &IRExpr) -> IRExpr {

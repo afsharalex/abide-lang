@@ -112,7 +112,7 @@ verify fair_progress {
     fair Commerce::confirm_order
     strong fair Commerce::ship_order
   }
-  assert all o: Order | o.status == @Confirmed implies eventually o.status == @Shipped
+  assert always all o: Order | o.status == @Confirmed implies eventually o.status == @Shipped
 }
 ```
 

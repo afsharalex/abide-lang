@@ -1391,6 +1391,7 @@ mod tests {
             )],
         );
         let pattern = LivenessPattern::QuantifiedRecurrence {
+            initial_scope: false,
             var: "o".to_owned(),
             entity: "Order".to_owned(),
             response: bool_var("ok"),

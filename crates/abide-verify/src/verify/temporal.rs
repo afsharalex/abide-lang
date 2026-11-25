@@ -31,6 +31,7 @@ pub enum LivenessPattern {
         response: IRExpr,
     },
     QuantifiedRecurrence {
+        initial_scope: bool,
         var: String,
         entity: String,
         response: IRExpr,
@@ -41,6 +42,7 @@ pub enum LivenessPattern {
         response: IRExpr,
     },
     QuantifiedPersistence {
+        initial_scope: bool,
         var: String,
         entity: String,
         condition: IRExpr,
@@ -60,6 +62,22 @@ impl LivenessPattern {
             | LivenessPattern::QuantifiedPersistence { var, entity, .. } => {
                 (Some(var.as_str()), Some(entity.as_str()))
             }
+        }
+    }
+
+    pub fn is_persistence(&self) -> bool {
+        matches!(
+            self,
+            Self::Persistence { .. } | Self::QuantifiedPersistence { .. }
+        )
+    }
+
+    pub fn has_initial_scope(&self) -> bool {
+        match self {
+            Self::QuantifiedEventuality { .. } => true,
+            Self::QuantifiedRecurrence { initial_scope, .. }
+            | Self::QuantifiedPersistence { initial_scope, .. } => *initial_scope,
+            _ => false,
         }
     }
 
@@ -92,6 +110,20 @@ impl CompiledTemporalFormula {
     pub fn from_expr(expr: &IRExpr, defs: &defenv::DefEnv) -> Self {
         let expanded = super::expand_through_defs(expr, defs);
         Self::from_expanded(expanded)
+    }
+
+    /// Verify assertions are implicitly global. Keep this scope identical for
+    /// explicit monitors and symbolic lassos; raw formula clients use from_expr.
+    pub fn for_verify_assert(expr: &IRExpr, defs: &defenv::DefEnv) -> Self {
+        let expanded = super::expand_through_defs(expr, defs);
+        let scoped = match expanded {
+            IRExpr::Always { .. } => expanded,
+            other => IRExpr::Always {
+                body: Box::new(other),
+                span: None,
+            },
+        };
+        Self::from_expanded(scoped)
     }
 
     pub fn from_expanded(expanded: IRExpr) -> Self {
@@ -631,6 +663,7 @@ fn extract_liveness_pattern_with_always(
                 {
                     if let IRExpr::Always { body: inner, .. } = ev_body.as_ref() {
                         Some(LivenessPattern::QuantifiedPersistence {
+                            initial_scope: !inside_always,
                             var: var.clone(),
                             entity,
                             condition: *inner.clone(),
@@ -642,6 +675,7 @@ fn extract_liveness_pattern_with_always(
                 IRExpr::Eventually { body: resp, .. } => {
                     if inside_always {
                         Some(LivenessPattern::QuantifiedRecurrence {
+                            initial_scope: !inside_always,
                             var: var.clone(),
                             entity,
                             response: *resp.clone(),
@@ -671,6 +705,7 @@ fn extract_liveness_pattern_with_always(
                         }
                         LivenessPattern::Recurrence { response } => {
                             LivenessPattern::QuantifiedRecurrence {
+                                initial_scope: !inside_always,
                                 var: var.clone(),
                                 entity,
                                 response,
@@ -685,6 +720,7 @@ fn extract_liveness_pattern_with_always(
                         }
                         LivenessPattern::Persistence { condition } => {
                             LivenessPattern::QuantifiedPersistence {
+                                initial_scope: !inside_always,
                                 var: var.clone(),
                                 entity,
                                 condition,
@@ -724,19 +760,6 @@ fn extract_liveness_pattern_with_always(
         }
         IRExpr::Eventually { body, .. } if matches!(body.as_ref(), IRExpr::Always { .. }) => {
             if let IRExpr::Always { body: inner, .. } = body.as_ref() {
-                if let IRExpr::Forall {
-                    var,
-                    domain: crate::ir::types::IRType::Entity { name },
-                    body: qb,
-                    ..
-                } = inner.as_ref()
-                {
-                    return Some(LivenessPattern::QuantifiedPersistence {
-                        var: var.clone(),
-                        entity: name.clone(),
-                        condition: *qb.clone(),
-                    });
-                }
                 Some(LivenessPattern::Persistence {
                     condition: *inner.clone(),
                 })
@@ -745,27 +768,6 @@ fn extract_liveness_pattern_with_always(
             }
         }
         IRExpr::Eventually { body, .. } => {
-            if let IRExpr::Forall {
-                var,
-                domain: crate::ir::types::IRType::Entity { name },
-                body: qb,
-                ..
-            } = body.as_ref()
-            {
-                return if inside_always {
-                    Some(LivenessPattern::QuantifiedRecurrence {
-                        var: var.clone(),
-                        entity: name.clone(),
-                        response: *qb.clone(),
-                    })
-                } else {
-                    Some(LivenessPattern::QuantifiedEventuality {
-                        var: var.clone(),
-                        entity: name.clone(),
-                        response: *qb.clone(),
-                    })
-                };
-            }
             if inside_always {
                 Some(LivenessPattern::Recurrence {
                     response: *body.clone(),
@@ -1302,6 +1304,41 @@ pub(super) fn contains_past_time(expr: &IRExpr) -> bool {
 mod tests {
     use super::*;
     use crate::ir::types::{IRAssumptionSet, IRProgram, IRType, IRVerify};
+
+    #[test]
+    fn temporal_pattern_keeps_quantifiers_inside_eventuality_and_persistence() {
+        let all = IRExpr::Forall {
+            var: "o".into(),
+            domain: IRType::Entity {
+                name: "Order".into(),
+            },
+            body: Box::new(bool_var("ready")),
+            span: None,
+        };
+        let eventual = CompiledTemporalFormula::from_expanded(IRExpr::Eventually {
+            body: Box::new(all.clone()),
+            span: None,
+        });
+        assert!(matches!(
+            eventual.extraction().map(|e| &e.pattern),
+            Some(LivenessPattern::Eventuality {
+                response: IRExpr::Forall { .. }
+            })
+        ));
+        let persistent = CompiledTemporalFormula::from_expanded(IRExpr::Eventually {
+            body: Box::new(IRExpr::Always {
+                body: Box::new(all),
+                span: None,
+            }),
+            span: None,
+        });
+        assert!(matches!(
+            persistent.extraction().map(|e| &e.pattern),
+            Some(LivenessPattern::Persistence {
+                condition: IRExpr::Forall { .. }
+            })
+        ));
+    }
 
     #[test]
     fn division_scan_distinguishes_ieee_division_from_partial_operations() {

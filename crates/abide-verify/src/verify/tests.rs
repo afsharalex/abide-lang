@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 // explicit_state, collections, theorem_dispatch, temporal, and solver_selection.
 mod explicit_routing;
 mod proof_scopes;
+mod quantified_liveness;
 mod relational_routing;
 mod scene_bindings;
 mod scene_parity;
