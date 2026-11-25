@@ -94,6 +94,30 @@ fn twice(n: int): int
 }
 
 #[test]
+fn cli_reports_complete_record_and_sequence_counterexample_arguments() {
+    let source = r"
+struct Cell { qty: int, xs: Seq<int> }
+fn faulty(c: Cell): int
+ requires c.qty == 7
+ requires #c.xs == 2 and c.xs[0] == 3 and c.xs[1] == 4
+ ensures result == c.qty
+{ c.qty + 1 }
+";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver, &[]);
+        let result = &report["results"][0];
+        assert_eq!(result["kind"], "fn_contract_failed", "{report}");
+        assert_eq!(
+            result["counterexample"],
+            serde_json::json!([["c", "{qty: 7, xs: [3, 4]}"]]),
+            "{report}"
+        );
+        let good = verify(&source.replace("c.qty + 1", "c.qty"), solver, &[]);
+        assert_eq!(good["results"][0]["kind"], "fn_contract_proved", "{good}");
+    }
+}
+
+#[test]
 fn cli_rejects_nondecreasing_recursion_after_sibling_local_binding() {
     for solver in ["z3", "cvc5"] {
         for binding in ["let n = 0 in 0", "var n = 0\n0"] {

@@ -539,34 +539,61 @@ pub(super) fn extract_model_value(
     model: &Model,
     val: &SmtValue,
     variants: &super::context::VariantMap,
-    ty: &crate::ir::types::IRType,
-) -> String {
-    match val {
-        SmtValue::Int(i) => {
-            if let Some(model_val) = model.eval(i, true) {
-                let s = model_val.to_string();
-                // Check if this is an enum — try to decode the int to a variant name
-                if let crate::ir::types::IRType::Enum { .. } = ty {
-                    if let Ok(id) = s.parse::<i64>() {
-                        if let Some((type_name, variant_name)) = variants.name_of(id) {
-                            return format!("@{type_name}::{variant_name}");
-                        }
-                    }
-                }
-                s
-            } else {
-                "?".to_owned()
+    ty: &IRType,
+) -> Result<String, String> {
+    // Bound evidence decoding, never the property or the solver's domain. A
+    // model too large to report produces an explicit extraction error, not a
+    // truncated counterexample advertised as complete.
+    let mut remaining = 10_000;
+    function_model_value(model, val, variants, ty, &mut remaining)
+        .map(|value| render_observation_witness_value(&value))
+}
+
+fn function_model_value(
+    model: &Model,
+    val: &SmtValue,
+    variants: &super::context::VariantMap,
+    ty: &IRType,
+    remaining: &mut usize,
+) -> Result<op::WitnessValue, String> {
+    *remaining = remaining
+        .checked_sub(1)
+        .ok_or_else(|| "function counterexample exceeds decoding budget".to_owned())?;
+    match ty {
+        IRType::Record { fields, .. } => {
+            let mut values = BTreeMap::new();
+            for field in fields {
+                let value = smt::record_field(val, ty, &field.name)?;
+                values.insert(
+                    field.name.clone(),
+                    function_model_value(model, &value, variants, &field.ty, remaining)?,
+                );
             }
+            Ok(op::WitnessValue::Record(values))
         }
-        SmtValue::Bool(b) => model
-            .eval(b, true)
-            // abide-audit: allow-silent-fallback -- default branch is the documented absent or unresolved-type sentinel
-            .map_or("?".to_owned(), |v| v.to_string()),
-        SmtValue::Real(r) => model
-            .eval(r, true)
-            // abide-audit: allow-silent-fallback -- default branch is the documented absent or unresolved-type sentinel
-            .map_or("?".to_owned(), |v| v.to_string()),
-        _ => "?".to_owned(),
+        IRType::Seq { element } => {
+            let length = smt::seq_length(val, element)?;
+            let length = model
+                .eval(length.as_int()?, true)
+                .and_then(|v| v.as_i64())
+                .ok_or_else(|| {
+                    "cannot decode function counterexample sequence length".to_owned()
+                })?;
+            let count = usize::try_from(length)
+                .map_err(|_| "invalid counterexample sequence length".to_owned())?;
+            if count > *remaining {
+                return Err("function counterexample exceeds decoding budget".to_owned());
+            }
+            let mut values = Vec::with_capacity(count);
+            for index in 0..length {
+                let value = smt::seq_index(val, &smt::int_val(index), element)?;
+                values.push(function_model_value(
+                    model, &value, variants, element, remaining,
+                )?);
+            }
+            Ok(op::WitnessValue::Seq(values))
+        }
+        _ => extract_witness_value(model, val, variants, ty),
     }
 }
 
@@ -2686,6 +2713,45 @@ mod tests {
             guard: bool_lit(true),
             body,
             return_expr: None,
+        }
+    }
+
+    #[test]
+    fn function_counterexample_decodes_nested_record_sequences() {
+        use crate::ir::types::IRRecordField;
+        let cell = IRType::Record {
+            name: "Cell".to_owned(),
+            fields: vec![IRRecordField {
+                name: "qty".to_owned(),
+                ty: IRType::Int,
+            }],
+        };
+        let bag = IRType::Record {
+            name: "Bag".to_owned(),
+            fields: vec![IRRecordField {
+                name: "cells".to_owned(),
+                ty: IRType::Seq {
+                    element: Box::new(cell.clone()),
+                },
+            }],
+        };
+        let variants = super::super::context::VariantMap::default();
+        for (values, expected) in [
+            (vec![], "{cells: []}"),
+            (vec![7, -3], "{cells: [{qty: 7}, {qty: -3}]}"),
+        ] {
+            let cells = values
+                .into_iter()
+                .map(|n| smt::product_value(&cell, vec![smt::int_val(n)]).unwrap())
+                .collect::<Vec<_>>();
+            let value = smt::product_value(&bag, vec![smt::seq_literal(&cell, &cells)]).unwrap();
+            let solver = AbideSolver::new();
+            assert_eq!(solver.check(), smt::SatResult::Sat);
+            let model = solver.get_model().unwrap();
+            assert_eq!(
+                extract_model_value(&model, &value, &variants, &bag).unwrap(),
+                expected
+            );
         }
     }
 

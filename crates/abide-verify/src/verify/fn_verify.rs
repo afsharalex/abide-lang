@@ -488,7 +488,8 @@ pub(super) fn verify_single_fn_contract(
                         "missing parameter `{name}` in function contract environment"
                     ))
                 })?;
-                let val_str = extract_model_value(&model, val, &vctx.variants, ty);
+                let val_str = extract_model_value(&model, val, &vctx.variants, ty)
+                    .map_err(FnContractError::EncodingError)?;
                 ce.push((name.clone(), val_str));
             }
             Err(FnContractError::Counterexample(ce))
