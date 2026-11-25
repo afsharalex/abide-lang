@@ -22464,11 +22464,13 @@ fn verify_all_with_independent_z3_chc_selection_preserves_ic3_proofs() {
     chc::set_active_chc_family(SolverFamily::Z3).unwrap();
     let vctx = VerifyContext::from_ir(&ir);
     let defs = defenv::DefEnv::from_ir(&ir);
-    let ic3 = try_ic3_on_verify(&ir, &vctx, &defs, &ir.verifies[0], &config);
+    let attempt = try_ic3_on_verify_with_diagnostics(&ir, &vctx, &defs, &ir.verifies[0], &config);
+    let ic3 = attempt.result;
     assert!(
         matches!(&ic3, Some(VerificationResult::Proved { method, .. })
             if method.split(" (finite entity scope: ").next() == Some("IC3/PDR")),
-        "selected Z3 CHC must independently prove the verify obligation: {ic3:?}"
+        "selected Z3 CHC must independently prove the verify obligation: {ic3:?}; diagnostics: {:?}",
+        attempt.diagnostics
     );
     // The same probe with the unsupported CHC engine must not borrow the
     // automatic explicit-state proof or silently switch back to Z3.
