@@ -532,6 +532,30 @@ fn verification_obligation_model_represents_scheduler_inputs() {
 }
 
 #[test]
+fn termination_only_helper_is_planned_with_selected_caller() {
+    use abide::verify::{collect_verification_obligations, VerifyConfig};
+    let ir = lower_source(
+        r"
+fn countdown(n: int): int requires n >= 0 decreases n
+{ if n == 0 { 0 } else { countdown(n - 1) } }
+fn caller(n: int): int requires n >= 0 ensures result >= 0 { countdown(n) }
+fn unrelated(n: int): int decreases n { unrelated(n) }
+",
+    );
+    let config = VerifyConfig {
+        target: Some("fn:caller".parse().unwrap()),
+        ..VerifyConfig::default()
+    };
+    let obligations = collect_verification_obligations(&ir, &config);
+    let ids: Vec<_> = obligations.iter().map(|o| o.id.as_str()).collect();
+    assert_eq!(
+        ids.into_iter().collect::<std::collections::HashSet<_>>(),
+        std::collections::HashSet::from(["fn:countdown/termination", "fn:caller/postcondition"])
+    );
+    assert!(obligations.iter().all(|o| o.span.is_some()));
+}
+
+#[test]
 fn collect_verification_obligations_preserves_dispatch_inputs() {
     use abide::verify::{
         collect_verification_obligations, VerificationObligationKind,

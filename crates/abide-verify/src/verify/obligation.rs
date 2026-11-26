@@ -1025,11 +1025,12 @@ fn function_has_postcondition_obligation(func: &IRFunction) -> bool {
 
 fn function_has_termination_obligation(func: &IRFunction) -> bool {
     func.prop_target.is_none()
-        && function_has_postcondition_obligation(func)
-        && func
-            .decreases
-            .as_ref()
-            .is_some_and(|decreases| !decreases.star)
+        && (super::recursive::is_recursive(func)
+            || (function_has_postcondition_obligation(func)
+                && func
+                    .decreases
+                    .as_ref()
+                    .is_some_and(|decreases| !decreases.star)))
 }
 
 fn function_obligation(
@@ -1273,6 +1274,47 @@ mod tests {
     };
     use crate::span::Span;
     use crate::verify::VerifyConfig;
+
+    #[test]
+    fn termination_inventory_includes_recursive_functions_without_postconditions() {
+        let mut ir = crate::verify::tests::lower_source_file(
+            "termination.ab",
+            r"
+fn decreasing(n: int): int decreases n { if n <= 0 { 0 } else { decreasing(n - 1) } }
+fn missing(n: int): int decreases n { missing(n) }
+fn wildcard(n: int): int decreases n { wildcard(n) }
+fn ordinary(n: int): int decreases n { n }
+",
+        );
+        ir.functions
+            .iter_mut()
+            .find(|f| f.name == "missing")
+            .unwrap()
+            .decreases = None;
+        ir.functions
+            .iter_mut()
+            .find(|f| f.name == "wildcard")
+            .unwrap()
+            .decreases
+            .as_mut()
+            .unwrap()
+            .star = true;
+        let names: Vec<_> = ir
+            .functions
+            .iter()
+            .filter(|f| function_has_termination_obligation(f))
+            .map(|f| f.name.as_str())
+            .collect();
+        assert_eq!(
+            names.into_iter().collect::<HashSet<_>>(),
+            HashSet::from(["decreasing", "missing", "wildcard"])
+        );
+        let config = VerifyConfig {
+            no_fn_verify: true,
+            ..VerifyConfig::default()
+        };
+        assert!(collect_verification_obligations(&ir, &config).is_empty());
+    }
 
     #[test]
     fn selected_function_obligations_include_transitive_prerequisites_only() {
