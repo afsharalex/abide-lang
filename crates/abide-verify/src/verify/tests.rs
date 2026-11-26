@@ -31735,3 +31735,95 @@ fn relational_only_counterexample_retains_verdict_and_explains_operational_evide
         "native relational evidence must remain available"
     );
 }
+
+#[test]
+fn repeated_executable_domains_share_proof_work_without_losing_mutations() {
+    for (selection, needs_invariant) in [SolverSelection::Z3, SolverSelection::Cvc5]
+        .into_iter()
+        .flat_map(|solver| [false, true].map(move |invariant| (solver, invariant)))
+    {
+        let run = |copies: usize, bad_last: bool| {
+            let fields = (0..copies)
+                .map(|i| format!("v{i}: int = 0"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let updates = (0..copies)
+                .map(|i| {
+                    let arg = if bad_last && i + 1 == copies {
+                        "-1"
+                    } else {
+                        "0"
+                    };
+                    format!("v{i}' = increment({arg})")
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let (extra_fields, guard, tail) = if needs_invariant {
+                (
+                    "cursor: int = 0\ninvariant nonnegative { cursor >= 0 }",
+                    "requires cursor < 2",
+                    "\ncursor' = increment(cursor)",
+                )
+            } else {
+                ("", "", "")
+            };
+            let source = format!(
+                r"
+fn increment(n: int): int requires n >= 0 {{ n + 1 }}
+entity Counter {{
+ {fields}
+ {extra_fields}
+ action tick() {guard} {{ {updates}{tail} }}
+}}
+system Runner(counters: Store<Counter>) {{
+ command tick() {{ choose c: Counter where true {{ c.tick() }} }}
+}}
+verify safety {{
+ assume {{ store counters: Counter[1] let runner = Runner {{ counters: counters }} stutter }}
+ assert always all c: Counter | c.v0 <= 1
+}}
+"
+            );
+            let ir = lower_source_file("repeated_domains.ab", &source);
+            call_domains::take_query_count();
+            // Use the production worker body so the thread-local query meter
+            // observes the same thread that discharges the obligations.
+            let results = verify_all_inner(
+                &ir,
+                &VerifyConfig {
+                    solver_selection: selection,
+                    no_fn_verify: true,
+                    unbounded_only: true,
+                    ..short_solver_regression_config()
+                },
+                &mut |_| {},
+                false,
+            );
+            (results, call_domains::take_query_count())
+        };
+        let (single, single_queries) = run(1, false);
+        let (repeated, repeated_queries) = run(32, false);
+        assert!(
+            matches!(&single[..], [VerificationResult::Proved { .. }]),
+            "{single:?}"
+        );
+        assert!(
+            matches!(&repeated[..], [VerificationResult::Proved { .. }]),
+            "{repeated:?}"
+        );
+        let (mutation, _) = run(32, true);
+        assert!(
+            matches!(&mutation[..], [VerificationResult::Unprovable { .. }]),
+            "{mutation:?}"
+        );
+        assert!(single_queries > 0);
+        if needs_invariant {
+            assert_eq!(
+                single_queries, 1,
+                "prove candidate invariants before searching arbitrary states outside them"
+            );
+        }
+        assert!(repeated_queries <= single_queries,
+            "duplicated valid executable domains must share solver work: one={single_queries}, repeated={repeated_queries}");
+    }
+}

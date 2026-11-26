@@ -47,14 +47,55 @@ pub(super) fn with_guard<T>(guard: Bool, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+#[cfg(test)]
+thread_local! {
+    static QUERY_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn take_query_count() -> usize {
+    QUERY_COUNT.with(|count| count.replace(0))
+}
+
+fn check_domain_query(solver: &AbideSolver) -> SatResult {
+    #[cfg(test)]
+    QUERY_COUNT.with(|count| count.set(count.get() + 1));
+    solver.check()
+}
+
+/// Decide the exact conjunction without constructing an unused diagnostic.
+fn batch_result(solver: &AbideSolver, obligations: &[(Bool, String)]) -> SatResult {
+    if obligations.is_empty() {
+        return SatResult::Unsat;
+    }
+    let conditions: Vec<_> = obligations.iter().map(|(condition, _)| condition).collect();
+    solver.push();
+    solver.assert(smt::bool_not(&smt::bool_and(&conditions)));
+    let result = check_domain_query(solver);
+    solver.pop();
+    result
+}
+
 pub(super) fn violation(
+    solver: &AbideSolver,
+    obligations: &[(Bool, String)],
+) -> Result<(), String> {
+    // Only UNSAT establishes every domain. Failed batches retain the original
+    // per-call diagnostics, in this exact solver context; no proof is cached.
+    if obligations.len() > 1 && batch_result(solver, obligations) == SatResult::Unsat {
+        return Ok(());
+    }
+    individual_violation(solver, obligations)
+}
+
+fn individual_violation(
     solver: &AbideSolver,
     obligations: &[(Bool, String)],
 ) -> Result<(), String> {
     for (condition, name) in obligations {
         solver.push();
         solver.assert(smt::bool_not(condition));
-        let result = solver.check();
+        let result = check_domain_query(solver);
         solver.pop();
         match result {
             SatResult::Unsat => {}
@@ -71,6 +112,16 @@ pub(super) fn violation(
         }
     }
     Ok(())
+}
+
+fn all_hold(solver: &AbideSolver, obligations: &[(Bool, String)]) -> bool {
+    match batch_result(solver, obligations) {
+        SatResult::Unsat => true,
+        SatResult::Sat => false,
+        // A large conjunction can be harder than its individual obligations.
+        // Preserve the existing independent proof fallback; unknown is not proof.
+        SatResult::Unknown(_) => individual_violation(solver, obligations).is_ok(),
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -103,10 +154,14 @@ pub(super) fn check_system(
     {
         solver.assert(constraint);
     }
-    if violation(&solver, &obligations).is_ok() {
+    // Establish candidates first: searching arbitrary states outside an
+    // inductive invariant can be much harder than proving the reachable domain.
+    // A failed candidate still falls through to the independent arbitrary-state
+    // proof; neither the candidate nor an initial-state fact is assumed here.
+    if invariant_domains(system, config, &encoding, &solver, &obligations) == Some(true) {
         return Ok(Scope::Unbounded);
     }
-    if invariant_domains(system, config, &encoding, &solver, &obligations) == Some(true) {
+    if all_hold(&solver, &obligations) {
         return Ok(Scope::Unbounded);
     }
     // Include prefixes that cannot be extended to the requested maximum.
@@ -165,7 +220,7 @@ fn invariant_domains(
     let initial_calls = take();
     let initial_predicate = invariant_predicate(system, &initial, &predicates, 0)?;
     let initial_solver = super::bmc_solver(config, &initial);
-    if violation(&initial_solver, &initial_calls).is_err() {
+    if !all_hold(&initial_solver, &initial_calls) {
         return Some(false);
     }
     initial_solver.assert(smt::bool_not(&initial_predicate));
@@ -176,7 +231,7 @@ fn invariant_domains(
     step_solver.assert(before);
     let mut inductive = obligations.to_vec();
     inductive.push((after, "invariant preservation".to_owned()));
-    let proved = violation(step_solver, &inductive).is_ok();
+    let proved = all_hold(step_solver, &inductive);
     step_solver.pop();
     Some(proved)
 }
@@ -227,6 +282,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn valid_domain_batch_uses_one_query_and_preserves_failure_diagnostics() {
+        use super::super::solver::{active_solver_family, set_active_solver_family, SolverFamily};
+        let previous = active_solver_family();
+        for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+            set_active_solver_family(family).unwrap();
+            let solver = AbideSolver::new();
+            let x = smt::int_const("domain_batch_x");
+            solver.assert(smt::int_ge(&x, &smt::int_lit(32)));
+            let mut obligations: Vec<_> = (0..32)
+                .map(|i| (smt::int_ge(&x, &smt::int_lit(i)), format!("helper_{i}")))
+                .collect();
+            take_query_count();
+            assert!(violation(&solver, &obligations).is_ok());
+            let valid_queries = take_query_count();
+            obligations.push((smt::int_ge(&x, &smt::int_lit(33)), "bad_last".to_owned()));
+            assert!(violation(&solver, &obligations)
+                .unwrap_err()
+                .contains("bad_last"));
+            assert_eq!(
+                solver.check(),
+                SatResult::Sat,
+                "queries must restore solver scope"
+            );
+            assert_eq!(
+                valid_queries, 1,
+                "valid distinct obligations share one proof query"
+            );
+        }
+        set_active_solver_family(previous).unwrap();
+    }
+
+    #[test]
+    fn preliminary_domain_decisions_do_not_compute_unused_diagnostics() {
+        use super::super::solver::{active_solver_family, set_active_solver_family, SolverFamily};
+        let previous = active_solver_family();
+        for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+            set_active_solver_family(family).unwrap();
+            let solver = AbideSolver::new();
+            let x = smt::int_const("preliminary_x");
+            solver.assert(smt::int_ge(&x, &smt::int_lit(32)));
+            let mut obligations: Vec<_> = (0..32)
+                .map(|i| (smt::int_ge(&x, &smt::int_lit(i)), format!("valid_{i}")))
+                .collect();
+            obligations.push((
+                smt::int_ge(&x, &smt::int_lit(33)),
+                "not_established".to_owned(),
+            ));
+            take_query_count();
+            assert!(!all_hold(&solver, &obligations));
+            let queries = take_query_count();
+            assert_eq!(solver.check(), SatResult::Sat);
+            assert_eq!(
+                queries, 1,
+                "a discarded preliminary diagnostic must not trigger individual queries"
+            );
+        }
+        set_active_solver_family(previous).unwrap();
+    }
+
+    #[test]
     fn inductive_invariants_establish_unbounded_call_domains() {
         let ir = crate::verify::tests::lower_source_file(
             "domain_invariant.ab",
@@ -249,6 +364,7 @@ verify safe [depth: 3] {
         let vctx = super::super::context::VerifyContext::from_ir(&ir);
         let system =
             TransitionSystemSpec::for_verify(&ir, &vctx, &ir.verifies[0], &vctx.defs).unwrap();
+        take_query_count();
         assert!(
             matches!(
                 check_system(&system, &VerifyConfig::default()),
@@ -256,5 +372,49 @@ verify safe [depth: 3] {
             ),
             "a proved inductive invariant must justify all future call domains"
         );
+        assert_eq!(
+            take_query_count(),
+            1,
+            "an established invariant needs no arbitrary-state countermodel query"
+        );
+    }
+    #[test]
+    fn failed_invariant_candidates_preserve_other_domain_checks() {
+        for (argument, expected_valid) in [("0", true), ("value", false)] {
+            let source = format!(
+                r"
+fn increment(n: int): int requires n >= 0 {{ n + 1 }}
+entity Counter {{
+ value: int = -1
+ invariant nonnegative {{ value >= 0 }}
+ action tick() requires value < 2 {{ value' = increment({argument}) }}
+}}
+system Runner(counters: Store<Counter>) {{
+ command tick() {{ choose c: Counter where true {{ c.tick() }} }}
+}}
+verify safe [depth: 3] {{
+ assume {{ store counters: Counter[1] let runner = Runner {{ counters: counters }} stutter }}
+ assert always all c: Counter | c.value <= 2
+}}
+"
+            );
+            let ir = crate::verify::tests::lower_source_file("false_invariant.ab", &source);
+            let vctx = super::super::context::VerifyContext::from_ir(&ir);
+            let system =
+                TransitionSystemSpec::for_verify(&ir, &vctx, &ir.verifies[0], &vctx.defs).unwrap();
+            let result = check_system(&system, &VerifyConfig::default());
+            if expected_valid {
+                assert!(
+                    matches!(result, Ok(Scope::Unbounded)),
+                    "a false candidate must not prevent independent domain proof"
+                );
+            } else {
+                assert_eq!(
+                    result.err().as_deref(),
+                    Some("precondition of 'increment' may not hold at an executable call site"),
+                    "an unproved candidate cannot justify an invalid call"
+                );
+            }
+        }
     }
 }
