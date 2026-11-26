@@ -41,8 +41,9 @@ impl fmt::Display for RealArithError {
 }
 
 /// Largest number of fractional digits considered when rendering a real as a
-/// terminating decimal before falling back to `num/den` form.
-const MAX_DECIMAL_DIGITS: usize = 40;
+/// terminating decimal before falling back to `num/den` form. The decimal
+/// parser's power-of-ten denominator must fit i128: 10^38 fits, 10^39 does not.
+const MAX_DECIMAL_DIGITS: usize = 38;
 
 /// An exact rational real number `num/den` in lowest terms with `den > 0`.
 #[derive(Debug, Clone, Copy)]
@@ -158,6 +159,7 @@ impl Real {
         let den = self.den.unsigned_abs();
         let int_part = self.num.unsigned_abs() / den;
         let mut rem = self.num.unsigned_abs() % den;
+        let mut coefficient = self.num / self.den;
         let mut digits = String::new();
         while rem != 0 {
             if digits.len() >= MAX_DECIMAL_DIGITS {
@@ -165,7 +167,18 @@ impl Real {
             }
             rem = rem.checked_mul(10)?;
             #[allow(clippy::cast_possible_truncation)]
-            digits.push(char::from(b'0' + (rem / den) as u8));
+            let digit = (rem / den) as u8;
+            // A reduced fraction may fit even when its decimal coefficient
+            // does not. Fall back to the exact fraction instead of emitting a
+            // decimal our parser cannot read back. Keep the coefficient signed
+            // so i128::MIN never needs an unrepresentable positive magnitude.
+            coefficient = coefficient.checked_mul(10)?;
+            coefficient = if self.num < 0 {
+                coefficient.checked_sub(i128::from(digit))?
+            } else {
+                coefficient.checked_add(i128::from(digit))?
+            };
+            digits.push(char::from(b'0' + digit));
             rem %= den;
         }
         let mut out = String::new();
@@ -261,13 +274,20 @@ impl FromStr for Real {
         if int_str.is_empty() && frac_str.is_empty() {
             return Err(RealArithError::Parse);
         }
+        if !int_str.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(RealArithError::Parse);
+        }
         let int_part: i128 = if int_str.is_empty() {
             0
+        } else if sign < 0 {
+            format!("-{int_str}")
+                .parse()
+                .map_err(|_| RealArithError::Parse)?
         } else {
             int_str.parse().map_err(|_| RealArithError::Parse)?
         };
         if frac_str.is_empty() {
-            return Real::from_parts(sign * int_part, 1);
+            return Real::from_parts(int_part, 1);
         }
         if !frac_str.bytes().all(|b| b.is_ascii_digit()) {
             return Err(RealArithError::Parse);
@@ -278,10 +298,13 @@ impl FromStr for Real {
             .ok_or(RealArithError::Overflow)?;
         let frac_part: i128 = frac_str.parse().map_err(|_| RealArithError::Parse)?;
         let scaled_int = int_part.checked_mul(den).ok_or(RealArithError::Overflow)?;
-        let num = scaled_int
-            .checked_add(frac_part)
-            .ok_or(RealArithError::Overflow)?;
-        Real::from_parts(sign * num, den)
+        let num = if sign < 0 {
+            scaled_int.checked_sub(frac_part)
+        } else {
+            scaled_int.checked_add(frac_part)
+        }
+        .ok_or(RealArithError::Overflow)?;
+        Real::from_parts(num, den)
     }
 }
 
@@ -356,7 +379,7 @@ mod tests {
     #[test]
     fn arithmetic_is_exact_not_rounded() {
         let third = r(1, 3);
-        // 1/3 + 1/3 + 1/3 == 1 exactly (an f64 sum would not).
+        // Exact intermediate thirds, not rounded binary approximations.
         assert_eq!(
             third
                 .checked_add(third)
@@ -494,6 +517,37 @@ mod tests {
         assert!("".parse::<Real>().is_err());
         assert!("abc".parse::<Real>().is_err());
         assert!("1/0".parse::<Real>().is_err());
+    }
+
+    #[test]
+    fn real_boundary_values_roundtrip_without_expanding_the_precision_limit() {
+        for value in [
+            r(i128::MIN, 1),
+            r(i128::MIN, 5),
+            r(i128::MAX, 5),
+            r(1, 1 << 39),
+        ] {
+            let text = value.to_string();
+            assert_eq!(text.parse::<Real>(), Ok(value), "{text}");
+        }
+        // The existing coefficient and decimal-denominator limits still apply.
+        assert!("170141183460469231731687303715884105728"
+            .parse::<Real>()
+            .is_err());
+        assert!(format!("0.{}1", "0".repeat(38)).parse::<Real>().is_err());
+    }
+
+    #[test]
+    fn real_boundary_malformed_signs_are_errors_not_panics_or_values() {
+        for text in [
+            "--170141183460469231731687303715884105728",
+            "--1",
+            "+-1",
+            "-+1",
+            "++1",
+        ] {
+            assert!(text.parse::<Real>().is_err(), "{text}");
+        }
     }
 
     #[test]

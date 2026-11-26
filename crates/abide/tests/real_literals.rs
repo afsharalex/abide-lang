@@ -5,6 +5,48 @@ const SOURCE: &str =
     include_str!("../../abide-verify/tests/fixtures/adversarial/exact_real_literals.ab");
 
 #[test]
+fn cli_real_simulation_reads_back_the_exact_minimum_numerator() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("real_boundary.ab");
+    std::fs::write(
+        &source,
+        r"
+system Numbers {
+  x: real = -85070591730234615865843651857942052864.0
+  command advance() {
+    x' = if x == -85070591730234615865843651857942052864.0 { x + x } else { 0.0 }
+  }
+}
+",
+    )
+    .unwrap();
+    let trace = dir.path().join("trace.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("run")
+        .arg(&source)
+        .args(["--steps", "2", "--trace-artifact"])
+        .arg(&trace)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let json: Value = serde_json::from_str(&std::fs::read_to_string(trace).unwrap()).unwrap();
+    let result: abide::simulate::SimulationResult =
+        serde_json::from_value(json["artifacts"][0]["payload"]["payload"].clone()).unwrap();
+    assert_eq!(result.steps_executed, 2);
+    assert_eq!(result.behavior.states().len(), 3);
+    for (state, expected) in result.behavior.states().iter().zip([
+        "-85070591730234615865843651857942052864",
+        "-170141183460469231731687303715884105728",
+        "0",
+    ]) {
+        assert_eq!(
+            state.system_fields()["Numbers"]["x"],
+            abide::witness::WitnessValue::Real(expected.to_owned())
+        );
+    }
+}
+
+#[test]
 fn cli_real_literals_preserve_small_and_large_decimal_values() {
     for solver in ["z3", "cvc5"] {
         let (report, exit_status) = verify_report(SOURCE, solver);
