@@ -5917,6 +5917,38 @@ fn verify_assumptions(ir: &IRProgram, verify_block: &IRVerify) -> Vec<TrustedAss
 ///
 /// Fairness: for each fair event, if it is enabled somewhere in the loop,
 /// it must fire somewhere in the loop. This excludes degenerate stutter loops.
+/// Lasso search only checks future-time violations. Safety assertions (including
+/// past-time history and entity invariants) must hold on every finite prefix,
+/// even when a prefix has no loop-back within this particular lasso bound.
+fn check_lasso_safety_prefixes(
+    ir: &IRProgram,
+    vctx: &VerifyContext,
+    defs: &defenv::DefEnv,
+    verify_block: &IRVerify,
+    config: &VerifyConfig,
+    obligation: &transition::TransitionVerifyObligation<'_>,
+) -> Option<VerificationResult> {
+    let mut asserts = Vec::new();
+    for compiled in obligation.verify().compiled_asserts() {
+        if !compiled.contains_liveness() {
+            asserts.push(compiled.expanded().clone());
+        } else if let Some(extraction) = compiled.extraction() {
+            // Only independently required conjuncts may be split out; never
+            // strengthen a disjunction or move a temporal quantifier.
+            asserts.extend(extraction.safety_conjuncts.iter().cloned());
+        }
+    }
+    if asserts.is_empty() {
+        return None;
+    }
+    let mut safety_block = verify_block.clone();
+    safety_block.asserts = asserts;
+    match check_verify_block_with_depth_search(ir, vctx, defs, &safety_block, config) {
+        VerificationResult::Checked { .. } => None,
+        result => Some(result),
+    }
+}
+
 fn check_verify_block_lasso(
     ir: &IRProgram,
     vctx: &VerifyContext,
@@ -5934,6 +5966,11 @@ fn check_verify_block_lasso(
             verify_block.span,
         );
     };
+    if let Some(result) =
+        check_lasso_safety_prefixes(ir, vctx, defs, verify_block, config, &obligation)
+    {
+        return result;
+    }
     let system = obligation.system();
 
     if system.slots_per_entity().is_empty() {

@@ -31548,3 +31548,16 @@ fn worker_waits_for_result_delivery_before_next_obligation() {
         .unwrap();
     worker.join().unwrap();
 }
+
+#[test]
+fn lasso_checks_separate_safety_assertions_before_reporting_checked() {
+    let ir = lower_source_file("mixed.ab", "entity E { flag: bool = false } system S(es: Store<E>) { command noop() { } } verify mixed { assume { store es: E[1] let s = S { es: es } } assert always false assert eventually true }");
+    let vctx = VerifyContext::from_ir(&ir);
+    let defs = defenv::DefEnv::from_ir(&ir);
+    let config = VerifyConfig::default();
+    let result = check_verify_block_lasso(&ir, &vctx, &defs, &ir.verifies[0], &config);
+    assert!(
+        matches!(result, VerificationResult::Counterexample { .. }),
+        "{result:?}"
+    );
+}
