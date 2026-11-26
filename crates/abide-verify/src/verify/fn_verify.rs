@@ -79,6 +79,7 @@ pub(super) struct FnBodyCtx<'a> {
     fn_requires: &'a [IRExpr],
     extra_assumptions: &'a [Bool],
     self_fn: Option<&'a IRFunction>,
+    self_measures: Option<&'a [SmtValue]>,
     vctx: &'a VerifyContext,
     defs: &'a defenv::DefEnv,
 }
@@ -89,6 +90,7 @@ impl<'a> FnBodyCtx<'a> {
             fn_requires: self.fn_requires,
             extra_assumptions: self.extra_assumptions,
             self_fn: self.self_fn,
+            self_measures: self.self_measures,
         }
     }
 
@@ -149,6 +151,18 @@ pub(super) fn clear_lambda_axioms() {
 pub(super) fn assert_lambda_axioms_on(solver: &AbideSolver) {
     for axiom in &clone_lambda_axioms() {
         solver.assert(axiom);
+    }
+}
+
+// Facts generated while proving a function may include induction hypotheses.
+// They must leave scope on success, error, and unwind. Proved contracts are
+// published separately through the definition registry, never this accumulator.
+struct FunctionProofFacts;
+
+impl Drop for FunctionProofFacts {
+    fn drop(&mut self) {
+        clear_lambda_axioms();
+        take_recursive_call_constraints();
     }
 }
 
@@ -244,11 +258,12 @@ pub(super) fn verify_fn_contracts(
         clear_lambda_axioms();
         take_recursive_call_constraints();
 
-        // Termination verification: for fns with decreases, prove
-        // recursive calls decrease the measure AND satisfy the callee's requires.
+        // Functions with postconditions check domain/decrease and guarded
+        // recursive hypotheses jointly in the body VC below. Termination-only
+        // functions retain the conservative call-site traversal.
         let mut termination_failed = false;
         if let Some(ref dec) = func.decreases {
-            if !dec.star {
+            if !dec.star && func.ensures.is_empty() {
                 let start = Instant::now();
                 let term_result = panic::catch_unwind(AssertUnwindSafe(|| {
                     verify_fn_termination(func, vctx, defs)
@@ -402,6 +417,8 @@ pub(super) fn verify_single_fn_contract(
     // Clear lambda axioms from any prior verification target
     clear_lambda_axioms();
     clear_fn_precondition_failure_span();
+    take_recursive_call_constraints();
+    let _proof_facts = FunctionProofFacts;
 
     // Uncurry the function to get params and body
     let entry = defs.get(&func.name).ok_or_else(|| {
@@ -434,11 +451,33 @@ pub(super) fn verify_single_fn_contract(
     // - Accumulates post-loop constraints (invariant ∧ ¬cond), properly guarded
     // by branch conditions when inside if/else
     // - Updates env with fresh post-loop variables
+    // Freeze the ranking tuple before assignments or shadowing. Hypotheses
+    // become available only for calls strictly below this entry tuple.
+    let self_measures = if super::recursive::is_recursive(func) {
+        let dec = func
+            .decreases
+            .as_ref()
+            .filter(|dec| !dec.star)
+            .ok_or_else(|| {
+                FnContractError::EncodingError(
+                    "recursive induction requires a proved termination measure".to_owned(),
+                )
+            })?;
+        Some(
+            dec.measures
+                .iter()
+                .map(|m| encode_pure_expr(m, &env, vctx, defs))
+                .collect::<Result<Vec<_>, _>>()?,
+        )
+    } else {
+        None
+    };
     let mut solver_constraints = Vec::new();
     let body_ctx = FnBodyCtx {
         fn_requires: &[],
         extra_assumptions: &entry_assumptions,
         self_fn: Some(func),
+        self_measures: self_measures.as_deref(),
         vctx,
         defs,
     };
@@ -467,10 +506,11 @@ pub(super) fn verify_single_fn_contract(
         fn_requires: &[],
         extra_assumptions: &post_assumptions,
         self_fn: None,
+        self_measures: None,
     };
     for ens in &func.ensures {
         let ens_val = encode_pure_expr_checked(ens, &env, vctx, defs, &post_context)
-            .map_err(FnContractError::EncodingError)?;
+            .map_err(FnContractError::from)?;
         let ens_bool = ens_val.to_bool().map_err(FnContractError::EncodingError)?;
         ensures_bools.push(ens_bool);
     }
@@ -570,7 +610,7 @@ pub(super) fn encode_fn_body(
             name, init, rest, ..
         } => {
             let val = encode_pure_expr_checked(init, env, ctx.vctx, ctx.defs, &precheck)
-                .map_err(FnContractError::EncodingError)?;
+                .map_err(FnContractError::from)?;
             let previous = env.insert(name.clone(), val);
             let result = encode_fn_body(rest, env, solver_constraints, ctx);
             // A declaration scopes over `rest`, not the enclosing branch join.
@@ -596,6 +636,11 @@ pub(super) fn encode_fn_body(
         }
 
         // While: Hoare-logic verification
+        IRExpr::While { .. } if ctx.self_fn.is_some_and(super::recursive::is_recursive) => Err(
+            "termination checking for recursive functions containing loops is unsupported"
+                .to_owned()
+                .into(),
+        ),
         IRExpr::While {
             cond,
             invariants,
@@ -621,7 +666,7 @@ pub(super) fn encode_fn_body(
         } if op == "OpAssign" && matches!(left.as_ref(), IRExpr::Var { .. }) => {
             if let IRExpr::Var { name, .. } = left.as_ref() {
                 let val = encode_pure_expr_checked(right, env, ctx.vctx, ctx.defs, &precheck)
-                    .map_err(FnContractError::EncodingError)?;
+                    .map_err(FnContractError::from)?;
                 env.insert(name.clone(), val);
             }
             Ok(smt::bool_val(true))
@@ -648,7 +693,7 @@ pub(super) fn encode_fn_body(
             } else {
                 let precheck = ctx.precheck();
                 encode_pure_expr_checked(expr, env, ctx.vctx, ctx.defs, &precheck)
-                    .map_err(FnContractError::EncodingError)
+                    .map_err(FnContractError::from)
             }
         }
 
@@ -660,7 +705,7 @@ pub(super) fn encode_fn_body(
         } => {
             let assert_val =
                 encode_pure_expr_checked(assert_expr, env, ctx.vctx, ctx.defs, &precheck)
-                    .map_err(FnContractError::EncodingError)?;
+                    .map_err(FnContractError::from)?;
             let assert_bool = assert_val
                 .to_bool()
                 .map_err(FnContractError::EncodingError)?;
@@ -707,7 +752,7 @@ pub(super) fn encode_fn_body(
         } => {
             let assume_val =
                 encode_pure_expr_checked(assume_expr, env, ctx.vctx, ctx.defs, &precheck)
-                    .map_err(FnContractError::EncodingError)?;
+                    .map_err(FnContractError::from)?;
             let assume_bool = assume_val
                 .to_bool()
                 .map_err(FnContractError::EncodingError)?;
@@ -937,6 +982,7 @@ fn verify_loop_preservation(
         fn_requires: ctx.fn_requires,
         extra_assumptions: &inner_assumptions,
         self_fn: None,
+        self_measures: None,
     };
     let cond_val = encode_pure_expr_checked(cond, &pre_env, ctx.vctx, ctx.defs, &precheck)
         .map_err(FnContractError::from)?;
@@ -1164,6 +1210,7 @@ fn execute_loop_body(
         fn_requires: &[],
         extra_assumptions: assumptions,
         self_fn: None,
+        self_measures: None,
     };
     match body {
         IRExpr::Block { exprs, .. } => {
@@ -1177,7 +1224,7 @@ fn execute_loop_body(
             name, init, rest, ..
         } => {
             let val = encode_pure_expr_checked(init, env, vctx, defs, &precheck)
-                .map_err(FnContractError::EncodingError)?;
+                .map_err(FnContractError::from)?;
             let previous = env.insert(name.clone(), val);
             let result = execute_loop_body(rest, env, constraints, assumptions, vctx, defs);
             if let Some(previous) = previous {
@@ -1195,7 +1242,7 @@ fn execute_loop_body(
         } if op == "OpAssign" => {
             if let IRExpr::Var { name, .. } = left.as_ref() {
                 let val = encode_pure_expr_checked(right, env, vctx, defs, &precheck)
-                    .map_err(FnContractError::EncodingError)?;
+                    .map_err(FnContractError::from)?;
                 env.insert(name.clone(), val);
                 Ok(())
             } else {
@@ -1212,7 +1259,7 @@ fn execute_loop_body(
             ..
         } => {
             let cond_val = encode_pure_expr_checked(cond, env, vctx, defs, &precheck)
-                .map_err(FnContractError::EncodingError)?;
+                .map_err(FnContractError::from)?;
             let cond_bool = cond_val.to_bool().map_err(FnContractError::EncodingError)?;
 
             // Then-branch: collect constraints separately, guard with cond
@@ -1339,7 +1386,7 @@ fn execute_loop_body(
             span,
         } => {
             let assert_val = encode_pure_expr_checked(assert_expr, env, vctx, defs, &precheck)
-                .map_err(FnContractError::EncodingError)?;
+                .map_err(FnContractError::from)?;
             let assert_bool = assert_val
                 .to_bool()
                 .map_err(FnContractError::EncodingError)?;
@@ -1374,7 +1421,7 @@ fn execute_loop_body(
             expr: assume_expr, ..
         } => {
             let assume_val = encode_pure_expr_checked(assume_expr, env, vctx, defs, &precheck)
-                .map_err(FnContractError::EncodingError)?;
+                .map_err(FnContractError::from)?;
             let assume_bool = assume_val
                 .to_bool()
                 .map_err(FnContractError::EncodingError)?;
@@ -1438,54 +1485,105 @@ fn collect_modified_vars(body: &IRExpr, modified: &mut Vec<String>) -> Result<()
 /// This implements modular verification: we trust the postcondition for
 /// recursive calls (after proves it holds for all cases via induction).
 pub(super) fn encode_recursive_self_call(
-    self_fn: &crate::ir::types::IRFunction,
+    self_fn: &IRFunction,
     actual_args: &[IRExpr],
-    env: &HashMap<String, SmtValue>,
-    vctx: &VerifyContext,
-    defs: &defenv::DefEnv,
+    scope: PureEncodingScope<'_>,
 ) -> Result<SmtValue, String> {
-    static REC_CALL_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-    // Determine the return type
-    let ret_ty = extract_return_type(&self_fn.ty);
-
-    // Create a fresh Z3 variable for the return value
-    let counter = REC_CALL_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let fresh_name = format!("{}_rec_{counter}", self_fn.name);
-    let result_var = make_z3_var(&fresh_name, &ret_ty)?;
-
-    // If the function has ensures clauses, constrain the result.
-    // Substitute: formal params → actual args, "result" → fresh var.
-    if !self_fn.ensures.is_empty() {
-        let entry = defs.get(&self_fn.name);
-        if let Some(entry) = entry {
-            let params = &entry.params;
-            if params.len() == actual_args.len() {
-                // Build an env with actual arg values for formal param names
-                let mut call_env = env.clone();
-                for (i, (param_name, _)) in params.iter().enumerate() {
-                    let val = encode_pure_expr(&actual_args[i], env, vctx, defs)?;
-                    call_env.insert(param_name.clone(), val);
-                }
-                call_env.insert("result".to_owned(), result_var.clone());
-
-                // Encode ensures clauses with actual args substituted.
-                // These are pushed to a thread-local accumulator and asserted
-                // on the main solver by the caller (verify_single_fn_contract).
-                // This implements modular verification: we assume the ensures
-                // hold for recursive calls ( proves this by induction).
-                for ens in &self_fn.ensures {
-                    if let Ok(ens_val) = encode_pure_expr(ens, &call_env, vctx, defs) {
-                        if let Ok(ens_bool) = ens_val.to_bool() {
-                            push_recursive_call_constraint(ens_bool);
-                        }
-                    }
-                }
-            }
+    let ctx = scope.precheck.ok_or("missing recursive proof context")?;
+    let pre_measures = ctx
+        .self_measures
+        .ok_or("missing recursive entry measures")?;
+    let entry = scope
+        .defs
+        .get(&self_fn.name)
+        .ok_or("missing recursive definition")?;
+    if entry.params.len() != actual_args.len() {
+        return Err("recursive self-call requires full application".to_owned());
+    }
+    // Evaluate inside out. Each inner hypothesis is justified by its own
+    // domain/decrease VC before it can help discharge an outer call's VC.
+    let values = actual_args
+        .iter()
+        .map(|arg| encode_pure_expr_checked(arg, scope.env, scope.vctx, scope.defs, ctx))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut call_env = scope.env.clone();
+    for ((name, _), value) in entry.params.iter().zip(values) {
+        call_env.insert(name.clone(), value);
+    }
+    let mut context = ctx.extra_assumptions.to_vec();
+    for requirement in ctx.fn_requires {
+        context.push(encode_pure_expr(requirement, scope.env, scope.vctx, scope.defs)?.to_bool()?);
+    }
+    let callee_domain = self_fn
+        .requires
+        .iter()
+        .map(|req| encode_pure_expr(req, &call_env, scope.vctx, scope.defs)?.to_bool())
+        .collect::<Result<Vec<_>, String>>()?;
+    let dec = self_fn
+        .decreases
+        .as_ref()
+        .filter(|dec| !dec.star)
+        .ok_or("recursive induction requires a proved termination measure")?;
+    let post_measures = dec
+        .measures
+        .iter()
+        .map(|measure| encode_pure_expr(measure, &call_env, scope.vctx, scope.defs))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut lex_cases = Vec::new();
+    for i in 0..pre_measures.len() {
+        let mut conjuncts = Vec::new();
+        for j in 0..i {
+            conjuncts.push(smt::int_eq(
+                post_measures[j].as_int()?,
+                pre_measures[j].as_int()?,
+            ));
+        }
+        conjuncts.push(smt::int_ge(post_measures[i].as_int()?, &smt::int_lit(0)));
+        conjuncts.push(smt::int_lt(
+            post_measures[i].as_int()?,
+            pre_measures[i].as_int()?,
+        ));
+        lex_cases.push(smt::bool_and(&conjuncts.iter().collect::<Vec<_>>()));
+    }
+    for (obligation, message) in [
+        (
+            smt::bool_and(&callee_domain.iter().collect::<Vec<_>>()),
+            crate::messages::FN_CALL_PRECONDITION_FAILED,
+        ),
+        (
+            smt::bool_or(&lex_cases.iter().collect::<Vec<_>>()),
+            crate::messages::FN_TERMINATION_FAILED,
+        ),
+    ] {
+        let solver = new_timed_solver();
+        assert_lambda_axioms_on(&solver);
+        for fact in &context {
+            solver.assert(fact);
+        }
+        solver.assert(smt::bool_not(&obligation));
+        if solver.check() != SatResult::Unsat {
+            return Err(message.to_owned());
         }
     }
-
-    Ok(result_var)
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let result = make_z3_var(
+        &format!("{}_rec_{id}", self_fn.name),
+        &extract_return_type(&self_fn.ty),
+    )?;
+    call_env.insert("result".to_owned(), result.clone());
+    let reached = smt::bool_and(&context.iter().collect::<Vec<_>>());
+    for postcondition in &self_fn.ensures {
+        let postcondition =
+            encode_pure_expr(postcondition, &call_env, scope.vctx, scope.defs)?.to_bool()?;
+        let hypothesis = smt::bool_implies(&reached, &postcondition);
+        // A local well-founded induction hypothesis, never a published callee
+        // theorem. Clearing per-function axioms and successful registration are
+        // still required; a false base case cannot be removed by another branch.
+        push_lambda_axiom(hypothesis.clone());
+        push_recursive_call_constraint(hypothesis);
+    }
+    Ok(result)
 }
 
 /// Extract the return type from a (curried) function type.
@@ -1895,7 +1993,7 @@ pub(super) fn encode_imperative_if_else(
     ctx: FnBodyCtx<'_>,
 ) -> Result<SmtValue, FnContractError> {
     let cond_val = encode_pure_expr_checked(cond, env, ctx.vctx, ctx.defs, &ctx.precheck())
-        .map_err(FnContractError::EncodingError)?;
+        .map_err(FnContractError::from)?;
     let cond_bool = cond_val.to_bool().map_err(FnContractError::EncodingError)?;
 
     // Then-branch: condition is known true → add it as assumption.
@@ -2329,6 +2427,7 @@ mod fn_contract_residual_mutation_tests {
             fn_requires: &[],
             extra_assumptions: &[],
             self_fn: None,
+            self_measures: None,
             vctx: &vctx,
             defs: &defs,
         };
@@ -2381,6 +2480,7 @@ mod fn_contract_residual_mutation_tests {
             fn_requires: &fn_requires,
             extra_assumptions: &extra_assumptions,
             self_fn: None,
+            self_measures: None,
             vctx: &vctx,
             defs: &defs,
         };

@@ -192,8 +192,10 @@ contracts. `sum_to` specifies the exact arithmetic sum and proves loop terminati
 `factorial`, `gcd`, and `gcd_imperative` currently specify positivity and
 termination, **not full mathematical correctness**. A function without a checked
 contract has no corresponding correctness proof merely because its file loads.
-`ack` currently reports `UNPROVABLE` for its nested recursive termination
-obligation; the decreases tuple alone is not a proof.
+`ack` proves nonnegative results and termination for nonnegative inputs. Its
+`decreases m, n` tuple orders recursive calls; the inner call's proved nonnegative
+result establishes the outer call's input requirement. This is not a separate
+proof of closed-form values or complexity bounds.
 `countdown_unchecked` deliberately omits termination checking and reports
 `UNPROVABLE`; an external proof reference in another example reports `ADMITTED`.
 Neither is a proof. See the per-target CLI results when running a mixed file.

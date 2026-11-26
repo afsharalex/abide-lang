@@ -36,13 +36,14 @@ fn gcd(a: int, b: int): int
   }
 }
 
-// Nested recursive termination is not currently supported for this example:
-// ack reports UNPROVABLE. This is syntax coverage, not a verified algorithm.
+// Proves nonnegative results and termination for all nonnegative inputs.
+// The result contract lets the inner call establish the outer call's domain.
 // --- Lexicographic decreases tuple ---
 
 fn ack(m: int, n: int): int
   requires m >= 0
   requires n >= 0
+  ensures result >= 0
   decreases m, n
 {
   match m {

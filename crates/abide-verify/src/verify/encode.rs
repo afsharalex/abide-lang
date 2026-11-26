@@ -251,12 +251,15 @@ fn direct_choose_witness_expr<'a>(var: &str, predicate: &'a IRExpr) -> Option<&'
 ///
 /// When present, every `App` expansion checks that the callee's `requires`
 /// hold in the current context (`fn_requires` + `extra_assumptions`).
+#[derive(Clone, Copy)]
 pub(super) struct PrecheckCtx<'a> {
     pub(super) fn_requires: &'a [IRExpr],
     pub(super) extra_assumptions: &'a [Bool],
     /// The function being verified — recursive self-calls are not expanded
     /// but instead return a fresh variable constrained by the function's ensures.
     pub(super) self_fn: Option<&'a crate::ir::types::IRFunction>,
+    /// Frozen caller-entry measures for well-founded recursive hypotheses.
+    pub(super) self_measures: Option<&'a [SmtValue]>,
 }
 
 #[derive(Clone, Copy)]
@@ -534,9 +537,10 @@ pub(super) fn encode_pure_expr_inner(
         } => {
             let cond_val = encode_pure_expr_inner(cond, env, vctx, defs, precheck)?;
             let cond_bool = cond_val.to_bool()?;
-            let then_val = encode_pure_expr_inner(then_body, env, vctx, defs, precheck)?;
+            let scope = PureEncodingScope { env, vctx, defs, precheck };
+            let then_val = encode_pure_guarded(then_body, scope, &cond_bool)?;
             if let Some(eb) = else_body {
-                let else_val = encode_pure_expr_inner(eb, env, vctx, defs, precheck)?;
+                let else_val = encode_pure_guarded(eb, scope, &smt::bool_not(&cond_bool))?;
                 encode_ite(&cond_bool, &then_val, &else_val)
             } else {
                 let then_bool = then_val.to_bool()?;
@@ -997,7 +1001,8 @@ fn encode_recursive_app(
     if call_name != self_f.name {
         return Ok(None);
     }
-    super::encode_recursive_self_call(self_f, &call_args, scope.env, scope.vctx, scope.defs)
+    super::encode_recursive_self_call(self_f, &call_args, scope)
+        .inspect_err(|_| record_fn_precondition_failure_span(super::expr_span(expr)))
         .map(Some)
 }
 
@@ -1776,6 +1781,23 @@ fn encode_partial_application(
     ))))
 }
 
+fn encode_pure_guarded(
+    expr: &IRExpr,
+    scope: PureEncodingScope<'_>,
+    guard: &Bool,
+) -> Result<SmtValue, String> {
+    let Some(ctx) = scope.precheck else {
+        return encode_pure_expr(expr, scope.env, scope.vctx, scope.defs);
+    };
+    let mut assumptions = ctx.extra_assumptions.to_vec();
+    assumptions.push(guard.clone());
+    let guarded = PrecheckCtx {
+        extra_assumptions: &assumptions,
+        ..*ctx
+    };
+    encode_pure_expr_checked(expr, scope.env, scope.vctx, scope.defs, &guarded)
+}
+
 // ── Literal, ITE, match ─────────────────────────────────────────────
 
 /// Encode a literal value to Z3.
@@ -1840,29 +1862,41 @@ pub(super) fn encode_pure_match(
         return Err("empty match expression".to_owned());
     }
 
-    let mut result: Option<SmtValue> = None;
-
-    for arm in arms.iter().rev() {
+    let mut prior = smt::bool_const(true);
+    let mut branches = Vec::new();
+    for (index, arm) in arms.iter().enumerate() {
         let arm_cond = encode_pattern_cond(scrut, &arm.pattern, env, vctx)?;
         let mut arm_env = env.clone();
         bind_pattern_vars(&arm.pattern, scrut, &mut arm_env, vctx)?;
-
-        let full_cond = if let Some(guard) = &arm.guard {
-            let guard_val = encode_pure_expr_inner(guard, &arm_env, vctx, defs, precheck)?;
-            let guard_bool = guard_val.to_bool()?;
-            SmtValue::Bool(smt::bool_and(&[&arm_cond, &guard_bool]))
-        } else {
-            SmtValue::Bool(arm_cond.clone())
+        let scope = PureEncodingScope {
+            env: &arm_env,
+            vctx,
+            defs,
+            precheck,
         };
-
-        let body_val = encode_pure_expr_inner(&arm.body, &arm_env, vctx, defs, precheck)?;
-
+        let reached = smt::bool_and(&[&prior, &arm_cond]);
+        let full_cond = if let Some(guard) = &arm.guard {
+            let guard_bool = encode_pure_guarded(guard, scope, &reached)?.to_bool()?;
+            smt::bool_and(&[&arm_cond, &guard_bool])
+        } else {
+            arm_cond
+        };
+        // The existing term uses the last arm as the default. Do not assume
+        // its pattern/guard when proving that default body's obligations.
+        let body_guard = if index + 1 == arms.len() {
+            prior.clone()
+        } else {
+            smt::bool_and(&[&prior, &full_cond])
+        };
+        let body = encode_pure_guarded(&arm.body, scope, &body_guard)?;
+        prior = smt::bool_and(&[&prior, &smt::bool_not(&full_cond)]);
+        branches.push((full_cond, body));
+    }
+    let mut result = None;
+    for (condition, body) in branches.into_iter().rev() {
         result = Some(match result {
-            Some(else_val) => {
-                let cond_bool = full_cond.to_bool()?;
-                encode_ite(&cond_bool, &body_val, &else_val)?
-            }
-            None => body_val, // last arm = default
+            Some(otherwise) => encode_ite(&condition, &body, &otherwise)?,
+            None => body,
         });
     }
 
@@ -2641,6 +2675,7 @@ mod tests {
             fn_requires: &[],
             extra_assumptions: &[],
             self_fn: None,
+            self_measures: None,
         };
         let app = IRExpr::App {
             func: Box::new(IRExpr::Var {

@@ -100,6 +100,27 @@ exact arbitrary-length bulk cancellation and retry idempotency on both solvers,
 plus accounting and termination mutation controls. Targeted function checks
 also verify their transitive prerequisites.
 
+[Nested recursion regressions](../crates/abide/tests/nested_recursion.rs) prove
+Ackermann's nonnegative result and lexicographic termination on Z3/CVC5.
+A recursive call's domain and decrease are checked before its postcondition is
+used, under the branch where the call occurs. These are local induction
+hypotheses; callers receive the contract only after the complete proof succeeds.
+Wrong measures, false base cases and invalid nested-call inputs cannot prove.
+
+[Identity-free trace regressions](../crates/abide/tests/identity_free_traces.rs)
+cover initial and reachable counterexamples on Z3/CVC5. If the relational route
+finds a violation of a shared state predicate but cannot construct the requested
+operational trace, the SMT route checks it and extracts the trace. A user
+identity field is not required. Relational-only assertions retain their native
+counterexample verdict and explicitly report unavailable operational evidence;
+relational witness semantics provide the corresponding relational evidence.
+The identity-free regression also independently replays the initial state,
+transitions and property violation. Identity-bearing traces can still report a
+replay limitation: owning identity labels differ between the SMT and explicit
+engines, and unconstrained identity references are outside explicit replay's
+supported fragment. Concrete evidence alone does not imply successful replay;
+check the report's `replay.checked` and `replay.error` fields.
+
 Recursive functions that themselves contain imperative loops currently report
 `UNPROVABLE`: their termination analysis cannot yet compose loop post-states
 with recursive calls. It must not use stale pre-loop values to claim termination.

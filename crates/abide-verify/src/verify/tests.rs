@@ -31563,6 +31563,26 @@ fn lasso_checks_separate_safety_assertions_before_reporting_checked() {
 }
 
 #[test]
+fn nested_self_call_contract_uses_only_smaller_call_hypotheses() {
+    let ir = lower_source_file(
+        "nested_inner.ab",
+        r"
+fn ack(m: int, n: int): int
+  requires m >= 0 and n >= 0
+  ensures result >= 0
+  decreases m, n
+{
+  if m == 0 { n + 1 }
+  else { if n == 0 { ack(m - 1, 1) } else { ack(m - 1, ack(m, n - 1)) } }
+}",
+    );
+    let vctx = VerifyContext::from_ir(&ir);
+    let defs = defenv::DefEnv::from_ir(&ir);
+    let result = fn_verify::verify_single_fn_contract(&ir.functions[0], &vctx, &defs);
+    assert!(result.is_ok(), "nested induction should discharge");
+}
+
+#[test]
 fn operational_counterexample_declines_relation_only_witness_route() {
     let ir = lower_source_file(
         "trace_inner.ab",
@@ -31601,6 +31621,72 @@ verify trace {
             witness_error: None
         })
     ));
+}
+
+#[test]
+fn recursive_hypothesis_cannot_erase_the_base_case() {
+    let ir = lower_source_file(
+        "false_induction.ab",
+        r"
+fn impossible(n: int): int
+ requires n >= 0
+ ensures false
+ decreases n
+{ if n == 0 { 0 } else { impossible(n - 1) } }
+",
+    );
+    let results = verify_all(&ir, &VerifyConfig::default());
+    assert!(
+        !results
+            .iter()
+            .any(|r| matches!(r, VerificationResult::FnContractProved { .. })),
+        "{results:#?}"
+    );
+}
+
+#[test]
+fn failed_recursive_proof_cannot_constrain_a_later_solver() {
+    let ir = lower_source_file(
+        "local_hypotheses.ab",
+        r"
+fn impossible(n: int): int requires n >= 0 ensures false decreases n
+{ if n == 0 { 0 } else { impossible(n - 1) } }
+",
+    );
+    let vctx = VerifyContext::from_ir(&ir);
+    let defs = defenv::DefEnv::from_ir(&ir);
+    assert!(fn_verify::verify_single_fn_contract(&ir.functions[0], &vctx, &defs).is_err());
+    // An independent obligation may choose n=1. A failed proof's local
+    // induction hypothesis must not make that ordinary state inconsistent.
+    let independent = AbideSolver::new();
+    assert_lambda_axioms_on(&independent);
+    independent.assert(smt::int_eq(&smt::int_const("n"), &smt::int_lit(1)));
+    assert_eq!(independent.check(), SatResult::Sat);
+}
+
+#[test]
+fn recursive_call_failures_retain_the_innermost_obligation_span() {
+    for actual in ["n + 1", "-1", "f(n + 1)"] {
+        let source = format!("fn f(n: int): int requires n >= 0 ensures result >= 0 decreases n {{ if n == 0 {{ 0 }} else {{ f({actual}) }} }}");
+        let ir = lower_source_file("recursive_spans.ab", &source);
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let result = fn_verify::verify_single_fn_contract(&ir.functions[0], &vctx, &defs);
+        let Err(fn_verify::FnContractError::SpannedEncodingError {
+            span: Some(span), ..
+        }) = result
+        else {
+            panic!("recursive domain/decrease failure must retain its call span");
+        };
+        let expected = source.rfind("f(").unwrap();
+        // A single-expression branch keeps its enclosing brace span during
+        // lowering. Require the call-containing branch, not the whole function.
+        assert!(span.start <= expected && expected < span.end, "{source}");
+        assert!(span.start > source.rfind("else").unwrap(), "{source}");
+        if actual.starts_with("f(") {
+            assert!(span.start > source.rfind("f(f(").unwrap(), "{source}");
+        }
+    }
 }
 
 #[test]
