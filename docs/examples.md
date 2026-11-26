@@ -167,9 +167,9 @@ assert { amount | amount in Seq(10.0, 25.0, 50.0) where amount >= 25.0 }
 ```
 
 The finite comprehension examples (`collections.ab`, `map_comprehensions.ab`)
-currently require Z3: the CVC5 collection-lambda representation is unsupported and
-reports a worker error. The [capability matrix](capabilities.md) records this limit;
-an error is not a counterexample or a proof.
+are checked on Z3 and CVC5. The [capability matrix](capabilities.md) distinguishes
+these tested cases from broader quantified collection combinations; an unknown
+result or encoding error is not a counterexample or a proof.
 
 ## Functions and imperative verification
 

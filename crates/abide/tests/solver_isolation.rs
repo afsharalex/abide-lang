@@ -2,9 +2,9 @@ use serde_json::Value;
 use std::process::Command;
 
 #[test]
-fn cli_retains_completed_verdicts_when_native_solver_exits() {
-    // This currently reaches CVC5's native fatal error: SELECT on a lambda
-    // (function) term advertised as an array by the backend facade.
+fn cli_collection_repair_completes_isolated_and_dual_solver_runs() {
+    // Former native-failure reproducer. Native-exit transport coverage remains
+    // in solver_worker::tests::supervisor_preserves_results_before_native_exit.
     let source = r"
 module NativeFailure
 fn baseline(x: int): int ensures result == x { x }
@@ -31,7 +31,7 @@ fn union_member(s: Set<int>, t: Set<int>, x: int): bool
         let report_path = dir.path().join("failure.report.json");
         assert!(
             report_path.exists(),
-            "{solver} must survive native worker failure: {output:?}"
+            "{solver} must return completed worker results: {output:?}"
         );
         let report: Value =
             serde_json::from_str(&std::fs::read_to_string(report_path).unwrap()).unwrap();
@@ -47,21 +47,11 @@ fn union_member(s: Set<int>, t: Set<int>, x: int): bool
             .iter()
             .find(|r| r["name"] == "union_member")
             .unwrap();
-        assert_eq!(failure["kind"], "verification_error", "{report}");
-        assert_eq!(failure["category"], "internal", "{report}");
-        assert_eq!(failure["phase"], "worker", "{report}");
-        assert_eq!(failure["backend"], "cvc5", "{report}");
+        assert_eq!(failure["kind"], "fn_contract_proved", "{report}");
         assert!(
             failure["file"].is_string() && failure["span"].is_object(),
             "{report}"
         );
-        if solver == "both" {
-            assert_eq!(failure["completed_results"][0]["backend"], "z3", "{report}");
-            assert_eq!(
-                failure["completed_results"][0]["result"]["kind"], "fn_contract_proved",
-                "{report}"
-            );
-        }
-        assert!(!output.status.success());
+        assert!(output.status.success(), "{output:?}");
     }
 }

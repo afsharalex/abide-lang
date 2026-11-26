@@ -23,7 +23,7 @@ proof. **Untested** below means no claim is made for that combination.
 | Induction and IC3 | [Specialized multi-slot and cross-entity IC3 with signed integers outside machine range](../crates/abide/tests/ic3_exact_integers.rs) | Removes time-depth bounds, not entity-capacity bounds. The VM's sequence temporal acceptance uses explicit graph closure, not a claim of general sequence/record IC3 support. General record and payload-enum IC3 combinations are untested by this matrix. |
 | Function verification | [Exact run/refinement/termination and semantic mutants](../crates/abide/tests/vm_full_run.rs); [sequence extensional equality, nonnegative lengths and helper contracts](../crates/abide/tests/sequence_state.rs); [immutable records and enum payload fields](../crates/abide/tests/record_values.rs) | Z3 and CVC5 prove the tested arbitrary-input contracts and reject deliberately false contracts. Recursive calls require verified termination/contracts. This is a manually stated refinement proof, not automatic refinement inference. |
 | External proof artifacts | `theorem_by_file_is_admitted_with_proof_artifact_evidence` in [the verifier tests](../crates/abide-verify/src/verify/tests.rs) | An external filename records an admission and provenance. Abide does not check a Lean, Rocq or Agda certificate through this route. No external artifact is used to satisfy the VM acceptance gate. |
-| Failure reporting | [SAT/UNSAT versus encoding errors](../crates/abide/tests/scene_error_categories.rs); [native worker failure](../crates/abide/tests/solver_isolation.rs) | Unsupported, invalid input, internal failure, timeout and solver unknown stay separate from counterexamples and unsatisfiable scenes. Completed backend results survive CLI worker crashes. See [CLI reports](cli.md). |
+| Failure reporting | [SAT/UNSAT versus encoding errors](../crates/abide/tests/scene_error_categories.rs); [native worker failure](../crates/abide/src/solver_worker.rs) | Unsupported, invalid input, internal failure, timeout and solver unknown stay separate from counterexamples and unsatisfiable scenes. Completed backend results survive CLI worker crashes. See [CLI reports](cli.md). |
 
 ## Numeric and collection boundaries
 
@@ -40,12 +40,15 @@ instruction enums with a parallel exact operand sequence. Payload enums are
 separately covered in record/function contracts; that does not certify every
 payload-enum temporal/backend combination.
 
-CVC5 is partial. Symbolic `Set::union` currently reaches a native array/lambda
-representation error; [the isolation regression](../crates/abide/tests/solver_isolation.rs)
-requires an explicit worker error and retains Z3's completed proof in dual-solver
-mode. Related symbolic map/lambda combinations are not promised. This restriction
-does not affect the tested sequence VM. An internal error is never a false
-contract or an impossible scene.
+CVC5 supports the tested symbolic `Set::union`, `Map::domain`, `Map::range` and
+right-biased `Map::merge` contracts. [Collection regressions](../crates/abide/tests/cvc5_binders.rs)
+require both true contracts to prove and deliberately false contracts to fail on
+Z3 and CVC5. [Isolated and dual-solver runs](../crates/abide/tests/solver_isolation.rs)
+also complete for symbolic union. The finite comprehension examples are checked
+on both backends. These results do not promise every quantified collection
+combination: unknown remains inconclusive, and unsupported whole symbolic-array
+model extraction does not invent a concrete value. An internal error is never a
+false contract or an impossible scene.
 
 With `no stutter`, bounded safety includes terminal and initial prefixes, as
 enforced by [the terminal-prefix regressions](../crates/abide/tests/terminal_prefix.rs).

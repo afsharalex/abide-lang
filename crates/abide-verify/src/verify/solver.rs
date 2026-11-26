@@ -121,7 +121,15 @@ pub struct Cvc5Context {
     // Rust drops fields in declaration order: release cached terms before
     // releasing the manager that owns them.
     named_constants: Rc<RefCell<BTreeMap<String, Vec<Cvc5Term>>>>,
+    array_definitions: Rc<RefCell<BTreeMap<u64, Cvc5ArrayDefinition>>>,
     tm: Cvc5TermManager,
+}
+
+#[derive(Clone)]
+struct Cvc5ArrayDefinition {
+    captures: Vec<Cvc5Term>,
+    index: Cvc5Term,
+    body: Cvc5Term,
 }
 
 impl Cvc5Context {
@@ -149,6 +157,19 @@ impl fmt::Debug for Cvc5Context {
 #[derive(Clone)]
 pub struct Cvc5Model {
     solver: Rc<RefCell<Cvc5Solver>>,
+    context: Cvc5Context,
+}
+
+impl Cvc5Model {
+    fn eval_term(&self, term: &Cvc5Term) -> Option<Cvc5Term> {
+        let term = cvc5_normalize_arrays(&self.context, term);
+        // A whole symbolic array need not have a finite store-chain rendering.
+        // Never report an unconstrained abstraction symbol as its actual value.
+        if cvc5_contains_array_definition(&self.context, &term) {
+            return None;
+        }
+        Some(self.solver.as_ref().borrow().get_value(term))
+    }
 }
 
 impl fmt::Debug for Cvc5Model {
@@ -1358,6 +1379,7 @@ fn cvc5_context() -> Cvc5Context {
             .get_or_insert_with(|| Cvc5Context {
                 tm: Cvc5TermManager::new(),
                 named_constants: Rc::default(),
+                array_definitions: Rc::default(),
             })
             .clone()
     })
@@ -1381,6 +1403,196 @@ fn cvc5_apply_term(ctx: &Cvc5Context, func: &Cvc5Term, args: &[&Cvc5Term]) -> Cv
     children.push(func.clone());
     children.extend(args.iter().map(|arg| (*arg).clone()));
     ctx.tm.mk_term(cvc5_apply_kind(func), &children)
+}
+
+fn cvc5_free_terms(body: &Cvc5Term, excluded: &[&Cvc5Term], constants: bool) -> Vec<Cvc5Term> {
+    fn visit(
+        term: &Cvc5Term,
+        bound: &std::collections::HashSet<u64>,
+        constants: bool,
+        out: &mut BTreeMap<u64, Cvc5Term>,
+    ) {
+        if bound.contains(&term.id()) {
+            return;
+        }
+        if matches!(
+            term.kind(),
+            Cvc5Kind::CVC5_KIND_FORALL
+                | Cvc5Kind::CVC5_KIND_EXISTS
+                | Cvc5Kind::CVC5_KIND_LAMBDA
+                | Cvc5Kind::CVC5_KIND_WITNESS
+        ) {
+            let mut inner = bound.clone();
+            let variables = term.child(0);
+            inner.extend((0..variables.num_children()).map(|i| variables.child(i).id()));
+            for i in 1..term.num_children() {
+                visit(&term.child(i), &inner, constants, out);
+            }
+            return;
+        }
+        if term.kind() == Cvc5Kind::CVC5_KIND_VARIABLE
+            || (constants && term.kind() == Cvc5Kind::CVC5_KIND_CONSTANT)
+        {
+            let sort = term.sort();
+            if !sort.is_fun()
+                && !sort.is_dt_constructor()
+                && !sort.is_dt_selector()
+                && !sort.is_dt_tester()
+                && !sort.is_dt_updater()
+            {
+                out.insert(term.id(), term.clone());
+            }
+        }
+        for i in 0..term.num_children() {
+            visit(&term.child(i), bound, constants, out);
+        }
+    }
+    let excluded = excluded.iter().map(|t| t.id()).collect();
+    let mut terms = BTreeMap::new();
+    visit(body, &excluded, constants, &mut terms);
+    terms.into_values().collect()
+}
+
+fn cvc5_array_definition(
+    ctx: &Cvc5Context,
+    array: &Cvc5Term,
+) -> Option<(Cvc5ArrayDefinition, Vec<Cvc5Term>)> {
+    if !array.sort().is_array() {
+        return None;
+    }
+    let (symbol, actuals) = if array.kind() == Cvc5Kind::CVC5_KIND_APPLY_UF {
+        (
+            array.child(0),
+            (1..array.num_children()).map(|i| array.child(i)).collect(),
+        )
+    } else {
+        (array.clone(), Vec::new())
+    };
+    let definition = ctx
+        .array_definitions
+        .as_ref()
+        .borrow()
+        .get(&symbol.id())?
+        .clone();
+    Some((definition, actuals))
+}
+
+fn cvc5_array_body(
+    definition: &Cvc5ArrayDefinition,
+    actuals: &[Cvc5Term],
+    index: &Cvc5Term,
+) -> Cvc5Term {
+    assert_eq!(definition.captures.len(), actuals.len());
+    let mut originals = definition.captures.clone();
+    originals.push(definition.index.clone());
+    let mut replacements = actuals.to_vec();
+    replacements.push(index.clone());
+    definition.body.substitute_terms(&originals, &replacements)
+}
+
+fn cvc5_contains_array_definition(ctx: &Cvc5Context, term: &Cvc5Term) -> bool {
+    let mut pending = vec![term.clone()];
+    let mut visited = std::collections::HashSet::new();
+    while let Some(term) = pending.pop() {
+        if !visited.insert(term.id()) {
+            continue;
+        }
+        if cvc5_array_definition(ctx, &term).is_some() {
+            return true;
+        }
+        pending.extend((0..term.num_children()).map(|i| term.child(i)));
+    }
+    false
+}
+
+/// Exact array laws remove quantified definitions from ordinary reads and
+/// extensional comparisons. Keep real array sorts for stores, arguments and
+/// opaque uses; those retain their scoped definitional axioms below.
+fn cvc5_normalize_arrays(ctx: &Cvc5Context, term: &Cvc5Term) -> Cvc5Term {
+    fn normalize(
+        ctx: &Cvc5Context,
+        term: &Cvc5Term,
+        cache: &mut BTreeMap<u64, Cvc5Term>,
+    ) -> Cvc5Term {
+        if let Some(result) = cache.get(&term.id()) {
+            return result.clone();
+        }
+        let children: Vec<_> = (0..term.num_children()).map(|i| term.child(i)).collect();
+        let normalized: Vec<_> = children
+            .iter()
+            .map(|child| normalize(ctx, child, cache))
+            .collect();
+        let mut result = if children == normalized {
+            term.clone()
+        } else {
+            term.substitute_terms(&children, &normalized)
+        };
+        if result.kind() == Cvc5Kind::CVC5_KIND_SELECT {
+            let array = result.child(0);
+            let index = result.child(1);
+            if let Some((definition, actuals)) = cvc5_array_definition(ctx, &array) {
+                result = normalize(ctx, &cvc5_array_body(&definition, &actuals, &index), cache);
+            } else if cvc5_contains_array_definition(ctx, &array) {
+                let expression = match array.kind() {
+                    Cvc5Kind::CVC5_KIND_STORE => {
+                        let condition = ctx
+                            .tm
+                            .mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[index.clone(), array.child(1)]);
+                        let otherwise = ctx
+                            .tm
+                            .mk_term(Cvc5Kind::CVC5_KIND_SELECT, &[array.child(0), index]);
+                        Some(ctx.tm.mk_term(
+                            Cvc5Kind::CVC5_KIND_ITE,
+                            &[condition, array.child(2), otherwise],
+                        ))
+                    }
+                    Cvc5Kind::CVC5_KIND_ITE => {
+                        let yes = ctx
+                            .tm
+                            .mk_term(Cvc5Kind::CVC5_KIND_SELECT, &[array.child(1), index.clone()]);
+                        let no = ctx
+                            .tm
+                            .mk_term(Cvc5Kind::CVC5_KIND_SELECT, &[array.child(2), index]);
+                        Some(
+                            ctx.tm
+                                .mk_term(Cvc5Kind::CVC5_KIND_ITE, &[array.child(0), yes, no]),
+                        )
+                    }
+                    _ => None,
+                };
+                if let Some(expression) = expression {
+                    result = normalize(ctx, &expression, cache);
+                }
+            }
+        } else if result.kind() == Cvc5Kind::CVC5_KIND_EQUAL
+            && result.child(0).sort().is_array()
+            && cvc5_contains_array_definition(ctx, &result)
+        {
+            let index_sort = Cvc5Backend::sort_array_domain(ctx, &result.child(0).sort())
+                .expect("array index sort");
+            let index = ctx.tm.mk_anonymous_var(index_sort);
+            let left = ctx.tm.mk_term(
+                Cvc5Kind::CVC5_KIND_SELECT,
+                &[result.child(0), index.clone()],
+            );
+            let right = ctx.tm.mk_term(
+                Cvc5Kind::CVC5_KIND_SELECT,
+                &[result.child(1), index.clone()],
+            );
+            let equality = normalize(
+                ctx,
+                &ctx.tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[left, right]),
+                cache,
+            );
+            result = Cvc5Backend::forall(ctx, &[&index], &equality);
+        }
+        cache.insert(term.id(), result.clone());
+        result
+    }
+    if ctx.array_definitions.as_ref().borrow().is_empty() {
+        return term.clone();
+    }
+    normalize(ctx, term, &mut BTreeMap::new())
 }
 
 /// The facade accepts constants to bind, as Z3's `*_const` API does.
@@ -1448,6 +1660,7 @@ fn cvc5_int_value(term: &Cvc5Term) -> Option<i64> {
 pub struct Cvc5Backend {
     solver: Rc<RefCell<Cvc5Solver>>,
     timeout_ms: Cell<u64>,
+    context: Cvc5Context,
 }
 
 impl fmt::Debug for Cvc5Backend {
@@ -1502,14 +1715,52 @@ impl SolverBackend for Cvc5Backend {
         solver.set_logic("ALL");
         solver.set_option("produce-models", "true");
         solver.set_option("incremental", "true");
+        // Collection defaults use constant arrays (STORE_ALL). CVC5 requires
+        // its extended array support for these terms under quantification.
+        solver.set_option("arrays-exp", "true");
         Self {
             solver: Rc::new(RefCell::new(solver)),
             timeout_ms: Cell::new(0),
+            context: ctx.clone(),
         }
     }
 
     fn solver_assert(&self, c: &Self::Bool) {
-        self.solver.borrow_mut().assert_formula(c.clone());
+        // Definitions are asserted in the same push/pop scope as each use.
+        // Discover transitively, and instantiate captured arguments at the use
+        // site: an enclosing quantifier may have substituted those arguments.
+        let c = cvc5_normalize_arrays(&self.context, c);
+        let mut pending = vec![c.clone()];
+        let mut visited = std::collections::HashSet::new();
+        let mut definitions = Vec::new();
+        while let Some(term) = pending.pop() {
+            if !visited.insert(term.id()) {
+                continue;
+            }
+            if let Some((definition, actuals)) = cvc5_array_definition(&self.context, &term) {
+                let index = self.context.tm.mk_anonymous_var(definition.index.sort());
+                let body = cvc5_array_body(&definition, &actuals, &index);
+                let select = self
+                    .context
+                    .tm
+                    .mk_term(Cvc5Kind::CVC5_KIND_SELECT, &[term.clone(), index.clone()]);
+                let equality = self
+                    .context
+                    .tm
+                    .mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[select, body]);
+                let free = cvc5_free_terms(&equality, &[], false);
+                let refs: Vec<_> = free.iter().collect();
+                let axiom = Self::forall(&self.context, &refs, &equality);
+                pending.push(axiom.clone());
+                definitions.push(axiom);
+            }
+            pending.extend((0..term.num_children()).map(|i| term.child(i)));
+        }
+        let mut solver = self.solver.borrow_mut();
+        for definition in definitions {
+            solver.assert_formula(definition);
+        }
+        solver.assert_formula(c.clone());
     }
 
     fn solver_check(&self) -> SatResult {
@@ -1548,6 +1799,7 @@ impl SolverBackend for Cvc5Backend {
     fn solver_get_model(&self) -> Option<Self::Model> {
         Some(Cvc5Model {
             solver: self.solver.clone(),
+            context: self.context.clone(),
         })
     }
 
@@ -2007,7 +2259,35 @@ impl SolverBackend for Cvc5Backend {
     }
 
     fn lambda(ctx: &Self::Context, bound: &[&Self::Dynamic], body: &Self::Dynamic) -> Self::Array {
-        cvc5_binder(ctx, Cvc5Kind::CVC5_KIND_LAMBDA, bound, body)
+        // CVC5 LAMBDA is function-sorted. Use an array-valued symbol whose
+        // arguments explicitly carry every free value. Pointwise definitions
+        // are instantiated when asserted, including under outer quantifiers.
+        assert_eq!(bound.len(), 1, "collection arrays require one index binder");
+        let sort = ctx.tm.mk_array_sort(bound[0].sort(), body.sort());
+        let captures = cvc5_free_terms(body, bound, true);
+        let symbol_sort = if captures.is_empty() {
+            sort
+        } else {
+            ctx.tm.mk_fun_sort(
+                &captures.iter().map(Cvc5Term::sort).collect::<Vec<_>>(),
+                sort,
+            )
+        };
+        let symbol = ctx.tm.mk_anonymous_const(symbol_sort);
+        let array = if captures.is_empty() {
+            symbol.clone()
+        } else {
+            cvc5_apply_term(ctx, &symbol, &captures.iter().collect::<Vec<_>>())
+        };
+        ctx.array_definitions.borrow_mut().insert(
+            symbol.id(),
+            Cvc5ArrayDefinition {
+                captures,
+                index: bound[0].clone(),
+                body: body.clone(),
+            },
+        );
+        array
     }
 
     fn func_decl_new(
@@ -2114,20 +2394,17 @@ impl SolverBackend for Cvc5Backend {
     }
 
     fn model_eval_bool(model: &Self::Model, b: &Self::Bool) -> Option<bool> {
-        let value = model.solver.as_ref().borrow().get_value(b.clone());
+        let value = model.eval_term(b)?;
         value.is_boolean_value().then(|| value.boolean_value())
     }
 
     fn model_eval_int(model: &Self::Model, i: &Self::Int) -> Option<i64> {
-        let value = model.solver.as_ref().borrow().get_value(i.clone());
+        let value = model.eval_term(i)?;
         cvc5_int_value(&value)
     }
 
     fn model_eval_dynamic(model: &Self::Model, d: &Self::Dynamic) -> Option<String> {
-        Some(format!(
-            "{}",
-            model.solver.as_ref().borrow().get_value(d.clone())
-        ))
+        Some(format!("{}", model.eval_term(d)?))
     }
 }
 
@@ -2363,9 +2640,9 @@ impl RuntimeModelEval for RuntimeBool {
             (RuntimeModel::Z3(model), RuntimeBool::Z3(ast)) => {
                 model.eval(ast, true).map(RuntimeBool::Z3)
             }
-            (RuntimeModel::Cvc5(model), RuntimeBool::Cvc5(ast)) => Some(RuntimeBool::Cvc5(
-                model.solver.as_ref().borrow().get_value(ast.clone()),
-            )),
+            (RuntimeModel::Cvc5(model), RuntimeBool::Cvc5(ast)) => {
+                model.eval_term(ast).map(RuntimeBool::Cvc5)
+            }
             _ => None,
         }
     }
@@ -2378,9 +2655,9 @@ impl RuntimeModelEval for RuntimeInt {
             (RuntimeModel::Z3(model), RuntimeInt::Z3(ast)) => {
                 model.eval(ast, true).map(RuntimeInt::Z3)
             }
-            (RuntimeModel::Cvc5(model), RuntimeInt::Cvc5(ast)) => Some(RuntimeInt::Cvc5(
-                model.solver.as_ref().borrow().get_value(ast.clone()),
-            )),
+            (RuntimeModel::Cvc5(model), RuntimeInt::Cvc5(ast)) => {
+                model.eval_term(ast).map(RuntimeInt::Cvc5)
+            }
             _ => None,
         }
     }
@@ -2393,9 +2670,9 @@ impl RuntimeModelEval for RuntimeReal {
             (RuntimeModel::Z3(model), RuntimeReal::Z3(ast)) => {
                 model.eval(ast, true).map(RuntimeReal::Z3)
             }
-            (RuntimeModel::Cvc5(model), RuntimeReal::Cvc5(ast)) => Some(RuntimeReal::Cvc5(
-                model.solver.as_ref().borrow().get_value(ast.clone()),
-            )),
+            (RuntimeModel::Cvc5(model), RuntimeReal::Cvc5(ast)) => {
+                model.eval_term(ast).map(RuntimeReal::Cvc5)
+            }
             _ => None,
         }
     }
@@ -2408,9 +2685,9 @@ impl RuntimeModelEval for RuntimeDynamic {
             (RuntimeModel::Z3(model), RuntimeDynamic::Z3(ast)) => {
                 model.eval(ast, true).map(RuntimeDynamic::Z3)
             }
-            (RuntimeModel::Cvc5(model), RuntimeDynamic::Cvc5(ast)) => Some(RuntimeDynamic::Cvc5(
-                model.solver.as_ref().borrow().get_value(ast.clone()),
-            )),
+            (RuntimeModel::Cvc5(model), RuntimeDynamic::Cvc5(ast)) => {
+                model.eval_term(ast).map(RuntimeDynamic::Cvc5)
+            }
             _ => None,
         }
     }
@@ -2423,9 +2700,9 @@ impl RuntimeModelEval for RuntimeArray {
             (RuntimeModel::Z3(model), RuntimeArray::Z3(ast)) => {
                 model.eval(ast, true).map(RuntimeArray::Z3)
             }
-            (RuntimeModel::Cvc5(model), RuntimeArray::Cvc5(ast)) => Some(RuntimeArray::Cvc5(
-                model.solver.as_ref().borrow().get_value(ast.clone()),
-            )),
+            (RuntimeModel::Cvc5(model), RuntimeArray::Cvc5(ast)) => {
+                model.eval_term(ast).map(RuntimeArray::Cvc5)
+            }
             _ => None,
         }
     }
@@ -5358,6 +5635,129 @@ mod tests {
                 let projected_array =
                     RuntimeBackend::dynamic_as_array(ctx, &array_dynamic).expect("array dynamic");
                 assert!(!projected_array.to_string().is_empty());
+            });
+        }
+    }
+
+    #[test]
+    fn runtime_collection_lambda_is_an_array_with_exact_select_and_free_scope() {
+        for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+            with_runtime_family(family, |ctx| {
+                let sort = RuntimeBackend::int_sort(ctx);
+                let x = RuntimeBackend::dynamic_const(ctx, "lambda_index", &sort);
+                let free = RuntimeBackend::dynamic_const(ctx, "lambda_free", &sort);
+                let xi = RuntimeBackend::dynamic_as_int(ctx, &x).unwrap();
+                let fi = RuntimeBackend::dynamic_as_int(ctx, &free).unwrap();
+                let body = RuntimeBackend::int_add(ctx, &[&xi, &fi]);
+                let array = RuntimeBackend::lambda(
+                    ctx,
+                    &[&x],
+                    &RuntimeBackend::dynamic_from_int(ctx, &body),
+                );
+                assert!(
+                    RuntimeBackend::sort_array_domain(
+                        ctx,
+                        &RuntimeBackend::array_get_sort(ctx, &array)
+                    )
+                    .is_some(),
+                    "{family:?}: lambda must be an array"
+                );
+                let selected = RuntimeBackend::array_select(ctx, &array, &x);
+                let selected = RuntimeBackend::dynamic_as_int(ctx, &selected).unwrap();
+                let equal = RuntimeBackend::int_eq(ctx, &selected, &body);
+                let check = |formula: &RuntimeBool, expected| {
+                    let solver = RuntimeBackend::solver_new(ctx);
+                    solver.solver_set_timeout(5000);
+                    solver.solver_assert(formula);
+                    assert_eq!(solver.solver_check(), expected, "{family:?}");
+                };
+                check(&RuntimeBackend::bool_not(ctx, &equal), SatResult::Unsat);
+                // Binding the captured free value outside the array term must
+                // bind its defining expression too, not a detached axiom.
+                let all_free_equal = RuntimeBackend::forall(ctx, &[&free], &equal);
+                check(
+                    &RuntimeBackend::bool_not(ctx, &all_free_equal),
+                    SatResult::Unsat,
+                );
+                check(&RuntimeBackend::int_eq(ctx, &selected, &xi), SatResult::Sat);
+                check(
+                    &RuntimeBackend::bool_not(ctx, &RuntimeBackend::int_eq(ctx, &selected, &xi)),
+                    SatResult::Sat,
+                );
+                let zero = RuntimeBackend::int_lit(ctx, 0);
+                let one = RuntimeBackend::int_lit(ctx, 1);
+                let zero_d = RuntimeBackend::dynamic_from_int(ctx, &zero);
+                let one_d = RuntimeBackend::dynamic_from_int(ctx, &one);
+                let stored = RuntimeBackend::array_store(ctx, &array, &one_d, &zero_d);
+                let at_zero = RuntimeBackend::dynamic_as_int(
+                    ctx,
+                    &RuntimeBackend::array_select(ctx, &stored, &zero_d),
+                )
+                .unwrap();
+                let exact = RuntimeBackend::int_eq(ctx, &at_zero, &fi);
+                check(&RuntimeBackend::bool_not(ctx, &exact), SatResult::Unsat);
+                check(&exact, SatResult::Sat);
+                let quantified = RuntimeBackend::forall(ctx, &[&free], &exact);
+                check(
+                    &RuntimeBackend::bool_not(ctx, &quantified),
+                    SatResult::Unsat,
+                );
+
+                let zeros = RuntimeBackend::lambda(ctx, &[&x], &zero_d);
+                let expected = RuntimeBackend::array_const_array(ctx, &sort, &zero_d);
+                let extensional = RuntimeBackend::array_eq(ctx, &zeros, expected.clone());
+                check(
+                    &RuntimeBackend::bool_not(ctx, &extensional),
+                    SatResult::Unsat,
+                );
+                // Passing arrays through an opaque function retains their
+                // definitions; read normalization alone cannot prove this.
+                let array_sort = RuntimeBackend::array_get_sort(ctx, &zeros);
+                let observer =
+                    RuntimeBackend::func_decl_new(ctx, "array_observer", &[&array_sort], &sort);
+                let observe = |array| {
+                    RuntimeBackend::func_decl_apply(
+                        ctx,
+                        &observer,
+                        &[&RuntimeBackend::dynamic_from_array(ctx, array)],
+                    )
+                };
+                let observed_equal =
+                    RuntimeBackend::dynamic_eq(ctx, &observe(&zeros), &observe(&expected));
+                check(
+                    &RuntimeBackend::bool_not(ctx, &observed_equal),
+                    SatResult::Unsat,
+                );
+
+                // Scalar witnesses must evaluate the same defined array as
+                // assertions, including after an unrelated store.
+                let witness = RuntimeBackend::solver_new(ctx);
+                witness.solver_set_timeout(5000);
+                witness.solver_assert(&RuntimeBackend::int_eq(
+                    ctx,
+                    &fi,
+                    &RuntimeBackend::int_lit(ctx, 3),
+                ));
+                witness.solver_assert(&exact);
+                assert_eq!(witness.solver_check(), SatResult::Sat);
+                let model = witness.solver_get_model().unwrap();
+                assert_eq!(RuntimeBackend::model_eval_int(&model, &at_zero), Some(3));
+                let incremental = RuntimeBackend::solver_new(ctx);
+                incremental.solver_set_timeout(5000);
+                for _ in 0..2 {
+                    incremental.solver_push();
+                    incremental.solver_assert(&RuntimeBackend::bool_not(ctx, &exact));
+                    assert_eq!(
+                        incremental.solver_check(),
+                        SatResult::Unsat,
+                        "{family:?}: definition must survive reuse after pop"
+                    );
+                    incremental.solver_pop();
+                    incremental.solver_push();
+                    incremental.solver_assert(&RuntimeBackend::bool_not(ctx, &observed_equal));
+                    assert_eq!(incremental.solver_check(), SatResult::Unsat);
+                    incremental.solver_pop();
+                }
             });
         }
     }
