@@ -2781,8 +2781,8 @@ fn pattern_bindings(
     }
 }
 
-/// Parse a witness value as an exact rational real, if it is real- or
-/// float-typed. Returns `None` for non-real operands so callers fall through to
+/// Parse a real-typed witness value as an exact rational.
+/// Returns `None` for non-real operands so callers fall through to
 /// other type handling.
 fn real_operand(value: &WitnessValue) -> Option<Result<abide_core::real::Real, String>> {
     match value {

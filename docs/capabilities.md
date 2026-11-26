@@ -35,6 +35,19 @@ cross the machine-integer boundary without wrapping. Collection indices, state
 counts, entity capacities and host memory remain finite implementation resources.
 These limits do not authorize silently narrowing arithmetic or dropping states.
 
+`real` literals use exact rationals, distinct from binary64 `float`.
+The current SMT real encoding also admits algebraic values: Z3 can return an
+exact root expression for a counterexample satisfying `x * x == 2.0`.
+Such a solver value need not be executable by the rational concrete evaluator.
+[Real-number regressions](../crates/abide/tests/real_literals.rs)
+check exact decimal distinctions, false-contract controls, exported literals and
+solver witnesses on Z3/CVC5. Concrete real arithmetic uses checked 128-bit rational
+components and can report overflow; explicit replay still rejects real-valued
+state and unsupported real arithmetic. Those limits do not authorize rounding.
+[Float regressions](../crates/abide/tests/float_semantics.rs) cover bounded scalar
+Z3 behavior; CVC5 float checking, explicit float replay and float aggregates are
+unsupported. See the [numeric rules](syntax-at-a-glance.md) for details.
+
 The sequence tests cover empty values, enum element sorts, ordered contents,
 length, concatenation and tail behavior used by the VM. The VM uses nullary
 instruction enums with a parallel exact operand sequence. Payload enums are

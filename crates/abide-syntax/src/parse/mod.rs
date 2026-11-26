@@ -37,12 +37,12 @@ type WhenCallParts = (String, String, Vec<InvocArg>, Option<String>, Span);
 // Higher numbers bind tighter. Gaps between levels allow future insertion.
 //
 // Composition operators — four distinct levels ():
-// |, ^|, |> → choice (loosest composition)
+// |, ^|, |> → unordered composition, exclusive choice, value pipe (loosest)
 // || → concurrent
 // & → same-step
 // -> → sequence (tightest composition)
 
-/// Choice operators: |, ^|, |> (loosest composition, left-assoc)
+/// Unordered composition, exclusive choice, and pipe (loosest, left-assoc).
 pub(super) const BP_CHOICE: (u8, u8) = (1, 2);
 /// Concurrent: || (left-assoc)
 const BP_CONCURRENT: (u8, u8) = (3, 4);
@@ -57,24 +57,14 @@ pub(super) const BP_NAMED_PAIR_RHS: u8 = 3;
 
 /// Implies (right-assoc)
 const BP_IMPLIES: (u8, u8) = (9, 9);
-/// Until (right-assoc, same level as implies — `P until Q implies R` = `(P until Q) implies R`)
+/// Until/since: tighter left binding than implies, but an implication may
+/// occur in the right operand: `P until Q implies R` = `P until (Q implies R)`.
 const BP_UNTIL: (u8, u8) = (10, 9);
-/// Prefix operators at implies level: always, eventually, assert, quantifiers, let, lambda, match
-// Temporal operators bind tighter than
-// every logical operator (`implies`, `or`, `and`, `not`). The previous
-// value (9) sat between `BP_IMPLIES`/`BP_NAMED_PAIR_RHS` and the
-// boolean operators, so `always P implies Q` parsed as `(always P)
-// implies Q` (correct) but `always P or Q` parsed as `always (P or Q)`
-// (wrong). Raising it to 17 — *equal* to `BP_NOT` and `BP_NOT_RHS`,
-// strictly above `BP_AND` (15) and `BP_OR` (13) — makes
-// temporal/quantifier/let/lambda/match/assert/assume bodies stop at
-// every logical operator. Sharing the binding power with `not` is
-// safe because the dispatches are matched on distinct tokens; the
-// shared value just means `not` and `always` parse their operands
-// with the same right-binding strength. Equality, comparison,
-// arithmetic, unary minus, and postfix forms all bind tighter
-// (>= 19), so they continue to be consumed inside the body — which
-// matches the spec's "temporal binds tightly" rule.
+/// Admission threshold for prefix expressions; also the operand binding power
+/// for temporal/assert/assume prefixes. It equals `not` and is above and/or/
+/// implies, but below comparison/arithmetic/postfix. Quantifiers, aggregates,
+/// let, lambda and match have separately parsed bodies; this threshold does
+/// not make those bodies stop at the logical operators.
 pub(super) const BP_PREFIX_EXPR: u8 = 17;
 /// Assignment: = (right-assoc)
 const BP_ASSIGN: (u8, u8) = (11, 11);

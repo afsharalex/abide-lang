@@ -1286,8 +1286,8 @@ impl EExpr {
     }
 }
 
-/// Elaborated literal value. `Real` and `Float` are split for
-/// type-directed dispatch even though both are stored as `f64`.
+/// Elaborated literal value. `Real` uses checked exact rational components;
+/// `Float` uses IEEE-754 binary64. They remain distinct during dispatch.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Literal {
     Int(i64),

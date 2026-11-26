@@ -358,7 +358,7 @@ limitation. Other single-store activation retains its existing support.
 
 #### Scene events
 
-Events listed in a `when` block run in textual order by default. To ask for a different shape, bind event calls with `let` and add an explicit `assume` using composition operators such as `->` for sequence, `&` for same-step, `||` for concurrent, or `|`/`^|` for choice.
+Events listed in a `when` block run in textual order by default. To ask for a different shape, bind event calls with `let` and add an explicit `assume` using composition operators: `->` for sequence, `&` for same-step, `||` for concurrent, `|` for unordered composition, or `^|` for exclusive choice. Unordered composition does not select one alternative: each event retains its declared occurrence constraints.
 Use `implies` for logical implication in assertions and properties; `->` is reserved for sequence composition and function types.
 
 Event cardinalities remain constraints when composition operators are present.
