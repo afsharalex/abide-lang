@@ -390,6 +390,14 @@ Abide’s temporal surface includes:
 
 Assertions in `verify` blocks are implicitly global. Use explicit `always`
 when writing response requirements so their intended scope is clear.
+The parser binds temporal prefixes more tightly than `and` and `or`:
+`always P and Q` parses as `(always P) and Q`. Within a `verify` assertion,
+the implicit outer `always` makes this equivalent to `always (P and Q)`
+for state predicates. Safety checking recognizes both forms, including repeated
+`always` prefixes and conjunctions of invariants. This is not a general
+precedence rewrite: `eventually P and Q` and `eventually (P and Q)` differ,
+as do `(always P) or Q` and `always (P or Q)` in general. Parenthesize
+the complete intended operand when mixing temporal and logical operators.
 The finite checker distinguishes recurrence (`always eventually P`) from
 persistence (`eventually always P`): persistence needs permanent satisfaction
 after some point, while recurrence permits repeated changes between true and

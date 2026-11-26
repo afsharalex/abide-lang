@@ -492,10 +492,7 @@ impl<'a> TransitionSafetySpec<'a> {
             .iter()
             .map(|assert_expr| {
                 let expanded = super::expand_through_defs(assert_expr, defs);
-                let step_property = match expanded {
-                    IRExpr::Always { body, .. } => *body,
-                    other => other,
-                };
+                let step_property = global_safety_projection(expanded);
                 simplify_static_bool_fragments(step_property, vctx, defs)
             })
             .collect();
@@ -553,6 +550,32 @@ impl<'a> TransitionSafetySpec<'a> {
             property_index,
             timeout_ms,
         }
+    }
+}
+
+/// Project an implicitly global assertion onto state safety. Under that outer
+/// G, G(G P) = G P and G(P and Q) = G P and G Q. Only the positive
+/// conjunction/Always spine may be stripped. In particular, do not descend
+/// through negation, disjunction, implication, quantifiers or liveness: those
+/// would change temporal meaning or the lifetime of a bound entity.
+/// Residual temporal nodes remain for the existing capability checks to reject.
+fn global_safety_projection(expr: IRExpr) -> IRExpr {
+    match expr {
+        IRExpr::Always { body, .. } => global_safety_projection(*body),
+        IRExpr::BinOp {
+            op,
+            left,
+            right,
+            ty,
+            span,
+        } if op == "OpAnd" => IRExpr::BinOp {
+            op,
+            left: Box::new(global_safety_projection(*left)),
+            right: Box::new(global_safety_projection(*right)),
+            ty,
+            span,
+        },
+        other => other,
     }
 }
 
@@ -819,10 +842,7 @@ impl<'a> TransitionVerifySpec<'a> {
             .collect();
         let step_properties = compiled_asserts
             .iter()
-            .map(|compiled| match compiled.expanded().clone() {
-                IRExpr::Always { body, .. } => *body,
-                other => other,
-            })
+            .map(|compiled| global_safety_projection(compiled.expanded().clone()))
             .map(|property| simplify_static_bool_fragments(property, vctx, defs))
             .collect();
         Some(Self {
@@ -1607,6 +1627,43 @@ mod tests {
                 capacity,
                 "quantification ranges over the declared pool, including the empty pool"
             );
+        }
+    }
+
+    #[test]
+    fn global_safety_projection_normalizes_only_conjunction_and_always() {
+        for (claim, retains_temporal) in [
+            ("always p and q", false),
+            ("p and always q", false),
+            ("always always (p and always q)", false),
+            ("always (p or always q)", true),
+            ("(always p) implies q", true),
+            ("not (always p)", true),
+            ("eventually (p and always q)", true),
+            ("always p and eventually q", true),
+            ("all i: bool | always (i == p)", true),
+        ] {
+            let source = format!(
+                "system Signal {{ p: bool = true q: bool = true }}\n\
+                 verify check {{ assume {{ let s = Signal {{}} stutter }} assert {claim} }}"
+            );
+            let ir = super::super::tests::lower_source_file("global_safety.ab", &source);
+            let vctx = VerifyContext::from_ir(&ir);
+            let defs = defenv::DefEnv::from_ir(&ir);
+            let direct = TransitionSafetySpec::for_verify(&ir, &vctx, &ir.verifies[0], &defs)
+                .expect("direct safety projection");
+            let compiled = TransitionVerifySpec::for_verify(&ir, &vctx, &ir.verifies[0], &defs)
+                .expect("compiled verify projection");
+            for spec in [&direct, compiled.safety()] {
+                assert_eq!(
+                    super::super::temporal::contains_temporal(&spec.step_properties()[0]),
+                    retains_temporal,
+                    "{claim}: {:?}",
+                    spec.step_properties()[0]
+                );
+            }
+            // The monitor keeps the full formula, not the safety projection.
+            assert!(compiled.compiled_asserts()[0].contains_temporal());
         }
     }
 

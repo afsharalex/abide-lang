@@ -352,3 +352,70 @@ verify isolated {
         }
     }
 }
+
+#[test]
+fn cli_mixed_global_safety_conjunctions_have_identical_verdicts() {
+    let template = r"
+entity Item {
+  value: int = 0
+  action keep() { value' = value }
+}
+
+system Items(left: Store<Item>, right: Store<Item>, empty: Store<Item>) {
+  command keep() { choose i: Item where true { i.keep() } }
+}
+verify isolated {
+  assume {
+    store left: Item[2] store right: Item[1] store empty: Item[0]
+    let sys = Items { left: left, right: right, empty: empty }
+    stutter
+  }
+  assert CLAIM
+}
+";
+    let p = "(all l: Item in left | exists r: Item in right | r.value == l.value)";
+    for solver in ["cvc5", "z3"] {
+        for (q, kind) in [
+            ("not (exists e: Item in empty | true)", "proved"),
+            ("exists e: Item in empty | true", "counterexample"),
+        ] {
+            for claim in [
+                format!("always {p} and ({q})"),
+                format!("always ({p} and ({q}))"),
+                format!("({q}) and always always {p}"),
+            ] {
+                let report = verify_with_options(
+                    &template.replace("CLAIM", &claim),
+                    solver,
+                    &["--unbounded-only", "--ic3"],
+                );
+                assert_kind(&report, "isolated", kind);
+                if kind == "counterexample" {
+                    assert_eq!(report["results"][0]["replay"]["checked"], true, "{report}");
+                    assert_eq!(
+                        report["results"][0]["replay"]["property_violated"], true,
+                        "{report}"
+                    );
+                }
+            }
+        }
+
+        // A plain second conjunct is an invariant, not just an initial fact.
+        for claim in [
+            "always (all c: Counter | c.value <= 2) and (all c: Counter | c.value < 2)",
+            "always ((all c: Counter | c.value <= 2) and (all c: Counter | c.value < 2))",
+        ] {
+            let text = source("n + 1")
+                // A separately proved invariant supplies the helper's domain;
+                // it adds no guard and removes no transition from the model.
+                .replace(
+                    "unchanged: int = 41",
+                    "unchanged: int = 41\n  invariant nonnegative { value >= 0 }",
+                )
+                .replace("always all c: Counter in counters | c.value <= 2", claim);
+            let report = verify_with_options(&text, solver, &["--unbounded-only", "--ic3"]);
+            assert_kind(&report, "bounded", "counterexample");
+            assert_concrete_trace(&report, "bounded", 2, 2);
+        }
+    }
+}
