@@ -3,6 +3,60 @@ use std::process::{Command, ExitStatus};
 
 const SOURCE: &str = include_str!("../../abide-verify/tests/fixtures/adversarial/float_state.ab");
 
+fn collect_float_literal_values(json: &Value, out: &mut Vec<Value>) {
+    match json {
+        Value::Object(fields) => {
+            if fields.get("tag").and_then(Value::as_str) == Some("Float") {
+                if let Some(value) = fields.get("value") {
+                    out.push(value.clone());
+                }
+            }
+            for value in fields.values() {
+                collect_float_literal_values(value, out);
+            }
+        }
+        Value::Array(items) => {
+            for value in items {
+                collect_float_literal_values(value, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn cli_float_ir_export_preserves_infinity_without_losing_finite_numbers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("float_export.ab");
+    std::fs::write(
+        &path,
+        format!(
+            "fn huge(): float {{ {}.0f }}\nfn half(): float {{ 0.5f }}",
+            "9".repeat(400)
+        ),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("emit-ir")
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let mut literals = Vec::new();
+    collect_float_literal_values(&json, &mut literals);
+    assert_eq!(literals.len(), 2, "{json}");
+    assert!(
+        literals.contains(&serde_json::json!({
+            "binary64_bits": f64::INFINITY.to_bits().to_string()
+        })),
+        "{json}"
+    );
+    assert!(literals.contains(&serde_json::json!(0.5)), "{json}");
+    let _: abide::ir::types::IRProgram =
+        serde_json::from_value(json).expect("export must be readable");
+}
+
 fn verify_report(source: &str, solver: &str) -> (Value, ExitStatus) {
     verify_report_mode(source, solver, true)
 }

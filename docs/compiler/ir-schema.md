@@ -50,8 +50,12 @@ This is the serialized form of `IRProgram` from
 - In schema v2, real literal payloads use exact strings rather than JSON numbers:
   `{"tag":"Real","value":"0.0000009"}`. Values use decimal or integer strings
   where available, otherwise `numerator/denominator`. Consumers must parse these
-  as rationals, not binary floating point. Float literal payloads remain JSON
-  numbers. This change prevents large and small real values from rounding during
+  as rationals, not binary floating point. Finite float literal payloads remain
+  JSON numbers. Non-finite binary64 values use an exact bit payload, for example
+  `{"tag":"Float","value":{"binary64_bits":"9218868437227405312"}}`
+  for positive infinity. The bit string is the unsigned decimal representation
+  of all 64 IEEE bits; this also preserves NaN payloads. Such values are never
+  exported as `null`. This change prevents large and small real values from rounding during
   serialization. The verification report's top-level `version` remains `1`;
   witness real values were already strings, including solver rational syntax.
 - Optional source locations appear as:

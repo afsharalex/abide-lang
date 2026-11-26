@@ -32,7 +32,10 @@ mod float_transport {
     use serde::{Deserialize, Deserializer, Serializer};
 
     pub fn serialize<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
-        if super::TRANSPORT_ENCODING.with(std::cell::Cell::get) {
+        // JSON numbers cannot represent infinities or NaNs: serde_json would
+        // silently emit null. The existing exact-bit representation also works
+        // in public exports, while finite values retain their numeric shape.
+        if !value.is_finite() || super::TRANSPORT_ENCODING.with(std::cell::Cell::get) {
             use serde::ser::SerializeMap;
             let mut map = serializer.serialize_map(Some(1))?;
             map.serialize_entry("binary64_bits", &value.to_bits().to_string())?;
@@ -751,6 +754,32 @@ pub enum IRExpr {
 #[cfg(test)]
 mod operator_tests {
     use super::{IRBinOp, IRUnOp};
+
+    #[test]
+    fn public_float_literals_roundtrip_exact_special_values() {
+        for value in [
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+            f64::from_bits(0xfff8_0000_0000_0042),
+            -0.0,
+            0.0,
+            0.5,
+            f64::MIN_POSITIVE,
+        ] {
+            let encoded = serde_json::to_value(super::LitVal::Float { value }).unwrap();
+            assert!(!encoded["value"].is_null(), "lost {value}: {encoded}");
+            let super::LitVal::Float { value: decoded } =
+                serde_json::from_value(encoded.clone()).unwrap()
+            else {
+                panic!("lost float type");
+            };
+            assert_eq!(decoded.to_bits(), value.to_bits(), "{encoded}");
+            if value.is_finite() {
+                assert!(encoded["value"].is_number(), "finite export compatibility");
+            }
+        }
+    }
 
     #[test]
     fn canonical_binary_operator_names_roundtrip_through_display_and_parse() {
