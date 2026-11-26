@@ -5079,6 +5079,23 @@ fn supports_state_expr(
             )
         }
         IRExpr::Index { map, key, .. } => match map.as_ref() {
+            IRExpr::Var {
+                ty: IRType::Set { element },
+                ..
+            } if matches!(element.as_ref(), IRType::Entity { .. }) => {
+                // Store membership survives Boolean simplification independently
+                // of a quantifier guard. Evaluation requires an actual named range.
+                explicit_expr_type(key) == Some(element.as_ref())
+                    && supports_state_expr(
+                        key,
+                        current_system,
+                        system_fields,
+                        system_field_types,
+                        entity_specs,
+                        value_locals,
+                        slot_locals,
+                    )
+            }
             IRExpr::SetLit { elements, .. } => {
                 supports_state_expr(
                     key,
@@ -5702,24 +5719,24 @@ fn eval_expr(
 }
 
 fn eval_expr_with_store_ranges(
-    eval_ctx: ExplicitEvalCtx<'_, '_>,
+    ctx: ExplicitEvalCtx<'_, '_>,
     expr: &IRExpr,
 ) -> Result<ExplicitValue, String> {
-    let state = eval_ctx.state;
-    let current_system = eval_ctx.current_system;
-    let system_fields = eval_ctx.system_fields;
-    let entity_specs = eval_ctx.entity_specs;
-    let value_locals = eval_ctx.value_locals;
-    let slot_locals = eval_ctx.slot_locals;
+    let state = ctx.state;
+    let current_system = ctx.current_system;
+    let system_fields = ctx.system_fields;
+    let entity_specs = ctx.entity_specs;
+    let value_locals = ctx.value_locals;
+    let slot_locals = ctx.slot_locals;
     match expr {
         IRExpr::SeqLit { elements, .. } => elements
             .iter()
-            .map(|e| eval_expr_with_store_ranges(eval_ctx, e))
+            .map(|e| eval_expr_with_store_ranges(ctx, e))
             .collect::<Result<Vec<_>, _>>()
             .map(ExplicitValue::Seq),
         IRExpr::Index { map, key, .. } if is_sequence_expr(map) => sequence_index(
-            eval_expr_with_store_ranges(eval_ctx, map)?,
-            eval_expr_with_store_ranges(eval_ctx, key)?,
+            eval_expr_with_store_ranges(ctx, map)?,
+            eval_expr_with_store_ranges(ctx, key)?,
         ),
         IRExpr::Lit { value, .. } => match value {
             LitVal::Int { value } => Ok(ExplicitValue::Int(*value)),
@@ -5737,7 +5754,7 @@ fn eval_expr_with_store_ranges(
             ctor,
             args,
             ..
-        } => eval_ctor_value(eval_ctx, enum_name, ctor, args),
+        } => eval_ctor_value(ctx, enum_name, ctor, args),
         IRExpr::Var { name, .. } => {
             if let Some(value) = value_locals.get(name) {
                 return Ok(value.clone());
@@ -5781,15 +5798,7 @@ fn eval_expr_with_store_ranges(
                     );
                 }
             }
-            match eval_expr(
-                state,
-                expr,
-                current_system,
-                system_fields,
-                entity_specs,
-                value_locals,
-                slot_locals,
-            )? {
+            match eval_expr_with_store_ranges(ctx, expr)? {
                 ExplicitValue::Enum { fields, .. } => fields
                     .into_iter()
                     .find_map(|(name, value)| (name == *field).then_some(value))
@@ -5798,26 +5807,13 @@ fn eval_expr_with_store_ranges(
             }
         }
         IRExpr::Index { map, key, .. } => match map.as_ref() {
+            IRExpr::Var { .. } if store_reference(map).is_some() => {
+                eval_store_membership(ctx, map, key).map(ExplicitValue::Bool)
+            }
             IRExpr::SetLit { elements, .. } => {
-                let key = eval_expr(
-                    state,
-                    key,
-                    current_system,
-                    system_fields,
-                    entity_specs,
-                    value_locals,
-                    slot_locals,
-                )?;
+                let key = eval_expr_with_store_ranges(ctx, key)?;
                 for element in elements {
-                    let value = eval_expr(
-                        state,
-                        element,
-                        current_system,
-                        system_fields,
-                        entity_specs,
-                        value_locals,
-                        slot_locals,
-                    )?;
+                    let value = eval_expr_with_store_ranges(ctx, element)?;
                     if value == key {
                         return Ok(ExplicitValue::Bool(true));
                     }
@@ -5825,42 +5821,18 @@ fn eval_expr_with_store_ranges(
                 Ok(ExplicitValue::Bool(false))
             }
             IRExpr::MapLit { entries, .. } => {
-                let key = eval_expr(
-                    state,
-                    key,
-                    current_system,
-                    system_fields,
-                    entity_specs,
-                    value_locals,
-                    slot_locals,
-                )?;
+                let key = eval_expr_with_store_ranges(ctx, key)?;
                 for (entry_key, entry_value) in entries {
-                    let candidate = eval_expr(
-                        state,
-                        entry_key,
-                        current_system,
-                        system_fields,
-                        entity_specs,
-                        value_locals,
-                        slot_locals,
-                    )?;
+                    let candidate = eval_expr_with_store_ranges(ctx, entry_key)?;
                     if candidate == key {
-                        return eval_expr(
-                            state,
-                            entry_value,
-                            current_system,
-                            system_fields,
-                            entity_specs,
-                            value_locals,
-                            slot_locals,
-                        );
+                        return eval_expr_with_store_ranges(ctx, entry_value);
                     }
                 }
                 Err("map key not present in explicit-state Map literal".to_owned())
             }
-            IRExpr::SetComp { .. } => Ok(ExplicitValue::Bool(eval_setcomp_membership(
-                eval_ctx, map, key,
-            )?)),
+            IRExpr::SetComp { .. } => {
+                Ok(ExplicitValue::Bool(eval_setcomp_membership(ctx, map, key)?))
+            }
             _ => Err("unsupported expression in explicit-state fragment".to_owned()),
         },
         IRExpr::BinOp {
@@ -5872,24 +5844,8 @@ fn eval_expr_with_store_ranges(
                 && is_finite_set_expr(left)
                 && is_finite_set_expr(right)
             {
-                let left = eval_finite_set_values(
-                    state,
-                    left,
-                    current_system,
-                    system_fields,
-                    entity_specs,
-                    value_locals,
-                    slot_locals,
-                )?;
-                let right = eval_finite_set_values(
-                    state,
-                    right,
-                    current_system,
-                    system_fields,
-                    entity_specs,
-                    value_locals,
-                    slot_locals,
-                )?;
+                let left = eval_finite_set_values(ctx, left)?;
+                let right = eval_finite_set_values(ctx, right)?;
                 let equal = left == right;
                 return Ok(ExplicitValue::Bool(
                     if matches!(op.as_str(), "!=" | "OpNEq") {
@@ -5900,24 +5856,8 @@ fn eval_expr_with_store_ranges(
                 ));
             }
             if matches!(op.as_str(), "OpSetSubset" | "OpDisjoint") {
-                let left = eval_finite_set_literal_values(
-                    state,
-                    left,
-                    current_system,
-                    system_fields,
-                    entity_specs,
-                    value_locals,
-                    slot_locals,
-                )?;
-                let right = eval_finite_set_literal_values(
-                    state,
-                    right,
-                    current_system,
-                    system_fields,
-                    entity_specs,
-                    value_locals,
-                    slot_locals,
-                )?;
+                let left = eval_finite_set_literal_values(ctx, left)?;
+                let right = eval_finite_set_literal_values(ctx, right)?;
                 let result = match op.as_str() {
                     "OpSetSubset" => left.is_subset(&right),
                     "OpDisjoint" => left.is_disjoint(&right),
@@ -5925,15 +5865,7 @@ fn eval_expr_with_store_ranges(
                 };
                 return Ok(ExplicitValue::Bool(result));
             }
-            let left = eval_expr(
-                state,
-                left,
-                current_system,
-                system_fields,
-                entity_specs,
-                value_locals,
-                slot_locals,
-            )?;
+            let left = eval_expr_with_store_ranges(ctx, left)?;
             match (op.as_str(), &left) {
                 ("and" | "&&" | "OpAnd", ExplicitValue::Bool(false)) => {
                     return Ok(ExplicitValue::Bool(false))
@@ -5944,66 +5876,38 @@ fn eval_expr_with_store_ranges(
                 }
                 _ => {}
             }
-            let right = eval_expr(
-                state,
-                right,
-                current_system,
-                system_fields,
-                entity_specs,
-                value_locals,
-                slot_locals,
-            )?;
+            let right = eval_expr_with_store_ranges(ctx, right)?;
             eval_binop(op, left, right)
         }
         IRExpr::UnOp { op, operand, .. } => {
-            let value = eval_expr(
-                state,
-                operand,
-                current_system,
-                system_fields,
-                entity_specs,
-                value_locals,
-                slot_locals,
-            )?;
+            let value = eval_expr_with_store_ranges(ctx, operand)?;
             eval_unop(op, value)
         }
         IRExpr::Let { bindings, body, .. } => {
             let mut nested_value_locals = value_locals.clone();
             for binding in bindings {
-                let value = eval_expr(
-                    state,
+                let value = eval_expr_with_store_ranges(
+                    ExplicitEvalCtx {
+                        value_locals: &nested_value_locals,
+                        slot_locals,
+                        ..ctx
+                    },
                     &binding.expr,
-                    current_system,
-                    system_fields,
-                    entity_specs,
-                    &nested_value_locals,
-                    slot_locals,
                 )?;
                 nested_value_locals.insert(binding.name.clone(), value);
             }
-            eval_expr(
-                state,
+            eval_expr_with_store_ranges(
+                ExplicitEvalCtx {
+                    value_locals: &nested_value_locals,
+                    slot_locals,
+                    ..ctx
+                },
                 body,
-                current_system,
-                system_fields,
-                entity_specs,
-                &nested_value_locals,
-                slot_locals,
             )
         }
         IRExpr::Tuple { elements, .. } => elements
             .iter()
-            .map(|element| {
-                eval_expr(
-                    state,
-                    element,
-                    current_system,
-                    system_fields,
-                    entity_specs,
-                    value_locals,
-                    slot_locals,
-                )
-            })
+            .map(|element| eval_expr_with_store_ranges(ctx, element))
             .collect::<Result<Vec<_>, _>>()
             .map(ExplicitValue::Tuple),
         IRExpr::IfElse {
@@ -6012,15 +5916,7 @@ fn eval_expr_with_store_ranges(
             else_body,
             ..
         } => {
-            let condition = eval_expr(
-                state,
-                cond,
-                current_system,
-                system_fields,
-                entity_specs,
-                value_locals,
-                slot_locals,
-            )?;
+            let condition = eval_expr_with_store_ranges(ctx, cond)?;
             let selected = if expect_bool(condition)? {
                 then_body
             } else {
@@ -6028,55 +5924,31 @@ fn eval_expr_with_store_ranges(
                     .as_ref()
                     .ok_or_else(|| "unsupported expression in explicit-state fragment".to_owned())?
             };
-            eval_expr(
-                state,
-                selected,
-                current_system,
-                system_fields,
-                entity_specs,
-                value_locals,
-                slot_locals,
-            )
+            eval_expr_with_store_ranges(ctx, selected)
         }
         IRExpr::Forall {
             var, domain, body, ..
-        } => eval_quantifier(eval_ctx, var, domain, body, QuantifierMode::Forall),
+        } => eval_quantifier(ctx, var, domain, body, QuantifierMode::Forall),
         IRExpr::Exists {
             var, domain, body, ..
-        } => eval_quantifier(eval_ctx, var, domain, body, QuantifierMode::Exists),
+        } => eval_quantifier(ctx, var, domain, body, QuantifierMode::Exists),
         IRExpr::One {
             var, domain, body, ..
-        } => eval_quantifier(eval_ctx, var, domain, body, QuantifierMode::One),
+        } => eval_quantifier(ctx, var, domain, body, QuantifierMode::One),
         IRExpr::Lone {
             var, domain, body, ..
-        } => eval_quantifier(eval_ctx, var, domain, body, QuantifierMode::Lone),
+        } => eval_quantifier(ctx, var, domain, body, QuantifierMode::Lone),
         IRExpr::Choose {
             var,
             domain,
             predicate,
             ..
-        } => eval_choose(eval_ctx, var, domain, predicate.as_deref()),
-        IRExpr::Card { expr, .. } => Ok(ExplicitValue::Int(eval_cardinality_expr(
-            state,
-            expr,
-            current_system,
-            system_fields,
-            entity_specs,
-            value_locals,
-            slot_locals,
-        )?)),
+        } => eval_choose(ctx, var, domain, predicate.as_deref()),
+        IRExpr::Card { expr, .. } => Ok(ExplicitValue::Int(eval_cardinality_expr(ctx, expr)?)),
         IRExpr::Match {
             scrutinee, arms, ..
         } => {
-            let scrutinee_value = eval_expr(
-                state,
-                scrutinee,
-                current_system,
-                system_fields,
-                entity_specs,
-                value_locals,
-                slot_locals,
-            )?;
+            let scrutinee_value = eval_expr_with_store_ranges(ctx, scrutinee)?;
             for arm in arms {
                 if !pattern_matches(&scrutinee_value, &arm.pattern) {
                     continue;
@@ -6084,26 +5956,24 @@ fn eval_expr_with_store_ranges(
                 let arm_value_locals =
                     pattern_value_locals(value_locals, &arm.pattern, &scrutinee_value);
                 if let Some(guard) = &arm.guard {
-                    if !eval_bool_with_locals(
-                        state,
+                    if !eval_bool_with_store_ranges(
+                        ExplicitEvalCtx {
+                            value_locals: &arm_value_locals,
+                            slot_locals,
+                            ..ctx
+                        },
                         guard,
-                        current_system,
-                        system_fields,
-                        entity_specs,
-                        &arm_value_locals,
-                        slot_locals,
                     )? {
                         continue;
                     }
                 }
-                return eval_expr(
-                    state,
+                return eval_expr_with_store_ranges(
+                    ExplicitEvalCtx {
+                        value_locals: &arm_value_locals,
+                        slot_locals,
+                        ..ctx
+                    },
                     &arm.body,
-                    current_system,
-                    system_fields,
-                    entity_specs,
-                    &arm_value_locals,
-                    slot_locals,
                 );
             }
             Err("non-exhaustive match in explicit-state fragment".to_owned())
@@ -6112,14 +5982,59 @@ fn eval_expr_with_store_ranges(
     }
 }
 
+fn store_reference(expr: &IRExpr) -> Option<(&str, &str)> {
+    let IRExpr::Var {
+        name,
+        ty: IRType::Set { element },
+        ..
+    } = expr
+    else {
+        return None;
+    };
+    let IRType::Entity { name: entity } = element.as_ref() else {
+        return None;
+    };
+    Some((name, entity))
+}
+
+fn eval_store_membership(
+    ctx: ExplicitEvalCtx<'_, '_>,
+    store: &IRExpr,
+    key: &IRExpr,
+) -> Result<bool, String> {
+    let (name, entity) = store_reference(store)
+        .ok_or_else(|| "unsupported store reference in explicit-state fragment".to_owned())?;
+    let range = ctx
+        .store_ranges
+        .get(name)
+        .ok_or_else(|| format!("unknown explicit-state store `{name}`"))?;
+    let ExplicitValue::SlotRef(reference) = eval_expr_with_store_ranges(ctx, key)? else {
+        return Err("store membership requires an entity reference".to_owned());
+    };
+    if range.entity_type != entity || reference.entity() != entity {
+        return Err("store membership entity type mismatch".to_owned());
+    }
+    let entity_index = ctx
+        .entity_specs
+        .iter()
+        .position(|spec| spec.name == entity)
+        .ok_or_else(|| format!("unknown explicit-state entity `{entity}`"))?;
+    let slot = ctx
+        .state
+        .entity_slots
+        .get(entity_index)
+        .and_then(|slots| slots.get(reference.slot()))
+        .ok_or_else(|| "store membership reference is outside the entity pool".to_owned())?;
+    Ok(slot.active
+        && reference
+            .slot()
+            .checked_sub(range.start_slot)
+            .is_some_and(|offset| offset < range.slot_count))
+}
+
 fn eval_finite_set_literal_values(
-    state: &ExplicitState,
+    ctx: ExplicitEvalCtx<'_, '_>,
     expr: &IRExpr,
-    current_system: Option<&str>,
-    system_fields: &HashMap<String, usize>,
-    entity_specs: &[ExplicitEntitySpec<'_>],
-    value_locals: &HashMap<String, ExplicitValue>,
-    slot_locals: &HashMap<String, ExplicitSlotBinding>,
 ) -> Result<HashSet<ExplicitValue>, String> {
     let elements = match expr {
         IRExpr::SetLit { elements, .. } | IRExpr::SeqLit { elements, .. } => elements,
@@ -6127,15 +6042,7 @@ fn eval_finite_set_literal_values(
     };
     let mut values = HashSet::new();
     for element in elements {
-        values.insert(eval_expr(
-            state,
-            element,
-            current_system,
-            system_fields,
-            entity_specs,
-            value_locals,
-            slot_locals,
-        )?);
+        values.insert(eval_expr_with_store_ranges(ctx, element)?);
     }
     Ok(values)
 }
@@ -6155,24 +6062,13 @@ fn is_finite_set_expr(expr: &IRExpr) -> bool {
 }
 
 fn eval_finite_set_values(
-    state: &ExplicitState,
+    ctx: ExplicitEvalCtx<'_, '_>,
     expr: &IRExpr,
-    current_system: Option<&str>,
-    system_fields: &HashMap<String, usize>,
-    entity_specs: &[ExplicitEntitySpec<'_>],
-    value_locals: &HashMap<String, ExplicitValue>,
-    slot_locals: &HashMap<String, ExplicitSlotBinding>,
 ) -> Result<HashSet<ExplicitValue>, String> {
+    let value_locals = ctx.value_locals;
+    let slot_locals = ctx.slot_locals;
     match expr {
-        IRExpr::SetLit { .. } | IRExpr::SeqLit { .. } => eval_finite_set_literal_values(
-            state,
-            expr,
-            current_system,
-            system_fields,
-            entity_specs,
-            value_locals,
-            slot_locals,
-        ),
+        IRExpr::SetLit { .. } | IRExpr::SeqLit { .. } => eval_finite_set_literal_values(ctx, expr),
         IRExpr::UnOp { op, operand, .. }
             if op == "OpMapDomain" && matches!(operand.as_ref(), IRExpr::MapLit { .. }) =>
         {
@@ -6181,15 +6077,7 @@ fn eval_finite_set_values(
             };
             let mut values = HashSet::new();
             for (key, _) in entries {
-                values.insert(eval_expr(
-                    state,
-                    key,
-                    current_system,
-                    system_fields,
-                    entity_specs,
-                    value_locals,
-                    slot_locals,
-                )?);
+                values.insert(eval_expr_with_store_ranges(ctx, key)?);
             }
             Ok(values)
         }
@@ -6204,35 +6092,25 @@ fn eval_finite_set_values(
             let mut values = HashSet::new();
             match (domain, source.as_deref()) {
                 (_, Some(source)) if is_finite_set_expr(source) => {
-                    for value in eval_finite_set_values(
-                        state,
-                        source,
-                        current_system,
-                        system_fields,
-                        entity_specs,
-                        value_locals,
-                        slot_locals,
-                    )? {
+                    for value in eval_finite_set_values(ctx, source)? {
                         let mut nested_values = value_locals.clone();
                         nested_values.insert(var.clone(), value.clone());
-                        if eval_bool_with_locals(
-                            state,
+                        if eval_bool_with_store_ranges(
+                            ExplicitEvalCtx {
+                                value_locals: &nested_values,
+                                slot_locals,
+                                ..ctx
+                            },
                             filter,
-                            current_system,
-                            system_fields,
-                            entity_specs,
-                            &nested_values,
-                            slot_locals,
                         )? {
                             let projected = if let Some(projection) = projection {
-                                eval_expr(
-                                    state,
+                                eval_expr_with_store_ranges(
+                                    ExplicitEvalCtx {
+                                        value_locals: &nested_values,
+                                        slot_locals,
+                                        ..ctx
+                                    },
                                     projection,
-                                    current_system,
-                                    system_fields,
-                                    entity_specs,
-                                    &nested_values,
-                                    slot_locals,
                                 )?
                             } else {
                                 value
@@ -6255,8 +6133,6 @@ fn eval_setcomp_membership(
     key: &IRExpr,
 ) -> Result<bool, String> {
     let state = ctx.state;
-    let current_system = ctx.current_system;
-    let system_fields = ctx.system_fields;
     let entity_specs = ctx.entity_specs;
     let value_locals = ctx.value_locals;
     let slot_locals = ctx.slot_locals;
@@ -6271,47 +6147,29 @@ fn eval_setcomp_membership(
     else {
         return Err("unsupported expression in explicit-state fragment".to_owned());
     };
-    let key = eval_expr(
-        state,
-        key,
-        current_system,
-        system_fields,
-        entity_specs,
-        value_locals,
-        slot_locals,
-    )?;
+    let key = eval_expr_with_store_ranges(ctx, key)?;
 
     match (domain, source.as_deref()) {
         (_, Some(source)) if is_finite_set_expr(source) => {
-            for value in eval_finite_set_values(
-                state,
-                source,
-                current_system,
-                system_fields,
-                entity_specs,
-                value_locals,
-                slot_locals,
-            )? {
+            for value in eval_finite_set_values(ctx, source)? {
                 let mut nested_values = value_locals.clone();
                 nested_values.insert(var.clone(), value.clone());
-                if eval_bool_with_locals(
-                    state,
+                if eval_bool_with_store_ranges(
+                    ExplicitEvalCtx {
+                        value_locals: &nested_values,
+                        slot_locals,
+                        ..ctx
+                    },
                     filter,
-                    current_system,
-                    system_fields,
-                    entity_specs,
-                    &nested_values,
-                    slot_locals,
                 )? {
                     let member = if let Some(projection) = projection {
-                        eval_expr(
-                            state,
+                        eval_expr_with_store_ranges(
+                            ExplicitEvalCtx {
+                                value_locals: &nested_values,
+                                slot_locals,
+                                ..ctx
+                            },
                             projection,
-                            current_system,
-                            system_fields,
-                            entity_specs,
-                            &nested_values,
-                            slot_locals,
                         )?
                     } else {
                         value
@@ -6336,24 +6194,22 @@ fn eval_setcomp_membership(
                 }
                 let mut nested_slots = slot_locals.clone();
                 nested_slots.insert(var.clone(), ExplicitSlotBinding { entity_index, slot });
-                if eval_bool_with_locals(
-                    state,
+                if eval_bool_with_store_ranges(
+                    ExplicitEvalCtx {
+                        value_locals,
+                        slot_locals: &nested_slots,
+                        ..ctx
+                    },
                     filter,
-                    current_system,
-                    system_fields,
-                    entity_specs,
-                    value_locals,
-                    &nested_slots,
                 )? {
                     let member = if let Some(projection) = projection {
-                        eval_expr(
-                            state,
+                        eval_expr_with_store_ranges(
+                            ExplicitEvalCtx {
+                                value_locals,
+                                slot_locals: &nested_slots,
+                                ..ctx
+                            },
                             projection,
-                            current_system,
-                            system_fields,
-                            entity_specs,
-                            value_locals,
-                            &nested_slots,
                         )?
                     } else {
                         ExplicitValue::SlotRef(op::EntitySlotRef::new(name.clone(), slot))
@@ -6370,24 +6226,22 @@ fn eval_setcomp_membership(
             {
                 let mut nested_values = value_locals.clone();
                 nested_values.insert(var.clone(), value.clone());
-                if eval_bool_with_locals(
-                    state,
+                if eval_bool_with_store_ranges(
+                    ExplicitEvalCtx {
+                        value_locals: &nested_values,
+                        slot_locals,
+                        ..ctx
+                    },
                     filter,
-                    current_system,
-                    system_fields,
-                    entity_specs,
-                    &nested_values,
-                    slot_locals,
                 )? {
                     let member = if let Some(projection) = projection {
-                        eval_expr(
-                            state,
+                        eval_expr_with_store_ranges(
+                            ExplicitEvalCtx {
+                                value_locals: &nested_values,
+                                slot_locals,
+                                ..ctx
+                            },
                             projection,
-                            current_system,
-                            system_fields,
-                            entity_specs,
-                            &nested_values,
-                            slot_locals,
                         )?
                     } else {
                         value
@@ -6404,26 +6258,13 @@ fn eval_setcomp_membership(
     Ok(false)
 }
 
-fn eval_cardinality_expr(
-    state: &ExplicitState,
-    expr: &IRExpr,
-    current_system: Option<&str>,
-    system_fields: &HashMap<String, usize>,
-    entity_specs: &[ExplicitEntitySpec<'_>],
-    value_locals: &HashMap<String, ExplicitValue>,
-    slot_locals: &HashMap<String, ExplicitSlotBinding>,
-) -> Result<i64, String> {
+fn eval_cardinality_expr(ctx: ExplicitEvalCtx<'_, '_>, expr: &IRExpr) -> Result<i64, String> {
+    let state = ctx.state;
+    let entity_specs = ctx.entity_specs;
+    let value_locals = ctx.value_locals;
+    let slot_locals = ctx.slot_locals;
     if is_sequence_expr(expr) {
-        let ExplicitValue::Seq(values) = eval_expr(
-            state,
-            expr,
-            current_system,
-            system_fields,
-            entity_specs,
-            value_locals,
-            slot_locals,
-        )?
-        else {
+        let ExplicitValue::Seq(values) = eval_expr_with_store_ranges(ctx, expr)? else {
             return Err("expected sequence for cardinality".to_owned());
         };
         return i64::try_from(values.len())
@@ -6433,15 +6274,7 @@ fn eval_cardinality_expr(
         IRExpr::SetLit { elements, .. } => {
             let mut unique = HashSet::new();
             for element in elements {
-                unique.insert(eval_expr(
-                    state,
-                    element,
-                    current_system,
-                    system_fields,
-                    entity_specs,
-                    value_locals,
-                    slot_locals,
-                )?);
+                unique.insert(eval_expr_with_store_ranges(ctx, element)?);
             }
             // abide-audit: allow-silent-fallback -- bounded count or slot conversion intentionally collapses invalid capacity to zero
             Ok(i64::try_from(unique.len()).unwrap_or(0))
@@ -6451,15 +6284,7 @@ fn eval_cardinality_expr(
         IRExpr::MapLit { entries, .. } => {
             let mut unique = HashSet::new();
             for (key, _) in entries {
-                unique.insert(eval_expr(
-                    state,
-                    key,
-                    current_system,
-                    system_fields,
-                    entity_specs,
-                    value_locals,
-                    slot_locals,
-                )?);
+                unique.insert(eval_expr_with_store_ranges(ctx, key)?);
             }
             // abide-audit: allow-silent-fallback -- bounded count or slot conversion intentionally collapses invalid capacity to zero
             Ok(i64::try_from(unique.len()).unwrap_or(0))
@@ -6475,35 +6300,25 @@ fn eval_cardinality_expr(
             let mut unique = HashSet::new();
             match (domain, source.as_deref()) {
                 (_, Some(source)) if is_finite_set_expr(source) => {
-                    for value in eval_finite_set_values(
-                        state,
-                        source,
-                        current_system,
-                        system_fields,
-                        entity_specs,
-                        value_locals,
-                        slot_locals,
-                    )? {
+                    for value in eval_finite_set_values(ctx, source)? {
                         let mut nested_values = value_locals.clone();
                         nested_values.insert(var.clone(), value.clone());
-                        if eval_bool_with_locals(
-                            state,
+                        if eval_bool_with_store_ranges(
+                            ExplicitEvalCtx {
+                                value_locals: &nested_values,
+                                slot_locals,
+                                ..ctx
+                            },
                             filter,
-                            current_system,
-                            system_fields,
-                            entity_specs,
-                            &nested_values,
-                            slot_locals,
                         )? {
                             let key = if let Some(projection) = projection {
-                                eval_expr(
-                                    state,
+                                eval_expr_with_store_ranges(
+                                    ExplicitEvalCtx {
+                                        value_locals: &nested_values,
+                                        slot_locals,
+                                        ..ctx
+                                    },
                                     projection,
-                                    current_system,
-                                    system_fields,
-                                    entity_specs,
-                                    &nested_values,
-                                    slot_locals,
                                 )?
                             } else {
                                 value
@@ -6527,24 +6342,22 @@ fn eval_cardinality_expr(
                         let mut nested_slots = slot_locals.clone();
                         nested_slots
                             .insert(var.clone(), ExplicitSlotBinding { entity_index, slot });
-                        if eval_bool_with_locals(
-                            state,
+                        if eval_bool_with_store_ranges(
+                            ExplicitEvalCtx {
+                                value_locals,
+                                slot_locals: &nested_slots,
+                                ..ctx
+                            },
                             filter,
-                            current_system,
-                            system_fields,
-                            entity_specs,
-                            value_locals,
-                            &nested_slots,
                         )? {
                             let key = if let Some(projection) = projection {
-                                eval_expr(
-                                    state,
+                                eval_expr_with_store_ranges(
+                                    ExplicitEvalCtx {
+                                        value_locals,
+                                        slot_locals: &nested_slots,
+                                        ..ctx
+                                    },
                                     projection,
-                                    current_system,
-                                    system_fields,
-                                    entity_specs,
-                                    value_locals,
-                                    &nested_slots,
                                 )?
                             } else {
                                 ExplicitValue::SlotRef(op::EntitySlotRef::new(name.clone(), slot))
@@ -6559,24 +6372,22 @@ fn eval_cardinality_expr(
                     })? {
                         let mut nested_values = value_locals.clone();
                         nested_values.insert(var.clone(), value.clone());
-                        if eval_bool_with_locals(
-                            state,
+                        if eval_bool_with_store_ranges(
+                            ExplicitEvalCtx {
+                                value_locals: &nested_values,
+                                slot_locals,
+                                ..ctx
+                            },
                             filter,
-                            current_system,
-                            system_fields,
-                            entity_specs,
-                            &nested_values,
-                            slot_locals,
                         )? {
                             let key = if let Some(projection) = projection {
-                                eval_expr(
-                                    state,
+                                eval_expr_with_store_ranges(
+                                    ExplicitEvalCtx {
+                                        value_locals: &nested_values,
+                                        slot_locals,
+                                        ..ctx
+                                    },
                                     projection,
-                                    current_system,
-                                    system_fields,
-                                    entity_specs,
-                                    &nested_values,
-                                    slot_locals,
                                 )?
                             } else {
                                 value
@@ -6604,25 +6415,10 @@ fn eval_ctor_value(
     ctor: &str,
     args: &[(String, IRExpr)],
 ) -> Result<ExplicitValue, String> {
-    let state = ctx.state;
-    let current_system = ctx.current_system;
-    let system_fields = ctx.system_fields;
-    let entity_specs = ctx.entity_specs;
-    let value_locals = ctx.value_locals;
-    let slot_locals = ctx.slot_locals;
     let fields = args
         .iter()
         .map(|(name, expr)| {
-            eval_expr(
-                state,
-                expr,
-                current_system,
-                system_fields,
-                entity_specs,
-                value_locals,
-                slot_locals,
-            )
-            .map(|value| (name.clone(), value))
+            eval_expr_with_store_ranges(ctx, expr).map(|value| (name.clone(), value))
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(ExplicitValue::Enum {
@@ -6719,7 +6515,7 @@ fn quantifier_bindings_for_body<'a>(
         QuantifierMode::Exists | QuantifierMode::One | QuantifierMode::Lone => "OpAnd",
     };
     let Some((range, guarded_body)) =
-        explicit_store_scoped_quantifier_body(ctx.store_ranges, var, entity_name, body, guard_op)
+        explicit_store_scoped_quantifier_body(ctx, var, entity_name, body, guard_op)
     else {
         return quantifier_bindings(
             ctx.state,
@@ -6751,13 +6547,14 @@ fn quantifier_bindings_for_body<'a>(
     Ok((bindings, guarded_body))
 }
 
-fn explicit_store_scoped_quantifier_body<'a>(
-    store_ranges: &HashMap<String, VerifyStoreRange>,
+/// Recognize only the typed membership guard emitted by a store-qualified
+/// binder. Other predicates retain their ordinary expression validation.
+fn store_scoped_quantifier_body<'a>(
     var: &str,
     entity_name: &str,
     body: &'a IRExpr,
     guard_op: &str,
-) -> Option<(std::ops::Range<usize>, &'a IRExpr)> {
+) -> Option<(&'a str, &'a IRExpr)> {
     let IRExpr::BinOp {
         op, left, right, ..
     } = body
@@ -6771,24 +6568,46 @@ fn explicit_store_scoped_quantifier_body<'a>(
         return None;
     };
     let IRExpr::Var {
-        name: store_name, ..
+        name: store_name,
+        ty: IRType::Set { element },
+        ..
     } = map.as_ref()
     else {
         return None;
     };
-    let IRExpr::Var { name: key_var, .. } = key.as_ref() else {
-        return None;
-    };
-    if key_var != var {
+    if !matches!(element.as_ref(), IRType::Entity { name } if name == entity_name) {
         return None;
     }
-    let range = store_ranges.get(store_name)?;
+    let IRExpr::Var {
+        name: key_var,
+        ty: IRType::Entity { name: key_entity },
+        ..
+    } = key.as_ref()
+    else {
+        return None;
+    };
+    if key_var != var || key_entity != entity_name {
+        return None;
+    }
+    Some((store_name, right.as_ref()))
+}
+
+fn explicit_store_scoped_quantifier_body<'a>(
+    ctx: ExplicitEvalCtx<'_, '_>,
+    var: &str,
+    entity_name: &str,
+    body: &'a IRExpr,
+    guard_op: &str,
+) -> Option<(std::ops::Range<usize>, &'a IRExpr)> {
+    let (store_name, guarded_body) =
+        store_scoped_quantifier_body(var, entity_name, body, guard_op)?;
+    let range = ctx.store_ranges.get(store_name)?;
     if range.entity_type != entity_name {
         return None;
     }
     Some((
         range.start_slot..range.start_slot.saturating_add(range.slot_count),
-        right.as_ref(),
+        guarded_body,
     ))
 }
 
@@ -6799,8 +6618,6 @@ fn eval_choose(
     predicate: Option<&IRExpr>,
 ) -> Result<ExplicitValue, String> {
     let state = ctx.state;
-    let current_system = ctx.current_system;
-    let system_fields = ctx.system_fields;
     let entity_specs = ctx.entity_specs;
     let value_locals = ctx.value_locals;
     let slot_locals = ctx.slot_locals;
@@ -6816,14 +6633,13 @@ fn eval_choose(
             })
         });
         let predicate_holds = match predicate {
-            Some(pred) => eval_bool_with_locals(
-                state,
+            Some(pred) => eval_bool_with_store_ranges(
+                ExplicitEvalCtx {
+                    value_locals: &nested_values,
+                    slot_locals: &nested_slots,
+                    ..ctx
+                },
                 pred,
-                current_system,
-                system_fields,
-                entity_specs,
-                &nested_values,
-                &nested_slots,
             )?,
             None => true,
         };
@@ -7791,6 +7607,311 @@ mod tests {
         IRUpdate, IRVariant,
     };
     use crate::verify::unsupported_corpus;
+
+    fn store_quantifier(mode: QuantifierMode, store: &str, body: IRExpr) -> IRExpr {
+        let domain = IRType::Entity {
+            name: "Task".to_owned(),
+        };
+        let guard = IRExpr::Index {
+            map: Box::new(var(
+                store,
+                IRType::Set {
+                    element: Box::new(domain.clone()),
+                },
+            )),
+            key: Box::new(var("t", domain.clone())),
+            ty: IRType::Bool,
+            span: None,
+        };
+        let body = Box::new(bin(
+            if matches!(mode, QuantifierMode::Forall) {
+                "OpImplies"
+            } else {
+                "OpAnd"
+            },
+            guard,
+            body,
+        ));
+        match mode {
+            QuantifierMode::Forall => IRExpr::Forall {
+                var: "t".to_owned(),
+                domain,
+                body,
+                span: None,
+            },
+            QuantifierMode::Exists => IRExpr::Exists {
+                var: "t".to_owned(),
+                domain,
+                body,
+                span: None,
+            },
+            QuantifierMode::One => IRExpr::One {
+                var: "t".to_owned(),
+                domain,
+                body,
+                span: None,
+            },
+            QuantifierMode::Lone => IRExpr::Lone {
+                var: "t".to_owned(),
+                domain,
+                body,
+                span: None,
+            },
+        }
+    }
+
+    #[test]
+    fn explicit_validator_accepts_store_qualified_entity_quantifiers() {
+        let specs = vec![entity_spec()];
+        for mode in [
+            QuantifierMode::Forall,
+            QuantifierMode::Exists,
+            QuantifierMode::One,
+            QuantifierMode::Lone,
+        ] {
+            let expr = store_quantifier(mode, "right", bool_lit(true));
+            assert!(
+                supports_state_expr(
+                    &expr,
+                    None,
+                    &HashMap::new(),
+                    &HashMap::new(),
+                    &specs,
+                    &HashSet::new(),
+                    &HashMap::new()
+                ),
+                "store-qualified binder rejected: {expr:?}"
+            );
+        }
+    }
+
+    fn quantifier_wrappers(expr: &IRExpr) -> Vec<IRExpr> {
+        vec![
+            expr.clone(),
+            bin("OpAnd", bool_lit(true), expr.clone()),
+            IRExpr::UnOp {
+                op: "OpNot".to_owned(),
+                ty: IRType::Bool,
+                span: None,
+                operand: Box::new(IRExpr::UnOp {
+                    op: "OpNot".to_owned(),
+                    ty: IRType::Bool,
+                    span: None,
+                    operand: Box::new(expr.clone()),
+                }),
+            },
+            IRExpr::IfElse {
+                cond: Box::new(bool_lit(true)),
+                then_body: Box::new(expr.clone()),
+                else_body: Some(Box::new(bool_lit(false))),
+                span: None,
+            },
+            IRExpr::Let {
+                bindings: vec![crate::ir::types::LetBinding {
+                    name: "q".to_owned(),
+                    ty: IRType::Bool,
+                    expr: expr.clone(),
+                }],
+                body: Box::new(var("q", IRType::Bool)),
+                span: None,
+            },
+            IRExpr::Match {
+                scrutinee: Box::new(bool_lit(true)),
+                arms: vec![IRMatchArm {
+                    pattern: IRPattern::PWild,
+                    guard: Some(bool_lit(true)),
+                    body: expr.clone(),
+                }],
+                span: None,
+            },
+        ]
+    }
+
+    fn store_quantifier_fixture() -> (
+        ExplicitState,
+        Vec<ExplicitEntitySpec<'static>>,
+        HashMap<String, VerifyStoreRange>,
+    ) {
+        let mut spec = entity_spec();
+        spec.slot_count = 4;
+        let specs = vec![spec];
+        let state = ExplicitState {
+            system_values: vec![],
+            entity_slots: vec![vec![
+                ExplicitEntitySlotState {
+                    active: true,
+                    values: vec![ExplicitValue::Bool(false)],
+                },
+                ExplicitEntitySlotState {
+                    active: false,
+                    values: vec![ExplicitValue::Bool(false)],
+                },
+                ExplicitEntitySlotState {
+                    active: true,
+                    values: vec![ExplicitValue::Bool(true)],
+                },
+                ExplicitEntitySlotState {
+                    active: false,
+                    values: vec![ExplicitValue::Bool(false)],
+                },
+            ]],
+        };
+        let stores = HashMap::from([
+            (
+                "left".to_owned(),
+                VerifyStoreRange {
+                    entity_type: "Task".to_owned(),
+                    start_slot: 0,
+                    min_active: 1,
+                    slot_count: 2,
+                },
+            ),
+            (
+                "right".to_owned(),
+                VerifyStoreRange {
+                    entity_type: "Task".to_owned(),
+                    start_slot: 2,
+                    min_active: 1,
+                    slot_count: 2,
+                },
+            ),
+        ]);
+        (state, specs, stores)
+    }
+
+    #[test]
+    fn nested_store_quantifiers_keep_ranges_and_active_members() {
+        let (state, specs, stores) = store_quantifier_fixture();
+        let fields = HashMap::new();
+        let values = HashMap::new();
+        let slots = HashMap::new();
+        let ctx = ExplicitEvalCtx {
+            state: &state,
+            current_system: None,
+            system_fields: &fields,
+            entity_specs: &specs,
+            store_ranges: &stores,
+            value_locals: &values,
+            slot_locals: &slots,
+        };
+        let field = IRExpr::Field {
+            expr: Box::new(var(
+                "t",
+                IRType::Entity {
+                    name: "Task".to_owned(),
+                },
+            )),
+            field: "active".to_owned(),
+            ty: IRType::Bool,
+            span: None,
+        };
+        for (expr, expected) in [
+            (
+                store_quantifier(QuantifierMode::Forall, "right", field.clone()),
+                true,
+            ),
+            (
+                store_quantifier(QuantifierMode::Forall, "left", field.clone()),
+                false,
+            ),
+            (
+                store_quantifier(QuantifierMode::Exists, "right", field.clone()),
+                true,
+            ),
+            (
+                store_quantifier(QuantifierMode::Exists, "left", field),
+                false,
+            ),
+            (
+                store_quantifier(QuantifierMode::One, "right", bool_lit(true)),
+                true,
+            ),
+            (
+                store_quantifier(QuantifierMode::Lone, "right", bool_lit(true)),
+                true,
+            ),
+            (
+                store_quantifier(QuantifierMode::One, "right", bool_lit(false)),
+                false,
+            ),
+        ] {
+            for wrapped in quantifier_wrappers(&expr) {
+                assert_eq!(
+                    eval_expr_with_store_ranges(ctx, &wrapped),
+                    Ok(ExplicitValue::Bool(expected)),
+                    "{wrapped:?}"
+                );
+            }
+        }
+        let unknown = store_quantifier(QuantifierMode::Forall, "missing", bool_lit(true));
+        assert!(
+            eval_expr_with_store_ranges(ctx, &unknown).is_err(),
+            "unknown stores must not become the global domain"
+        );
+    }
+
+    #[test]
+    fn explicit_store_membership_survives_guard_simplification() {
+        let (state, specs, mut stores) = store_quantifier_fixture();
+        stores.insert(
+            "empty".to_owned(),
+            VerifyStoreRange {
+                entity_type: "Task".to_owned(),
+                start_slot: 4,
+                min_active: 0,
+                slot_count: 0,
+            },
+        );
+        let fields = HashMap::new();
+        let values = HashMap::new();
+        for (store, slot, expected) in [
+            ("right", 2, true),
+            ("left", 2, false),
+            ("empty", 2, false),
+            ("right", 3, false),
+        ] {
+            let slots = HashMap::from([(
+                "t".to_owned(),
+                ExplicitSlotBinding {
+                    entity_index: 0,
+                    slot,
+                },
+            )]);
+            let ctx = ExplicitEvalCtx {
+                state: &state,
+                current_system: None,
+                system_fields: &fields,
+                entity_specs: &specs,
+                store_ranges: &stores,
+                value_locals: &values,
+                slot_locals: &slots,
+            };
+            let IRExpr::Exists { body, .. } =
+                store_quantifier(QuantifierMode::Exists, store, bool_lit(true))
+            else {
+                unreachable!()
+            };
+            let IRExpr::BinOp {
+                left: membership, ..
+            } = *body
+            else {
+                unreachable!()
+            };
+            assert_eq!(
+                eval_expr_with_store_ranges(ctx, &membership),
+                Ok(ExplicitValue::Bool(expected))
+            );
+            assert!(supports_state_expr(
+                &membership,
+                None,
+                &fields,
+                &HashMap::new(),
+                &specs,
+                &HashSet::new(),
+                &HashMap::from([("t".to_owned(), 0)])
+            ));
+        }
+    }
 
     fn sequence_literal(values: &[i64]) -> IRExpr {
         IRExpr::SeqLit {

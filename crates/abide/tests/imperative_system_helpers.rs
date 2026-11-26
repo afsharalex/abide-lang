@@ -166,8 +166,7 @@ fn cli_helper_call_domains_respect_guards_and_reachable_prefixes() {
         assert_kind(&report, "bounded", "checked");
         assert_kind(&report, "one_tick", "scene_pass");
 
-        // Unbounded routes accept entity quantification; the equivalent
-        // store-qualified binder is currently bounded-only. There is one store.
+        // This fixture has one store; named-store parity is checked separately.
         let proof_source = source("n + 1").replace("all c: Counter in counters", "all c: Counter");
         let unbounded = verify_with_options(&proof_source, solver, &["--unbounded-only", "--ic3"]);
         assert_kind(&unbounded, "bounded", "unprovable");
@@ -287,6 +286,69 @@ fn cli_partial_or_admitted_contracts_do_not_define_transitions() {
             let report = verify(text, solver);
             assert_kind(&report, "bounded", "unprovable");
             assert_kind(&report, "one_tick", "verification_error");
+        }
+    }
+}
+
+#[test]
+fn cli_unbounded_store_qualified_invariants_match_entity_scope() {
+    let original =
+        source("n + 1").replace("requires value < 2", "requires value >= 0 and value < 2");
+    for solver in ["z3", "cvc5"] {
+        for text in [original.clone(), original.replace(" in counters |", " |")] {
+            let report = verify_with_options(&text, solver, &["--unbounded-only", "--ic3"]);
+            assert_kind(&report, "bounded", "proved");
+            let mutant = text.replace("c.value <= 2", "c.value < 2");
+            let report = verify_with_options(&mutant, solver, &["--unbounded-only", "--ic3"]);
+            assert_kind(&report, "bounded", "counterexample");
+            assert_concrete_trace(&report, "bounded", 2, 2);
+        }
+    }
+}
+
+#[test]
+fn cli_unbounded_quantifiers_preserve_named_store_ranges() {
+    let template = r"
+entity Item {
+  value: int = 0
+  action keep() { value' = value }
+}
+system Items(left: Store<Item>, right: Store<Item>, empty: Store<Item>) {
+  command keep() { choose i: Item where true { i.keep() } }
+}
+verify isolated {
+  assume {
+    store left: Item[2] store right: Item[1] store empty: Item[0]
+    let sys = Items { left: left, right: right, empty: empty }
+    stutter
+  }
+  assert always (CLAIM)
+}
+";
+    for solver in ["z3", "cvc5"] {
+        for (claim, kind) in [
+            ("one i: Item in right | i.value == 0", "proved"),
+            ("lone i: Item in right | true", "proved"),
+            ("one i: Item in left | true", "counterexample"),
+            ("lone i: Item in left | true", "counterexample"),
+            ("exists i: Item in empty | true", "counterexample"),
+            ("all i: Item in empty | false", "proved"),
+            ("(all l: Item in left | exists r: Item in right | r.value == l.value) and not (exists e: Item in empty | true)", "proved"),
+            ("all l: Item in left | exists e: Item in empty | e.value == l.value", "counterexample"),
+        ] {
+            for text in [
+                template.to_owned(),
+                template.replace("store left: Item[2] store right: Item[1]", "store right: Item[1] store left: Item[2]"),
+            ] {
+                let report = verify_with_options(&text.replace("CLAIM", claim), solver, &["--unbounded-only", "--ic3"]);
+                assert_eq!(report["results"][0]["kind"], kind, "{solver}: {claim}\n{text}\n{report}");
+                if kind == "counterexample" {
+                    let result = &report["results"][0];
+                    assert_eq!(result["replay"]["checked"], true, "{result}");
+                    assert_eq!(result["replay"]["property_violated"], true, "{result}");
+                    assert_eq!(result["replay"]["steps"], 0, "{result}");
+                }
+            }
         }
     }
 }
