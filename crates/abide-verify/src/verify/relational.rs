@@ -179,6 +179,24 @@ enum RelSnapshotExpr {
     Not(Box<RelSnapshotExpr>),
 }
 
+impl RelSnapshotExpr {
+    fn supports_operational_smt(&self) -> bool {
+        match self {
+            Self::Bool(_)
+            | Self::Exists { .. }
+            | Self::Forall { .. }
+            | Self::ScopedQuantified { .. } => true,
+            Self::And(left, right) | Self::Or(left, right) => {
+                left.supports_operational_smt() && right.supports_operational_smt()
+            }
+            Self::Not(inner) => inner.supports_operational_smt(),
+            Self::StoreExtentSubset { .. }
+            | Self::FieldRelationSubset { .. }
+            | Self::RelationSubset { .. } => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 enum RelStateRef {
     Current,
@@ -364,6 +382,7 @@ struct RelationalVerifyObligation<'a> {
     sat: SatInstance,
     entity_states: HashMap<String, EntityStateEncoding>,
     bound: usize,
+    operational_smt_properties: bool,
 }
 
 impl<'a> RelationalSceneObligation<'a> {
@@ -1010,6 +1029,9 @@ impl<'a> RelationalVerifyObligation<'a> {
             sat,
             entity_states,
             bound,
+            operational_smt_properties: assertions
+                .iter()
+                .all(RelSnapshotExpr::supports_operational_smt),
         }))
     }
 
@@ -1019,6 +1041,7 @@ impl<'a> RelationalVerifyObligation<'a> {
             sat,
             entity_states,
             bound,
+            operational_smt_properties: _,
         } = self;
         let start = Instant::now();
         let elapsed = || start.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
@@ -1043,7 +1066,9 @@ impl<'a> RelationalVerifyObligation<'a> {
                         bound,
                     )
                     .map(Some),
-                    WitnessSemantics::Operational => Ok(None),
+                    WitnessSemantics::Operational => Err(
+                        "operational evidence is unavailable for this relational obligation; use relational witness semantics".to_owned(),
+                    ),
                 };
                 let (witness, witness_error) = match witness {
                     Ok(witness) => (witness, None),
@@ -1073,7 +1098,18 @@ pub(super) fn try_check_verify_block_relational(
 ) -> Option<RelationalVerifyOutcome> {
     let obligation =
         RelationalVerifyObligation::build(ir, verify, bound, symmetry_breaking).ok()??;
-    Some(obligation.solve(witness_semantics))
+    let operational_smt_properties = obligation.operational_smt_properties;
+    let outcome = obligation.solve(witness_semantics);
+    // Shared state predicates can fall back to SMT for operational traces.
+    // Relational-only assertions retain their native verdict and an explicit
+    // evidence limitation; sending them to SMT would lose a known refutation.
+    if operational_smt_properties
+        && matches!(witness_semantics, WitnessSemantics::Operational)
+        && matches!(outcome, RelationalVerifyOutcome::Counterexample { .. })
+    {
+        return None;
+    }
+    Some(outcome)
 }
 
 #[cfg_attr(not(test), allow(dead_code))]

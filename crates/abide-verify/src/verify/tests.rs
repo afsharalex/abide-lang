@@ -31561,3 +31561,91 @@ fn lasso_checks_separate_safety_assertions_before_reporting_checked() {
         "{result:?}"
     );
 }
+
+#[test]
+fn operational_counterexample_declines_relation_only_witness_route() {
+    let ir = lower_source_file(
+        "trace_inner.ab",
+        r"
+entity Switch { flag: bool = false action turn_on() { flag' = true } }
+system Switches(switches: Store<Switch>) {
+ command turn_on() { choose s: Switch where true { s.turn_on() } }
+}
+verify trace {
+ assume { store switches: Switch[1] let sys = Switches { switches: switches } }
+ assert always all s: Switch | not s.flag
+}",
+    );
+    let result = relational::try_check_verify_block_relational(
+        &ir,
+        &ir.verifies[0],
+        2,
+        WitnessSemantics::Operational,
+        true,
+    );
+    assert!(
+        result.is_none(),
+        "operational trace requires a capable backend fallback"
+    );
+    let relational = relational::try_check_verify_block_relational(
+        &ir,
+        &ir.verifies[0],
+        2,
+        WitnessSemantics::Relational,
+        true,
+    );
+    assert!(matches!(
+        relational,
+        Some(relational::RelationalVerifyOutcome::Counterexample {
+            witness: Some(_),
+            witness_error: None
+        })
+    ));
+}
+
+#[test]
+fn relational_only_counterexample_retains_verdict_and_explains_operational_evidence_limit() {
+    let ir = lower_source_file(
+        "relations.ab",
+        include_str!("../../../abide/tests/fixtures/relations.ab"),
+    );
+    let verify = ir
+        .verifies
+        .iter()
+        .find(|v| v.name == "relation_field_next_not_subset_current")
+        .unwrap();
+    let outcome = relational::try_check_verify_block_relational(
+        &ir,
+        verify,
+        1,
+        WitnessSemantics::Operational,
+        true,
+    );
+    assert!(
+        matches!(
+            outcome,
+            Some(relational::RelationalVerifyOutcome::Counterexample {
+                witness: None,
+                witness_error: Some(_),
+            })
+        ),
+        "native relational counterexample needs an explicit operational evidence limit"
+    );
+    let outcome = relational::try_check_verify_block_relational(
+        &ir,
+        verify,
+        1,
+        WitnessSemantics::Relational,
+        true,
+    );
+    assert!(
+        matches!(
+            outcome,
+            Some(relational::RelationalVerifyOutcome::Counterexample {
+                witness: Some(_),
+                witness_error: None,
+            })
+        ),
+        "native relational evidence must remain available"
+    );
+}
