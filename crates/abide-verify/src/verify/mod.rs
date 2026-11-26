@@ -10,6 +10,7 @@
 //! - `defenv`: Definition environment for pred/prop/fn expansion
 //! - `mod`: Tiered dispatch (`verify_all`), property encoding, counterexample extraction
 
+mod call_domains;
 pub mod chc;
 mod collections;
 pub mod context;
@@ -3521,6 +3522,34 @@ fn check_verify_block_tiered(
             file: verify_block.file.clone(),
         };
         &verify_block_with_invariants
+    };
+
+    let mut domain_config;
+    let config = if ir
+        .functions
+        .iter()
+        .any(|function| !function.requires.is_empty())
+    {
+        if let Some(system) =
+            transition::TransitionSystemSpec::for_verify(ir, vctx, effective_block, defs)
+        {
+            match call_domains::check_system(&system, config) {
+                Err(hint) => return verify_unprovable(effective_block, hint, effective_block.span),
+                Ok(call_domains::Scope::Bounded) => {
+                    if config.unbounded_only {
+                        return verify_unprovable(effective_block, "call preconditions were established only within the bounded scope; unbounded call-domain proof is required".to_owned(), effective_block.span);
+                    }
+                    domain_config = config.clone();
+                    domain_config.bounded_only = true;
+                    &domain_config
+                }
+                Ok(call_domains::Scope::Unbounded) => config,
+            }
+        } else {
+            config
+        }
+    } else {
+        config
     };
 
     if config.finite_bmc {

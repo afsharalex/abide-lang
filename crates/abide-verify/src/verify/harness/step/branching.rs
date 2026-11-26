@@ -2219,11 +2219,17 @@ pub(crate) fn try_encode_macro_value_expr(
             ..
         } => {
             let cond_bool = try_encode_slot_expr(ctx, cond, step)?.to_bool()?;
-            let (then_val, then_constraints) = try_encode_macro_value_expr(ctx, then_body, step)?;
+            let (then_val, then_constraints) =
+                crate::verify::call_domains::with_guard(cond_bool.clone(), || {
+                    try_encode_macro_value_expr(ctx, then_body, step)
+                })?;
             let else_expr = else_body
                 .as_ref()
                 .ok_or_else(|| "macro-step return if/else requires an else branch".to_owned())?;
-            let (else_val, else_constraints) = try_encode_macro_value_expr(ctx, else_expr, step)?;
+            let (else_val, else_constraints) =
+                crate::verify::call_domains::with_guard(smt::bool_not(&cond_bool), || {
+                    try_encode_macro_value_expr(ctx, else_expr, step)
+                })?;
             let result = smt::smt_ite(&cond_bool, &then_val, &else_val);
             let mut constraints = Vec::new();
             for c in then_constraints {
@@ -2240,8 +2246,9 @@ pub(crate) fn try_encode_macro_value_expr(
         } => {
             let (scrut, mut constraints) = try_encode_macro_value_expr(ctx, scrutinee, step)?;
             let mut arm_conds = Vec::new();
-            let mut result: Option<SmtValue> = None;
-            for arm in arms.iter().rev() {
+            let mut encoded = Vec::new();
+            let mut remaining = smt::bool_const(true);
+            for arm in arms {
                 let mut arm_env = ctx.params.clone();
                 encode::bind_pattern_vars(&arm.pattern, &scrut, &mut arm_env, ctx.vctx)?;
                 let arm_ctx = SlotEncodeCtx {
@@ -2258,17 +2265,21 @@ pub(crate) fn try_encode_macro_value_expr(
                 let mut arm_cond =
                     encode::encode_pattern_cond(&scrut, &arm.pattern, &HashMap::new(), ctx.vctx)?;
                 if let Some(guard) = &arm.guard {
-                    let guard_bool = try_encode_slot_expr(&arm_ctx, guard, step)?.to_bool()?;
+                    let reachable = smt::bool_and(&[&remaining, &arm_cond]);
+                    let guard_bool = crate::verify::call_domains::with_guard(reachable, || {
+                        try_encode_slot_expr(&arm_ctx, guard, step)
+                    })?
+                    .to_bool()?;
                     arm_cond = smt::bool_and(&[&arm_cond, &guard_bool]);
                 }
+                arm_cond = smt::bool_and(&[&remaining, &arm_cond]);
+                remaining = smt::bool_and(&[&remaining, &smt::bool_not(&arm_cond)]);
                 arm_conds.push(arm_cond.clone());
                 let (arm_val, arm_constraints) =
-                    try_encode_macro_value_expr(&arm_ctx, &arm.body, step)?;
-                if let Some(current) = result.take() {
-                    result = Some(smt::smt_ite(&arm_cond, &arm_val, &current));
-                } else {
-                    result = Some(arm_val);
-                }
+                    crate::verify::call_domains::with_guard(arm_cond.clone(), || {
+                        try_encode_macro_value_expr(&arm_ctx, &arm.body, step)
+                    })?;
+                encoded.push((arm_cond.clone(), arm_val));
                 for c in arm_constraints {
                     constraints.push(smt::bool_implies(&arm_cond, &c));
                 }
@@ -2278,6 +2289,13 @@ pub(crate) fn try_encode_macro_value_expr(
             }
             let cond_refs: Vec<&Bool> = arm_conds.iter().collect();
             constraints.push(smt::bool_or(&cond_refs));
+            let mut result: Option<SmtValue> = None;
+            for (condition, value) in encoded.into_iter().rev() {
+                result = Some(match result {
+                    Some(other) => smt::smt_ite(&condition, &value, &other),
+                    None => value,
+                });
+            }
             Ok((result.expect("non-empty arms"), constraints))
         }
         _ => Ok((try_encode_slot_expr(ctx, expr, step)?, Vec::new())),

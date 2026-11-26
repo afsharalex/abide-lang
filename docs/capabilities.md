@@ -90,10 +90,23 @@ floating point or admissions. It requires a complete result equality, not just
 a bound on the result. An additional proof establishes that equality and loop
 termination for every typed input before replacing the body during encoding.
 Skipped, failed or inconclusive proofs never enable the replacement. Original
-function contracts are retained. Transition and scene call-site precondition
-checking is still incomplete; therefore an equality established only under a
-function's `requires` is insufficient for this bridge. Unsupported bodies
+function contracts are retained; this bridge still requires the equality for
+every typed input, not only inputs satisfying `requires`. Unsupported bodies
 continue to report unsupported verification rather than approximate witnesses.
+
+Executable helper calls also generate precondition obligations. System checks
+validate every bounded prefix, including terminal prefixes; an unbounded result
+requires a separate unbounded call-domain proof. Declared state invariants can
+support that proof only after their initial case and preservation are proved.
+If only bounded domain evidence is available, the result can be `CHECKED`, never
+`PROVED`. Scene checks
+validate calls in the requested execution and final assertions before assuming
+the requested outcome. The helper regressions cover guarded branches, disabled
+actions, unused arguments and calls that become invalid at a later depth on both
+solvers. A call's `requires` is not added as a guard that silently removes the
+invalid execution. Unbounded domain reasoning currently uses local guards or
+supported inductive state invariants. Invariants requiring stronger induction or unsupported
+expressions may still leave this check inconclusive.
 
 Local `let` bindings retain inferred record types, and branch-local variables
 do not escape their scope. Verified recursive postconditions are available to
@@ -102,6 +115,8 @@ subsequent calls within their proved preconditions. The
 exact arbitrary-length bulk cancellation and retry idempotency on both solvers,
 plus accounting and termination mutation controls. Targeted function checks
 also verify their transitive prerequisites.
+The obligation inventory includes termination-only recursive prerequisites even
+when they have no `ensures` clause.
 
 [Nested recursion regressions](../crates/abide/tests/nested_recursion.rs) prove
 Ackermann's nonnegative result and lexicographic termination on Z3/CVC5.

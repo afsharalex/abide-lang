@@ -316,7 +316,16 @@ fn try_encode_slot_binop_expr(
     step: usize,
 ) -> Result<SmtValue, String> {
     let l = try_encode_slot_expr(ctx, left, step)?;
-    let r = try_encode_slot_expr(ctx, right, step)?;
+    let right_guard = match op {
+        "OpAnd" | "OpImplies" => Some(l.to_bool()?),
+        "OpOr" => Some(smt::bool_not(&l.to_bool()?)),
+        _ => None,
+    };
+    let r = if let Some(guard) = right_guard {
+        crate::verify::call_domains::with_guard(guard, || try_encode_slot_expr(ctx, right, step))?
+    } else {
+        try_encode_slot_expr(ctx, right, step)?
+    };
     if op == "OpSeqConcat" {
         let Some(IRType::Seq { element }) = expr_type(left) else {
             return Err("Seq::concat requires sequence operands".to_owned());
@@ -457,6 +466,17 @@ fn try_encode_slot_app(
     };
 
     if kind != AppHeadKind::Query {
+        // Actual arguments are evaluated even if expansion drops an unused
+        // formal parameter. Preserve nested argument call-domain obligations.
+        for arg in &args {
+            try_encode_slot_expr(ctx, arg, step)?;
+        }
+        if let Some(preconditions) = ctx.vctx.defs.call_preconditions(expr) {
+            for precondition in &preconditions {
+                let condition = try_encode_slot_expr(ctx, precondition, step)?.to_bool()?;
+                crate::verify::call_domains::record(condition, full_name.clone());
+            }
+        }
         if let Some(expanded) = ctx.vctx.defs.expand_app(expr) {
             return try_encode_slot_expr(ctx, &expanded, step);
         }
@@ -862,8 +882,13 @@ pub(super) fn try_encode_slot_control_expr(
                 "conditional value in state transition requires an else branch".to_owned()
             })?;
             let condition = try_encode_slot_expr(ctx, cond, step)?.to_bool()?;
-            let then_value = try_encode_slot_expr(ctx, then_body, step)?;
-            let else_value = try_encode_slot_expr(ctx, else_body, step)?;
+            let then_value = crate::verify::call_domains::with_guard(condition.clone(), || {
+                try_encode_slot_expr(ctx, then_body, step)
+            })?;
+            let else_value =
+                crate::verify::call_domains::with_guard(smt::bool_not(&condition), || {
+                    try_encode_slot_expr(ctx, else_body, step)
+                })?;
             Ok(smt::smt_ite(&condition, &then_value, &else_value))
         })()),
         IRExpr::Prime { expr, .. } => Some(try_encode_slot_expr(ctx, expr, step + 1)),
@@ -911,9 +936,10 @@ fn try_encode_slot_match(
         return Err("slot match expression has no arms".to_owned());
     }
     let scrut = try_encode_slot_expr(ctx, scrutinee, step)?;
-    let mut result: Option<SmtValue> = None;
+    let mut encoded = Vec::new();
+    let mut remaining = smt::bool_const(true);
 
-    for arm in arms.iter().rev() {
+    for arm in arms {
         let mut arm_params = ctx.params.clone();
         encode::bind_pattern_vars(&arm.pattern, &scrut, &mut arm_params, ctx.vctx)?;
         let arm_ctx = SlotEncodeCtx {
@@ -931,10 +957,22 @@ fn try_encode_slot_match(
         let mut arm_cond =
             encode::encode_pattern_cond(&scrut, &arm.pattern, &HashMap::new(), ctx.vctx)?;
         if let Some(guard) = &arm.guard {
-            let guard_bool = try_encode_slot_expr(&arm_ctx, guard, step)?.to_bool()?;
+            let reachable = smt::bool_and(&[&remaining, &arm_cond]);
+            let guard_bool = crate::verify::call_domains::with_guard(reachable, || {
+                try_encode_slot_expr(&arm_ctx, guard, step)
+            })?
+            .to_bool()?;
             arm_cond = smt::bool_and(&[&arm_cond, &guard_bool]);
         }
-        let arm_value = try_encode_slot_expr(&arm_ctx, &arm.body, step)?;
+        let reachable = smt::bool_and(&[&remaining, &arm_cond]);
+        let arm_value = crate::verify::call_domains::with_guard(reachable, || {
+            try_encode_slot_expr(&arm_ctx, &arm.body, step)
+        })?;
+        remaining = smt::bool_and(&[&remaining, &smt::bool_not(&arm_cond)]);
+        encoded.push((arm_cond, arm_value));
+    }
+    let mut result: Option<SmtValue> = None;
+    for (arm_cond, arm_value) in encoded.into_iter().rev() {
         result = Some(match result {
             Some(else_value) => smt::smt_ite(&arm_cond, &arm_value, &else_value),
             None => arm_value,
@@ -1259,6 +1297,50 @@ mod tests {
         assert_ne!(
             good.as_int().expect("good string int").as_i64(),
             bad.as_int().expect("bad string int").as_i64()
+        );
+    }
+
+    #[test]
+    fn slot_helper_call_records_domain_without_restricting_its_value() {
+        let program = crate::verify::tests::lower_source_file(
+            "domain.ab",
+            r"
+fn increment(n: int): int requires n >= 0 { n + 1 }
+fn invoke(): int { increment(-1) }
+",
+        );
+        let vctx = VerifyContext::from_ir(&program);
+        let pool = create_slot_pool(&[], &HashMap::new(), 0);
+        let entity_param_types = HashMap::new();
+        let store_param_types = HashMap::new();
+        let ctx = empty_slot_encode_ctx(&pool, &vctx, &entity_param_types, &store_param_types);
+        crate::verify::call_domains::take();
+        let value = try_encode_slot_expr(
+            &ctx,
+            &program
+                .functions
+                .iter()
+                .find(|f| f.name == "invoke")
+                .unwrap()
+                .body,
+            0,
+        )
+        .unwrap();
+        let obligations = crate::verify::call_domains::take();
+        assert_eq!(
+            obligations.len(),
+            1,
+            "call requires must not disappear during expansion"
+        );
+        let solver = AbideSolver::new();
+        solver.assert(smt::bool_not(&obligations[0].0));
+        assert_eq!(solver.check(), SatResult::Sat);
+        let value_solver = AbideSolver::new();
+        value_solver.assert(smt::smt_eq(&value, &smt::int_val(0)).unwrap());
+        assert_eq!(
+            value_solver.check(),
+            SatResult::Sat,
+            "invalid calls must be diagnosed, not silently removed"
         );
     }
 

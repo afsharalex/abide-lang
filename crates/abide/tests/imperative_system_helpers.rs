@@ -35,18 +35,13 @@ fn verify_with_options(source: &str, solver: &str, options: &[&str]) -> Value {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("helpers.ab");
     std::fs::write(&path, source).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
-        .arg("verify")
-        .arg(&path)
-        .args([
-            "--solver",
-            solver,
-            "--bounded-only",
-            "--timeout",
-            "5",
-            "--report",
-            "json",
-        ])
+    let mut command = Command::new(env!("CARGO_BIN_EXE_abide"));
+    command.arg("verify").arg(&path);
+    if !options.contains(&"--unbounded-only") {
+        command.arg("--bounded-only");
+    }
+    let output = command
+        .args(["--solver", solver, "--timeout", "5", "--report", "json"])
         .arg(dir.path())
         .args(options)
         .output()
@@ -113,6 +108,123 @@ fn assert_kind(report: &Value, name: &str, kind: &str) {
         .find(|r| r["name"] == name)
         .unwrap_or_else(|| panic!("missing {name}: {report}"));
     assert_eq!(result["kind"], kind, "{report}");
+}
+
+#[test]
+fn cli_transition_and_scene_reject_out_of_domain_helper_calls() {
+    for solver in ["z3", "cvc5"] {
+        let text = source("n + 1")
+            .replace("value: int = 0", "value: int = -1")
+            .replace("c.value == 1", "c.value == 0");
+        let report = verify(&text, solver);
+        assert_kind(&report, "increment", "fn_contract_proved");
+        assert_kind(&report, "bounded", "unprovable");
+        assert_kind(&report, "one_tick", "verification_error");
+        for name in ["bounded", "one_tick"] {
+            let result = report["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["name"] == name)
+                .unwrap();
+            assert!(result.to_string().contains("precondition"), "{result}");
+        }
+    }
+}
+
+#[test]
+fn cli_scene_assertions_check_helper_domains_before_the_desired_outcome() {
+    for solver in ["z3", "cvc5"] {
+        for assertion in ["increment(-1) == 0", "increment(-1) == 99"] {
+            let text = source("n + 1").replace("c.value == 1", assertion);
+            let report = verify(&text, solver);
+            assert_kind(&report, "bounded", "checked");
+            assert_kind(&report, "one_tick", "verification_error");
+        }
+    }
+}
+
+#[test]
+fn cli_helper_call_domains_respect_guards_and_reachable_prefixes() {
+    for solver in ["z3", "cvc5"] {
+        let guarded = source("n + 1")
+            .replace("value: int = 0", "value: int = -1")
+            .replace(
+                "value' = increment(value)",
+                "value' = if value >= 0 { increment(value) } else { value + 1 }",
+            )
+            .replace("c.value == 1", "c.value == 0");
+        let report = verify(&guarded, solver);
+        assert_kind(&report, "bounded", "checked");
+        assert_kind(&report, "one_tick", "scene_pass");
+
+        let matched = guarded.replace(
+            "if value >= 0 { increment(value) } else { value + 1 }",
+            "match value { n if n >= 0 => increment(n)\n _ => value + 1 }",
+        );
+        let report = verify(&matched, solver);
+        assert_kind(&report, "bounded", "checked");
+        assert_kind(&report, "one_tick", "scene_pass");
+
+        // Unbounded routes accept entity quantification; the equivalent
+        // store-qualified binder is currently bounded-only. There is one store.
+        let proof_source = source("n + 1").replace("all c: Counter in counters", "all c: Counter");
+        let unbounded = verify_with_options(&proof_source, solver, &["--unbounded-only", "--ic3"]);
+        assert_kind(&unbounded, "bounded", "unprovable");
+        let guarded_unbounded =
+            proof_source.replace("requires value < 2", "requires value >= 0 and value < 2");
+        let report =
+            verify_with_options(&guarded_unbounded, solver, &["--unbounded-only", "--ic3"]);
+        assert_kind(&report, "bounded", "proved");
+
+        let invariant_source = proof_source.replace(
+            "action tick()",
+            "invariant nonnegative { value >= 0 }\n  action tick()",
+        );
+        let report = verify_with_options(&invariant_source, solver, &["--unbounded-only", "--ic3"]);
+        assert_kind(&report, "bounded", "proved");
+        for bad in [
+            invariant_source.replace("value: int = 0", "value: int = -1"),
+            invariant_source.replace("value' = increment(value)", "value' = increment(value) - 2"),
+        ] {
+            let report = verify_with_options(&bad, solver, &["--unbounded-only", "--ic3"]);
+            assert_kind(&report, "bounded", "unprovable");
+        }
+
+        let disabled = source("n + 1")
+            .replace("value: int = 0", "value: int = -1")
+            .replace("requires value < 2", "requires value >= 0 and value < 2");
+        let report = verify(&disabled, solver);
+        assert_kind(&report, "bounded", "checked");
+        assert_kind(&report, "one_tick", "scene_fail");
+
+        let terminal = source("n + 1")
+            .replace("value: int = 0", "value: int = -1")
+            .replace("requires value < 2", "requires value < 0")
+            .replace(" stutter }", " no stutter }");
+        let report = verify(&terminal, solver);
+        assert_kind(&report, "bounded", "unprovable");
+        assert_kind(&report, "one_tick", "verification_error");
+
+        let late = source("n - 1")
+            .replace("ensures result == n + 1", "ensures result == n - 1")
+            .replace("c.value == 1", "c.value == -1");
+        let shallow = verify(&late.replace("depth: 3", "depth: 1"), solver);
+        assert_kind(&shallow, "bounded", "checked");
+        assert_kind(&shallow, "one_tick", "scene_pass");
+        let deeper = verify(&late.replace("depth: 3", "depth: 2"), solver);
+        assert_kind(&deeper, "bounded", "unprovable");
+
+        let unused = source("n + 1")
+            .replace("fn increment", "fn ignore(n: int): int { 0 }\nfn increment")
+            .replace(
+                "value' = increment(value)",
+                "value' = ignore(increment(-1))",
+            );
+        let report = verify(&unused, solver);
+        assert_kind(&report, "bounded", "unprovable");
+        assert_kind(&report, "one_tick", "verification_error");
+    }
 }
 
 #[test]

@@ -56,7 +56,7 @@ pub(super) fn record_prop_precondition_obligation(obligation: Bool, fn_name: Str
 }
 
 /// Take (and clear) all recorded precondition obligations.
-fn take_prop_precondition_obligations() -> Vec<(Bool, String)> {
+pub(super) fn take_prop_precondition_obligations() -> Vec<(Bool, String)> {
     PROP_PRECOND_OBLIGATIONS.with(|v| std::mem::take(&mut *v.borrow_mut()))
 }
 

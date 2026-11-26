@@ -866,7 +866,21 @@ pub(super) fn check_scene_block(
         deadline,
         bindings::binding_assignments(domains),
         |slots| {
+            super::call_domains::take();
+            super::property::clear_prop_precondition_obligations();
+            super::property::clear_path_guard_stack();
             let solver = AbideSolver::new();
+            let Some(timeout) = clamp_timeout_to_deadline(config.bmc_timeout_ms, deadline) else {
+                return scene_solver_result(
+                    scene,
+                    SatResult::Unknown(
+                        "scene deadline exhausted before call-domain checking".to_owned(),
+                    ),
+                    elapsed_ms(&start),
+                    None,
+                );
+            };
+            solver.set_timeout(timeout);
             assert_scene_domain_constraints(&pool, vctx, &scope.relevant_entities, &solver);
 
             let mut bindings = match encode_scene_initial_state(
@@ -949,6 +963,19 @@ pub(super) fn check_scene_block(
                 &plan,
                 scope.bound,
             );
+            let mut obligations = super::call_domains::take();
+            obligations.extend(super::property::take_prop_precondition_obligations());
+            // Check the requested execution before asserting its desired
+            // outcome: a false `then` must not hide an invalid call.
+            if let Err(reason) = super::call_domains::violation(&solver, &obligations) {
+                return *scene_error_at(
+                    scene,
+                    super::VerificationErrorCategory::InvalidInput,
+                    super::VerificationPhase::SceneTransitionEncoding,
+                    reason,
+                    scene.span,
+                );
+            }
             let then_ctx = match assert_scene_then_assertions(&transition_ctx) {
                 Ok(ctx) => ctx,
                 Err(result) => return *result,
@@ -2248,7 +2275,11 @@ fn scene_single_instance_branch(
 ) -> SceneCheckResult<Bool> {
     let inst = &plan.instances[instance_index];
     let event = &plan.resolved_events[inst.event_idx];
-    let formula = scene_event_formula(ctx, event, step)?;
+    let guard = inst.fires_var.as_ref().map_or_else(
+        || step_guard.clone(),
+        |fires| smt::bool_and(&[step_guard, fires]),
+    );
+    let formula = super::call_domains::with_guard(guard, || scene_event_formula(ctx, event, step))?;
     if let Some(fires) = &inst.fires_var {
         let fires_branch = smt::bool_and(&[step_guard, fires, &formula]);
         let stutter = harness::stutter_constraint(ctx.pool, ctx.relevant_entities, step);
@@ -2269,6 +2300,7 @@ fn scene_event_formula(
         .steps
         .iter()
         .map(|step_ir| {
+            let mark = super::call_domains::mark();
             let (formula, touched) = routing::encode_command(
                 ctx,
                 event.scene_event,
@@ -2276,6 +2308,7 @@ fn scene_event_formula(
                 step,
                 override_params.clone(),
             )?;
+            super::call_domains::guard_since(mark, &formula);
             Ok::<_, String>(harness::apply_global_frame(
                 ctx.pool,
                 ctx.relevant_entities,
@@ -2328,7 +2361,13 @@ fn scene_same_step_group_branch(
     for index in members {
         let inst = &plan.instances[*index];
         let event = &plan.resolved_events[inst.event_idx];
-        let (formula, touched) = scene_framed_event_formula(ctx, event, step)?;
+        let guard = inst.fires_var.as_ref().map_or_else(
+            || step_guard.clone(),
+            |fires| smt::bool_and(&[&step_guard, fires]),
+        );
+        let (formula, touched) = super::call_domains::with_guard(guard, || {
+            scene_framed_event_formula(ctx, event, step)
+        })?;
         if let Some(fires) = &inst.fires_var {
             group_formulas.push(smt::bool_implies(fires, &formula));
             // Group validation excludes overlapping entity types, so no other
@@ -2365,6 +2404,7 @@ fn scene_framed_event_formula(
     let override_params = scene_event_params(ctx, event, step)?;
     let mut branch_results = Vec::new();
     for step_ir in &event.steps {
+        let mark = super::call_domains::mark();
         let encoded = routing::encode_command(
             ctx,
             event.scene_event,
@@ -2379,6 +2419,7 @@ fn scene_framed_event_formula(
                 None,
             )
         })?;
+        super::call_domains::guard_since(mark, &encoded.0);
         branch_results.push(encoded);
     }
     let touched = branch_results
@@ -2494,6 +2535,7 @@ fn assert_scene_first_instance_activation(
 fn assert_scene_then_assertions(ctx: &SceneTransitionCtx<'_>) -> SceneCheckResult<PropertyCtx> {
     let final_step = ctx.bound;
     let then_ctx = scene_then_ctx(ctx.store_ranges, ctx.given_bindings);
+    let mut assertions = Vec::new();
     for assertion in &ctx.scene.assertions {
         let prop = encode_prop_expr_with_ctx(
             ctx.pool, ctx.vctx, ctx.defs, &then_ctx, assertion, final_step,
@@ -2505,7 +2547,20 @@ fn assert_scene_then_assertions(ctx: &SceneTransitionCtx<'_>) -> SceneCheckResul
                 expr_span(assertion),
             )
         })?;
-        ctx.solver.assert(&prop);
+        assertions.push(prop);
+    }
+    let obligations = super::property::take_prop_precondition_obligations();
+    super::call_domains::violation(ctx.solver, &obligations).map_err(|reason| {
+        scene_error_at(
+            ctx.scene,
+            super::VerificationErrorCategory::InvalidInput,
+            super::VerificationPhase::SceneEncoding,
+            reason,
+            ctx.scene.span,
+        )
+    })?;
+    for assertion in assertions {
+        ctx.solver.assert(assertion);
     }
     Ok(then_ctx)
 }

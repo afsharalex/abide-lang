@@ -330,6 +330,29 @@ pub(super) fn check_theorem_block(
     // Well-definedness: a `show` that evaluates an integer `/` or `%` with a
     // reachable zero divisor must not be PROVED on the solver's total div/mod.
     // Checked before any proof technique so it cannot be proved around.
+    if ir
+        .functions
+        .iter()
+        .any(|function| !function.requires.is_empty())
+    {
+        if let Some(safety) =
+            super::transition::TransitionSafetySpec::for_theorem(ir, vctx, theorem, defs)
+        {
+            let hint = match super::call_domains::check_system(safety.system(), config) {
+                Ok(super::call_domains::Scope::Unbounded) => None,
+                Ok(super::call_domains::Scope::Bounded) => Some("call preconditions were established only within the bounded scope; theorem requires an unbounded call-domain proof".to_owned()),
+                Err(hint) => Some(hint),
+            };
+            if let Some(hint) = hint {
+                return VerificationResult::Unprovable {
+                    name: theorem.name.clone(),
+                    hint,
+                    span: theorem.span,
+                    file: theorem.file.clone(),
+                };
+            }
+        }
+    }
     if let Some(result) = theorem_reachable_div_by_zero(ir, vctx, defs, theorem, config) {
         return result;
     }
