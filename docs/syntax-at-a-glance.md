@@ -257,6 +257,23 @@ scene successful_payment {
 }
 ```
 
+## Immutable updates
+
+```abide
+map[key := value]       // insert or replace a map entry
+xs[index := value]      // replace an existing sequence element
+record[field := value] // replace a declared field
+xs[i := a][j := b]      // chained updates, left to right
+```
+
+The base is unchanged. Sequence updates preserve length and all other elements;
+the index must be an integer proved to satisfy `0 <= index and index < #xs`.
+Record selectors are field labels, even when a local variable has the same name.
+Replacement values must match the selected element/field type. Unknown fields,
+wrong types and unproved bounds cannot produce a successful proof. In actions,
+assign the new value with a prime, for example `cells' = cells[i := value]`.
+See [the executable example](../examples/updates.ab).
+
 ## Collections
 
 Set comprehensions can filter a typed domain:

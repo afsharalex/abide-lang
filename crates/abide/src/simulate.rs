@@ -2076,6 +2076,15 @@ impl<'a> Runtime<'a> {
         let key = self.eval_expr(key, env)?;
         let value = self.eval_expr(value, env)?;
         match map {
+            WitnessValue::Seq(mut elements) => {
+                let index = usize::try_from(expect_int(&key)?)
+                    .map_err(|_| "sequence update index is out of bounds".to_owned())?;
+                let target = elements
+                    .get_mut(index)
+                    .ok_or_else(|| "sequence update index is out of bounds".to_owned())?;
+                *target = value;
+                Ok(WitnessValue::Seq(elements))
+            }
             WitnessValue::Map(mut entries) => {
                 if let Some(entry) = entries.iter_mut().find(|(existing, _)| existing == &key) {
                     entry.1 = value;

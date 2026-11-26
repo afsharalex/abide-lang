@@ -1,0 +1,68 @@
+module Updates
+
+// One immutable update spelling: map keys, sequence indices, record fields.
+// Source values remain unchanged. Sequence updates require an in-range index.
+struct Cell { value: int, reserved: int }
+
+fn replace_at(xs: Seq<int>, i: int, value: int): Seq<int>
+  requires i >= 0 and i < #xs
+  ensures #result == #xs
+  ensures result[i] == value
+  ensures all j: int | j >= 0 and j < #xs and j != i implies result[j] == xs[j]
+{ xs[i := value] }
+
+fn replace_value(c: Cell, value: int): Cell
+  ensures result.value == value
+  ensures result.reserved == c.reserved
+{ c[value := value] }
+
+fn put(m: Map<int, int>, key: int, value: int): Map<int, int>
+  ensures key in result
+  ensures result[key] == value
+  ensures all k: int | k != key implies result[k] == m[k]
+{ m[key := value] }
+
+entity Register {
+  id: identity
+  cells: Seq<int> = Seq(3, 5)
+  entry: Cell = Cell { value: 5, reserved: 7 }
+  written: bool = false
+
+  action write()
+    requires not written
+    requires #cells == 2 {
+    cells' = cells[1 := 9]
+    entry' = entry[value := 9]
+    written' = true
+  }
+}
+
+system Registers(registers: Store<Register>) {
+  command open() { create Register {} }
+  command write_one() {
+    choose r: Register where not r.written { r.write() }
+  }
+}
+
+/// Updates retain the untouched cell and record field on every checked prefix.
+verify updates_preserve_frames {
+  assume {
+    store registers: Register[1]
+    let registers_system = Registers { registers: registers }
+  }
+  assert always all r: Register | #r.cells == 2 and r.cells[0] == 3 and r.entry.reserved == 7
+  assert always all r: Register | r.written implies r.cells[1] == 9 and r.entry.value == 9
+}
+
+scene updates_are_reachable {
+  given {
+    store registers: Register[1]
+    let registers_system = Registers { registers: registers }
+    let r = one Register in registers
+  }
+  when { registers_system.write_one() }
+  then {
+    assert r.written and r.cells == Seq(3, 9)
+    assert r.entry.value == 9 and r.entry.reserved == 7
+  }
+}

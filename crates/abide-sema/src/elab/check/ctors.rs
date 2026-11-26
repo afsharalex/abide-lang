@@ -313,7 +313,44 @@ pub(super) fn check_ctor_records_in_expr(
                 check_ctor_records_in_expr(eb, variant_fields, errors);
             }
         }
-        EExpr::MapUpdate(_, m, k, v, _) => {
+        EExpr::MapUpdate(_, m, k, v, span) => {
+            let base = m.ty();
+            let mut base = &base;
+            while let Ty::Alias(_, inner) | Ty::Refinement(inner, _) = base {
+                base = inner;
+            }
+            let mut report = |message| {
+                let mut error =
+                    ElabError::new(ErrorKind::TypeMismatch, message, "collection update");
+                error.span = *span;
+                errors.push(error);
+            };
+            let types = match base {
+                Ty::Seq(element) => Some((
+                    Ty::Builtin(super::super::types::BuiltinTy::Int),
+                    element.as_ref(),
+                )),
+                Ty::Map(key, value) => Some((key.as_ref().clone(), value.as_ref())),
+                Ty::Record(..) => {
+                    report("record update selector must be a field name".to_owned());
+                    None
+                }
+                _ => {
+                    report("bracket update requires a map, sequence, or record".to_owned());
+                    None
+                }
+            };
+            if let Some((key, value)) = types {
+                for (label, expected, expr) in [("index", &key, k), ("value", value, v)] {
+                    if !super::types_compatible(expected, &expr.ty()) {
+                        report(format!(
+                            "update {label} expects {}, found {}",
+                            expected.name(),
+                            expr.ty().name()
+                        ));
+                    }
+                }
+            }
             check_ctor_records_in_expr(m, variant_fields, errors);
             check_ctor_records_in_expr(k, variant_fields, errors);
             check_ctor_records_in_expr(v, variant_fields, errors);
@@ -498,6 +535,24 @@ mod tests {
         let mut errors = Vec::new();
         check_ctor_records_in_expr(expr, &variant_fields(), &mut errors);
         errors
+    }
+
+    #[test]
+    fn uniform_update_rejects_wrong_index_and_element_types_before_encoding() {
+        let ty = Ty::Seq(Box::new(Ty::Builtin(BuiltinTy::Int)));
+        let update = EExpr::MapUpdate(
+            ty.clone(),
+            Box::new(EExpr::Var(ty, "xs".to_owned(), None)),
+            Box::new(bool_lit(true)),
+            Box::new(bool_lit(false)),
+            None,
+        );
+        let errors = collect_ctor_errors(&update);
+        assert_eq!(
+            errors.len(),
+            2,
+            "index and value must both be checked: {errors:?}"
+        );
     }
 
     #[test]

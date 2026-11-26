@@ -607,8 +607,14 @@ fn try_encode_slot_map_update_expr(
     let arr = try_encode_slot_expr(ctx, map, step)?;
     let k = try_encode_slot_expr(ctx, key, step)?;
     let v = try_encode_slot_expr(ctx, value, step)?;
-    collections::encode_collection_update(&arr, &k, &v, expr_type(map))
-        .map_err(|e| format!("slot map update encoding failed: {e}"))
+    collections::encode_collection_update_guarded(
+        &arr,
+        &k,
+        &v,
+        expr_type(map),
+        &[crate::verify::property::current_harness_div_guard()],
+    )
+    .map_err(|e| format!("slot map update encoding failed: {e}"))
 }
 
 fn try_encode_slot_index_expr(

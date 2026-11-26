@@ -200,6 +200,9 @@ pub fn create_slot_pool_with_systems(
                                 &name,
                                 &smt::seq_sort(element),
                             )),
+                            IRType::Record { .. } | IRType::Tuple { .. } => SmtValue::Dynamic(
+                                smt::dynamic_const(&name, &smt::ir_type_to_sort(&field.ty)),
+                            ),
                             _ => smt::int_var(&name),
                         }
                     })
@@ -229,6 +232,9 @@ pub fn create_slot_pool_with_systems(
                         IRType::Seq { element } => {
                             SmtValue::Dynamic(smt::dynamic_const(&name, &smt::seq_sort(element)))
                         }
+                        IRType::Record { .. } | IRType::Tuple { .. } => SmtValue::Dynamic(
+                            smt::dynamic_const(&name, &smt::ir_type_to_sort(&field.ty)),
+                        ),
                         _ => smt::int_var(&name),
                     }
                 })
@@ -302,16 +308,9 @@ pub fn domain_constraints(
         let n_slots = pool.slots_for(&entity.name);
         for slot in 0..n_slots {
             for field in &entity.fields {
-                if let IRType::Enum { name, .. } = &field.ty {
-                    if let Some(&(min_id, max_id)) = vctx.enum_ranges.get(name) {
-                        for step in 0..=pool.bound {
-                            if let Some(SmtValue::Int(var)) =
-                                pool.field_at(&entity.name, slot, &field.name, step)
-                            {
-                                constraints.push(smt::int_ge(var, &smt::int_lit(min_id)));
-                                constraints.push(smt::int_le(var, &smt::int_lit(max_id)));
-                            }
-                        }
+                for step in 0..=pool.bound {
+                    if let Some(value) = pool.field_at(&entity.name, slot, &field.name, step) {
+                        append_product_enum_domains(vctx, &field.ty, value, &mut constraints);
                     }
                 }
             }
@@ -319,6 +318,52 @@ pub fn domain_constraints(
     }
 
     constraints
+}
+
+// Product sorts preserve field sorts, but fieldless enums use integer IDs.
+// Their finite domains must therefore be imposed on projections as well as on
+// top-level fields. Otherwise an arbitrary record can contain a nonexistent
+// variant and generate a spurious counterexample.
+fn append_product_enum_domains(
+    vctx: &VerifyContext,
+    ty: &IRType,
+    value: &SmtValue,
+    constraints: &mut Vec<Bool>,
+) {
+    match ty {
+        IRType::Enum { name, .. } => {
+            if let (Some(&(min_id, max_id)), SmtValue::Int(var)) =
+                (vctx.enum_ranges.get(name), value)
+            {
+                constraints.push(smt::int_ge(var, &smt::int_lit(min_id)));
+                constraints.push(smt::int_le(var, &smt::int_lit(max_id)));
+            }
+        }
+        IRType::Record { fields, .. } => {
+            for field in fields {
+                let projected = smt::record_field(value, ty, &field.name)
+                    .expect("record state field must retain its declared sort");
+                append_product_enum_domains(vctx, &field.ty, &projected, constraints);
+            }
+        }
+        IRType::Tuple { elements } => {
+            let sort = smt::tuple_sort(elements);
+            for (index, element) in elements.iter().enumerate() {
+                let projected = smt::dynamic_to_typed_value(
+                    smt::func_decl_apply(
+                        &sort.variants[0].accessors[index],
+                        &[&value.to_dynamic()],
+                    ),
+                    element,
+                );
+                append_product_enum_domains(vctx, element, &projected, constraints);
+            }
+        }
+        IRType::Refinement { base, .. } => {
+            append_product_enum_domains(vctx, base, value, constraints)
+        }
+        _ => {}
+    }
 }
 
 /// Generate initial state constraints.

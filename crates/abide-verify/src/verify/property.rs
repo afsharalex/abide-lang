@@ -3484,7 +3484,13 @@ fn encode_prop_map_update_value(
     let arr = encode_prop_value(enc.pool, enc.vctx, enc.defs, enc.property, map, enc.step)?;
     let k = encode_prop_value(enc.pool, enc.vctx, enc.defs, enc.property, key, enc.step)?;
     let v = encode_prop_value(enc.pool, enc.vctx, enc.defs, enc.property, value, enc.step)?;
-    collections::encode_collection_update(&arr, &k, &v, expr_type(map))
+    collections::encode_collection_update_guarded(
+        &arr,
+        &k,
+        &v,
+        expr_type(map),
+        &[current_path_guard()],
+    )
 }
 
 fn encode_prop_index_value(

@@ -4507,3 +4507,35 @@ fn slot_record_product_preserves_named_projection() {
     )));
     assert_eq!(solver.check(), SatResult::Unsat);
 }
+
+#[test]
+fn uniform_record_update_entity_fields_retain_record_sorts() {
+    let ir = crate::verify::tests::lower_source_file("record.ab", "struct Cell { value: int, reserved: int } entity Register { entry: Cell = Cell { value: 5, reserved: 7 } }");
+    let pool = create_slot_pool(
+        &ir.entities,
+        &HashMap::from([("Register".to_owned(), 1)]),
+        1,
+    );
+    for step in 0..=1 {
+        let value = pool.field_at("Register", 0, "entry", step).unwrap();
+        assert_eq!(
+            format!("{:?}", smt::dynamic_sort(&value.to_dynamic())),
+            format!("{:?}", smt::ir_type_to_sort(&ir.entities[0].fields[0].ty))
+        );
+    }
+}
+
+#[test]
+fn record_state_enum_domains_exclude_nonmembers() {
+    let ir = crate::verify::tests::lower_source_file("record_domain.ab", "enum Status = Open | Closed struct Cell { status: Status, value: int } entity E { cell: Cell }");
+    let vctx = VerifyContext::from_ir(&ir);
+    let pool = create_slot_pool(&ir.entities, &HashMap::from([("E".to_owned(), 1)]), 1);
+    let solver = AbideSolver::new();
+    for constraint in domain_constraints(&pool, &vctx, &ir.entities) {
+        solver.assert(constraint);
+    }
+    let value = pool.field_at("E", 0, "cell", 1).unwrap();
+    let status = smt::record_field(value, &ir.entities[0].fields[0].ty, "status").unwrap();
+    solver.assert(smt::int_eq(status.as_int().unwrap(), &smt::int_lit(2)));
+    assert_eq!(solver.check(), SatResult::Unsat);
+}

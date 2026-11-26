@@ -461,9 +461,16 @@ pub(super) fn verify_single_fn_contract(
 
     // Assert negation of ensures: looking for counterexample to postcondition
     let mut ensures_bools = Vec::new();
+    let mut post_assumptions = entry_assumptions.clone();
+    post_assumptions.extend(solver_constraints.iter().cloned());
+    let post_context = PrecheckCtx {
+        fn_requires: &[],
+        extra_assumptions: &post_assumptions,
+        self_fn: None,
+    };
     for ens in &func.ensures {
-        let ens_val =
-            encode_pure_expr(ens, &env, vctx, defs).map_err(FnContractError::EncodingError)?;
+        let ens_val = encode_pure_expr_checked(ens, &env, vctx, defs, &post_context)
+            .map_err(FnContractError::EncodingError)?;
         let ens_bool = ens_val.to_bool().map_err(FnContractError::EncodingError)?;
         ensures_bools.push(ens_bool);
     }

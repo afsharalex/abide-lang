@@ -761,6 +761,15 @@ pub enum SmtValue {
         value: Dynamic,
         elements: Vec<SmtValue>,
     },
+    /// Exact sequence term plus its update operands for guarded read-over-write
+    /// reduction. The native term remains authoritative for equality and escape
+    /// into arbitrary expressions; no solver axioms or fresh values are added.
+    SeqUpdate {
+        value: Dynamic,
+        original: Box<SmtValue>,
+        index: Int,
+        replacement: Box<SmtValue>,
+    },
     /// Uninterpreted/dynamic sort — used for complex types and array select results.
     Dynamic(Dynamic),
     /// Uninterpreted function — used for lambda encodings.
@@ -811,7 +820,7 @@ impl SmtValue {
             SmtValue::Real(r) => backend!(dynamic_from_real, r),
             SmtValue::Float(f) => backend!(dynamic_from_float, f),
             SmtValue::Array(a) => backend!(dynamic_from_array, a),
-            SmtValue::Tuple { value, .. } => value.clone(),
+            SmtValue::Tuple { value, .. } | SmtValue::SeqUpdate { value, .. } => value.clone(),
             SmtValue::Dynamic(d) => d.clone(),
             SmtValue::Func(f) => {
                 // A function value as Dynamic: create a nullary application
@@ -959,7 +968,7 @@ pub fn map_range(map: &SmtValue, key_ty: &IRType, value_ty: &IRType) -> Result<S
 
 fn seq_dynamic(value: &SmtValue) -> Result<Dynamic, String> {
     match value {
-        SmtValue::Dynamic(d) => Ok(d.clone()),
+        SmtValue::Dynamic(d) | SmtValue::SeqUpdate { value: d, .. } => Ok(d.clone()),
         other => Err(format!(
             "type error: expected Seq dynamic value, got {other:?}"
         )),
@@ -968,7 +977,20 @@ fn seq_dynamic(value: &SmtValue) -> Result<Dynamic, String> {
 
 pub fn seq_length(value: &SmtValue, _element_ty: &IRType) -> Result<SmtValue, String> {
     let seq = seq_dynamic(value)?;
-    Ok(SmtValue::Int(backend!(seq_length, &seq)))
+    let native = SmtValue::Int(backend!(seq_length, &seq));
+    if let SmtValue::SeqUpdate {
+        original, index, ..
+    } = value
+    {
+        let length = seq_length(original, _element_ty)?;
+        let valid = sequence_index_in_bounds(index, length.as_int()?);
+        return Ok(smt_ite(&valid, &length, &native));
+    }
+    Ok(native)
+}
+
+fn sequence_index_in_bounds(index: &Int, length: &Int) -> Bool {
+    bool_and(&[&int_ge(index, &int_lit(0)), &int_lt(index, length)])
 }
 
 pub fn tuple_value(element_tys: &[IRType], elements: Vec<SmtValue>) -> Result<SmtValue, String> {
@@ -1007,14 +1029,53 @@ pub fn seq_index(
 ) -> Result<SmtValue, String> {
     let seq = seq_dynamic(value)?;
     let index = key.as_int()?;
-    Ok(dynamic_to_typed_value(
-        backend!(seq_nth, &seq, index),
-        element_ty,
-    ))
+    let native = dynamic_to_typed_value(backend!(seq_nth, &seq, index), element_ty);
+    if let SmtValue::SeqUpdate {
+        original,
+        index: update_index,
+        replacement,
+        ..
+    } = value
+    {
+        let length = seq_length(original, element_ty)?;
+        // Outside either range retain the native term: seq.nth outside its
+        // domain is unspecified, and an invalid update must never add facts.
+        let valid = bool_and(&[
+            &sequence_index_in_bounds(index, length.as_int()?),
+            &sequence_index_in_bounds(update_index, length.as_int()?),
+        ]);
+        let selected = smt_ite(
+            &int_eq(index, update_index),
+            replacement,
+            &seq_index(original, key, element_ty)?,
+        );
+        return Ok(smt_ite(&valid, &selected, &native));
+    }
+    Ok(native)
 }
 
 pub fn seq_head(value: &SmtValue, element_ty: &IRType) -> Result<SmtValue, String> {
     seq_index(value, &int_val(0), element_ty)
+}
+
+/// Exact replacement term. Callers must prove 0 <= index < length first.
+pub fn seq_update(
+    value: &SmtValue,
+    key: &SmtValue,
+    replacement: &SmtValue,
+) -> Result<SmtValue, String> {
+    let seq = seq_dynamic(value)?;
+    let index = key.as_int()?;
+    let length = backend!(seq_length, &seq);
+    let prefix = backend!(seq_extract, &seq, &int_lit(0), index);
+    let suffix = backend!(seq_extract, &seq, &int_add(&[index, &int_lit(1)]), &length);
+    let unit = backend!(seq_unit, &replacement.to_dynamic());
+    Ok(SmtValue::SeqUpdate {
+        value: backend!(seq_concat, &backend!(seq_concat, &prefix, &unit), &suffix),
+        original: Box::new(value.clone()),
+        index: index.clone(),
+        replacement: Box::new(replacement.clone()),
+    })
 }
 
 pub fn seq_tail(value: &SmtValue, _element_ty: &IRType) -> Result<SmtValue, String> {
@@ -1263,7 +1324,8 @@ pub fn smt_eq(a: &SmtValue, b: &SmtValue) -> Result<Bool, String> {
             Ok(bool_and(&refs))
         }
         // Cross-variant: coerce both to Dynamic for generic equality
-        (SmtValue::Dynamic(d), other) | (other, SmtValue::Dynamic(d)) => {
+        (SmtValue::Dynamic(d) | SmtValue::SeqUpdate { value: d, .. }, other)
+        | (other, SmtValue::Dynamic(d) | SmtValue::SeqUpdate { value: d, .. }) => {
             Ok(backend!(dynamic_eq, d, &other.to_dynamic()))
         }
         _ => Err(format!("sort mismatch in equality: {a:?} vs {b:?}")),
@@ -1575,6 +1637,12 @@ fn set_member(elem: &SmtValue, set: &Array) -> BinopResult {
 }
 
 fn dynamic_binop(op: IRBinOp, lhs: &SmtValue, rhs: &SmtValue) -> Option<BinopResult> {
+    if let SmtValue::SeqUpdate { value, .. } = lhs {
+        return dynamic_binop(op, &SmtValue::Dynamic(value.clone()), rhs);
+    }
+    if let SmtValue::SeqUpdate { value, .. } = rhs {
+        return dynamic_binop(op, lhs, &SmtValue::Dynamic(value.clone()));
+    }
     let (dynamic, other, dynamic_on_left) = match (lhs, rhs) {
         (SmtValue::Dynamic(d), other) => (d, other, true),
         (other, SmtValue::Dynamic(d)) => (d, other, false),
@@ -1629,7 +1697,9 @@ fn coerce_dynamic(op: IRBinOp, dynamic: &Dynamic, other: &SmtValue) -> BinopResu
             .ok_or_else(|| format!("type error: Dynamic->Float cast failed in {op}")),
         SmtValue::Dynamic(_) => unreachable!("handled by dynamic_binop"),
         SmtValue::Array(_) => Err(format!("type error: cannot apply {op} to Array operand")),
-        SmtValue::Tuple { .. } => Err(format!("type error: cannot apply {op} to Tuple operand")),
+        SmtValue::Tuple { .. } | SmtValue::SeqUpdate { .. } => Err(format!(
+            "type error: cannot apply {op} to structured operand"
+        )),
         SmtValue::Func(_) => Err(format!("type error: cannot apply {op} to function value")),
     }
 }
@@ -1904,6 +1974,63 @@ mod tests {
         };
         let arity_eq = smt_eq(&left, &short).expect("tuple arity mismatch equality");
         assert_unsat_with(&arity_eq);
+    }
+
+    #[test]
+    fn uniform_sequence_update_reductions_match_native_terms() {
+        for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+            solver::set_active_solver_family(family).unwrap();
+            for length in 0..=3 {
+                let elements: Vec<_> = (0..length)
+                    .map(|i| int_var(&format!("element_{i}")))
+                    .collect();
+                let xs = seq_literal(&IRType::Int, &elements);
+                for index in -1..=length + 1 {
+                    let updated =
+                        seq_update(&xs, &int_val(index), &int_var("replacement")).unwrap();
+                    let native = SmtValue::Dynamic(updated.to_dynamic());
+                    assert_value_eq(
+                        &seq_length(&updated, &IRType::Int).unwrap(),
+                        &seq_length(&native, &IRType::Int).unwrap(),
+                    );
+                    for key in -1..=length + 1 {
+                        assert_value_eq(
+                            &seq_index(&updated, &int_val(key), &IRType::Int).unwrap(),
+                            &seq_index(&native, &int_val(key), &IRType::Int).unwrap(),
+                        );
+                    }
+                }
+            }
+        }
+        solver::set_active_solver_family(SolverFamily::Z3).unwrap();
+    }
+
+    #[test]
+    fn uniform_sequence_update_symbolic_frame() {
+        for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+            solver::set_active_solver_family(family).unwrap();
+            let xs = SmtValue::Dynamic(dynamic_const("update_xs", &seq_sort(&IRType::Int)));
+            let i = SmtValue::Int(int_const("update_i"));
+            let j = SmtValue::Int(int_const("update_j"));
+            let updated = seq_update(&xs, &i, &int_val(9)).unwrap();
+            let len = seq_length(&xs, &IRType::Int).unwrap();
+            let solver = AbideSolver::new();
+            solver.set_timeout(5000);
+            for k in [&i, &j] {
+                solver.assert(int_ge(k.as_int().unwrap(), &int_lit(0)));
+                solver.assert(int_lt(k.as_int().unwrap(), len.as_int().unwrap()));
+            }
+            solver.assert(smt_neq(&i, &j).unwrap());
+            solver.assert(
+                smt_neq(
+                    &seq_index(&updated, &j, &IRType::Int).unwrap(),
+                    &seq_index(&xs, &j, &IRType::Int).unwrap(),
+                )
+                .unwrap(),
+            );
+            assert_eq!(solver.check(), SatResult::Unsat, "{family:?}");
+        }
+        solver::set_active_solver_family(SolverFamily::Z3).unwrap();
     }
 
     #[test]

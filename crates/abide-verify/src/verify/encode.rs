@@ -50,7 +50,7 @@ pub(super) fn make_z3_var_from_smt(name: &str, template: &SmtValue) -> SmtValue 
             // For arrays/dynamic/func, fall back to int (best effort)
             smt::int_var(name)
         }
-        SmtValue::Tuple { value, .. } => {
+        SmtValue::Tuple { value, .. } | SmtValue::SeqUpdate { value, .. } => {
             SmtValue::Dynamic(smt::dynamic_const(name, &smt::dynamic_sort(value)))
         }
         SmtValue::Dynamic(d) => SmtValue::Dynamic(smt::dynamic_const(name, &smt::dynamic_sort(d))),
@@ -621,7 +621,12 @@ pub(super) fn encode_pure_expr_inner(
             let map_val = encode_pure_expr_inner(map, env, vctx, defs, precheck)?;
             let key_val = encode_pure_expr_inner(key, env, vctx, defs, precheck)?;
             let val = encode_pure_expr_inner(value, env, vctx, defs, precheck)?;
-            collections::encode_collection_update(&map_val, &key_val, &val, expr_type(map))
+            let mut assumptions = Vec::new();
+            if let Some(ctx) = precheck {
+                for req in ctx.fn_requires { assumptions.push(encode_pure_expr(req, env, vctx, defs)?.to_bool()?); }
+                assumptions.extend_from_slice(ctx.extra_assumptions);
+            }
+            collections::encode_collection_update_guarded(&map_val, &key_val, &val, expr_type(map), &assumptions)
         }
 
         IRExpr::SetLit { elements, ty, .. } => {

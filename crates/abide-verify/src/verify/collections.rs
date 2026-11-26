@@ -86,12 +86,43 @@ pub(super) fn encode_collection_index(
     }
 }
 
+#[cfg(test)]
 pub(super) fn encode_collection_update(
     collection: &SmtValue,
     key: &SmtValue,
     value: &SmtValue,
     collection_ty: Option<&IRType>,
 ) -> Result<SmtValue, String> {
+    encode_collection_update_guarded(collection, key, value, collection_ty, &[])
+}
+
+pub(super) fn encode_collection_update_guarded(
+    collection: &SmtValue,
+    key: &SmtValue,
+    value: &SmtValue,
+    collection_ty: Option<&IRType>,
+    assumptions: &[smt::Bool],
+) -> Result<SmtValue, String> {
+    if let Some(IRType::Seq { element }) = collection_ty {
+        let length = smt::seq_length(collection, element)?;
+        let index = key.as_int()?;
+        let valid = smt::bool_and(&[
+            &smt::int_ge(index, &smt::int_lit(0)),
+            &smt::int_lt(index, length.as_int()?),
+        ]);
+        let solver = smt::AbideSolver::new();
+        solver.set_timeout(5_000);
+        for assumption in assumptions {
+            solver.assert(assumption);
+        }
+        solver.assert(smt::bool_not(&valid));
+        if solver.check() != smt::SatResult::Unsat {
+            return Err(
+                "sequence update index must be provably within 0 <= index < length".to_owned(),
+            );
+        }
+        return smt::seq_update(collection, key, value);
+    }
     if let Some(IRType::Map {
         value: value_ty, ..
     }) = collection_ty
@@ -166,6 +197,21 @@ mod tests {
     use super::*;
     use crate::ir::types::{IRExpr, IRType, LitVal};
     use crate::verify::smt::{self, AbideSolver, SatResult, SmtValue};
+
+    #[test]
+    fn uniform_sequence_update_replaces_one_element_without_changing_length() {
+        let ty = IRType::Seq {
+            element: Box::new(IRType::Int),
+        };
+        let original = smt::seq_literal(&IRType::Int, &[smt::int_val(4), smt::int_val(5)]);
+        let updated =
+            encode_collection_update(&original, &smt::int_val(1), &smt::int_val(9), Some(&ty))
+                .unwrap();
+        let expected = smt::seq_literal(&IRType::Int, &[smt::int_val(4), smt::int_val(9)]);
+        let solver = AbideSolver::new();
+        solver.assert(smt::bool_not(&smt::smt_eq(&updated, &expected).unwrap()));
+        assert_eq!(solver.check(), SatResult::Unsat);
+    }
 
     fn int_lit(value: i64) -> IRExpr {
         IRExpr::Lit {

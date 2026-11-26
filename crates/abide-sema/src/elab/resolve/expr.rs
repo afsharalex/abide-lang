@@ -943,8 +943,66 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
         }
         EExpr::MapUpdate(_ty, m, k, v, sp) => {
             let resolved_map = resolve_expr(ctx, bound, m);
-            let resolved_key = resolve_expr(ctx, bound, k);
-            let resolved_value = resolve_expr(ctx, bound, v);
+            let base_ty = ctx.resolve_ty(&resolved_map.ty());
+            if let (Ty::Record(name, fields), EExpr::Var(_, field, _)) =
+                (super::unwrap_alias_ty(&base_ty), k.as_ref())
+            {
+                // This compiler-only identifier cannot be spelled as a source
+                // variable. Bind the base once, including for chained updates.
+                let temporary = "$record_update".to_owned();
+                let expected = fields.iter().find(|(n, _)| n == field).map(|(_, t)| t);
+                let value = expected.map_or_else(
+                    || resolve_expr(ctx, bound, v),
+                    |ty| resolve_expr_with_expected_type(ctx, bound, v, ty),
+                );
+                let mut values: Vec<_> = fields
+                    .iter()
+                    .map(|(n, ty)| {
+                        let expr = if n == field {
+                            value.clone()
+                        } else {
+                            EExpr::Field(
+                                ty.clone(),
+                                Box::new(EExpr::Var(base_ty.clone(), temporary.clone(), *sp)),
+                                n.clone(),
+                                *sp,
+                            )
+                        };
+                        (n.clone(), expr)
+                    })
+                    .collect();
+                if expected.is_none() {
+                    // Preserve the unknown field for the existing constructor
+                    // validator; never silently turn a misspelling into a no-op.
+                    values.push((field.clone(), value));
+                }
+                return EExpr::Let(
+                    vec![(temporary, Some(base_ty.clone()), resolved_map)],
+                    Box::new(EExpr::StructCtor(
+                        super::unwrap_alias_ty(&base_ty).clone(),
+                        name.clone(),
+                        values,
+                        *sp,
+                    )),
+                    *sp,
+                );
+            }
+            let (resolved_key, resolved_value) = match super::unwrap_alias_ty(&base_ty) {
+                Ty::Seq(element) => (
+                    resolve_expr_with_expected_type(
+                        ctx,
+                        bound,
+                        k,
+                        &Ty::Builtin(crate::elab::types::BuiltinTy::Int),
+                    ),
+                    resolve_expr_with_expected_type(ctx, bound, v, element),
+                ),
+                Ty::Map(key, value) => (
+                    resolve_expr_with_expected_type(ctx, bound, k, key),
+                    resolve_expr_with_expected_type(ctx, bound, v, value),
+                ),
+                _ => (resolve_expr(ctx, bound, k), resolve_expr(ctx, bound, v)),
+            };
             EExpr::MapUpdate(
                 resolved_map.ty().clone(),
                 Box::new(resolved_map),
@@ -1816,6 +1874,33 @@ mod tests {
         }
         assert!(matches!(body.ty(), Ty::Builtin(BuiltinTy::Int)));
         assert_eq!(bound.len(), 1);
+    }
+
+    #[test]
+    fn uniform_record_update_resolves_field_labels_without_variable_capture() {
+        let ctx = Ctx::from_env(&Env::new());
+        let record = Ty::Record(
+            "Cell".to_owned(),
+            vec![("qty".to_owned(), int_ty()), ("held".to_owned(), int_ty())],
+        );
+        let bound = HashMap::from([("c".to_owned(), record), ("qty".to_owned(), int_ty())]);
+        let update = EExpr::MapUpdate(
+            Ty::Error,
+            Box::new(var("c", Ty::Error)),
+            Box::new(var("qty", Ty::Error)),
+            Box::new(var("qty", Ty::Error)),
+            None,
+        );
+        let resolved = resolve_expr(&ctx, &bound, &update);
+        let EExpr::Let(bindings, body, _) = resolved else {
+            panic!("record update must bind its base once: {resolved:?}")
+        };
+        assert_eq!(bindings.len(), 1);
+        let EExpr::StructCtor(_, _, fields, _) = *body else {
+            panic!("expected framed record construction")
+        };
+        assert!(matches!(&fields[0].1, EExpr::Var(_, name, _) if name == "qty"));
+        assert!(matches!(&fields[1].1, EExpr::Field(_, _, name, _) if name == "held"));
     }
 
     #[test]
