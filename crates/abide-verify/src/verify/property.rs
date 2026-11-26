@@ -267,7 +267,7 @@ thread_local! {
 
 /// Return whether this operator/divisor pair has an undefined zero-divisor case.
 ///
-/// `int` and exact-rational `real` `/` and `%` reject zero divisors. IEEE-754
+/// `int` and mathematical `real` `/` and `%` reject zero divisors. IEEE-754
 /// `float` `/` is defined by infinities/NaN, but Abide's Euclidean `float` `%`
 /// has the same nonzero-divisor requirement as the rest of `%`.
 pub(in crate::verify) fn div_mod_requires_nonzero(op: &str, divisor: &SmtValue) -> bool {

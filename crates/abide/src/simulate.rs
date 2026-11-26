@@ -441,6 +441,11 @@ struct Runtime<'a> {
     next_identity: usize,
 }
 
+struct ParameterSamples {
+    bindings: Vec<BTreeMap<String, WitnessValue>>,
+    exhaustive: bool,
+}
+
 #[derive(Clone, Debug)]
 struct CommandCandidate {
     system: String,
@@ -666,14 +671,16 @@ impl<'a> Runtime<'a> {
 
     fn command_candidates(&self) -> Result<Vec<CommandCandidate>, String> {
         let mut out = Vec::new();
+        let mut exhaustive = true;
         for system in self
             .entry_systems
             .iter()
             .filter_map(|name| self.systems.get(name))
         {
             for step in &system.actions {
-                let bindings = self.enumerate_param_bindings(system, step)?;
-                for params in bindings {
+                let samples = self.enumerate_param_bindings(system, step);
+                exhaustive &= samples.exhaustive;
+                for params in samples.bindings {
                     let env = EvalEnv {
                         current_system: &system.name,
                         current_slot: None,
@@ -699,6 +706,9 @@ impl<'a> Runtime<'a> {
                     }
                 }
             }
+        }
+        if out.is_empty() && !exhaustive {
+            return Err("simulation inconclusive: incomplete parameter search found no enabled command; sampled values do not establish deadlock".to_owned());
         }
         Ok(out)
     }
@@ -758,25 +768,33 @@ impl<'a> Runtime<'a> {
         &self,
         system: &IRSystem,
         step: &IRSystemAction,
-    ) -> Result<Vec<BTreeMap<String, WitnessValue>>, String> {
-        if step.params.is_empty() {
-            return Ok(vec![BTreeMap::new()]);
-        }
-
+    ) -> ParameterSamples {
+        const LIMIT: usize = 128;
         let mut candidates_per_param = Vec::new();
+        let mut exhaustive = true;
+        let mut product_size = Some(1usize);
         for param in &step.params {
             let values = self.candidate_values(system, &param.ty);
-            if values.is_empty() {
-                return Ok(Vec::new());
-            }
+            // Only these domains are enumerated fully by candidate_values.
+            // Numeric/string/identity samples and omitted compound values
+            // cannot establish absence of an enabled command.
+            exhaustive &= match &param.ty {
+                IRType::Bool | IRType::Entity { .. } => true,
+                IRType::Enum { variants, .. } => variants.iter().all(|v| v.fields.is_empty()),
+                _ => false,
+            };
+            product_size = product_size.and_then(|n| n.checked_mul(values.len()));
             candidates_per_param.push((param.name.clone(), values));
         }
-
-        const LIMIT: usize = 128;
-        let mut out = Vec::new();
+        // Finite component domains can still exceed the Cartesian-product cap.
+        exhaustive &= product_size.is_some_and(|n| n <= LIMIT);
+        let mut bindings = Vec::new();
         let mut current = BTreeMap::new();
-        enumerate_bindings_recursive(&candidates_per_param, 0, &mut current, &mut out, LIMIT);
-        Ok(out)
+        enumerate_bindings_recursive(&candidates_per_param, 0, &mut current, &mut bindings, LIMIT);
+        ParameterSamples {
+            bindings,
+            exhaustive,
+        }
     }
 
     fn candidate_values(&self, system: &IRSystem, ty: &IRType) -> Vec<WitnessValue> {
@@ -2788,14 +2806,14 @@ fn real_operand(value: &WitnessValue) -> Option<Result<abide_core::real::Real, S
     match value {
         WitnessValue::Real(text) => Some(
             text.parse::<abide_core::real::Real>()
-                .map_err(|err| format!("invalid real value `{text}`: {err}")),
+                .map_err(|err| format!("cannot execute real value `{text}` exactly: {err}")),
         ),
         _ => None,
     }
 }
 
 /// Parse a witness value as an IEEE-754 binary64 `float` (DDR-059). `float` is
-/// host `f64`, distinct from the exact-rational `real`; parsing also accepts
+/// host `f64`, distinct from mathematical `real`; parsing also accepts
 /// `NaN`/`inf`/`-inf`. Returns `None` for non-float operands.
 fn float_operand(value: &WitnessValue) -> Option<Result<f64, String>> {
     match value {
@@ -2863,10 +2881,10 @@ fn real_witness(value: abide_core::real::Real) -> WitnessValue {
     WitnessValue::Real(value.to_string())
 }
 
-/// Evaluate a binary operator on two real (or float) operands using the shared
-/// exact-rational contract (`abide_core::real`), matching the SMT backends'
-/// exact reals rather than rounding through `f64`. Returns `None` unless BOTH
-/// operands are real-typed, so integer/other handling is unaffected.
+/// Evaluate supported real operations exactly on rational representations.
+/// This is a partial evaluator of mathematical real arithmetic, never an
+/// approximation through `f64`. Returns `None` unless BOTH operands are
+/// real-typed, so integer/other handling is unaffected.
 fn try_real_binop(
     op: &str,
     left: &WitnessValue,
@@ -3215,6 +3233,24 @@ fn render_type(ty: &IRType) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn algebraic_real_execution_reports_capability_without_rounding() {
+        let root = super::WitnessValue::Real("(root-obj (+ (^ x 2) (- 2)) 2)".to_owned());
+        let one = super::WitnessValue::Real("1".to_owned());
+        for op in ["OpAdd", "OpEq", "OpLt"] {
+            let error = super::eval_binop(op, &root, &one).unwrap_err();
+            assert!(
+                error.contains("unsupported exact rational representation"),
+                "{error}"
+            );
+            assert!(!error.contains("invalid real value"), "{error}");
+        }
+        assert_eq!(
+            super::eval_binop("OpDiv", &one, &super::WitnessValue::Real("3".to_owned())),
+            Ok(super::WitnessValue::Real("1/3".to_owned()))
+        );
+    }
+
     use super::*;
     use crate::driver;
     use std::io::Write;
@@ -3225,6 +3261,80 @@ mod tests {
         let mut file = std::fs::File::create(&path).expect("create source");
         write!(file, "{src}").expect("write source");
         driver::lower_files(std::slice::from_ref(&path)).expect("lower source")
+    }
+
+    #[test]
+    fn incomplete_parameter_search_cannot_certify_deadlock() {
+        let eight_bools = (0..8)
+            .map(|i| format!("b{i}: bool"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let all_true = (0..8)
+            .map(|i| format!("b{i}"))
+            .collect::<Vec<_>>()
+            .join(" and ");
+        for source in [
+            "system S { command step(x: real) requires x * x == 2.0 {} }".to_owned(),
+            "system S { command step(x: int) requires x == 42 {} }".to_owned(),
+            "system S { command step(x: string) requires x == \"missing\" {} }".to_owned(),
+            format!("system S {{ command step({eight_bools}) requires {all_true} {{}} }}"),
+        ] {
+            let lowered = lower_source(&source);
+            assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+            let error = simulate_program(&lowered.ir_program, &SimulateConfig::default())
+                .expect_err("incomplete sampling cannot certify a deadlock");
+            assert!(error.contains("incomplete parameter search"), "{error}");
+        }
+    }
+
+    #[test]
+    fn complete_parameter_search_preserves_deadlocks_and_successful_samples() {
+        let seven_bools = (0..7)
+            .map(|i| format!("b{i}: bool"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let all_true = (0..7)
+            .map(|i| format!("b{i}"))
+            .collect::<Vec<_>>()
+            .join(" and ");
+        for (source, enabled) in [
+            (
+                "system S { command step(x: bool) requires x and not x {} }".to_owned(),
+                false,
+            ),
+            (
+                "system S { command step(x: real) requires x == 1.0 {} }".to_owned(),
+                true,
+            ),
+            (
+                format!("system S {{ command step({seven_bools}) requires {all_true} {{}} }}"),
+                true,
+            ),
+            (
+                format!("system S {{ command step({seven_bools}) requires false {{}} }}"),
+                false,
+            ),
+        ] {
+            let lowered = lower_source(&source);
+            assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+            let result = simulate_program(
+                &lowered.ir_program,
+                &SimulateConfig {
+                    steps: 1,
+                    ..SimulateConfig::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(result.steps_executed, usize::from(enabled), "{source}");
+            assert_eq!(
+                matches!(result.termination, SimulationTermination::StepLimit),
+                enabled
+            );
+            assert_eq!(
+                matches!(result.termination, SimulationTermination::Deadlock { .. }),
+                !enabled
+            );
+        }
     }
 
     #[test]

@@ -416,7 +416,7 @@ pub trait SolverBackend {
     /// Real AST node.
     type Real: Clone + fmt::Debug;
     /// IEEE-754 binary64 floating-point AST node (DDR-059). Distinct from
-    /// [`Self::Real`]: `real` is exact rational, `float` is binary64 with
+    /// [`Self::Real`]: `real` denotes mathematical reals, `float` is binary64 with
     /// rounding, NaN, infinities, and signed zero. Only the Z3 backend supports
     /// it; the `float_*` methods default to `unimplemented!` so other backends
     /// need not implement floating point (float obligations route to Z3).

@@ -749,7 +749,7 @@ pub enum SmtValue {
     Int(Int),
     /// Bool sort — direct mapping from Abide Bool.
     Bool(Bool),
-    /// Real sort — used for Abide Real type (exact rational).
+    /// Real sort — mathematical reals, including irrational values.
     Real(Real),
     /// IEEE-754 binary64 sort — used for the Abide `float` type (DDR-059).
     /// Distinct from [`SmtValue::Real`]: rounding, NaN, infinities, signed zero.

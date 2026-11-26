@@ -138,6 +138,16 @@ when you want proof search without the bounded fallback. Scenes and
 `run`/`simulate` remain bounded/execution workflows and do not use proof
 engines.
 
+`run`/`simulate` sample numeric and other non-enumerated command parameters.
+Finding no enabled sample is not evidence that no command can execute: an
+incomplete parameter search reports an inconclusive execution error and does not
+emit a deadlock artifact. This also applies when finite parameter combinations
+exceed the sampling cap. Exact real execution reports unsupported representations
+or resource limits without rounding or restricting the mathematical real domain.
+Verification reports disclose that domain and the partial execution capability in
+`numeric_semantics.real`; concrete replay status is reported separately when
+attempted.
+
 `--finite-bmc --solver z3` explicitly selects the experimental finite bounded
 safety route for verify blocks. It checks every prefix from depth zero through
 the declared bound and reports `CHECKED`, never `PROVED`. With `no stutter`, a

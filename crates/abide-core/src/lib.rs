@@ -12,8 +12,8 @@
 //!   parser and elaborator.
 //! - [`arith`] — the shared integer-arithmetic contract (checked add/sub/mul,
 //!   Euclidean div/mod) the concrete evaluators agree on.
-//! - [`real`] — exact rational real arithmetic, so the concrete simulator
-//!   matches the SMT backends' exact-rational reals.
+//! - [`real`] — exact rational literals and partial concrete execution of
+//!   mathematical real arithmetic; solver values can also be irrational.
 
 pub mod arith;
 pub mod diagnostic;

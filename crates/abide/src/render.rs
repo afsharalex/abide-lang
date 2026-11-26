@@ -670,6 +670,17 @@ fn build_verification_report_json(input: &VerificationReportInput<'_>) -> serde_
             "target": config.target,
         },
         "checked_semantics": checked_semantics_report_json(),
+        "numeric_semantics": {
+            "real": {
+                "domain": "mathematical_reals",
+                "execution": "partial_exact_rational",
+                "rational_component_bits": 128,
+                "resource_limits_are_domain_bounds": false,
+                "witnesses": "exact_symbolic_values",
+                "replay": "reported_separately_when_attempted",
+                "description": abide_core::real::SEMANTICS_NOTICE,
+            },
+        },
         "diagnostics": diagnostics,
         "results": results,
     })
@@ -714,6 +725,9 @@ fn render_verification_report_markdown(
 ) -> String {
     let mut out = String::new();
     out.push_str("# Verification Report\n\n");
+    out.push_str("## Numeric semantics\n\n");
+    out.push_str(abide_core::real::SEMANTICS_NOTICE);
+    out.push_str("\n\n");
     if let Some(files) = report_json
         .get("files")
         .and_then(serde_json::Value::as_array)
@@ -844,6 +858,9 @@ fn render_verification_report_html(
     let mut out = String::new();
     push_html_report_document_start(&mut out);
     push_html_report_header(&mut out, report_json, diagnostics, results, &summary);
+    out.push_str("<section><h2>Numeric semantics</h2><p>");
+    out.push_str(abide_core::real::SEMANTICS_NOTICE);
+    out.push_str("</p></section>");
     push_html_failure_results(&mut out, results, &summary.failure_indices);
     push_html_success_results(&mut out, results, &summary.success_indices);
     push_html_diagnostics(&mut out, diagnostics);
@@ -3631,6 +3648,21 @@ fn report_result_debug_evidence(result: &verify::VerificationResult, failure_str
 mod tests {
     use super::*;
     use abide_witness::{EvidenceEnvelope, WitnessEnvelope};
+
+    #[test]
+    fn human_reports_disclose_real_domain_and_partial_execution() {
+        for format in [VerifyReportFormat::Markdown, VerifyReportFormat::Html] {
+            let text =
+                render_verification_report(format, &serde_json::json!({}), &[], &[]).unwrap();
+            assert!(text.contains("mathematical reals"), "{text}");
+            assert!(text.contains("partial exact rational"), "{text}");
+            assert!(text.contains("replay"), "{text}");
+            assert!(
+                text.contains("not a restriction of the real domain"),
+                "{text}"
+            );
+        }
+    }
 
     #[test]
     fn terminal_summary_separates_verdict_from_name() {

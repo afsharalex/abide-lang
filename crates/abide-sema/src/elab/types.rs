@@ -94,7 +94,7 @@ pub enum BuiltinTy {
     String,
     /// `identity` — opaque entity identity.
     Identity,
-    /// `real` — exact rational.
+    /// `real` — mathematical reals; literals have exact rational representations.
     Real,
     /// `float` — IEEE-754 double.
     Float,

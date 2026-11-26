@@ -50,7 +50,9 @@ values beyond machine ranges, including in simulation and counterexample
 artifacts. Integer division and remainder are Euclidean: `-7 / 2 == -4` and
 `-7 % 2 == 1`. Division or remainder by zero is rejected.
 
-Unsuffixed decimals denote exact `real` values: `0.0000009` is nonzero, and
+`real` denotes mathematical real numbers, including irrational numbers. Its
+meaning is the same in systems, functions and proofs. Unsuffixed decimals denote
+exact rational values within that domain: `0.0000009` is nonzero, and
 `9007199254740993.25` retains its fractional part. A decimal with an `f` suffix,
 such as `0.5f`, is a separate binary64 `float` literal.
 
@@ -61,10 +63,27 @@ power-of-ten denominator must fit that range before reduction. Literals outside
 this range produce an error rather than rounding or saturating. Scientific
 notation and non-finite real literals are not supported.
 
-Solver `real` arithmetic is exact. Concrete simulation uses checked rational arithmetic
-and reports overflow when an intermediate value exceeds its range. Explicit
-counterexample replay supports real literal equality and ordering, but currently
-rejects real state fields and real arithmetic operations it cannot evaluate.
+Solver `real` arithmetic is exact and may produce algebraic witnesses such as
+√2. Decimal approximations are not substitutes for those exact witnesses.
+Concrete simulation is a **partial exact evaluator**: it uses rational arithmetic
+and reports an execution resource limit if an intermediate representation exceeds
+its supported range. This does not bound the mathematical type or invalidate a
+solver witness. Unsupported representations are rejected without rounding.
+Explicit counterexample replay supports real literal equality and ordering, but
+currently rejects real state fields and real arithmetic operations it cannot
+evaluate. A symbolic counterexample does not imply successful concrete replay.
+Simulation samples command parameters; if no enabled command is found in an
+incomplete parameter search, it reports inconclusive execution rather than
+claiming deadlock. This includes real/rational samples and truncated combinations
+of finite parameter domains. Successfully executed samples remain ordinary
+simulation traces, not exhaustive coverage.
+
+Verification reports disclose the real domain and execution limits in
+`numeric_semantics.real` (JSON) and a numeric-semantics explanation (Markdown/HTML).
+Per-result replay evidence, when present, states whether replay was checked;
+absence of that evidence does not imply a replay check. Bounded transition depth
+does not restrict real values to a finite sample. `real` and `float` do not mix
+implicitly; IEEE arithmetic is not ordinary real arithmetic with a range constraint.
 
 Bounded Z3 checking supports scalar `float` state, action/command parameters,
 and extern arguments. For example, `0.1f + 0.2f != 0.3f` reflects binary64

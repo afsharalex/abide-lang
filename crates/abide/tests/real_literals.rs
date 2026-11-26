@@ -5,6 +5,174 @@ const SOURCE: &str =
     include_str!("../../abide-verify/tests/fixtures/adversarial/exact_real_literals.ab");
 
 #[test]
+fn cli_mathematical_reals_report_algebraic_counterexamples_and_execution_limits() {
+    let source = r"
+fn root_probe(x: real): bool
+  requires x > 0.0 and x * x == 2.0
+  ensures result == true
+{ false }
+";
+    // An irrational input is in the declared domain. Do not replace it with
+    // rational sampling or turn an inability to replay it into a proof.
+    let (report, status) = verify_report(source, "z3");
+    assert!(!status.success(), "{report}");
+    assert_eq!(report["diagnostics"], serde_json::json!([]));
+    let result = &report["results"][0];
+    assert_eq!(result["kind"], "fn_contract_failed", "{report}");
+    let bindings = result["counterexample"].as_array().unwrap();
+    let x = bindings.iter().find(|pair| pair[0] == "x").unwrap();
+    assert!(x[1].as_str().unwrap().contains("root-obj"), "{report}");
+    assert!(
+        result.get("replay").is_none(),
+        "no fabricated replay: {report}"
+    );
+    let real = &report["numeric_semantics"]["real"];
+    assert_eq!(real["domain"], "mathematical_reals", "{report}");
+    assert_eq!(real["execution"], "partial_exact_rational", "{report}");
+    assert_eq!(real["resource_limits_are_domain_bounds"], false, "{report}");
+    assert_eq!(real["witnesses"], "exact_symbolic_values", "{report}");
+    assert_eq!(
+        real["replay"], "reported_separately_when_attempted",
+        "{report}"
+    );
+
+    let (positive, status) = verify_report(&source.replace("{ false }", "{ true }"), "z3");
+    assert!(status.success(), "{positive}");
+    assert_eq!(positive["results"][0]["kind"], "fn_contract_proved");
+    assert_eq!(positive["numeric_semantics"], report["numeric_semantics"]);
+}
+
+#[test]
+fn cli_algebraic_real_transition_preserves_exact_evidence_without_claiming_replay() {
+    let (report, exit_status) = verify_report(
+        r"
+system Roots {
+  x: real = 0.0
+  command set(value: real) requires value > 0.0 and value * value == 2.0 { x' = value }
+}
+verify irrational [depth: 1] {
+  assume { let roots = Roots {} stutter }
+  assert always (x * x != 2.0)
+}
+",
+        "z3",
+    );
+    assert!(!exit_status.success(), "{report}");
+    assert_eq!(report["diagnostics"], serde_json::json!([]));
+    let result = &report["results"][0];
+    assert_eq!(result["kind"], "counterexample", "{report}");
+    let states = result
+        .pointer("/evidence/payload/payload/payload/payload/behavior/states")
+        .and_then(Value::as_array)
+        .unwrap();
+    assert_eq!(states.len(), 2, "{report}");
+    assert_eq!(states[0]["system_fields"]["Roots"]["x"]["value"], "0.0");
+    let value = &states[1]["system_fields"]["Roots"]["x"];
+    assert_eq!(value["kind"], "real");
+    assert!(
+        value["value"].as_str().unwrap().contains("root-obj"),
+        "{report}"
+    );
+    assert_eq!(result["replay"]["checked"], false);
+    assert_eq!(result["replay"]["property_violated"], false);
+    assert!(result["replay"]["error"]
+        .as_str()
+        .unwrap()
+        .contains("unsupported explicit-state field"));
+    assert_eq!(
+        report["numeric_semantics"]["real"]["domain"], "mathematical_reals",
+        "{report}"
+    );
+}
+
+#[test]
+fn cli_incomplete_numeric_sampling_does_not_claim_deadlock() {
+    for (ty, guard) in [
+        ("real", "value > 0.0 and value * value == 2.0"),
+        ("real", "value == 2.5"),
+        ("int", "value == 42"),
+        ("float", "value == 2.5f"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("sample.ab");
+        std::fs::write(
+            &source,
+            format!("system Samples {{ command step(value: {ty}) requires {guard} {{}} }}"),
+        )
+        .unwrap();
+        let artifact = dir.path().join("trace.json");
+        let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+            .arg("run")
+            .arg(&source)
+            .args(["--steps", "1", "--trace-artifact"])
+            .arg(&artifact)
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!output.status.success(), "{ty}: {text}");
+        assert!(text.contains("incomplete parameter search"), "{ty}: {text}");
+        assert!(!text.contains("termination: deadlock"), "{ty}: {text}");
+        assert!(
+            !artifact.exists(),
+            "no deadlock artifact for incomplete search"
+        );
+    }
+}
+
+#[test]
+fn cli_real_execution_resource_limit_is_not_a_mathematical_overflow() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("resource.ab");
+    std::fs::write(
+        &source,
+        r"
+system Numbers {
+  x: real = 100000000000000000000.0
+  command square() { x' = x * x }
+}
+",
+    )
+    .unwrap();
+    let artifact = dir.path().join("trace.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("run")
+        .arg(&source)
+        .args(["--steps", "1", "--trace-artifact"])
+        .arg(&artifact)
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        !artifact.exists(),
+        "no successful trace for unavailable execution"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("exact real execution resource limit"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("mathematical real values are not bounded by this limit"),
+        "{stderr}"
+    );
+    // The same product is meaningful and verifiable in the mathematical domain.
+    let (report, status) = verify_report(
+        r"
+fn square(): real ensures result > 100000000000000000000.0 {
+  100000000000000000000.0 * 100000000000000000000.0
+}
+",
+        "z3",
+    );
+    assert!(status.success(), "{report}");
+    assert_eq!(report["results"][0]["kind"], "fn_contract_proved");
+}
+
+#[test]
 fn cli_real_simulation_reads_back_the_exact_minimum_numerator() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("real_boundary.ab");

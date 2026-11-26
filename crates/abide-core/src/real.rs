@@ -1,22 +1,23 @@
-//! Exact rational real arithmetic for the concrete evaluators.
-//!
-//! The SMT backends reason about reals as exact rationals (the Z3/cvc5 `Real`
-//! sort): real literals are parsed directly as rationals and
-//! intermediate results stay exact, so `1/3 + 1/3 + 1/3 == 1`. For the
-//! witness/QA simulator to agree with the solver when it forward-simulates real
-//! arithmetic, it must use the same exact-rational semantics rather than `f64`
-//! (which would diverge — e.g. `1.0 / 3.0` would round).
+//! Exact rational representation for literals and partial concrete execution
+//! of mathematical real arithmetic. The language and SMT `Real` domain is R,
+//! including irrational values; this carrier does not define that domain.
+//! Rational inputs and supported operations are evaluated exactly, so
+//! `1/3 + 1/3 + 1/3 == 1`. Algebraic solver values need not be representable
+//! here; inability to execute them must never imply they are invalid reals.
 //!
 //! [`Real`] is a reduced `i128` rational with positive denominator. Arithmetic
 //! is checked: an `i128` overflow is a conservative [`RealArithError::Overflow`]
-//! (matching the integer contract in [`crate::arith`]), never a panic or a
-//! silently wrapped/rounded value. Division by zero is rejected.
+//! resource failure, never a bound on mathematical reals or a silently
+//! wrapped/rounded value. Division by zero is rejected.
 
 use core::cmp::Ordering;
 use core::fmt;
 use core::str::FromStr;
 
-/// Why a real operation has no well-defined exact-rational result.
+/// User-facing distinction between the language domain and concrete capability.
+pub const SEMANTICS_NOTICE: &str = "The real type denotes mathematical reals, including irrational values. Concrete execution is partial exact rational arithmetic with checked i128 components; this is not a restriction of the real domain. Solver witnesses preserve exact symbolic values; concrete replay is reported separately when attempted and is not implied by a counterexample verdict.";
+
+/// A concrete representation/resource limitation or an undefined operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RealArithError {
     /// The divisor of `/` was zero.
@@ -34,8 +35,8 @@ impl fmt::Display for RealArithError {
         match self {
             RealArithError::DivByZero => write!(f, "real division by zero"),
             RealArithError::ModByZero => write!(f, "real modulo by zero"),
-            RealArithError::Overflow => write!(f, "real arithmetic overflowed the i128 range"),
-            RealArithError::Parse => write!(f, "could not parse a real value"),
+            RealArithError::Overflow => write!(f, "exact real execution resource limit: rational components exceed i128; mathematical real values are not bounded by this limit"),
+            RealArithError::Parse => write!(f, "unsupported exact rational representation for real execution"),
         }
     }
 }
@@ -413,11 +414,11 @@ mod tests {
         assert_eq!(RealArithError::ModByZero.to_string(), "real modulo by zero");
         assert_eq!(
             RealArithError::Overflow.to_string(),
-            "real arithmetic overflowed the i128 range"
+            "exact real execution resource limit: rational components exceed i128; mathematical real values are not bounded by this limit"
         );
         assert_eq!(
             RealArithError::Parse.to_string(),
-            "could not parse a real value"
+            "unsupported exact rational representation for real execution"
         );
     }
 

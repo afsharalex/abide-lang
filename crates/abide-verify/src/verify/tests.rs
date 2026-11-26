@@ -31282,7 +31282,7 @@ fn relational_scene_store_lower_bound_prunes_under_populated_witness() {
     );
 }
 
-// ── abide-wnby.5.6 / DDR-059: real (exact rational) vs float (IEEE-754) ──
+// ── abide-wnby.5.6 / DDR-059: real (mathematical) vs float (IEEE-754) ──
 
 /// `real` arithmetic is exact: `0.1 + 0.2 == 0.3` holds (it would fail under
 /// binary64). Exercises the SMT exact-rational `real` path.
