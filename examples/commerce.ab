@@ -87,7 +87,8 @@ system Billing(orders: Store<Order>, intents: Store<PaymentIntent>) {
   }
 }
 
-verify payment_integrity {
+/// Paid orders have positive totals. This does not establish capture or amount matching.
+verify paid_orders_have_positive_totals {
   assume {
     store orders: Order[0..6]
     store intents: PaymentIntent[0..6]

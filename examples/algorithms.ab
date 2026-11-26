@@ -7,6 +7,7 @@ module Algorithms
 // Pure fns without contracts use = expr.
 // Fns with contracts use { expr } bodies, matching the current command/action style.
 
+// Proves positivity and termination, not the factorial recurrence as a postcondition.
 // --- Simple recursion with decreases ---
 
 fn factorial(n: int): int
@@ -20,6 +21,7 @@ fn factorial(n: int): int
   }
 }
 
+// Proves positivity and termination, not the greatest-common-divisor property.
 // --- Multiple requires clauses ---
 
 fn gcd(a: int, b: int): int
@@ -34,6 +36,8 @@ fn gcd(a: int, b: int): int
   }
 }
 
+// Nested recursive termination is not currently supported for this example:
+// ack reports UNPROVABLE. This is syntax coverage, not a verified algorithm.
 // --- Lexicographic decreases tuple ---
 
 fn ack(m: int, n: int): int
@@ -64,6 +68,8 @@ fn countdown_unchecked(n: int): int
 
 fn abs(x: int): int
   ensures result >= 0
+  ensures x < 0 implies result == 0 - x
+  ensures x >= 0 implies result == x
 {
   match x {
     _ if x < 0 => 0 - x
@@ -74,6 +80,7 @@ fn abs(x: int): int
 fn larger_of(a: int, b: int): int
   ensures result >= a
   ensures result >= b
+  ensures result == a or result == b
 {
   match a {
     _ if a >= b => a

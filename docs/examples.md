@@ -19,7 +19,7 @@ and elaboration smoke checks when you do not want implicit proof obligations.
 Intentional failure examples are listed separately at the end. Run them by
 target name because the expected outcome is a verifier failure.
 
-Expected bounded verify targets:
+Expected bounded verify targets (Z3):
 
 | Example | Target | Expected bounded verdict |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ Expected bounded verify targets:
 | `collections.ab` | `set_source_comprehension` | `CHECKED` |
 | `collections.ab` | `typed_set_source_comprehension` | `CHECKED` |
 | `collections.ab` | `seq_source_comprehension` | `CHECKED` |
-| `commerce.ab` | `payment_integrity` | `CHECKED` |
+| `commerce.ab` | `paid_orders_have_positive_totals` | `CHECKED` |
 | `healthcare.ab` | `admitted_patients_have_rooms` | `CHECKED` |
 | `order.ab` | `shipped_orders_have_positive_totals` | `CHECKED` |
 | `orchestration.ab` | `published_documents_leave_draft` | `CHECKED` |
@@ -43,6 +43,7 @@ Expected bounded verify targets:
 | `relations.ab` | `filtered_relation_comprehension_matches_join` | `CHECKED` |
 | `relations.ab` | `store_backed_relation_reachability` | `CHECKED` |
 | `state_modeling.ab` | `state_modeling_smoke` | `CHECKED` |
+| `updates.ab` | `updates_preserve_frames` | `CHECKED` |
 
 ## Minimal order lifecycle
 
@@ -109,6 +110,11 @@ system Billing(orders: Store<Order>, intents: Store<PaymentIntent>) {
 }
 ```
 
+The commerce check establishes only that paid orders have positive totals.
+It does not prove capture occurred, that the captured amount matched the order,
+or that every order will ship. The separate external-payment example proves
+paid-only-after-approval while retaining approved and declined outcomes.
+
 ## Healthcare
 
 See: [`examples/healthcare.ab`](../examples/healthcare.ab)
@@ -160,6 +166,11 @@ assert { amount | amount in Seq(10.0, 25.0, 50.0) where amount >= 25.0 }
   == Set(25.0, 50.0)
 ```
 
+The finite comprehension examples (`collections.ab`, `map_comprehensions.ab`)
+currently require Z3: the CVC5 collection-lambda representation is unsupported and
+reports a worker error. The [capability matrix](capabilities.md) records this limit;
+an error is not a counterexample or a proof.
+
 ## Functions and imperative verification
 
 See:
@@ -171,6 +182,39 @@ Highlights:
 - `requires`, `ensures`, `decreases`
 - recursion and termination
 - imperative `var` / `while` / invariants
+
+`abs`, `larger_of`, and `clamp` specify their exact results, including the
+interior case of clamping. Returning zero for every absolute value, returning
+the maximum plus one, or always returning the lower clamp bound violates these
+contracts. `sum_to` specifies the exact arithmetic sum and proves loop termination.
+`fibonacci` proves exact agreement with a terminating recursive recurrence model.
+
+`factorial`, `gcd`, and `gcd_imperative` currently specify positivity and
+termination, **not full mathematical correctness**. A function without a checked
+contract has no corresponding correctness proof merely because its file loads.
+`ack` currently reports `UNPROVABLE` for its nested recursive termination
+obligation; the decreases tuple alone is not a proof.
+`countdown_unchecked` deliberately omits termination checking and reports
+`UNPROVABLE`; an external proof reference in another example reports `ADMITTED`.
+Neither is a proof. See the per-target CLI results when running a mixed file.
+
+## Immutable updates
+
+See [`examples/updates.ab`](../examples/updates.ab). The same notation applies to
+map keys, sequence indices and record field labels:
+
+```abide
+m[key := value]
+xs[index := value]
+cell[value := 9]
+```
+
+These expressions return new values. Sequence updates require a proved
+`0 <= index and index < #xs` condition and preserve length and other elements.
+Record updates preserve other fields. The example proves general function
+contracts, checks system-state frames, and includes a reachable update scene.
+The [update regressions](../crates/abide/tests/uniform_updates.rs) reject wrong
+values, wrong locations, unknown fields, wrong types and invalid indices.
 
 ## Advanced: proofs and external boundaries
 
@@ -226,6 +270,12 @@ Highlights:
 - extern-boundary `saw`
 - scene checking with observed extern calls
 
+The temporal requirements check progress under the declared fairness, no return
+to the start after completion, and completion following the middle phase. A
+nonempty population and a complete start-to-finish scene accompany these checks.
+The standalone `temporal_tautology` lemma is labeled as a syntax demonstration;
+it supplies no behavioral guarantee.
+
 ## State modeling surface
 
 See: [`examples/state_modeling.ab`](../examples/state_modeling.ab)
@@ -235,6 +285,10 @@ Highlights:
 - entity and system `invariant` declarations
 - `fsm` transition tables
 - `derived` fields
+
+The lifecycle check requires delivery to follow placement and to advance the
+sequence counter exactly twice. Its scene witnesses both transitions; bypassing
+placement or corrupting the counter violates the requirement.
 
 ## Pattern matching
 

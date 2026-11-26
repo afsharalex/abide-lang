@@ -2693,7 +2693,10 @@ fn public_example_verify_blocks_run_with_bounded_targets() {
                 ("seq_source_comprehension", "CHECKED"),
             ],
         ),
-        ("examples/commerce.ab", &[("payment_integrity", "CHECKED")]),
+        (
+            "examples/commerce.ab",
+            &[("paid_orders_have_positive_totals", "CHECKED")],
+        ),
         (
             "examples/healthcare.ab",
             &[("admitted_patients_have_rooms", "CHECKED")],

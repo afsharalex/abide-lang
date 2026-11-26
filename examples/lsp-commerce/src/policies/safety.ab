@@ -15,8 +15,9 @@ use CommerceShipment::Shipment
 use CommerceShipment::ShipmentStatus as ShipStatus
 use CommercePlatform::*
 
-prop paid_orders_have_positive_totals for Storefront =
-  always all o: Order | o.status == @Paid implies order_has_positive_total(o)
+// Storefront alone creates drafts; payment and closure belong to other systems.
+prop created_orders_have_positive_totals for Storefront =
+  always all o: Order | order_has_positive_total(o)
 
 verify checkout_graph_smoke {
   assume {
@@ -25,27 +26,44 @@ verify checkout_graph_smoke {
     let storefront = Storefront { orders: orders, customers: customers }
   }
 
-  assert always all o: Order | o.status == @Closed implies o.total > 0
+  assert created_orders_have_positive_totals
+}
+
+// Explicit fixture entry transitions avoid contradictory initial assumptions:
+// Order defaults to Draft with total 0. Each focused check begins empty and
+// creates the phase-specific order it needs; it does not prove earlier phases.
+system BillingEntry(orders: Store<Order>) {
+  command awaiting_order() {
+    create Order { total = 50 status = @AwaitingPayment }
+  }
+}
+
+system FulfillmentEntry(orders: Store<Order>) {
+  command ready_order() {
+    create Order { total = 50 status = @ReadyToShip }
+  }
 }
 
 verify payment_status_smoke {
   assume {
     store orders: Order[0..4]
     store intents: PaymentIntent[0..4]
+    let entry = BillingEntry { orders: orders }
     let billing = Billing { orders: orders, intents: intents }
   }
 
-  assert always all p: PaymentIntent | p.status == @Captured implies p.amount > 0
+  assert always all p: PaymentIntent | p.status == @Captured implies p.amount > 0 and once (p.status == @Authorized)
 }
 
 verify fulfillment_status_smoke {
   assume {
     store orders: Order[0..4]
     store shipments: Shipment[0..4]
+    let entry = FulfillmentEntry { orders: orders }
     let fulfillment = Fulfillment { orders: orders, shipments: shipments }
   }
 
-  assert always all s: Shipment | s.status == @Delivered implies shipment_finished(s)
+  assert always all s: Shipment | s.status == @Delivered implies once (s.status == @InTransit)
 }
 
 scene happy_path_order {
@@ -77,4 +95,37 @@ scene happy_path_order {
     assert i.status == @Allocated
     assert s.status == @Delivered
   }
+}
+
+// These scenes witness the antecedents of the focused billing/fulfillment checks.
+scene authorized_payment_can_capture {
+  given {
+    store orders: Order[1]
+    store intents: PaymentIntent[1]
+    let billing = Billing { orders: orders, intents: intents }
+    let o = one Order in orders where o.total == 50 and o.status == @AwaitingPayment
+    let p = one PaymentIntent in intents where p.order_id == o.id and p.amount == 50
+  }
+  when {
+    let authorize = billing.authorize_payment(p.id)
+    let capture = billing.capture_payment(p.id)
+    assume authorize -> capture
+  }
+  then { assert p.status == @Captured and o.status == @Paid }
+}
+
+scene shipment_can_transit_then_deliver {
+  given {
+    store orders: Order[1]
+    store shipments: Shipment[1]
+    let fulfillment = Fulfillment { orders: orders, shipments: shipments }
+    let o = one Order in orders where o.total == 50 and o.status == @ReadyToShip
+    let s = one Shipment in shipments where s.order_id == o.id
+  }
+  when {
+    let ship = fulfillment.ship_order(o.id, s.id)
+    let deliver = fulfillment.deliver_order(o.id, s.id)
+    assume ship -> deliver
+  }
+  then { assert s.status == @Delivered and o.status == @Closed }
 }

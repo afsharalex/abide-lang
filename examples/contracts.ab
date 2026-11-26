@@ -1,9 +1,11 @@
 module Contracts
 
-// Function contract examples (non-recursive, for diff testing)
+// Exact non-recursive function contracts; see docs/examples.md for their guarantees.
 
 fn abs(x: int): int
   ensures result >= 0
+  ensures x < 0 implies result == 0 - x
+  ensures x >= 0 implies result == x
 {
   match x {
     _ if x < 0 => 0 - x
@@ -14,6 +16,7 @@ fn abs(x: int): int
 fn larger_of(a: int, b: int): int
   ensures result >= a
   ensures result >= b
+  ensures result == a or result == b
 {
   match a {
     _ if a >= b => a
@@ -25,6 +28,9 @@ fn clamp(x: int, lo: int, hi: int): int
   requires lo <= hi
   ensures result >= lo
   ensures result <= hi
+  ensures x < lo implies result == lo
+  ensures x > hi implies result == hi
+  ensures x >= lo and x <= hi implies result == x
 {
   match x {
     _ if x < lo => lo

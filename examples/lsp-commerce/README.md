@@ -53,3 +53,16 @@ Or, to prove:
 ```sh
 cargo run -p abide -- verify examples/lsp-commerce/src/project.ab --ic3
 ```
+
+The verification targets are focused contracts, not a complete commerce proof:
+
+- `checkout_graph_smoke` checks positive totals for orders Storefront creates.
+- `payment_status_smoke` uses an explicit fixture transition to create an order awaiting payment and requires
+  captured intents to have positive amounts and a prior authorization state.
+- `fulfillment_status_smoke` uses an explicit fixture transition to create an order ready to ship and requires
+  delivered shipments to have passed through transit.
+
+The accompanying scenes witness these phases. `happy_path_order` witnesses one
+combined workflow from its stated initial conditions. These do not prove payment
+amount matching, cross-order association integrity, or eventual completion.
+`CHECKED` is bounded trace coverage; a scene is an existence result.

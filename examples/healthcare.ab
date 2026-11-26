@@ -93,3 +93,13 @@ verify admitted_patients_have_rooms {
   }
   assert always all p: Patient | p.status == @Admitted implies p.room > 0
 }
+
+scene patient_can_be_admitted {
+  given {
+    store patients: Patient[1]
+    let registration = Registration { patients: patients }
+    let p = one Patient in patients
+  }
+  when { registration.admit_patient(p.id, 12) }
+  then { assert p.status == @Admitted and p.room == 12 }
+}

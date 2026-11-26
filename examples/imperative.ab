@@ -29,6 +29,8 @@ fn sum_to(n: int): int
 
 fn abs(x: int): int
   ensures result >= 0
+  ensures x < 0 implies result == 0 - x
+  ensures x >= 0 implies result == x
 {
   if x < 0 {
     0 - x
@@ -40,6 +42,7 @@ fn abs(x: int): int
 fn larger_of(a: int, b: int): int
   ensures result >= a
   ensures result >= b
+  ensures result == a or result == b
 {
   if a >= b { a } else { b }
 }
@@ -58,6 +61,7 @@ fn sign(x: int): int {
 
 // --- while with contracts ---
 
+// This contract proves positivity and loop termination, not the GCD property.
 fn gcd_imperative(a: int, b: int): int
   requires a > 0
   requires b >= 0
@@ -95,13 +99,25 @@ fn with_assertion(x: int): int
 
 // --- typed var declarations ---
 
+// The recursive model supplies the Fibonacci recurrence; the loop proves
+// exact agreement with that model for every nonnegative input.
+fn fib_value(n: int): int
+  requires n >= 0
+  ensures result >= 0
+  decreases n
+{ if n <= 1 { n } else { fib_value(n - 1) + fib_value(n - 2) } }
+
 fn fibonacci(n: int): int
   requires n >= 0
+  ensures result == fib_value(n)
 {
   var a: int = 0
   var b: int = 1
   var i: int = 0
   while i < n
+    invariant i >= 0 and i <= n
+    invariant a == fib_value(i)
+    invariant b == fib_value(i + 1)
     decreases n - i
   {
     var temp: int = b

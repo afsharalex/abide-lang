@@ -2,6 +2,10 @@ use serde_json::{json, Value};
 use std::process::Command;
 
 fn verify_mode(source: &str, name: &str, proof: bool) -> Value {
+    verify_on(source, name, proof, "z3")
+}
+
+fn verify_on(source: &str, name: &str, proof: bool, solver: &str) -> Value {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("example.ab");
     std::fs::write(&path, source).unwrap();
@@ -10,6 +14,7 @@ fn verify_mode(source: &str, name: &str, proof: bool) -> Value {
         .arg("verify")
         .arg(&path)
         .arg(if proof { "--ic3" } else { "--bounded-only" })
+        .args(["--solver", solver, "--target", name])
         .args([
             "--no-fn-verify",
             "--no-prop-verify",
@@ -34,6 +39,67 @@ fn verify_mode(source: &str, name: &str, proof: bool) -> Value {
         .find(|r| r["name"] == name)
         .unwrap()
         .clone()
+}
+
+#[test]
+fn state_modeling_requirement_detects_a_lifecycle_bypass() {
+    let source = include_str!("../../../examples/state_modeling.ab");
+    let mutant = source.replace("Order[0..3]", "Order[1..3]")
+        .replace("@Cart -> @Placed", "@Cart -> @Placed | @Delivered")
+        .replace("  action place()", "  action skip_place() requires status == @Cart { status' = @Delivered sequence' = 2 }\n  action place()")
+        .replace("  command place_one()", "  command skip_one() { choose o: Order where o.status == @Cart { o.skip_place() } }\n  command place_one()");
+    for solver in ["z3", "cvc5"] {
+        assert_eq!(
+            verify_on(&mutant, "state_modeling_smoke", false, solver)["kind"],
+            "counterexample"
+        );
+        assert_eq!(
+            verify_on(source, "state_modeling_smoke", false, solver)["kind"],
+            "checked"
+        );
+        assert_eq!(
+            verify_on(source, "order_can_deliver", false, solver)["kind"],
+            "scene_pass"
+        );
+        let bad_counter = source.replace("sequence' = sequence + 1", "sequence' = sequence + 2");
+        assert_eq!(
+            verify_on(&bad_counter, "state_modeling_smoke", false, solver)["kind"],
+            "counterexample"
+        );
+    }
+}
+
+#[test]
+fn temporal_example_detects_a_fair_but_nonprogressing_workflow() {
+    let source = include_str!("../../../examples/advanced_temporal.ab");
+    let mutant = source
+        .replace("Job[0..2]", "Job[1..2]")
+        .replace("phase' = @Done", "phase' = @Middle");
+    for solver in ["z3", "cvc5"] {
+        assert_eq!(
+            verify_on(&mutant, "until_and_history", false, solver)["kind"],
+            "liveness_violation"
+        );
+        assert_eq!(
+            verify_on(source, "until_and_history", false, solver)["kind"],
+            "checked"
+        );
+        assert_eq!(
+            verify_on(source, "finish_records_audit", false, solver)["kind"],
+            "scene_pass"
+        );
+        let bypass = source.replace("phase' = @Middle", "phase' = @Done");
+        assert_eq!(
+            verify_on(&bypass, "until_and_history", false, solver)["kind"],
+            "counterexample"
+        );
+        let restart = source.replace("  action advance()", "  action restart() requires phase == @Done { phase' = @Start }\n  action advance()")
+            .replace("  command advance_one()", "  command restart_one() { choose j: Job where j.phase == @Done { j.restart() } }\n  command advance_one()");
+        assert_eq!(
+            verify_on(&restart, "until_and_history", false, solver)["kind"],
+            "counterexample"
+        );
+    }
 }
 
 #[test]
@@ -169,4 +235,297 @@ fn payment_simulation_preserves_both_authorization_outcomes() {
         outcomes,
         ["approved".to_owned(), "declined".to_owned()].into()
     );
+}
+
+#[test]
+fn elementary_algorithm_contracts_reject_plausible_wrong_answers() {
+    let source = include_str!("../../../examples/contracts.ab");
+    let mutants = [
+        (
+            "abs",
+            source
+                .replace("0 - x\n", "0\n")
+                .replacen("_ => x", "_ => 0", 1),
+        ),
+        (
+            "larger_of",
+            source
+                .replace("_ if a >= b => a", "_ if a >= b => a + 1")
+                .replace("_ => b", "_ => b + 1"),
+        ),
+        (
+            "clamp",
+            source
+                .replace("_ if x > hi => hi", "_ if x > hi => lo")
+                .replace("_ => x", "_ => lo"),
+        ),
+    ];
+    for solver in ["z3", "cvc5"] {
+        for (name, mutant) in &mutants {
+            for (text, expected) in [
+                (source, "fn_contract_proved"),
+                (mutant.as_str(), "fn_contract_failed"),
+            ] {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("contracts.ab");
+                std::fs::write(&path, text).unwrap();
+                let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+                    .arg("verify")
+                    .arg(&path)
+                    .args([
+                        "--target",
+                        name,
+                        "--solver",
+                        solver,
+                        "--timeout",
+                        "10",
+                        "--report",
+                        "json",
+                    ])
+                    .arg(dir.path())
+                    .output()
+                    .unwrap();
+                let report: Value = serde_json::from_str(
+                    &std::fs::read_to_string(dir.path().join("contracts.report.json"))
+                        .unwrap_or_else(|e| panic!("{e}: {output:?}")),
+                )
+                .unwrap();
+                assert_eq!(report["diagnostics"], json!([]), "{report}");
+                assert_eq!(report["results"][0]["kind"], expected, "{report}");
+            }
+        }
+    }
+}
+
+fn lsp_example_result(change: Option<(&str, &str, &str)>, target: &str, solver: &str) -> Value {
+    const FILES: &[(&str, &str)] = &[
+        (
+            "project.ab",
+            include_str!("../../../examples/lsp-commerce/src/project.ab"),
+        ),
+        (
+            "domain/order.ab",
+            include_str!("../../../examples/lsp-commerce/src/domain/order.ab"),
+        ),
+        (
+            "domain/payment.ab",
+            include_str!("../../../examples/lsp-commerce/src/domain/payment.ab"),
+        ),
+        (
+            "domain/inventory.ab",
+            include_str!("../../../examples/lsp-commerce/src/domain/inventory.ab"),
+        ),
+        (
+            "domain/shipment.ab",
+            include_str!("../../../examples/lsp-commerce/src/domain/shipment.ab"),
+        ),
+        (
+            "systems/storefront.ab",
+            include_str!("../../../examples/lsp-commerce/src/systems/storefront.ab"),
+        ),
+        (
+            "policies/safety.ab",
+            include_str!("../../../examples/lsp-commerce/src/policies/safety.ab"),
+        ),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in FILES {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = match change {
+            Some((file, from, to)) if file == *name => {
+                assert!(source.contains(from), "mutation must apply: {file}");
+                source.replace(from, to)
+            }
+            _ => (*source).to_owned(),
+        };
+        std::fs::write(path, text).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("verify")
+        .arg(dir.path().join("project.ab"))
+        .args([
+            "--target",
+            target,
+            "--solver",
+            solver,
+            "--no-fn-verify",
+            "--no-prop-verify",
+            "--timeout",
+            "10",
+            "--report",
+            "json",
+        ])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.path().join("project.report.json"))
+            .unwrap_or_else(|e| panic!("{e}: {output:?}")),
+    )
+    .unwrap();
+    assert_eq!(report["diagnostics"], json!([]), "{report}");
+    report["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == target)
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn multifile_example_requirements_have_reachable_defect_sensitive_workflows() {
+    for solver in ["z3", "cvc5"] {
+        for target in [
+            "checkout_graph_smoke",
+            "payment_status_smoke",
+            "fulfillment_status_smoke",
+        ] {
+            let result = lsp_example_result(None, target, solver);
+            assert_eq!(result["kind"], "checked", "{result}");
+        }
+        for target in [
+            "happy_path_order",
+            "authorized_payment_can_capture",
+            "shipment_can_transit_then_deliver",
+        ] {
+            let result = lsp_example_result(None, target, solver);
+            assert_eq!(result["kind"], "scene_pass", "{result}");
+        }
+        for (file, from, to, target) in [
+            (
+                "systems/storefront.ab",
+                "total = total",
+                "total = 0",
+                "checkout_graph_smoke",
+            ),
+            (
+                "domain/shipment.ab",
+                "status' = @InTransit",
+                "status' = @Delivered",
+                "fulfillment_status_smoke",
+            ),
+        ] {
+            let result = lsp_example_result(Some((file, from, to)), target, solver);
+            assert_eq!(result["kind"], "counterexample", "{result}");
+        }
+    }
+}
+
+#[test]
+fn healthcare_and_order_claims_have_witnesses_and_counterexamples() {
+    let healthcare = include_str!("../../../examples/healthcare.ab");
+    let order = include_str!("../../../examples/order.ab");
+    for solver in ["z3", "cvc5"] {
+        for (source, name, scene, from, to) in [
+            (
+                healthcare,
+                "admitted_patients_have_rooms",
+                "patient_can_be_admitted",
+                "room' = room",
+                "room' = 0",
+            ),
+            (
+                order,
+                "shipped_orders_have_positive_totals",
+                "order_can_be_shipped",
+                "status' = @Shipped",
+                "status' = @Shipped\n    total' = 0",
+            ),
+        ] {
+            assert_eq!(verify_on(source, name, false, solver)["kind"], "checked");
+            assert_eq!(
+                verify_on(source, scene, false, solver)["kind"],
+                "scene_pass"
+            );
+            let mutant = source.replace(from, to);
+            assert_ne!(source, mutant);
+            assert_eq!(
+                verify_on(&mutant, name, false, solver)["kind"],
+                "counterexample"
+            );
+        }
+    }
+}
+
+#[test]
+fn fibonacci_loop_proves_the_recurrence_and_rejects_wrong_result() {
+    let source = include_str!("../../../examples/imperative.ab");
+    for solver in ["z3", "cvc5"] {
+        for (text, expected) in [
+            (source.to_owned(), "fn_contract_proved"),
+            (
+                source.replace("\n  a\n}", "\n  a + 1\n}"),
+                "fn_contract_failed",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("fibonacci.ab");
+            std::fs::write(&path, text).unwrap();
+            let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+                .arg("verify")
+                .arg(&path)
+                .args([
+                    "--target",
+                    "fibonacci",
+                    "--solver",
+                    solver,
+                    "--timeout",
+                    "10",
+                    "--report",
+                    "json",
+                ])
+                .arg(dir.path())
+                .output()
+                .unwrap();
+            let report: Value = serde_json::from_str(
+                &std::fs::read_to_string(dir.path().join("fibonacci.report.json"))
+                    .unwrap_or_else(|e| panic!("{e}: {output:?}")),
+            )
+            .unwrap();
+            assert_eq!(report["diagnostics"], json!([]), "{report}");
+            let result = report["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["name"] == "fibonacci")
+                .unwrap();
+            assert_eq!(result["kind"], expected, "{report}");
+        }
+    }
+}
+
+#[test]
+fn banking_and_commerce_safety_claims_reject_value_corruption() {
+    for solver in ["z3", "cvc5"] {
+        let banking = include_str!("../../../examples/banking.ab");
+        let fee = banking.replace(
+            "balance' = balance - amount",
+            "balance' = balance - amount - 1",
+        );
+        assert_eq!(
+            verify_on(&fee, "account_safety", false, solver)["kind"],
+            "counterexample"
+        );
+        assert_eq!(
+            verify_on(banking, "successful_deposit", false, solver)["kind"],
+            "scene_pass"
+        );
+        let commerce = include_str!("../../../examples/commerce.ab");
+        let lost_total = commerce.replace("status' = @Paid", "status' = @Paid\n    total' = 0");
+        assert_eq!(
+            verify_on(
+                &lost_total,
+                "paid_orders_have_positive_totals",
+                false,
+                solver
+            )["kind"],
+            "counterexample"
+        );
+        assert_eq!(
+            verify_on(commerce, "payment_then_shipping", false, solver)["kind"],
+            "scene_pass"
+        );
+    }
 }

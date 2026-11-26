@@ -48,6 +48,8 @@ under {
   fair Workflow::advance_one
   fair Workflow::finish_one
 
+  // Syntax-only illustration of shared assumptions, not a progress proof.
+  // The behavioral requirements and mutation controls are below.
   lemma temporal_tautology {
     true
   }
@@ -55,26 +57,32 @@ under {
 
 verify until_and_history {
   assume {
-    store jobs: Job[0..2]
+    store jobs: Job[1..2]
     let workflow = Workflow { jobs: jobs }
     fair Workflow::advance_one
     fair Workflow::finish_one
   }
-  assert always (true until true)
-  assert historically true
-  assert always (true since true)
+  // Every initially active job must finish under the stated fairness.
+  assert all j: Job | j.phase != @Done until j.phase == @Done
+  // A job cannot return to Start after completing.
+  assert always all j: Job | j.phase == @Start implies historically (j.phase != @Done)
+  // Completion must have been preceded by Middle, and remains stable since it.
+  assert always all j: Job | j.phase == @Done implies (j.phase == @Done since j.phase == @Middle)
 }
 
 scene finish_records_audit {
   given {
     store jobs: Job[1]
     let workflow = Workflow { jobs: jobs }
-    let j = one Job in jobs where j.phase == @Middle
+    let j = one Job in jobs where j.phase == @Start
   }
   when {
-    workflow.finish_one()
+    let advance = workflow.advance_one()
+    let finish = workflow.finish_one()
+    assume advance -> finish
   }
   then {
     assert saw AuditLog::record(j.id)
+    assert j.phase == @Done
   }
 }

@@ -42,11 +42,13 @@ entity Order {
   action place()
     requires status == @Cart {
     status' = @Placed
+    sequence' = sequence + 1
   }
 
   action deliver()
     requires status == @Placed {
     status' = @Delivered
+    sequence' = sequence + 1
   }
 }
 
@@ -66,9 +68,21 @@ system Fulfillment(orders: Store<Order>) {
 
 verify state_modeling_smoke {
   assume {
-    store orders: Order[0..3]
+    store orders: Order[1..3]
     let fulfillment = Fulfillment { orders: orders }
     let slack = SlackAdapter {}
   }
-  assert always all o: Order | o.status == @Delivered implies o.status != @Cart
+  assert always all o: Order | o.status == @Delivered implies once (o.status == @Placed)
+  assert always all o: Order | o.status == @Delivered implies o.sequence == 2
+}
+
+/// Placement and delivery are reachable and advance the lifecycle counter exactly.
+scene order_can_deliver {
+  given { store orders: Order[1] let fulfillment = Fulfillment { orders: orders } let o = one Order in orders }
+  when {
+    let place = fulfillment.place_one()
+    let deliver = fulfillment.deliver_one()
+    assume place -> deliver
+  }
+  then { assert o.status == @Delivered and o.sequence == 2 }
 }

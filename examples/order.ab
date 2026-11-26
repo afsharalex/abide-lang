@@ -52,3 +52,17 @@ verify shipped_orders_have_positive_totals {
   }
   assert always all o: Order | o.status == @Shipped implies o.total > 0
 }
+
+scene order_can_be_shipped {
+  given {
+    store orders: Order[1]
+    let orders_sys = Orders { orders: orders }
+    let o = one Order in orders where o.total == 50
+  }
+  when {
+    let confirm = orders_sys.confirm_order(o.id)
+    let ship = orders_sys.ship_order(o.id)
+    assume confirm -> ship
+  }
+  then { assert o.status == @Shipped and o.total == 50 }
+}
