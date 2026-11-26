@@ -28,8 +28,9 @@ use super::scope::{
 };
 use super::smt::SmtValue;
 use super::walkers::{
-    collect_event_body_entities, collect_field_refs_in_expr, elapsed_ms, extract_state_from_model,
-    extract_witness_value, find_unsupported_scene_expr, scan_event_creates,
+    collect_event_body_entities, collect_field_refs_in_expr, elapsed_ms,
+    extract_operational_witness_value, extract_state_from_model, find_unsupported_scene_expr,
+    scan_event_creates,
 };
 use super::{
     clamp_timeout_to_deadline, collect_var_refs_in_expr, expand_through_defs, expr_span,
@@ -667,11 +668,12 @@ fn scene_pass_evidence(ctx: &SceneEvidenceCtx<'_>) -> Result<EvidenceEnvelope, S
                 .step_name(format!("scene:{}", re.scene_event.var));
                 for param in &step_ir.params {
                     if let Some(value) = params.get(&param.name) {
-                        let value = extract_witness_value(
+                        let value = extract_operational_witness_value(
                             &model,
                             value,
                             &ctx.vctx.variants,
                             &param.ty,
+                            ctx.pool,
                         )
                         .map_err(|err| {
                             format!(

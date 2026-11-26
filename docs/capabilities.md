@@ -114,12 +114,16 @@ operational trace, the SMT route checks it and extracts the trace. A user
 identity field is not required. Relational-only assertions retain their native
 counterexample verdict and explicitly report unavailable operational evidence;
 relational witness semantics provide the corresponding relational evidence.
-The identity-free regression also independently replays the initial state,
-transitions and property violation. Identity-bearing traces can still report a
-replay limitation: owning identity labels differ between the SMT and explicit
-engines, and unconstrained identity references are outside explicit replay's
+These regressions independently replay the initial state, transitions and
+property violation, both with and without owning `identity key` fields.
+SMT extraction uses the same `Entity#slot` identity labels as explicit replay,
+including parameters and external-call observations. [Replay mutation controls](../crates/abide-verify/src/verify/tests/witness_replay.rs)
+cover multiple entity types, initial and created identities, and reject changed
+or substituted identities. Unconstrained identity references (`id: identity`)
+and standalone identity command parameters remain outside explicit replay's
 supported fragment. Concrete evidence alone does not imply successful replay;
-check the report's `replay.checked` and `replay.error` fields.
+check the report's `replay.checked` and `replay.error` fields. Older SMT witnesses
+with raw numeric identity labels are not automatically relabeled by replay.
 
 Recursive functions that themselves contain imperative loops currently report
 `UNPROVABLE`: their termination analysis cannot yet compose loop post-states

@@ -63,6 +63,9 @@ pub struct SlotPool {
     pub active_vars: HashMap<(String, usize), Vec<SmtValue>>,
     /// Entity name → number of slots
     pub pool_sizes: HashMap<String, usize>,
+    /// Allocated owning identities: SMT integer spelling → stable witness label.
+    /// Captured during allocation so extraction cannot infer a different order.
+    identity_labels: HashMap<String, String>,
     /// Bound (number of transition steps)
     pub bound: usize,
     /// system flat state field variables.
@@ -98,6 +101,10 @@ fn expr_type(expr: &IRExpr) -> Option<&IRType> {
 }
 
 impl SlotPool {
+    pub(super) fn identity_label(&self, raw: &str) -> Option<&str> {
+        self.identity_labels.get(raw).map(String::as_str)
+    }
+
     /// Look up a field variable for a specific entity slot at a time step.
     pub fn field_at(
         &self,
@@ -163,12 +170,17 @@ pub fn create_slot_pool_with_systems(
     let mut active_vars = HashMap::new();
     let mut pool_sizes = HashMap::new();
     let mut identity_offset = 0_i64;
+    let mut identity_labels = HashMap::new();
 
     for entity in entities {
         let n_slots = scopes.get(&entity.name).copied().unwrap_or(1);
         pool_sizes.insert(entity.name.clone(), n_slots);
 
         for slot in 0..n_slots {
+            let identity = identity_offset + i64::try_from(slot).expect("slot fits i64");
+            if entity.fields.iter().any(|field| field.is_identity) {
+                identity_labels.insert(identity.to_string(), format!("{}#{slot}", entity.name));
+            }
             // Active flag per slot per step
             let actives: Vec<SmtValue> = (0..=bound)
                 .map(|step| smt::bool_var(&format!("{}_s{}__active_t{}", entity.name, slot, step)))
@@ -183,9 +195,7 @@ pub fn create_slot_pool_with_systems(
                             // Slots are only activated, never destroyed/reused by the
                             // current IR. One constant therefore represents the entire
                             // lifetime; reserve disjoint ranges across entity types.
-                            return smt::int_val(
-                                identity_offset + i64::try_from(slot).expect("slot fits i64"),
-                            );
+                            return smt::int_val(identity);
                         }
                         let name = format!("{}_s{}_{}_t{}", entity.name, slot, field.name, step);
                         match &field.ty {
@@ -256,6 +266,7 @@ pub fn create_slot_pool_with_systems(
         field_vars,
         active_vars,
         pool_sizes,
+        identity_labels,
         bound,
         system_field_vars,
         system_struct_fields,

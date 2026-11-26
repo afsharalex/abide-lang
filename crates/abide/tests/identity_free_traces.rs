@@ -14,6 +14,10 @@ verify trace {{
   assert true until true
 }}"
     );
+    verify_source(&source, solver)
+}
+
+fn verify_source(source: &str, solver: &str) -> Value {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("trace.ab");
     std::fs::write(&path, source).unwrap();
@@ -42,6 +46,33 @@ verify trace {{
 }
 
 #[test]
+fn command_parameter_evidence_replays_the_value_used_in_the_transition() {
+    let source = "system Switch { flag: bool = false
+        command set(value: bool) { flag' = value }
+    }
+    verify trace [depth: 1] {
+        assume { let sys = Switch {} }
+        assert always not flag
+        assert true until true
+    }";
+    for solver in ["z3", "cvc5"] {
+        let result = verify_source(source, solver);
+        assert_eq!(result["kind"], "counterexample", "{result}");
+        assert_eq!(result["replay"]["checked"], true, "{result}");
+        assert_eq!(result["replay"]["property_violated"], true, "{result}");
+        let behavior = &result["evidence"]["payload"]["payload"]["payload"]["payload"]["behavior"];
+        assert_eq!(
+            behavior["states"][1]["system_fields"]["Switch"]["flag"]["value"],
+            true
+        );
+        assert_eq!(
+            behavior["transitions"][0]["atomic_steps"][0]["params"][0]["value"]["value"],
+            true
+        );
+    }
+}
+
+#[test]
 fn identity_free_counterexamples_retain_initial_and_reachable_state_evidence() {
     for solver in ["z3", "cvc5"] {
         for identity in ["", "identity key", "id: identity"] {
@@ -63,15 +94,14 @@ fn identity_free_counterexamples_retain_initial_and_reachable_state_evidence() {
                 );
                 assert!(bad["evidence"].to_string().contains("flag"), "{bad}");
                 assert!(bad.get("evidence_extraction_error").is_none(), "{bad}");
-                // This regression adds replay coverage for the identity-free
-                // fragment. Identity-bearing controls require the same concrete
-                // evidence, but replay currently has separately tracked limits.
-                if identity.is_empty() {
-                    assert_eq!(bad["replay"]["checked"], true, "{bad}");
-                    assert_eq!(bad["replay"]["property_violated"], true, "{bad}");
-                } else {
+                // Owning identities and identity-free states must both replay.
+                // Unconstrained identity references remain outside the fragment.
+                if identity == "id: identity" {
                     assert_eq!(bad["replay"]["checked"], false, "{bad}");
                     assert!(bad["replay"]["error"].is_string(), "{bad}");
+                } else {
+                    assert_eq!(bad["replay"]["checked"], true, "{bad}");
+                    assert_eq!(bad["replay"]["property_violated"], true, "{bad}");
                 }
                 let states = bad["evidence"]["payload"]["payload"]["payload"]["payload"]
                     ["behavior"]["states"]

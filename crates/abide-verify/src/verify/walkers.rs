@@ -1614,6 +1614,29 @@ pub(super) fn extract_witness_value(
     variants: &super::context::VariantMap,
     ty: &IRType,
 ) -> Result<op::WitnessValue, String> {
+    extract_witness_value_with_pool(model, val, variants, ty, None)
+}
+
+/// Decode identities using the allocator's bijection before rendering any
+/// observation text. Unallocated references retain their distinct raw value;
+/// this does not admit them into the explicit replay fragment.
+pub(super) fn extract_operational_witness_value(
+    model: &Model,
+    val: &SmtValue,
+    variants: &super::context::VariantMap,
+    ty: &IRType,
+    pool: &SlotPool,
+) -> Result<op::WitnessValue, String> {
+    extract_witness_value_with_pool(model, val, variants, ty, Some(pool))
+}
+
+fn extract_witness_value_with_pool(
+    model: &Model,
+    val: &SmtValue,
+    variants: &super::context::VariantMap,
+    ty: &IRType,
+    pool: Option<&SlotPool>,
+) -> Result<op::WitnessValue, String> {
     match ty {
         IRType::Bool => match val {
             SmtValue::Bool(b) => model
@@ -1631,17 +1654,23 @@ pub(super) fn extract_witness_value(
                 .ok_or_else(|| "failed to evaluate Int witness value".to_owned()),
             _ => Err("expected Int SMT value for Int witness extraction".to_owned()),
         },
-        IRType::Identity => match val {
-            SmtValue::Int(i) => model
-                .eval(i, true)
-                .map(|v| op::WitnessValue::Identity(format!("{v}")))
-                .ok_or_else(|| "failed to evaluate Int-backed identity witness value".to_owned()),
-            SmtValue::Dynamic(d) => model
-                .eval(d, true)
-                .map(|v| op::WitnessValue::Identity(format!("{v}")))
-                .ok_or_else(|| "failed to evaluate dynamic identity witness value".to_owned()),
-            _ => Err("expected Int or Dynamic SMT value for identity extraction".to_owned()),
-        },
+        IRType::Identity => {
+            let raw = match val {
+                SmtValue::Int(i) => model.eval(i, true).map(|v| format!("{v}")).ok_or_else(|| {
+                    "failed to evaluate Int-backed identity witness value".to_owned()
+                }),
+                SmtValue::Dynamic(d) => model
+                    .eval(d, true)
+                    .map(|v| format!("{v}"))
+                    .ok_or_else(|| "failed to evaluate dynamic identity witness value".to_owned()),
+                _ => Err("expected Int or Dynamic SMT value for identity extraction".to_owned()),
+            }?;
+            Ok(op::WitnessValue::Identity(
+                pool.and_then(|pool| pool.identity_label(&raw))
+                    .unwrap_or(&raw)
+                    .to_owned(),
+            ))
+        }
         IRType::Real => match val {
             SmtValue::Real(r) => model
                 .eval(r, true)
@@ -1762,7 +1791,9 @@ pub(super) fn extract_witness_value(
                             .iter()
                             .zip(element_tys)
                             .map(|(element, element_ty)| {
-                                extract_witness_value(model, element, variants, element_ty)
+                                extract_witness_value_with_pool(
+                                    model, element, variants, element_ty, pool,
+                                )
                             })
                             .collect::<Result<Vec<_>, _>>()?,
                     ))
@@ -1825,14 +1856,13 @@ pub(super) fn extract_state_from_model(
                     })?;
                 entity_state = entity_state.field(
                     field.name.clone(),
-                    extract_witness_value(model, val, &vctx.variants, &field.ty).map_err(
-                        |err| {
+                    extract_operational_witness_value(model, val, &vctx.variants, &field.ty, pool)
+                        .map_err(|err| {
                             format!(
                                 "failed to extract {}.{} for slot {slot} at step {step}: {err}",
                                 entity.name, field.name
                             )
-                        },
-                    )?,
+                        })?,
                 );
             }
 
@@ -1856,12 +1886,13 @@ pub(super) fn extract_state_from_model(
             state = state.system_field(
                 system.name.clone(),
                 field.name.clone(),
-                extract_witness_value(model, val, &vctx.variants, &field.ty).map_err(|err| {
-                    format!(
-                        "failed to extract system field {}.{} at step {step}: {err}",
-                        system.name, field.name
-                    )
-                })?,
+                extract_operational_witness_value(model, val, &vctx.variants, &field.ty, pool)
+                    .map_err(|err| {
+                        format!(
+                            "failed to extract system field {}.{} at step {step}: {err}",
+                            system.name, field.name
+                        )
+                    })?,
             );
         }
     }
@@ -1963,6 +1994,7 @@ fn step_param_symbol(param_name: &str, step: usize, ty: &IRType) -> SmtValue {
 fn extract_command_params(
     model: &Model,
     vctx: &VerifyContext,
+    pool: &SlotPool,
     system: &str,
     command: &str,
     step: usize,
@@ -1978,7 +2010,7 @@ fn extract_command_params(
     params
         .iter()
         .map(|param| {
-            let value = extract_witness_value(
+            let value = extract_operational_witness_value(
                 model,
                 &if external {
                     super::context::extern_parameter_symbol(system, command, param, step)
@@ -1987,6 +2019,7 @@ fn extract_command_params(
                 },
                 &vctx.variants,
                 &param.ty,
+                pool,
             )
             .map_err(|err| {
                 format!(
@@ -2027,6 +2060,7 @@ fn extract_transition_from_fire(
     model: &Model,
     fire_tracking: &FireTracking,
     vctx: &VerifyContext,
+    pool: &SlotPool,
     systems: &[IRSystem],
     step: usize,
 ) -> Result<op::Transition, String> {
@@ -2060,6 +2094,7 @@ fn extract_transition_from_fire(
                     let params = extract_command_params(
                         model,
                         vctx,
+                        pool,
                         &system.name,
                         &command.name,
                         step,
@@ -2122,7 +2157,7 @@ fn extract_transition_from_fire(
                 op::AtomicStep::builder(step_id, system.name.clone(), command_name.to_owned());
             atomic_step = atomic_step.step_name(format!("{command_name}#{ordinal}"));
             let param_bindings =
-                extract_command_params(model, vctx, &system.name, command_name, step, false)?;
+                extract_command_params(model, vctx, pool, &system.name, command_name, step, false)?;
             for binding in param_bindings.iter().cloned() {
                 atomic_step = atomic_step.param(binding);
             }
@@ -2177,7 +2212,7 @@ fn extract_behavior_with_fire(
 
         if step < bound {
             let transition =
-                extract_transition_from_fire(&model, fire_tracking, vctx, systems, step)?;
+                extract_transition_from_fire(&model, fire_tracking, vctx, pool, systems, step)?;
             behavior = behavior.transition(transition);
         }
     }
@@ -2480,6 +2515,128 @@ mod tests {
     use crate::verify::unsupported_corpus;
 
     #[test]
+    fn owning_identity_extraction_preserves_slot_labels_and_command_arguments() {
+        use crate::verify::solver::{set_active_solver_family, SolverFamily};
+        let ir = crate::verify::tests::lower_source_file(
+            "identity_arguments.ab",
+            "entity Padding { enabled: bool = false }\n\
+             entity Ticket { identity key }\n\
+             entity Receipt { identity key }\n\
+             extern Gateway { command notify(key: identity) may notify {} }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let scopes = HashMap::from([
+            ("Padding".to_owned(), 2),
+            ("Ticket".to_owned(), 2),
+            ("Receipt".to_owned(), 1),
+        ]);
+        for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+            set_active_solver_family(family).unwrap();
+            // Allocation follows the supplied entity order, not alphabetical order.
+            for reverse in [false, true] {
+                let mut entities = ir.entities.clone();
+                if reverse {
+                    entities.reverse();
+                }
+                let pool = super::super::harness::create_slot_pool(&entities, &scopes, 1);
+                let param = &vctx.command_params[&("Gateway".to_owned(), "notify".to_owned())][0];
+                let identity = pool.field_at("Ticket", 1, "key", 0).unwrap();
+                let solver = AbideSolver::new();
+                for external in [false, true] {
+                    let symbol = if external {
+                        super::super::context::extern_parameter_symbol(
+                            "Gateway", "notify", param, 0,
+                        )
+                    } else {
+                        step_param_symbol(&param.name, 0, &param.ty)
+                    };
+                    solver.assert(smt::smt_eq(&symbol, identity).unwrap());
+                }
+                assert_eq!(solver.check(), smt::SatResult::Sat);
+                let model = solver.get_model().unwrap();
+                let state =
+                    extract_state_from_model(&model, &pool, &vctx, &entities, &[], 0).unwrap();
+                for (slot, state) in state.entity_slots() {
+                    if let Some(identity) = state.fields().get("key") {
+                        assert_eq!(
+                            identity,
+                            &op::WitnessValue::Identity(format!(
+                                "{}#{}",
+                                slot.entity(),
+                                slot.slot()
+                            ))
+                        );
+                    }
+                }
+                for external in [false, true] {
+                    let params = extract_command_params(
+                        &model, &vctx, &pool, "Gateway", "notify", 0, external,
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        params[0].value(),
+                        &op::WitnessValue::Identity("Ticket#1".to_owned()),
+                        "{family:?}, reverse={reverse}, external={external}, param={param:?}"
+                    );
+                    assert_eq!(
+                        extern_call_observation("Gateway", "notify", &[params[0].value().clone()])
+                            .value(),
+                        &op::WitnessValue::String("Gateway::notify(Ticket#1)".to_owned())
+                    );
+                }
+            }
+        }
+        set_active_solver_family(SolverFamily::Z3).unwrap();
+    }
+
+    #[test]
+    fn owning_identity_extraction_is_typed_and_recursive() {
+        use crate::verify::solver::{set_active_solver_family, SolverFamily};
+        let ir = crate::verify::tests::lower_source_file(
+            "identity_tuple.ab",
+            "entity Ticket { identity key }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+            set_active_solver_family(family).unwrap();
+            let pool = super::super::harness::create_slot_pool(&ir.entities, &HashMap::new(), 0);
+            let solver = AbideSolver::new();
+            assert_eq!(solver.check(), smt::SatResult::Sat);
+            let model = solver.get_model().unwrap();
+            let inner_types = vec![IRType::Identity, IRType::Int];
+            let inner =
+                smt::tuple_value(&inner_types, vec![smt::int_val(0), smt::int_val(0)]).unwrap();
+            let types = vec![
+                IRType::Tuple {
+                    elements: inner_types,
+                },
+                IRType::Identity,
+            ];
+            let value = smt::tuple_value(&types, vec![inner, smt::int_val(99)]).unwrap();
+            let ty = IRType::Tuple { elements: types };
+            assert_eq!(
+                extract_operational_witness_value(&model, &value, &vctx.variants, &ty, &pool)
+                    .unwrap(),
+                op::WitnessValue::Tuple(vec![
+                    op::WitnessValue::Tuple(vec![
+                        op::WitnessValue::Identity("Ticket#0".to_owned()),
+                        op::WitnessValue::Int(0),
+                    ]),
+                    op::WitnessValue::Identity("99".to_owned()),
+                ])
+            );
+            // Function-level values have no pool and must not borrow an
+            // operational identity namespace from another verification.
+            assert_eq!(
+                extract_witness_value(&model, &smt::int_val(0), &vctx.variants, &IRType::Identity)
+                    .unwrap(),
+                op::WitnessValue::Identity("0".to_owned())
+            );
+        }
+        set_active_solver_family(SolverFamily::Z3).unwrap();
+    }
+
+    #[test]
     fn exact_integer_witness_extraction_preserves_signed_large_models() {
         use crate::verify::solver::{set_active_solver_family, SolverFamily};
         let ir = crate::verify::tests::lower_source_file("empty.ab", "");
@@ -2549,6 +2706,7 @@ mod tests {
                 &solver.get_model().unwrap(),
                 &tracking,
                 &vctx,
+                &super::super::harness::create_slot_pool(&[], &HashMap::new(), 1),
                 &systems,
                 0,
             )

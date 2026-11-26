@@ -118,7 +118,26 @@ pub struct SolverDatatypeSort<S, F> {
 
 #[derive(Clone)]
 pub struct Cvc5Context {
+    // Rust drops fields in declaration order: release cached terms before
+    // releasing the manager that owns them.
+    named_constants: Rc<RefCell<BTreeMap<String, Vec<Cvc5Term>>>>,
     tm: Cvc5TermManager,
+}
+
+impl Cvc5Context {
+    /// Match Z3's named-constant semantics. CVC5's mk_const is always fresh,
+    /// even for identical names. Compare actual sorts, not their display text:
+    /// distinct datatype/uninterpreted sorts can have the same printed name.
+    fn named_constant(&self, name: &str, sort: Cvc5Sort) -> Cvc5Term {
+        let mut constants = self.named_constants.borrow_mut();
+        let overloads = constants.entry(name.to_owned()).or_default();
+        if let Some(term) = overloads.iter().find(|term| term.sort() == sort) {
+            return term.clone();
+        }
+        let term = self.tm.mk_const(sort, name);
+        overloads.push(term.clone());
+        term
+    }
 }
 
 impl fmt::Debug for Cvc5Context {
@@ -1328,18 +1347,19 @@ impl SolverBackend for Z3Backend {
 // ── CVC5 backend ────────────────────────────────────────────────────
 
 thread_local! {
-    static CVC5_TERM_MANAGER: RefCell<Option<Cvc5TermManager>> = const { RefCell::new(None) };
+    static CVC5_CONTEXT: RefCell<Option<Cvc5Context>> = const { RefCell::new(None) };
 }
 
 static CVC5_FRESH_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn cvc5_context() -> Cvc5Context {
-    CVC5_TERM_MANAGER.with(|cell| {
-        let tm = cell
-            .borrow_mut()
-            .get_or_insert_with(Cvc5TermManager::new)
-            .clone();
-        Cvc5Context { tm }
+    CVC5_CONTEXT.with(|cell| {
+        cell.borrow_mut()
+            .get_or_insert_with(|| Cvc5Context {
+                tm: Cvc5TermManager::new(),
+                named_constants: Rc::default(),
+            })
+            .clone()
     })
 }
 
@@ -1536,7 +1556,7 @@ impl SolverBackend for Cvc5Backend {
     }
 
     fn bool_var(ctx: &Self::Context, name: &str) -> Self::Bool {
-        ctx.tm.mk_const(ctx.tm.boolean_sort(), name)
+        ctx.named_constant(name, ctx.tm.boolean_sort())
     }
 
     fn bool_and(ctx: &Self::Context, args: &[&Self::Bool]) -> Self::Bool {
@@ -1596,7 +1616,7 @@ impl SolverBackend for Cvc5Backend {
     }
 
     fn int_var(ctx: &Self::Context, name: &str) -> Self::Int {
-        ctx.tm.mk_const(ctx.tm.integer_sort(), name)
+        ctx.named_constant(name, ctx.tm.integer_sort())
     }
 
     fn int_add(ctx: &Self::Context, args: &[&Self::Int]) -> Self::Int {
@@ -1704,7 +1724,7 @@ impl SolverBackend for Cvc5Backend {
     }
 
     fn real_var(ctx: &Self::Context, name: &str) -> Self::Real {
-        ctx.tm.mk_const(ctx.tm.real_sort(), name)
+        ctx.named_constant(name, ctx.tm.real_sort())
     }
 
     fn real_add(ctx: &Self::Context, args: &[&Self::Real]) -> Self::Real {
@@ -1821,7 +1841,7 @@ impl SolverBackend for Cvc5Backend {
     }
 
     fn dynamic_const(ctx: &Self::Context, name: &str, sort: &Self::Sort) -> Self::Dynamic {
-        ctx.tm.mk_const(sort.clone(), name)
+        ctx.named_constant(name, sort.clone())
     }
 
     fn dynamic_bound_var(ctx: &Self::Context, name: &str, sort: &Self::Sort) -> Self::Dynamic {
@@ -1928,7 +1948,7 @@ impl SolverBackend for Cvc5Backend {
         range: &Self::Sort,
     ) -> Self::Array {
         let sort = ctx.tm.mk_array_sort(domain.clone(), range.clone());
-        ctx.tm.mk_const(sort, name)
+        ctx.named_constant(name, sort)
     }
 
     fn array_const_array(
@@ -2000,7 +2020,7 @@ impl SolverBackend for Cvc5Backend {
             &domain.iter().map(|s| (*s).clone()).collect::<Vec<_>>(),
             range.clone(),
         );
-        ctx.tm.mk_const(sort, name)
+        ctx.named_constant(name, sort)
     }
 
     fn func_decl_apply(
@@ -4332,6 +4352,68 @@ pub type Params = <ActiveBackend as SolverBackend>::Params;
 #[allow(clippy::let_unit_value)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn named_backend_symbols_reconstruct_the_same_model_values() {
+        fn check<B: SolverBackend>() {
+            let ctx = B::context_new();
+            let solver = AbideSolver::<B>::new();
+            let name = "named_symbol_reconstruction";
+            let original = B::bool_var(&ctx, name);
+            solver.assert(&original);
+            solver.assert(B::bool_not(&ctx, &B::bool_var(&ctx, name)));
+            assert_eq!(
+                solver.check(),
+                SatResult::Unsat,
+                "same named Bool must be one symbol"
+            );
+        }
+        check::<Z3Backend>();
+        check::<Cvc5Backend>();
+    }
+
+    #[test]
+    fn cvc5_named_symbols_share_sort_identity_without_capturing_fresh_variables() {
+        let ctx = Cvc5Backend::context_new();
+        let int = Cvc5Backend::int_sort(&ctx);
+        let boolean = Cvc5Backend::bool_sort(&ctx);
+        let real = Cvc5Backend::real_sort(&ctx);
+        let name = "typed_reconstructed_symbol";
+        for (sort, term) in [
+            (&int, Cvc5Backend::int_var(&ctx, name)),
+            (&boolean, Cvc5Backend::bool_var(&ctx, name)),
+            (&real, Cvc5Backend::real_var(&ctx, name)),
+        ] {
+            assert_eq!(term, Cvc5Backend::dynamic_const(&ctx, name, sort));
+        }
+        assert_eq!(
+            Cvc5Backend::array_new_const(&ctx, name, &int, &boolean),
+            Cvc5Backend::dynamic_const(&ctx, name, &Cvc5Backend::array_sort(&ctx, &int, &boolean))
+        );
+        assert_eq!(
+            Cvc5Backend::func_decl_new(&ctx, name, &[&int], &boolean),
+            Cvc5Backend::func_decl_new(&ctx, name, &[&int], &boolean)
+        );
+        assert_ne!(
+            Cvc5Backend::int_var(&ctx, name),
+            Cvc5Backend::int_var(&ctx, "another_symbol")
+        );
+        assert_ne!(
+            Cvc5Backend::dynamic_fresh(&ctx, name, &int),
+            Cvc5Backend::dynamic_fresh(&ctx, name, &int)
+        );
+        assert_ne!(
+            Cvc5Backend::dynamic_bound_var(&ctx, name, &int),
+            Cvc5Backend::dynamic_bound_var(&ctx, name, &int)
+        );
+        let first_sort = ctx.tm.mk_uninterpreted_sort("same_printed_sort");
+        let second_sort = ctx.tm.mk_uninterpreted_sort("same_printed_sort");
+        assert_ne!(first_sort, second_sort);
+        assert_ne!(
+            Cvc5Backend::dynamic_const(&ctx, name, &first_sort),
+            Cvc5Backend::dynamic_const(&ctx, name, &second_sort)
+        );
+    }
 
     fn exercise_backend_surface<B: SolverBackend>() {
         let ctx = B::context_new();

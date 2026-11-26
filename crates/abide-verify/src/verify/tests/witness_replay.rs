@@ -1,6 +1,84 @@
 use super::*;
 
 #[test]
+fn owning_identity_smt_traces_replay_and_reject_identity_corruption() {
+    use crate::verify::solver::{set_active_solver_family, SolverFamily};
+    let ir = lower_source_file(
+        "owning_identity_replay.ab",
+        include_str!("../../../tests/fixtures/adversarial/owning_identity_replay.ab"),
+    );
+    for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+        set_active_solver_family(family).unwrap();
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        // Exercise the SMT producer directly: finite-state dispatch can otherwise
+        // generate an explicit witness and bypass the faulty extraction boundary.
+        for verify in &ir.verifies {
+            let result =
+                check_verify_block(&ir, &vctx, &defs, verify, &short_solver_regression_config());
+            let witness = result
+                .operational_witness()
+                .expect("concrete counterexample");
+            let replay = replay_counterexample_witness(&ir, verify, witness);
+            assert!(replay.checked && replay.property_violated, "{replay:?}");
+            if verify.name == "issued_ticket" {
+                let active_tickets = |state: &op::State| {
+                    state
+                        .entity_slots()
+                        .iter()
+                        .filter(|(slot, entity)| slot.entity() == "Ticket" && entity.active())
+                        .count()
+                };
+                assert_eq!(active_tickets(&witness.behavior().states()[0]), 0);
+                assert_eq!(active_tickets(&witness.behavior().states()[1]), 1);
+                // Create-slot annotations are optional; the command and exact
+                // population change establish creation, and replay checks it.
+                assert_eq!(
+                    witness.behavior().transitions()[0].atomic_steps()[0].command(),
+                    "issue"
+                );
+            }
+            for (index, state) in witness.behavior().states().iter().enumerate() {
+                for (slot, entity) in state.entity_slots() {
+                    if !entity.active() || !entity.fields().contains_key("key") {
+                        continue;
+                    }
+                    assert_eq!(
+                        entity.fields()["key"],
+                        op::WitnessValue::Identity(format!("{}#{}", slot.entity(), slot.slot()))
+                    );
+                    // Another allocated identity, an out-of-range identity, and
+                    // a raw SMT label must never be accepted as interchangeable.
+                    let other = match (slot.entity(), slot.slot()) {
+                        ("Ticket", 0) => "Ticket#1",
+                        ("Ticket", _) => "Ticket#0",
+                        _ => "Ticket#1",
+                    };
+                    for wrong in [other, "Ticket#99", "0"] {
+                        let mut replacement = op::EntityState::builder(true);
+                        for (field, value) in entity.fields() {
+                            replacement = replacement.field(
+                                field,
+                                if field == "key" {
+                                    op::WitnessValue::Identity(wrong.to_owned())
+                                } else {
+                                    value.clone()
+                                },
+                            );
+                        }
+                        let corrupted =
+                            replace_witness_slot(witness, index, slot, replacement.build());
+                        let replay = replay_counterexample_witness(&ir, verify, &corrupted);
+                        assert!(!replay.checked, "accepted {wrong} at {slot:?}: {replay:?}");
+                    }
+                }
+            }
+        }
+    }
+    set_active_solver_family(SolverFamily::Z3).unwrap();
+}
+
+#[test]
 fn replay_executes_called_extern_outcomes_and_checks_observed_arguments() {
     let ir = lower_source_file(
         "extern_replay.ab",
