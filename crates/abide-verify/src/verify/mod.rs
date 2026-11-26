@@ -51,6 +51,7 @@ use scope::*;
 mod encode;
 #[allow(clippy::wildcard_imports)]
 use encode::*;
+mod exact_helpers;
 mod fn_verify;
 #[allow(clippy::wildcard_imports)]
 use fn_verify::*;

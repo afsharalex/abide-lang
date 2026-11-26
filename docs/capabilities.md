@@ -72,6 +72,25 @@ Ordinary function bodies support sequential variables, conditionals and loops;
 [the exact VM run proof](../crates/abide/tests/fixtures/vm/full_run.ab) connects
 such an imperative loop to a recursive pure execution model.
 
+System checks and scenes can also use imperative scalar helpers with a proved
+exact return expression, such as `ensures result == n + 1`. Local mutation and
+loops remain internal to the call: they do not introduce additional system
+steps. Every loop needs a proved, non-wildcard `decreases` measure. The
+[helper integration regressions](../crates/abide/tests/imperative_system_helpers.rs)
+check equivalent expression, local-variable and loop bodies on Z3 and CVC5,
+including false contracts, false properties and exact one-step scene witnesses.
+
+This bridge currently supports closed `int`, `real` and `bool` arithmetic and
+conditionals, without parameter mutation, nested calls, collections, division,
+floating point or admissions. It requires a complete result equality, not just
+a bound on the result. An additional proof establishes that equality and loop
+termination for every typed input before replacing the body during encoding.
+Skipped, failed or inconclusive proofs never enable the replacement. Original
+function contracts are retained. Transition and scene call-site precondition
+checking is still incomplete; therefore an equality established only under a
+function's `requires` is insufficient for this bridge. Unsupported bodies
+continue to report unsupported verification rather than approximate witnesses.
+
 Local `let` bindings retain inferred record types, and branch-local variables
 do not escape their scope. Verified recursive postconditions are available to
 subsequent calls within their proved preconditions. The

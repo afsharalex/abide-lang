@@ -30,6 +30,9 @@ pub struct DefEntry {
 #[derive(Debug)]
 pub struct DefEnv {
     defs: HashMap<String, DefEntry>,
+    /// Exact, total replacements established by function verification. Keep
+    /// original bodies/contracts for proof checking and call-domain obligations.
+    exact_helpers: std::cell::RefCell<HashMap<String, IRExpr>>,
     pub(super) recursive_functions: std::cell::RefCell<
         HashMap<String, std::rc::Rc<super::recursive::VerifiedRecursiveFunction>>,
     >,
@@ -59,6 +62,7 @@ impl DefEnv {
     pub fn empty() -> Self {
         Self {
             defs: HashMap::new(),
+            exact_helpers: Default::default(),
             recursive_functions: Default::default(),
             entity_derived: HashMap::new(),
             entity_field_names: HashMap::new(),
@@ -158,6 +162,7 @@ impl DefEnv {
 
         Self {
             defs,
+            exact_helpers: Default::default(),
             recursive_functions: Default::default(),
             entity_derived,
             entity_field_names,
@@ -204,6 +209,20 @@ impl DefEnv {
         self.defs.get(name)
     }
 
+    pub(super) fn register_exact_helper(&self, name: &str, body: IRExpr) {
+        self.exact_helpers
+            .borrow_mut()
+            .insert(name.to_owned(), body);
+    }
+
+    fn expansion_body(&self, name: &str, entry: &DefEntry) -> IRExpr {
+        self.exact_helpers
+            .borrow()
+            .get(name)
+            .unwrap_or(&entry.body)
+            .clone()
+    }
+
     /// Add a proved lemma body expression as a trusted fact.
     ///
     /// Stored under the lemma's declared name so that later theorems and verify
@@ -241,7 +260,7 @@ impl DefEnv {
     pub fn expand_var(&self, name: &str) -> Option<IRExpr> {
         let entry = self.defs.get(name)?;
         if entry.params.is_empty() {
-            Some(entry.body.clone())
+            Some(self.expansion_body(name, entry))
         } else {
             None // parameterized def — needs App to supply args
         }
@@ -255,7 +274,11 @@ impl DefEnv {
         if entry.params.len() != args.len() {
             return None; // arity mismatch — not a full application
         }
-        Some(substitute_all(&entry.body, &entry.params, &args))
+        Some(substitute_all(
+            &self.expansion_body(&name, entry),
+            &entry.params,
+            &args,
+        ))
     }
 
     /// Get the substituted preconditions for a function call.

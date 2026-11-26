@@ -294,12 +294,22 @@ pub(super) fn verify_fn_contracts(
                 ),
             ))
         });
-        let time_ms = elapsed_ms(&start);
-
         let has_assume = body_contains_assume(&func.body);
         if recursive && result.is_ok() && !has_assume {
             super::recursive::register(func, defs);
         }
+        if !recursive && result.is_ok() && !has_assume && remaining_budget_ms(deadline) != Some(0) {
+            set_fn_solver_timeout_ms(fn_solver_timeout_ms(config, deadline));
+            // Optional exactness certification must never convert a solver
+            // error, unknown, admission or timeout into a transition fact.
+            if let Ok(Some(body)) = panic::catch_unwind(AssertUnwindSafe(|| {
+                super::exact_helpers::prove(func, vctx, defs)
+            })) {
+                defs.register_exact_helper(&func.name, body.clone());
+                vctx.defs.register_exact_helper(&func.name, body);
+            }
+        }
+        let time_ms = elapsed_ms(&start);
         let vr = match result {
             Ok(()) if has_assume => VerificationResult::FnContractAdmitted {
                 name: func.name.clone(),
@@ -2474,5 +2484,77 @@ mod fn_contract_residual_mutation_tests {
             search.call_sites[0].2.contains_key("n"),
             "call-site env must include lambda parameter bindings"
         );
+    }
+}
+
+#[cfg(test)]
+mod exact_helper_tests {
+    use super::*;
+
+    #[test]
+    fn proved_imperative_helper_expands_to_exact_value_in_both_environments() {
+        let ir = super::super::tests::lower_source_file(
+            "exact_helper.ab",
+            "fn increment(n: int): int requires n >= 0 ensures result == n + 1 {\n\
+             var answer = n\n var i = 0\n\
+             while i < 1 invariant i >= 0 and i <= 1 invariant answer == n + i\n\
+             decreases 1 - i { answer = answer + 1\n i = i + 1 }\n answer }\n\
+             fn call(): int { increment(7) }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let mut results = Vec::new();
+        verify_fn_contracts(
+            &ir,
+            &vctx,
+            &defs,
+            &VerifyConfig::default(),
+            None,
+            &mut |r| results.push(r),
+        );
+        assert!(
+            matches!(
+                results.as_slice(),
+                [VerificationResult::FnContractProved { .. }]
+            ),
+            "{results:?}"
+        );
+        let call = &defs.get("call").unwrap().body;
+        for env in [&defs, &vctx.defs] {
+            let expanded = env.expand_app(call).unwrap();
+            assert!(
+                matches!(expanded, IRExpr::BinOp { ref op, .. } if op == "OpAdd"),
+                "{expanded:?}"
+            );
+            assert_eq!(env.get("increment").unwrap().requires.len(), 1);
+        }
+    }
+
+    #[test]
+    fn imperative_helper_expansion_requires_an_exact_total_unconditional_proof() {
+        for source in [
+            // A bound is not an exact result relation.
+            "fn increment(n: int): int ensures result > n { var answer = n + 1\n answer }",
+            // The postcondition only holds inside the declared domain.
+            "fn increment(n: int): int requires n >= 0 ensures result == n + 1 { var answer = if n >= 0 { n + 1 } else { 99 }\n answer }",
+            // Postconditions currently refer to the post-body parameter environment.
+            "fn increment(n: int): int ensures result == n + 1 { n = n + 1\n n + 1 }",
+            // Partial correctness does not establish that this loop returns.
+            "fn increment(n: int): int ensures result == n + 1 { var answer = n\n while true invariant answer == n { answer = answer }\n answer }",
+            // Admissions are not proof evidence, even with an exact equality.
+            "fn increment(n: int): int ensures result == n + 1 { assume false\n var answer = 99\n answer }",
+        ] {
+            let ir = super::super::tests::lower_source_file(
+                "unsafe_helper.ab", &format!("{source}\nfn call(): int {{ increment(7) }}"),
+            );
+            let vctx = VerifyContext::from_ir(&ir);
+            let defs = defenv::DefEnv::from_ir(&ir);
+            verify_fn_contracts(&ir, &vctx, &defs, &VerifyConfig::default(), None, &mut |_| {});
+            let original = defenv::DefEnv::from_ir(&ir);
+            let call = &defs.get("call").unwrap().body;
+            for env in [&defs, &vctx.defs] {
+                assert_eq!(env.expand_app(call), original.expand_app(call), "{source}");
+            }
+        }
     }
 }
