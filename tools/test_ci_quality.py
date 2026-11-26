@@ -9,6 +9,23 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class QualityGateFailureTests(unittest.TestCase):
+    def test_macos_gate_selects_native_debug_tools_without_replacing_path(self):
+        script = (ROOT / "tools/ci_quality.sh").read_text()
+        setup = script.split("cargo fmt", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = Path(tmp)
+            (tools / "uname").write_text("#!/bin/sh\necho Darwin\n")
+            (tools / "uname").chmod(0o755)
+            inherited = f"{tools}:{os.environ['PATH']}"
+            result = subprocess.run(
+                ["bash", "-c", setup + '\nprintf "%s\\n" "$PATH"\n',
+                 str(ROOT / "tools/ci_quality.sh")],
+                env=dict(os.environ, PATH=inherited), capture_output=True, text=True,
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), f"{ROOT}/tools/macos:{inherited}")
+
     def test_default_test_failure_stops_before_later_gates(self):
         with tempfile.TemporaryDirectory() as tmp:
             tools = Path(tmp)

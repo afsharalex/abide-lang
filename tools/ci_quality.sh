@@ -3,10 +3,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export RUSTC_WRAPPER=""
+if [[ "$(uname -s)" == Darwin ]]; then
+    export PATH="$PWD/tools/macos:$PATH"
+fi
 cargo fmt --all -- --check
 git diff --check
 cargo check --workspace --all-targets --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
+python3 -m unittest discover -s tools -p test_macos_debug_artifacts.py -v
 cargo nextest run --workspace --locked
 cargo test --workspace --doc --locked
 python3 tools/ignored_tests_inventory.py check

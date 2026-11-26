@@ -154,6 +154,24 @@ and pass the quality gates together.
 components, active compiler and all workspace package minimum versions. It
 requires Python 3.11+ and runs as part of `make check` / `just check`.
 
+On macOS, builds pack debug information into `.dSYM` bundles. This retains
+debugging support while avoiding accumulation of loose object files beside test
+executables, which can substantially delay native startup in a long-lived cache.
+The quality script selects Apple's `dsymutil` through `xcrun`. If a cross-toolchain
+shadows that tool on your `PATH`, use the same narrow tool selection for direct
+Cargo commands:
+
+```sh
+PATH="$PWD/tools/macos:$PATH" cargo test --workspace
+```
+
+Existing caches may need a one-time `cargo clean` after adopting this setting;
+`cargo clean -p <package>` can clean workspace packages while retaining expensive
+native dependencies. Inspect with `--dry-run` first and avoid cleaning during a
+build. No Gatekeeper/XProtect exemption, signature replacement, or test filtering
+is required. The quality gate checks repeated macOS builds for loose objects and
+verifies that the executable and its usable debug bundle have matching UUIDs.
+
 Fast local validation uses the ordinary bounded test line:
 
 ```sh

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Use the selected Apple developer tools, not an unrelated cross-toolchain on PATH.
+exec /usr/bin/xcrun dsymutil "$@"
