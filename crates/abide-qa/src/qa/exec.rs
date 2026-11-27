@@ -139,7 +139,15 @@ fn execute_query_statement(
     verb: Verb,
     query: &Query,
 ) -> StatementExecution {
-    let (result, semantic_artifact) = execute_query_detailed_with_env(model, env, query);
+    let (mut result, semantic_artifact) = execute_query_detailed_with_env(model, env, query);
+    if verb == Verb::Assert
+        && !matches!(
+            result,
+            QueryResult::Bool(_) | QueryResult::BoolWithMode { .. } | QueryResult::Error(_)
+        )
+    {
+        result = QueryResult::Error("assert requires a Boolean result; use ask to inspect a collection, or compare a state set with == { @State }".to_owned());
+    }
     StatementExecution {
         verb,
         result,
@@ -200,6 +208,16 @@ fn execute_query_core_with_env(model: &FlowModel, env: Option<&Env>, query: &Que
         } => execute_path_query(model, entity, field, from, to),
         Query::Terminal { entity, field } => execute_terminal_query(model, entity, field),
         Query::Initial { entity, field } => execute_initial_query(model, entity, field),
+        Query::StateSetEquals { query, states } => {
+            match execute_query_with_env(model, env, query) {
+                QueryResult::StateSet(actual) => QueryResult::Bool(
+                    actual.iter().collect::<BTreeSet<_>>()
+                        == states.iter().collect::<BTreeSet<_>>(),
+                ),
+                error @ QueryResult::Error(_) => error,
+                _ => QueryResult::Error("state-set equality requires a state-set query".to_owned()),
+            }
+        }
         Query::Cycles { entity, field } => execute_cycles_query(model, entity, field),
         Query::Transitions {
             entity,
@@ -235,7 +253,12 @@ fn execute_query_core_with_env(model: &FlowModel, env: Option<&Env>, query: &Que
 
         Query::Not(inner) => match execute_query_with_env(model, env, inner) {
             QueryResult::Bool(b) => QueryResult::Bool(!b),
-            other => other,
+            QueryResult::BoolWithMode { value, mode } => QueryResult::BoolWithMode {
+                value: !value,
+                mode,
+            },
+            error @ QueryResult::Error(_) => error,
+            _ => QueryResult::Error("not requires a Boolean result".to_owned()),
         },
         Query::Temporal { .. } => QueryResult::Error(
             "internal QA error: temporal queries must route through detailed execution".to_owned(),
@@ -3122,6 +3145,65 @@ mod tests {
 
     use super::*;
     use crate::qa::model::*;
+
+    #[test]
+    fn qa_verdict_state_sets_compare_as_sets() {
+        let model = commerce_model();
+        for (suffix, expected) in [
+            ("{ @Shipped, @Cancelled }", true),
+            ("{@Cancelled,@Shipped,@Cancelled}", true),
+            ("{ @Shipped }", false),
+            ("{}", false),
+        ] {
+            let statement = crate::qa::parse::parse_statement(
+                &format!("assert terminal Order.status == {suffix}"),
+                1,
+            )
+            .unwrap();
+            let outcome = execute_statement_detailed_with_env(&model, None, &statement);
+            assert!(
+                matches!(outcome.result, QueryResult::Bool(value) if value == expected),
+                "{suffix}: {:?}",
+                outcome.result
+            );
+        }
+    }
+
+    #[test]
+    fn qa_verdict_assertions_require_boolean_results() {
+        let model = commerce_model();
+        for input in [
+            "assert terminal Order.status",
+            "assert entities",
+            "assert not entities",
+        ] {
+            let statement = crate::qa::parse::parse_statement(input, 1).unwrap();
+            let outcome = execute_statement_detailed_with_env(&model, None, &statement);
+            assert!(
+                matches!(outcome.result, QueryResult::Error(ref message) if message.contains("Boolean")),
+                "{input}: {:?}",
+                outcome.result
+            );
+        }
+    }
+
+    #[test]
+    fn qa_verdict_negation_preserves_mode_and_reverses_truth() {
+        let model = commerce_model();
+        for (input, expected) in [
+            ("assert not always on Order.status (true)", false),
+            ("assert not always on Order.status (false)", true),
+            ("assert not not always on Order.status (true)", true),
+        ] {
+            let statement = crate::qa::parse::parse_statement(input, 1).unwrap();
+            let outcome = execute_statement_detailed_with_env(&model, None, &statement);
+            assert!(
+                matches!(outcome.result, QueryResult::BoolWithMode { value, ref mode } if value == expected && mode == "graph:field-projection"),
+                "{input}: {:?}",
+                outcome.result
+            );
+        }
+    }
 
     fn commerce_model() -> FlowModel {
         let mut state_graphs = HashMap::new();

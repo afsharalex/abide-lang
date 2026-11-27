@@ -572,7 +572,9 @@ fn query_reference_validation(query: &Query, model: &FlowModel) -> Option<(Strin
         Query::CrossCalls { system } | Query::Deadlock { system } => {
             Some((system.clone(), model.systems.contains_key(system)))
         }
-        Query::Not(inner) => query_reference_validation(inner, model),
+        Query::Not(inner) | Query::StateSetEquals { query: inner, .. } => {
+            query_reference_validation(inner, model)
+        }
         Query::Temporal { target, .. } => target
             .as_ref()
             .map(|target| temporal_target_reference_validation(target, model)),

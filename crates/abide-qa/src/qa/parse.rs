@@ -345,6 +345,7 @@ fn parse_statement_at(
     line: usize,
     line_start: usize,
 ) -> Result<QAStatement, QAParseError> {
+    let input = without_line_comment(input).trim_end();
     let tokens = scan_qa_tokens(input, line_start);
     if tokens.is_empty() {
         return Err(expected_error(
@@ -357,10 +358,16 @@ fn parse_statement_at(
 
     match tokens[0].text {
         "load" => parse_load(input, line, line_start, &tokens),
-        "verify" => Ok(QAStatement::Verify),
+        "verify" => {
+            reject_extra_tokens(&tokens, 1, line)?;
+            Ok(QAStatement::Verify)
+        }
         "simulate" => parse_simulate(&tokens[1..], line),
         "explore" => parse_explore(&tokens[1..], line),
-        "artifacts" => Ok(QAStatement::Artifacts),
+        "artifacts" => {
+            reject_extra_tokens(&tokens, 1, line)?;
+            Ok(QAStatement::Artifacts)
+        }
         "show" => parse_show_artifact(&tokens[1..], line),
         "draw" => parse_draw_artifact(&tokens[1..], line),
         "state" => parse_state_artifact(&tokens[1..], line),
@@ -727,6 +734,91 @@ fn parse_load(
     }
 }
 
+// `//` starts a comment outside strings. Quoted paths and temporal string
+// literals retain their contents, including escaped quotes and URL slashes.
+fn without_line_comment(input: &str) -> &str {
+    let mut quoted = false;
+    let mut escaped = false;
+    for (index, ch) in input.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if quoted && ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == '"' {
+            quoted = !quoted;
+        }
+        if !quoted && input[index..].starts_with("//") {
+            return &input[..index];
+        }
+    }
+    input
+}
+
+fn reject_extra_tokens(
+    tokens: &[QAToken<'_>],
+    count: usize,
+    line: usize,
+) -> Result<(), QAParseError> {
+    if let Some(token) = tokens.get(count) {
+        Err(expected_error(
+            format!("unexpected trailing input '{}'", token.text),
+            line,
+            token.span,
+            Some("remove the trailing input or write a separate QA statement"),
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+fn parse_state_set(
+    tokens: &[QAToken<'_>],
+    line: usize,
+    fallback_span: Span,
+) -> Result<Vec<String>, QAParseError> {
+    let span = tokens.first().map_or(fallback_span, |token| token.span);
+    let error = || {
+        expected_error(
+            "expected a complete state set: { @A, @B }",
+            line,
+            span,
+            None,
+        )
+    };
+    let text = tokens
+        .iter()
+        .map(|token| token.text)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let body = text
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))
+        .ok_or_else(error)?
+        .trim();
+    if body.is_empty() {
+        return Ok(Vec::new());
+    }
+    body.split(',')
+        .map(|item| {
+            let item = item.trim();
+            let state = item.strip_prefix('@').unwrap_or(item);
+            let mut chars = state.chars();
+            if !chars
+                .next()
+                .is_some_and(|ch| ch == '_' || ch.is_alphabetic())
+                || !chars.all(|ch| ch == '_' || ch.is_alphanumeric())
+            {
+                return Err(error());
+            }
+            Ok(state.to_owned())
+        })
+        .collect()
+}
+
 /// Parse a query from tokens (after the verb).
 fn parse_query(tokens: &[QAToken<'_>], line: usize) -> Result<Query, QAParseError> {
     if tokens.is_empty() {
@@ -738,6 +830,19 @@ fn parse_query(tokens: &[QAToken<'_>], line: usize) -> Result<Query, QAParseErro
         ));
     }
 
+    // Only state-set queries admit this comparison. Temporal expressions keep
+    // their own equality syntax; `not` recursively wraps the whole comparison.
+    if matches!(tokens[0].text, "terminal" | "initial") {
+        if let Some(index) = tokens.iter().position(|token| token.text == "==") {
+            let query = parse_query(&tokens[..index], line)?;
+            let states = parse_state_set(&tokens[index + 1..], line, tokens[index].span)?;
+            return Ok(Query::StateSetEquals {
+                query: Box::new(query),
+                states,
+            });
+        }
+    }
+
     match tokens[0].text {
         // Negation
         "not" => {
@@ -746,10 +851,22 @@ fn parse_query(tokens: &[QAToken<'_>], line: usize) -> Result<Query, QAParseErro
         }
 
         // Discovery queries (no arguments)
-        "entities" => Ok(Query::Entities),
-        "systems" => Ok(Query::Systems),
-        "types" => Ok(Query::Types),
-        "interfaces" => Ok(Query::Interfaces),
+        "entities" => {
+            reject_extra_tokens(tokens, 1, line)?;
+            Ok(Query::Entities)
+        }
+        "systems" => {
+            reject_extra_tokens(tokens, 1, line)?;
+            Ok(Query::Systems)
+        }
+        "types" => {
+            reject_extra_tokens(tokens, 1, line)?;
+            Ok(Query::Types)
+        }
+        "interfaces" => {
+            reject_extra_tokens(tokens, 1, line)?;
+            Ok(Query::Interfaces)
+        }
 
         // Entity field queries: subcommand E.field [args...]
         "reachable" => parse_reachable(&tokens[1..], line),
@@ -792,7 +909,7 @@ fn parse_query(tokens: &[QAToken<'_>], line: usize) -> Result<Query, QAParseErro
             parse_from_system(&tokens[1..], line).map(|s| Query::CrossCalls { system: s })
         }
         "deadlock" => {
-            if tokens.len() < 2 {
+            if tokens.len() != 2 {
                 return Err(expected_error(
                     "deadlock requires a system name",
                     line,
@@ -1015,6 +1132,7 @@ fn parse_entity_field(
             Some("provide an entity field such as `Order.status`"),
         ));
     }
+    reject_extra_tokens(tokens, 1, line)?;
     split_dot(tokens[0], line)
 }
 
@@ -1035,7 +1153,7 @@ fn split_dot(token: QAToken<'_>, line: usize) -> Result<(String, String), QAPars
 /// Parse `reachable E.field -> @State`
 fn parse_reachable(tokens: &[QAToken<'_>], line: usize) -> Result<Query, QAParseError> {
     // reachable E.field -> @State
-    if tokens.len() < 3 || tokens[1].text != "->" {
+    if tokens.len() != 3 || tokens[1].text != "->" {
         return Err(expected_error(
             "expected: reachable E.field -> @State",
             line,
@@ -1057,7 +1175,7 @@ fn parse_reachable(tokens: &[QAToken<'_>], line: usize) -> Result<Query, QAParse
 /// Parse `path E.field @From -> @To`
 fn parse_path(tokens: &[QAToken<'_>], line: usize) -> Result<Query, QAParseError> {
     // path E.field @From -> @To
-    if tokens.len() < 4 || tokens[2].text != "->" {
+    if tokens.len() != 4 || tokens[2].text != "->" {
         return Err(expected_error(
             "expected: path E.field @From -> @To",
             line,
@@ -1081,7 +1199,7 @@ fn parse_path(tokens: &[QAToken<'_>], line: usize) -> Result<Query, QAParseError
 /// Parse `transitions from E.field == @State`
 fn parse_transitions(tokens: &[QAToken<'_>], line: usize) -> Result<Query, QAParseError> {
     // transitions from E.field == @State
-    if tokens.len() < 4 || tokens[0].text != "from" || tokens[2].text != "==" {
+    if tokens.len() != 4 || tokens[0].text != "from" || tokens[2].text != "==" {
         return Err(expected_error(
             "expected: transitions from E.field == @State",
             line,
@@ -1106,7 +1224,7 @@ fn parse_transitions(tokens: &[QAToken<'_>], line: usize) -> Result<Query, QAPar
 fn parse_transitions_or_of(tokens: &[QAToken<'_>], line: usize) -> Result<Query, QAParseError> {
     match tokens.first().map(|token| token.text) {
         Some("of") => {
-            if tokens.len() < 2 {
+            if tokens.len() != 2 {
                 return Err(expected_error(
                     "expected: transitions of E::field",
                     line,
@@ -1137,7 +1255,7 @@ fn parse_transitions_or_of(tokens: &[QAToken<'_>], line: usize) -> Result<Query,
 fn parse_terminal_or_states(tokens: &[QAToken<'_>], line: usize) -> Result<Query, QAParseError> {
     if matches!(tokens.first().map(|token| token.text), Some("states")) {
         // `terminal states of E::field`
-        if tokens.len() < 3 || tokens[1].text != "of" {
+        if tokens.len() != 3 || tokens[1].text != "of" {
             return Err(expected_error(
                 "expected: terminal states of E::field",
                 line,
@@ -1180,7 +1298,7 @@ fn split_double_colon(token: QAToken<'_>, line: usize) -> Result<(String, String
 /// Parse `updates on E.field @From -> @To`
 fn parse_updates(tokens: &[QAToken<'_>], line: usize) -> Result<Query, QAParseError> {
     // updates on E.field @From -> @To
-    if tokens.len() < 5 || tokens[0].text != "on" || tokens[3].text != "->" {
+    if tokens.len() != 5 || tokens[0].text != "on" || tokens[3].text != "->" {
         return Err(expected_error(
             "expected: updates on E.field @From -> @To",
             line,
@@ -1203,7 +1321,7 @@ fn parse_updates(tokens: &[QAToken<'_>], line: usize) -> Result<Query, QAParseEr
 
 /// Parse `events on E.field`
 fn parse_events(tokens: &[QAToken<'_>], line: usize) -> Result<Query, QAParseError> {
-    if tokens.len() < 2 || tokens[0].text != "on" {
+    if tokens.len() != 2 || tokens[0].text != "on" {
         return Err(expected_error(
             "expected: events on E.field",
             line,
@@ -1219,7 +1337,7 @@ fn parse_events(tokens: &[QAToken<'_>], line: usize) -> Result<Query, QAParseErr
 
 /// Parse `invariants on E`
 fn parse_on_entity(tokens: &[QAToken<'_>], line: usize) -> Result<String, QAParseError> {
-    if tokens.len() < 2 || tokens[0].text != "on" {
+    if tokens.len() != 2 || tokens[0].text != "on" {
         return Err(expected_error(
             "expected: ... on EntityName",
             line,
@@ -1234,7 +1352,7 @@ fn parse_on_entity(tokens: &[QAToken<'_>], line: usize) -> Result<String, QAPars
 
 /// Parse `contracts on E.action`
 fn parse_contracts(tokens: &[QAToken<'_>], line: usize) -> Result<Query, QAParseError> {
-    if tokens.len() < 2 || tokens[0].text != "on" {
+    if tokens.len() != 2 || tokens[0].text != "on" {
         return Err(expected_error(
             "expected: contracts on E.action",
             line,
@@ -1250,7 +1368,7 @@ fn parse_contracts(tokens: &[QAToken<'_>], line: usize) -> Result<Query, QAParse
 
 /// Parse `cross-calls from System`
 fn parse_from_system(tokens: &[QAToken<'_>], line: usize) -> Result<String, QAParseError> {
-    if tokens.len() < 2 || tokens[0].text != "from" {
+    if tokens.len() != 2 || tokens[0].text != "from" {
         return Err(expected_error(
             "expected: ... from SystemName",
             line,
@@ -1381,6 +1499,86 @@ fn strip_at(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qa_verdict_comments_preserve_quoted_contents_and_offsets() {
+        assert_eq!(
+            parse_statement("assert terminal Order.status == {@Done} // exact", 1)
+                .unwrap()
+                .to_string(),
+            "assert terminal Order.status == { @Done }"
+        );
+        assert_eq!(
+            parse_statement("load \"dir//model.ab\" // path", 1).unwrap(),
+            QAStatement::Load("dir//model.ab".to_owned())
+        );
+        assert_eq!(
+            without_line_comment(r#"ask always (url == "https://example/\"//") // comment"#),
+            r#"ask always (url == "https://example/\"//") "#
+        );
+        let err = parse_statement_at("ask entities junk // comment", 3, 100).unwrap_err();
+        assert_eq!(
+            err.span,
+            Span {
+                start: 113,
+                end: 117
+            }
+        );
+    }
+
+    #[test]
+    fn qa_verdict_comparison_is_not_discarded() {
+        let input = "assert terminal Order.status == { @Cancelled, @Shipped }";
+        let statement = parse_statement(input, 1).unwrap();
+        assert_eq!(statement.to_string(), input);
+    }
+
+    #[test]
+    fn qa_verdict_fixed_queries_consume_all_input() {
+        for input in [
+            "verify junk",
+            "artifacts junk",
+            "ask entities junk",
+            "ask systems junk",
+            "ask types junk",
+            "ask interfaces junk",
+            "ask deadlock Commerce junk",
+            "ask terminal Order.status junk",
+            "ask initial Order.status junk",
+            "ask cycles Order.status junk",
+            "ask match-coverage Order.status junk",
+            "ask reachable Order.status -> @Shipped junk",
+            "ask path Order.status @Pending -> @Shipped junk",
+            "ask transitions from Order.status == @Pending junk",
+            "ask transitions of Order::status junk",
+            "ask terminal states of Order::status junk",
+            "ask updates on Order.status @Pending -> @Shipped junk",
+            "ask events on Order.status junk",
+            "ask contracts on Order.submit junk",
+            "ask invariants on Order junk",
+            "ask fsms on Order junk",
+            "ask cross-calls from Commerce junk",
+        ] {
+            assert!(parse_statement(input, 1).is_err(), "accepted {input}");
+        }
+    }
+
+    #[test]
+    fn qa_verdict_malformed_state_sets_are_rejected() {
+        for suffix in [
+            "{ @Shipped } junk",
+            "{ @Shipped",
+            "@Shipped",
+            "{ @Shipped @Cancelled }",
+            "{ @Shipped, }",
+            "{ @Shipped,,@Cancelled }",
+            "{ @ }",
+            "{ @Shipped } == {}",
+        ] {
+            let input = format!("assert terminal Order.status == {suffix}");
+            assert!(parse_statement(&input, 1).is_err(), "accepted {input}");
+        }
+    }
 
     #[test]
     fn qa_parse_error_display_includes_line_and_message() {

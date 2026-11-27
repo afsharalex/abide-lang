@@ -176,9 +176,9 @@ class Suite:
         # Deliberately Z3 only: no unsupported CVC5 float result counts as proof.
         self.verify("z3-ieee-telemetry", "checks/telemetry.ab", "z3", {
             "exact_and_approximate": "checked", "three_samples": "scene_pass"})
-        self.qa("qa/structure.qa", 7, 0)
+        self.qa("qa/structure.qa", 9, 0)
         self.qa("qa/hypotheticals.qa", 2, 0)
-        self.qa("qa/negative.qa", 0, 1)
+        self.qa("qa/negative.qa", 0, 2)
 
 
 def main():

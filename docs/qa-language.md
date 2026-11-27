@@ -95,7 +95,18 @@ assert not cycles Order.status                     // fail if cycles exist
 assert terminal Order.status == { @Shipped, @Cancelled }  // fail if terminals don't match
 ```
 
-Assertions return non-zero exit code on failure, making them suitable for CI/CD gates.
+Assertions require a Boolean result and return a non-zero exit code on false or
+an error. A collection is not implicitly true: use `ask terminal Order.status`
+to inspect it, or compare it explicitly as above. State-set equality is exact;
+order and repeated entries do not matter. `{}` is the empty set. It is also
+available for `initial E.field` and `terminal states of E::field`. `not` negates
+the complete Boolean query, including a set comparison or temporal query; it
+does not turn an error into a successful assertion.
+
+These structural comparisons describe the extracted graph or declared FSM,
+not feasible executions or an unbounded system proof. Temporal queries retain
+their documented graph/bounded evaluation modes. Fixed-form queries reject
+extra trailing input; `//` comments are allowed outside quoted strings.
 
 ## QA Scripts
 

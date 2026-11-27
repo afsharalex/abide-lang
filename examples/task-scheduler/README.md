@@ -223,10 +223,10 @@ These are deliberately visible, rather than silently replaced by assumptions:
 - **External proofs:** `ambitions/external-proof.ab` records claims with `by`
   paths. They are **ADMITTED**, not checked Lean/Agda artifacts. Paths are
   explicitly placeholders. No such admission is imported into the main checks.
-- **QA limitations:** the current terminal-set assertion comparison can be
-  silently ignored, and quoted contract strings can break JSON output. The suite
-  uses actual Boolean queries and validates the human assertion summary and exit
-  code. Terminal lists are informational, not assertions of equality.
+- **QA limitations:** quoted contract strings can still break JSON output. The
+  suite validates the human assertion summary and exit code. Exact terminal-set
+  assertions for Worker and QueuePolicy have positive and negative controls;
+  Job's graph summary remains informational because of its complex guards.
 - **Query and execution limits:** calling an instance query in a scene `then`
   currently reaches an unsupported application expression. The ownership query
   is instead exercised in a command guard, and scenes state the same condition

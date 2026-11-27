@@ -119,6 +119,11 @@ pub enum Query {
     Terminal { entity: String, field: String },
     /// `initial E.field`
     Initial { entity: String, field: String },
+    /// `terminal E.field == { @A, @B }` (also initial and declared FSM terminals).
+    StateSetEquals {
+        query: Box<Query>,
+        states: Vec<String>,
+    },
     /// `cycles E.field`
     Cycles { entity: String, field: String },
     /// `transitions from E.field == @State`
@@ -304,6 +309,14 @@ impl std::fmt::Display for Query {
             }
             Self::Terminal { entity, field } => write!(f, "terminal {entity}.{field}"),
             Self::Initial { entity, field } => write!(f, "initial {entity}.{field}"),
+            Self::StateSetEquals { query, states } => {
+                let states = states
+                    .iter()
+                    .map(|state| format!("@{state}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                write!(f, "{query} == {{ {states} }}")
+            }
             Self::Cycles { entity, field } => write!(f, "cycles {entity}.{field}"),
             Self::Transitions {
                 entity,

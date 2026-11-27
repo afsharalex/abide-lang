@@ -351,13 +351,11 @@ pub fn run_qa_source_with_hooks<H: RunnerHooks>(
             if verb == Verb::Assert {
                 if matches!(
                     &result,
-                    QueryResult::Bool(false)
-                        | QueryResult::BoolWithMode { value: false, .. }
-                        | QueryResult::Error(_)
+                    QueryResult::Bool(true) | QueryResult::BoolWithMode { value: true, .. }
                 ) {
-                    failed += 1;
-                } else {
                     passed += 1;
+                } else {
+                    failed += 1;
                 }
             }
         } else if verb == Verb::Assert {
@@ -370,9 +368,15 @@ pub fn run_qa_source_with_hooks<H: RunnerHooks>(
                     failed += 1;
                     output.push(format!("  ERROR: {stmt} — {msg}"));
                 }
-                _ => {
+                QueryResult::Bool(true) | QueryResult::BoolWithMode { value: true, .. } => {
                     passed += 1;
                     output.push(format!("  PASS: {stmt}"));
+                }
+                _ => {
+                    failed += 1;
+                    output.push(format!(
+                        "  ERROR: {stmt} — assert requires a Boolean result"
+                    ));
                 }
             }
             if stored_temporal > 0 {
@@ -733,7 +737,7 @@ explore --system Commerce --scope Missing=1
         let script_path = dir.join("query.qa");
         let result = run_qa_source(
             &script_path,
-            "load \"model.ab\"\nassert terminal Ticket.status\n",
+            "load \"model.ab\"\nassert terminal Ticket.status == { @Open, @Closed }\n",
             None,
             false,
         );
@@ -1043,7 +1047,7 @@ explore --system Commerce --scope Missing=1
 
         let assert_pass = run_qa_source(
             &script_path,
-            "load \"model.ab\"\nassert terminal Ticket.status\n",
+            "load \"model.ab\"\nassert terminal Ticket.status == { @Open, @Closed }\n",
             None,
             true,
         );
@@ -1078,7 +1082,7 @@ explore --system Commerce --scope Missing=1
         let result = run_qa_source(
             &script_path,
             "load \"model.ab\"\n\
-             assert terminal Ticket.status\n\
+             assert terminal Ticket.status == { @Open, @Closed }\n\
              assert reachable Ticket.status -> @Closed\n\
              assert reachable Missing.status -> @Closed\n",
             None,

@@ -12,8 +12,8 @@ assert reachable Job.status -> @Succeeded
 assert reachable Job.status -> @Failed
 assert reachable Job.status -> @Cancelled
 assert cycles Job.status
-// Terminal sets are informational: the current QA assertion suffix is not enforced.
-ask terminal QueuePolicy.status
+assert terminal QueuePolicy.status == { @Published }
+assert terminal Worker.status == { @Retired }
 assert not cycles QueuePolicy.status
 assert reachable QueuePolicy.status -> @Published
 assert reachable Worker.status -> @Retired

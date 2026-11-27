@@ -1,3 +1,5 @@
 load "../src/project.ab"
 // Expected failure, paired with the positive structure script.
 assert not reachable Worker.status -> @Retired
+// Exact negative terminal-set control: Busy has an outgoing finish transition.
+assert terminal Worker.status == { @Busy }

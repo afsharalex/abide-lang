@@ -4013,7 +4013,7 @@ mod tests {
 
         let qa_path = root.join("query.qa");
         let uri = Url::from_file_path(&qa_path).expect("file uri");
-        let source = "load \"model.ab\"\nassert terminal Ticket.status\n";
+        let source = "load \"model.ab\"\nassert terminal Ticket.status == { @Open, @Closed }\n";
         let mut state = LspState::new(root);
         let file_id = state.snapshot.set_file_source(&qa_path, source.to_owned());
         state.documents.insert(
@@ -4028,6 +4028,16 @@ mod tests {
 
         assert_eq!(result["passed"], 1);
         assert_eq!(result["failed"], 0);
+        assert_eq!(result["executed"], 1);
+
+        // An edited, false comparison in the open buffer must fail too.
+        state.snapshot.set_file_source(
+            &qa_path,
+            "load \"model.ab\"\nassert terminal Ticket.status == { @Closed }\n".to_owned(),
+        );
+        let result = run_qa_script_for_uri(&state, &uri).expect("run edited QA command");
+        assert_eq!(result["passed"], 0);
+        assert_eq!(result["failed"], 1);
         assert_eq!(result["executed"], 1);
     }
 

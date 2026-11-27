@@ -23,7 +23,8 @@ program PackageWorkflow(packages: Store<Package>) {
   }
 }
 
-// These checks bind the PROGRAM, so generated workflow transitions really run.
+// These checks bind the owner and proc-instance pool. They state the intended
+// end-to-end requirements; current failures are documented in processes/README.md.
 // One invocation instance, six transitions; no fairness or implicit success.
 verify workflow_safety [depth: 6] {
   assume {
