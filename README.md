@@ -197,6 +197,11 @@ does not replace the complete gate.
 Use `make check-strict` or `just check-strict` before treating proof-backend
 changes as fully validated.
 
+Mutation campaigns have a separate runner: `just mutants` lists the lanes,
+`just mutants --dry-run core` previews a campaign, and `just mutants core` runs
+it. See [mutation testing](tools/MUTATIONS.md) for standalone usage, shards and
+resource settings.
+
 ## Notes for Early Adopters
 
 - This is not production-ready.

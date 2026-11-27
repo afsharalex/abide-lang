@@ -1,0 +1,1170 @@
+{
+  "defaults": {
+    "ABIDE_MUTANTS_CLI_TIMEOUT_SECS": "1200",
+    "ABIDE_MUTANTS_CARGO_BUILD_JOBS": "1",
+    "ABIDE_MUTANTS_CMAKE_BUILD_PARALLEL_LEVEL": "1",
+    "ABIDE_MUTANTS_PROFILE": "mutants",
+    "ABIDE_MUTANTS_TIMEOUT_SECS": "900",
+    "ABIDE_MUTANTS_TEST_THREADS": "1",
+    "ABIDE_MUTANTS_CLI_PER_TEST_TIMEOUT_SECS": "75",
+    "ABIDE_MUTANTS_CLI_BUILD_TIMEOUT_SECS": "600",
+    "ABIDE_MUTANTS_OUTPUT_DIR": ".mutants-out",
+    "ABIDE_MUTANTS_JOBS": "1",
+    "ABIDE_MUTANTS_PER_TEST_TIMEOUT_SECS": "60",
+    "ABIDE_MUTANTS_BUILD_TIMEOUT_SECS": "180",
+    "ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS": "1800",
+    "ABIDE_MUTANTS_VERIFY_PER_TEST_TIMEOUT_SECS": "75",
+    "ABIDE_MUTANTS_VERIFY_BUILD_TIMEOUT_SECS": "900",
+    "ABIDE_MUTANTS_IDE_TIMEOUT_SECS": "1200",
+    "ABIDE_MUTANTS_IDE_FOCUSED_TIMEOUT_SECS": "300",
+    "ABIDE_MUTANTS_IDE_PER_TEST_TIMEOUT_SECS": "75",
+    "ABIDE_MUTANTS_IDE_BUILD_TIMEOUT_SECS": "600",
+    "ABIDE_MUTANTS_LSP_TIMEOUT_SECS": "1200",
+    "ABIDE_MUTANTS_LSP_PER_TEST_TIMEOUT_SECS": "75",
+    "ABIDE_MUTANTS_LSP_BUILD_TIMEOUT_SECS": "600",
+    "ABIDE_MUTANTS_QA_TIMEOUT_SECS": "1200",
+    "ABIDE_MUTANTS_QA_PER_TEST_TIMEOUT_SECS": "75",
+    "ABIDE_MUTANTS_QA_BUILD_TIMEOUT_SECS": "600",
+    "ABIDE_MUTANTS_VERIFY_EXPR_TIMEOUT_SECS": "1800",
+    "ABIDE_MUTANTS_VERIFY_EXPR_PER_TEST_TIMEOUT_SECS": "75",
+    "ABIDE_MUTANTS_VERIFY_EXPR_BUILD_TIMEOUT_SECS": "900"
+  },
+  "arguments": {
+    "runner": ["python3", "tools/run_with_timeout.py"],
+    "build_env": ["env", "RUSTC_WRAPPER=sccache", "CARGO_BUILD_JOBS=${ABIDE_MUTANTS_CARGO_BUILD_JOBS}", "CMAKE_BUILD_PARALLEL_LEVEL=${ABIDE_MUTANTS_CMAKE_BUILD_PARALLEL_LEVEL}"],
+    "test_threads": ["--", "--test-threads", "${ABIDE_MUTANTS_TEST_THREADS}"],
+    "default_options": ["--profile", "${ABIDE_MUTANTS_PROFILE}", "--jobs", "${ABIDE_MUTANTS_JOBS}", "--timeout", "${ABIDE_MUTANTS_PER_TEST_TIMEOUT_SECS}", "--build-timeout", "${ABIDE_MUTANTS_BUILD_TIMEOUT_SECS}"],
+    "verify_options": ["--profile", "${ABIDE_MUTANTS_PROFILE}", "--timeout", "${ABIDE_MUTANTS_VERIFY_PER_TEST_TIMEOUT_SECS}", "--build-timeout", "${ABIDE_MUTANTS_VERIFY_BUILD_TIMEOUT_SECS}", "--in-place", "--baseline", "skip"],
+    "verify_expr_options": ["--profile", "${ABIDE_MUTANTS_PROFILE}", "--timeout", "${ABIDE_MUTANTS_VERIFY_EXPR_PER_TEST_TIMEOUT_SECS}", "--build-timeout", "${ABIDE_MUTANTS_VERIFY_EXPR_BUILD_TIMEOUT_SECS}", "--in-place", "--baseline", "skip"],
+    "cli_options": ["--profile", "${ABIDE_MUTANTS_PROFILE}", "--timeout", "${ABIDE_MUTANTS_CLI_PER_TEST_TIMEOUT_SECS}", "--build-timeout", "${ABIDE_MUTANTS_CLI_BUILD_TIMEOUT_SECS}", "--in-place", "--baseline", "skip"],
+    "qa_options": ["--profile", "${ABIDE_MUTANTS_PROFILE}", "--timeout", "${ABIDE_MUTANTS_QA_PER_TEST_TIMEOUT_SECS}", "--build-timeout", "${ABIDE_MUTANTS_QA_BUILD_TIMEOUT_SECS}", "--in-place", "--baseline", "skip"],
+    "lsp_options": ["--profile", "${ABIDE_MUTANTS_PROFILE}", "--timeout", "${ABIDE_MUTANTS_LSP_PER_TEST_TIMEOUT_SECS}", "--build-timeout", "${ABIDE_MUTANTS_LSP_BUILD_TIMEOUT_SECS}", "--in-place", "--baseline", "skip"],
+    "ide_options": ["--profile", "${ABIDE_MUTANTS_PROFILE}", "--timeout", "${ABIDE_MUTANTS_IDE_PER_TEST_TIMEOUT_SECS}", "--build-timeout", "${ABIDE_MUTANTS_IDE_BUILD_TIMEOUT_SECS}", "--in-place", "--baseline", "skip"]
+  },
+  "lanes": {
+    "cli-project": {
+      "steps": [
+        {"lane": "cli-project-baseline"},
+        {"lane": "cli-project-targets"},
+        {"lane": "cli-project-helpers"}
+      ]
+    },
+    "cli-project-baseline": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_CLI_TIMEOUT_SECS}", "--label", "abide CLI project mutants-profile prebuild", "--", {"args": "build_env"}, "cargo", "test", "-p", "abide", "--lib", "--profile", "${ABIDE_MUTANTS_PROFILE}", "--no-run"]},
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide CLI project baseline tests", "--", {"args": "build_env"}, "cargo", "test", "-p", "abide", "--lib", "cli::tests", {"args": "test_threads"}]},
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide target discovery baseline tests", "--", {"args": "build_env"}, "cargo", "test", "-p", "abide", "--lib", "targets::tests", {"args": "test_threads"}]}
+      ]
+    },
+    "cli-project-helpers": {
+      "steps": [
+        {"lane": "cli-project-helpers-shard", "shard": "1"},
+        {"lane": "cli-project-helpers-shard", "shard": "2"},
+        {"lane": "cli-project-helpers-shard", "shard": "3"},
+        {"lane": "cli-project-helpers-shard", "shard": "4"},
+        {"lane": "cli-project-helpers-shard", "shard": "5"},
+        {"lane": "cli-project-helpers-shard", "shard": "6"},
+        {"lane": "cli-project-helpers-shard", "shard": "7"},
+        {"lane": "cli-project-helpers-shard", "shard": "8"},
+        {"lane": "cli-project-helpers-shard", "shard": "9"},
+        {"lane": "cli-project-helpers-shard", "shard": "10"},
+        {"lane": "cli-project-helpers-shard", "shard": "11"},
+        {"lane": "cli-project-helpers-shard", "shard": "12"},
+        {"lane": "cli-project-helpers-shard", "shard": "13"},
+        {"lane": "cli-project-helpers-shard", "shard": "14"},
+        {"lane": "cli-project-helpers-shard", "shard": "15"},
+        {"lane": "cli-project-helpers-shard", "shard": "16"},
+        {"lane": "cli-project-helpers-shard", "shard": "17"},
+        {"lane": "cli-project-helpers-shard", "shard": "18"},
+        {"lane": "cli-project-helpers-shard", "shard": "19"},
+        {"lane": "cli-project-helpers-shard", "shard": "20"},
+        {"lane": "cli-project-helpers-shard", "shard": "21"},
+        {"lane": "cli-project-helpers-shard", "shard": "22"},
+        {"lane": "cli-project-helpers-shard", "shard": "23"},
+        {"lane": "cli-project-helpers-shard", "shard": "24"},
+        {"lane": "cli-project-helpers-shard", "shard": "25"},
+        {"lane": "cli-project-helpers-shard", "shard": "26"},
+        {"lane": "cli-project-helpers-shard", "shard": "27"},
+        {"lane": "cli-project-helpers-shard", "shard": "28"},
+        {"lane": "cli-project-helpers-shard", "shard": "29"},
+        {"lane": "cli-project-helpers-shard", "shard": "30"},
+        {"lane": "cli-project-helpers-shard", "shard": "31"},
+        {"lane": "cli-project-helpers-shard", "shard": "32"}
+      ]
+    },
+    "cli-project-helpers-shard": {
+      "shards": 32,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_CLI_TIMEOUT_SECS}", "--label", "abide CLI helper mutants shard ${shard}/32", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "cli_options"}, "--shard", "${shard_index}/32", "-p", "abide", "--file", "crates/abide/src/cli.rs", "--re", "resolve_file_by_file_source_targets|resolve_whole_spec_source_targets|resolve_qa_script_targets|collect_qa_scripts_in_directory|build_verify_config|verify_names|validate_verify_solver_options|effective_overall_timeout|qa_summary_message|parse_simulation_scope_overrides", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.cli-project-helpers.${shard}-of-32", "--", "--lib", "cli", {"args": "test_threads"}]}
+      ]
+    },
+    "cli-project-targets": {
+      "steps": [
+        {"lane": "cli-project-targets-shard", "shard": "1"},
+        {"lane": "cli-project-targets-shard", "shard": "2"},
+        {"lane": "cli-project-targets-shard", "shard": "3"},
+        {"lane": "cli-project-targets-shard", "shard": "4"},
+        {"lane": "cli-project-targets-shard", "shard": "5"},
+        {"lane": "cli-project-targets-shard", "shard": "6"},
+        {"lane": "cli-project-targets-shard", "shard": "7"},
+        {"lane": "cli-project-targets-shard", "shard": "8"},
+        {"lane": "cli-project-targets-shard", "shard": "9"},
+        {"lane": "cli-project-targets-shard", "shard": "10"},
+        {"lane": "cli-project-targets-shard", "shard": "11"},
+        {"lane": "cli-project-targets-shard", "shard": "12"},
+        {"lane": "cli-project-targets-shard", "shard": "13"},
+        {"lane": "cli-project-targets-shard", "shard": "14"},
+        {"lane": "cli-project-targets-shard", "shard": "15"},
+        {"lane": "cli-project-targets-shard", "shard": "16"},
+        {"lane": "cli-project-targets-shard", "shard": "17"},
+        {"lane": "cli-project-targets-shard", "shard": "18"},
+        {"lane": "cli-project-targets-shard", "shard": "19"},
+        {"lane": "cli-project-targets-shard", "shard": "20"},
+        {"lane": "cli-project-targets-shard", "shard": "21"},
+        {"lane": "cli-project-targets-shard", "shard": "22"},
+        {"lane": "cli-project-targets-shard", "shard": "23"},
+        {"lane": "cli-project-targets-shard", "shard": "24"},
+        {"lane": "cli-project-targets-shard", "shard": "25"},
+        {"lane": "cli-project-targets-shard", "shard": "26"},
+        {"lane": "cli-project-targets-shard", "shard": "27"},
+        {"lane": "cli-project-targets-shard", "shard": "28"},
+        {"lane": "cli-project-targets-shard", "shard": "29"},
+        {"lane": "cli-project-targets-shard", "shard": "30"},
+        {"lane": "cli-project-targets-shard", "shard": "31"},
+        {"lane": "cli-project-targets-shard", "shard": "32"}
+      ]
+    },
+    "cli-project-targets-shard": {
+      "shards": 32,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_CLI_TIMEOUT_SECS}", "--label", "abide CLI target discovery mutants shard ${shard}/32", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "cli_options"}, "--shard", "${shard_index}/32", "-p", "abide", "--file", "crates/abide/src/targets.rs", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.cli-project-targets.${shard}-of-32", "--", "--lib", "targets", {"args": "test_threads"}]}
+      ]
+    },
+    "core": {
+      "steps": [
+        {"lane": "core-baseline"},
+        {"lane": "core-arith"},
+        {"lane": "core-real"},
+        {"lane": "core-diagnostics"},
+        {"lane": "core-support"}
+      ]
+    },
+    "core-arith": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-core integer/real literal arithmetic mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-core", "--file", "crates/abide-core/src/arith.rs", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.core-arith", "--", "--lib", "arith", {"args": "test_threads"}]}
+      ]
+    },
+    "core-baseline": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-core baseline tests", "--", {"args": "build_env"}, "cargo", "test", "-p", "abide-core", "--lib", {"args": "test_threads"}]}
+      ]
+    },
+    "core-diagnostics": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-core diagnostic mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-core", "--file", "crates/abide-core/src/diagnostic.rs", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.core-diagnostics", "--", "--lib", "diagnostic", {"args": "test_threads"}]}
+      ]
+    },
+    "core-real": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-core exact rational real mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-core", "--file", "crates/abide-core/src/real.rs", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.core-real", "--", "--lib", "real", {"args": "test_threads"}]}
+      ]
+    },
+    "core-support": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-core span/message mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-core", "--file", "crates/abide-core/src/span.rs", "--file", "crates/abide-core/src/messages.rs", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.core-support", "--", "--lib", {"args": "test_threads"}]}
+      ]
+    },
+    "fn-vc": {
+      "steps": [
+        {"lane": "fn-vc-shard", "shard": "1"},
+        {"lane": "fn-vc-shard", "shard": "2"},
+        {"lane": "fn-vc-shard", "shard": "3"},
+        {"lane": "fn-vc-shard", "shard": "4"}
+      ]
+    },
+    "fn-vc-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "abide-verify function VC mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "--shard", "${shard_index}/4", "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/fn_verify.rs", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.fn-vc.${shard}-of-4", "--", "--lib", "fn_contract", {"args": "test_threads"}]}
+      ]
+    },
+    "ide-workspace-index": {
+      "steps": [
+        {"lane": "ide-workspace-index-baseline"},
+        {"lane": "ide-workspace-index-shard", "shard": "1"},
+        {"lane": "ide-workspace-index-shard", "shard": "2"},
+        {"lane": "ide-workspace-index-shard", "shard": "3"},
+        {"lane": "ide-workspace-index-shard", "shard": "4"},
+        {"lane": "ide-workspace-index-shard", "shard": "5"},
+        {"lane": "ide-workspace-index-shard", "shard": "6"},
+        {"lane": "ide-workspace-index-shard", "shard": "7"},
+        {"lane": "ide-workspace-index-shard", "shard": "8"}
+      ]
+    },
+    "ide-workspace-index-baseline": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_IDE_TIMEOUT_SECS}", "--label", "abide IDE workspace-index mutants-profile prebuild", "--", {"args": "build_env"}, "cargo", "test", "-p", "abide", "--lib", "--profile", "${ABIDE_MUTANTS_PROFILE}", "--no-run"]},
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_IDE_TIMEOUT_SECS}", "--label", "abide IDE workspace-index baseline tests", "--", {"args": "build_env"}, "cargo", "test", "-p", "abide", "--lib", "--profile", "${ABIDE_MUTANTS_PROFILE}", "ide::tests", {"args": "test_threads"}]}
+      ]
+    },
+    "ide-workspace-index-block-frames": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_IDE_FOCUSED_TIMEOUT_SECS}", "--label", "abide IDE block-frame helper mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "ide_options"}, "-p", "abide", "--file", "crates/abide/src/ide.rs", "--re", "block_frames|block_depth|block_frame_from_header", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.ide-workspace-index.block-frames", "--", "--lib", "cursor_helpers_handle_utf8_boundaries_keywords_and_nested_blocks", {"args": "test_threads"}]}
+      ]
+    },
+    "ide-workspace-index-boundary": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_IDE_FOCUSED_TIMEOUT_SECS}", "--label", "abide IDE boundary helper mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "ide_options"}, "-p", "abide", "--file", "crates/abide/src/ide.rs", "--re", "clamp_to_char_boundary", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.ide-workspace-index.boundary", "--", "--lib", "cursor_helpers_handle_utf8_boundaries_keywords_and_nested_blocks", {"args": "test_threads"}]}
+      ]
+    },
+    "ide-workspace-index-find-name-span": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_IDE_FOCUSED_TIMEOUT_SECS}", "--label", "abide IDE name-span helper mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "ide_options"}, "-p", "abide", "--file", "crates/abide/src/ide.rs", "--re", "find_name_span", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.ide-workspace-index.find-name-span", "--", "--lib", "name_span_and_symbol_detail_are_scoped_to_decl_span", {"args": "test_threads"}]}
+      ]
+    },
+    "ide-workspace-index-focused": {
+      "steps": [
+        {"lane": "ide-workspace-index-boundary"},
+        {"lane": "ide-workspace-index-block-frames"},
+        {"lane": "ide-workspace-index-find-name-span"}
+      ]
+    },
+    "ide-workspace-index-shard": {
+      "shards": 8,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_IDE_TIMEOUT_SECS}", "--label", "abide IDE workspace-index mutants shard ${shard}/8", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "ide_options"}, "--shard", "${shard_index}/8", "-p", "abide", "--file", "crates/abide/src/ide.rs", "--re", "symbols_named|completion_symbols|symbols_in_module|module_exports|members_by_owner|enum_variants_by_type|visible_symbols|references_named|completion_context|classify_abide_cursor|classify_qa_cursor|current_line_prefix|clamp_to_char_boundary|starts_with_keyword|is_word_boundary|pending_contract_context|block_frames|block_depth|block_frame_from_header|declaration_block_kind|last_callable_decl_keyword|words|build_workspace_index|is_abide_source_path|identifier_at|dedup_symbols|dedup_occurrences|dedup_symbol_clones|name_occurrences_from_tokens|collect_program_symbols|module_name|collect_program_imports_and_includes|collect_use_decl|collect_program|collect_top_decl|collect_type_decl|collect_entity_decl|collect_interface_decl|collect_system_decl|collect_proc_decl|collect_proc_nodes|collect_program_decl|collect_proc_decl_with_owner|find_name_span|symbol_detail", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.ide-workspace-index.${shard}-of-8", "--", "--lib", "ide", {"args": "test_threads"}]}
+      ]
+    },
+    "ir-lowering": {
+      "steps": [
+        {"lane": "ir-lowering-core"},
+        {"lane": "ir-lowering-system"},
+        {"lane": "ir-lowering-expr"},
+        {"lane": "ir-lowering-qualify"}
+      ]
+    },
+    "ir-lowering-core": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-ir core lowering mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-ir", "--file", "crates/abide-ir/src/ir/lower/mod.rs", "--re", "lower_interface|lower_params|lower_type|lower_ty|lower_builtin|lower_const|lower_contracts|lower_while_contracts|lower_fn|lower_pred|lower_prop|lower_entity|lower_derived_field|lower_invariant|lower_fsm|lower_field|lower_action|lower_verify|lower_theorem|lower_axiom|lower_lemma|lower_scene|lower_given|lower_scene_action", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.ir-lowering-core", "--", "--lib", "lower", {"args": "test_threads"}]}
+      ]
+    },
+    "ir-lowering-expr": {
+      "steps": [
+        {"lane": "ir-lowering-expr-shard", "shard": "1"},
+        {"lane": "ir-lowering-expr-shard", "shard": "2"},
+        {"lane": "ir-lowering-expr-shard", "shard": "3"},
+        {"lane": "ir-lowering-expr-shard", "shard": "4"}
+      ]
+    },
+    "ir-lowering-expr-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-ir expression lowering mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "--shard", "${shard_index}/4", "-p", "abide-ir", "--file", "crates/abide-ir/src/ir/lower/expr.rs", "--re", "lower_expr|lower_var_expr|lower_binop_expr|lower_call_expr|lower_call_ref_expr|lower_qualified_call_expr|lower_relation_field_call|lower_relation_project_call|lower_relation_projection_columns|lower_builtin_qualified_call|lower_qualified_expr|lower_quant_expr|lower_let_expr|lower_lambda_expr|lower_tuple_lit_expr|lower_match_expr|lower_set_comp_expr|lower_rel_comp_expr|lower_while_expr|lower_aggregate_expr|lower_saw_expr|lower_ctor_record_expr|lower_pattern|lower_pattern_for_scrutinee|lower_lit|lower_binop|lower_unop", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.ir-lowering-expr.${shard}-of-4", "--", "--lib", "lower", {"args": "test_threads"}]}
+      ]
+    },
+    "ir-lowering-qualify": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-ir qualification lowering mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-ir", "--file", "crates/abide-ir/src/ir/lower/qualify.rs", "--re", "qualify_query_vars_scoped|qualify_action_query_vars", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.ir-lowering-qualify", "--", "--lib", "qualify", {"args": "test_threads"}]}
+      ]
+    },
+    "ir-lowering-system": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-ir system lowering mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-ir", "--file", "crates/abide-ir/src/ir/lower/system.rs", "--re", "lower_system|lower_extern|lower_proc|lower_proc_params|lower_proc_node_actions|lower_proc_dep_cond|lower_query|lower_system_action|lower_event_action", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.ir-lowering-system", "--", "--lib", "lower", {"args": "test_threads"}]}
+      ]
+    },
+    "lsp": {
+      "steps": [
+        {"lane": "lsp-baseline"},
+        {"lane": "lsp-shard", "shard": "1"},
+        {"lane": "lsp-shard", "shard": "2"},
+        {"lane": "lsp-shard", "shard": "3"},
+        {"lane": "lsp-shard", "shard": "4"},
+        {"lane": "lsp-shard", "shard": "5"},
+        {"lane": "lsp-shard", "shard": "6"},
+        {"lane": "lsp-shard", "shard": "7"},
+        {"lane": "lsp-shard", "shard": "8"}
+      ]
+    },
+    "lsp-baseline": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_LSP_TIMEOUT_SECS}", "--label", "abide LSP mutants-profile prebuild", "--", {"args": "build_env"}, "cargo", "test", "-p", "abide-lsp", "--profile", "${ABIDE_MUTANTS_PROFILE}", "--no-run"]},
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_LSP_TIMEOUT_SECS}", "--label", "abide LSP mutants-profile baseline tests", "--", {"args": "build_env"}, "cargo", "test", "-p", "abide-lsp", "--profile", "${ABIDE_MUTANTS_PROFILE}", {"args": "test_threads"}]}
+      ]
+    },
+    "lsp-project": {
+      "steps": [
+        {"lane": "lsp-baseline"},
+        {"lane": "lsp-project-shard", "shard": "1"},
+        {"lane": "lsp-project-shard", "shard": "2"},
+        {"lane": "lsp-project-shard", "shard": "3"},
+        {"lane": "lsp-project-shard", "shard": "4"},
+        {"lane": "lsp-project-shard", "shard": "5"},
+        {"lane": "lsp-project-shard", "shard": "6"},
+        {"lane": "lsp-project-shard", "shard": "7"},
+        {"lane": "lsp-project-shard", "shard": "8"}
+      ]
+    },
+    "lsp-project-shard": {
+      "shards": 8,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_LSP_TIMEOUT_SECS}", "--label", "abide LSP project mutants shard ${shard}/8", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "lsp_options"}, "--shard", "${shard_index}/8", "-p", "abide-lsp", "--file", "crates/abide-lsp/src/main.rs", "--re", "for_path|is_project_source|discover|empty|root|files|register_file|discover_dir|normalize_under_root|normalize_path_lexical|should_skip_project_dir|from_project|file_id|file_kind|file_kind_for_id|path|source_text|upsert_open_document|set_file_source|parse|lower|diagnostics|workspace_index|identifier_at|file_revision|file_state_mut|invalidate_file|invalidate_qa_diagnostics|qa_diagnostics|canonicalize|read_to_string|should_accept_document_version|document_version|uri_published_elsewhere|initialize|did_open|did_change|did_save|did_close|upsert_document|refresh_diagnostics|collect_diagnostics_for_root|collect_qa_diagnostics_for_root|collect_lsp_diagnostic|snapshot_source_for_path", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.lsp-project.${shard}-of-8", "--", "--bin", "abide-lsp", "tests", {"args": "test_threads"}]}
+      ]
+    },
+    "lsp-semantic": {
+      "steps": [
+        {"lane": "lsp-baseline"},
+        {"lane": "lsp-semantic-shard", "shard": "1"},
+        {"lane": "lsp-semantic-shard", "shard": "2"},
+        {"lane": "lsp-semantic-shard", "shard": "3"},
+        {"lane": "lsp-semantic-shard", "shard": "4"},
+        {"lane": "lsp-semantic-shard", "shard": "5"},
+        {"lane": "lsp-semantic-shard", "shard": "6"},
+        {"lane": "lsp-semantic-shard", "shard": "7"},
+        {"lane": "lsp-semantic-shard", "shard": "8"}
+      ]
+    },
+    "lsp-semantic-shard": {
+      "shards": 8,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_LSP_TIMEOUT_SECS}", "--label", "abide LSP semantic mutants shard ${shard}/8", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "lsp_options"}, "--shard", "${shard_index}/8", "-p", "abide-lsp", "--file", "crates/abide-lsp/src/main.rs", "--re", "quickfix_actions_requested|code_actions_for_document|missing_load_code_action|close_qa_abide_block_code_action|removed_field_keyword_code_action|quickfix_action|single_file_edit|diagnostic_code|range_to_offsets|symbol_at_document_position|occurrence_resolves_to_symbol|reference_locations_for_symbol|rename_changes_for_symbol|resolve_occurrence_symbol|symbol_declared_at|best_symbol_match|same_symbol_identity|completion_symbols_for_context|embedded_qa_abide_completion_items|qualifier_before_dot|qualifier_before_scope|qualifier_before_trigger|qa_completion_items_for_document|qa_model_reference_completion_kind|qa_model_reference_completion_items|qa_load_path_completion_items|qa_load_path_prefix|loaded_qa_flow_model|loaded_qa_workspace_index|qa_load_paths|qa_load_path_from_line", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.lsp-semantic.${shard}-of-8", "--", "--bin", "abide-lsp", "tests", {"args": "test_threads"}]}
+      ]
+    },
+    "lsp-shard": {
+      "shards": 8,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_LSP_TIMEOUT_SECS}", "--label", "abide LSP mutants shard ${shard}/8", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "lsp_options"}, "--shard", "${shard_index}/8", "-p", "abide-lsp", "--file", "crates/abide-lsp/src/main.rs", "--re", "verification_options|server_capabilities|verify_config_for_editor_policy|should_schedule_on_change|should_schedule_on_save|should_run_automatically|should_accept_document_version|document_version|uri_published_elsewhere|collect_diagnostics_for_root|collect_qa_diagnostics_for_root|is_qa_document_path|collect_lsp_diagnostic|qa_run_command_uri_arg|run_qa_script_for_uri|qa_run_source_for_uri|run_qa_source_to_json|diagnostic_to_lsp|related_information|definition_locations|source_for_path|collect_embedded_abide_diagnostics_for_root|location_for_span|uri_and_range_for_span|completion_item_for_symbol|completion_items_for_open_document|embedded_abide_block_at|abide_completion_items_for_source|qa_completion_items|qa_completion_context|current_line_prefix|keyword_completion_context|starts_with_any_keyword|is_word_boundary|keyword_completions|keyword_sort_text|position_to_offset|range_from_span|offset_to_position", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.lsp.${shard}-of-8", "--", "--bin", "abide-lsp", "tests", {"args": "test_threads"}]}
+      ]
+    },
+    "qa": {
+      "steps": [
+        {"lane": "qa-baseline"},
+        {"lane": "qa-parse"},
+        {"lane": "qa-exec"},
+        {"lane": "qa-runner"},
+        {"lane": "qa-extract"},
+        {"lane": "qa-support"}
+      ]
+    },
+    "qa-artifacts": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_QA_TIMEOUT_SECS}", "--label", "abide QA artifact rendering mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "qa_options"}, "-p", "abide-qa", "--file", "crates/abide-qa/src/qa/artifacts.rs", "--re", "format_result|format_path|format_transitions|format_table|format_result_json|is_reachable|find_path|terminal_states|initial_states|has_cycles|find_cycle|transitions_from|transitions_to|build_adjacency|dfs_cycle|dfs_find_cycle|qa_command_candidates|qa_query_subcommand_candidates|validate_qa_source|validate_embedded_abide_blocks|base_env_for_qa_source|validate_embedded_abide_block|build_flow_model_from_paths|validate_query_reference|query_reference_validation|temporal_target_reference_validation|model_has_owner|reference_span|artifact_parts_from_result_with_name|payload_kind_label|render_state_space_graph|render_state_space_state|render_state_space_diff|render_witness_summary|render_countermodel_summary|render_proof_artifact_summary|render_witness_timeline|render_behavior_timeline|render_witness_state|render_behavior_state|render_witness_diff|render_behavior_diff|witness_state_lines|behavior_state_lines|render_state_diff|render_operational_state|operational_state_lines|render_relational_state|relational_state_lines|render_relation_id|render_witness_value|render_slot_ref|render_record", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.qa-artifacts", "--", "--lib", "artifacts", {"args": "test_threads"}]}
+      ]
+    },
+    "qa-baseline": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_QA_TIMEOUT_SECS}", "--label", "abide QA mutants-profile prebuild", "--", {"args": "build_env"}, "cargo", "test", "-p", "abide-qa", "--lib", "--profile", "${ABIDE_MUTANTS_PROFILE}", "--no-run"]},
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_QA_TIMEOUT_SECS}", "--label", "abide QA mutants-profile baseline tests", "--", {"args": "build_env"}, "cargo", "test", "-p", "abide-qa", "--lib", "--profile", "${ABIDE_MUTANTS_PROFILE}", {"args": "test_threads"}]}
+      ]
+    },
+    "qa-complete": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_QA_TIMEOUT_SECS}", "--label", "abide QA completion mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "qa_options"}, "-p", "abide-qa", "--file", "crates/abide-qa/src/qa/complete.rs", "--re", "format_result|format_path|format_transitions|format_table|format_result_json|is_reachable|find_path|terminal_states|initial_states|has_cycles|find_cycle|transitions_from|transitions_to|build_adjacency|dfs_cycle|dfs_find_cycle|qa_command_candidates|qa_query_subcommand_candidates|validate_qa_source|validate_embedded_abide_blocks|base_env_for_qa_source|validate_embedded_abide_block|build_flow_model_from_paths|validate_query_reference|query_reference_validation|temporal_target_reference_validation|model_has_owner|reference_span|artifact_parts_from_result_with_name|payload_kind_label|render_state_space_graph|render_state_space_state|render_state_space_diff|render_witness_summary|render_countermodel_summary|render_proof_artifact_summary|render_witness_timeline|render_behavior_timeline|render_witness_state|render_behavior_state|render_witness_diff|render_behavior_diff|witness_state_lines|behavior_state_lines|render_state_diff|render_operational_state|operational_state_lines|render_relational_state|relational_state_lines|render_relation_id|render_witness_value|render_slot_ref|render_record", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.qa-complete", "--", "--lib", "complete", {"args": "test_threads"}]}
+      ]
+    },
+    "qa-exec": {
+      "steps": [
+        {"lane": "qa-exec-shard", "shard": "1"},
+        {"lane": "qa-exec-shard", "shard": "2"},
+        {"lane": "qa-exec-shard", "shard": "3"},
+        {"lane": "qa-exec-shard", "shard": "4"},
+        {"lane": "qa-exec-shard", "shard": "5"},
+        {"lane": "qa-exec-shard", "shard": "6"},
+        {"lane": "qa-exec-shard", "shard": "7"},
+        {"lane": "qa-exec-shard", "shard": "8"}
+      ]
+    },
+    "qa-exec-shard": {
+      "shards": 8,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_QA_TIMEOUT_SECS}", "--label", "abide QA execution mutants shard ${shard}/8", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "qa_options"}, "--shard", "${shard_index}/8", "-p", "abide-qa", "--file", "crates/abide-qa/src/qa/exec.rs", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.qa-exec.${shard}-of-8", "--", "--lib", "exec", {"args": "test_threads"}]}
+      ]
+    },
+    "qa-extract": {
+      "steps": [
+        {"lane": "qa-extract-shard", "shard": "1"},
+        {"lane": "qa-extract-shard", "shard": "2"},
+        {"lane": "qa-extract-shard", "shard": "3"},
+        {"lane": "qa-extract-shard", "shard": "4"},
+        {"lane": "qa-extract-shard", "shard": "5"},
+        {"lane": "qa-extract-shard", "shard": "6"},
+        {"lane": "qa-extract-shard", "shard": "7"},
+        {"lane": "qa-extract-shard", "shard": "8"}
+      ]
+    },
+    "qa-extract-shard": {
+      "shards": 8,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_QA_TIMEOUT_SECS}", "--label", "abide QA extraction mutants shard ${shard}/8", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "qa_options"}, "--shard", "${shard_index}/8", "-p", "abide-qa", "--file", "crates/abide-qa/src/qa/extract.rs", "--re", "extract|extract_interfaces|record_entity_field_meta|record_system_field_meta|extract_entity_graphs|extract_system_graphs|collect_system_field_transitions|extract_system_field_update|extract_guard_state|finite_field_states|finite_field_states_inner|finite_variant_states|enumerate_variant_states|render_variant_state|is_graphable_field_type|extract_finite_state_name|extract_system_info|collect_event_actions|display_ir_expr|display_ir_pattern|display_ir_type", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.qa-extract.${shard}-of-8", "--", "--lib", "extract", {"args": "test_threads"}]}
+      ]
+    },
+    "qa-format": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_QA_TIMEOUT_SECS}", "--label", "abide QA formatting mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "qa_options"}, "-p", "abide-qa", "--file", "crates/abide-qa/src/qa/fmt.rs", "--re", "format_result|format_path|format_transitions|format_table|format_result_json|is_reachable|find_path|terminal_states|initial_states|has_cycles|find_cycle|transitions_from|transitions_to|build_adjacency|dfs_cycle|dfs_find_cycle|qa_command_candidates|qa_query_subcommand_candidates|validate_qa_source|validate_embedded_abide_blocks|base_env_for_qa_source|validate_embedded_abide_block|build_flow_model_from_paths|validate_query_reference|query_reference_validation|temporal_target_reference_validation|model_has_owner|reference_span|artifact_parts_from_result_with_name|payload_kind_label|render_state_space_graph|render_state_space_state|render_state_space_diff|render_witness_summary|render_countermodel_summary|render_proof_artifact_summary|render_witness_timeline|render_behavior_timeline|render_witness_state|render_behavior_state|render_witness_diff|render_behavior_diff|witness_state_lines|behavior_state_lines|render_state_diff|render_operational_state|operational_state_lines|render_relational_state|relational_state_lines|render_relation_id|render_witness_value|render_slot_ref|render_record", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.qa-format", "--", "--lib", "fmt", {"args": "test_threads"}]}
+      ]
+    },
+    "qa-graph": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_QA_TIMEOUT_SECS}", "--label", "abide QA graph mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "qa_options"}, "-p", "abide-qa", "--file", "crates/abide-qa/src/qa/graph.rs", "--re", "format_result|format_path|format_transitions|format_table|format_result_json|is_reachable|find_path|terminal_states|initial_states|has_cycles|find_cycle|transitions_from|transitions_to|build_adjacency|dfs_cycle|dfs_find_cycle|qa_command_candidates|qa_query_subcommand_candidates|validate_qa_source|validate_embedded_abide_blocks|base_env_for_qa_source|validate_embedded_abide_block|build_flow_model_from_paths|validate_query_reference|query_reference_validation|temporal_target_reference_validation|model_has_owner|reference_span|artifact_parts_from_result_with_name|payload_kind_label|render_state_space_graph|render_state_space_state|render_state_space_diff|render_witness_summary|render_countermodel_summary|render_proof_artifact_summary|render_witness_timeline|render_behavior_timeline|render_witness_state|render_behavior_state|render_witness_diff|render_behavior_diff|witness_state_lines|behavior_state_lines|render_state_diff|render_operational_state|operational_state_lines|render_relational_state|relational_state_lines|render_relation_id|render_witness_value|render_slot_ref|render_record", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.qa-graph", "--", "--lib", "graph", {"args": "test_threads"}]}
+      ]
+    },
+    "qa-parse": {
+      "steps": [
+        {"lane": "qa-parse-shard", "shard": "1"},
+        {"lane": "qa-parse-shard", "shard": "2"},
+        {"lane": "qa-parse-shard", "shard": "3"},
+        {"lane": "qa-parse-shard", "shard": "4"},
+        {"lane": "qa-parse-shard", "shard": "5"},
+        {"lane": "qa-parse-shard", "shard": "6"},
+        {"lane": "qa-parse-shard", "shard": "7"},
+        {"lane": "qa-parse-shard", "shard": "8"}
+      ]
+    },
+    "qa-parse-shard": {
+      "shards": 8,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_QA_TIMEOUT_SECS}", "--label", "abide QA parser mutants shard ${shard}/8", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "qa_options"}, "--shard", "${shard_index}/8", "-p", "abide-qa", "--file", "crates/abide-qa/src/qa/parse.rs", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.qa-parse.${shard}-of-8", "--", "--lib", "parse", {"args": "test_threads"}]}
+      ]
+    },
+    "qa-runner": {
+      "steps": [
+        {"lane": "qa-runner-shard", "shard": "1"},
+        {"lane": "qa-runner-shard", "shard": "2"},
+        {"lane": "qa-runner-shard", "shard": "3"},
+        {"lane": "qa-runner-shard", "shard": "4"},
+        {"lane": "qa-runner-shard", "shard": "5"},
+        {"lane": "qa-runner-shard", "shard": "6"},
+        {"lane": "qa-runner-shard", "shard": "7"},
+        {"lane": "qa-runner-shard", "shard": "8"}
+      ]
+    },
+    "qa-runner-shard": {
+      "shards": 8,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_QA_TIMEOUT_SECS}", "--label", "abide QA runner mutants shard ${shard}/8", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "qa_options"}, "--shard", "${shard_index}/8", "-p", "abide-qa", "--file", "crates/abide-qa/src/qa/runner.rs", "--re", "run_qa_script|run_qa_source|run_qa_script_with_hooks|run_qa_source_with_hooks|temporal_artifact_name|render_simulation_summary|explore_state_space|validate_state_space_scopes|select_exploration_systems|build_state_space_verify|slots_for_entity|state_space_artifact_name|sanitize_artifact_name|render_state_space_summary|handle_artifact_statement|load_and_build_model|rebuild_model|rebuild_ir_program|resolve_load_path|collect_abide_files", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.qa-runner.${shard}-of-8", "--", "--lib", "runner", {"args": "test_threads"}]}
+      ]
+    },
+    "qa-support": {
+      "steps": [
+        {"lane": "qa-format"},
+        {"lane": "qa-graph"},
+        {"lane": "qa-complete"},
+        {"lane": "qa-validate"},
+        {"lane": "qa-artifacts"}
+      ]
+    },
+    "qa-validate": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_QA_TIMEOUT_SECS}", "--label", "abide QA validation mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "qa_options"}, "-p", "abide-qa", "--file", "crates/abide-qa/src/qa/validate.rs", "--re", "format_result|format_path|format_transitions|format_table|format_result_json|is_reachable|find_path|terminal_states|initial_states|has_cycles|find_cycle|transitions_from|transitions_to|build_adjacency|dfs_cycle|dfs_find_cycle|qa_command_candidates|qa_query_subcommand_candidates|validate_qa_source|validate_embedded_abide_blocks|base_env_for_qa_source|validate_embedded_abide_block|build_flow_model_from_paths|validate_query_reference|query_reference_validation|temporal_target_reference_validation|model_has_owner|reference_span|artifact_parts_from_result_with_name|payload_kind_label|render_state_space_graph|render_state_space_state|render_state_space_diff|render_witness_summary|render_countermodel_summary|render_proof_artifact_summary|render_witness_timeline|render_behavior_timeline|render_witness_state|render_behavior_state|render_witness_diff|render_behavior_diff|witness_state_lines|behavior_state_lines|render_state_diff|render_operational_state|operational_state_lines|render_relational_state|relational_state_lines|render_relation_id|render_witness_value|render_slot_ref|render_record", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.qa-validate", "--", "--lib", "validate", {"args": "test_threads"}]}
+      ]
+    },
+    "runtime-backend": {
+      "steps": [
+        {"lane": "runtime-backend-shard", "shard": "1"},
+        {"lane": "runtime-backend-shard", "shard": "2"},
+        {"lane": "runtime-backend-shard", "shard": "3"},
+        {"lane": "runtime-backend-shard", "shard": "4"}
+      ]
+    },
+    "runtime-backend-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "abide-verify runtime backend mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "--shard", "${shard_index}/4", "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/solver.rs", "--re", "RuntimeBackend|RuntimeModel|RuntimeDynamic|RuntimeBool|RuntimeReal|RuntimeArray|RuntimeModelEval", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.runtime-backend.${shard}-of-4", "--", "--lib", "solver", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-checker": {
+      "steps": [
+        {"lane": "sema-checker-core"},
+        {"lane": "sema-checker-entity"},
+        {"lane": "sema-checker-system"},
+        {"lane": "sema-checker-matches"},
+        {"lane": "sema-checker-ctors"}
+      ]
+    },
+    "sema-checker-core": {
+      "steps": [
+        {"lane": "sema-checker-core-shard", "shard": "1"},
+        {"lane": "sema-checker-core-shard", "shard": "2"},
+        {"lane": "sema-checker-core-shard", "shard": "3"},
+        {"lane": "sema-checker-core-shard", "shard": "4"}
+      ]
+    },
+    "sema-checker-core-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema checker core mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "--shard", "${shard_index}/4", "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/check/mod.rs", "--re", "check_type|check_collection_homogeneity|types_compatible|expr_compatible_with_ty|check_unresolved_constructors|check_fn_contracts|check_refinement_predicates|check_verifier_surface_expr|check_verifier_surface_expr_allowing_sequence|find_sequence_composition_span|find_unsupported_verifier_expr|check_pred_prop_cycles|collect_name_refs|dfs_find_cycle|collect_epattern_vars", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-checker-core.${shard}-of-4", "--", "--lib", "check", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-checker-ctors": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema constructor checker mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/check/ctors.rs", "--re", "walk_event_action_for_ctor_check|check_ctor_records_in_expr", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-checker-ctors", "--", "--lib", "ctor", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-checker-entity": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema entity checker mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/check/entity.rs", "--re", "check_entity|check_invariant_body_no_liveness|check_field|check_action|check_assignment", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-checker-entity", "--", "--lib", "entity", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-checker-matches": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema match checker mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/check/matches.rs", "--re", "check_match_exhaustiveness|pattern_is_catchall|collect_covered_ctors|check_pattern_shape|resolve_to_enum_info|resolve_field_type", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-checker-matches", "--", "--lib", "match", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-checker-system": {
+      "steps": [
+        {"lane": "sema-checker-system-core"},
+        {"lane": "sema-checker-system-interface"},
+        {"lane": "sema-checker-system-extern"},
+        {"lane": "sema-checker-system-return"},
+        {"lane": "sema-checker-system-proc-deps"}
+      ]
+    },
+    "sema-checker-system-core": {
+      "steps": [
+        {"lane": "sema-checker-system-core-shard", "shard": "1"},
+        {"lane": "sema-checker-system-core-shard", "shard": "2"},
+        {"lane": "sema-checker-system-core-shard", "shard": "3"},
+        {"lane": "sema-checker-system-core-shard", "shard": "4"}
+      ]
+    },
+    "sema-checker-system-core-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema system checker core mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "--shard", "${shard_index}/4", "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/check/system.rs", "--re", "check_system", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-checker-system-core.${shard}-of-4", "--", "--lib", "system", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-checker-system-extern": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema extern checker mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/check/system.rs", "--re", "check_extern", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-checker-system-extern", "--", "--lib", "check_extern", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-checker-system-interface": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema interface conformance mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/check/system.rs", "--re", "check_interface_conformance", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-checker-system-interface", "--", "--lib", "interface", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-checker-system-proc-deps": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema proc dependency checker mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/check/system.rs", "--re", "validate_proc_dep_cond", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-checker-system-proc-deps", "--", "--lib", "proc_dep", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-checker-system-return": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema system return helper mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/check/system.rs", "--re", "extract_return_ctor_name|extract_return_payload", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-checker-system-return", "--", "--lib", "return", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-collection-expr": {
+      "steps": [
+        {"lane": "sema-collection-expr-shard", "shard": "1"},
+        {"lane": "sema-collection-expr-shard", "shard": "2"},
+        {"lane": "sema-collection-expr-shard", "shard": "3"},
+        {"lane": "sema-collection-expr-shard", "shard": "4"}
+      ]
+    },
+    "sema-collection-expr-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema expression collection mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "--shard", "${shard_index}/4", "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/collect/expr.rs", "--re", "collect_qualified_call|quant_guard_body|collect_set_comp_binder|collect_call_expr|collect_quantifier_expr|collect_aggregate_expr|collect_let_expr|collect_lambda_expr|collect_match_expr|collect_set_comp_expr|collect_rel_comp_expr|collect_saw_expr|collect_control_expr|collect_expr", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-collection-expr.${shard}-of-4", "--", "--lib", "collect", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-diagnostics": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema diagnostic mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/error.rs", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-diagnostics", "--", "--lib", "error", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-expr-helpers": {
+      "steps": [
+        {"lane": "sema-resolution-expr-expected"},
+        {"lane": "sema-resolution-expr-constructor"},
+        {"lane": "sema-collection-expr"},
+        {"lane": "sema-validation-context"}
+      ]
+    },
+    "sema-loader": {
+      "steps": [
+        {"lane": "sema-loader-shard", "shard": "1"},
+        {"lane": "sema-loader-shard", "shard": "2"},
+        {"lane": "sema-loader-shard", "shard": "3"},
+        {"lane": "sema-loader-shard", "shard": "4"}
+      ]
+    },
+    "sema-loader-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema loader mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "--shard", "${shard_index}/4", "-p", "abide-sema", "--file", "crates/abide-sema/src/loader.rs", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-loader.${shard}-of-4", "--", "--lib", "loader", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-namespace": {
+      "steps": [
+        {"lane": "sema-namespace-shard", "shard": "1"},
+        {"lane": "sema-namespace-shard", "shard": "2"},
+        {"lane": "sema-namespace-shard", "shard": "3"},
+        {"lane": "sema-namespace-shard", "shard": "4"}
+      ]
+    },
+    "sema-namespace-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema namespace mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "--shard", "${shard_index}/4", "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/env.rs", "--re", "build_working_namespace|key_matches_module|flatten_sorted", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-namespace.${shard}-of-4", "--", "--lib", "build_working_namespace", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-resolution-assumptions": {
+      "steps": [
+        {"lane": "sema-resolution-assumptions-core"},
+        {"lane": "sema-resolution-assumptions-event-path"}
+      ]
+    },
+    "sema-resolution-assumptions-core": {
+      "steps": [
+        {"lane": "sema-resolution-assumptions-core-shard", "shard": "1"},
+        {"lane": "sema-resolution-assumptions-core-shard", "shard": "2"}
+      ]
+    },
+    "sema-resolution-assumptions-core-shard": {
+      "shards": 2,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema assumption resolution mutants shard ${shard}/2", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "--shard", "${shard_index}/2", "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/resolve/assumptions.rs", "--re", "resolve_assumption_sets|build_assume_delta|build_assume_delta_with_bindings|merge_delta_into|check_under_add_only_resolved|resolve_by_lemmas_subset_containment|format_assumption_set|compute_missing|populate_assumption_set|populate_assumption_set_from_items", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-resolution-assumptions-core.${shard}-of-2", "--", "--lib", "assumption", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-resolution-assumptions-event-path": {
+      "steps": [
+        {"lane": "sema-resolution-assumptions-event-path-shard", "shard": "1"},
+        {"lane": "sema-resolution-assumptions-event-path-shard", "shard": "2"}
+      ]
+    },
+    "sema-resolution-assumptions-event-path-shard": {
+      "shards": 2,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema event path resolution mutants shard ${shard}/2", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "--shard", "${shard_index}/2", "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/resolve/mod.rs", "--re", "resolve_event_path", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-resolution-assumptions-event-path.${shard}-of-2", "--", "--lib", "event_path", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-resolution-expr": {
+      "steps": [
+        {"lane": "sema-resolution-expr-core"},
+        {"lane": "sema-resolution-expr-relation"}
+      ]
+    },
+    "sema-resolution-expr-constructor": {
+      "steps": [
+        {"lane": "sema-resolution-expr-constructor-shard", "shard": "1"},
+        {"lane": "sema-resolution-expr-constructor-shard", "shard": "2"},
+        {"lane": "sema-resolution-expr-constructor-shard", "shard": "3"},
+        {"lane": "sema-resolution-expr-constructor-shard", "shard": "4"}
+      ]
+    },
+    "sema-resolution-expr-constructor-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema constructor resolution mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "--shard", "${shard_index}/4", "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/resolve/constructor.rs", "--re", "expected_constructor_call|expected_enum_constructor_name|expected_constructor_payload_types|expected_generic_constructor_payload_types|resolve_comparison_ctor_from_context|enum_scope_matches|enum_name_without_args|resolve_var_type|resolve_ctor_type_from_context|patch_constructor_callee|can_patch_constructor_ty|find_constructor_type", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-resolution-expr-constructor.${shard}-of-4", "--", "--lib", "constructor", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-resolution-expr-core": {
+      "steps": [
+        {"lane": "sema-resolution-expr-core-shard", "shard": "1"},
+        {"lane": "sema-resolution-expr-core-shard", "shard": "2"},
+        {"lane": "sema-resolution-expr-core-shard", "shard": "3"},
+        {"lane": "sema-resolution-expr-core-shard", "shard": "4"}
+      ]
+    },
+    "sema-resolution-expr-core-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema expression resolution core mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "--shard", "${shard_index}/4", "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/resolve/expr.rs", "--re", "resolve_expr|resolve_var_type|resolve_ctor_type_from_context|resolve_comparison_ctor_from_context|infer_field_type|infer_qualcall_type|infer_numeric_binop_type|infer_index_type|set_source_element_type", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-resolution-expr-core.${shard}-of-4", "--", "--lib", "resolve", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-resolution-expr-expected": {
+      "steps": [
+        {"lane": "sema-resolution-expr-expected-shard", "shard": "1"},
+        {"lane": "sema-resolution-expr-expected-shard", "shard": "2"},
+        {"lane": "sema-resolution-expr-expected-shard", "shard": "3"},
+        {"lane": "sema-resolution-expr-expected-shard", "shard": "4"}
+      ]
+    },
+    "sema-resolution-expr-expected-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema expected expression type mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "--shard", "${shard_index}/4", "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/resolve/expr.rs", "--re", "resolve_if_else_with_expected_type|resolve_var_decl_expr|resolve_set_literal_expr|resolve_seq_literal_expr|resolve_map_literal_expr|resolve_collection_literal_with_expected_type|resolve_expr_with_expected_type", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-resolution-expr-expected.${shard}-of-4", "--", "--lib", "resolve", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-resolution-expr-relation": {
+      "steps": [
+        {"lane": "sema-resolution-expr-relation-shard", "shard": "1"},
+        {"lane": "sema-resolution-expr-relation-shard", "shard": "2"},
+        {"lane": "sema-resolution-expr-relation-shard", "shard": "3"},
+        {"lane": "sema-resolution-expr-relation-shard", "shard": "4"}
+      ]
+    },
+    "sema-resolution-expr-relation-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema relation expression mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "--shard", "${shard_index}/4", "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/resolve/expr.rs", "--re", "relation_columns|relation_type_from_columns|relation_type_from_projection|ty_same|infer_relation_join_type|infer_relation_set_op_type|infer_relation_product_type|relation_project_indices|infer_relation_project_type|infer_relation_transpose_type|infer_relation_closure_type|infer_relation_field_type", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-resolution-expr-relation.${shard}-of-4", "--", "--lib", "relation", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-resolution-imports": {
+      "steps": [
+        {"lane": "sema-resolution-imports-shard", "shard": "1"},
+        {"lane": "sema-resolution-imports-shard", "shard": "2"},
+        {"lane": "sema-resolution-imports-shard", "shard": "3"},
+        {"lane": "sema-resolution-imports-shard", "shard": "4"}
+      ]
+    },
+    "sema-resolution-imports-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema import resolution mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "--shard", "${shard_index}/4", "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/resolve/mod.rs", "--re", "resolve_use_declarations|check_import_target|check_use_cycles|dfs_use_cycle|import_is_visible|bindings_without", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-resolution-imports.${shard}-of-4", "--", "--lib", "resolve", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-resolution-types": {
+      "steps": [
+        {"lane": "sema-resolution-types-core"},
+        {"lane": "sema-resolution-types-monomorphize"},
+        {"lane": "sema-resolution-types-validate"}
+      ]
+    },
+    "sema-resolution-types-core": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema type resolution core mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/resolve/mod.rs", "--re", "resolve_all_types|resolve_type_refinement_predicates|resolve_ty|resolve_params_lr|base_ty_without_refinement", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-resolution-types-core", "--", "--lib", "resolve", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-resolution-types-monomorphize": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema generic monomorphization mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/resolve/monomorphize.rs", "--re", "format_mono_name|mono_ty_name|substitute_ty|monomorphize_inline|monomorphize_variant_fields|resolve_nested_generics|monomorphize_generics|collect_all_param_uses", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-resolution-types-monomorphize", "--", "--lib", "monomorphize", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-resolution-types-validate": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema unresolved type validation mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/resolve/validate.rs", "--re", "validate_remaining_type_params|validate_unresolved_types|collect_ty_params|collect_unresolved", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-resolution-types-validate", "--", "--lib", "validate", {"args": "test_threads"}]}
+      ]
+    },
+    "sema-validation-context": {
+      "steps": [
+        {"lane": "sema-validation-context-shard", "shard": "1"},
+        {"lane": "sema-validation-context-shard", "shard": "2"},
+        {"lane": "sema-validation-context-shard", "shard": "3"},
+        {"lane": "sema-validation-context-shard", "shard": "4"}
+      ]
+    },
+    "sema-validation-context-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-sema expression validation context mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "--shard", "${shard_index}/4", "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/resolve/validate.rs", "--re", "walk_expr|walk_contract|walk_field_default|walk_event_action|walk_scene_when|walk_env_exprs|validate_saw_expressions|validate_aggregate_bodies|validate_set_comprehension_sources|validate_set_comprehension_expr|validate_set_comprehension_event_action|validate_set_comprehension_field_default", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.sema-validation-context.${shard}-of-4", "--", "--lib", "validate", {"args": "test_threads"}]}
+      ]
+    },
+    "smt-facade": {
+      "steps": [
+        {"lane": "smt-facade-shard", "shard": "1"},
+        {"lane": "smt-facade-shard", "shard": "2"},
+        {"lane": "smt-facade-shard", "shard": "3"},
+        {"lane": "smt-facade-shard", "shard": "4"}
+      ]
+    },
+    "smt-facade-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "abide-verify SMT facade mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "--shard", "${shard_index}/4", "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/smt.rs", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.smt-facade.${shard}-of-4", "--", "--lib", "smt", {"args": "test_threads"}]}
+      ]
+    },
+    "solver-routing": {
+      "steps": [
+        {"lane": "solver-routing-shard", "shard": "1"},
+        {"lane": "solver-routing-shard", "shard": "2"},
+        {"lane": "solver-routing-shard", "shard": "3"},
+        {"lane": "solver-routing-shard", "shard": "4"}
+      ]
+    },
+    "solver-routing-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "abide-verify solver routing mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "--shard", "${shard_index}/4", "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/solver.rs", "--re", "SolverCapabilities|backend_score|set_active_solver_family|is_solver_family_available|AbideSolver|z3_check_chc", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.solver-routing.${shard}-of-4", "--", "--lib", "solver", {"args": "test_threads"}]}
+      ]
+    },
+    "syntax-core": {
+      "steps": [
+        {"lane": "syntax-core-shard", "shard": "1"},
+        {"lane": "syntax-core-shard", "shard": "2"},
+        {"lane": "syntax-core-shard", "shard": "3"},
+        {"lane": "syntax-core-shard", "shard": "4"}
+      ]
+    },
+    "syntax-core-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-syntax parser core mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "--shard", "${shard_index}/4", "-p", "abide-syntax", "--file", "crates/abide-syntax/src/parse/mod.rs", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.syntax-core.${shard}-of-4", "--", "--lib", "parse", {"args": "test_threads"}]}
+      ]
+    },
+    "syntax-expr": {
+      "steps": [
+        {"lane": "syntax-expr-shard", "shard": "1"},
+        {"lane": "syntax-expr-shard", "shard": "2"},
+        {"lane": "syntax-expr-shard", "shard": "3"},
+        {"lane": "syntax-expr-shard", "shard": "4"}
+      ]
+    },
+    "syntax-expr-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-syntax expression parser mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "--shard", "${shard_index}/4", "-p", "abide-syntax", "--file", "crates/abide-syntax/src/parse/expr.rs", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.syntax-expr.${shard}-of-4", "--", "--lib", "parse", {"args": "test_threads"}]}
+      ]
+    },
+    "syntax-parser": {
+      "steps": [
+        {"lane": "syntax-core"},
+        {"lane": "syntax-expr"},
+        {"lane": "syntax-system"},
+        {"lane": "syntax-types"}
+      ]
+    },
+    "syntax-system": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-syntax system parser mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-syntax", "--file", "crates/abide-syntax/src/parse/system.rs", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.syntax-system", "--", "--lib", "parse", {"args": "test_threads"}]}
+      ]
+    },
+    "syntax-types": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-syntax type parser mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-syntax", "--file", "crates/abide-syntax/src/parse/types.rs", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.syntax-types", "--", "--lib", "parse", {"args": "test_threads"}]}
+      ]
+    },
+    "verifier-expr": {
+      "steps": [
+        {"lane": "verifier-expr-property-quantifier"},
+        {"lane": "verifier-expr-property-constructor"},
+        {"lane": "verifier-expr-slot"},
+        {"lane": "verifier-expr-collections"},
+        {"lane": "verifier-expr-pooled-support"}
+      ]
+    },
+    "verifier-expr-collections": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_EXPR_TIMEOUT_SECS}", "--label", "abide verifier finite collection helper mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_expr_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/collections.rs", "--re", "encode_set_literal|encode_seq_literal|encode_map_literal|encode_collection_index|encode_collection_update|finite_literal_cardinality|encode_unique_projected_cardinality|int_sum_or_zero|unique_expr_count", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.verifier-expr.collections", "--", "--lib", "finite_collection_helpers", {"args": "test_threads"}]}
+      ]
+    },
+    "verifier-expr-pooled-support": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_EXPR_TIMEOUT_SECS}", "--label", "abide verifier pooled SyGuS support diagnostic mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_expr_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/sygus/pooled.rs", "--re", "diagnose_pooled_sygus_expr_support|diagnose_pooled_sygus_expr_support_inner|unsupported_expr|is_pooled_sygus_finite_scalar_domain|ensure_pooled_sygus_expr_supported|ensure_pooled_sygus_action_supported|ensure_pooled_sygus_actions_supported|ensure_pooled_sygus_system_supported", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.verifier-expr.pooled-support", "--", "--lib", "pooled_sygus", {"args": "test_threads"}]}
+      ]
+    },
+    "verifier-expr-property-constructor": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_EXPR_TIMEOUT_SECS}", "--label", "abide verifier property constructor/field/call helper mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_expr_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/property.rs", "--re", "encode_prop_constructor_field_or_call_value|encode_prop_payload_field_value|encode_static_payload_field_value|payload_accessor_for_field|ctor_name_matches_for_payload_accessor|encode_prop_field_value|encode_prop_ctor_value|encode_prop_adt_ctor_value", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.verifier-expr.property-constructor", "--", "--lib", "encode_prop_constructor_field_or_call_helper_covers_dispatch_family", {"args": "test_threads"}]}
+      ]
+    },
+    "verifier-expr-property-quantifier": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_EXPR_TIMEOUT_SECS}", "--label", "abide verifier property quantifier helper mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_expr_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/property.rs", "--re", "property_quantifier_parts|encode_prop_quantifier_expr|encode_entity_quantifier_expr|encode_finite_enum_quantifier_expr|combine_finite_quantifier_predicates|encode_native_quantifier_expr|narrow_entity_quantifier_slots|extract_store_scoped_quantifier_body", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.verifier-expr.property-quantifier", "--", "--lib", "encode_prop_quantifier", {"args": "test_threads"}]}
+      ]
+    },
+    "verifier-expr-slot": {
+      "steps": [
+        {"lane": "verifier-expr-slot-shard-1"},
+        {"lane": "verifier-expr-slot-shard-2"},
+        {"lane": "verifier-expr-slot-shard-3"},
+        {"lane": "verifier-expr-slot-shard-4"}
+      ]
+    },
+    "verifier-expr-slot-shard": {
+      "shards": 4,
+      "steps": [
+        {"lane": "verifier-expr-slot-shard-${shard}"}
+      ]
+    },
+    "verifier-expr-slot-shard-1": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_EXPR_TIMEOUT_SECS}", "--label", "abide verifier slot expression helper mutants shard 1/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_expr_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/harness/expr.rs", "--re", "try_encode_slot_expr|try_encode_slot_literal_expr|try_encode_slot_var_or_field_expr|try_encode_slot_field_expr", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.verifier-expr.slot.1-of-4", "--", "--lib", "slot_expr", {"args": "test_threads"}]}
+      ]
+    },
+    "verifier-expr-slot-shard-2": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_EXPR_TIMEOUT_SECS}", "--label", "abide verifier slot expression helper mutants shard 2/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_expr_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/harness/expr.rs", "--re", "try_encode_slot_constructor_expr|try_encode_slot_constructor|try_encode_slot_choose_expr|try_encode_slot_operator_expr|try_encode_slot_binop_expr|try_encode_slot_unop_expr", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.verifier-expr.slot.2-of-4", "--", "--lib", "slot_expr", {"args": "test_threads"}]}
+      ]
+    },
+    "verifier-expr-slot-shard-3": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_EXPR_TIMEOUT_SECS}", "--label", "abide verifier slot expression helper mutants shard 3/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_expr_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/harness/expr.rs", "--re", "try_encode_slot_app_expr|try_encode_slot_app|try_encode_slot_collection_expr|try_encode_slot_map_update_expr|try_encode_slot_index_expr|try_encode_slot_map_lit_expr|try_encode_slot_set_lit_expr|try_encode_slot_seq_lit_expr", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.verifier-expr.slot.3-of-4", "--", "--lib", "slot_expr", {"args": "test_threads"}]}
+      ]
+    },
+    "verifier-expr-slot-shard-4": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_EXPR_TIMEOUT_SECS}", "--label", "abide verifier slot expression helper mutants shard 4/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_expr_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/harness/expr.rs", "--re", "try_encode_slot_finite_set_comp_expr|try_encode_slot_card_expr|try_encode_slot_sourced_set_comp_card|try_encode_slot_finite_set_comp_card|try_encode_slot_control_expr|try_encode_slot_store_quantifier", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.verifier-expr.slot.4-of-4", "--", "--lib", "slot_expr", {"args": "test_threads"}]}
+      ]
+    },
+    "verify": {
+      "steps": [
+        {"lane": "fn-vc"},
+        {"lane": "smt-facade"},
+        {"lane": "solver-routing"},
+        {"lane": "runtime-backend"},
+        {"lane": "verifier-expr"}
+      ]
+    },
+    "witness": {
+      "steps": [
+        {"lane": "witness-baseline"},
+        {"lane": "witness-operational"},
+        {"lane": "witness-relational-values"},
+        {"lane": "witness-envelopes"}
+      ]
+    },
+    "witness-baseline": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-witness baseline tests", "--", {"args": "build_env"}, "cargo", "test", "-p", "abide-witness", "--lib", {"args": "test_threads"}]}
+      ]
+    },
+    "witness-envelopes": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-witness envelope/evidence mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-witness", "--file", "crates/abide-witness/src/shared.rs", "--file", "crates/abide-witness/src/evidence.rs", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.witness-envelopes", "--", "--lib", {"args": "test_threads"}]}
+      ]
+    },
+    "witness-operational": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-witness operational mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-witness", "--file", "crates/abide-witness/src/op.rs", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.witness-operational", "--", "--lib", "op", {"args": "test_threads"}]}
+      ]
+    },
+    "witness-relational-values": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "abide-witness relational/value mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-witness", "--file", "crates/abide-witness/src/rel.rs", "--file", "crates/abide-witness/src/value.rs", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.witness-relational-values", "--", "--lib", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby": {
+      "steps": [
+        {"lane": "core"},
+        {"lane": "syntax-parser"},
+        {"lane": "sema-expr-helpers"},
+        {"lane": "sema-checker"},
+        {"lane": "ir-lowering"},
+        {"lane": "fn-vc"},
+        {"lane": "smt-facade"},
+        {"lane": "solver-routing"},
+        {"lane": "runtime-backend"},
+        {"lane": "verifier-expr"},
+        {"lane": "wnby-ir-types"},
+        {"lane": "wnby-sema-collect-types"},
+        {"lane": "wnby-syntax-lex"},
+        {"lane": "wnby-simulate"},
+        {"lane": "wnby-verify-literal"},
+        {"lane": "wnby-verify-support"},
+        {"lane": "wnby-verify-explicit"},
+        {"lane": "wnby-verify-float-route"},
+        {"lane": "wnby-verify-temporal"},
+        {"lane": "wnby-verify-theorem-transition"},
+        {"lane": "wnby-verify-relational"},
+        {"lane": "wnby-verify-harness"},
+        {"lane": "wnby-verify-ic3"},
+        {"lane": "wnby-verify-sygus-core"},
+        {"lane": "wnby-verify-pure-scene"},
+        {"lane": "wnby-verify-dispatch"}
+      ]
+    },
+    "wnby-ir-types": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "wnby IR typed-operator/type helper mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-ir", "--file", "crates/abide-ir/src/ir/types.rs", "--re", "simple|base_without_refinement|as_str|is_assignment|try_from|fmt", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.ir-types", "--", "--lib", "types", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-sema-collect-types": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "wnby sema collection/type helper mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-sema", "--file", "crates/abide-sema/src/elab/collect/entity.rs", "--file", "crates/abide-sema/src/elab/collect/system.rs", "--file", "crates/abide-sema/src/elab/types.rs", "--re", "collect_entity|collect_field|collect_action|collect_assignment|elaborate_store_param|check_system_action_fsm_violations|collect_system_prime_assignments|collect_system_prime_assignments_inner|collect_match_scrutinee|collect_match_arm|base_without_refinement|domain|fmt", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.sema-collect-types", "--", "--lib", "collect", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-simulate": {
+      "steps": [
+        {"lane": "wnby-simulate-shard", "shard": "1"},
+        {"lane": "wnby-simulate-shard", "shard": "2"},
+        {"lane": "wnby-simulate-shard", "shard": "3"},
+        {"lane": "wnby-simulate-shard", "shard": "4"}
+      ]
+    },
+    "wnby-simulate-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "wnby simulator concrete-semantics mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "--shard", "${shard_index}/4", "-p", "abide", "--file", "crates/abide/src/simulate.rs", "--re", "real_operand|float_operand|float_witness|try_float_binop|real_witness|try_real_binop|eval_binop|witness_values_equal|eval_unop|sim_int_op|real_witness_value|float_witness_value|normalize_float", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.simulate.${shard}-of-4", "--", "--lib", "simulate", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-syntax-lex": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_TIMEOUT_SECS}", "--label", "wnby lexer overflow/diagnostic mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "default_options"}, "-p", "abide-syntax", "--file", "crates/abide-syntax/src/lex.rs", "--re", "classify_lex_error", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.syntax-lex", "--", "--lib", "lex", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-verify-dispatch": {
+      "steps": [
+        {"lane": "wnby-verify-dispatch-reconcile"},
+        {"lane": "wnby-verify-dispatch-float-backend"}
+      ]
+    },
+    "wnby-verify-dispatch-broad-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "wnby verifier dispatch/lasso mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "--shard", "${shard_index}/4", "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/mod.rs", "--re", "verify_all|verify_all_with_events|verify_all_on_worker|verify_all_inner|verify_all_single|verify_all_single_impl|reconcile_solver_results|float_requires_z3_result|catch_verification_panic|record_verify_assert_precondition_obligations|check_verify_block_tiered|try_cvc5_sygus_on_verify|try_induction_on_verify|prove_induction_base|prove_induction_step|liveness_reduction_applicable|prove_liveness_by_monitor_induction|revalidate_sygus_invariant_via_z3|revalidate_pooled_sygus_invariant_via_z3|prove_liveness_by_ic3|try_ic3_on_verify|try_ic3_on_verify_with_diagnostics|check_verify_block_with_depth_search|check_div_by_zero_reachable|validate_bmc_inputs|bmc_transition_encoding|check_verify_block_lasso|check_lasso_asserts|encode_buchi_lasso_violation|expand_expr_node|expand_basic_expr_node", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.verify-dispatch.${shard}-of-4", "--", "--lib", "verify", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-verify-dispatch-float-backend": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "wnby verifier dispatch float-backend mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/mod.rs", "--re", "float_requires_z3_result|unavailable_solver_result", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.verify-dispatch.float-backend", "--", "--lib", "float_requires_z3_result", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-verify-dispatch-reconcile": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "wnby verifier dispatch reconciliation mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/mod.rs", "--re", "reconcile_solver_results|result_signature|result_name|solver_label", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.verify-dispatch.reconcile", "--", "--lib", "solver_result_reconciliation", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-verify-explicit": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "wnby explicit-state evaluator mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/explicit.rs", "--re", "supports_state_expr|pattern_matches|fieldless_enum_variant_value|fieldless_enum_variant_value_for_type|eval_expr|eval_expr_with_store_ranges|eval_cardinality_expr|eval_quantifier|explicit_store_scoped_quantifier_body|eval_choose|eval_bool_with_store_ranges|eval_binop|eval_eq|eval_neq|eval_int_comparison|compare_reals|explicit_int_op|eval_unop|finite_values_for_type|witness_value", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.verify-explicit", "--", "--lib", "explicit", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-verify-float-route": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "wnby verifier float-routing mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/float_route.rs", "--re", "program_uses_float|ty_uses_float|expr_uses_float|action_uses_float|scrutinee_uses_float|function_uses_float|entity_uses_float|field_uses_float|system_uses_float|verify_uses_float|theorem_uses_float|scene_uses_float", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.verify-float-route", "--", "--lib", "float_route", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-verify-harness": {
+      "steps": [
+        {"lane": "wnby-verify-harness-shard", "shard": "1"},
+        {"lane": "wnby-verify-harness-shard", "shard": "2"},
+        {"lane": "wnby-verify-harness-shard", "shard": "3"},
+        {"lane": "wnby-verify-harness-shard", "shard": "4"}
+      ]
+    },
+    "wnby-verify-harness-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "wnby harness transition/action mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "--shard", "${shard_index}/4", "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/harness.rs", "--file", "crates/abide-verify/src/verify/harness/action.rs", "--file", "crates/abide-verify/src/verify/harness/guard.rs", "--file", "crates/abide-verify/src/verify/harness/step.rs", "--file", "crates/abide-verify/src/verify/harness/step/branching.rs", "--file", "crates/abide-verify/src/verify/harness/temporal.rs", "--re", "expr_type|create_slot_pool|domain_constraints|initial_state_constraints_with_store_ranges|initial_active_slots_with_store_ranges|try_entity_field_initial_constraints|try_encode_field_default_expr|store_active_cardinality_constraints|try_encode_action|try_encode_action_with_vars|eval_expr_with_vars|build_apply_params|try_build_apply_params|wire_apply_refs|try_encode_guard_inner|try_encode_guard_value|try_encode_step|try_encode_step_with_params|transition_constraints|try_transition_constraints|transition_constraints_with_fire|try_transition_constraints_with_fire|try_encode_step_enabled|try_encode_step_enabled_with_params|try_encode_enabled_cross_call_branches|apply_enabled_match|enabled_match_scrutinee_branches|enabled_match_arm_condition|encode_legacy_choose|register_legacy_choose_params|encode_legacy_forall|collect_modified_entities|legacy_chain_apply_params|encode_legacy_chain_apply|legacy_inactive_slot_frame|merged_branch_params", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.verify-harness.${shard}-of-4", "--", "--lib", "harness", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-verify-ic3": {
+      "steps": [
+        {"lane": "wnby-verify-ic3-shard", "shard": "1"},
+        {"lane": "wnby-verify-ic3-shard", "shard": "2"},
+        {"lane": "wnby-verify-ic3-shard", "shard": "3"},
+        {"lane": "wnby-verify-ic3-shard", "shard": "4"}
+      ]
+    },
+    "wnby-verify-ic3-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "wnby IC3/liveness mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "--shard", "${shard_index}/4", "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/ic3/liveness.rs", "--file", "crates/abide-verify/src/verify/ic3/system/actions.rs", "--file", "crates/abide-verify/src/verify/ic3/multi_slot/expr.rs", "--file", "crates/abide-verify/src/verify/ic3/multi_slot/patterns.rs", "--file", "crates/abide-verify/src/verify/ic3/system/expr.rs", "--re", "try_ic3_liveness|encode_liveness_event_chc|action_mutates_state|encode_step_chc_scoped|encode_ops_chc_scoped|top_level_action_guards|encode_macro_call_chc|encode_action_match_scrutinee|encode_macro_return_expr|encode_action_guard_with_locals|encode_non_entity_guard_with_locals|encode_create_chc|ic3_lookup_ctor_variant", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.verify-ic3.${shard}-of-4", "--", "--lib", "ic3", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-verify-literal": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "wnby verifier literal/string mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/literal.rs", "--re", "string_literal_id", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.verify-literal", "--", "--lib", "literal", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-verify-pure-scene": {
+      "steps": [
+        {"lane": "wnby-verify-pure-scene-context"},
+        {"lane": "wnby-verify-pure-scene-defenv"},
+        {"lane": "wnby-verify-pure-scene-encode-ctors"},
+        {"lane": "wnby-verify-pure-scene-encode-apps"},
+        {"lane": "wnby-verify-pure-scene-encode-collections"},
+        {"lane": "wnby-verify-pure-scene-encode-lambda"},
+        {"lane": "wnby-verify-pure-scene-scene"},
+        {"lane": "wnby-verify-pure-scene-scope-walkers"}
+      ]
+    },
+    "wnby-verify-pure-scene-context": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "wnby pure/scene context/default mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/context.rs", "--re", "register_enum_type|collect_program_enum_types|collect_enum_types_from_expr|default_expr_to_string|default_match_arm_to_string|default_pattern_to_string", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.verify-pure-scene.context", "--", "--lib", "pure_scene", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-verify-pure-scene-defenv": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "wnby pure/scene defenv mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/defenv.rs", "--re", "rewrite_self_field_refs|decompose_app_chain_public|classify_app_chain_public|substitute_var|free_vars_inner|subst_match|subst_rel_comp|subst_quantifier", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.verify-pure-scene.defenv", "--", "--lib", "pure_scene", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-verify-pure-scene-encode-apps": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "wnby pure/scene encode application mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/encode.rs", "--re", "encode_pure_app|verify_call_preconditions|check_fn_div_well_defined|encode_recursive_app|encode_func_application", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.verify-pure-scene.encode-apps", "--", "--lib", "pure_scene", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-verify-pure-scene-encode-collections": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "wnby pure/scene encode collection mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/encode.rs", "--re", "encode_pure_card|encode_pure_set_comp|encode_set_comp_source_pred|combine_set_comp_restrictions|encode_projected_set_comp", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.verify-pure-scene.encode-collections", "--", "--lib", "pure_scene", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-verify-pure-scene-encode-ctors": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "wnby pure/scene encode constructor mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/encode.rs", "--re", "encode_pure_ctor|encode_adt_ctor|validate_ctor_fields", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.verify-pure-scene.encode-ctors", "--", "--lib", "pure_scene", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-verify-pure-scene-encode-lambda": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "wnby pure/scene encode lambda/refinement mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/encode.rs", "--re", "encode_lambda|encode_partial_application|unique_theorem_store_name|field_refinement_obligation|expr_quantifies_over_entity", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.verify-pure-scene.encode-lambda", "--", "--lib", "pure_scene", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-verify-pure-scene-scene": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "wnby pure/scene scene mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/scene.rs", "--re", "scene_solver_result|direct_choose_equality_witness|encode_scene_direct_choose_arg|scene_pass_evidence|assert_scene_then_assertions|is_supported_finite_setcomp_source|is_finite_scene_cardinality_target|extract_command_params|extract_transition_from_fire|analyze_event_fairness|diagnose_disabled_event", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.verify-pure-scene.scene", "--", "--lib", "pure_scene", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-verify-pure-scene-scope-walkers": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "wnby pure/scene scope/walker mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/scope.rs", "--file", "crates/abide-verify/src/verify/walkers.rs", "--re", "expr_quantifies_over_entity|is_supported_finite_setcomp_source|is_finite_scene_cardinality_target", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.verify-pure-scene.scope-walkers", "--", "--lib", "pure_scene", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-verify-pure-scene-shard": {
+      "shards": 4,
+      "steps": [
+        {"message": "The broad pure/scene shard was split after it caused excessive filesystem churn. Use check-lang-mutants-wnby-verify-pure-scene or one of its focused child targets."}
+      ]
+    },
+    "wnby-verify-relational": {
+      "steps": [
+        {"lane": "wnby-verify-relational-shard", "shard": "1"},
+        {"lane": "wnby-verify-relational-shard", "shard": "2"},
+        {"lane": "wnby-verify-relational-shard", "shard": "3"},
+        {"lane": "wnby-verify-relational-shard", "shard": "4"}
+      ]
+    },
+    "wnby-verify-relational-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "wnby relational backend mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "--shard", "${shard_index}/4", "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/relational.rs", "--file", "crates/abide-verify/src/verify/relation_sat.rs", "--re", "build_initial_store_instances|build_stateful_scene_sat|relational_stateful_scene_spec|create_spec|add_cardinality_constraint|relational_verify_spec|build_default_field_map|finite_field_domains|finite_type_values|encode_verify_violation_into|encode_verify_snapshot_into|relation_state_index|build_relational_verify_counterexample_witness|const_lit|and_lit|or_lit|at_most_one_lit|exactly_one_lit|classify_static_relation_solver_result|check_static_relation_assertions|encode_static_relation_assertion|lower_static_relation_expr|relation_type_from_ir_type|solve_static_relation|contains_relation_surface", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.verify-relational.${shard}-of-4", "--", "--lib", "relational", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-verify-support": {
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "wnby verifier support/corpus mutants", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/support.rs", "--file", "crates/abide-verify/src/verify/unsupported_corpus.rs", "--re", "classify_expr_support|classify_action_support|classify_quantifier|is_finite_domain|statement_like_expr_cases|property_position_unsupported_cases|unsupported_expr_cases", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.verify-support", "--", "--lib", "support", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-verify-sygus-core": {
+      "steps": [
+        {"lane": "wnby-verify-sygus-core-shard", "shard": "1"},
+        {"lane": "wnby-verify-sygus-core-shard", "shard": "2"},
+        {"lane": "wnby-verify-sygus-core-shard", "shard": "3"},
+        {"lane": "wnby-verify-sygus-core-shard", "shard": "4"}
+      ]
+    },
+    "wnby-verify-sygus-core-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "wnby SyGuS core/revalidation mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "--shard", "${shard_index}/4", "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/sygus.rs", "--file", "crates/abide-verify/src/verify/sygus/core.rs", "--re", "cvc5_sygus_enabled|cvc5_sygus_disabled_reason|type_uses_real|try_cvc5_sygus_single_entity|try_cvc5_sygus_system_safety|require_obligation_unsat|collect_system_action_updates|collect_system_exprstmt_update|collect_system_action_sequence_updates|merge_system_match_update_maps|collect_system_match_updates|encode_finite_aggregate_expr|encode_finite_map_key_membership_expr|encode_finite_source_membership|encode_finite_set_membership_term|default_term_for_type|encode_finite_map_lookup_expr_inner|ctor_name_matches|bind_static_payload_pattern_vars|encode_static_payload_pattern_cond", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.verify-sygus-core.${shard}-of-4", "--", "--lib", "sygus", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-verify-temporal": {
+      "steps": [
+        {"lane": "wnby-verify-temporal-shard", "shard": "1"},
+        {"lane": "wnby-verify-temporal-shard", "shard": "2"},
+        {"lane": "wnby-verify-temporal-shard", "shard": "3"},
+        {"lane": "wnby-verify-temporal-shard", "shard": "4"}
+      ]
+    },
+    "wnby-verify-temporal-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "wnby temporal/liveness mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "--shard", "${shard_index}/4", "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/temporal.rs", "--file", "crates/abide-verify/src/verify/ltl.rs", "--re", "compile_buchi_formula|lower_to_buchi_formula|lower_to_temporal_formula|buchi_atom_for|render_spot_formula|extract_liveness_pattern_inner|strip_liveness_from_conjunction|extract_liveness_pattern_with_always|action_contains_integer_div|render_hoa_acceptance_condition|local_consistency_holds|transition_consistency_holds|initial_past_consistency_holds|formula_present|formula_id_present", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.verify-temporal.${shard}-of-4", "--", "--lib", "temporal", {"args": "test_threads"}]}
+      ]
+    },
+    "wnby-verify-theorem-transition": {
+      "steps": [
+        {"lane": "wnby-verify-theorem-transition-shard", "shard": "1"},
+        {"lane": "wnby-verify-theorem-transition-shard", "shard": "2"},
+        {"lane": "wnby-verify-theorem-transition-shard", "shard": "3"},
+        {"lane": "wnby-verify-theorem-transition-shard", "shard": "4"}
+      ]
+    },
+    "wnby-verify-theorem-transition-shard": {
+      "shards": 4,
+      "steps": [
+        {"argv": [{"args": "runner"}, "--timeout-secs", "${ABIDE_MUTANTS_VERIFY_TIMEOUT_SECS}", "--label", "wnby theorem/transition mutants shard ${shard}/4", "--", {"args": "build_env"}, "cargo", "mutants", {"args": "verify_options"}, "--shard", "${shard_index}/4", "-p", "abide-verify", "--file", "crates/abide-verify/src/verify/theorem.rs", "--file", "crates/abide-verify/src/verify/transition.rs", "--re", "encode_pure_property_expr|needs_property_encoder|theorem_reachable_div_by_zero|theorem_scope|theorem_store_decls|theorem_with_scope_invariants|validate_theorem_temporal_forms|handle_theorem_liveness|validate_theorem_supported_forms|validate_theorem_transition_forms|run_theorem_induction|prove_invariant_base|prove_invariant_step|assert_domain_and_lemmas|assert_transition_step|try_ic3_on_theorem|simplify_static_bool_fragments|try_extern_assume_expr_constraints|solve_transition_obligation", "--output", "${ABIDE_MUTANTS_OUTPUT_DIR}/mutants.out.wnby.verify-theorem-transition.${shard}-of-4", "--", "--lib", "theorem", {"args": "test_threads"}]}
+      ]
+    }
+  }
+}
