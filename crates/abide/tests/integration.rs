@@ -1358,10 +1358,8 @@ fn validation_gates_split_cargo_mutants_verify_lanes() {
         .and_then(|path| path.parent())
         .expect("abide crate should live under workspace/crates/abide");
 
-    for file_name in ["Makefile", "justfile"] {
-        let path = workspace_dir.join(file_name);
-        let contents =
-            std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {path:?}: {err}"));
+    for file_name in ["Makefile", "mutation runner"] {
+        let contents = mutation_gate_commands(workspace_dir, file_name);
         assert_mutation_lane_defaults(file_name, &contents);
         assert_mutation_shard_indexing(file_name, &contents);
         assert_syntax_mutation_lanes(file_name, &contents);
@@ -1370,6 +1368,65 @@ fn validation_gates_split_cargo_mutants_verify_lanes() {
     }
 
     assert_workspace_mutants_config(workspace_dir);
+}
+
+// Exercise the executable runner's dry-run output, preserving the same lane,
+// timeout, isolation and resource-limit checks after recipes left the justfile.
+fn mutation_gate_commands(workspace: &Path, source: &str) -> String {
+    if source == "Makefile" {
+        return std::fs::read_to_string(workspace.join(source)).unwrap();
+    }
+    let catalog: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(workspace.join("tools/mutation_lanes.json")).unwrap(),
+    )
+    .unwrap();
+    let mut rendered = String::new();
+    for lane in [
+        "fn-vc",
+        "smt-facade",
+        "solver-routing",
+        "runtime-backend",
+        "syntax-parser",
+        "syntax-core",
+        "syntax-expr",
+        "syntax-system",
+        "syntax-types",
+        "sema-expr-helpers",
+        "sema-resolution-expr-expected",
+        "sema-resolution-expr-constructor",
+        "sema-collection-expr",
+        "sema-validation-context",
+    ] {
+        let legacy = format!("check-lang-mutants-{lane}");
+        let mut command = std::process::Command::new("python3");
+        command.current_dir(workspace).args([
+            "tools/run_mutations.py",
+            "--dry-run",
+            "--json",
+            &legacy,
+        ]);
+        for (key, value) in catalog["defaults"].as_object().unwrap() {
+            command.env(key, value.as_str().unwrap());
+        }
+        command.env("ABIDE_MUTANTS_OUTPUT_DIR", "configured-mutations");
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{legacy}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let commands: Vec<Vec<String>> = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(!commands.is_empty(), "{legacy}");
+        rendered.push_str(&legacy);
+        rendered.push('\n');
+        for command in commands {
+            rendered.push_str(&command.join(" "));
+            rendered.push('\n');
+        }
+    }
+    assert!(catalog["lanes"].get("syntax-expr-shard").is_some());
+    rendered.push_str("check-lang-mutants-syntax-expr-shard\n");
+    rendered
 }
 
 fn assert_mutation_lane_defaults(file_name: &str, contents: &str) {
@@ -1405,9 +1462,7 @@ fn assert_mutation_lane_defaults(file_name: &str, contents: &str) {
 
 fn assert_mutation_shard_indexing(file_name: &str, contents: &str) {
     assert!(
-        contents.contains("--shard")
-            && ((contents.contains("1-of-") && contents.contains("4-of-"))
-                || contents.contains("{{shard}}-of-")),
+        contents.contains("--shard") && contents.contains("1-of-") && contents.contains("4-of-"),
         "{file_name} must split heavy mutation lanes into isolated sequential shards"
     );
     if file_name == "Makefile" {
@@ -1419,7 +1474,9 @@ fn assert_mutation_shard_indexing(file_name: &str, contents: &str) {
         );
     } else {
         assert!(
-            contents.contains("$(({{shard}} - 1))/{{mutants_shard_total}}"),
+            contents.contains("--shard 0/4")
+                && contents.contains("--shard 3/4")
+                && !contents.contains("--shard 4/4"),
             "{file_name} must map human-facing shard numbers to zero-based cargo-mutants shard indexes"
         );
     }
@@ -1441,7 +1498,8 @@ fn assert_syntax_mutation_lanes(file_name: &str, contents: &str) {
     } else {
         assert!(
             contents.contains("check-lang-mutants-syntax-expr-shard")
-                && contents.contains("mutants.out.syntax-expr.{{shard}}-of-"),
+                && contents.contains("mutants.out.syntax-expr.1-of-")
+                && contents.contains("mutants.out.syntax-expr.4-of-"),
             "{file_name} must split the expression parser mutation lane into isolated shards"
         );
     }
@@ -1568,10 +1626,8 @@ fn validation_gates_expose_focused_sema_expression_mutants() {
         ),
     ];
 
-    for file_name in ["Makefile", "justfile"] {
-        let path = workspace_dir.join(file_name);
-        let contents =
-            std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {path:?}: {err}"));
+    for file_name in ["Makefile", "mutation runner"] {
+        let contents = mutation_gate_commands(workspace_dir, file_name);
 
         assert!(
             contents.contains("check-lang-mutants-sema-expr-helpers"),
@@ -1585,7 +1641,7 @@ fn validation_gates_expose_focused_sema_expression_mutants() {
         );
         assert!(
             contents.contains("$(MUTANTS_OUTPUT_DIR)")
-                || contents.contains("{{mutants_output_dir}}"),
+                || contents.contains("configured-mutations/"),
             "{file_name} must write focused sema mutation output under the configured mutants output directory"
         );
         assert!(
