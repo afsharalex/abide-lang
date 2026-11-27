@@ -324,16 +324,40 @@ fn proc_mixed_entity_alias_reads_the_current_stage() {
 }
 
 #[test]
-fn proc_mixed_cross_receiver_operations_report_unsupported() {
-    let source =
-        include_str!("../../abide-verify/tests/fixtures/adversarial/mixed_entity_updates.ab")
-            .replace("i.advance()", "for j: Item { j.advance() }");
-    for solver in ["z3", "cvc5"] {
-        let report = verify_source_report(&source, solver);
-        assert_eq!(verdicts(&report)["reachable"], "unprovable");
-        assert!(report["results"][0]["hint"].as_str().unwrap().contains(
-            "direct entity updates mixed with nested blocks or calls to other receivers"
-        ));
+fn proc_mixed_nested_and_cross_receiver_operations_replay_exactly() {
+    let base =
+        include_str!("../../abide-verify/tests/fixtures/adversarial/mixed_entity_updates.ab");
+    for operation in [
+        "for j: Item { j.advance() }",
+        "choose j: Item where j.x == 2 { j.advance() }",
+        "choose j: Item where j.x == 2 { i.advance() }",
+        "choose j: Item where j.x == 2 { j.x' = j.x + 1 }",
+    ] {
+        let source = base.replace("i.advance()", operation);
+        for solver in ["z3", "cvc5"] {
+            let report = verify_source_report(&source, solver);
+            assert_eq!(
+                verdicts(&report)["reachable"],
+                "counterexample",
+                "{solver} {operation}: {report:#}"
+            );
+            assert_eq!(
+                report["results"][0]["replay"]["checked"], true,
+                "{report:#}"
+            );
+            assert_eq!(
+                verify_source(
+                    &source.replace("not (i.x == 3 and i.y == 3)", "i.fixed == 7"),
+                    solver
+                )["reachable"],
+                "checked"
+            );
+            assert_eq!(
+                verify_source(&source.replace("i.y' = i.x\n  }", "i.y' = 0\n  }"), solver)
+                    ["reachable"],
+                "checked"
+            );
+        }
     }
 }
 
@@ -391,6 +415,292 @@ verify reachable [depth: 2] {
         assert_eq!(
             verify_source(&source.replace("where true", "where false"), solver)["reachable"],
             "checked"
+        );
+    }
+}
+
+#[test]
+fn proc_mixed_distinct_receivers_call_results_and_frames() {
+    let source =
+        include_str!("../../abide-verify/tests/fixtures/adversarial/mixed_nested_receivers.ab");
+    for solver in ["z3", "cvc5"] {
+        let report = verify_source_report(source, solver);
+        assert_eq!(
+            verdicts(&report)["reachable"],
+            "counterexample",
+            "{report:#}"
+        );
+        assert_eq!(verdicts(&report)["frames"], "checked", "{report:#}");
+        let witness = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["kind"] == "counterexample")
+            .unwrap();
+        assert_eq!(witness["replay"]["checked"], true, "{report:#}");
+        for mutant in [
+            source.replace("amount == 2", "amount == 1"),
+            source.replace("return item.x + 1", "return 0"),
+            source.replace("counter.value' = item.x + 1", "counter.value' = 0"),
+        ] {
+            assert_eq!(
+                verify_source(&mutant, solver)["reachable"],
+                "checked",
+                "{solver}"
+            );
+        }
+    }
+}
+
+#[test]
+fn proc_mixed_iteration_accumulates_and_frames_inactive_members() {
+    let base =
+        include_str!("../../abide-verify/tests/fixtures/adversarial/mixed_nested_receivers.ab");
+    let start = base.find("    let answer = Worker::compute(item)").unwrap();
+    let end = base[start..].find("\n  } }").unwrap() + start;
+    let source = format!("{}    for counter: Counter {{ item.x' = item.x + 1 counter.value' = item.x }}\n    item.y' = item.x{}", &base[..start], &base[end..]);
+    for solver in ["z3", "cvc5"] {
+        for (capacity, total) in [("0..2", 2), ("1..2", 3), ("2", 4)] {
+            let start = source.find("  assert always not").unwrap();
+            let end = source[start..].find("\n}").unwrap() + start;
+            let expected = format!("item.x == {total} and item.y == {total}");
+            let source = format!(
+                "{}  assert always not (exists item: Item | {expected}){}",
+                &source[..start],
+                &source[end..]
+            )
+            .replace("Counter[1]", &format!("Counter[{capacity}]"));
+            let report = verify_source_report(&source, solver);
+            assert_eq!(
+                verdicts(&report)["reachable"],
+                "counterexample",
+                "{solver} {capacity}: {report:#}"
+            );
+            assert_eq!(verdicts(&report)["frames"], "checked");
+            let result = report["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["kind"] == "counterexample")
+                .unwrap();
+            assert_eq!(result["replay"]["checked"], true, "{report:#}");
+            let wrong = source.replace(
+                &expected,
+                &format!("item.x == {} and item.y == {total}", total + 1),
+            );
+            assert_eq!(verify_source(&wrong, solver)["reachable"], "checked");
+        }
+    }
+}
+
+#[test]
+fn proc_mixed_typed_receiver_updates_and_post_call_returns() {
+    let source = include_str!("../../abide-verify/tests/fixtures/adversarial/mixed_nested_receivers.ab")
+        .replace("    choose counter: Counter where counter.value == 0", "    item.x' = item.x\n    item.y' = 9\n    choose counter: Counter where counter.value == 0")
+        .replace("return item.x + 1", "return item.y - 6");
+    for solver in ["z3", "cvc5"] {
+        let report = verify_source_report(&source, solver);
+        assert_eq!(
+            verdicts(&report)["reachable"],
+            "counterexample",
+            "{report:#}"
+        );
+        let result = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["kind"] == "counterexample")
+            .unwrap();
+        assert_eq!(result["replay"]["checked"], true, "{report:#}");
+        assert_eq!(
+            verify_source(&source.replace("item.y' = 9", "item.y' = 8"), solver)["reachable"],
+            "checked"
+        );
+    }
+}
+
+#[test]
+fn proc_mixed_calls_preserve_system_state_and_command_ownership() {
+    let source =
+        include_str!("../../abide-verify/tests/fixtures/adversarial/mixed_nested_receivers.ab")
+            .replace(
+                "  command compute(item: Item)",
+                "  visits: int = 0\n  command compute(item: Item)",
+            )
+            .replace(
+                "    choose counter: Counter where counter.value == 0",
+                "    visits' = visits + 1\n    choose counter: Counter where counter.value == 0",
+            )
+            .replace("return item.x + 1", "return visits + 2")
+            .replace(
+                "  command finish()",
+                "  completed: int = 0\n  command finish()",
+            )
+            .replace(
+                "    item.y' = answer",
+                "    item.y' = answer\n    completed' = completed + 1",
+            )
+            .replace("compute", "finish")
+            .replace(
+                "counter.value == 4))",
+                "counter.value == 4) and visits == 1 and completed == 1)",
+            );
+    for solver in ["z3", "cvc5"] {
+        let report = verify_source_report(&source, solver);
+        assert_eq!(
+            verdicts(&report)["reachable"],
+            "counterexample",
+            "{report:#}"
+        );
+        let result = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["kind"] == "counterexample")
+            .unwrap();
+        assert_eq!(result["replay"]["checked"], true, "{report:#}");
+        assert_eq!(
+            verify_source(
+                &source.replace("visits' = visits + 1", "visits' = visits + 2"),
+                solver
+            )["reachable"],
+            "checked"
+        );
+    }
+}
+
+#[test]
+fn proc_mixed_matches_retain_both_external_outcomes() {
+    let base =
+        include_str!("../../abide-verify/tests/fixtures/adversarial/mixed_nested_receivers.ab");
+    let source = format!("enum Decision = Yes | No
+extern Gateway {{ command decide(code: int) -> Decision may decide {{ return @Yes return @No }} }}\n{base}")
+        .replace("system Child(items: Store<Item>, counters: Store<Counter>) {", "system Child(items: Store<Item>, counters: Store<Counter>) {\n dep Gateway")
+        .replace("    item.y' = answer", "    let permit = Gateway::decide(item.x)\n    match permit { Yes => { item.y' = answer } No => { item.y' = 5 } }");
+    for solver in ["z3", "cvc5"] {
+        for source in [
+            source.clone(),
+            source.replace(
+                "let permit = Gateway::decide(item.x)\n    match permit",
+                "match Gateway::decide(item.x)",
+            ),
+        ] {
+            for outcome in [3, 5] {
+                let source = source.replace("item.y == 3", &format!("item.y == {outcome}"));
+                let report = verify_source_report(&source, solver);
+                assert_eq!(
+                    verdicts(&report)["reachable"],
+                    "counterexample",
+                    "{report:#}"
+                );
+                assert_eq!(verdicts(&report)["frames"], "checked");
+                let result = report["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["kind"] == "counterexample")
+                    .unwrap();
+                assert_eq!(result["replay"]["checked"], true, "{report:#}");
+            }
+        }
+    }
+}
+
+#[test]
+fn proc_mixed_iteration_captures_membership_before_allocation() {
+    let base =
+        include_str!("../../abide-verify/tests/fixtures/adversarial/mixed_nested_receivers.ab");
+    let start = base.find("    let answer = Worker::compute(item)").unwrap();
+    let end = base[start..].find("\n  } }").unwrap() + start;
+    let source = format!("{}    for counter: Counter {{\n      create Counter {{ value = (counter.value + item.x) }}\n      item.x' = item.x + 1\n    }}\n    item.y' = item.x{}", &base[..start], &base[end..])
+        .replace("Counter[1]", "Counter[1..2]").replace("counter.value == 4", "counter.value == 2");
+    for solver in ["z3", "cvc5"] {
+        let report = verify_source_report(&source, solver);
+        assert_eq!(
+            verdicts(&report)["reachable"],
+            "counterexample",
+            "{report:#}"
+        );
+        assert_eq!(verdicts(&report)["frames"], "checked");
+        let result = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["kind"] == "counterexample")
+            .unwrap();
+        assert_eq!(result["replay"]["checked"], true, "{report:#}");
+        assert_eq!(
+            verify_source(&source.replace("Counter[1..2]", "Counter[1]"), solver)["reachable"],
+            "checked"
+        );
+    }
+}
+
+#[test]
+fn proc_mixed_fairness_uses_complete_operation_enabledness() {
+    let base =
+        include_str!("../../abide-verify/tests/fixtures/adversarial/mixed_entity_updates.ab");
+    // System derived metadata keeps this regression on the SMT route; finite
+    // explicit graph closure has an independent enabledness implementation.
+    let system = base[..base.find("program Root").unwrap()]
+        .replace("i.advance()", "for j: Item { j.advance() }")
+        .replace(
+            "system Child(items: Store<Item>) {",
+            "system Child(items: Store<Item>) { derived marker = true",
+        );
+    let source = format!("{system}\nverify liveness [depth: 3] {{\n assume {{ store items: Item[1] let child = Child {{ items: items }} fair Child::finish stutter }}\n assert eventually (exists i: Item | i.x == 3 and i.y == 3)\n}}");
+    for solver in ["z3", "cvc5"] {
+        for fairness in ["fair Child::finish", "strong fair Child::finish"] {
+            let source = source.replace("fair Child::finish", fairness);
+            let blocked = source.replace("requires x == 2 and y == 1", "requires x == 1");
+            let report = verify_source_report(&blocked, solver);
+            assert_eq!(
+                verdicts(&report)["liveness"],
+                "liveness_violation",
+                "a disabled command imposes no fairness obligation: {report:#}"
+            );
+            assert_eq!(verify_source(&source, solver)["liveness"], "checked");
+        }
+        assert_eq!(
+            verify_source(&source.replace("fair Child::finish", ""), solver)["liveness"],
+            "liveness_violation"
+        );
+        assert_eq!(
+            verify_source(&source.replace("Item[1]", "Item[0]"), solver)["liveness"],
+            "liveness_violation"
+        );
+        let direct = source.replace("for j: Item { j.advance() }", "i.advance()");
+        assert_eq!(verify_source(&direct, solver)["liveness"], "checked");
+        assert_eq!(
+            verify_source(
+                &direct.replace("requires x == 2 and y == 1", "requires x == 1"),
+                solver
+            )["liveness"],
+            "liveness_violation"
+        );
+    }
+}
+
+#[test]
+fn proc_mixed_commands_do_not_implicitly_forward_bare_call_returns() {
+    let base =
+        include_str!("../../abide-verify/tests/fixtures/adversarial/mixed_nested_receivers.ab");
+    let source = format!("system Oracle {{ command value() -> int {{ return 3 }} }}\n{base}")
+        .replace("return item.x + 1", "Oracle::value()");
+    for solver in ["z3", "cvc5"] {
+        let report = verify_source_report(&source, solver);
+        assert_eq!(
+            verdicts(&report)["reachable"],
+            "unprovable",
+            "a declared but absent return is not supplied by a bare call: {report:#}"
+        );
+        assert!(
+            report["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["kind"] == "unprovable"),
+            "{report:#}"
         );
     }
 }

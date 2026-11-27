@@ -917,6 +917,17 @@ fn try_encode_step_enabled_inner(
     if depth == 0 && !pool.system_is_scheduled(&scope.owning_system_name) {
         return Ok(smt::bool_const(false));
     }
+    if step::requires_sequential_updates(&event.body, systems) {
+        return step::try_encode_mixed_enabled(
+            pool,
+            vctx,
+            entities,
+            systems,
+            event,
+            step,
+            step::StepEncodingOptions::with_override(depth, params),
+        );
+    }
     if enabled_body_contains_macro(&event.body) {
         let ctx = EnabledEncodingCtx {
             pool,

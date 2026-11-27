@@ -36,12 +36,20 @@ roots are autonomous; their callees remain callable. Selecting a system also
 exposes its ordinary commands, even when it declares a proc. This is not a proof
 of general process-algebra laws, termination or implicit fairness.
 
-Direct updates in a selected entity's update block use entity-action framing and
-FSM constraints. Adjacent updates are simultaneous; calls on that selected entity
-separate update groups and observe the preceding group's state. This also works
-inside supported nested selections. Each stage retains its guards, frames and FSM
-edges. Interleaving direct updates with nested operations or calls on other
-receivers remains explicitly unsupported; it is not checked as a vacuous success.
+Direct entity updates retain entity-action framing and FSM constraints. Adjacent
+assignments to the same receiver are simultaneous. Calls, receiver changes and
+nested operations separate those groups and observe preceding updates. Mixed
+bodies support nested selections, iteration, allocation, calls on other receivers,
+cross-system calls, returned values and outcome matches. Each operation retains
+its guards, frames and FSM edges; intermediate states do not add trace steps.
+Iteration captures active members on entry and processes them in slot order.
+The [mixed-operation regressions](../crates/abide/tests/proc_workflows.rs) check
+exact reachable results, unchanged fields, mutation controls and witness replay
+on Z3 and CVC5. For these mixed bodies, SMT fairness uses existence of a complete
+legal operation, including intermediate guards and effects, as enabledness.
+Binding a command result requires its explicit return expression; a final bare
+call does not implicitly forward a result. Existing limits on repeated external
+calls in one atomic step still apply.
 Parameterized proc and reused-proc pool-bound controls cover the tested cases,
 not every combination of types and workflow features.
 

@@ -15,7 +15,8 @@ pub(crate) use self::branching::try_encode_macro_value_expr;
 #[cfg(test)]
 use self::branching::*;
 pub(in crate::verify::harness) use self::branching::{
-    event_fire_precondition_formula, step_scope_metadata,
+    event_fire_precondition_formula, requires_sequential_updates, step_scope_metadata,
+    try_encode_mixed_enabled,
 };
 pub(in crate::verify::harness::step) use self::branching::{
     extern_call_from_params, extern_call_positive_constraints, is_extern_boundary_system,
@@ -837,6 +838,20 @@ mod tests {
 
     #[test]
     fn mixed_direct_update_and_apply_reads_intermediate_state() {
+        assert_mixed_update_result(false, false);
+    }
+
+    #[test]
+    fn mixed_nested_cross_receiver_reads_intermediate_state() {
+        assert_mixed_update_result(true, false);
+    }
+
+    #[test]
+    fn mixed_typed_receiver_reads_intermediate_state() {
+        assert_mixed_update_result(true, true);
+    }
+
+    fn assert_mixed_update_result(nested: bool, typed: bool) {
         let entity = make_step_test_entity();
         let vctx = make_step_test_vctx();
         let field = IRExpr::Field {
@@ -851,7 +866,7 @@ mod tests {
             ty: IRType::Int,
             span: None,
         };
-        let ops = vec![
+        let mut ops = vec![
             IRAction::ExprStmt {
                 expr: IRExpr::BinOp {
                     op: "OpEq".to_owned(),
@@ -877,19 +892,45 @@ mod tests {
                 }],
             },
         ];
+        if nested {
+            let apply = ops.pop().unwrap();
+            ops.push(IRAction::Choose {
+                var: "other".to_owned(),
+                entity: "Order".to_owned(),
+                filter: Box::new(IRExpr::Lit {
+                    ty: IRType::Bool,
+                    value: LitVal::Bool { value: true },
+                    span: None,
+                }),
+                ops: vec![apply],
+            });
+        }
         let event = IRSystemAction {
             name: "mixed".to_owned(),
-            params: vec![],
+            params: if typed {
+                vec![IRTransParam {
+                    name: "order".to_owned(),
+                    ty: IRType::Entity {
+                        name: "Order".to_owned(),
+                    },
+                }]
+            } else {
+                vec![]
+            },
             guard: IRExpr::Lit {
                 ty: IRType::Bool,
                 value: LitVal::Bool { value: true },
                 span: None,
             },
-            body: vec![IRAction::ForAll {
-                var: "order".to_owned(),
-                entity: "Order".to_owned(),
-                ops,
-            }],
+            body: if typed {
+                ops
+            } else {
+                vec![IRAction::ForAll {
+                    var: "order".to_owned(),
+                    entity: "Order".to_owned(),
+                    ops,
+                }]
+            },
             return_expr: None,
         };
         let system = make_shop_system(event);

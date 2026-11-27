@@ -1,11 +1,100 @@
+mod sequential;
 use super::nested::{try_encode_nested_op, NestedOpCtx};
 use super::*;
 use crate::verify::context::command_fire_symbol;
+pub(in crate::verify::harness) use sequential::required as requires_sequential_updates;
 
 #[cfg(test)]
 mod extern_parameter_tests {
     use super::*;
     use crate::verify::smt::{AbideSolver, SatResult};
+
+    #[test]
+    fn mixed_command_return_belongs_to_its_own_declaration() {
+        let ir = crate::verify::tests::lower_source_file("returns.ab", "system Oracle { command value() -> int { return 3 } } system Forward { command value() -> int { Oracle::value() } }");
+        let vctx = VerifyContext::from_ir(&ir);
+        let pool = create_slot_pool_with_systems(&ir.entities, &HashMap::new(), 1, &ir.systems);
+        let ctx = StepEncodingCtx {
+            pool: &pool,
+            vctx: &vctx,
+            entities: &ir.entities,
+            all_systems: &ir.systems,
+            step: 0,
+            depth: 1,
+        };
+        let system = ir.systems.iter().find(|s| s.name == "Forward").unwrap();
+        let branches = sequential::encode(&ctx, &system.actions[0], HashMap::new()).unwrap();
+        assert_eq!(branches.len(), 1);
+        assert!(
+            branches[0].return_value.is_none(),
+            "bare calls do not supply the enclosing command's return"
+        );
+    }
+
+    #[test]
+    fn mixed_enabledness_checks_all_stages_at_the_requested_state() {
+        let base = include_str!("../../../../tests/fixtures/adversarial/mixed_entity_updates.ab");
+        let source = base[..base.find("program Root").unwrap()]
+            .replace("i.advance()", "for j: Item { j.advance() }");
+        for blocked in [true, false] {
+            let source = if blocked {
+                source.replace("requires x == 2 and y == 1", "requires x == 1")
+            } else {
+                source.clone()
+            };
+            let ir = crate::verify::tests::lower_source_file("enabled.ab", &source);
+            let vctx = VerifyContext::from_ir(&ir);
+            let pool = create_slot_pool_with_systems(
+                &ir.entities,
+                &HashMap::from([("Item".to_owned(), 1)]),
+                1,
+                &ir.systems,
+            );
+            for step in [0, 1] {
+                let solver = AbideSolver::new();
+                solver.assert(pool.active_at("Item", 0, step).unwrap().to_bool().unwrap());
+                for (field, value) in [("x", 1), ("y", 2), ("fixed", 7)] {
+                    solver.assert(
+                        smt::smt_eq(
+                            pool.field_at("Item", 0, field, step).unwrap(),
+                            &smt::int_val(value),
+                        )
+                        .unwrap(),
+                    );
+                }
+                let enabled = try_encode_step_enabled(
+                    &pool,
+                    &vctx,
+                    &ir.entities,
+                    &ir.systems,
+                    &ir.systems[0].actions[0],
+                    step,
+                )
+                .unwrap();
+                solver.assert(if blocked {
+                    enabled
+                } else {
+                    smt::bool_not(&enabled)
+                });
+                assert_eq!(
+                    solver.check(),
+                    SatResult::Unsat,
+                    "blocked={blocked}, state={step}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_commands_keep_their_declaring_system_scope() {
+        let ir = crate::verify::tests::lower_source_file("owners.ab", "system First { x: int = 0 command finish() { x' = 1 } } system Second { y: int = 0 command finish() { y' = 2 } }");
+        for system in &ir.systems {
+            assert_eq!(
+                step_scope_metadata(&ir.systems, &system.actions[0]).owning_system_name,
+                system.name
+            );
+        }
+    }
 
     #[test]
     fn inactive_foreign_iteration_cannot_invent_update() {
@@ -436,6 +525,29 @@ pub(crate) fn try_encode_step_inner(
         depth: options.depth,
     };
     try_encode_step_inner_branching(&ctx, event, options.override_params)
+}
+
+pub(in crate::verify::harness) fn try_encode_mixed_enabled(
+    pool: &SlotPool,
+    vctx: &VerifyContext,
+    entities: &[IREntity],
+    all_systems: &[IRSystem],
+    event: &IRSystemAction,
+    step: usize,
+    options: StepEncodingOptions,
+) -> Result<Bool, String> {
+    let ctx = StepEncodingCtx {
+        pool,
+        vctx,
+        entities,
+        all_systems,
+        step,
+        depth: options.depth,
+    };
+    let params = options
+        .override_params
+        .unwrap_or_else(|| build_step_params(&event.params, step));
+    sequential::enabled(&ctx, event, params)
 }
 
 pub(crate) fn try_encode_step_inner_legacy(
@@ -1966,6 +2078,10 @@ pub(super) fn try_encode_step_branches_dispatch(
     let step_params = override_params.unwrap_or_else(|| build_step_params(&event.params, step));
     let scope = step_scope_metadata(ctx.all_systems, event);
 
+    if sequential::required(&event.body, ctx.all_systems) {
+        return sequential::encode(ctx, event, step_params);
+    }
+
     if !contains_macro_actions(&event.body) {
         return encode_non_macro_step_branch(ctx, event, step_params, &scope);
     }
@@ -2146,11 +2262,16 @@ pub(in crate::verify::harness) fn step_scope_metadata(
     all_systems: &[IRSystem],
     event: &IRSystemAction,
 ) -> StepScopeMetadata {
-    let owning_system = all_systems.iter().find(|s| {
-        s.actions
-            .iter()
-            .any(|st| std::ptr::eq(st, event) || st.name == event.name)
-    });
+    // A shared command name does not identify its declaring system. Prefer
+    // declaration identity; the name fallback serves synthetic test actions.
+    let owning_system = all_systems
+        .iter()
+        .find(|s| s.actions.iter().any(|st| std::ptr::eq(st, event)))
+        .or_else(|| {
+            all_systems
+                .iter()
+                .find(|s| s.actions.iter().any(|st| st.name == event.name))
+        });
     // abide-audit: allow-silent-fallback -- empty collection/string is the documented neutral value for this path
     let owning_system_name = owning_system.map(|s| s.name.clone()).unwrap_or_default();
     let entity_param_types: HashMap<String, String> = event

@@ -69,8 +69,10 @@ Other limits:
 - Boolean start guards and entity-valued proc parameters have separate executable
   regression controls. This does not establish the main scheduler's complete
   parameterized workflow as a proved end-to-end implementation.
-- Direct selected-entity update blocks retain field frames and FSM constraints.
-  Mixing such updates with action calls or nested blocks in the same body reports
-  unsupported; use an entity action for that update block.
+- Direct entity updates can be interleaved with calls and nested operations.
+  Adjacent assignments to the same receiver are simultaneous; subsequent
+  operations read their resulting state. Guards, frames and FSM edges apply at
+  each operation. Iteration captures active members on entry and uses slot order.
+  Exact mixed-body and both-backend replay controls live in `proc_workflows.rs`.
 - Proc dependency cycles are rejected. Recurrence/retry is not obtained by making
   a cyclic needs graph, and fairness is never implied by an edge or join.

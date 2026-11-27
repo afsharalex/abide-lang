@@ -255,6 +255,10 @@ pub(super) fn system_field_frame_conjuncts(
     body: &[IRAction],
     step: usize,
 ) -> Vec<Bool> {
+    if step::requires_sequential_updates(body, systems) {
+        // The staged relation frames every system at each operation.
+        return Vec::new();
+    }
     let system_field_sets = system_field_name_sets(systems);
     let mut sys_frames = Vec::new();
     if let Some(field_set) = system_field_sets.get(&owner.name) {

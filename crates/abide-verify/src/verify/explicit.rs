@@ -7719,7 +7719,8 @@ fn supports_explicit_param_type(ty: &IRType) -> bool {
 // Executing a supplied argument does not require enumerating its domain.
 // Root command enumeration still uses supports_explicit_param_type.
 fn supports_explicit_argument_type(ty: &IRType) -> bool {
-    matches!(explicit_runtime_type(ty), IRType::Real) || supports_explicit_param_type(ty)
+    matches!(explicit_runtime_type(ty), IRType::Int | IRType::Real)
+        || supports_explicit_param_type(ty)
 }
 
 fn contains_real_type(ty: &IRType) -> bool {

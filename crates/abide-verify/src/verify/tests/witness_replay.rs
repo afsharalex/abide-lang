@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn mixed_nested_receiver_witness_replays_integer_call_arguments() {
+    let source = include_str!("../../../tests/fixtures/adversarial/mixed_nested_receivers.ab");
+    let ir = lower_source_file("nested.ab", source);
+    let vctx = VerifyContext::from_ir(&ir);
+    let defs = defenv::DefEnv::from_ir(&ir);
+    let result = check_verify_block(
+        &ir,
+        &vctx,
+        &defs,
+        &ir.verifies[0],
+        &short_solver_regression_config(),
+    );
+    let witness = result
+        .operational_witness()
+        .expect("reachable cross-receiver result");
+    let report = replay_counterexample_witness(&ir, &ir.verifies[0], witness);
+    assert!(report.checked && report.property_violated, "{report:?}");
+    for mutant in [
+        source.replace("amount == 2", "amount == 1"),
+        source.replace("counter.value' = item.x + 1", "counter.value' = 0"),
+    ] {
+        let ir = lower_source_file("mutant.ab", &mutant);
+        assert!(!replay_counterexample_witness(&ir, &ir.verifies[0], witness).checked);
+    }
+}
+
+#[test]
 fn mixed_update_alias_witness_agrees_with_explicit_execution() {
     let ir = lower_source_file(
         "alias.ab",
