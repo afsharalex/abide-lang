@@ -848,9 +848,22 @@ fn proc_start_guard(proc: &E::EProc, ctx: &LowerCtx<'_>) -> IRExpr {
     proc_requires_guard(proc, ctx).unwrap_or_else(|| bool_lit_expr(true, proc.span))
 }
 
-fn entity_field_expr(field_name: &str, ty: IRType, span: Option<crate::span::Span>) -> IRExpr {
-    IRExpr::Var {
-        name: field_name.to_owned(),
+fn entity_field_expr(
+    proc: &E::EProc,
+    entity: &str,
+    field_name: &str,
+    ty: IRType,
+    span: Option<crate::span::Span>,
+) -> IRExpr {
+    IRExpr::Field {
+        expr: Box::new(IRExpr::Var {
+            name: proc_instance_var(proc),
+            ty: IRType::Entity {
+                name: entity.to_owned(),
+            },
+            span,
+        }),
+        field: field_name.to_owned(),
         ty,
         span,
     }
@@ -860,10 +873,12 @@ fn proc_instance_filter(
     proc: &E::EProc,
     node: &E::EProcNode,
     incoming: &[&E::EProcEdge],
-    _hidden_entity: &str,
+    hidden_entity: &str,
     ctx: &LowerCtx<'_>,
 ) -> IRExpr {
     let mut filter = bool_not(entity_field_expr(
+        proc,
+        hidden_entity,
         &node_done_field_name(node),
         IRType::Bool,
         proc.span,
@@ -874,6 +889,8 @@ fn proc_instance_filter(
             _ => ty,
         };
         let lhs = entity_field_expr(
+            proc,
+            hidden_entity,
             &proc_param_field_name(name),
             lower_ty(base_ty, ctx),
             proc.span,
@@ -897,7 +914,7 @@ fn proc_instance_filter(
     for edge in incoming {
         filter = bool_and(
             filter,
-            encode_proc_dep_cond(node, &edge.condition, proc.span),
+            encode_proc_dep_cond(proc, hidden_entity, &edge.condition, proc.span),
         );
     }
     filter
@@ -973,25 +990,32 @@ fn collect_proc_condition_ports(
 }
 
 fn encode_proc_dep_cond(
-    _current_node: &E::EProcNode,
+    proc: &E::EProc,
+    entity: &str,
     cond: &E::EProcDepCond,
     span: Option<crate::span::Span>,
 ) -> IRExpr {
     match cond {
         E::EProcDepCond::Fact { node, qualifier } => match qualifier.as_deref() {
-            None | Some("done") => entity_field_expr(&format!("done__{node}"), IRType::Bool, span),
-            Some(port) => {
-                entity_field_expr(&format!("outcome__{node}__{port}"), IRType::Bool, span)
+            None | Some("done") => {
+                entity_field_expr(proc, entity, &format!("done__{node}"), IRType::Bool, span)
             }
+            Some(port) => entity_field_expr(
+                proc,
+                entity,
+                &format!("outcome__{node}__{port}"),
+                IRType::Bool,
+                span,
+            ),
         },
-        E::EProcDepCond::Not(inner) => bool_not(encode_proc_dep_cond(_current_node, inner, span)),
+        E::EProcDepCond::Not(inner) => bool_not(encode_proc_dep_cond(proc, entity, inner, span)),
         E::EProcDepCond::And(left, right) => bool_and(
-            encode_proc_dep_cond(_current_node, left, span),
-            encode_proc_dep_cond(_current_node, right, span),
+            encode_proc_dep_cond(proc, entity, left, span),
+            encode_proc_dep_cond(proc, entity, right, span),
         ),
         E::EProcDepCond::Or(left, right) => bool_or(
-            encode_proc_dep_cond(_current_node, left, span),
-            encode_proc_dep_cond(_current_node, right, span),
+            encode_proc_dep_cond(proc, entity, left, span),
+            encode_proc_dep_cond(proc, entity, right, span),
         ),
     }
 }

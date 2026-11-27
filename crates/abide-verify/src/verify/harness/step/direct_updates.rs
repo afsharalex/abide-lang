@@ -17,6 +17,12 @@ pub(super) fn encode_bound_updates(
     if !ops.iter().any(assignment) {
         return Ok(None);
     }
+    if ops
+        .iter()
+        .any(|op| !matches!(op, IRAction::ExprStmt { .. }))
+    {
+        return encode_mixed_updates(ctx, entity, var, ops, step).map(Some);
+    }
     let mut updates = Vec::new();
     let mut guard = IRExpr::Lit {
         ty: IRType::Bool,
@@ -79,4 +85,116 @@ pub(super) fn encode_bound_updates(
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
     try_encode_action(ctx.pool, ctx.vctx, entity, &action, ctx.slot, step, &params).map(Some)
+}
+
+/// Adjacent assignment constraints form one atomic update. Calls separate those
+/// groups, just as consecutive entity actions use intermediate state. The
+/// intermediate pool lets the ordinary action encoder enforce the same guards,
+/// frames, arithmetic definedness and FSM edges at every stage.
+fn encode_mixed_updates(
+    ctx: &SlotEncodeCtx<'_>,
+    entity: &IREntity,
+    var: &str,
+    mut ops: &[IRAction],
+    step: usize,
+) -> Result<Bool, String> {
+    if ops.iter().any(|op| {
+        !matches!(op, IRAction::ExprStmt { .. })
+            && !matches!(op, IRAction::Apply { target, .. } if target == var)
+    }) {
+        return Err("direct entity updates mixed with nested blocks or calls to other receivers are not supported".to_owned());
+    }
+    let mut pool = ctx.pool.clone();
+    let prefix = format!("{var}.");
+    let params: HashMap<_, _> = ctx
+        .params
+        .iter()
+        .filter(|(name, _)| !name.starts_with(&prefix))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    let mut parts = Vec::new();
+    while !ops.is_empty() {
+        let count = if matches!(&ops[0], IRAction::ExprStmt { .. }) {
+            ops.iter()
+                .take_while(|op| matches!(op, IRAction::ExprStmt { .. }))
+                .count()
+        } else {
+            1
+        };
+        for field in &entity.fields {
+            let key = (entity.name.clone(), ctx.slot, field.name.clone());
+            let values = pool
+                .field_vars
+                .get_mut(&key)
+                .ok_or_else(|| format!("missing selected field {}", field.name))?;
+            values[step + 1] = if count == ops.len() {
+                ctx.pool
+                    .field_at(&entity.name, ctx.slot, &field.name, step + 1)
+                    .ok_or_else(|| format!("missing next selected field {}", field.name))?
+                    .clone()
+            } else {
+                walkers::dynamic_to_smt_value(smt::dynamic_fresh(
+                    "direct_stage",
+                    &smt::dynamic_sort(&values[step].to_dynamic()),
+                ))
+            };
+        }
+        let mut bindings = ctx.bindings.clone();
+        bindings.insert(var.to_owned(), (entity.name.clone(), ctx.slot));
+        let mut stage_params = params.clone();
+        // A second name can denote this very slot. Carry identity bindings,
+        // not snapshots, across stages; the innermost binder wins on shadowing.
+        for (name, (bound_entity, bound_slot)) in &bindings {
+            for ((field_entity, field_slot, field), values) in &pool.field_vars {
+                if field_entity == bound_entity && field_slot == bound_slot {
+                    stage_params.insert(format!("{name}.{field}"), values[step].clone());
+                }
+            }
+        }
+        let stage = SlotEncodeCtx {
+            pool: &pool,
+            vctx: ctx.vctx,
+            entity: ctx.entity,
+            slot: ctx.slot,
+            params: stage_params,
+            bindings,
+            system_name: ctx.system_name,
+            entity_param_types: ctx.entity_param_types,
+            store_param_types: ctx.store_param_types,
+        };
+        match &ops[0] {
+            IRAction::Apply {
+                transition,
+                args,
+                refs,
+                ..
+            } => {
+                let action = entity
+                    .transitions
+                    .iter()
+                    .find(|action| action.name == *transition)
+                    .ok_or_else(|| format!("unknown selected entity action {transition}"))?;
+                let arguments = try_build_apply_params(&stage, action, args, refs, step)?;
+                parts.push(try_encode_action(
+                    &pool, ctx.vctx, entity, action, ctx.slot, step, &arguments,
+                )?);
+            }
+            _ => {
+                let formula = encode_bound_updates(&stage, entity, var, &ops[..count], step)?
+                    .ok_or_else(|| {
+                        "mixed update group must contain a primed assignment".to_owned()
+                    })?;
+                parts.push(formula);
+            }
+        }
+        for field in &entity.fields {
+            let values = pool
+                .field_vars
+                .get_mut(&(entity.name.clone(), ctx.slot, field.name.clone()))
+                .ok_or_else(|| format!("missing selected field {}", field.name))?;
+            values[step] = values[step + 1].clone();
+        }
+        ops = &ops[count..];
+    }
+    Ok(smt::bool_and(&parts.iter().collect::<Vec<_>>()))
 }

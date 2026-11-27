@@ -836,6 +836,105 @@ mod tests {
     }
 
     #[test]
+    fn mixed_direct_update_and_apply_reads_intermediate_state() {
+        let entity = make_step_test_entity();
+        let vctx = make_step_test_vctx();
+        let field = IRExpr::Field {
+            expr: Box::new(IRExpr::Var {
+                name: "order".to_owned(),
+                ty: IRType::Entity {
+                    name: "Order".to_owned(),
+                },
+                span: None,
+            }),
+            field: "total".to_owned(),
+            ty: IRType::Int,
+            span: None,
+        };
+        let ops = vec![
+            IRAction::ExprStmt {
+                expr: IRExpr::BinOp {
+                    op: "OpEq".to_owned(),
+                    ty: IRType::Bool,
+                    span: None,
+                    left: Box::new(IRExpr::Prime {
+                        expr: Box::new(field.clone()),
+                        span: None,
+                    }),
+                    right: Box::new(int_lit(5)),
+                },
+            },
+            IRAction::Apply {
+                target: "order".to_owned(),
+                transition: "set_total".to_owned(),
+                refs: vec![],
+                args: vec![IRExpr::BinOp {
+                    op: "OpAdd".to_owned(),
+                    ty: IRType::Int,
+                    span: None,
+                    left: Box::new(field),
+                    right: Box::new(int_lit(1)),
+                }],
+            },
+        ];
+        let event = IRSystemAction {
+            name: "mixed".to_owned(),
+            params: vec![],
+            guard: IRExpr::Lit {
+                ty: IRType::Bool,
+                value: LitVal::Bool { value: true },
+                span: None,
+            },
+            body: vec![IRAction::ForAll {
+                var: "order".to_owned(),
+                entity: "Order".to_owned(),
+                ops,
+            }],
+            return_expr: None,
+        };
+        let system = make_shop_system(event);
+        let pool = create_slot_pool(
+            std::slice::from_ref(&entity),
+            &HashMap::from([(entity.name.clone(), 1)]),
+            1,
+        );
+        let (formula, _) = try_encode_step_inner(
+            &pool,
+            &vctx,
+            std::slice::from_ref(&entity),
+            std::slice::from_ref(&system),
+            &system.actions[0],
+            0,
+            StepEncodingOptions::root(),
+        )
+        .expect("mixed body");
+        for (value, expected) in [
+            (6, SatResult::Sat),
+            (5, SatResult::Unsat),
+            (1, SatResult::Unsat),
+        ] {
+            let solver = AbideSolver::new();
+            solver.assert(&pool.active_at("Order", 0, 0).unwrap().to_bool().unwrap());
+            solver.assert(&formula);
+            solver.assert(
+                &smt::smt_eq(
+                    pool.field_at("Order", 0, "total", 0).unwrap(),
+                    &smt::int_val(0),
+                )
+                .unwrap(),
+            );
+            solver.assert(
+                &smt::smt_eq(
+                    pool.field_at("Order", 0, "total", 1).unwrap(),
+                    &smt::int_val(value),
+                )
+                .unwrap(),
+            );
+            assert_eq!(solver.check(), expected);
+        }
+    }
+
+    #[test]
     fn try_encode_step_inner_handles_forall_sequential_apply_chain() {
         let entity = make_step_test_entity();
         let vctx = make_step_test_vctx();

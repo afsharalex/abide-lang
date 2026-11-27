@@ -487,9 +487,14 @@ impl<'a> ExplicitModel<'a> {
         let mut steps = Vec::new();
         let mut ambiguous_field_names = HashSet::new();
         for sys in system.relevant_systems() {
-            if !sys.let_bindings.is_empty()
-                || !sys.procs.is_empty()
-                || !sys.derived_fields.is_empty()
+            // Proc declarations and instance bindings are lowered to ordinary
+            // commands, calls and explicit instance entities. Validate those
+            // operations below; their source metadata is not a replay limit.
+            // Keep automatic state-space exploration's admission unchanged:
+            // this extension validates a supplied bounded trace.
+            if !sys.derived_fields.is_empty()
+                || (initial_witness.is_none()
+                    && (!sys.let_bindings.is_empty() || !sys.procs.is_empty()))
             {
                 return Ok(None);
             }
@@ -4227,6 +4232,31 @@ fn execute_actions(
             ExplicitActionEvidence::default(),
         )]);
     }
+    if let Some(receiver) = selected_update_receiver(&actions[0]) {
+        let count = actions
+            .iter()
+            .take_while(|action| selected_update_receiver(action) == Some(receiver))
+            .count();
+        let Some(next) = execute_selected_update_group(
+            model,
+            &state,
+            current_system,
+            &actions[..count],
+            value_locals,
+            slot_locals,
+        )?
+        else {
+            return Ok(Vec::new());
+        };
+        return execute_actions(
+            model,
+            next,
+            current_system,
+            &actions[count..],
+            value_locals,
+            slot_locals,
+        );
+    }
     let mut out = Vec::new();
     for (next_state, next_locals, choices) in execute_action(
         model,
@@ -4250,6 +4280,99 @@ fn execute_actions(
         }
     }
     Ok(out)
+}
+
+fn selected_update_receiver(action: &IRAction) -> Option<&str> {
+    let IRAction::ExprStmt {
+        expr: IRExpr::BinOp { op, left, .. },
+    } = action
+    else {
+        return None;
+    };
+    if op != "OpEq" {
+        return None;
+    }
+    let IRExpr::Prime { expr, .. } = left.as_ref() else {
+        return None;
+    };
+    let IRExpr::Field { expr, .. } = expr.as_ref() else {
+        return None;
+    };
+    let IRExpr::Var { name, .. } = expr.as_ref() else {
+        return None;
+    };
+    Some(name)
+}
+
+/// A contiguous selected-entity update block is a simultaneous relation, not
+/// a sequence of local assignments. Calls separate these blocks. Evaluate all
+/// RHS values before writing, reject contradictory equalities, and enforce the
+/// same FSM constraint as an entity action.
+fn execute_selected_update_group(
+    model: &ExplicitModel<'_>,
+    state: &ExplicitState,
+    current_system: &str,
+    actions: &[IRAction],
+    value_locals: &HashMap<String, ExplicitValue>,
+    slot_locals: &HashMap<String, ExplicitSlotBinding>,
+) -> Result<Option<ExplicitState>, String> {
+    let mut target_slot = None;
+    let mut updates = Vec::new();
+    for action in actions {
+        let IRAction::ExprStmt {
+            expr: IRExpr::BinOp { left, right, .. },
+        } = action
+        else {
+            unreachable!()
+        };
+        let AssignmentTarget::EntityField {
+            binding,
+            field_index,
+        } = assignment_target(
+            left,
+            Some(current_system),
+            &model.system_field_indices,
+            &model.entity_specs,
+            value_locals,
+            slot_locals,
+        )?
+        else {
+            return Err("selected update must target an entity field".to_owned());
+        };
+        let key = (binding.entity_index, binding.slot);
+        if target_slot.is_some_and(|previous| previous != key) {
+            return Err("selected update block must target one entity slot".to_owned());
+        }
+        target_slot = Some(key);
+        let value = eval_expr(
+            state,
+            right,
+            Some(current_system),
+            &model.system_field_indices,
+            &model.entity_specs,
+            value_locals,
+            slot_locals,
+        )?;
+        if updates
+            .iter()
+            .any(|(index, previous)| *index == field_index && *previous != value)
+        {
+            return Ok(None);
+        }
+        updates.push((field_index, value));
+    }
+    let (entity, slot) = target_slot.ok_or_else(|| "empty selected update block".to_owned())?;
+    let original = &state.entity_slots[entity][slot];
+    if !original.active
+        || !fsm_updates_are_allowed(&model.entity_specs[entity], &original.values, &updates)
+    {
+        return Ok(None);
+    }
+    let mut next = state.clone();
+    for (index, value) in updates {
+        next.entity_slots[entity][slot].values[index] = value;
+    }
+    Ok(Some(next))
 }
 
 fn execute_action(

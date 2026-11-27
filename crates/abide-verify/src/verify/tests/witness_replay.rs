@@ -1,6 +1,217 @@
 use super::*;
 
 #[test]
+fn mixed_update_alias_witness_agrees_with_explicit_execution() {
+    let ir = lower_source_file(
+        "alias.ab",
+        include_str!("../../../tests/fixtures/adversarial/mixed_entity_alias.ab"),
+    );
+    let vctx = VerifyContext::from_ir(&ir);
+    let defs = defenv::DefEnv::from_ir(&ir);
+    let result = check_verify_block(
+        &ir,
+        &vctx,
+        &defs,
+        &ir.verifies[0],
+        &short_solver_regression_config(),
+    );
+    let witness = result
+        .operational_witness()
+        .expect("reachable state through alias");
+    let report = replay_counterexample_witness(&ir, &ir.verifies[0], witness);
+    assert!(report.checked && report.property_violated, "{report:?}");
+}
+
+#[test]
+fn mixed_update_groups_replay_simultaneously_between_calls() {
+    let ir = lower_source_file(
+        "mixed.ab",
+        include_str!("../../../tests/fixtures/adversarial/mixed_entity_updates.ab"),
+    );
+    let vctx = VerifyContext::from_ir(&ir);
+    let defs = defenv::DefEnv::from_ir(&ir);
+    let result = check_verify_block(
+        &ir,
+        &vctx,
+        &defs,
+        &ir.verifies[0],
+        &short_solver_regression_config(),
+    );
+    let witness = result
+        .operational_witness()
+        .expect("reachable mixed update");
+    let report = replay_counterexample_witness(&ir, &ir.verifies[0], witness);
+    assert!(report.checked && report.property_violated, "{report:?}");
+    let contradictory = lower_source_file(
+        "contradictory.ab",
+        &include_str!("../../../tests/fixtures/adversarial/mixed_entity_updates.ab")
+            .replace("i.x' = i.y", "i.x' = i.y i.x' = 1"),
+    );
+    assert!(
+        !replay_counterexample_witness(&contradictory, &contradictory.verifies[0], witness).checked
+    );
+}
+
+#[test]
+fn proc_replay_rejects_forged_outcomes_and_out_of_order_steps() {
+    let model = include_str!("../../../../../examples/task-scheduler/processes/model.ab");
+    let workflow = include_str!("../../../../../examples/task-scheduler/processes/completion.ab");
+    let source = format!(
+        "{model}\n{}",
+        workflow
+            .lines()
+            .filter(|line| !line.starts_with("module ")
+                && !line.starts_with("include ")
+                && !line.starts_with("use "))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    let ir = lower_source_file("workflow.ab", &source);
+    let vctx = VerifyContext::from_ir(&ir);
+    let defs = defenv::DefEnv::from_ir(&ir);
+    for verify in &ir.verifies[1..] {
+        let result =
+            check_verify_block(&ir, &vctx, &defs, verify, &short_solver_regression_config());
+        let witness = result
+            .operational_witness()
+            .expect("reachable workflow outcome");
+        assert!(replay_counterexample_witness(&ir, verify, witness).checked);
+        let mut mutations = 0;
+        for (index, state) in witness.behavior().states().iter().enumerate() {
+            for (slot, entity) in state.entity_slots() {
+                if !entity.active() {
+                    continue;
+                }
+                for (changed, value) in entity.fields() {
+                    if !changed.starts_with("outcome__") {
+                        continue;
+                    }
+                    let op::WitnessValue::Bool(value) = value else {
+                        panic!("Boolean outcome");
+                    };
+                    let mut replacement = op::EntityState::builder(true);
+                    for (field, original) in entity.fields() {
+                        replacement = replacement.field(
+                            field,
+                            if field == changed {
+                                op::WitnessValue::Bool(!value)
+                            } else {
+                                original.clone()
+                            },
+                        );
+                    }
+                    let corrupted = replace_witness_slot(witness, index, slot, replacement.build());
+                    assert!(
+                        !replay_counterexample_witness(&ir, verify, &corrupted).checked,
+                        "accepted {changed} at {index}"
+                    );
+                    mutations += 1;
+                }
+            }
+        }
+        assert!(mutations > 0);
+        let behavior = witness.behavior();
+        // A valid bounded witness can end with stuttering. Move an actual
+        // workflow node before creation, independent of that solver choice.
+        let start = behavior
+            .transitions()
+            .iter()
+            .flat_map(|transition| transition.atomic_steps())
+            .next()
+            .expect("workflow invocation")
+            .command();
+        let last = behavior
+            .transitions()
+            .iter()
+            .flat_map(|transition| transition.atomic_steps())
+            .rev()
+            .find(|step| step.command() != start)
+            .expect("workflow node after invocation");
+        let mut transitions = behavior.transitions().to_vec();
+        transitions[0] = op::Transition::builder()
+            .atomic_step(
+                op::AtomicStep::builder(
+                    op::AtomicStepId::new("corrupted-first-step").unwrap(),
+                    last.system(),
+                    last.command(),
+                )
+                .build()
+                .unwrap(),
+            )
+            .build()
+            .unwrap();
+        let corrupted = op::OperationalWitness::counterexample(
+            op::Behavior::from_parts(behavior.states().to_vec(), transitions).unwrap(),
+        )
+        .unwrap();
+        assert!(!replay_counterexample_witness(&ir, verify, &corrupted).checked);
+    }
+}
+
+#[test]
+fn proc_replay_validates_initial_steps_frames_and_completion() {
+    let ir = lower_source_file(
+        "proc_replay.ab",
+        r"
+entity Item { done: bool = false fixed: bool = false action finish() { done' = true } }
+system Child(items: Store<Item>) {
+  command finish() { choose i: Item where true { i.finish() } }
+}
+program Root(items: Store<Item>) {
+  let child = Child { items: items }
+  proc run() { finish = child.finish() }
+}
+verify reachable [depth: 2] {
+  assume { store items: Item[1] let root = Root { items: items } proc root.run[0..1] }
+  assert always all i: Item | not i.done
+}",
+    );
+    let vctx = VerifyContext::from_ir(&ir);
+    let defs = defenv::DefEnv::from_ir(&ir);
+    let result = check_verify_block(
+        &ir,
+        &vctx,
+        &defs,
+        &ir.verifies[0],
+        &short_solver_regression_config(),
+    );
+    let witness = result.operational_witness().expect("reachable completion");
+    let replay = replay_counterexample_witness(&ir, &ir.verifies[0], witness);
+    assert!(replay.checked && replay.property_violated, "{replay:?}");
+    // Every active Boolean field, including generated completion state, is
+    // independently checked at every recorded state. This includes initial
+    // constraints, the unchanged frame and the called action's actual update.
+    for (index, state) in witness.behavior().states().iter().enumerate() {
+        for (slot, entity) in state.entity_slots() {
+            if !entity.active() {
+                continue;
+            }
+            for (changed, value) in entity.fields() {
+                let op::WitnessValue::Bool(value) = value else {
+                    continue;
+                };
+                let mut replacement = op::EntityState::builder(true);
+                for (field, original) in entity.fields() {
+                    replacement = replacement.field(
+                        field,
+                        if field == changed {
+                            op::WitnessValue::Bool(!value)
+                        } else {
+                            original.clone()
+                        },
+                    );
+                }
+                let corrupted = replace_witness_slot(witness, index, slot, replacement.build());
+                assert!(
+                    !replay_counterexample_witness(&ir, &ir.verifies[0], &corrupted).checked,
+                    "accepted changed {changed} at {index}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn real_external_replay_validates_exact_arguments_outcomes_and_call_count() {
     let ir = lower_source_file("real_extern.ab", "extern Quote { command quote(value: real) -> real may quote { return value return -value } }\nsystem Client { dep Quote x: real = 0.0 command step(value: real) requires value == 1.0 / 3.0 { let answer = Quote::quote(value) x' = answer } }\nverify exact [depth: 1] { assume { let client = Client {} stutter } assert always (x == 0.0) }");
     let state = |x: &str| {

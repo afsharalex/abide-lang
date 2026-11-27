@@ -55,7 +55,7 @@ pub use self::temporal::{
 
 /// Multi-slot pool: each entity type has `pool_size` slots, each with
 /// `bound + 1` time steps. Variables are named `{entity}_s{slot}_{field}_t{step}`.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct SlotPool {
     /// (`entity`, `slot`, `field`) → vec of `SmtValue` per time step
     pub field_vars: HashMap<(String, usize, String), Vec<SmtValue>>,

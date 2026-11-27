@@ -39,9 +39,11 @@ both mutations must break safety. This distinguishes workflow enforcement from
 vacuous safety or ordering enforced elsewhere. The witness assertions deliberately
 negate reachability, so their expected counterexamples are positive existence
 controls rather than faults in the implementation. Trace controls require the selected
-workflow root and concrete endpoint fields. Generic explicit-state replay remains
-unsupported for these workflow fragments and is reported separately; a solver
-witness is not advertised as a replay-validated execution.
+workflow root and concrete endpoint fields. The seven program variants also
+require successful explicit-state replay for both outcomes. Replay checks the
+initial state and every transition independently of the solver; regression
+controls reject forged outcome flags and out-of-order steps. Replay is a separate
+reported result, and other fragments may still report a replay capability limit.
 
 `check_processes.py` checks all eight frontend variants, every bounded workflow
 contract and positive/negative scene outcomes on both backends. The historical

@@ -231,7 +231,12 @@ pub(in crate::verify::harness::step) fn try_encode_nested_op(
                     entity: inner_ent,
                     slot: inner_slot,
                     params: slot_params.clone(),
-                    bindings: HashMap::new(),
+                    bindings: inner_bindings
+                        .iter()
+                        .map(|(name, entity, _, slot)| {
+                            ((*name).to_owned(), ((*entity).to_owned(), *slot))
+                        })
+                        .collect(),
                     system_name: "",
                     entity_param_types: &empty_ept,
                     store_param_types: &empty_ept,
@@ -376,7 +381,12 @@ pub(in crate::verify::harness::step) fn try_encode_nested_op(
                     entity: inner_ent,
                     slot: inner_slot,
                     params: slot_params.clone(),
-                    bindings: HashMap::new(),
+                    bindings: inner_bindings
+                        .iter()
+                        .map(|(name, entity, _, slot)| {
+                            ((*name).to_owned(), ((*entity).to_owned(), *slot))
+                        })
+                        .collect(),
                     system_name: "",
                     entity_param_types: &empty_ept,
                     store_param_types: &empty_ept,

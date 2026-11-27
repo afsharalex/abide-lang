@@ -37,10 +37,20 @@ exposes its ordinary commands, even when it declares a proc. This is not a proof
 of general process-algebra laws, termination or implicit fairness.
 
 Direct updates in a selected entity's update block use entity-action framing and
-FSM constraints. Mixing those updates with action calls or nested blocks reports
-unsupported; place the updates in an entity action to compose them with calls.
+FSM constraints. Adjacent updates are simultaneous; calls on that selected entity
+separate update groups and observe the preceding group's state. This also works
+inside supported nested selections. Each stage retains its guards, frames and FSM
+edges. Interleaving direct updates with nested operations or calls on other
+receivers remains explicitly unsupported; it is not checked as a vacuous success.
 Parameterized proc and reused-proc pool-bound controls cover the tested cases,
 not every combination of types and workflow features.
+
+The tested bounded workflow witnesses replay independently, including approved
+and declined outcomes. Replay checks initial state, selected roots, commands,
+completion/outcome flags and unchanged fields. Corrupted outcomes and reordered
+steps are rejected. This extends supplied-trace replay, not automatic explicit
+state-space exploration. Other replay restrictions still apply; inspect
+`replay.checked` and `replay.error` for each result.
 
 [QA reporting regressions](../crates/abide/tests/qa_reporting.rs) require valid
 JSON for quoted contracts and distinguish declared entity/system invariants from

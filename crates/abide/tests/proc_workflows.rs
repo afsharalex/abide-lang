@@ -88,13 +88,28 @@ fn workflow_controls(solver: &str) {
         let report = verify_report(&examples().join(format!("{variant}.ab")), solver);
         assert_eq!(verdicts(&report), expected("checked"), "{solver} {variant}");
         for result in report["results"].as_array().unwrap().iter().skip(1) {
+            assert_eq!(
+                result["replay"]["checked"], true,
+                "{solver} {variant}: {}",
+                result["replay"]
+            );
+            assert_eq!(
+                result["replay"]["property_violated"], true,
+                "{solver} {variant}: {}",
+                result["replay"]
+            );
             let behavior =
                 &result["evidence"]["payload"]["payload"]["payload"]["payload"]["behavior"];
             let transitions = behavior["transitions"]
                 .as_array()
                 .expect("concrete witness transitions");
             assert!(!transitions.is_empty());
-            assert_eq!(transitions[0]["atomic_steps"][0]["command"], "release");
+            let first_command = transitions
+                .iter()
+                .flat_map(|transition| transition["atomic_steps"].as_array().unwrap())
+                .next()
+                .expect("workflow invocation");
+            assert_eq!(first_command["command"], "release");
             for transition in transitions {
                 for event in transition["atomic_steps"].as_array().unwrap() {
                     assert_eq!(
@@ -178,10 +193,14 @@ fn proc_missing_publish_dependency_is_detected() {
 }
 
 fn verify_source(source: &str, solver: &str) -> BTreeMap<String, String> {
+    verdicts(&verify_source_report(source, solver))
+}
+
+fn verify_source_report(source: &str, solver: &str) -> serde_json::Value {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("test.ab");
     std::fs::write(&path, source).unwrap();
-    verify(&path, solver)
+    verify_report(&path, solver)
 }
 
 const PARAMETER_WORKFLOW: &str = r"module ProcParameters
@@ -253,20 +272,88 @@ fn proc_direct_primed_entity_update_matches_action_update_and_frames_other_field
 }
 
 #[test]
-fn proc_mixed_direct_update_reports_capability_limit_not_a_verdict() {
+fn proc_mixed_direct_updates_and_calls_preserve_order_atomicity_and_frames() {
+    let source =
+        include_str!("../../abide-verify/tests/fixtures/adversarial/mixed_entity_updates.ab");
+    for solver in ["z3", "cvc5"] {
+        let report = verify_source_report(source, solver);
+        assert_eq!(verdicts(&report)["reachable"], "counterexample");
+        assert_eq!(
+            report["results"][0]["replay"]["checked"], true,
+            "{report:#}"
+        );
+        let frame = source.replace("not (i.x == 3 and i.y == 3)", "i.fixed == 7");
+        assert_eq!(verify_source(&frame, solver)["reachable"], "checked");
+        let blocked = source.replace("requires x == 2 and y == 1", "requires x == 1");
+        assert_eq!(verify_source(&blocked, solver)["reachable"], "checked");
+        let wrong = source.replace("i.y' = i.x\n  }", "i.y' = 0\n  }");
+        assert_ne!(wrong, source);
+        assert_eq!(verify_source(&wrong, solver)["reachable"], "checked");
+        let forall = source.replace("choose i: Item where i.x == 1", "for i: Item");
+        assert_eq!(
+            verify_source(&forall, solver)["reachable"],
+            "counterexample"
+        );
+        let nested = source
+            .replace(
+                "choose i: Item where i.x == 1",
+                "for outer: Item { choose i: Item where i.x == 1",
+            )
+            .replace("i.y' = i.x\n  }", "i.y' = i.x\n  } }");
+        assert_eq!(
+            verify_source(&nested, solver)["reachable"],
+            "counterexample"
+        );
+    }
+}
+
+#[test]
+fn proc_mixed_entity_alias_reads_the_current_stage() {
+    let source =
+        include_str!("../../abide-verify/tests/fixtures/adversarial/mixed_entity_alias.ab");
+    for solver in ["z3", "cvc5"] {
+        let report = verify_source_report(source, solver);
+        assert_eq!(verdicts(&report)["reachable"], "counterexample");
+        assert_eq!(
+            report["results"][0]["replay"]["checked"], true,
+            "{report:#}"
+        );
+        let wrong = source.replace("i.y' = outer.x", "i.y' = 0");
+        assert_eq!(verify_source(&wrong, solver)["reachable"], "checked");
+    }
+}
+
+#[test]
+fn proc_mixed_cross_receiver_operations_report_unsupported() {
+    let source =
+        include_str!("../../abide-verify/tests/fixtures/adversarial/mixed_entity_updates.ab")
+            .replace("i.advance()", "for j: Item { j.advance() }");
+    for solver in ["z3", "cvc5"] {
+        let report = verify_source_report(&source, solver);
+        assert_eq!(verdicts(&report)["reachable"], "unprovable");
+        assert!(report["results"][0]["hint"].as_str().unwrap().contains(
+            "direct entity updates mixed with nested blocks or calls to other receivers"
+        ));
+    }
+}
+
+#[test]
+fn proc_mixed_updates_preserve_each_fsm_edge() {
     let source = PARAMETER_WORKFLOW
         .replace("proc run(permit: bool) requires permit", "proc run()")
-        .replace("i.finish()", "i.done' = true i.finish()");
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("mixed.ab");
-    std::fs::write(&path, source).unwrap();
+        .replace("entity Item { id: identity done: bool = false action finish() { done' = true } }",
+            "enum Phase = New | Ready | Done\nentity Item { phase: Phase = @New fsm phase { @New -> @Ready @Ready -> @Done @Done -> } action finish() { phase' = @Done } }")
+        .replace("i.finish()", "i.phase' = @Ready i.finish()")
+        .replace("not i.done", "i.phase != @Done");
     for solver in ["z3", "cvc5"] {
-        let report = verify_report(&path, solver);
-        assert_eq!(report["results"][0]["kind"], "unprovable");
-        assert!(report["results"][0]["hint"]
-            .as_str()
-            .unwrap()
-            .contains("direct entity updates mixed with action calls"));
+        let report = verify_source_report(&source, solver);
+        assert_eq!(verdicts(&report)["reachable"], "counterexample");
+        assert_eq!(
+            report["results"][0]["replay"]["checked"], true,
+            "{report:#}"
+        );
+        let illegal = source.replace("i.phase' = @Ready", "i.phase' = @Done");
+        assert_eq!(verify_source(&illegal, solver)["reachable"], "checked");
     }
 }
 
