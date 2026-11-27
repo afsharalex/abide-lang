@@ -419,6 +419,18 @@ impl<'a> ExplicitModel<'a> {
         obligation: &'a transition::TransitionVerifyObligation<'a>,
         vctx: &VerifyContext,
     ) -> Result<Option<(Self, Vec<ExplicitState>)>, String> {
+        // Rational trace execution does not establish an enumerable real
+        // domain. Keep real state out of automatic graph exploration.
+        let system = obligation.system();
+        if system
+            .relevant_systems()
+            .iter()
+            .flat_map(|s| &s.fields)
+            .chain(system.relevant_entities().iter().flat_map(|e| &e.fields))
+            .any(|field| contains_real_type(&field.ty))
+        {
+            return Ok(None);
+        }
         Self::build_with_extern_calls(obligation, vctx, false)
     }
 
@@ -2054,7 +2066,16 @@ fn visit_counterexample_witness(
         );
     };
 
-    let mut property_violated = model.property_holds(&current_state) == Ok(false);
+    let mut property_violated = match model.property_holds(&current_state) {
+        Ok(holds) => !holds,
+        Err(err) => {
+            return CounterexampleReplayReport::failed(
+                steps,
+                "explicit-state",
+                format!("could not evaluate property in initial witness state: {err}"),
+            )
+        }
+    };
     for (index, transition) in behavior.transitions().iter().enumerate() {
         let Some(expected_next) = behavior.state(index + 1) else {
             return CounterexampleReplayReport::failed(
@@ -2089,8 +2110,15 @@ fn visit_counterexample_witness(
             );
         };
         current_state = next_state;
-        if model.property_holds(&current_state) == Ok(false) {
-            property_violated = true;
+        match model.property_holds(&current_state) {
+            Ok(holds) => property_violated |= !holds,
+            Err(err) => {
+                return CounterexampleReplayReport::failed(
+                    steps,
+                    "explicit-state",
+                    format!("could not evaluate property after witness transition {index}: {err}"),
+                )
+            }
         }
     }
 
@@ -2101,7 +2129,13 @@ fn witness_states_match(expected: &op::State, actual: &op::State) -> bool {
     // Inactive slots do not denote existing entities. Their stored placeholders
     // may differ between the symbolic model and explicit evaluator. Preserve
     // schema/identity/membership checks, and compare all observable values.
-    expected.system_fields() == actual.system_fields()
+    expected.system_fields().len() == actual.system_fields().len()
+        && expected.system_fields().iter().all(|(system, fields)| {
+            actual
+                .system_fields()
+                .get(system)
+                .is_some_and(|actual| witness_fields_match(fields, actual))
+        })
         && expected.entity_slots().len() == actual.entity_slots().len()
         && expected
             .entity_slots()
@@ -2116,9 +2150,56 @@ fn witness_states_match(expected: &op::State, actual: &op::State) -> bool {
                             .keys()
                             .eq(actual_slot.fields().keys())
                         && (!expected_slot.active()
-                            || expected_slot.fields() == actual_slot.fields())
+                            || witness_fields_match(expected_slot.fields(), actual_slot.fields()))
                 },
             )
+}
+
+fn witness_fields_match(
+    expected: &BTreeMap<String, op::WitnessValue>,
+    actual: &BTreeMap<String, op::WitnessValue>,
+) -> bool {
+    expected.len() == actual.len()
+        && expected.iter().all(|(name, value)| {
+            actual
+                .get(name)
+                .is_some_and(|actual| witness_values_match(value, actual))
+        })
+}
+
+fn witness_values_match(expected: &op::WitnessValue, actual: &op::WitnessValue) -> bool {
+    match (expected, actual) {
+        (op::WitnessValue::Real(left), op::WitnessValue::Real(right)) => {
+            match (parse_replay_real(left), parse_replay_real(right)) {
+                (Ok(left), Ok(right)) => left == right,
+                _ => false,
+            }
+        }
+        (op::WitnessValue::Seq(left), op::WitnessValue::Seq(right))
+        | (op::WitnessValue::Tuple(left), op::WitnessValue::Tuple(right)) => {
+            left.len() == right.len()
+                && left
+                    .iter()
+                    .zip(right)
+                    .all(|(l, r)| witness_values_match(l, r))
+        }
+        (op::WitnessValue::Record(left), op::WitnessValue::Record(right)) => {
+            witness_fields_match(left, right)
+        }
+        (
+            op::WitnessValue::EnumVariant {
+                enum_name: ln,
+                variant: lv,
+                fields: lf,
+            },
+            op::WitnessValue::EnumVariant {
+                enum_name: rn,
+                variant: rv,
+                fields: rf,
+            },
+        ) => ln == rn && lv == rv && witness_fields_match(lf, rf),
+        _ => expected == actual,
+    }
 }
 
 fn edge_matches_transition(edge: &ExplicitEdge, transition: &op::Transition) -> bool {
@@ -2202,7 +2283,9 @@ fn witness_to_explicit_value(value: &op::WitnessValue) -> Option<ExplicitValue> 
         op::WitnessValue::Int(value) => Some(ExplicitValue::Int(*value)),
         op::WitnessValue::BigInt(value) => Some(ExplicitValue::BigInt(value.clone())),
         op::WitnessValue::Float(_) => None,
-        op::WitnessValue::Real(value) => Some(ExplicitValue::Real(value.clone())),
+        op::WitnessValue::Real(value) => parse_replay_real(value)
+            .ok()
+            .map(|value| ExplicitValue::Real(value.to_string())),
         op::WitnessValue::Bool(value) => Some(ExplicitValue::Bool(*value)),
         op::WitnessValue::Identity(value) => Some(ExplicitValue::Identity(value.clone())),
         op::WitnessValue::SlotRef(slot) => Some(ExplicitValue::SlotRef(slot.clone())),
@@ -6737,6 +6820,27 @@ fn eval_binop(
     left: ExplicitValue,
     right: ExplicitValue,
 ) -> Result<ExplicitValue, String> {
+    if let (ExplicitValue::Real(left), ExplicitValue::Real(right)) = (&left, &right) {
+        let l = parse_replay_real(left)?;
+        let r = parse_replay_real(right)?;
+        let result = match op {
+            "+" | "OpAdd" => l.checked_add(r),
+            "-" | "OpSub" => l.checked_sub(r),
+            "*" | "OpMul" => l.checked_mul(r),
+            "/" | "OpDiv" => l.checked_div(r),
+            "%" | "OpMod" => l.checked_rem_euclid(r),
+            "==" | "OpEq" => return Ok(ExplicitValue::Bool(l == r)),
+            "!=" | "OpNEq" => return Ok(ExplicitValue::Bool(l != r)),
+            "<" | "OpLt" => return Ok(ExplicitValue::Bool(l < r)),
+            "<=" | "OpLe" => return Ok(ExplicitValue::Bool(l <= r)),
+            ">" | "OpGt" => return Ok(ExplicitValue::Bool(l > r)),
+            ">=" | "OpGe" => return Ok(ExplicitValue::Bool(l >= r)),
+            _ => return Err(format!("unsupported explicit-state real operator `{op}`")),
+        };
+        return result
+            .map(|value| ExplicitValue::Real(value.to_string()))
+            .map_err(|err| err.to_string());
+    }
     if let (Some(l), Some(r)) = (left.as_integer(), right.as_integer()) {
         let value = ExplicitValue::from_integer;
         return match op {
@@ -6788,6 +6892,9 @@ fn eval_binop(
 
 fn eval_eq(left: ExplicitValue, right: ExplicitValue) -> Result<ExplicitValue, String> {
     match (left, right) {
+        (ExplicitValue::Real(left), ExplicitValue::Real(right)) => Ok(ExplicitValue::Bool(
+            parse_replay_real(&left)? == parse_replay_real(&right)?,
+        )),
         (ExplicitValue::IntDomain(_), ExplicitValue::BigInt(_))
         | (ExplicitValue::BigInt(_), ExplicitValue::IntDomain(_)) => {
             Err("explicit-state abstract integer equality needs symbolic reasoning".to_owned())
@@ -6851,12 +6958,8 @@ fn compare_ints(op: &str, left: i64, right: i64) -> Result<bool, String> {
 }
 
 fn compare_reals(op: &str, left: &str, right: &str) -> Result<bool, String> {
-    let left = left
-        .parse::<abide_core::real::Real>()
-        .map_err(|_| format!("invalid explicit-state real literal `{left}`"))?;
-    let right = right
-        .parse::<abide_core::real::Real>()
-        .map_err(|_| format!("invalid explicit-state real literal `{right}`"))?;
+    let left = parse_replay_real(left)?;
+    let right = parse_replay_real(right)?;
     match op {
         "<" | "OpLt" => Ok(left < right),
         "<=" | "OpLe" => Ok(left <= right),
@@ -6864,6 +6967,43 @@ fn compare_reals(op: &str, left: &str, right: &str) -> Result<bool, String> {
         ">=" | "OpGe" => Ok(left >= right),
         _ => Err(format!("unsupported explicit-state real comparison `{op}`")),
     }
+}
+
+/// Accept exact rational atoms and the rational forms emitted by SMT models.
+/// Algebraic roots and approximate decimals are deliberately not evaluated.
+fn parse_replay_real(text: &str) -> Result<abide_core::real::Real, String> {
+    use abide_core::real::{Real, RealArithError};
+    fn expr(
+        tokens: &mut std::collections::VecDeque<&str>,
+        depth: usize,
+    ) -> Result<Real, RealArithError> {
+        if depth > 32 {
+            return Err(RealArithError::Parse);
+        }
+        let token = tokens.pop_front().ok_or(RealArithError::Parse)?;
+        if token != "(" {
+            return token.parse();
+        }
+        let op = tokens.pop_front().ok_or(RealArithError::Parse)?;
+        let left = expr(tokens, depth + 1)?;
+        let result = match op {
+            "-" => left.checked_neg()?,
+            "/" => left.checked_div(expr(tokens, depth + 1)?)?,
+            _ => return Err(RealArithError::Parse),
+        };
+        if tokens.pop_front() != Some(")") {
+            return Err(RealArithError::Parse);
+        }
+        Ok(result)
+    }
+    let spaced = text.replace('(', " ( ").replace(')', " ) ");
+    let mut tokens = spaced.split_whitespace().collect();
+    let value = expr(&mut tokens, 0)
+        .map_err(|err| format!("cannot replay real value `{text}` exactly: {err}"))?;
+    if !tokens.is_empty() {
+        return Err(format!("unsupported exact real representation `{text}`"));
+    }
+    Ok(value)
 }
 
 fn eval_domain_literal_comparison(
@@ -6923,6 +7063,14 @@ fn int_domain_is_singleton_value(domain: &ExplicitIntDomain, value: i64) -> bool
 }
 
 fn eval_unop(op: &str, value: ExplicitValue) -> Result<ExplicitValue, String> {
+    if matches!(op, "-" | "OpNeg") {
+        if let ExplicitValue::Real(value) = &value {
+            return parse_replay_real(value)?
+                .checked_neg()
+                .map(|value| ExplicitValue::Real(value.to_string()))
+                .map_err(|err| err.to_string());
+        }
+    }
     match op {
         "OpSeqHead" => match value {
             ExplicitValue::Seq(values) => values
@@ -6956,6 +7104,10 @@ fn expect_bool(value: ExplicitValue) -> Result<bool, String> {
 fn finite_default_value(field: &IRField) -> Result<ExplicitValue, String> {
     let runtime_ty = explicit_runtime_type(&field.ty);
     match (runtime_ty, field.default.as_ref()) {
+        (IRType::Real, Some(default)) => match eval_static_finite_expr_for_type(default, &field.ty)? {
+            value @ ExplicitValue::Real(_) => Ok(value),
+            _ => Err(format!("unsupported explicit-state field `{}`; real default must evaluate to real", field.name)),
+        },
         (IRType::Seq { .. }, Some(default)) => eval_static_finite_expr_for_type(default, &field.ty),
         (IRType::Int, Some(default)) => match eval_static_finite_expr_for_type(default, &field.ty)?
         {
@@ -7152,6 +7304,10 @@ fn eval_static_finite_expr_with_locals(
             ..
         } => Ok(ExplicitValue::BigInt(value.clone())),
         IRExpr::Lit {
+            value: LitVal::Real { value },
+            ..
+        } => Ok(ExplicitValue::Real(value.to_string())),
+        IRExpr::Lit {
             value: LitVal::Str { value },
             ..
         } => Ok(ExplicitValue::Str(value.clone())),
@@ -7268,9 +7424,23 @@ fn supports_explicit_param_type(ty: &IRType) -> bool {
     matches!(explicit_runtime_type(ty), IRType::Entity { .. }) || finite_values_for_type(ty).is_ok()
 }
 
+fn contains_real_type(ty: &IRType) -> bool {
+    match explicit_runtime_type(ty) {
+        IRType::Real => true,
+        IRType::Seq { element } | IRType::Set { element } => contains_real_type(element),
+        IRType::Map { key, value } => contains_real_type(key) || contains_real_type(value),
+        IRType::Tuple { elements } => elements.iter().any(contains_real_type),
+        IRType::Record { fields, .. } => fields.iter().any(|f| contains_real_type(&f.ty)),
+        IRType::Enum { variants, .. } => variants
+            .iter()
+            .any(|v| v.fields.iter().any(|f| contains_real_type(&f.ty))),
+        _ => false,
+    }
+}
+
 fn potentially_unbounded_type(ty: &IRType) -> bool {
     match explicit_runtime_type(ty) {
-        IRType::Int | IRType::Seq { .. } => true,
+        IRType::Int | IRType::Real | IRType::Seq { .. } => true,
         IRType::Tuple { elements } => elements.iter().any(potentially_unbounded_type),
         IRType::Record { fields, .. } => fields.iter().any(|f| potentially_unbounded_type(&f.ty)),
         IRType::Enum { variants, .. } => variants
@@ -8606,6 +8776,53 @@ verify safety [depth: 3] {
             compare_reals("OpLt", "1/3", "0.3333333333333333334"),
             Ok(true)
         );
+    }
+
+    #[test]
+    fn exact_real_replay_arithmetic_and_representation_controls() {
+        let real = |text: &str| ExplicitValue::Real(text.to_owned());
+        for (op, left, right, expected) in [
+            ("OpAdd", "1/3", "2/3", "1.0"),
+            ("OpSub", "0.3", "0.2", "0.1"),
+            ("OpMul", "1/3", "0.3", "0.1"),
+            ("OpDiv", "2.0", "3.0", "2/3"),
+            ("OpMod", "-7.5", "-2.0", "0.5"),
+        ] {
+            let value = eval_binop(op, real(left), real(right)).unwrap();
+            assert_eq!(
+                eval_eq(value, real(expected)),
+                Ok(ExplicitValue::Bool(true))
+            );
+        }
+        assert_eq!(
+            eval_eq(real("0.5"), real("2/4")),
+            Ok(ExplicitValue::Bool(true))
+        );
+        assert_eq!(eval_unop("OpNeg", real("1/3")), Ok(real("-1/3")));
+        for op in ["OpDiv", "OpMod"] {
+            assert!(eval_binop(op, real("1.0"), real("0.0"))
+                .unwrap_err()
+                .contains("zero"));
+        }
+        assert!(eval_binop(
+            "OpMul",
+            real("100000000000000000000"),
+            real("100000000000000000000")
+        )
+        .unwrap_err()
+        .contains("resource limit"));
+        assert!(eval_binop("OpAdd", real("(root-obj (+ (^ x 2) (- 2)) 2)"), real("1.0")).is_err());
+        assert_eq!(
+            witness_to_explicit_value(&op::WitnessValue::Real("(/ 2.0 6.0)".to_owned())),
+            Some(real("1/3"))
+        );
+        assert_eq!(
+            witness_to_explicit_value(&op::WitnessValue::Real("(- (/ 1.0 3.0))".to_owned())),
+            Some(real("-1/3"))
+        );
+        for text in ["(/ 1 0)", "(/ 1 3) trailing", "(root-obj x 1)", "NaN"] {
+            assert!(witness_to_explicit_value(&op::WitnessValue::Real(text.to_owned())).is_none());
+        }
     }
 
     #[test]

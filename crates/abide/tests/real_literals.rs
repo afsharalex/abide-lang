@@ -5,6 +5,46 @@ const SOURCE: &str =
     include_str!("../../abide-verify/tests/fixtures/adversarial/exact_real_literals.ab");
 
 #[test]
+fn cli_exact_real_arithmetic_and_initialized_state_replay() {
+    for source in [
+        "system Numbers { x: real = 1.0 command step() { x' = x - 1.0 / 3.0 } }\nverify exact [depth: 1] { assume { let n = Numbers {} stutter } assert always (x == 1.0) }",
+        "system Numbers { ok: bool = true command step() { ok' = (0.3 - 0.2 != 0.1) } }\nverify exact [depth: 1] { assume { let n = Numbers {} stutter } assert always ok }",
+        "entity Cell { amount: real = 0.5 action step() { amount' = -amount } }\nsystem Numbers(cells: Store<Cell>) { command step(c: Cell) { c.step() } }\nverify exact [depth: 1] { assume { store cells: Cell[1] let n = Numbers { cells: cells } stutter } assert always (all c: Cell | c.amount >= 0.0) }",
+    ] {
+        for solver in ["z3", "cvc5"] {
+            let (report, status) = verify_report(source, solver);
+            assert!(!status.success(), "{report}");
+            assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+            let result = &report["results"][0];
+            assert_eq!(result["kind"], "counterexample", "{report}");
+            assert_eq!(result["replay"]["checked"], true, "{report}");
+            assert_eq!(result["replay"]["property_violated"], true, "{report}");
+            assert_eq!(result["replay"]["steps"], 1, "{report}");
+        }
+    }
+}
+
+#[test]
+fn cli_real_replay_resource_failure_is_not_checked() {
+    let (report, status) = verify_report(
+        "system Numbers { x: real = 100000000000000000000.0 command stay() {} }\nverify large [depth: 1] { assume { let n = Numbers {} stutter } assert always (x * x == 0.0) }",
+        "z3",
+    );
+    assert!(!status.success(), "{report}");
+    assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+    let result = &report["results"][0];
+    assert_eq!(result["kind"], "counterexample", "{report}");
+    assert_eq!(result["replay"]["checked"], false, "{report}");
+    assert!(
+        result["replay"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("resource limit"),
+        "{report}"
+    );
+}
+
+#[test]
 fn cli_mathematical_reals_report_algebraic_counterexamples_and_execution_limits() {
     let source = r"
 fn root_probe(x: real): bool
@@ -78,7 +118,7 @@ verify irrational [depth: 1] {
     assert!(result["replay"]["error"]
         .as_str()
         .unwrap()
-        .contains("unsupported explicit-state field"));
+        .contains("step parameters"));
     assert_eq!(
         report["numeric_semantics"]["real"]["domain"], "mathematical_reals",
         "{report}"
@@ -375,15 +415,8 @@ verify precision [depth: 1] {
             );
         }
         assert!(!exit_status.success(), "{report}");
-        // Real state fields remain outside the explicit replay domain.
-        assert_eq!(result["replay"]["checked"], false, "{report}");
-        assert!(
-            result["replay"]["error"]
-                .as_str()
-                .unwrap()
-                .contains("unsupported explicit-state field `x`"),
-            "{report}"
-        );
+        assert_eq!(result["replay"]["checked"], true, "{report}");
+        assert_eq!(result["replay"]["property_violated"], true, "{report}");
     }
 }
 

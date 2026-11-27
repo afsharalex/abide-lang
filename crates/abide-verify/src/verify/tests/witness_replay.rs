@@ -1,6 +1,106 @@
 use super::*;
 
 #[test]
+fn exact_real_replay_property_execution_error_is_not_success() {
+    let ir = lower_source_file("real_resource.ab", "system Numbers { x: real = 100000000000000000000.0 command stay() {} }\nverify large [depth: 1] { assume { let n = Numbers {} stutter } assert always (x * x == 0.0) }");
+    let state = op::State::builder()
+        .system_field(
+            "Numbers",
+            "x",
+            op::WitnessValue::Real("100000000000000000000".to_owned()),
+        )
+        .build();
+    let witness = op::OperationalWitness::counterexample(
+        op::Behavior::from_parts(vec![state], vec![]).unwrap(),
+    )
+    .unwrap();
+    let report = replay_counterexample_witness(&ir, &ir.verifies[0], &witness);
+    assert!(!report.checked && !report.property_violated, "{report:?}");
+    assert!(report.error.unwrap().contains("resource limit"));
+
+    let ir = lower_source_file("real_successor_resource.ab", "system Numbers { x: real = 1.0 command grow() { x' = 100000000000000000000.0 } }\nverify large [depth: 1] { assume { let n = Numbers {} stutter } assert always (x * x == 1.0) }");
+    let state = |x: &str| {
+        op::State::builder()
+            .system_field("Numbers", "x", op::WitnessValue::Real(x.to_owned()))
+            .build()
+    };
+    let transition = op::Transition::builder()
+        .atomic_step(
+            op::AtomicStep::builder(op::AtomicStepId::new("grow").unwrap(), "Numbers", "grow")
+                .build()
+                .unwrap(),
+        )
+        .build()
+        .unwrap();
+    let witness = op::OperationalWitness::counterexample(
+        op::Behavior::from_parts(
+            vec![state("1"), state("100000000000000000000")],
+            vec![transition],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let report = replay_counterexample_witness(&ir, &ir.verifies[0], &witness);
+    assert!(!report.checked && !report.property_violated, "{report:?}");
+    let error = report.error.unwrap();
+    assert!(
+        error.contains("after witness transition 0") && error.contains("resource limit"),
+        "{error}"
+    );
+}
+
+#[test]
+fn exact_real_replay_validates_initial_update_frame_and_property() {
+    let source = "system Numbers { x: real = 0.5 fixed: real = 7.0 command step() requires x > 0.0 { x' = x - 1.0 / 3.0 } }\nverify exact [depth: 1] { assume { let n = Numbers {} stutter } assert always (x == 0.5) }";
+    let ir = lower_source_file("real_replay.ab", source);
+    let state = |x: &str, fixed: &str| {
+        op::State::builder()
+            .system_field("Numbers", "x", op::WitnessValue::Real(x.to_owned()))
+            .system_field("Numbers", "fixed", op::WitnessValue::Real(fixed.to_owned()))
+            .build()
+    };
+    let transition = op::Transition::builder()
+        .atomic_step(
+            op::AtomicStep::builder(op::AtomicStepId::new("step").unwrap(), "Numbers", "step")
+                .build()
+                .unwrap(),
+        )
+        .build()
+        .unwrap();
+    for (initial, next, fixed, accepted) in [
+        ("0.5", "1/6", "7", true),
+        ("(/ 1.0 2.0)", "(/ 2.0 12.0)", "7.0", true),
+        ("0.25", "1/6", "7", false),
+        ("0.5", "0.2", "7", false),
+        ("0.5", "1/6", "8", false),
+        ("0.5", "(root-obj (+ (^ x 2) (- 2)) 2)", "7", false),
+    ] {
+        let witness = op::OperationalWitness::counterexample(
+            op::Behavior::from_parts(
+                vec![state(initial, "7.0"), state(next, fixed)],
+                vec![transition.clone()],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let replay = replay_counterexample_witness(&ir, &ir.verifies[0], &witness);
+        assert_eq!(
+            replay.checked, accepted,
+            "{initial}/{next}/{fixed}: {replay:?}"
+        );
+        assert_eq!(replay.property_violated, accepted, "{replay:?}");
+        if accepted {
+            let safe = lower_source_file(
+                "real_safe.ab",
+                &source.replace("assert always (x == 0.5)", "assert always (x >= 0.0)"),
+            );
+            let replay = replay_counterexample_witness(&safe, &safe.verifies[0], &witness);
+            assert!(replay.checked && !replay.property_violated, "{replay:?}");
+        }
+    }
+}
+
+#[test]
 fn owning_identity_smt_traces_replay_and_reject_identity_corruption() {
     use crate::verify::solver::{set_active_solver_family, SolverFamily};
     let ir = lower_source_file(

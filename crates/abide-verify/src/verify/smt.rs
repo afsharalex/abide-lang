@@ -1704,7 +1704,7 @@ fn coerce_dynamic(op: IRBinOp, dynamic: &Dynamic, other: &SmtValue) -> BinopResu
     }
 }
 
-/// Negate a boolean or apply unary minus to an int.
+/// Negate a boolean or apply unary minus to an integer or mathematical real.
 /// Accepts IR op names: `"OpNot"`, `"OpNeg"`.
 pub fn unop(op: &str, val: &SmtValue) -> Result<SmtValue, String> {
     let op = IRUnOp::try_from(op)?;
@@ -1718,6 +1718,10 @@ fn unop_typed(op: IRUnOp, val: &SmtValue) -> Result<SmtValue, String> {
             Ok(SmtValue::Bool(backend!(bool_not, b)))
         }
         IRUnOp::OpNeg => {
+            if let SmtValue::Real(real) = val {
+                let zero = backend!(real_val, 0, 1);
+                return Ok(SmtValue::Real(backend!(real_sub, &[&zero, real])));
+            }
             let i = val.as_int()?;
             Ok(SmtValue::Int(backend!(int_neg, i)))
         }
@@ -2608,6 +2612,19 @@ mod tests {
         assert!(seq_length_error.contains("cardinality"));
         let seq_empty_error = unop("OpSeqEmpty", &seq_data).expect_err("seq empty should reject");
         assert!(seq_empty_error.contains("length tracking"));
+    }
+
+    #[test]
+    fn real_negation_preserves_real_sort_and_exact_value() {
+        for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+            solver::set_active_solver_family(family).unwrap();
+            let value = real_val(1, 3);
+            let negated = unop("OpNeg", &value).expect("real negation");
+            assert!(matches!(negated, SmtValue::Real(_)));
+            assert_bool_value(binop("OpEq", &negated, &real_val(-1, 3)).unwrap(), true);
+            assert_bool_value(binop("OpEq", &negated, &real_val(1, 3)).unwrap(), false);
+        }
+        solver::set_active_solver_family(SolverFamily::Z3).unwrap();
     }
 
     #[test]

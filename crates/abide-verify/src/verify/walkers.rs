@@ -1637,6 +1637,27 @@ fn extract_witness_value_with_pool(
     ty: &IRType,
     pool: Option<&SlotPool>,
 ) -> Result<op::WitnessValue, String> {
+    // Entity parameters are typed pool-local slot indices, not owning
+    // identities and not opaque integer labels. Activity is checked at replay.
+    if let (IRType::Entity { name }, Some(pool)) = (ty, pool) {
+        let index = model
+            .eval(val.as_int()?, true)
+            .and_then(|value| value.as_integer())
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or_else(|| format!("invalid entity slot witness for `{name}`"))?;
+        if !pool
+            .pool_sizes
+            .get(name)
+            .is_some_and(|count| index < *count)
+        {
+            return Err(format!(
+                "entity slot witness `{name}#{index}` is outside the allocated pool"
+            ));
+        }
+        return Ok(op::WitnessValue::SlotRef(op::EntitySlotRef::new(
+            name, index,
+        )));
+    }
     match ty {
         IRType::Bool => match val {
             SmtValue::Bool(b) => model
@@ -2657,6 +2678,53 @@ mod tests {
                     ),
                     Ok(op::WitnessValue::BigInt(value))
                 );
+            }
+        }
+        set_active_solver_family(SolverFamily::Z3).unwrap();
+    }
+
+    #[test]
+    fn operational_entity_parameters_preserve_typed_slots() {
+        use crate::verify::solver::{set_active_solver_family, SolverFamily};
+        let ir = crate::verify::tests::lower_source_file(
+            "entity_param.ab",
+            "entity Cell { value: bool = false } entity Other { value: bool = false }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+            set_active_solver_family(family).unwrap();
+            let capacities = HashMap::from([("Cell".to_owned(), 2), ("Other".to_owned(), 1)]);
+            let pool = super::super::harness::create_slot_pool(&ir.entities, &capacities, 0);
+            let solver = AbideSolver::new();
+            assert_eq!(solver.check(), smt::SatResult::Sat);
+            let model = solver.get_model().unwrap();
+            for (name, count) in [("Cell", 2), ("Other", 1)] {
+                let ty = IRType::Entity {
+                    name: name.to_owned(),
+                };
+                for slot in 0..count {
+                    assert_eq!(
+                        extract_operational_witness_value(
+                            &model,
+                            &smt::int_val(slot),
+                            &vctx.variants,
+                            &ty,
+                            &pool
+                        )
+                        .unwrap(),
+                        op::WitnessValue::SlotRef(op::EntitySlotRef::new(name, slot as usize))
+                    );
+                }
+                for invalid in [-1, count, 99] {
+                    assert!(extract_operational_witness_value(
+                        &model,
+                        &smt::int_val(invalid),
+                        &vctx.variants,
+                        &ty,
+                        &pool
+                    )
+                    .is_err());
+                }
             }
         }
         set_active_solver_family(SolverFamily::Z3).unwrap();
