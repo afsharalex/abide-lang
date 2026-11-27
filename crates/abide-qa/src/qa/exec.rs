@@ -193,8 +193,62 @@ fn execute_query_detailed_with_env(
     }
 }
 
+/// Short QA selectors are convenient only when they identify one declaration.
+/// Qualified selectors never fall back to an unrelated module's bare suffix.
+fn canonical_structural_owner(model: &FlowModel, name: &str) -> Result<String, String> {
+    let owners: BTreeSet<_> = model
+        .entity_names
+        .iter()
+        .chain(model.systems.keys())
+        .collect();
+    if name.contains("::") || owners.iter().any(|owner| owner.as_str() == name) {
+        return Ok(name.to_owned());
+    }
+    let matches: Vec<_> = owners
+        .into_iter()
+        .filter(|owner| owner.rsplit("::").next() == Some(name))
+        .collect();
+    match matches.as_slice() {
+        [owner] => Ok((*owner).clone()),
+        [] => Ok(name.to_owned()),
+        _ => Err(format!(
+            "ambiguous QA owner `{name}`; use one of: {}",
+            matches
+                .iter()
+                .map(|owner| owner.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
 fn execute_query_core_with_env(model: &FlowModel, env: Option<&Env>, query: &Query) -> QueryResult {
-    match query {
+    let mut query = query.clone();
+    let owner = match &mut query {
+        Query::Reachable { entity, .. }
+        | Query::Path { entity, .. }
+        | Query::Terminal { entity, .. }
+        | Query::Initial { entity, .. }
+        | Query::Cycles { entity, .. }
+        | Query::Transitions { entity, .. }
+        | Query::Updates { entity, .. }
+        | Query::Invariants { entity }
+        | Query::Contracts { entity, .. }
+        | Query::Fsms { entity }
+        | Query::FsmTransitions { entity, .. }
+        | Query::FsmTerminalStates { entity, .. }
+        | Query::Events { entity, .. }
+        | Query::MatchCoverage { entity, .. } => Some(entity),
+        Query::CrossCalls { system } | Query::Deadlock { system } => Some(system),
+        _ => None,
+    };
+    if let Some(owner) = owner {
+        match canonical_structural_owner(model, owner) {
+            Ok(name) => *owner = name,
+            Err(message) => return QueryResult::Error(message),
+        }
+    }
+    match &query {
         Query::Reachable {
             entity,
             field,
@@ -3197,6 +3251,37 @@ mod tests {
                 outcome.result
             );
         }
+    }
+
+    #[test]
+    fn structural_queries_resolve_unique_short_owners_without_merging_modules() {
+        let mut model = commerce_model();
+        model.entity_names = vec!["Alpha::Order".to_owned()];
+        let query = |owner: &str| Query::Invariants {
+            entity: owner.to_owned(),
+        };
+        assert!(matches!(
+            execute_query(&model, &query("Order")),
+            QueryResult::NameList(_)
+        ));
+        assert!(matches!(
+            execute_query(&model, &query("Alpha::Order")),
+            QueryResult::NameList(_)
+        ));
+        assert!(matches!(
+            execute_query(&model, &query("Missing::Order")),
+            QueryResult::Error(_)
+        ));
+        model.entity_names.push("Beta::Order".to_owned());
+        for q in [query("Order"), Query::Not(Box::new(query("Order")))] {
+            assert!(
+                matches!(execute_query(&model, &q), QueryResult::Error(message) if message.contains("ambiguous"))
+            );
+        }
+        assert!(matches!(
+            execute_query(&model, &query("Alpha::Order")),
+            QueryResult::NameList(_)
+        ));
     }
 
     fn commerce_model() -> FlowModel {

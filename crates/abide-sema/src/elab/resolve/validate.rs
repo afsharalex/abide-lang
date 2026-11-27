@@ -247,7 +247,7 @@ fn walk_scene_when(when: &ESceneWhen, visit: &mut impl FnMut(&EExpr)) {
     }
 }
 
-fn walk_env_exprs(env: &Env, visit: &mut impl FnMut(&EExpr)) {
+pub(super) fn walk_env_exprs(env: &Env, visit: &mut impl FnMut(&EExpr)) {
     for verify in &env.verifies {
         for constraint in &verify.initial_constraints {
             walk_expr(constraint, visit);
@@ -387,7 +387,7 @@ fn walk_env_exprs(env: &Env, visit: &mut impl FnMut(&EExpr)) {
 /// - only explicit `saw Extern::command(args)` is allowed
 /// - unqualified `saw command(...)` is rejected
 /// - system-qualified `saw System::command(...)` is rejected
-/// - 3+ segment paths are rejected
+/// - the resolved target must name a known extern, including canonical module names
 /// - extern existence and arity are validated here
 pub(super) fn validate_saw_expressions(env: &mut Env, ctx: &super::Ctx) {
     let mut errors = Vec::new();
@@ -407,7 +407,7 @@ pub(super) fn validate_saw_expressions(env: &mut Env, ctx: &super::Ctx) {
         }
 
         if !sys.is_empty() {
-            if sys.contains("::") || !extern_names.contains(sys) {
+            if !extern_names.contains(sys) {
                 errors.push((crate::messages::SAW_EXTERN_QUALIFIED_ONLY.to_owned(), *sp));
             } else {
                 let key = (sys.clone(), evt.clone());
@@ -426,7 +426,11 @@ pub(super) fn validate_saw_expressions(env: &mut Env, ctx: &super::Ctx) {
     }
 
     let arities = ctx.event_arities.clone();
-    let extern_names: HashSet<String> = env.externs.keys().cloned().collect();
+    let extern_names: HashSet<String> = env
+        .externs
+        .values()
+        .map(|external| external.name.clone())
+        .collect();
     walk_env_exprs(env, &mut |expr| {
         validate_saw_expr(expr, &arities, &extern_names, &mut errors);
     });
@@ -440,6 +444,46 @@ pub(super) fn validate_saw_expressions(env: &mut Env, ctx: &super::Ctx) {
         err.span = sp;
         env.errors.push(err);
     }
+}
+
+/// Distinct nominal domains cannot be compared by erasing their identities.
+pub(super) fn validate_nominal_comparisons(env: &mut Env) {
+    fn nominal(ty: &Ty) -> Option<&Ty> {
+        match ty {
+            Ty::Alias(_, inner) | Ty::Refinement(inner, _) => nominal(inner),
+            Ty::Enum(..) | Ty::Record(..) | Ty::Newtype(..) | Ty::Entity(..) => Some(ty),
+            _ => None,
+        }
+    }
+    let mut errors = Vec::new();
+    walk_env_exprs(env, &mut |expr| {
+        if let EExpr::BinOp(
+            _,
+            crate::elab::types::BinOp::Eq | crate::elab::types::BinOp::NEq,
+            left,
+            right,
+            span,
+        ) = expr
+        {
+            let (left_ty, right_ty) = (left.ty(), right.ty());
+            if let (Some(left), Some(right)) = (nominal(&left_ty), nominal(&right_ty)) {
+                if !crate::elab::check::types_compatible(left, right) {
+                    let mut error = ElabError::new(
+                        ErrorKind::TypeMismatch,
+                        format!(
+                            "comparison type mismatch: {} and {} have distinct nominal identities",
+                            left.name(),
+                            right.name()
+                        ),
+                        "nominal comparison",
+                    );
+                    error.span = *span;
+                    errors.push(error);
+                }
+            }
+        }
+    });
+    env.errors.extend(errors);
 }
 
 /// validate that aggregate body types match
@@ -1328,7 +1372,7 @@ pub(super) fn validate_unresolved_types(env: &mut Env) {
         if env.types.contains_key(name) {
             continue;
         }
-        if env.entities.contains_key(name) {
+        if env.lookup_entity(name).is_some() {
             continue;
         }
         if env.aliases.contains_key(name) {
@@ -1835,6 +1879,13 @@ mod tests {
                 )),
                 ESceneWhen::Assume(EExpr::Saw(
                     bool_ty(),
+                    "Unknown::Gateway".to_owned(),
+                    "authorize".to_owned(),
+                    vec![],
+                    None,
+                )),
+                ESceneWhen::Assume(EExpr::Saw(
+                    bool_ty(),
                     "Gateway".to_owned(),
                     "authorize".to_owned(),
                     vec![],
@@ -1869,7 +1920,7 @@ mod tests {
                 .filter(|message| message.contains(crate::messages::SAW_EXTERN_QUALIFIED_ONLY))
                 .count()
                 >= 2,
-            "expected unqualified and multi-segment saw diagnostics, got {messages:?}"
+            "expected unqualified and unknown-boundary diagnostics; a known canonical module identity is valid, got {messages:?}"
         );
         assert!(
             messages

@@ -172,6 +172,9 @@ pub fn load_and_elaborate(paths: &[PathBuf]) -> Result<ElaboratedFiles, Vec<Diag
 
 pub fn lower_files(paths: &[PathBuf]) -> Result<LoweredFiles, Vec<Diagnostic>> {
     let elaborated = load_and_elaborate(paths)?;
+    if has_error_diagnostics(&elaborated.diagnostics) {
+        return Err(elaborated.diagnostics);
+    }
     let (ir_program, lower_diagnostics) = ir::lower(&elaborated.result);
     let mut diagnostics = DiagnosticSink::new();
     diagnostics.extend(elaborated.diagnostics.iter().cloned());
@@ -254,6 +257,23 @@ fn has_error_diagnostics(diagnostics: &[Diagnostic]) -> bool {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn lower_files_rejects_elaboration_errors_before_ir_invariants() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("invalid.ab");
+        std::fs::write(
+            &path,
+            "entity Cell { value: Missing = Missing { value: 1 } }",
+        )
+        .unwrap();
+        let diagnostics = lower_files(&[path])
+            .err()
+            .expect("invalid types must be rejected");
+        assert!(diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("unknown type")));
+    }
 
     #[test]
     fn parse_file_exposes_shared_diagnostics_with_file_tag() {

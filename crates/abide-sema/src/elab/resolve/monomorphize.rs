@@ -150,7 +150,7 @@ pub(super) fn resolve_nested_generics(
                 .collect();
             if let Some(gdef) = generic_types.get(n.as_str()) {
                 if resolved_args.len() == gdef.type_params.len() {
-                    let mono_name = format_mono_name(n, &resolved_args);
+                    let mono_name = format_mono_name(&gdef.name, &resolved_args);
                     // Register if not already done
                     if !registered.contains(&mono_name) && !types.contains_key(&mono_name) {
                         registered.insert(mono_name.clone());
@@ -394,7 +394,7 @@ pub(super) fn monomorphize_generics(env: &mut Env) {
                 continue;
             }
             // Monomorphize
-            let mono_name = format_mono_name(name, args);
+            let mono_name = format_mono_name(&gdef.name, args);
             if registered.contains(&mono_name) || env.types.contains_key(&mono_name) {
                 continue;
             }

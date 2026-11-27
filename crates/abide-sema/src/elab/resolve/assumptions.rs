@@ -170,6 +170,35 @@ pub(super) fn resolve_assumption_sets(env: &mut Env) {
         }
     }
 
+    // Surface aliases must not become distinct or missing fairness events in
+    // the executable relation. Preserve the canonical system identity in IR.
+    let canonicalize = |set: &mut super::super::types::AssumptionSet| {
+        for events in [&mut set.weak_fair, &mut set.strong_fair, &mut set.per_tuple] {
+            *events = std::mem::take(events)
+                .into_iter()
+                .map(|mut event| {
+                    if let Some(system) = env.aliases.get(&event.system) {
+                        event.system.clone_from(system);
+                    }
+                    event
+                })
+                .collect();
+        }
+        set.normalize();
+    };
+    for verify in &mut env.verifies {
+        canonicalize(&mut verify.assumption_set);
+    }
+    for theorem in &mut env.theorems {
+        canonicalize(&mut theorem.assumption_set);
+    }
+    for lemma in &mut env.lemmas {
+        canonicalize(&mut lemma.assumption_set);
+    }
+    for under in &mut env.under_blocks {
+        canonicalize(&mut under.resolved_set);
+    }
+
     for err in new_errors {
         env.errors.push(err);
     }

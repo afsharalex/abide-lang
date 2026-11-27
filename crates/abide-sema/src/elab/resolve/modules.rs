@@ -1,6 +1,7 @@
-//! Preserve lexical function/constant identity across module imports.
+//! Preserve declaration identity and lexical scope across module imports.
 use super::{resolve_all_types, resolve_expr, resolve_fn, resolve_use_declarations, Ctx, Env};
-use crate::elab::types::{EConst, EExpr, EFn, Ty};
+use crate::elab::env::DeclKind;
+use crate::elab::types::{EConst, EExpr, EFn, EPred, EProp, Ty};
 use std::collections::{BTreeSet, HashMap};
 
 fn canonical_name(module: Option<&str>, name: &str, root: Option<&str>) -> String {
@@ -11,6 +12,20 @@ fn canonical_name(module: Option<&str>, name: &str, root: Option<&str>) -> Strin
 }
 
 pub(super) fn canonicalize_declarations(env: &mut Env, root: Option<&str>) {
+    // Keep local lookup keys for declaration checks, but expose canonical
+    // identities to expressions and IR lowering.
+    for (local, name) in env
+        .entities
+        .iter()
+        .map(|(key, e)| (key, &e.name))
+        .chain(env.systems.iter().map(|(key, s)| (key, &s.name)))
+        .chain(env.externs.iter().map(|(key, e)| (key, &e.name)))
+        .chain(env.interfaces.iter().map(|(key, i)| (key, &i.name)))
+    {
+        if local != name {
+            env.aliases.insert(local.clone(), name.clone());
+        }
+    }
     for (local, mut function) in std::mem::take(&mut env.fns) {
         let name = canonical_name(function.module.as_deref(), &function.name, root);
         if local != name {
@@ -35,6 +50,24 @@ pub(super) fn canonicalize_declarations(env: &mut Env, root: Option<&str>) {
         constant.name.clone_from(&name);
         env.consts.insert(name, constant);
     }
+    macro_rules! canonicalize {
+        ($map:ident, $kind:ident) => {
+            for (local, mut declaration) in std::mem::take(&mut env.$map) {
+                let module = env.defining_module(DeclKind::$kind, &local);
+                let name = canonical_name(module, &declaration.name, root);
+                if let Some(origin) = env.origins.remove(&(DeclKind::$kind, local.clone())) {
+                    env.origins.insert((DeclKind::$kind, name.clone()), origin);
+                }
+                if local != name {
+                    env.aliases.insert(local, name.clone());
+                }
+                declaration.name.clone_from(&name);
+                env.$map.insert(name, declaration);
+            }
+        };
+    }
+    canonicalize!(preds, Pred);
+    canonicalize!(props, Prop);
 }
 
 fn context_for_module(env: &mut Env, module: &str) -> Ctx {
@@ -48,9 +81,28 @@ fn context_for_module(env: &mut Env, module: &str) -> Ctx {
     ctx
 }
 
+pub(super) fn declaration_contexts(env: &mut Env) -> HashMap<String, Ctx> {
+    let modules: BTreeSet<_> = env
+        .origins
+        .values()
+        // abide-audit: allow-silent-fallback -- unqualified declarations use the root context; only foreign modules need separate contexts
+        .filter_map(|key| key.rsplit_once("::").map(|(module, _)| module.to_owned()))
+        .filter(|module| Some(module.as_str()) != env.module_name.as_deref())
+        .collect();
+    modules
+        .into_iter()
+        .map(|module| {
+            let ctx = context_for_module(env, &module);
+            (module, ctx)
+        })
+        .collect()
+}
+
 enum Declaration {
     Function(EFn),
     Constant(EConst),
+    Predicate(EPred, Option<String>),
+    Property(EProp, Option<String>),
 }
 
 impl Declaration {
@@ -58,6 +110,7 @@ impl Declaration {
         match self {
             Self::Function(f) => f.module.as_deref(),
             Self::Constant(c) => c.module.as_deref(),
+            Self::Predicate(_, module) | Self::Property(_, module) => module.as_deref(),
         }
     }
 
@@ -86,23 +139,94 @@ impl Declaration {
                 c.body = resolve_expr(ctx, &HashMap::new(), &c.body);
                 super::validate::walk_expr(&c.body, &mut visit);
             }
+            Self::Predicate(p, _) => {
+                let (params, bound) = super::resolve_params_lr(ctx, &p.params, HashMap::new());
+                p.params = params;
+                p.body = resolve_expr(ctx, &bound, &p.body);
+                super::validate::walk_expr(&p.body, &mut visit);
+                for (_, ty) in &p.params {
+                    walk_refinements(ty, &mut visit);
+                }
+            }
+            Self::Property(p, _) => {
+                if let Some(target) = &mut p.target {
+                    *target = ctx.canonical_name(target).to_owned();
+                }
+                let empty = HashMap::new();
+                let bound = p
+                    .target
+                    .as_ref()
+                    .and_then(|target| ctx.system_state.get(target))
+                    .unwrap_or(&empty);
+                p.body = resolve_expr(ctx, bound, &p.body);
+                super::validate::walk_expr(&p.body, &mut visit);
+            }
         }
         dependencies
     }
 }
 
+fn materialize(env: &mut Env, name: &str) {
+    if let Some(mut f) = env.qualified_function(name).cloned() {
+        f.name = name.to_owned();
+        env.fns.entry(name.to_owned()).or_insert(f);
+    } else if let Some(mut c) = env.qualified_constant(name).cloned() {
+        c.name = name.to_owned();
+        env.consts.entry(name.to_owned()).or_insert(c);
+    } else if let Some(mut p) = env.qualified_predicate(name).cloned() {
+        p.name = name.to_owned();
+        env.preds.entry(name.to_owned()).or_insert(p);
+        env.origins
+            .insert((DeclKind::Pred, name.to_owned()), name.to_owned());
+    } else if let Some(mut p) = env.qualified_property(name).cloned() {
+        p.name = name.to_owned();
+        env.props.entry(name.to_owned()).or_insert(p);
+        env.origins
+            .insert((DeclKind::Prop, name.to_owned()), name.to_owned());
+    }
+}
+
 pub(super) fn resolve_functions(env: &mut Env, root_ctx: &Ctx) {
-    let mut pending: BTreeSet<String> = env.fns.keys().chain(env.consts.keys()).cloned().collect();
+    let mut pending: BTreeSet<String> = env
+        .fns
+        .keys()
+        .chain(env.consts.keys())
+        .chain(env.preds.keys())
+        .chain(env.props.keys())
+        .cloned()
+        .collect();
+    // Entity/system bodies have already been resolved in their defining scopes.
+    // Pull in the private helpers referenced there, as for function dependencies.
+    super::validate::walk_env_exprs(env, &mut |expr| {
+        if let EExpr::Var(_, name, _) = expr {
+            if name.contains("::") {
+                pending.insert(name.clone());
+            }
+        }
+    });
     let mut complete = BTreeSet::new();
     let mut contexts = HashMap::new();
     while let Some(name) = pending.pop_first() {
         if !complete.insert(name.clone()) {
             continue;
         }
-        let mut declaration = if let Some(function) = env.fns.remove(&name) {
-            Declaration::Function(function)
-        } else if let Some(constant) = env.consts.remove(&name) {
-            Declaration::Constant(constant)
+        materialize(env, &name);
+        let mut declaration = if let Some(f) = env.fns.remove(&name) {
+            Declaration::Function(f)
+        } else if let Some(c) = env.consts.remove(&name) {
+            Declaration::Constant(c)
+        } else if let Some(p) = env.preds.remove(&name) {
+            Declaration::Predicate(
+                p,
+                env.defining_module(DeclKind::Pred, &name)
+                    .map(str::to_owned),
+            )
+        } else if let Some(p) = env.props.remove(&name) {
+            Declaration::Property(
+                p,
+                env.defining_module(DeclKind::Prop, &name)
+                    .map(str::to_owned),
+            )
         } else {
             continue;
         };
@@ -112,30 +236,19 @@ pub(super) fn resolve_functions(env: &mut Env, root_ctx: &Ctx) {
                 .or_insert_with(|| context_for_module(env, module)),
             _ => root_ctx,
         };
-        let dependencies = declaration.resolve(ctx);
+        pending.extend(declaration.resolve(ctx));
         match declaration {
-            Declaration::Function(function) => {
-                env.fns.insert(name, function);
+            Declaration::Function(f) => {
+                env.fns.insert(name, f);
             }
-            Declaration::Constant(constant) => {
-                env.consts.insert(name, constant);
+            Declaration::Constant(c) => {
+                env.consts.insert(name, c);
             }
-        }
-        for dependency in dependencies {
-            if complete.contains(&dependency)
-                || env.fns.contains_key(&dependency)
-                || env.consts.contains_key(&dependency)
-            {
-                continue;
+            Declaration::Predicate(p, _) => {
+                env.preds.insert(name, p);
             }
-            if let Some(mut function) = env.qualified_function(&dependency).cloned() {
-                function.name.clone_from(&dependency);
-                env.fns.insert(dependency.clone(), function);
-                pending.insert(dependency);
-            } else if let Some(mut constant) = env.qualified_constant(&dependency).cloned() {
-                constant.name.clone_from(&dependency);
-                env.consts.insert(dependency.clone(), constant);
-                pending.insert(dependency);
+            Declaration::Property(p, _) => {
+                env.props.insert(name, p);
             }
         }
     }

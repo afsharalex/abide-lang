@@ -1046,7 +1046,7 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
                 })
                 .cloned()
                 .unwrap_or_else(|| Ty::Named(s.clone()));
-            EExpr::Qual(ty, s.clone(), n.clone(), *sp)
+            EExpr::Qual(ty, ctx.canonical_type_scope(s).to_owned(), n.clone(), *sp)
         }
         EExpr::TupleLit(_ty, es, sp) => {
             let resolved_items: Vec<EExpr> =
@@ -2441,8 +2441,20 @@ mod tests {
                 &Ty::Named("Commerce::Status".to_owned()),
                 &EExpr::Qual(Ty::Error, "Status".to_owned(), "Open".to_owned(), None),
             )
+            .is_none(),
+            "a bare suffix alone must not select a module-qualified enum"
+        );
+        env.types
+            .insert("Status".to_owned(), env.types["Commerce::Status"].clone());
+        let imported_ctx = Ctx::from_env(&env);
+        assert!(
+            expected_constructor_call(
+                &imported_ctx,
+                &Ty::Named("Commerce::Status".to_owned()),
+                &EExpr::Qual(Ty::Error, "Status".to_owned(), "Open".to_owned(), None)
+            )
             .is_some(),
-            "bare qualified scope should match a module-qualified enum name"
+            "an actual imported type resolves to its defining identity"
         );
     }
 
@@ -2708,6 +2720,19 @@ mod tests {
             matches!(&resolved, EExpr::Saw(_, sys, _, _, _) if sys == "Gateway::authorize"),
             "multi-segment saw paths should be preserved for validation, got {resolved:?}"
         );
+    }
+
+    #[test]
+    fn comparison_constructor_retains_a_distinct_qualified_identity() {
+        let ctx = Ctx::from_env(&Env::new());
+        let local = Ty::Enum("Token".to_owned(), vec!["Good".to_owned()]);
+        let foreign = Ty::Enum("Library::Token".to_owned(), vec!["Good".to_owned()]);
+        let result = resolve_comparison_ctor_from_context(
+            &ctx,
+            EExpr::Qual(local, "Token".to_owned(), "Good".to_owned(), None),
+            &foreign,
+        );
+        assert_eq!(result.ty().name(), "Token");
     }
 
     #[test]

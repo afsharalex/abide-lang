@@ -836,7 +836,7 @@ mod tests {
         assert!(
             model
                 .field_graph_meta
-                .contains_key(&("Ticket".to_owned(), "status".to_owned())),
+                .contains_key(&("QAValidateMulti::Ticket".to_owned(), "status".to_owned())),
             "{model:#?}"
         );
     }
@@ -870,13 +870,13 @@ mod tests {
         assert!(
             model
                 .field_graph_meta
-                .contains_key(&("Product".to_owned(), "status".to_owned())),
+                .contains_key(&("Catalog::Product".to_owned(), "status".to_owned())),
             "{model:#?}"
         );
         assert!(
             model
                 .field_graph_meta
-                .contains_key(&("Ticket".to_owned(), "status".to_owned())),
+                .contains_key(&("Support::Ticket".to_owned(), "status".to_owned())),
             "{model:#?}"
         );
     }

@@ -104,8 +104,13 @@ class Suite:
             raise RuntimeError(f"{label}: unexpected diagnostics: {report['diagnostics']}")
         actual = {}
         for result in report["results"]:
-            # Canonical imported function names acquire a module prefix.
-            name = result["name"].split("::")[-1]
+            # Imported definitions retain module identity; synthetic properties
+            # also retain their result-kind prefix after shortening the name.
+            raw_name = result["name"]
+            if raw_name.startswith("prop_"):
+                name = "prop_" + raw_name[len("prop_"):].split("::")[-1]
+            else:
+                name = raw_name.split("::")[-1]
             if name in actual:
                 raise RuntimeError(f"{label}: duplicate result name {name}")
             actual[name] = result["kind"]

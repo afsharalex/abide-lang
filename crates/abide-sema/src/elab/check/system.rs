@@ -77,7 +77,9 @@ pub(super) fn check_system(env: &Env, system: &ESystem) -> Vec<ElabError> {
                     .unwrap_or(crate::span::Span { start: 0, end: 0 }),
             ));
         }
-        if !env.externs.contains_key(dep) {
+        if !env.externs.contains_key(dep)
+            && !env.externs.values().any(|external| external.name == *dep)
+        {
             errors.push(
                 ElabError::with_span(
                     ErrorKind::UndefinedRef,
@@ -458,7 +460,7 @@ pub(super) fn check_system(env: &Env, system: &ESystem) -> Vec<ElabError> {
             // Validate instance handle exists as a let binding.
             if let Some(sys_type) = let_binding_systems.get(node.instance.as_str()) {
                 // Validate command exists on the bound system.
-                if let Some(bound_sys) = env.systems.get(*sys_type) {
+                if let Some(bound_sys) = env.lookup_system(sys_type) {
                     if let Some(cmd) = bound_sys.commands.iter().find(|c| c.name == node.command) {
                         // Validate argument arity and types.
                         if node.args.len() == cmd.params.len() {
@@ -716,7 +718,7 @@ fn check_interface_conformance(
     let Some(interface_name) = target.implements else {
         return true;
     };
-    let Some(interface) = env.interfaces.get(interface_name) else {
+    let Some(interface) = env.lookup_interface(interface_name) else {
         let message = format!(
             "{} {} implements unknown interface `{interface_name}`",
             target.decl_kind, target.decl_name
@@ -1185,7 +1187,7 @@ fn validate_command_actions(
                 }
             }
             EEventAction::Create(entity_name, _, fields) => {
-                if let Some(entity) = ctx.env.entities.get(entity_name) {
+                if let Some(entity) = ctx.env.lookup_entity(entity_name) {
                     for (name, value) in fields {
                         if entity
                             .fields
@@ -1206,14 +1208,14 @@ fn validate_command_actions(
 }
 
 fn command_return_type<'a>(env: &'a Env, target: &str, command: &str) -> Option<&'a Ty> {
-    if let Some(system) = env.systems.get(target) {
+    if let Some(system) = env.lookup_system(target) {
         return system
             .commands
             .iter()
             .find(|candidate| candidate.name == command)
             .and_then(|candidate| candidate.return_type.as_ref());
     }
-    env.externs.get(target).and_then(|ext| {
+    env.lookup_extern(target).and_then(|ext| {
         ext.commands
             .iter()
             .find(|candidate| candidate.name == command)
@@ -1228,8 +1230,8 @@ fn validate_crosscall_target(
     args: &[EExpr],
     errors: &mut Vec<ElabError>,
 ) {
-    let is_system = ctx.env.systems.contains_key(target);
-    let is_extern = ctx.env.externs.contains_key(target);
+    let is_system = ctx.env.lookup_system(target).is_some();
+    let is_extern = ctx.env.lookup_extern(target).is_some();
     let span = ctx
         .fallback_span
         .unwrap_or(crate::span::Span { start: 0, end: 0 });
@@ -1258,7 +1260,7 @@ fn validate_crosscall_target(
             return;
         }
 
-        if let Some(ext) = ctx.env.externs.get(target) {
+        if let Some(ext) = ctx.env.lookup_extern(target) {
             match ext.commands.iter().find(|c| c.name == command) {
                 Some(cmd) => {
                     if cmd.params.len() != args.len() {
@@ -1283,7 +1285,7 @@ fn validate_crosscall_target(
             }
         }
     } else if is_system {
-        if let Some(target_sys) = ctx.env.systems.get(target) {
+        if let Some(target_sys) = ctx.env.lookup_system(target) {
             if let Some(cmd) = target_sys.commands.iter().find(|cmd| cmd.name == *command) {
                 if cmd.params.len() != args.len() {
                     errors.push(ElabError::with_span(
@@ -1449,7 +1451,7 @@ fn validate_proc_dep_cond(
                     if let Some(node) = source_node {
                         if let Some(sys_type) = ctx.let_binding_systems.get(node.instance.as_str())
                         {
-                            if let Some(bound_sys) = ctx.env.systems.get(*sys_type) {
+                            if let Some(bound_sys) = ctx.env.lookup_system(sys_type) {
                                 if let Some(cmd) =
                                     bound_sys.commands.iter().find(|c| c.name == node.command)
                                 {

@@ -38,6 +38,8 @@ pub(super) struct Ctx {
     types: HashMap<String, Ty>,
     functions: HashMap<String, Ty>,
     constants: HashMap<String, Ty>,
+    system_state: HashMap<String, HashMap<String, Ty>>,
+    command_returns: HashMap<(String, String), Ty>,
     entities: HashMap<String, crate::elab::types::EEntity>,
     /// Map from entity key (possibly alias) → canonical entity name.
     /// Used by `resolve_ty` to create `Ty::Entity` with canonical names.
@@ -59,7 +61,12 @@ impl Ctx {
         let entity_canonical: HashMap<String, String> = env
             .entities
             .iter()
-            .map(|(key, entity)| (key.clone(), entity.name.clone()))
+            .flat_map(|(key, entity)| {
+                [
+                    (key.clone(), entity.name.clone()),
+                    (entity.name.clone(), entity.name.clone()),
+                ]
+            })
             .collect();
         let mut event_arities = HashMap::new();
         for ext in env.externs.values() {
@@ -69,8 +76,19 @@ impl Ctx {
         }
         let mut ctx = Self {
             constants: HashMap::new(),
+            system_state: HashMap::new(),
+            command_returns: HashMap::new(),
             unresolved_scope: None,
-            types: env.types.clone(),
+            types: env
+                .types
+                .iter()
+                .flat_map(|(key, ty)| {
+                    [
+                        (key.clone(), ty.clone()),
+                        (ty.name().to_owned(), ty.clone()),
+                    ]
+                })
+                .collect(),
             functions: env
                 .fns
                 .iter()
@@ -88,13 +106,45 @@ impl Ctx {
                     )
                 })
                 .collect(),
-            entities: env.entities.clone(),
+            entities: env
+                .entities
+                .iter()
+                .flat_map(|(key, entity)| {
+                    [
+                        (key.clone(), entity.clone()),
+                        (entity.name.clone(), entity.clone()),
+                    ]
+                })
+                .collect(),
             entity_canonical,
             aliases: env.aliases.clone(),
             variant_fields: env.variant_fields.clone(),
             event_arities,
-            generic_types: env.generic_types.clone(),
+            generic_types: env
+                .generic_types
+                .iter()
+                .flat_map(|(key, definition)| {
+                    [
+                        (key.clone(), definition.clone()),
+                        (definition.name.clone(), definition.clone()),
+                    ]
+                })
+                .collect(),
         };
+        for (name, pred) in &env.preds {
+            let ty = pred
+                .params
+                .iter()
+                .rev()
+                .fold(Ty::Builtin(BuiltinTy::Bool), |result, (_, param)| {
+                    Ty::Fn(Box::new(ctx.resolve_ty(param)), Box::new(result))
+                });
+            ctx.functions.insert(name.clone(), ty);
+        }
+        for name in env.props.keys() {
+            ctx.functions
+                .insert(name.clone(), Ty::Builtin(BuiltinTy::Bool));
+        }
         // Infer value sorts without evaluating constants or expanding execution
         // support. At most one dependency edge is propagated per pass. Cycles
         // retain poison and are still rejected by constant expansion downstream.
@@ -111,11 +161,55 @@ impl Ctx {
                 .collect();
             ctx.constants = inferred;
         }
+        for (owner, commands) in env
+            .systems
+            .values()
+            .map(|system| (&system.name, &system.commands))
+            .chain(
+                env.externs
+                    .values()
+                    .map(|external| (&external.name, &external.commands)),
+            )
+        {
+            for command in commands {
+                if let Some(ty) = &command.return_type {
+                    ctx.command_returns
+                        .insert((owner.clone(), command.name.clone()), ctx.resolve_ty(ty));
+                }
+            }
+        }
+        for system in env.systems.values() {
+            let mut state: HashMap<_, _> = system
+                .fields
+                .iter()
+                .map(|field| (field.name.clone(), ctx.resolve_ty(&field.ty)))
+                .collect();
+            for store in &system.store_params {
+                state.insert(
+                    store.name.clone(),
+                    ctx.resolve_ty(&Ty::Store(store.entity_type.clone())),
+                );
+            }
+            ctx.system_state.insert(system.name.clone(), state);
+        }
         ctx
     }
 
     fn resolve_ty(&self, ty: &Ty) -> Ty {
         resolve_ty(&self.types, &self.entity_canonical, &self.generic_types, ty)
+    }
+
+    fn canonical_type_scope<'a>(&'a self, name: &'a str) -> &'a str {
+        if let Some(ty) = self.types.get(name) {
+            let mut ty = ty;
+            while let Ty::Alias(_, inner) | Ty::Refinement(inner, _) = ty {
+                ty = inner;
+            }
+            return ty.name();
+        }
+        self.generic_types
+            .get(name)
+            .map_or(name, |definition| definition.name.as_str())
     }
 
     /// Resolve an alias to its canonical name, or return the name as-is.
@@ -224,8 +318,6 @@ pub fn resolve(env: &mut Env) {
     resolve_entities(env, &ctx);
     resolve_systems(env, &ctx);
     resolve_externs(env, &ctx);
-    resolve_preds(env, &ctx);
-    resolve_props(env, &ctx);
     resolve_verifies(env, &ctx);
     resolve_scenes(env, &ctx);
     resolve_theorems(env, &ctx);
@@ -250,6 +342,7 @@ pub fn resolve(env: &mut Env) {
     // validate aggregate body types —
     // count body must be bool, sum/product/min/max body must be numeric.
     validate_aggregate_bodies(env);
+    validate::validate_nominal_comparisons(env);
 
     // validate source-less set comprehensions over non-enumerable domains.
     validate_set_comprehension_sources(env);
@@ -325,7 +418,7 @@ fn validate_store_binding_bounds(
     errors: &mut Vec<ElabError>,
 ) {
     for binding in let_bindings {
-        let Some(system) = env.systems.get(&binding.system_type) else {
+        let Some(system) = env.lookup_system(&binding.system_type) else {
             continue;
         };
         for (param_name, store_name) in &binding.store_bindings {
@@ -373,7 +466,7 @@ fn validate_store_param_binding_bounds(system: &ESystem, env: &Env, errors: &mut
     }
 
     for binding in &system.let_bindings {
-        let Some(child_system) = env.systems.get(&binding.system_type) else {
+        let Some(child_system) = env.lookup_system(&binding.system_type) else {
             continue;
         };
         for (child_param_name, parent_param_name) in &binding.store_bindings {
@@ -1693,6 +1786,7 @@ fn resolve_ty(
     ty: &Ty,
 ) -> Ty {
     match ty {
+        Ty::Entity(n) => Ty::Entity(entities.get(n).cloned().unwrap_or_else(|| n.clone())),
         Ty::Named(n) => {
             if let Some(t) = types.get(n.as_str()) {
                 t.clone()
@@ -1718,7 +1812,7 @@ fn resolve_ty(
             // if this names a generic enum, monomorphize
             if let Some(gdef) = generic_types.get(n.as_str()) {
                 if resolved_args.len() == gdef.type_params.len() {
-                    let mono_name = format_mono_name(n, &resolved_args);
+                    let mono_name = format_mono_name(&gdef.name, &resolved_args);
                     // If already registered from pre-pass, use it
                     if let Some(t) = types.get(&mono_name) {
                         return t.clone();
@@ -1775,7 +1869,14 @@ fn resolve_ty(
 // ── Entity resolution ────────────────────────────────────────────────
 
 fn resolve_entities(env: &mut Env, ctx: &Ctx) {
-    for entity in env.entities.values_mut() {
+    let contexts = modules::declaration_contexts(env);
+    let origins = env.origins.clone();
+    for (local, entity) in &mut env.entities {
+        let ctx = origins
+            .get(&(super::env::DeclKind::Entity, local.clone()))
+            .and_then(|key| key.rsplit_once("::"))
+            .and_then(|(module, _)| contexts.get(module))
+            .unwrap_or(ctx);
         for field in &mut entity.fields {
             field.ty = ctx.resolve_ty(&field.ty);
             match &mut field.default {
@@ -1793,6 +1894,13 @@ fn resolve_entities(env: &mut Env, ctx: &Ctx) {
                     *e = resolve_expr(ctx, &HashMap::new(), e);
                 }
                 None => {}
+            }
+        }
+        for fsm in &mut entity.fsm_decls {
+            if let Some(field) = entity.fields.iter().find(|field| field.name == fsm.field) {
+                if let Ty::Enum(name, _) = unwrap_alias_ty(&field.ty) {
+                    fsm.enum_name.clone_from(name);
+                }
             }
         }
         let entity_bound: HashMap<String, Ty> = entity
@@ -1834,7 +1942,26 @@ fn resolve_entities(env: &mut Env, ctx: &Ctx) {
 // ── System resolution ────────────────────────────────────────────────
 
 fn resolve_systems(env: &mut Env, ctx: &Ctx) {
-    for system in env.systems.values_mut() {
+    let contexts = modules::declaration_contexts(env);
+    let origins = env.origins.clone();
+    for (local, system) in &mut env.systems {
+        let ctx = origins
+            .get(&(super::env::DeclKind::System, local.clone()))
+            .and_then(|key| key.rsplit_once("::"))
+            .and_then(|(module, _)| contexts.get(module))
+            .unwrap_or(ctx);
+        for store in &mut system.store_params {
+            store.entity_type = ctx.canonical_name(&store.entity_type).to_owned();
+        }
+        for binding in &mut system.let_bindings {
+            binding.system_type = ctx.canonical_name(&binding.system_type).to_owned();
+        }
+        for dependency in &mut system.deps {
+            *dependency = ctx.canonical_name(dependency).to_owned();
+        }
+        if let Some(interface) = &mut system.implements {
+            *interface = ctx.canonical_name(interface).to_owned();
+        }
         // resolve system flat state field types and defaults
         for field in &mut system.fields {
             field.ty = ctx.resolve_ty(&field.ty);
@@ -1855,6 +1982,13 @@ fn resolve_systems(env: &mut Env, ctx: &Ctx) {
                 None => {}
             }
         }
+        for fsm in &mut system.fsm_decls {
+            if let Some(field) = system.fields.iter().find(|field| field.name == fsm.field) {
+                if let Ty::Enum(name, _) = unwrap_alias_ty(&field.ty) {
+                    fsm.enum_name.clone_from(name);
+                }
+            }
+        }
         let system_bound = system_expr_bound(ctx, system);
         for derived in &mut system.derived_fields {
             derived.body = resolve_expr(ctx, &system_bound, &derived.body);
@@ -1872,7 +2006,7 @@ fn resolve_systems(env: &mut Env, ctx: &Ctx) {
             }
         }
         for step in &mut system.actions {
-            let (resolved_params, step_bound) =
+            let (resolved_params, mut step_bound) =
                 resolve_params_lr(ctx, &step.params, system_bound.clone());
             step.params = resolved_params;
             step.requires = step
@@ -1880,11 +2014,7 @@ fn resolve_systems(env: &mut Env, ctx: &Ctx) {
                 .iter()
                 .map(|e| resolve_expr(ctx, &step_bound, e))
                 .collect();
-            step.body = step
-                .body
-                .iter()
-                .map(|ea| resolve_event_action(ctx, &step_bound, ea))
-                .collect();
+            step.body = resolve_event_actions(ctx, &mut step_bound, &step.body);
             // resolve action return expression
             if let Some(ref mut re) = step.return_expr {
                 *re = resolve_expr(ctx, &step_bound, re);
@@ -1935,11 +2065,52 @@ fn system_expr_bound(ctx: &Ctx, system: &ESystem) -> HashMap<String, Ty> {
             .unwrap_or_else(|| store.entity_type.clone());
         bound.insert(store.name.clone(), Ty::Store(entity));
     }
+    for binding in &system.let_bindings {
+        bound.insert(binding.name.clone(), Ty::Named(binding.system_type.clone()));
+    }
+    for derived in &system.derived_fields {
+        bound.insert(derived.name.clone(), ctx.resolve_ty(&derived.ty));
+    }
+    for pred in &system.preds {
+        let ty = pred
+            .params
+            .iter()
+            .rev()
+            .fold(Ty::Builtin(BuiltinTy::Bool), |result, (_, param)| {
+                Ty::Fn(Box::new(ctx.resolve_ty(param)), Box::new(result))
+            });
+        bound.insert(pred.name.clone(), ty);
+    }
+    // System-local queries are lexical members, not unresolved module names.
+    // Infer their result sorts while retaining poison for recursive cycles.
+    for query in &system.queries {
+        bound.insert(query.name.clone(), Ty::Error);
+    }
+    for _ in 0..system.queries.len() {
+        for query in &system.queries {
+            let (params, query_bound) = resolve_params_lr(ctx, &query.params, bound.clone());
+            let result = resolve_expr(ctx, &query_bound, &query.body).ty();
+            let ty = params.iter().rev().fold(result, |result, (_, param)| {
+                Ty::Fn(Box::new(param.clone()), Box::new(result))
+            });
+            bound.insert(query.name.clone(), ty);
+        }
+    }
     bound
 }
 
 fn resolve_externs(env: &mut Env, ctx: &Ctx) {
-    for ext in env.externs.values_mut() {
+    let contexts = modules::declaration_contexts(env);
+    let origins = env.origins.clone();
+    for (local, ext) in &mut env.externs {
+        let ctx = origins
+            .get(&(super::env::DeclKind::Extern, local.clone()))
+            .and_then(|key| key.rsplit_once("::"))
+            .and_then(|(module, _)| contexts.get(module))
+            .unwrap_or(ctx);
+        if let Some(interface) = &mut ext.implements {
+            *interface = ctx.canonical_name(interface).to_owned();
+        }
         let mut command_bindings = HashMap::new();
         for cmd in &mut ext.commands {
             let (resolved_params, bound) = resolve_params_lr(ctx, &cmd.params, HashMap::new());
@@ -1978,6 +2149,36 @@ fn resolve_externs(env: &mut Env, ctx: &Ctx) {
     }
 }
 
+/// Each call-result binder is visible to subsequent actions in its own block.
+/// Nested choices, iterations and match arms get independent lexical scopes.
+fn resolve_event_actions(
+    ctx: &Ctx,
+    bound: &mut HashMap<String, Ty>,
+    actions: &[EEventAction],
+) -> Vec<EEventAction> {
+    actions
+        .iter()
+        .map(|action| {
+            let resolved = resolve_event_action(ctx, bound, action);
+            if let EEventAction::LetCrossCall(name, system, event, _) = &resolved {
+                let owner = match bound.get(system) {
+                    Some(Ty::Named(owner)) => owner.as_str(),
+                    _ => ctx.canonical_name(system),
+                };
+                // Missing/invalid call signatures retain poison; downstream command
+                // checks diagnose them. They must never become module-global names.
+                let ty = ctx
+                    .command_returns
+                    .get(&(owner.to_owned(), event.clone()))
+                    .cloned()
+                    .unwrap_or(Ty::Error);
+                bound.insert(name.clone(), ty);
+            }
+            resolved
+        })
+        .collect()
+}
+
 fn resolve_event_action(ctx: &Ctx, bound: &HashMap<String, Ty>, ea: &EEventAction) -> EEventAction {
     match ea {
         EEventAction::Choose(v, ty, guard, body) => {
@@ -1988,9 +2189,7 @@ fn resolve_event_action(ctx: &Ctx, bound: &HashMap<String, Ty>, ea: &EEventActio
                 v.clone(),
                 resolved_ty,
                 resolve_expr(ctx, &inner_bound, guard),
-                body.iter()
-                    .map(|b| resolve_event_action(ctx, &inner_bound, b))
-                    .collect(),
+                resolve_event_actions(ctx, &mut inner_bound, body),
             )
         }
         EEventAction::ForAll(v, ty, body) => {
@@ -2000,13 +2199,11 @@ fn resolve_event_action(ctx: &Ctx, bound: &HashMap<String, Ty>, ea: &EEventActio
             EEventAction::ForAll(
                 v.clone(),
                 resolved_ty,
-                body.iter()
-                    .map(|b| resolve_event_action(ctx, &inner_bound, b))
-                    .collect(),
+                resolve_event_actions(ctx, &mut inner_bound, body),
             )
         }
         EEventAction::Create(entity, store, fields) => EEventAction::Create(
-            entity.clone(),
+            ctx.canonical_name(entity).to_owned(),
             store.clone(),
             fields
                 .iter()
@@ -2015,12 +2212,20 @@ fn resolve_event_action(ctx: &Ctx, bound: &HashMap<String, Ty>, ea: &EEventActio
         ),
         EEventAction::LetCrossCall(name, sys, ev, args) => EEventAction::LetCrossCall(
             name.clone(),
-            sys.clone(),
+            if bound.contains_key(sys) {
+                sys.clone()
+            } else {
+                ctx.canonical_name(sys).to_owned()
+            },
             ev.clone(),
             args.iter().map(|e| resolve_expr(ctx, bound, e)).collect(),
         ),
         EEventAction::CrossCall(sys, ev, args) => EEventAction::CrossCall(
-            sys.clone(),
+            if bound.contains_key(sys) {
+                sys.clone()
+            } else {
+                ctx.canonical_name(sys).to_owned()
+            },
             ev.clone(),
             args.iter().map(|e| resolve_expr(ctx, bound, e)).collect(),
         ),
@@ -2028,7 +2233,11 @@ fn resolve_event_action(ctx: &Ctx, bound: &HashMap<String, Ty>, ea: &EEventActio
             match scrutinee {
                 EMatchScrutinee::Var(name) => EMatchScrutinee::Var(name.clone()),
                 EMatchScrutinee::CrossCall(sys, ev, args) => EMatchScrutinee::CrossCall(
-                    sys.clone(),
+                    if bound.contains_key(sys) {
+                        sys.clone()
+                    } else {
+                        ctx.canonical_name(sys).to_owned()
+                    },
                     ev.clone(),
                     args.iter().map(|e| resolve_expr(ctx, bound, e)).collect(),
                 ),
@@ -2040,11 +2249,7 @@ fn resolve_event_action(ctx: &Ctx, bound: &HashMap<String, Ty>, ea: &EEventActio
                     EMatchArm {
                         pattern: arm.pattern.clone(),
                         guard: arm.guard.as_ref().map(|g| resolve_expr(ctx, &arm_bound, g)),
-                        body: arm
-                            .body
-                            .iter()
-                            .map(|item| resolve_event_action(ctx, &arm_bound, item))
-                            .collect(),
+                        body: resolve_event_actions(ctx, &mut arm_bound, &arm.body),
                     }
                 })
                 .collect(),
@@ -2061,26 +2266,17 @@ fn resolve_event_action(ctx: &Ctx, bound: &HashMap<String, Ty>, ea: &EEventActio
 
 // ── Pred/Prop/Verify/Scene/Theorem/Lemma resolution ─────────────────
 
-fn resolve_preds(env: &mut Env, ctx: &Ctx) {
-    for pred in env.preds.values_mut() {
-        let (resolved_params, bound) = resolve_params_lr(ctx, &pred.params, HashMap::new());
-        pred.params = resolved_params;
-        pred.body = resolve_expr(ctx, &bound, &pred.body);
-    }
-}
-
-fn resolve_props(env: &mut Env, ctx: &Ctx) {
-    for prop in env.props.values_mut() {
-        prop.body = resolve_expr(ctx, &HashMap::new(), &prop.body);
-    }
-}
-
 fn resolve_verifies(env: &mut Env, ctx: &Ctx) {
     for verify in &mut env.verifies {
         let bound = verify
             .stores
             .iter()
-            .map(|store| (store.name.clone(), Ty::Store(store.entity_type.clone())))
+            .map(|store| {
+                (
+                    store.name.clone(),
+                    ctx.resolve_ty(&Ty::Store(store.entity_type.clone())),
+                )
+            })
             .collect::<HashMap<_, _>>();
         verify.asserts = verify
             .asserts
@@ -2102,7 +2298,10 @@ fn resolve_scenes(env: &mut Env, ctx: &Ctx) {
         // entity type, enabling downstream checks like match exhaustiveness.
         let mut scene_bound: HashMap<String, Ty> = HashMap::new();
         for store in &scene.stores {
-            scene_bound.insert(store.name.clone(), Ty::Store(store.entity_type.clone()));
+            scene_bound.insert(
+                store.name.clone(),
+                ctx.resolve_ty(&Ty::Store(store.entity_type.clone())),
+            );
         }
         for given in &mut scene.givens {
             let resolved_ty = ctx.resolve_ty(&Ty::Named(given.entity_type.clone()));
@@ -2145,7 +2344,7 @@ fn resolve_scenes(env: &mut Env, ctx: &Ctx) {
 fn theorem_expr_bound(env: &Env, ctx: &Ctx, targets: &[String]) -> HashMap<String, Ty> {
     let mut bound = HashMap::new();
     for target in targets {
-        let Some(system) = env.systems.get(target) else {
+        let Some(system) = env.lookup_system(target) else {
             continue;
         };
         for store in &system.store_params {
@@ -3610,7 +3809,7 @@ verify target [depth: 2] {
         );
 
         // The imported type "Status" should appear in the result types
-        let has_status = result.types.iter().any(|t| t.name == "Status");
+        let has_status = result.types.iter().any(|t| t.name == "Provider::Status");
         assert!(
             has_status,
             "imported type 'Status' should be in elaboration result types, got: {:?}",
@@ -3652,11 +3851,11 @@ verify target [depth: 2] {
         );
 
         // Color should be imported
-        let has_color = result.types.iter().any(|t| t.name == "Color");
+        let has_color = result.types.iter().any(|t| t.name == "Lib::Color");
         assert!(has_color, "Color should be imported via use Lib::*");
 
         // Secret should also be imported
-        let has_secret = result.types.iter().any(|t| t.name == "Secret");
+        let has_secret = result.types.iter().any(|t| t.name == "Lib::Secret");
         assert!(has_secret, "Secret should be imported via use Lib::*");
     }
 
@@ -3696,6 +3895,206 @@ verify target [depth: 2] {
             "{:?}",
             env.fns.keys()
         );
+    }
+
+    #[test]
+    fn imported_fsm_uses_its_fields_canonical_enum_identity() {
+        let mut env = Env::new();
+        for source in [
+            "module Library\nenum State = Open | Done\nentity Cell { status: State = @Open fsm status { @Open -> @Done\n @Done -> } }\nsystem Machine { status: State = @Open fsm status { @Open -> @Done\n @Done -> } }",
+            "module Application\nuse Library::*",
+        ] {
+            env.module_name = None;
+            let mut parser = Parser::new(lex::lex(source).unwrap());
+            collect::collect_into(&mut env, &parser.parse_program().unwrap());
+        }
+        env.build_working_namespace();
+        resolve(&mut env);
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        assert_eq!(
+            env.entities["Cell"].fsm_decls[0].enum_name,
+            "Library::State"
+        );
+        assert_eq!(
+            env.systems["Machine"].fsm_decls[0].enum_name,
+            "Library::State"
+        );
+    }
+
+    #[test]
+    fn imported_command_result_binder_retains_local_name_and_sort() {
+        let mut env = Env::new();
+        for source in [
+            "module Library\nextern Gateway { command get() -> int may get { return 1 } }\nsystem Client { value: int = 0 command set() { let outcome = Gateway::get() value' = outcome } }",
+            "module Application\nuse Library::*",
+        ] {
+            env.module_name = None;
+            let mut parser = Parser::new(lex::lex(source).unwrap());
+            collect::collect_into(&mut env, &parser.parse_program().unwrap());
+        }
+        env.build_working_namespace();
+        resolve(&mut env);
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        let mut names = Vec::new();
+        validate::walk_env_exprs(&env, &mut |expr| {
+            if let EExpr::Var(ty, name, _) = expr {
+                if name.ends_with("outcome") {
+                    names.push((name.clone(), ty.clone()));
+                }
+            }
+        });
+        assert!(
+            matches!(names.as_slice(), [(name, Ty::Builtin(BuiltinTy::Int))] if name == "outcome"),
+            "{names:?}"
+        );
+    }
+
+    #[test]
+    fn imported_property_target_and_field_retain_lexical_scope() {
+        let mut env = Env::new();
+        for source in [
+            "module Library\nsystem Counter { value: int = 0 }\nprop zero for Counter = always value == 0",
+            "module Application\nuse Library::Counter as Foreign\nuse Library::zero\nsystem Counter { value: int = 9 }",
+        ] {
+            env.module_name = None;
+            let mut parser = Parser::new(lex::lex(source).unwrap());
+            collect::collect_into(&mut env, &parser.parse_program().unwrap());
+        }
+        env.build_working_namespace();
+        resolve(&mut env);
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        let property = &env.props["Library::zero"];
+        assert_eq!(property.target.as_deref(), Some("Library::Counter"));
+        let mut names = Vec::new();
+        validate::walk_expr(&property.body, &mut |expr| {
+            if let EExpr::Var(ty, name, _) = expr {
+                names.push((name.clone(), ty.clone()));
+            }
+        });
+        assert!(
+            names
+                .iter()
+                .any(|(name, ty)| name == "value" && matches!(ty, Ty::Builtin(BuiltinTy::Int))),
+            "{names:?}"
+        );
+    }
+
+    #[test]
+    fn imported_extern_keeps_its_defining_interface() {
+        let mut env = Env::new();
+        for source in [
+            "module Library\ninterface Provider { command pick() -> int }\nextern Gateway implements Provider { command pick() -> int may pick { return 1 return 2 } }",
+            "module Application\nuse Library::Provider as ForeignProvider\nuse Library::Gateway as Foreign\ninterface Provider { command pick() -> bool }",
+        ] {
+            env.module_name = None;
+            let mut parser = Parser::new(lex::lex(source).unwrap());
+            collect::collect_into(&mut env, &parser.parse_program().unwrap());
+        }
+        env.build_working_namespace();
+        resolve(&mut env);
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        assert_eq!(
+            env.externs["Foreign"].implements.as_deref(),
+            Some("Library::Provider")
+        );
+    }
+
+    #[test]
+    fn imported_entities_and_systems_have_distinct_nominal_identity() {
+        let mut env = Env::new();
+        for source in [
+            "module Library\nentity Token { value: int = 0 }\nsystem Counter {}",
+            "module Application\nuse Library::Token as Foreign\nuse Library::Counter as ForeignCounter\nentity Token { value: int = 0 }\nsystem Counter {}",
+        ] {
+            env.module_name = None;
+            let mut parser = Parser::new(lex::lex(source).unwrap());
+            collect::collect_into(&mut env, &parser.parse_program().unwrap());
+        }
+        env.build_working_namespace();
+        resolve(&mut env);
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        let entities: std::collections::HashSet<_> =
+            env.entities.values().map(|e| &e.name).collect();
+        let systems: std::collections::HashSet<_> = env.systems.values().map(|s| &s.name).collect();
+        assert_eq!(entities.len(), 2, "{entities:?}");
+        assert_eq!(systems.len(), 2, "{systems:?}");
+    }
+
+    #[test]
+    fn generic_alias_signatures_share_the_declaring_identity() {
+        let mut env = Env::new();
+        for source in [
+            "module Library\nenum Token<T> = Value { payload: T }",
+            "module Application\nuse Library::Token as First\nuse Library::Token as Second\nfn first(x: First<int>): bool = true\nfn second(x: Second<int>): bool = true",
+        ] {
+            env.module_name = None;
+            let mut parser = Parser::new(lex::lex(source).unwrap());
+            collect::collect_into(&mut env, &parser.parse_program().unwrap());
+        }
+        env.build_working_namespace();
+        resolve(&mut env);
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        assert_eq!(
+            env.fns["first"].params[0].1.name(),
+            env.fns["second"].params[0].1.name()
+        );
+    }
+
+    #[test]
+    fn imported_record_signature_has_distinct_nominal_identity() {
+        let mut env = Env::new();
+        for source in [
+            "module Library\nstruct Token { value: int }",
+            "module Application\nuse Library::Token as Foreign\nstruct Token { value: int }\nfn accept(value: Foreign): bool = true",
+        ] {
+            env.module_name = None;
+            let mut parser = Parser::new(lex::lex(source).unwrap());
+            collect::collect_into(&mut env, &parser.parse_program().unwrap());
+        }
+        env.build_working_namespace();
+        resolve(&mut env);
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        assert_ne!(env.types["Foreign"].name(), env.types["Token"].name());
+        assert_eq!(
+            env.fns["accept"].params[0].1.name(),
+            env.types["Foreign"].name()
+        );
+    }
+
+    #[test]
+    fn imported_predicate_and_action_materialize_defining_module_helpers() {
+        let mut env = Env::new();
+        for source in [
+            "module Library\nfn limit(x: int): int = 1\npred allowed(value: int) = value <= limit(0)\nentity Cell { value: int = 0 action set() { value' = limit(0) } }",
+            "module Application\nuse Library::allowed\nuse Library::Cell\nfn limit(x: int): int = 2",
+        ] {
+            env.module_name = None;
+            let mut parser = Parser::new(lex::lex(source).unwrap());
+            collect::collect_into(&mut env, &parser.parse_program().unwrap());
+        }
+        env.build_working_namespace();
+        resolve(&mut env);
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        let mut callees = Vec::new();
+        let mut visit = |expr: &EExpr| {
+            if let EExpr::Call(_, callee, _, _) = expr {
+                if let EExpr::Var(_, name, _) = callee.as_ref() {
+                    callees.push(name.clone());
+                }
+            }
+        };
+        for pred in env.preds.values() {
+            validate::walk_expr(&pred.body, &mut visit);
+        }
+        for entity in env.entities.values() {
+            for action in &entity.actions {
+                for body in &action.body {
+                    validate::walk_expr(body, &mut visit);
+                }
+            }
+        }
+        assert_eq!(callees, vec!["Library::limit", "Library::limit"]);
+        assert!(env.fns.contains_key("Library::limit"));
     }
 
     #[test]
@@ -3828,12 +4227,12 @@ verify target [depth: 2] {
             "alias import should succeed: {import_errors:?}"
         );
 
-        // The type's canonical name should be "Order" (from Ty::Enum("Order",...)),
+        // The canonical name includes the declaring module, Provider::Order,
         // NOT "O" (the alias). Aliases affect lookup scope, not declaration identity.
         let type_names: Vec<&str> = result.types.iter().map(|t| t.name.as_str()).collect();
         assert!(
-            type_names.contains(&"Order"),
-            "aliased type should keep canonical name 'Order' in result: {type_names:?}"
+            type_names.contains(&"Provider::Order"),
+            "aliased type should keep canonical name 'Provider::Order' in result: {type_names:?}"
         );
         assert!(
             !type_names.contains(&"O"),

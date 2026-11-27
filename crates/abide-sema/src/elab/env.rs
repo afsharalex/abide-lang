@@ -11,7 +11,7 @@ use crate::ast::{UseDecl, Visibility};
 
 /// Classification tag for a top-level declaration recorded in the
 /// symbol table. Used by visibility and name-resolution dispatch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DeclKind {
     /// `type Name = ...` declaration (records, enums, aliases, newtypes).
     Type,
@@ -132,6 +132,8 @@ pub struct Env {
     /// Alias map: `local_name` → `canonical_name`. Built during use resolution
     /// so the resolve pass can rewrite aliased references to canonical names.
     pub aliases: HashMap<String, String>,
+    /// Defining qualified key for each declaration in the working namespace.
+    pub(super) origins: HashMap<(DeclKind, String), String>,
     /// Frozen qualified stores — preserved across `build_working_namespace` for
     /// cross-module `import_into_namespace` lookups.
     qualified_types: HashMap<String, Ty>,
@@ -184,6 +186,7 @@ impl Env {
             include_load_errors: Vec::new(),
             known_modules: std::collections::HashSet::new(),
             aliases: HashMap::new(),
+            origins: HashMap::new(),
             qualified_types: HashMap::new(),
             qualified_entities: HashMap::new(),
             qualified_interfaces: HashMap::new(),
@@ -367,7 +370,8 @@ impl Env {
     ///
     /// When multiple qualified keys collapse to the same bare name,
     /// unscoped (bare) keys take priority over qualified keys.
-    /// Among qualified keys, alphabetically-first module wins.
+    /// Project-wide loads retain colliding declarations under qualified keys;
+    /// no module may silently replace another module's declaration.
     fn flatten_sorted<V: Clone>(
         map: &HashMap<String, V>,
         module: Option<&str>,
@@ -381,9 +385,21 @@ impl Env {
         entries.sort_by(|(a, _), (b, _)| {
             (a.contains("::"), a.as_str()).cmp(&(b.contains("::"), b.as_str()))
         });
+        let mut counts = HashMap::new();
+        if module.is_none() {
+            for (key, _) in &entries {
+                *counts.entry(Self::bare_name(key).to_owned()).or_insert(0) += 1;
+            }
+        }
         let mut result = HashMap::new();
         for (k, v) in entries {
-            result.entry(Self::bare_name(&k).to_string()).or_insert(v);
+            let bare = Self::bare_name(&k);
+            let key = if counts.get(bare).is_some_and(|count| *count > 1) {
+                k
+            } else {
+                bare.to_owned()
+            };
+            result.entry(key).or_insert(v);
         }
         result
     }
@@ -400,6 +416,7 @@ impl Env {
         // field `status: SlotStatus` would carry `Ty::Named("SlotStatus")`
         // into any module that imports it, and the importing module's
         // resolve pass can't find `SlotStatus` in its bare-name maps.
+        self.qualify_nominal_declarations();
         self.resolve_qualified_field_types();
 
         // Freeze qualified stores BEFORE replacing bare-name maps.
@@ -416,6 +433,7 @@ impl Env {
         self.qualified_generic_types = self.generic_types.clone();
 
         let current = self.module_name.clone();
+        self.rebuild_origins(current.as_deref());
 
         self.types = Self::flatten_sorted(&self.types, current.as_deref());
         self.entities = Self::flatten_sorted(&self.entities, current.as_deref());
@@ -513,6 +531,7 @@ impl Env {
         scope.module_name = Some(module.to_owned());
         scope.errors.clear();
         scope.aliases.clear();
+        scope.rebuild_origins(Some(module));
         scope.types = Self::flatten_sorted(&self.qualified_types, Some(module));
         scope.entities = Self::flatten_sorted(&self.qualified_entities, Some(module));
         scope.interfaces = Self::flatten_sorted(&self.qualified_interfaces, Some(module));
@@ -525,6 +544,44 @@ impl Env {
         scope.fns = Self::flatten_sorted(&self.qualified_fns, Some(module));
         scope.generic_types = Self::flatten_sorted(&self.qualified_generic_types, Some(module));
         scope
+    }
+
+    fn rebuild_origins(&mut self, module: Option<&str>) {
+        self.origins.clear();
+        macro_rules! record {
+            ($kind:ident, $map:ident) => {
+                let keys = self
+                    .$map
+                    .keys()
+                    .map(|key| (key.clone(), key.clone()))
+                    .collect();
+                for (local, key) in Self::flatten_sorted(&keys, module) {
+                    self.origins.insert((DeclKind::$kind, local), key);
+                }
+            };
+        }
+        record!(Type, qualified_types);
+        record!(Entity, qualified_entities);
+        record!(System, qualified_systems);
+        record!(Interface, qualified_interfaces);
+        record!(Extern, qualified_externs);
+        record!(Proc, qualified_procs);
+        record!(Pred, qualified_preds);
+        record!(Prop, qualified_props);
+    }
+
+    pub(super) fn defining_module(&self, kind: DeclKind, local: &str) -> Option<&str> {
+        self.origins
+            .get(&(kind, local.to_owned()))
+            .and_then(|key| key.rsplit_once("::").map(|(module, _)| module))
+    }
+
+    pub(super) fn qualified_predicate(&self, name: &str) -> Option<&EPred> {
+        self.qualified_preds.get(name)
+    }
+
+    pub(super) fn qualified_property(&self, name: &str) -> Option<&EProp> {
+        self.qualified_props.get(name)
     }
 
     pub(super) fn qualified_constant(&self, name: &str) -> Option<&EConst> {
@@ -550,27 +607,43 @@ impl Env {
         let qkey = Self::qualified_key(Some(source_module), source_name);
 
         if let Some(ty) = self.qualified_types.get(&qkey).cloned() {
+            self.origins
+                .insert((DeclKind::Type, local_name.to_owned()), qkey.clone());
             self.types.insert(local_name.to_string(), ty);
         }
         if let Some(entity) = self.qualified_entities.get(&qkey).cloned() {
+            self.origins
+                .insert((DeclKind::Entity, local_name.to_owned()), qkey.clone());
             self.entities.insert(local_name.to_string(), entity);
         }
         if let Some(interface) = self.qualified_interfaces.get(&qkey).cloned() {
+            self.origins
+                .insert((DeclKind::Interface, local_name.to_owned()), qkey.clone());
             self.interfaces.insert(local_name.to_string(), interface);
         }
         if let Some(ext) = self.qualified_externs.get(&qkey).cloned() {
+            self.origins
+                .insert((DeclKind::Extern, local_name.to_owned()), qkey.clone());
             self.externs.insert(local_name.to_string(), ext);
         }
         if let Some(system) = self.qualified_systems.get(&qkey).cloned() {
+            self.origins
+                .insert((DeclKind::System, local_name.to_owned()), qkey.clone());
             self.systems.insert(local_name.to_string(), system);
         }
         if let Some(proc_decl) = self.qualified_procs.get(&qkey).cloned() {
+            self.origins
+                .insert((DeclKind::Proc, local_name.to_owned()), qkey.clone());
             self.procs.insert(local_name.to_string(), proc_decl);
         }
         if let Some(pred) = self.qualified_preds.get(&qkey).cloned() {
+            self.origins
+                .insert((DeclKind::Pred, local_name.to_owned()), qkey.clone());
             self.preds.insert(local_name.to_string(), pred);
         }
         if let Some(prop) = self.qualified_props.get(&qkey).cloned() {
+            self.origins
+                .insert((DeclKind::Prop, local_name.to_owned()), qkey.clone());
             self.props.insert(local_name.to_string(), prop);
         }
         if let Some(c) = self.qualified_consts.get(&qkey).cloned() {
@@ -602,6 +675,43 @@ impl Env {
             span: Some(span),
             file: self.current_file.clone(),
         }
+    }
+
+    fn qualify_nominal_declarations(&mut self) {
+        let canonical = |key: &str| match key.rsplit_once("::") {
+            Some((module, bare)) if Some(module) == self.module_name.as_deref() => bare.to_owned(),
+            _ => key.to_owned(),
+        };
+        for (key, ty) in &mut self.types {
+            match ty {
+                Ty::Enum(name, _)
+                | Ty::Record(name, _)
+                | Ty::Newtype(name, _)
+                | Ty::Alias(name, _) => {
+                    *name = canonical(key);
+                }
+                _ => {}
+            }
+        }
+        for (key, entity) in &mut self.entities {
+            entity.name = canonical(key);
+        }
+        for (key, system) in &mut self.systems {
+            system.name = canonical(key);
+        }
+        for (key, external) in &mut self.externs {
+            external.name = canonical(key);
+        }
+        for (key, interface) in &mut self.interfaces {
+            interface.name = canonical(key);
+        }
+        for (key, definition) in &mut self.generic_types {
+            definition.name = canonical(key);
+        }
+        self.variant_fields = std::mem::take(&mut self.variant_fields)
+            .into_iter()
+            .map(|(key, fields)| (canonical(&key), fields))
+            .collect();
     }
 
     /// Resolve all entity and system field types within each module's
@@ -813,6 +923,12 @@ impl Env {
         ty: &Ty,
     ) -> Ty {
         match ty {
+            Ty::Enum(n, variants) => Ty::Enum(
+                types
+                    .get(n)
+                    .map_or_else(|| n.clone(), |ty| ty.name().to_owned()),
+                variants.clone(),
+            ),
             Ty::Named(n) => {
                 if let Some(t) = types.get(n.as_str()) {
                     t.clone()
@@ -827,7 +943,9 @@ impl Env {
                 }
             }
             Ty::Record(n, fs) => Ty::Record(
-                n.clone(),
+                types
+                    .get(n)
+                    .map_or_else(|| n.clone(), |ty| ty.name().to_owned()),
                 fs.iter()
                     .map(|(fn_, ft)| {
                         (
@@ -848,7 +966,9 @@ impl Env {
                 Box::new(Self::resolve_ty_with(types, entities, generic_types, inner)),
             ),
             Ty::Newtype(n, inner) => Ty::Newtype(
-                n.clone(),
+                types
+                    .get(n)
+                    .map_or_else(|| n.clone(), |ty| ty.name().to_owned()),
                 Box::new(Self::resolve_ty_with(types, entities, generic_types, inner)),
             ),
             Ty::Set(inner) => Ty::Set(Box::new(Self::resolve_ty_with(
@@ -889,7 +1009,29 @@ impl Env {
     }
 
     pub fn lookup_entity(&self, name: &str) -> Option<&EEntity> {
-        self.entities.get(name)
+        self.entities
+            .get(name)
+            .or_else(|| self.entities.values().find(|entity| entity.name == name))
+    }
+
+    pub(super) fn lookup_system(&self, name: &str) -> Option<&ESystem> {
+        self.systems
+            .get(name)
+            .or_else(|| self.systems.values().find(|system| system.name == name))
+    }
+
+    pub(super) fn lookup_extern(&self, name: &str) -> Option<&EExtern> {
+        self.externs
+            .get(name)
+            .or_else(|| self.externs.values().find(|external| external.name == name))
+    }
+
+    pub(super) fn lookup_interface(&self, name: &str) -> Option<&EInterface> {
+        self.interfaces.get(name).or_else(|| {
+            self.interfaces
+                .values()
+                .find(|interface| interface.name == name)
+        })
     }
 
     /// Collect errors in insertion order (reversed from accumulation order).
@@ -989,6 +1131,13 @@ mod tests {
         assert_eq!(all_scope.get("Thing"), Some(&0));
         assert_eq!(all_scope.get("OnlyA"), Some(&1));
         assert_eq!(all_scope.get("OnlyB"), Some(&2));
+        assert_eq!(
+            all_scope.len(),
+            5,
+            "project scope must retain all declarations"
+        );
+        assert_eq!(all_scope.get("A::Thing"), Some(&10));
+        assert_eq!(all_scope.get("B::Thing"), Some(&20));
     }
 
     #[test]

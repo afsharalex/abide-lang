@@ -4067,8 +4067,8 @@ system Billing {
 
   command submit() {
     match Provider::charge() {
-      ok {} => { charged' = true }
-      err {} => { charged' = false }
+      ok => { charged' = true }
+      err => { charged' = false }
     }
   }
 }
@@ -4125,8 +4125,8 @@ system Client {
 
   command request() {
     match InsuranceGateway::authorize() {
-      Authorized {} => { authorized' = true }
-      Denied {} => { denied' = true }
+      Authorized => { authorized' = true }
+      Denied => { denied' = true }
     }
   }
 }
@@ -4193,8 +4193,8 @@ system Client {
 
   command request() {
     match InsuranceGateway::authorize() {
-      Authorized {} => { authorized' = true }
-      Denied {} => { denied' = true }
+      Authorized => { authorized' = true }
+      Denied => { denied' = true }
     }
   }
 }

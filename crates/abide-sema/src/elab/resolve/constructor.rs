@@ -29,7 +29,7 @@ pub(super) fn expected_constructor_call(
     callee: &EExpr,
 ) -> Option<ExpectedConstructorCall> {
     let expected_ty = expected_constructor_ty(ctx, written_expected_ty);
-    let ctor_name = expected_enum_constructor_name(&expected_ty, callee)?;
+    let ctor_name = expected_enum_constructor_name(ctx, &expected_ty, callee)?;
     let Ty::Enum(enum_name, _) = &expected_ty else {
         return None;
     };
@@ -50,7 +50,7 @@ fn expected_constructor_ty(ctx: &Ctx, written_expected_ty: &Ty) -> Ty {
     }
 }
 
-fn expected_enum_constructor_name(expected_ty: &Ty, callee: &EExpr) -> Option<String> {
+fn expected_enum_constructor_name(ctx: &Ctx, expected_ty: &Ty, callee: &EExpr) -> Option<String> {
     let Ty::Enum(enum_name, constructors) = expected_ty else {
         return None;
     };
@@ -59,7 +59,7 @@ fn expected_enum_constructor_name(expected_ty: &Ty, callee: &EExpr) -> Option<St
             Some(ctor.clone())
         }
         EExpr::Qual(_, scope, ctor, _)
-            if enum_scope_matches(enum_name, scope)
+            if enum_scope_matches(enum_name, ctx.canonical_type_scope(scope))
                 && constructors.iter().any(|candidate| candidate == ctor) =>
         {
             Some(ctor.clone())
@@ -139,7 +139,8 @@ pub(super) fn resolve_comparison_ctor_from_context(
     };
     match expr {
         EExpr::Qual(_, scope, ctor, sp)
-            if enum_scope_matches(enum_name, &scope) && ctors.iter().any(|c| c == &ctor) =>
+            if enum_scope_matches(enum_name, ctx.canonical_type_scope(&scope))
+                && ctors.iter().any(|c| c == &ctor) =>
         {
             EExpr::Qual(expected_ty, scope, ctor, sp)
         }
@@ -153,9 +154,6 @@ pub(super) fn resolve_comparison_ctor_from_context(
 fn enum_scope_matches(concrete_enum: &str, written_scope: &str) -> bool {
     let concrete_base = enum_name_without_args(concrete_enum);
     concrete_base == written_scope
-        || concrete_base
-            .rsplit_once("::")
-            .is_some_and(|(_, bare)| bare == written_scope)
 }
 
 fn enum_name_without_args(name: &str) -> &str {

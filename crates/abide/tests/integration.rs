@@ -1859,15 +1859,15 @@ fn json_has_object(value: &serde_json::Value, expected: &[(&str, &str)]) -> bool
 
 fn assert_logistics_emit_ir_names(parsed: &serde_json::Value) {
     let type_names = json_names_in(parsed, "types");
-    assert!(type_names.contains(&"ShipStatus"));
-    assert!(type_names.contains(&"SlotStatus"));
+    assert!(type_names.contains(&"Shipping::ShipStatus"));
+    assert!(type_names.contains(&"Warehouse::SlotStatus"));
 
     let entity_names = json_names_in(parsed, "entities");
-    assert!(entity_names.contains(&"Package"));
-    assert!(entity_names.contains(&"Slot"));
+    assert!(entity_names.contains(&"Shipping::Package"));
+    assert!(entity_names.contains(&"Warehouse::Slot"));
     assert!(
         !entity_names.contains(&"WSlot"),
-        "alias WSlot should lower to canonical entity Slot"
+        "alias WSlot should lower to canonical entity Warehouse::Slot"
     );
 
     let function_names = json_names_in(parsed, "functions");
@@ -1877,14 +1877,14 @@ fn assert_logistics_emit_ir_names(parsed: &serde_json::Value) {
 
 fn assert_logistics_emit_ir_systems(parsed: &serde_json::Value) {
     let logistics = find_named_json(parsed, "systems", "Logistics");
-    let warehouse = find_named_json(parsed, "systems", "Warehouse");
+    let warehouse = find_named_json(parsed, "systems", "Warehouse::Warehouse");
     assert!(json_has_object(
         &logistics["store_params"],
-        &[("name", "wSlots"), ("entity_type", "Slot")]
+        &[("name", "wSlots"), ("entity_type", "Warehouse::Slot")]
     ));
     assert!(json_has_object(
         &logistics["store_params"],
-        &[("name", "packages"), ("entity_type", "Package")]
+        &[("name", "packages"), ("entity_type", "Shipping::Package")]
     ));
     for action in [
         "ship_package",
@@ -1905,17 +1905,17 @@ fn assert_logistics_emit_ir_systems(parsed: &serde_json::Value) {
         logistics,
         &[
             ("tag", "CrossCall"),
-            ("system", "Warehouse"),
+            ("system", "Warehouse::Warehouse"),
             ("command", "add_slot")
         ]
     ));
     assert!(json_has_object(
         logistics,
-        &[("tag", "Create"), ("entity", "Slot")]
+        &[("tag", "Create"), ("entity", "Warehouse::Slot")]
     ));
     assert!(json_has_object(
         warehouse,
-        &[("tag", "Create"), ("entity", "Slot")]
+        &[("tag", "Create"), ("entity", "Warehouse::Slot")]
     ));
 }
 
@@ -1923,7 +1923,7 @@ fn assert_logistics_emit_ir_verify(parsed: &serde_json::Value) {
     let verify = find_named_json(parsed, "verifies", "logistics_safety");
     assert!(json_has_object(
         &verify["stores"],
-        &[("name", "wSlots"), ("entity_type", "Slot")]
+        &[("name", "wSlots"), ("entity_type", "Warehouse::Slot")]
     ));
     assert!(json_has_object(
         &verify["systems"],
@@ -1935,7 +1935,11 @@ fn assert_logistics_emit_ir_verify(parsed: &serde_json::Value) {
     ));
     assert!(json_has_object(
         &verify["asserts"],
-        &[("tag", "Ctor"), ("enum", "SlotStatus"), ("ctor", "Empty")]
+        &[
+            ("tag", "Ctor"),
+            ("enum", "Warehouse::SlotStatus"),
+            ("ctor", "Empty")
+        ]
     ));
 }
 
@@ -1943,11 +1947,11 @@ fn assert_logistics_emit_ir_scene(parsed: &serde_json::Value) {
     let scene = find_named_json(parsed, "scenes", "reserve_and_ship");
     assert!(json_has_object(
         &scene["stores"],
-        &[("name", "packages"), ("entity_type", "Package")]
+        &[("name", "packages"), ("entity_type", "Shipping::Package")]
     ));
     assert!(json_has_object(
         &scene["stores"],
-        &[("name", "wSlots"), ("entity_type", "Slot")]
+        &[("name", "wSlots"), ("entity_type", "Warehouse::Slot")]
     ));
     assert!(json_has_object(
         &scene["events"],
@@ -1961,7 +1965,7 @@ fn assert_logistics_emit_ir_scene(parsed: &serde_json::Value) {
         &scene["assertions"],
         &[
             ("tag", "Ctor"),
-            ("enum", "SlotStatus"),
+            ("enum", "Warehouse::SlotStatus"),
             ("ctor", "Reserved")
         ]
     ));
@@ -1969,7 +1973,7 @@ fn assert_logistics_emit_ir_scene(parsed: &serde_json::Value) {
         &scene["assertions"],
         &[
             ("tag", "Ctor"),
-            ("enum", "ShipStatus"),
+            ("enum", "Shipping::ShipStatus"),
             ("ctor", "InTransit")
         ]
     ));

@@ -211,7 +211,10 @@ fn collect_type(env: &mut Env, td: &ast::TypeDecl) {
     }
 
     if field_info.iter().any(|(_, fs)| !fs.is_empty()) {
-        env.variant_fields.insert(name.clone(), field_info);
+        env.variant_fields.insert(
+            Env::qualified_key(env.module_name.as_deref(), name),
+            field_info,
+        );
     }
 
     let ty = Ty::Enum(name.clone(), variant_names);
