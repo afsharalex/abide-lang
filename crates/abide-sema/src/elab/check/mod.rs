@@ -5,6 +5,7 @@
 
 mod ctors;
 mod entity;
+mod functions;
 mod matches;
 mod system;
 
@@ -1271,7 +1272,7 @@ fn find_duplicates<T: PartialEq>(items: &[T]) -> Vec<&T> {
 /// - decreases measures must be int
 /// - decreases * emits a warning
 fn check_fn_contracts(f: &EFn) -> Vec<ElabError> {
-    let mut errors = Vec::new();
+    let mut errors = functions::check_result_sorts(f);
     for c in &f.contracts {
         match c {
             EContract::Requires(e) => {
@@ -2104,6 +2105,7 @@ mod tests {
 
     fn fn_decl(contracts: Vec<EContract>, params: Vec<(String, Ty)>) -> EFn {
         EFn {
+            is_newtype_constructor: false,
             module: None,
             name: "f".to_string(),
             params,
@@ -2829,6 +2831,25 @@ mod tests {
             &EExpr::Var(Ty::Builtin(BuiltinTy::Int), "x".to_string(), None),
             &Ty::Builtin(BuiltinTy::Real)
         ));
+    }
+
+    #[test]
+    fn fn_result_sort_checks_every_returning_branch() {
+        for body in [
+            bool_lit(true),
+            EExpr::IfElse(
+                Box::new(bool_lit(true)),
+                Box::new(int_lit(1)),
+                Some(Box::new(bool_lit(false))),
+                None,
+            ),
+        ] {
+            let mut f = fn_decl(vec![], vec![]);
+            f.body = body;
+            assert!(check_fn_contracts(&f)
+                .iter()
+                .any(|e| e.message.contains("result type")));
+        }
     }
 
     #[test]

@@ -427,7 +427,7 @@ pub trait SolverBackend {
     type Array: Clone + fmt::Debug;
 
     // ── Sort / type ─────────────────────────────────────────────────
-    type Sort: Clone + fmt::Debug;
+    type Sort: Clone + fmt::Debug + PartialEq;
 
     // ── Function declarations ───────────────────────────────────────
     type FuncDecl: fmt::Debug;
@@ -2456,7 +2456,7 @@ pub enum RuntimeArray {
     Cvc5(Cvc5Term),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum RuntimeSort {
     Z3(Z3Sort),
     Cvc5(Cvc5Sort),

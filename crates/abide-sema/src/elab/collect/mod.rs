@@ -277,6 +277,7 @@ fn collect_newtype(env: &mut Env, nd: &ast::NewtypeDecl) {
     // Register a synthetic constructor function so `UserId("alice")`
     // resolves as a function call during the resolve pass.
     let constructor = EFn {
+        is_newtype_constructor: true,
         module: env.module_name.clone(),
         name: name.clone(),
         params: vec![("_0".to_owned(), inner.clone())],
@@ -1133,6 +1134,7 @@ fn collect_fn(env: &mut Env, fd: &ast::FnDecl) {
     let ret = resolve_type_ref(&fd.ret_type);
     let contracts = fd.contracts.iter().map(collect_contract).collect();
     let ef = EFn {
+        is_newtype_constructor: false,
         module: env.module_name.clone(),
         name: name.clone(),
         params,

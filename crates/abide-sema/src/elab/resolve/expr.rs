@@ -863,14 +863,14 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
         }
         EExpr::Match(scrut, arms, sp) => {
             let resolved_scrut = resolve_expr(ctx, bound, scrut);
-            let scrut_ctors = enum_constructors_for_ty(ctx, &resolved_scrut.ty());
             let resolved_arms = arms
                 .iter()
                 .map(|(pat, guard, body)| {
                     let mut arm_bound: HashMap<String, Ty> = bound.clone();
                     collect_epattern_vars_for_scrutinee(
+                        ctx,
                         pat,
-                        scrut_ctors.as_deref(),
+                        &resolved_scrut.ty(),
                         &mut arm_bound,
                     );
                     let resolved_guard = guard.as_ref().map(|g| resolve_expr(ctx, &arm_bound, g));
@@ -1263,6 +1263,7 @@ pub(super) fn resolve_expr_with_expected_type(
 
     let mut resolved = resolve_expr(ctx, bound, expr);
     resolve_ctor_type_from_context(&mut resolved, &expected_ty);
+    super::embed_real_result(&mut resolved, &expected_ty);
     resolved
 }
 
@@ -1286,33 +1287,43 @@ pub(super) fn collect_epattern_vars(pat: &EPattern, vars: &mut HashMap<String, T
 }
 
 fn collect_epattern_vars_for_scrutinee(
+    ctx: &Ctx,
     pat: &EPattern,
-    constructors: Option<&[String]>,
+    scrutinee_ty: &Ty,
     vars: &mut HashMap<String, Ty>,
 ) {
+    let resolved_ty = ctx.resolve_ty(scrutinee_ty);
     match pat {
         EPattern::Var(name) => {
-            if !constructors.is_some_and(|ctors| ctors.iter().any(|ctor| ctor == name)) {
-                vars.insert(name.clone(), Ty::Error);
+            let is_constructor = matches!(super::unwrap_alias_ty(&resolved_ty), Ty::Enum(_, ctors) if ctors.contains(name));
+            if !is_constructor {
+                vars.insert(name.clone(), resolved_ty);
             }
         }
-        EPattern::Ctor(_, fields) => {
-            for (_, fpat) in fields {
-                collect_epattern_vars(fpat, vars);
+        EPattern::Ctor(name, fields) => {
+            let declared_fields = match super::unwrap_alias_ty(&resolved_ty) {
+                Ty::Enum(enum_name, _) => ctx
+                    .variant_fields
+                    .get(enum_name)
+                    .and_then(|variants| variants.iter().find(|(ctor, _)| ctor == name))
+                    .map(|(_, fields)| fields),
+                Ty::Record(_, fields) => Some(fields),
+                _ => None,
+            };
+            for (field_name, pattern) in fields {
+                let ty = declared_fields
+                    .and_then(|fields| fields.iter().find(|(field, _)| field == field_name))
+                    .map(|(_, ty)| ty.clone())
+                    // abide-audit: allow-silent-fallback -- absent pattern fields retain poison; no value or proof is invented
+                    .unwrap_or(Ty::Error);
+                collect_epattern_vars_for_scrutinee(ctx, pattern, &ty, vars);
             }
         }
         EPattern::Wild => {}
         EPattern::Or(left, right) => {
-            collect_epattern_vars_for_scrutinee(left, constructors, vars);
-            collect_epattern_vars_for_scrutinee(right, constructors, vars);
+            collect_epattern_vars_for_scrutinee(ctx, left, &resolved_ty, vars);
+            collect_epattern_vars_for_scrutinee(ctx, right, &resolved_ty, vars);
         }
-    }
-}
-
-fn enum_constructors_for_ty(ctx: &Ctx, ty: &Ty) -> Option<Vec<String>> {
-    match ctx.resolve_ty(ty) {
-        Ty::Enum(_, ctors) => Some(ctors),
-        _ => None,
     }
 }
 

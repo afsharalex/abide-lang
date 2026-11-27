@@ -923,6 +923,8 @@ pub struct EConst {
 /// Elaborated fn declaration.
 #[derive(Debug, Clone)]
 pub struct EFn {
+    /// True only for the wrapper synthesized by a newtype declaration.
+    pub is_newtype_constructor: bool,
     pub name: String,
     /// Lexical module of the declaration, retained across imports.
     pub module: Option<String>,
@@ -1219,7 +1221,9 @@ impl EExpr {
             | Self::Choose(ty, _, _, _, _)
             | Self::StructCtor(ty, _, _, _) => ty.clone(),
             Self::Let(_, body, _) => body.ty(),
-            Self::Match(scrut, _, _) => scrut.ty(),
+            // Match expressions return arm values, never the scrutinee.
+            // abide-audit: allow-silent-fallback -- an empty match has no inferred result type
+            Self::Match(_, arms, _) => arms.first().map_or(Ty::Error, |(_, _, body)| body.ty()),
             // abide-audit: allow-silent-fallback -- default branch is the documented absent or unresolved-type sentinel
             Self::Block(items, _) => items.last().map_or(Ty::Error, EExpr::ty),
             Self::VarDecl(_, _, _, rest, _) => rest.ty(),

@@ -26,7 +26,7 @@ mod constructor;
 use constructor::resolve_ctor_type_from_context;
 mod assumptions;
 use assumptions::{resolve_assumption_sets, resolve_by_lemmas_subset_containment};
-mod validate;
+pub(crate) mod validate;
 use validate::{
     validate_aggregate_bodies, validate_remaining_type_params, validate_saw_expressions,
     validate_set_comprehension_sources, validate_unresolved_types,
@@ -37,6 +37,7 @@ pub(super) struct Ctx {
     unresolved_scope: Option<String>,
     types: HashMap<String, Ty>,
     functions: HashMap<String, Ty>,
+    constants: HashMap<String, Ty>,
     entities: HashMap<String, crate::elab::types::EEntity>,
     /// Map from entity key (possibly alias) → canonical entity name.
     /// Used by `resolve_ty` to create `Ty::Entity` with canonical names.
@@ -66,7 +67,8 @@ impl Ctx {
                 event_arities.insert((ext.name.clone(), cmd.name.clone()), cmd.params.len());
             }
         }
-        Self {
+        let mut ctx = Self {
+            constants: HashMap::new(),
             unresolved_scope: None,
             types: env.types.clone(),
             functions: env
@@ -92,7 +94,24 @@ impl Ctx {
             variant_fields: env.variant_fields.clone(),
             event_arities,
             generic_types: env.generic_types.clone(),
+        };
+        // Infer value sorts without evaluating constants or expanding execution
+        // support. At most one dependency edge is propagated per pass. Cycles
+        // retain poison and are still rejected by constant expansion downstream.
+        for _ in 0..env.consts.len() {
+            let inferred = env
+                .consts
+                .iter()
+                .map(|(name, constant)| {
+                    (
+                        name.clone(),
+                        resolve_expr(&ctx, &HashMap::new(), &constant.body).ty(),
+                    )
+                })
+                .collect();
+            ctx.constants = inferred;
         }
+        ctx
     }
 
     fn resolve_ty(&self, ty: &Ty) -> Ty {
@@ -123,6 +142,71 @@ fn coerce_int_literal_to_real_if_expected(expr: &mut EExpr, expected: &Ty) {
             Literal::Real(abide_core::real::Real::from_int(*value)),
             *span,
         );
+    }
+}
+
+fn can_embed_in_real(ty: &Ty) -> bool {
+    match ty {
+        Ty::Builtin(BuiltinTy::Int | BuiltinTy::Real) => true,
+        Ty::Alias(_, inner) | Ty::Refinement(inner, _) => can_embed_in_real(inner),
+        _ => false,
+    }
+}
+
+/// Make mathematical-real value boundaries explicit in the common expression
+/// tree. Exact addition of real zero embeds integers without introducing a new
+/// surface operator; all proof and execution consumers see the same operation.
+fn embed_real_result(expr: &mut EExpr, expected: &Ty) {
+    if !expected_real_ty(expected) {
+        return;
+    }
+    match expr {
+        EExpr::Let(_, body, _) | EExpr::VarDecl(_, _, _, body, _) => {
+            embed_real_result(body, expected)
+        }
+        EExpr::Block(items, _) => {
+            if let Some(last) = items.last_mut() {
+                embed_real_result(last, expected);
+            }
+        }
+        EExpr::IfElse(_, yes, no, _) => {
+            embed_real_result(yes, expected);
+            if let Some(no) = no {
+                embed_real_result(no, expected);
+            }
+        }
+        EExpr::Match(_, arms, _) => {
+            for (_, _, body) in arms {
+                embed_real_result(body, expected);
+            }
+        }
+        EExpr::Lit(Ty::Builtin(BuiltinTy::Int), _, _) => {
+            coerce_int_literal_to_real_if_expected(expr, expected)
+        }
+        EExpr::Lit(Ty::Builtin(BuiltinTy::Real), _, _) => {}
+        // Signed real literals already execute in the real domain. Keep their
+        // literal form for initial-state evaluators, including the i128 edge.
+        EExpr::UnOp(Ty::Builtin(BuiltinTy::Real), super::types::UnOp::Neg, operand, _)
+            if matches!(
+                operand.as_ref(),
+                EExpr::Lit(Ty::Builtin(BuiltinTy::Real), _, _)
+            ) => {}
+        _ if can_embed_in_real(&expr.ty()) => {
+            let span = expr.span();
+            let real = Ty::Builtin(BuiltinTy::Real);
+            *expr = EExpr::BinOp(
+                real.clone(),
+                super::types::BinOp::Add,
+                Box::new(EExpr::Lit(
+                    real,
+                    Literal::Real(abide_core::real::Real::from_int(0)),
+                    span,
+                )),
+                Box::new(expr.clone()),
+                span,
+            );
+        }
+        _ => {}
     }
 }
 
@@ -2263,6 +2347,13 @@ fn unwrap_alias_ty(ty: &Ty) -> &Ty {
     current
 }
 
+fn unwrap_parameter_alias(ty: &Ty) -> &Ty {
+    match ty {
+        Ty::Alias(_, inner) => unwrap_parameter_alias(inner),
+        _ => ty,
+    }
+}
+
 fn resolve_params_lr(
     ctx: &Ctx,
     params: &[(String, Ty)],
@@ -2274,7 +2365,7 @@ fn resolve_params_lr(
         let resolved_ty = ctx.resolve_ty(ty);
         // Unwrap Alias wrappers so alias-based refinements like `x: Positive`
         // (where `type Positive = int { $ > 0 }`) are resolved correctly.
-        let final_ty = match unwrap_alias_ty(&resolved_ty) {
+        let final_ty = match unwrap_parameter_alias(&resolved_ty) {
             Ty::Refinement(base, pred) => {
                 let mut pred_bound = bound.clone();
                 pred_bound.insert("$".to_owned(), (**base).clone());
@@ -2284,7 +2375,7 @@ fn resolve_params_lr(
             }
             _ => resolved_ty.clone(),
         };
-        let base_ty = match unwrap_alias_ty(&final_ty) {
+        let base_ty = match unwrap_parameter_alias(&final_ty) {
             Ty::Refinement(base, _) => (**base).clone(),
             t => t.clone(),
         };
@@ -2305,7 +2396,7 @@ fn resolve_fn(f: &mut super::types::EFn, ctx: &Ctx) {
         .iter()
         .map(|c| resolve_contract(ctx, &bound, &bound_with_result, c))
         .collect();
-    f.body = resolve_expr(ctx, &bound, &f.body);
+    f.body = resolve_expr_with_expected_type(ctx, &bound, &f.body, &f.ret_ty);
 }
 
 fn resolve_contract(
@@ -2350,6 +2441,58 @@ mod tests {
         env.build_working_namespace();
         resolve(&mut env);
         env
+    }
+
+    #[test]
+    fn real_function_boundary_resolves_exact_integer_embedding() {
+        let env = elaborate_src("fn embed(n: int): real { n }");
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        assert!(
+            matches!(env.fns["embed"].body.ty(), Ty::Builtin(BuiltinTy::Real)),
+            "{:?}",
+            env.fns["embed"].body
+        );
+    }
+
+    #[test]
+    fn match_payloads_retain_declared_value_sorts() {
+        let env = elaborate_src("enum Choice = Value { amount: real } | Empty\nfn payload(v: Choice): int { match v { Value { amount: n } => n\n _ => 0 } }");
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        assert!(
+            matches!(env.fns["payload"].body.ty(), Ty::Builtin(BuiltinTy::Real)),
+            "{:?}",
+            env.fns["payload"].body
+        );
+    }
+
+    #[test]
+    fn match_values_determine_local_binding_sort() {
+        let env = elaborate_src(
+            "fn flag(n: int): bool { let answer = match n { k if k == 0 => true\n _ => false } in answer }",
+        );
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        assert!(
+            matches!(env.fns["flag"].body.ty(), Ty::Builtin(BuiltinTy::Bool)),
+            "{:?}",
+            env.fns["flag"].body
+        );
+    }
+
+    #[test]
+    fn constant_references_retain_value_sorts() {
+        for (value, ty) in [
+            ("true", BuiltinTy::Bool),
+            ("1.5", BuiltinTy::Real),
+            ("1.5f", BuiltinTy::Float),
+        ] {
+            let env = elaborate_src(&format!("const value = {value}\nfn read(): int = value"));
+            assert!(env.errors.is_empty(), "{:?}", env.errors);
+            assert!(
+                matches!(env.fns["read"].body.ty(), Ty::Builtin(actual) if actual == ty),
+                "{:?}",
+                env.fns["read"].body
+            );
+        }
     }
 
     #[test]

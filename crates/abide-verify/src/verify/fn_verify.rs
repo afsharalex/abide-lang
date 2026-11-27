@@ -495,7 +495,23 @@ pub(super) fn verify_single_fn_contract(
         solver.assert(c);
     }
 
-    // Bind result to the body's return value
+    // A proof of the postcondition also requires a value of the declared
+    // result sort. Check actual solver sorts, including collection parameters,
+    // independently of frontend annotations and before assuming any ensures.
+    if matches!(body_val, SmtValue::Func(_)) {
+        return Err(FnContractError::EncodingError(
+            "function-valued results are not supported in contract verification".to_owned(),
+        ));
+    }
+    let actual_sort = smt::dynamic_sort(&body_val.to_dynamic());
+    let expected_sort = smt::ir_type_to_sort(&extract_return_type(&func.ty));
+    if actual_sort != expected_sort {
+        return Err(FnContractError::EncodingError(format!(
+            "function result type mismatch: expected {}, found {}",
+            smt::sort_name(&expected_sort),
+            smt::sort_name(&actual_sort)
+        )));
+    }
     env.insert("result".to_owned(), body_val);
 
     // Assert negation of ensures: looking for counterexample to postcondition
@@ -2619,6 +2635,33 @@ mod fn_contract_residual_mutation_tests {
 #[cfg(test)]
 mod exact_helper_tests {
     use super::*;
+
+    #[test]
+    fn function_contract_rejects_encoded_result_sort_mismatch() {
+        for (declared, body, wrong_type) in [
+            ("real", "1.5", crate::ir::types::IRType::Int),
+            ("bool", "true", crate::ir::types::IRType::Int),
+            (
+                "Seq<real>",
+                "Seq(1.5)",
+                crate::ir::types::IRType::Seq {
+                    element: Box::new(crate::ir::types::IRType::Int),
+                },
+            ),
+        ] {
+            let mut ir = super::super::tests::lower_source_file(
+                "result_sort.ab",
+                &format!("fn result_value(): {declared} ensures true {{ {body} }}"),
+            );
+            ir.functions[0].ty = wrong_type;
+            let vctx = VerifyContext::from_ir(&ir);
+            let defs = defenv::DefEnv::from_ir(&ir);
+            assert!(
+                verify_single_fn_contract(&ir.functions[0], &vctx, &defs).is_err(),
+                "{declared}: malformed IR must never prove a contract"
+            );
+        }
+    }
 
     #[test]
     fn proved_imperative_helper_expands_to_exact_value_in_both_environments() {

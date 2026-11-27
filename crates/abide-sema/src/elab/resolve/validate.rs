@@ -9,7 +9,7 @@ use super::super::types::{
 use super::collection::validate_set_comp_binder_shape;
 use std::collections::{HashMap, HashSet};
 
-pub(super) fn walk_expr(expr: &EExpr, visit: &mut impl FnMut(&EExpr)) {
+pub(crate) fn walk_expr(expr: &EExpr, visit: &mut impl FnMut(&EExpr)) {
     visit(expr);
     match expr {
         EExpr::Always(_, e, _)
