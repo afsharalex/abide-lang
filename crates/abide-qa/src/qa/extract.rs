@@ -14,8 +14,8 @@ use crate::ir::types::{
 
 use super::model::{
     ActionContract, ApplyInfo, CrossCall, EventInfo, FieldGraphMeta, FlowModel, FsmInfo,
-    InterfaceImplementorInfo, InterfaceImplementorKind, InterfaceInfo, OwnerKind, StateGraph,
-    SystemInfo, TransitionEdge,
+    InterfaceImplementorInfo, InterfaceImplementorKind, InterfaceInfo, InvariantInfo, OwnerKind,
+    StateGraph, SystemInfo, TransitionEdge,
 };
 
 /// Extract a `FlowModel` from an `IRProgram`.
@@ -44,6 +44,25 @@ pub fn extract(ir: &IRProgram) -> FlowModel {
     let system_names = ir.systems.iter().map(|s| s.name.clone()).collect();
     let type_names = ir.types.iter().map(|t| t.name.clone()).collect();
     let interfaces = extract_interfaces(&ir.interfaces);
+
+    let invariants = ir
+        .entities
+        .iter()
+        .map(|e| (&e.name, &e.invariants))
+        .chain(ir.systems.iter().map(|s| (&s.name, &s.invariants)))
+        .map(|(owner, declarations)| {
+            (
+                owner.clone(),
+                declarations
+                    .iter()
+                    .map(|i| InvariantInfo {
+                        name: i.name.clone(),
+                        body: display_ir_expr(&i.body),
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
 
     let mut action_contracts = HashMap::new();
     for entity in &ir.entities {
@@ -158,6 +177,7 @@ pub fn extract(ir: &IRProgram) -> FlowModel {
         type_names,
         interfaces,
         action_contracts,
+        invariants,
         fsm_decls,
     }
 }

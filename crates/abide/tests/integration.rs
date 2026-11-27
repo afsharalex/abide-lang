@@ -9054,11 +9054,16 @@ fn qa_invariants_query() {
         "should execute at least 3 statements, got: {}",
         result.executed
     );
-    // Invariants output should contain action guard info
+    // This fixture declares no invariants; action guards belong to contracts.
+    assert!(
+        result.output.iter().any(|line| line == "(none)"),
+        "{:?}",
+        result.output
+    );
     let has_requires = result.output.iter().any(|l| l.contains("requires"));
     assert!(
         has_requires,
-        "invariant/contract output should contain 'requires': {:?}",
+        "contract output should contain 'requires': {:?}",
         result.output
     );
 }
@@ -9081,10 +9086,10 @@ fn qa_contracts_query_direct() {
     );
     match &inv_result {
         abide::qa::exec::QueryResult::NameList(items) => {
-            assert!(!items.is_empty(), "should have invariants for Order");
-            // Should include submit's guard (status == @Pending)
-            let has_submit = items.iter().any(|s| s.contains("submit"));
-            assert!(has_submit, "should include submit guard: {items:?}");
+            assert!(
+                items.is_empty(),
+                "Order declares no invariants; action guards are contracts: {items:?}"
+            );
         }
         other => panic!("expected NameList, got: {other:?}"),
     }

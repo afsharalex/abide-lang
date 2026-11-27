@@ -1,7 +1,7 @@
 // QA test script — invariant and contract queries
 load "commerce.ab"
 
-// Ask for invariants on Order (should list action guards)
+// Ask for invariants on Order (none are declared; action guards belong to contracts)
 ask invariants on Order
 
 // Ask for contract on a specific action

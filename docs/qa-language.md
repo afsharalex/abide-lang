@@ -44,7 +44,8 @@ These queries operate on the entity's state graph — the graph of possible tran
 ask entities                                 // list all entities
 ask systems                                  // list all systems
 ask types                                    // list all types
-ask invariants on Account                    // entity invariants and properties
+ask invariants on Account                    // declared entity invariants (listing, not proof)
+ask invariants on Banking                    // declared system invariants (listing, not proof)
 ask contracts on Account.deposit             // requires/ensures on an action
 ask events on Order.status                   // which events touch this field
 ask match-coverage Order.status              // match arm completeness

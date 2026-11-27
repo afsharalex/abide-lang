@@ -403,25 +403,19 @@ fn execute_updates_query(
     }
 }
 
-fn execute_invariants_query(model: &FlowModel, entity: &str) -> QueryResult {
-    let mut invariants: Vec<String> = model
-        .action_contracts
-        .iter()
-        .filter_map(|((ent, action), contract)| {
-            if ent == entity && contract.guard != "true" {
-                Some(format!("{action}: requires {}", contract.guard))
-            } else {
-                None
-            }
-        })
-        .collect();
-
-    if invariants.is_empty() {
-        QueryResult::NameList(vec![format!("no action guards found for '{entity}'")])
-    } else {
-        invariants.sort();
-        QueryResult::NameList(invariants)
+fn execute_invariants_query(model: &FlowModel, owner: &str) -> QueryResult {
+    if !model.entity_names.iter().any(|name| name == owner) && !model.systems.contains_key(owner) {
+        return QueryResult::Error(format!("no entity or system '{owner}' found"));
     }
+    let mut invariants: Vec<String> = model
+        .invariants
+        .get(owner)
+        .into_iter()
+        .flatten()
+        .map(|invariant| format!("{}: {}", invariant.name, invariant.body))
+        .collect();
+    invariants.sort();
+    QueryResult::NameList(invariants)
 }
 
 fn execute_contracts_query(model: &FlowModel, entity: &str, action: &str) -> QueryResult {
@@ -3338,6 +3332,7 @@ mod tests {
             system_names: vec!["Commerce".to_owned()],
             type_names: vec!["OrderStatus".to_owned()],
             interfaces,
+            invariants: HashMap::new(),
             action_contracts: std::collections::HashMap::new(),
             fsm_decls: std::collections::HashMap::new(),
         }
@@ -3401,6 +3396,7 @@ mod tests {
             system_names: Vec::new(),
             type_names: vec!["OrderStatus".to_owned()],
             interfaces: HashMap::new(),
+            invariants: HashMap::new(),
             action_contracts: HashMap::new(),
             fsm_decls: HashMap::new(),
         }
@@ -3446,6 +3442,7 @@ mod tests {
             system_names: Vec::new(),
             type_names: vec!["WorkflowMode".to_owned()],
             interfaces: HashMap::new(),
+            invariants: HashMap::new(),
             action_contracts: HashMap::new(),
             fsm_decls: HashMap::new(),
         }
@@ -3501,7 +3498,58 @@ mod tests {
     }
 
     #[test]
-    fn exec_invariants_filters_to_entity_and_nontrivial_guards() {
+    fn qa_reporting_invariants_preserve_names_bodies_and_owner_scope() {
+        let (_, model) = semantic_env_and_model(
+            r#"
+entity Ticket {
+ amount: int = 0
+ authorization: string = "pending"
+ invariant bounded { amount >= 0 }
+ action issue() requires authorization == "approved" { amount' = amount + 1 }
+}
+entity Empty { value: int = 0 }
+system Ledger { open: bool = true invariant usable { open } command tick() {} }
+"#,
+            "invariant_reporting",
+        );
+        for (owner, expected) in [
+            ("Ticket", vec!["bounded: amount >= 0"]),
+            ("Ledger", vec!["usable: open"]),
+            ("Empty", vec![]),
+        ] {
+            let QueryResult::NameList(actual) = execute_query(
+                &model,
+                &Query::Invariants {
+                    entity: owner.into(),
+                },
+            ) else {
+                panic!("expected invariant listing for {owner}");
+            };
+            assert_eq!(actual, expected, "{owner}");
+        }
+        assert!(matches!(
+            execute_query(
+                &model,
+                &Query::Invariants {
+                    entity: "Missing".into()
+                }
+            ),
+            QueryResult::Error(_)
+        ));
+        let QueryResult::NameList(contracts) = execute_query(
+            &model,
+            &Query::Contracts {
+                entity: "Ticket".into(),
+                action: "issue".into(),
+            },
+        ) else {
+            panic!("contracts must stay available");
+        };
+        assert_eq!(contracts[0], "requires authorization == \"approved\"");
+    }
+
+    #[test]
+    fn exec_invariants_does_not_report_action_guards() {
         let mut m = commerce_model();
         m.action_contracts.insert(
             ("Order".to_owned(), "submit".to_owned()),
@@ -3539,7 +3587,7 @@ mod tests {
         };
         match execute_query(&m, &q) {
             QueryResult::NameList(items) => {
-                assert_eq!(items, vec!["submit: requires status == @Pending"]);
+                assert!(items.is_empty());
             }
             other => panic!("expected NameList, got {other:?}"),
         }

@@ -638,6 +638,7 @@ mod tests {
             system_names: Vec::new(),
             type_names: Vec::new(),
             interfaces: HashMap::new(),
+            invariants: HashMap::new(),
             action_contracts: HashMap::new(),
             fsm_decls: HashMap::new(),
         }

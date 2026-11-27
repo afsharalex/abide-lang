@@ -22,6 +22,8 @@ pub struct FlowModel {
     pub type_names: Vec<String>,
     /// Interface declarations and their concrete implementors.
     pub interfaces: HashMap<String, InterfaceInfo>,
+    /// Declared invariant names and bodies per entity or system; listing is not proof.
+    pub invariants: HashMap<String, Vec<InvariantInfo>>,
     /// Action contracts per entity.
     /// Key: `(entity_name, action_name)`
     pub action_contracts: HashMap<(String, String), ActionContract>,
@@ -31,6 +33,13 @@ pub struct FlowModel {
     /// graph) so QA queries can distinguish "what the user declared"
     /// from "what actions actually drive."
     pub fsm_decls: HashMap<(String, String), FsmInfo>,
+}
+
+/// A declared invariant, independently of action preconditions.
+#[derive(Debug, Clone)]
+pub struct InvariantInfo {
+    pub name: String,
+    pub body: String,
 }
 
 /// Structural information about an interface declaration.

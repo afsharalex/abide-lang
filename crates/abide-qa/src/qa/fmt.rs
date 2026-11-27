@@ -141,67 +141,163 @@ pub fn format_result_json(verb: Verb, result: &QueryResult) -> String {
         Verb::Assert => "assert",
     };
 
-    match result {
-        QueryResult::Bool(b) => {
-            let status = if verb == Verb::Assert {
-                if *b {
-                    "pass"
-                } else {
-                    "fail"
-                }
-            } else {
-                "ok"
-            };
-            format!("{{\"verb\":\"{verb_str}\",\"status\":\"{status}\",\"value\":{b}}}")
-        }
-        QueryResult::BoolWithMode { value, mode } => {
-            let status = if verb == Verb::Assert {
-                if *value {
-                    "pass"
-                } else {
-                    "fail"
-                }
-            } else {
-                "ok"
-            };
-            format!(
-                "{{\"verb\":\"{verb_str}\",\"status\":\"{status}\",\"value\":{value},\"mode\":\"{mode}\"}}"
-            )
-        }
-        QueryResult::StateSet(states) => {
-            let arr: Vec<String> = states.iter().map(|s| format!("\"{s}\"")).collect();
-            format!(
-                "{{\"verb\":\"{verb_str}\",\"status\":\"ok\",\"states\":[{}]}}",
-                arr.join(",")
-            )
-        }
-        QueryResult::NameList(names) => {
-            let arr: Vec<String> = names.iter().map(|n| format!("\"{n}\"")).collect();
-            format!(
-                "{{\"verb\":\"{verb_str}\",\"status\":\"ok\",\"names\":[{}]}}",
-                arr.join(",")
-            )
-        }
-        QueryResult::Path(steps) => {
-            let arr: Vec<String> = steps
-                .iter()
-                .map(|(a, s)| format!("{{\"action\":\"{a}\",\"state\":\"{s}\"}}"))
-                .collect();
-            format!(
-                "{{\"verb\":\"{verb_str}\",\"status\":\"ok\",\"path\":[{}]}}",
-                arr.join(",")
-            )
-        }
-        QueryResult::Error(msg) => {
-            format!("{{\"verb\":\"{verb_str}\",\"status\":\"error\",\"message\":\"{msg}\"}}")
-        }
-        _ => format!("{{\"verb\":\"{verb_str}\",\"status\":\"ok\"}}"),
+    #[derive(serde::Serialize)]
+    struct Envelope<'a> {
+        verb: &'a str,
+        status: &'a str,
+        #[serde(flatten)]
+        payload: Payload<'a>,
     }
+    #[derive(serde::Serialize)]
+    #[serde(untagged)]
+    enum Payload<'a> {
+        Bool {
+            value: bool,
+        },
+        BoolWithMode {
+            value: bool,
+            mode: &'a str,
+        },
+        States {
+            states: &'a [String],
+        },
+        Names {
+            names: &'a [String],
+        },
+        Path {
+            path: Vec<Step<'a>>,
+        },
+        Transitions {
+            transitions: Vec<Transition<'a>>,
+        },
+        Table {
+            columns: &'a [String],
+            rows: &'a [Vec<String>],
+        },
+        Error {
+            message: &'a str,
+        },
+    }
+    #[derive(serde::Serialize)]
+    struct Step<'a> {
+        action: &'a str,
+        state: &'a str,
+    }
+    #[derive(serde::Serialize)]
+    struct Transition<'a> {
+        action: &'a str,
+        from: &'a str,
+        to: &'a str,
+    }
+
+    let status = match result {
+        QueryResult::Error(_) => "error",
+        QueryResult::Bool(value) | QueryResult::BoolWithMode { value, .. }
+            if verb == Verb::Assert =>
+        {
+            if *value {
+                "pass"
+            } else {
+                "fail"
+            }
+        }
+        _ => "ok",
+    };
+    let payload = match result {
+        QueryResult::Bool(value) => Payload::Bool { value: *value },
+        QueryResult::BoolWithMode { value, mode } => Payload::BoolWithMode {
+            value: *value,
+            mode,
+        },
+        QueryResult::StateSet(states) => Payload::States { states },
+        QueryResult::NameList(names) => Payload::Names { names },
+        QueryResult::Path(steps) => Payload::Path {
+            path: steps
+                .iter()
+                .map(|(action, state)| Step { action, state })
+                .collect(),
+        },
+        QueryResult::Transitions(transitions) => Payload::Transitions {
+            transitions: transitions
+                .iter()
+                .map(|t| Transition {
+                    action: &t.action,
+                    from: &t.from,
+                    to: &t.to,
+                })
+                .collect(),
+        },
+        QueryResult::Table { columns, rows } => Payload::Table { columns, rows },
+        QueryResult::Error(message) => Payload::Error { message },
+    };
+    serde_json::to_string(&Envelope {
+        verb: verb_str,
+        status,
+        payload,
+    })
+    .expect("QA result strings and arrays are JSON serializable")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qa_reporting_json_round_trips_all_text_fields() {
+        let text = "quoted \"value\" \\ newline\n tab\t control\u{0001} λ";
+        let cases = [
+            (QueryResult::Error(text.into()), "message"),
+            (QueryResult::NameList(vec![text.into()]), "names"),
+            (QueryResult::StateSet(vec![text.into()]), "states"),
+            (
+                QueryResult::BoolWithMode {
+                    value: true,
+                    mode: text.into(),
+                },
+                "mode",
+            ),
+        ];
+        for (result, key) in cases {
+            let encoded = format_result_json(Verb::Ask, &result);
+            let decoded: serde_json::Value = serde_json::from_str(&encoded).expect("valid JSON");
+            let actual = if decoded[key].is_array() {
+                &decoded[key][0]
+            } else {
+                &decoded[key]
+            };
+            assert_eq!(actual, text);
+        }
+        let decoded: serde_json::Value = serde_json::from_str(&format_result_json(
+            Verb::Ask,
+            &QueryResult::Path(vec![(text.into(), text.into())]),
+        ))
+        .unwrap();
+        assert_eq!(decoded["path"][0]["action"], text);
+        assert_eq!(decoded["path"][0]["state"], text);
+    }
+
+    #[test]
+    fn qa_reporting_json_retains_table_and_transition_payloads() {
+        let table = QueryResult::Table {
+            columns: vec!["a\"b".into()],
+            rows: vec![vec!["c\nd".into()]],
+        };
+        let decoded: serde_json::Value =
+            serde_json::from_str(&format_result_json(Verb::Explain, &table)).unwrap();
+        assert_eq!(decoded["columns"], serde_json::json!(["a\"b"]));
+        assert_eq!(decoded["rows"], serde_json::json!([["c\nd"]]));
+        let transitions = QueryResult::Transitions(vec![TransitionInfo {
+            action: "go\"".into(),
+            from: "A".into(),
+            to: "B".into(),
+        }]);
+        let decoded: serde_json::Value =
+            serde_json::from_str(&format_result_json(Verb::Ask, &transitions)).unwrap();
+        assert_eq!(
+            decoded["transitions"],
+            serde_json::json!([{ "action": "go\"", "from": "A", "to": "B" }])
+        );
+    }
 
     #[test]
     fn fmt_bool_ask() {
