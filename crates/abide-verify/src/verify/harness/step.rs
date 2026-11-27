@@ -6,6 +6,8 @@ use super::*;
 use crate::verify::{encode, walkers};
 
 mod branching;
+mod direct_updates;
+use direct_updates::encode_bound_updates;
 mod extern_calls;
 mod nested;
 

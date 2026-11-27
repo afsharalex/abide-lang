@@ -610,7 +610,7 @@ fn collect_verify(env: &mut Env, vd: &ast::VerifyDecl) {
     let name = &vd.name;
     // extract stores and let bindings from assume block.
     let mut stores = Vec::new();
-    let mut proc_bounds = Vec::new();
+    let proc_bounds = Vec::new();
     let mut let_bindings = Vec::new();
     let mut activations = Vec::new();
     let mut initial_constraints = Vec::new();
@@ -636,13 +636,6 @@ fn collect_verify(env: &mut Env, vd: &ast::VerifyDecl) {
                     initial_constraints.push(collect_expr(expr));
                 }
                 _ => {} // Fair/StrongFair/Stutter/NoStutter handled by resolve pass
-            }
-        }
-        for item in &ab.items {
-            if let ast::AssumeItem::Proc(pd) = item {
-                if let Some(bound) = resolve_proc_bound(env, pd, &let_bindings) {
-                    proc_bounds.push(bound);
-                }
             }
         }
     }
@@ -676,7 +669,7 @@ fn collect_verify(env: &mut Env, vd: &ast::VerifyDecl) {
     env.verifies.push(ev);
 }
 
-fn resolve_proc_bound(
+pub(super) fn resolve_proc_bound(
     env: &mut Env,
     pd: &ast::ProcBoundDecl,
     let_bindings: &[ELetBinding],

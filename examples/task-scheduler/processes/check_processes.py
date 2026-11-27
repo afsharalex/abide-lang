@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check existing process syntax and scene semantics; optionally expose proc gaps."""
+"""Check process syntax, bounded workflow contracts and exact scene outcomes."""
 import argparse
 import importlib.util
 from pathlib import Path
@@ -20,7 +20,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--abide", default="abide")
     parser.add_argument("--report-dir", type=Path)
-    parser.add_argument("--probe-workflows", action="store_true")
+    parser.add_argument("--probe-workflows", action="store_true", help="compatibility flag; workflow checks always run")
     args = parser.parse_args()
     cli = shutil.which(args.abide)
     if cli is None:
@@ -38,13 +38,12 @@ def main():
     expected["exclusive_both_impossible"] = "scene_fail"
     for solver in ("z3", "cvc5"):
         suite.verify(solver + "-scenes", "scene-operators.ab", solver, expected, root=ROOT)
-        if args.probe_workflows:
-            for name in VARIANTS:
-                if name == "reusable":
-                    continue  # Imported proc pool bounds currently fail elaboration.
-                suite.verify(solver + "-" + name, name + ".ab", solver, {
-                    "workflow_safety": "checked", "publication_witness": "counterexample",
-                    "rejection_witness": "counterexample"}, root=ROOT)
+        for name in VARIANTS:
+            # A selected system exposes its public commands as well as its proc.
+            safety = "counterexample" if name == "system-owned" else "checked"
+            suite.verify(solver + "-" + name, name + ".ab", solver, {
+                "workflow_safety": safety, "publication_witness": "counterexample",
+                "rejection_witness": "counterexample"}, root=ROOT)
     print(f"Reports: {output}")
 
 

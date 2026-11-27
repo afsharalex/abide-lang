@@ -18,31 +18,34 @@ enum happens to declare a variant spelled `done`.
 | `system-owned.ab` | System-local proc using `self`, proc-start `requires` |
 | `scene-operators.ab` | Scene `->`, `&`, `||`, `|`, `^|`, optional occurrences |
 
-The inline proc probes declare one package and a workflow instance pool `[0..1]`.
-The reusable top-level example currently cannot name that imported proc in a
-verify pool bound; it remains an elaboration-only demonstration.
-Separate invocations require separate instance slots. The pool is bounded here;
-this is not automatic restart/reset of an already completed invocation.
+The program-root examples declare one package and a workflow instance pool
+`[0..1]`, with a depth of six transitions. Both Z3 and CVC5 check ordering safety
+and find approved/publication and declined/rejection witnesses. These are bounded
+results, not unbounded termination or fairness proofs. The top-level reused proc
+has the same explicit pool bound and controls as the inline variants.
+Separate invocations require separate instance slots; completing an invocation
+does not automatically restart or reset it.
 
-**Verification boundary discovered while writing these probes:** the proc
-programs elaborate, but their end-to-end verification must not yet be advertised
-as a correct implementation of the intended dependency graph. Direct primed
-field assignments inside selected command bodies produced safety and
-unreachability CHECKED results together. Using equivalent entity actions exposed
-counterexamples with bare `publish`/`reject` events, outside the intended graph.
-The model deliberately leaves those operations unguarded so this boundary cannot
-be hidden by duplicating all the graph constraints in the commands themselves.
-`workflow_safety` remains the intended requirement; it has not been weakened.
-Publication/rejection witness targets must be counterexamples to their negated
-reachability claims, and their traces still need workflow provenance.
+Selecting a program schedules its proc transitions; its called systems remain
+available for calls without becoming independent entry points. Explicitly selecting
+a called system additionally exposes its ordinary commands. `system-owned.ab`
+keeps the same safety assertion as a negative control: its public `publish` and
+`reject` commands can run outside the proc, so that assertion correctly produces
+a counterexample. Declaring a proc does not make commands private.
 
-`check_processes.py` checks all eight front-end variants and exact positive and
-negative **scene** outcomes on both backends. It does NOT label the proc programs
-verified. `--probe-workflows` additionally requires each proc safety obligation
-to pass and both reachability controls to fail; it currently fails, intentionally
-keeping this verification gap visible. The scheduler's original passing safety
-suite remains independent. This is a capability demonstration and a collection
-of regression probes, not a workaround for missing proc guarantees.
+The commands deliberately omit duplicated ordering guards. Permanent CLI
+regressions remove a publish dependency and separately select the called system;
+both mutations must break safety. This distinguishes workflow enforcement from
+vacuous safety or ordering enforced elsewhere. The witness assertions deliberately
+negate reachability, so their expected counterexamples are positive existence
+controls rather than faults in the implementation. Trace controls require the selected
+workflow root and concrete endpoint fields. Generic explicit-state replay remains
+unsupported for these workflow fragments and is reported separately; a solver
+witness is not advertised as a replay-validated execution.
+
+`check_processes.py` checks all eight frontend variants, every bounded workflow
+contract and positive/negative scene outcomes on both backends. The historical
+`--probe-workflows` flag remains accepted; workflow checks now always run.
 
 ```sh
 python3 examples/task-scheduler/processes/check_processes.py --abide /path/to/abide
@@ -61,9 +64,11 @@ Other limits:
 - `^|` constrains event occurrence. Each branch uses `{lone}` so exactly one may
   fire. Requiring both occurrences and XOR simultaneously is inconsistent.
 - Named outcome tags work; general proc payload forwarding is not implemented.
-- Meaningful parameterized proc-start guards and entity-valued proc parameters
-  exposed additional lowering issues during this review; existing parser/lowering
-  tests do not establish their execution correctness. The main project's
-  parameterized procs remain structural demonstrations, not proved workflows.
+- Boolean start guards and entity-valued proc parameters have separate executable
+  regression controls. This does not establish the main scheduler's complete
+  parameterized workflow as a proved end-to-end implementation.
+- Direct selected-entity update blocks retain field frames and FSM constraints.
+  Mixing such updates with action calls or nested blocks in the same body reports
+  unsupported; use an entity action for that update block.
 - Proc dependency cycles are rejected. Recurrence/retry is not obtained by making
   a cyclic needs graph, and fairness is never implied by an edge or join.

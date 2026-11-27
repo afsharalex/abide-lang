@@ -50,12 +50,12 @@ directory expecting success: `controls/` contains expected failures, and
 ## Process composition examples
 
 [Process variants](processes/README.md) cover completion/outcome references,
-arrow chains, Boolean dependencies, joins, outcome match, reuse, namespacing,
-system-local procs, and scene composition operators. Their dedicated runner
-checks eight front-end forms plus paired scene outcomes on Z3/CVC5. The stronger
-proc execution probes currently expose verification gaps and are explicitly
-excluded from the passing scheduler guarantees; use `--probe-workflows` to see
-them fail. The main `execute_job` proc now uses the existing arrow shorthand.
+arrow chains, joins, Boolean prerequisites, outcome matches, reusable/nested and
+system-local procs, and scene composition operators. Their dedicated runner checks
+bounded ordering and both decision outcomes on Z3 and CVC5. A selected system's
+ordinary commands remain public; the system-owned example preserves this as a
+negative control. These probes do not establish unbounded workflow termination.
+The main `execute_job` proc uses the existing arrow shorthand.
 
 ## Model and business rules
 

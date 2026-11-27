@@ -75,6 +75,9 @@ pub struct SlotPool {
     /// set of struct-typed system field base names per system.
     /// Used to detect `Field(Var("ui"), "screen")` as a system field access.
     pub system_struct_fields: HashMap<String, HashSet<String>>,
+    /// Autonomous roots for this encoding. Callees remain available for inlining.
+    /// None is the low-level harness convention: all supplied systems are roots.
+    scheduled_systems: Option<HashSet<String>>,
 }
 
 fn expr_type(expr: &IRExpr) -> Option<&IRType> {
@@ -101,6 +104,18 @@ fn expr_type(expr: &IRExpr) -> Option<&IRType> {
 }
 
 impl SlotPool {
+    #[must_use]
+    pub fn with_scheduled_systems(mut self, roots: &[String]) -> Self {
+        self.scheduled_systems = Some(roots.iter().cloned().collect());
+        self
+    }
+
+    pub fn system_is_scheduled(&self, name: &str) -> bool {
+        self.scheduled_systems
+            .as_ref()
+            .is_none_or(|roots| roots.contains(name))
+    }
+
     pub(super) fn identity_label(&self, raw: &str) -> Option<&str> {
         self.identity_labels.get(raw).map(String::as_str)
     }
@@ -270,6 +285,7 @@ pub fn create_slot_pool_with_systems(
         bound,
         system_field_vars,
         system_struct_fields,
+        scheduled_systems: None,
     }
 }
 

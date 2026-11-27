@@ -54,7 +54,7 @@ pub fn try_transition_constraints(
     let mut disjuncts = Vec::new();
 
     for system in systems {
-        if is_extern_boundary_system(system) {
+        if is_extern_boundary_system(system) || !pool.system_is_scheduled(&system.name) {
             continue;
         }
         for event in &system.actions {
@@ -142,6 +142,17 @@ pub fn try_transition_constraints_with_fire(
 
         for system in systems {
             if is_extern_boundary_system(system) {
+                continue;
+            }
+            if !pool.system_is_scheduled(&system.name) {
+                for (clause_idx, event) in system.actions.iter().enumerate() {
+                    let symbol = clause_fire_symbol(&system.name, &event.name, clause_idx, step);
+                    constraints.push(smt::bool_not(&symbol));
+                    clause_fire_vars
+                        .get_mut(&(system.name.clone(), event.name.clone(), clause_idx))
+                        .expect("clause fire key exists")
+                        .push(symbol);
+                }
                 continue;
             }
             for (clause_idx, event) in system.actions.iter().enumerate() {
@@ -903,6 +914,9 @@ fn try_encode_step_enabled_inner(
         .override_params
         .unwrap_or_else(|| build_step_params(&event.params, step));
     let scope = step_scope_metadata(systems, event);
+    if depth == 0 && !pool.system_is_scheduled(&scope.owning_system_name) {
+        return Ok(smt::bool_const(false));
+    }
     if enabled_body_contains_macro(&event.body) {
         let ctx = EnabledEncodingCtx {
             pool,

@@ -962,7 +962,8 @@ fn prove_invariant_base(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationRes
 
 fn prove_invariant_step(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationResult> {
     let pool =
-        create_slot_pool_with_systems(ctx.relevant_entities, ctx.scope, 1, ctx.relevant_systems);
+        create_slot_pool_with_systems(ctx.relevant_entities, ctx.scope, 1, ctx.relevant_systems)
+            .with_scheduled_systems(&ctx.theorem.systems);
     let solver = match induction_solver(ctx) {
         Ok(solver) => solver,
         Err(result) => return Some(*result),
@@ -1040,7 +1041,8 @@ fn prove_theorem_base(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationResul
 
 fn prove_theorem_step(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationResult> {
     let pool =
-        create_slot_pool_with_systems(ctx.relevant_entities, ctx.scope, 1, ctx.relevant_systems);
+        create_slot_pool_with_systems(ctx.relevant_entities, ctx.scope, 1, ctx.relevant_systems)
+            .with_scheduled_systems(&ctx.theorem.systems);
     let solver = match induction_solver(ctx) {
         Ok(solver) => solver,
         Err(result) => return Some(*result),
@@ -1362,7 +1364,8 @@ fn assert_non_vacuous_no_stutter(ctx: &TheoremInductionCtx<'_>) -> Option<Verifi
         });
     }
     let pool =
-        create_slot_pool_with_systems(ctx.relevant_entities, ctx.scope, 1, ctx.relevant_systems);
+        create_slot_pool_with_systems(ctx.relevant_entities, ctx.scope, 1, ctx.relevant_systems)
+            .with_scheduled_systems(&ctx.theorem.systems);
     let solver = match induction_solver(ctx) {
         Ok(solver) => solver,
         Err(result) => return Some(*result),
@@ -1419,7 +1422,8 @@ fn try_ic3_on_theorem(
             system.slots_per_entity(),
             1,
             system.relevant_systems(),
-        );
+        )
+        .with_scheduled_systems(system.selected_system_names());
         let probe_solver = AbideSolver::new();
         if let Some(timeout_ms) = clamp_timeout_to_deadline(config.ic3_timeout_ms, deadline) {
             if timeout_ms > 0 {

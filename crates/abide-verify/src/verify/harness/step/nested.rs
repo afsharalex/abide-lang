@@ -248,8 +248,18 @@ pub(in crate::verify::harness::step) fn try_encode_nested_op(
 
                 // Encode inner ops
                 if let Some(inner_ent_ir) = inner_entity_ir {
-                    let mut inner_slot_has_action = false;
-                    for inner_op in inner_ops {
+                    let update =
+                        encode_bound_updates(&inner_ctx, inner_ent_ir, inner_var, inner_ops, step)?;
+                    let mut inner_slot_has_action = update.is_some();
+                    if let Some(formula) = update {
+                        inner_conjuncts.push(formula);
+                    }
+                    let remaining_ops = if inner_slot_has_action {
+                        &[][..]
+                    } else {
+                        inner_ops.as_slice()
+                    };
+                    for inner_op in remaining_ops {
                         match inner_op {
                             IRAction::Apply {
                                 target,
@@ -374,8 +384,18 @@ pub(in crate::verify::harness::step) fn try_encode_nested_op(
                 let mut op_conjuncts = Vec::new();
 
                 if let Some(inner_ent_ir) = inner_entity_ir {
-                    let mut inner_slot_has_action = false;
-                    for inner_op in inner_ops {
+                    let update =
+                        encode_bound_updates(&inner_ctx, inner_ent_ir, inner_var, inner_ops, step)?;
+                    let mut inner_slot_has_action = update.is_some();
+                    if let Some(formula) = update {
+                        op_conjuncts.push(formula);
+                    }
+                    let remaining_ops = if inner_slot_has_action {
+                        &[][..]
+                    } else {
+                        inner_ops.as_slice()
+                    };
+                    for inner_op in remaining_ops {
                         match inner_op {
                             IRAction::Apply {
                                 target,

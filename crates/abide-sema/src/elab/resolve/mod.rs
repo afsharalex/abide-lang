@@ -131,6 +131,7 @@ pub fn resolve(env: &mut Env) {
     resolve_use_declarations(env);
     modules::canonicalize_declarations(env, env.module_name.clone().as_deref());
     expand_proc_uses(env);
+    resolve_proc_bounds(env);
     resolve_all_types(env);
     monomorphize_generics(env);
     resolve_type_refinement_predicates(env);
@@ -348,6 +349,34 @@ fn validate_store_param_binding_bounds(system: &ESystem, env: &Env, errors: &mut
                     )),
                 }
             }
+        }
+    }
+}
+
+// Bounds refer to the expanded proc namespace, including top-level `use`.
+fn resolve_proc_bounds(env: &mut Env) {
+    let pending: Vec<_> = env
+        .verifies
+        .iter()
+        .enumerate()
+        .flat_map(|(index, verify)| {
+            verify
+                .assume_block
+                .iter()
+                .flat_map(|block| &block.items)
+                // abide-audit: allow-silent-fallback -- project only proc bounds; other assume items retain their existing resolution paths
+                .filter_map(move |item| {
+                    if let crate::ast::AssumeItem::Proc(bound) = item {
+                        Some((index, bound.clone(), verify.let_bindings.clone()))
+                    } else {
+                        None
+                    }
+                })
+        })
+        .collect();
+    for (index, bound, bindings) in pending {
+        if let Some(bound) = super::collect::resolve_proc_bound(env, &bound, &bindings) {
+            env.verifies[index].proc_bounds.push(bound);
         }
     }
 }
@@ -1783,6 +1812,21 @@ fn resolve_systems(env: &mut Env, ctx: &Ctx) {
             query.params = resolved_params;
             query.body = resolve_expr(ctx, &query_bound, &query.body);
         }
+        for proc in &mut system.procs {
+            let (params, bound) = resolve_params_lr(ctx, &proc.params, system_bound.clone());
+            proc.params = params;
+            proc.requires = proc
+                .requires
+                .as_ref()
+                .map(|expr| resolve_expr(ctx, &bound, expr));
+            for node in &mut proc.nodes {
+                node.args = node
+                    .args
+                    .iter()
+                    .map(|expr| resolve_expr(ctx, &bound, expr))
+                    .collect();
+            }
+        }
         // resolve system-local preds
         for pred in &mut system.preds {
             let (resolved_params, pred_bound) =
@@ -2428,6 +2472,61 @@ scene empty {
 
     fn error_var(name: &str) -> EExpr {
         EExpr::Var(Ty::Error, name.to_owned(), None)
+    }
+
+    #[test]
+    fn proc_parameters_resolve_before_lowering() {
+        let (result, errors) = elaborate_all(
+            r"module ProcTypes
+entity Item { id: identity }
+system Child { command touch(i: Item) {} }
+program Root {
+  let child = Child {}
+  proc run(i: Item, permit: bool) requires permit { step = child.touch(i) }
+}",
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let owner = result
+            .systems
+            .iter()
+            .find(|s| s.name.ends_with("Root"))
+            .unwrap();
+        let proc = &owner.procs[0];
+        assert!(
+            matches!(&proc.params[0].1, Ty::Entity(_)),
+            "{:?}",
+            proc.params
+        );
+        assert!(matches!(
+            &proc.requires,
+            Some(EExpr::Var(Ty::Builtin(BuiltinTy::Bool), _, _))
+        ));
+        assert!(matches!(
+            &proc.nodes[0].args[0],
+            EExpr::Var(Ty::Entity(_), _, _)
+        ));
+    }
+
+    #[test]
+    fn proc_reuse_bounds_resolve_after_expansion_and_reject_unknown_proc() {
+        let source = r"module ProcBounds
+system Child { command touch() {} }
+proc work(child: Child) { step = child.touch() }
+program Root { let child = Child {} use work(child) }
+verify target [depth: 2] {
+ assume { let root = Root {} proc root.work[0..1] }
+ assert true
+}";
+        let (result, errors) = elaborate_all(source);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(result.verifies[0].proc_bounds[0].proc, "work");
+        let (_, errors) = elaborate_all(&source.replace("root.work", "root.missing"));
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.to_string().contains("has no proc `missing`")),
+            "{errors:?}"
+        );
     }
 
     #[test]

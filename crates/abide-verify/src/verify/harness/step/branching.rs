@@ -8,6 +8,72 @@ mod extern_parameter_tests {
     use crate::verify::smt::{AbideSolver, SatResult};
 
     #[test]
+    fn inactive_foreign_iteration_cannot_invent_update() {
+        let source = r"module EmptyIteration
+entity Outer { id: identity }
+entity Item { id: identity done: bool = false action finish() { done' = true } }
+system Child(outer: Store<Outer>, items: Store<Item>) {
+ command finish() { for o: Outer { choose i: Item where true { i.finish() } } }
+}";
+        let ir = crate::verify::tests::lower_source_file("empty.ab", source);
+        let vctx = VerifyContext::from_ir(&ir);
+        let pool = create_slot_pool_with_systems(
+            &ir.entities,
+            &HashMap::from([("Outer".to_owned(), 2), ("Item".to_owned(), 1)]),
+            1,
+            &ir.systems,
+        );
+        let solver = AbideSolver::new();
+        for slot in 0..2 {
+            solver.assert(smt::bool_not(
+                &pool.active_at("Outer", slot, 0).unwrap().to_bool().unwrap(),
+            ));
+        }
+        solver.assert(pool.active_at("Item", 0, 0).unwrap().to_bool().unwrap());
+        solver.assert(smt::bool_not(
+            &pool
+                .field_at("Item", 0, "done", 0)
+                .unwrap()
+                .to_bool()
+                .unwrap(),
+        ));
+        let event = &ir.systems[0].actions[0];
+        solver.assert(try_encode_step(&pool, &vctx, &ir.entities, &ir.systems, event, 0).unwrap());
+        solver.assert(
+            pool.field_at("Item", 0, "done", 1)
+                .unwrap()
+                .to_bool()
+                .unwrap(),
+        );
+        assert_eq!(solver.check(), SatResult::Unsat);
+    }
+
+    #[test]
+    fn direct_updates_participate_in_foreign_write_analysis() {
+        let ir = crate::verify::tests::lower_source_file(
+            "writes.ab",
+            r"module Writes
+entity Outer { id: identity }
+entity Item { id: identity done: bool = false }
+system Child(outer: Store<Outer>, items: Store<Item>) {
+ command finish() { for o: Outer { choose i: Item where true { i.done' = true } } }
+}",
+        );
+        let mut modified = HashSet::new();
+        collect_modified_entities(
+            &ir.systems[0].actions[0].body,
+            &ir.entities,
+            &mut Vec::new(),
+            &mut modified,
+        );
+        assert!(modified.contains("Item"), "{modified:?}");
+        assert!(
+            !modified.contains("Outer"),
+            "read-only iteration owner is not modified"
+        );
+    }
+
+    #[test]
     fn legacy_apply_receiver_prefers_the_declared_parameter_type() {
         let ir = crate::verify::tests::lower_source_file(
             "receiver.ab",
@@ -754,6 +820,32 @@ fn encode_legacy_forall(
         state.conjuncts.push(slot_formula);
         state.touched.insert((entity_name.to_owned(), slot));
     }
+    // Per-iteration frames must not suppress a foreign write made by another
+    // active iteration. Conversely, with no active iterations there is no
+    // write at all: frame those foreign slots once for the whole loop.
+    let foreign: HashSet<_> = nested_touched
+        .iter()
+        .filter(|(name, _)| name != entity_name)
+        .cloned()
+        .collect();
+    if !foreign.is_empty() {
+        let mut active = Vec::new();
+        for slot in 0..n_slots {
+            active.push(
+                ctx.step
+                    .pool
+                    .active_at(entity_name, slot, ctx.step.step)
+                    .ok_or_else(|| format!("missing active slot {entity_name}[{slot}]"))?
+                    .to_bool()?,
+            );
+        }
+        let no_iteration = smt::bool_not(&bool_or_all(active));
+        let frames =
+            frame_specific_slots(ctx.step.pool, ctx.step.entities, &foreign, ctx.step.step);
+        state
+            .conjuncts
+            .push(smt::bool_implies(&no_iteration, &and_all(frames)));
+    }
     state.touched.extend(nested_touched);
     Ok(())
 }
@@ -824,7 +916,38 @@ fn collect_modified_entities(
                     out.insert(entity.name.clone());
                 }
             }
-            IRAction::ExprStmt { .. } => {}
+            IRAction::ExprStmt { expr } => {
+                if let IRExpr::BinOp { op, left, .. } = expr {
+                    if op == "OpEq" {
+                        if let IRExpr::Prime { expr: target, .. } = left.as_ref() {
+                            if let IRExpr::Field { expr: receiver, .. } = target.as_ref() {
+                                if let IRExpr::Var { name, ty, .. } = receiver.as_ref() {
+                                    let resolved = scope
+                                        .iter()
+                                        .rev()
+                                        .find(|(var, _)| var == name)
+                                        .map(|(_, entity)| entity.clone())
+                                        .or_else(|| {
+                                            if let IRType::Entity { name } = ty {
+                                                Some(name.clone())
+                                            } else {
+                                                None
+                                            }
+                                        });
+                                    if let Some(entity) = resolved {
+                                        out.insert(entity);
+                                    } else {
+                                        // Unknown receiver: conservatively retain every possible write.
+                                        out.extend(
+                                            entities.iter().map(|entity| entity.name.clone()),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -921,6 +1044,12 @@ fn encode_legacy_bound_ops(
     parts: &mut Vec<Bool>,
     nested_touched: &mut HashSet<(String, usize)>,
 ) -> Result<(), String> {
+    if let Some(formula) =
+        encode_bound_updates(slot_ctx, bound.entity, bound.var, bound.ops, ctx.step.step)?
+    {
+        parts.push(formula);
+        return Ok(());
+    }
     let applies = legacy_bound_applies(bound.var, bound.ops);
     if applies.len() <= 1 {
         encode_legacy_single_bound_ops(
@@ -2543,6 +2672,16 @@ fn encode_macro_choose_ops(
     entity_ir: &IREntity,
     state: &mut ChooseSlotState<'_>,
 ) -> Result<(), String> {
+    if let Some(formula) =
+        encode_bound_updates(slot_ctx, entity_ir, choose.var, choose.ops, ctx.step.step)?
+    {
+        state.conjuncts.push(formula);
+        *state.slot_has_action = true;
+        state
+            .touched
+            .insert((choose.entity.to_owned(), slot_ctx.slot));
+        return Ok(());
+    }
     for op in choose.ops {
         match op {
             IRAction::Apply {

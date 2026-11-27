@@ -1,5 +1,5 @@
 module SchedulerProcessExamples
-// Front-end demonstration and unresolved semantic probe: read processes/README.md.
+// Public-command exposure negative control: read processes/README.md for guarantees and limits.
 
 // Staging a job package before dispatch. This small subsystem isolates process
 // guarantees from the scheduler's own command guards: publish deliberately does
@@ -69,9 +69,13 @@ system PackageWorkflow(packages: Store<Package>) {
 }
 
 
-// These checks bind the owner and proc-instance pool. They state the intended
-// end-to-end requirements; current failures are documented in processes/README.md.
+// These checks bind the selected root and proc-instance pool. Safety is checked
+// together with reachable approved and declined outcomes; see processes/README.md.
 // One invocation instance, six transitions; no fairness or implicit success.
+// Expected COUNTEREXAMPLE: selecting this system also exposes its ordinary
+// public commands. Declaring a proc does not make publish/reject private.
+// The safety requirement is intentionally unchanged; use a program root as in
+// arrows.ab when the workflow is the sole scheduled entry point.
 verify workflow_safety [depth: 6] {
   assume {
     store packages: Package[1]

@@ -1066,7 +1066,8 @@ impl<'a> TransitionSmtEncoding<'a> {
             system.slots_per_entity(),
             steps,
             system.relevant_systems(),
-        );
+        )
+        .with_scheduled_systems(system.selected_system_names());
         let initial_bindings =
             allocate_initial_activations(system.store_ranges(), system.activations())?;
         let initial_active_slots = initial_active_slots_with_store_ranges(
@@ -2374,6 +2375,81 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn proc_scheduling_distinguishes_roots_from_callable_systems() {
+        let source = r"module Scheduling
+entity Item { id: identity done: bool = false action finish() { done' = true } }
+system Child(items: Store<Item>) {
+  command finish() { choose i: Item where true { i.finish() } }
+}
+program Root(items: Store<Item>) {
+  let child = Child { items: items }
+  proc run() requires false { finish = child.finish() }
+}
+verify root_only [depth: 2] {
+  assume { store items: Item[1] let root = Root { items: items } proc root.run[0..1] }
+  assert always all i: Item | not i.done
+}
+";
+        for (root_enabled, child_selected, direct_update, expected) in [
+            (false, false, false, SatResult::Unsat),
+            (true, false, false, SatResult::Sat),
+            (false, true, false, SatResult::Sat),
+            (true, false, true, SatResult::Sat),
+        ] {
+            let source = source.replace(
+                "requires false",
+                if root_enabled {
+                    "requires true"
+                } else {
+                    "requires false"
+                },
+            );
+            let source = if child_selected {
+                source.replace(
+                    "let root = Root { items: items }",
+                    "let root = Root { items: items } let direct = Child { items: items }",
+                )
+            } else {
+                source
+            };
+            let source = if direct_update {
+                source.replace("i.finish()", "i.done' = true")
+            } else {
+                source
+            };
+            let ir = super::super::tests::lower_source_file("schedule.ab", &source);
+            let vctx = VerifyContext::from_ir(&ir);
+            let defs = defenv::DefEnv::from_ir(&ir);
+            let system =
+                TransitionSystemSpec::for_verify(&ir, &vctx, &ir.verifies[0], &defs).unwrap();
+            let encoding = TransitionSmtEncoding::for_bmc(system, 2).unwrap();
+            let solver = AbideSolver::new();
+            for formula in encoding
+                .initial_constraints()
+                .iter()
+                .chain(encoding.domain_constraints())
+                .chain(encoding.system_initial_constraints())
+                .chain(&encoding.fire_tracking().constraints)
+            {
+                solver.assert(formula);
+            }
+            solver.assert(
+                encoding
+                    .pool()
+                    .field_at("Item", 0, "done", 2)
+                    .unwrap()
+                    .to_bool()
+                    .unwrap(),
+            );
+            assert_eq!(
+                solver.check(),
+                expected,
+                "root_enabled={root_enabled}, child_selected={child_selected}"
+            );
+        }
     }
 
     #[test]

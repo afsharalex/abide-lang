@@ -1,5 +1,5 @@
 module SchedulerProcessExamples
-// Front-end demonstration and unresolved semantic probe: read processes/README.md.
+// Bounded workflow demonstration: read processes/README.md for guarantees and limits.
 include "model.ab"
 use SchedulerProcessExamples::*
 
@@ -19,6 +19,31 @@ program PackageWorkflow(packages: Store<Package>) {
   use release(staging)
 }
 
-// Explicit verify proc-pool bounds on this imported/reused proc currently
-// fail name validation (PackageWorkflow has no proc release). This file is an
-// elaboration example; inline proc examples retain the scoped verification probes.
+verify workflow_safety [depth: 6] {
+  assume {
+    store packages: Package[1]
+    let workflow = PackageWorkflow { packages: packages }
+    proc workflow.release[0..1]
+  }
+  assert always all p: Package | p.published implies p.approved and p.built and p.scanned
+  assert always all p: Package | p.rejected implies p.declined
+  assert always all p: Package | p.audited implies p.published or p.rejected
+}
+// Deliberately false universal claims produce existence witnesses. These are
+// positive reachability controls, NOT requirements the implementation violates.
+verify publication_witness [depth: 6] {
+  assume {
+    store packages: Package[1]
+    let workflow = PackageWorkflow { packages: packages }
+    proc workflow.release[0..1]
+  }
+  assert always all p: Package | not p.published
+}
+verify rejection_witness [depth: 6] {
+  assume {
+    store packages: Package[1]
+    let workflow = PackageWorkflow { packages: packages }
+    proc workflow.release[0..1]
+  }
+  assert always all p: Package | not p.rejected
+}

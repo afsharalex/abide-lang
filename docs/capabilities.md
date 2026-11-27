@@ -27,6 +27,26 @@ proof. **Untested** below means no claim is made for that combination.
 | External proof artifacts | `theorem_by_file_is_admitted_with_proof_artifact_evidence` in [the verifier tests](../crates/abide-verify/src/verify/tests.rs) | An external filename records an admission and provenance. Abide does not check a Lean, Rocq or Agda certificate through this route. No external artifact is used to satisfy the VM acceptance gate. |
 | Failure reporting | [SAT/UNSAT versus encoding errors](../crates/abide/tests/scene_error_categories.rs); [native worker failure](../crates/abide/src/solver_worker.rs) | Unsupported, invalid input, internal failure, timeout and solver unknown stay separate from counterexamples and unsatisfiable scenes. Completed backend results survive CLI worker crashes. See [CLI reports](cli.md). |
 
+## Workflow and QA reporting boundaries
+
+[Workflow regressions](../crates/abide/tests/proc_workflows.rs) check bounded
+program-root ordering with both approved and declined outcomes on Z3 and CVC5,
+including removed-edge and independently selected callee controls. Only selected
+roots are autonomous; their callees remain callable. Selecting a system also
+exposes its ordinary commands, even when it declares a proc. This is not a proof
+of general process-algebra laws, termination or implicit fairness.
+
+Direct updates in a selected entity's update block use entity-action framing and
+FSM constraints. Mixing those updates with action calls or nested blocks reports
+unsupported; place the updates in an entity action to compose them with calls.
+Parameterized proc and reused-proc pool-bound controls cover the tested cases,
+not every combination of types and workflow features.
+
+[QA reporting regressions](../crates/abide/tests/qa_reporting.rs) require valid
+JSON for quoted contracts and distinguish declared entity/system invariants from
+action preconditions. `ask invariants` lists declarations; it does not prove them.
+An owner with no invariants yields an empty list; an unknown owner yields an error.
+
 ## Numeric and collection boundaries
 
 `int` uses exact mathematical integers in the tested parser, simulator, function
