@@ -1,0 +1,34 @@
+module SchedulerTelemetry
+
+// IEEE binary64 is suitable for approximate telemetry, not credit accounting.
+// Keep this Z3-only example separate: CVC5 float translation is unsupported.
+entity Telemetry {
+  identity id
+  elapsed: float = 0.0f
+  samples: int = 0
+  exact_elapsed: real = 0.0
+  action sample() requires samples < 3 {
+    elapsed' = elapsed + 0.1f
+    exact_elapsed' = exact_elapsed + 0.1
+    samples' = samples + 1
+  }
+}
+system Sampler(metrics: Store<Telemetry>) {
+  command sample(metric: Telemetry) requires metric.samples < 3 { metric.sample() }
+}
+verify exact_and_approximate [depth: 3] {
+  assume { store metrics: Telemetry[1] let sampler = Sampler { metrics: metrics } }
+  assert always all m: Telemetry | m.samples == 3 implies m.exact_elapsed == 0.3
+  assert always all m: Telemetry | m.samples == 3 implies m.elapsed > 0.3f
+}
+scene three_samples {
+  given { store metrics: Telemetry[1] let sampler = Sampler { metrics: metrics } let m = one Telemetry in metrics }
+  when {
+    let a = sampler.sample(m)
+    let b = sampler.sample(m)
+    let c = sampler.sample(m)
+    assume a -> b
+    assume b -> c
+  }
+  then { assert m.samples == 3 and m.exact_elapsed == 0.3 and m.elapsed > 0.3f }
+}

@@ -1,0 +1,12 @@
+module SchedulerDependencyChecks
+
+enum Stage = Fetch | Compile | Test | Deploy
+// A finite dependency graph for the reusable process topology. The relation
+// and proc are checked separately; no automatic correspondence is claimed.
+type Dependency = Rel<Stage, Stage>
+// Exact equality also excludes any backward dependency or self-cycle.
+verify transitive_dependencies {
+  assert Rel::closure(Rel((@Fetch, @Compile), (@Compile, @Test), (@Test, @Deploy))) ==
+    Rel((@Fetch, @Compile), (@Compile, @Test), (@Test, @Deploy),
+        (@Fetch, @Test), (@Compile, @Deploy), (@Fetch, @Deploy))
+}

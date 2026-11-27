@@ -1,0 +1,29 @@
+module SchedulerDomain
+
+enum WorkerStatus = Idle | Busy | Retired
+entity Worker {
+  // Owning identity, distinct from the reference fields below.
+  identity id
+  status: WorkerStatus = @Idle
+  job: identity
+  capacity: int = 2
+  used: int = 0
+
+  derived free = capacity - used
+  invariant within_capacity { used >= 0 and used <= capacity }
+  fsm status { @Idle -> @Busy | @Retired @Busy -> @Idle @Retired -> }
+
+  action reserve(job_id: identity, units: int)
+    requires status == @Idle and units > 0 and units <= capacity {
+    status' = @Busy
+    job' = job_id
+    used' = units
+  }
+  action retire() requires status == @Idle {
+    status' = @Retired
+  }
+  action release() requires status == @Busy {
+    status' = @Idle
+    used' = 0
+  }
+}

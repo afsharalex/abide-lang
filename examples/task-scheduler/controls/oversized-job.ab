@@ -1,0 +1,24 @@
+module SchedulerCapacityControl
+include "../src/project.ab"
+use SchedulerDomain::*
+use SchedulerServices::*
+// Expected scene_fail: approval is insufficient when worker capacity is too low.
+scene cannot_dispatch_oversized_job {
+  given {
+    store jobs: Job[1]
+    store workers: Worker[1]
+    let admission = Admission { jobs: jobs }
+    let scheduler = Scheduler { jobs: jobs, workers: workers }
+    let control = Control { jobs: jobs }
+    let j = one Job in jobs
+    let w = one Worker in workers
+  }
+  when {
+    let resize = control.resize(j.id, 3)
+    let approve = admission.request(j)
+    let start = scheduler.dispatch(j, w)
+    assume resize -> approve
+    assume approve -> start
+  }
+  then { assert j.status == @Running }
+}

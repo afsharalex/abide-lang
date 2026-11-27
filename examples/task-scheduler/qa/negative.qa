@@ -1,0 +1,3 @@
+load "../src/project.ab"
+// Expected failure, paired with the positive structure script.
+assert not reachable Worker.status -> @Retired

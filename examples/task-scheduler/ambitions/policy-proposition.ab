@@ -1,0 +1,8 @@
+module SchedulerPolicyPropBoundary
+include "../src/planning.ab"
+use SchedulerPlanning::*
+// Stronger automatic check: current Z3 default run times out; the 120-second
+// retry also hit the worker command deadline. Not an established guarantee.
+// Explicit scoped depth-4 verification of this requirement lives in planning.ab.
+prop publication_requires_tuning for Planning =
+  always all p: QueuePolicy | p.status == @Published implies p.tuned

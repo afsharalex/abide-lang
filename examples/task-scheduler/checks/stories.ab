@@ -1,0 +1,214 @@
+module SchedulerStories
+include "../src/project.ab"
+use SchedulerDomain::*
+use SchedulerServices::*
+
+scene admission_can_decline {
+  given {
+    store jobs: Job[1]
+    store workers: Worker[1]
+    let admission = Admission { jobs: jobs }
+    let scheduler = Scheduler { jobs: jobs, workers: workers }
+    let control = Control { jobs: jobs }
+    let j = one Job in jobs
+    let w = one Worker in workers
+  }
+  when {
+    let step0 = admission.request(j)
+  }
+  then {
+    assert j.authorization == "declined" and j.status == @Queued and j.available == 1.0
+    assert saw Executor::authorize(j.id, j.units)
+  }
+}
+
+scene reservation_is_reachable {
+  given {
+    store jobs: Job[1]
+    store workers: Worker[1]
+    let admission = Admission { jobs: jobs }
+    let scheduler = Scheduler { jobs: jobs, workers: workers }
+    let control = Control { jobs: jobs }
+    let j = one Job in jobs
+    let w = one Worker in workers
+  }
+  when {
+    let step0 = admission.request(j)
+    let step1 = scheduler.dispatch(j, w)
+    assume step0 -> step1
+  }
+  then {
+    assert j.status == @Running and j.held == 0.25 and w.used == 1
+    assert j.status == @Running and w.status == @Busy and j.worker == w.id and w.job == j.id
+    assert j.authorization == "approved"
+    assert saw Executor::authorize(j.id, j.units)
+  }
+}
+
+scene completion_charges_once {
+  given {
+    store jobs: Job[1]
+    store workers: Worker[1]
+    let admission = Admission { jobs: jobs }
+    let scheduler = Scheduler { jobs: jobs, workers: workers }
+    let control = Control { jobs: jobs }
+    let j = one Job in jobs
+    let w = one Worker in workers
+  }
+  when {
+    let step0 = admission.request(j)
+    let step1 = scheduler.dispatch(j, w)
+    let step2 = scheduler.complete(j, w)
+    assume step0 -> step1
+    assume step1 -> step2
+  }
+  then {
+    assert j.status == @Succeeded and j.spent == 0.25 and j.available == 0.75 and j.held == 0.0 and w.status == @Idle
+    assert saw Executor::authorize(j.id, j.units)
+  }
+}
+
+scene cancel_refunds_reservation {
+  given {
+    store jobs: Job[1]
+    store workers: Worker[1]
+    let admission = Admission { jobs: jobs }
+    let scheduler = Scheduler { jobs: jobs, workers: workers }
+    let control = Control { jobs: jobs }
+    let j = one Job in jobs
+    let w = one Worker in workers
+  }
+  when {
+    let step0 = admission.request(j)
+    let step1 = scheduler.dispatch(j, w)
+    let step2 = scheduler.cancel(j, w)
+    assume step0 -> step1
+    assume step1 -> step2
+  }
+  then {
+    assert j.status == @Cancelled and j.available == 1.0 and j.spent == 0.0 and w.used == 0
+    assert saw Executor::authorize(j.id, j.units)
+  }
+}
+
+scene retry_then_succeed {
+  given {
+    store jobs: Job[1]
+    store workers: Worker[1]
+    let admission = Admission { jobs: jobs }
+    let scheduler = Scheduler { jobs: jobs, workers: workers }
+    let control = Control { jobs: jobs }
+    let j = one Job in jobs
+    let w = one Worker in workers
+  }
+  when {
+    let step0 = admission.request(j)
+    let step1 = scheduler.dispatch(j, w)
+    let step2 = scheduler.retry(j, w)
+    let step3 = control.requeue(j)
+    let step4 = admission.request(j)
+    let step5 = scheduler.dispatch(j, w)
+    let step6 = scheduler.complete(j, w)
+    assume step0 -> step1
+    assume step1 -> step2
+    assume step2 -> step3
+    assume step3 -> step4
+    assume step4 -> step5
+    assume step5 -> step6
+  }
+  then {
+    assert j.status == @Succeeded and j.attempts == 2 and j.spent == 0.25 and j.available == 0.75 and w.used == 0
+    assert saw Executor::authorize(j.id, j.units)
+  }
+}
+
+scene retry_budget_exhausted {
+  given {
+    store jobs: Job[1]
+    store workers: Worker[1]
+    let admission = Admission { jobs: jobs }
+    let scheduler = Scheduler { jobs: jobs, workers: workers }
+    let control = Control { jobs: jobs }
+    let j = one Job in jobs
+    let w = one Worker in workers
+  }
+  when {
+    let step0 = admission.request(j)
+    let step1 = scheduler.dispatch(j, w)
+    let step2 = scheduler.retry(j, w)
+    let step3 = control.requeue(j)
+    let step4 = admission.request(j)
+    let step5 = scheduler.dispatch(j, w)
+    let step6 = scheduler.exhaust(j, w)
+    assume step0 -> step1
+    assume step1 -> step2
+    assume step2 -> step3
+    assume step3 -> step4
+    assume step4 -> step5
+    assume step5 -> step6
+  }
+  then {
+    assert j.status == @Failed and j.attempts == 2 and j.available == 1.0 and j.spent == 0.0 and w.used == 0
+    assert saw Executor::authorize(j.id, j.units)
+  }
+}
+
+scene cancel_before_dispatch {
+  given {
+    store jobs: Job[1]
+    store workers: Worker[1]
+    let admission = Admission { jobs: jobs }
+    let scheduler = Scheduler { jobs: jobs, workers: workers }
+    let control = Control { jobs: jobs }
+    let j = one Job in jobs
+    let w = one Worker in workers
+  }
+  when {
+    let step0 = control.cancel(j)
+  }
+  then {
+    assert j.status == @Cancelled and j.attempts == 0 and j.available == 1.0
+  }
+}
+
+/// Both workers can be used concurrently; exclusivity is not proved by never dispatching.
+scene two_jobs_two_workers {
+  given {
+    store jobs: Job[2]
+    store workers: Worker[2]
+    let admission = Admission { jobs: jobs }
+    let scheduler = Scheduler { jobs: jobs, workers: workers }
+    activate {a, b} in jobs
+    activate {x, y} in workers
+  }
+  when {
+    let approve_a = admission.request(a)
+    let start_a = scheduler.dispatch(a, x)
+    let approve_b = admission.request(b)
+    let start_b = scheduler.dispatch(b, y)
+    assume approve_a -> start_a
+    assume start_a -> approve_b
+    assume approve_b -> start_b
+  }
+  then { assert a.status == @Running and b.status == @Running and a.worker != b.worker }
+}
+
+scene full_capacity_job {
+  given {
+    store jobs: Job[1]
+    store workers: Worker[1]
+    let admission = Admission { jobs: jobs }
+    let scheduler = Scheduler { jobs: jobs, workers: workers }
+    let control = Control { jobs: jobs }
+    let j = one Job in jobs
+    let w = one Worker in workers
+  }
+  when {
+    let resize = control.resize(j.id, 2)
+    let approve = admission.request(j)
+    let start = scheduler.dispatch(j, w)
+    assume resize -> approve
+    assume approve -> start
+  }
+  then { assert j.units == 2 and w.used == w.capacity and j.status == @Running and w.status == @Busy and j.worker == w.id and w.job == j.id }
+}

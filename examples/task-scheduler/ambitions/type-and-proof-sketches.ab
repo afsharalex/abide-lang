@@ -1,0 +1,29 @@
+module SchedulerFutureSketches
+// Documentation only: no declaration or proof in this file is executed.
+// Generic enum type parameters ARE exercised by Attempt<T> and Outcome<T,E>
+// in src/algorithms.ab. Generic structs/functions and type-level value
+// parameters are not implemented by the current declaration grammar.
+//
+// A possible future intent (NOT accepted syntax or a settled language design):
+//   struct Vector<T, N: nat> { cells: Seq<T> }
+//   fn replace<T, N: nat>(xs: Vector<T,N>, i: int, value: T): Vector<T,N>
+//     requires 0 <= i and i < N
+// Current substitute: a Seq<int> parameter with a checked index precondition
+// and a length/frame postcondition. It does not supply a dependent type.
+//
+// Mathematical real and int are used in the actual model. Natural and bounded
+// integer aliases are refinements, not finite-width wrapping representations.
+// Complex, explicit Rational, bitvectors, iN/uN, f32/f16/f8 and endian-aware
+// serialization are NOT introduced by this example. float is binary64 only.
+// A float is not merely a refinement of real: NaN, infinities and rounding
+// need their own semantics. See checks/telemetry.ab for an executable contrast.
+//
+// A future proof language could establish scheduler transitions preserve the
+// ownership/credit invariants, then relate a database/worker implementation to
+// those transitions. No tactic language or such correspondence is implemented
+// here; checked lemmas and `by` admissions are intentionally kept distinct.
+// `sorry` / `todo` would also be admissions, not a way to turn this into proof.
+//
+// Likewise no assumption that a | b, a & b, or a || b implies a particular
+// distributed execution protocol is added. The actual program uses the current
+// proc/needs DAG. Its bounds and concrete scheduler checks are stated separately.

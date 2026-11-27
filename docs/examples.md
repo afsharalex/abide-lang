@@ -45,6 +45,20 @@ Expected bounded verify targets (Z3):
 | `state_modeling.ab` | `state_modeling_smoke` | `CHECKED` |
 | `updates.ab` | `updates_preserve_frames` | `CHECKED` |
 
+## A larger scheduler project
+
+See [Task scheduler](../examples/task-scheduler/README.md) for a multi-module
+project covering worker ownership, capacity, retries, exact credit accounting,
+external approval/decline, and collection-based policy publication. It includes
+contracts and lemmas, bounded safety requirements, reachable scenes, process
+wiring, QA scripts, and a serial Z3/CVC5 acceptance runner with semantic mutations.
+IEEE telemetry is a separate Z3 check. Unproved theorem, generic, and external
+proof ambitions are explicitly separated from passing guarantees.
+
+Run its `check.py` entry point rather than recursively verifying the directory:
+negative controls are expected to fail, and capability probes may be unsupported.
+The README records exact scopes, verdict expectations, and current tool limits.
+
 ## Minimal order lifecycle
 
 See: [`examples/order.ab`](../examples/order.ab)

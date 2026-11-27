@@ -1,0 +1,31 @@
+module SchedulerPlanning
+include "algorithms.ab"
+use SchedulerPlanning::*
+
+enum PolicyStatus = Draft | Published
+entity QueuePolicy {
+  identity id
+  status: PolicyStatus = @Draft
+  priorities: Seq<int> = Seq(3, 1, 2)
+  tenant_limits: Map<int, int> = Map(1, 10, 2, 20)
+  reservation: Reservation = Reservation { units: 1, credit: 0.25 }
+  tuned: bool = false
+  invariant three_priority_classes { #priorities == 3 }
+  fsm status { @Draft -> @Published @Published -> }
+
+  action tune() requires status == @Draft and #priorities == 3 {
+    priorities' = priorities[1 := 5]
+    tenant_limits' = tenant_limits[1 := 15]
+    reservation' = reservation[units := 2]
+    tuned' = true
+  }
+  action publish() requires status == @Draft and tuned {
+    status' = @Published
+  }
+}
+system Planning(policies: Store<QueuePolicy>) {
+  command create_draft() { create QueuePolicy {} }
+  command tune(policy: QueuePolicy) requires policy.status == @Draft and #policy.priorities == 3 { policy.tune() }
+  command publish(policy: QueuePolicy) requires policy.status == @Draft and policy.tuned { policy.publish() }
+  query published(policy: QueuePolicy) = policy.status == @Published
+}

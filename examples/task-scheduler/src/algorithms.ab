@@ -1,0 +1,115 @@
+module SchedulerPlanning
+
+// This module verifies reusable mathematical algorithms separately from the
+// state machine. These contracts do not assert an automatic implementation
+// correspondence with Scheduler commands.
+type Natural = int { $ >= 0 }
+type PositiveUnits = int { $ > 0 }
+type ByteValue = int { $ >= 0 and $ <= 255 }
+enum Attempt<T> = Value { value: T } | Missing
+enum DispatchError = Capacity | Rejected | RetryBudget
+// A genuine type-parameterized ADT; the functions below instantiate it.
+enum Outcome<T, E> = Success { value: T } | Failure { error: E }
+struct Reservation { units: int, credit: real }
+
+fn remaining(capacity: Natural, used: Natural): int
+  requires used <= capacity
+  ensures result >= 0
+  ensures result + used == capacity
+{ capacity - used }
+
+// Exact real arithmetic; 0.1 + 0.2 is exactly 0.3 in this type.
+fn charge(available: real, price: real): real
+  requires price >= 0.0 and available >= price
+  ensures result >= 0.0
+  ensures result + price == available
+{ available - price }
+
+// A value parameter and a contract can express an index bound today. This is
+// not a type-level value parameter such as a future Vector<int, N>.
+fn replace_priority(priorities: Seq<int>, index: int, priority: int): Seq<int>
+  requires index >= 0 and index < #priorities
+  ensures #result == #priorities
+  ensures result[index] == priority
+  ensures all k: int | k >= 0 and k < #priorities and k != index implies result[k] == priorities[k]
+{ priorities[index := priority] }
+
+fn reserve_units(r: Reservation, units: PositiveUnits): Reservation
+  ensures result.units == units
+  ensures result.credit == r.credit
+{ r[units := units] }
+
+fn update_budget(budgets: Map<int, int>, tenant: int, amount: Natural): Map<int, int>
+  ensures result[tenant] == amount
+  ensures all other: int | other != tenant implies result[other] == budgets[other]
+{ budgets[tenant := amount] }
+
+fn decode_attempt(attempt: Attempt<int>): int
+  ensures result >= 0
+{
+  match attempt {
+    Value { value: n } if n >= 0 => n
+    _ => 0
+  }
+}
+
+fn admitted_units(outcome: Outcome<int, DispatchError>): int
+  ensures result >= 0
+{
+  match outcome {
+    Success { value: n } if n > 0 => n
+    _ => 0
+  }
+}
+
+// Checked arithmetic, not implicit modulo-256 overflow.
+fn increment_byte(n: ByteValue): int
+  requires n < 255
+  ensures result == n + 1
+  ensures result <= 255
+{ n + 1 }
+
+// Sum the first n integer backoff intervals without machine overflow.
+fn total_backoff(n: Natural): int
+  ensures result == n * (n + 1) / 2
+{
+  var total = 0
+  var i = 0
+  while i <= n
+    invariant total >= 0
+    invariant i >= 0
+    invariant i <= n + 1
+    invariant 2 * total == i * (i - 1)
+    decreases n - i {
+    total = total + i
+    i = i + 1
+  }
+  total
+}
+
+fn retry_delay(attempt: Natural): int
+  ensures result == attempt + 1
+  decreases attempt
+{
+  if attempt == 0 { 1 } else { retry_delay(attempt - 1) + 1 }
+}
+
+lemma reservation_preserves_credit {
+  all available: real | all held: real | all price: real |
+    (available - price) + (held + price) == available + held
+}
+
+// Shared proof context: these are mathematical statements, independent of
+// scheduling fairness. No admission is used to establish either lemma.
+under {
+  stutter
+  lemma refund_preserves_credit {
+    all available: real | all held: real |
+      (available + held) + 0.0 == available + held
+  }
+  lemma nonnegative_budget_partition {
+    all available: real | all held: real | all spent: real |
+      available >= 0.0 and held >= 0.0 and spent >= 0.0
+        implies available + held + spent >= 0.0
+  }
+}

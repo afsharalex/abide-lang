@@ -1,0 +1,25 @@
+module SchedulerServices
+include "../domain/job.ab"
+use SchedulerDomain::*
+
+interface ExecutionProvider {
+  command authorize(job_id: identity, units: int) -> string
+}
+extern Executor implements ExecutionProvider {
+  command authorize(job_id: identity, units: int) -> string
+  // No assumption removes a rejection; scenes witness both outcomes.
+  may authorize { return "approved" return "declined" }
+}
+system Admission(jobs: Store<Job>) {
+  dep Executor
+  command request(job: Job) requires job.status == @Queued {
+    let outcome = Executor::authorize(job.id, job.units)
+    job.authorize(outcome)
+  }
+  query accepted(job: Job) = job.authorization == "approved"
+}
+
+// Admission alone must not charge or reserve credit. This subsystem property
+// is not an invariant of the whole scheduler (dispatch intentionally reserves).
+prop admission_does_not_charge for Admission =
+  always all j: Job | j.available == j.budget and j.held == 0.0 and j.spent == 0.0

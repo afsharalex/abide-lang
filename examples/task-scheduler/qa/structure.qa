@@ -1,0 +1,24 @@
+load "../src/project.ab"
+ask entities
+ask systems
+ask types
+ask initial Job.status
+ask terminal Job.status
+ask transitions from Job.status == @Running
+ask contracts on Job.start
+ask invariants on Job
+ask events on Job.status
+assert reachable Job.status -> @Succeeded
+assert reachable Job.status -> @Failed
+assert reachable Job.status -> @Cancelled
+assert cycles Job.status
+// Terminal sets are informational: the current QA assertion suffix is not enforced.
+ask terminal QueuePolicy.status
+assert not cycles QueuePolicy.status
+assert reachable QueuePolicy.status -> @Published
+assert reachable Worker.status -> @Retired
+explain path Job.status @Queued -> @Succeeded
+explain cycles Job.status
+explain terminal Worker.status
+// Structural graph reachability ignores numeric guards and attempt limits.
+// The SMT stories, rather than QA alone, witness feasible executions.

@@ -1,0 +1,33 @@
+module SchedulerPlanningChecks
+include "../src/planning.ab"
+use SchedulerPlanning::*
+
+// Starts empty: the command must actually allocate within this capacity.
+verify policy_updates_preserve_frames [depth: 4] {
+  assume { store policies: QueuePolicy[0..2] let planning = Planning { policies: policies } }
+  assert always all p: QueuePolicy | #p.priorities == 3
+    and p.priorities[0] == 3 and p.priorities[2] == 2
+    and p.tenant_limits[2] == 20 and p.reservation.credit == 0.25
+  assert always all p: QueuePolicy | p.tuned implies
+    p.priorities[1] == 5 and p.tenant_limits[1] == 15 and p.reservation.units == 2
+  assert always all p: QueuePolicy | p.status == @Published implies p.tuned
+  assert { x * 2 | x in Set(1, 2, 3) where x > 1 } == Set(4, 6)
+}
+scene create_policy {
+  given { store policies: QueuePolicy[0..1] let planning = Planning { policies: policies } }
+  when { planning.create_draft() }
+  then { assert some p: QueuePolicy | p.status == @Draft and not p.tuned }
+}
+scene publish_policy {
+  given {
+    store policies: QueuePolicy[1]
+    let planning = Planning { policies: policies }
+    let p = one QueuePolicy in policies
+  }
+  when {
+    let tune = planning.tune(p)
+    let publish = planning.publish(p)
+    assume tune -> publish
+  }
+  then { assert p.status == @Published and p.tuned and p.priorities == Seq(3, 5, 2) }
+}
