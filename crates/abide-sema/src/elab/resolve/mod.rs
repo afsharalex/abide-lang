@@ -1809,9 +1809,11 @@ fn system_expr_bound(ctx: &Ctx, system: &ESystem) -> HashMap<String, Ty> {
 
 fn resolve_externs(env: &mut Env, ctx: &Ctx) {
     for ext in env.externs.values_mut() {
+        let mut command_bindings = HashMap::new();
         for cmd in &mut ext.commands {
-            let (resolved_params, _) = resolve_params_lr(ctx, &cmd.params, HashMap::new());
+            let (resolved_params, bound) = resolve_params_lr(ctx, &cmd.params, HashMap::new());
             cmd.params = resolved_params;
+            command_bindings.insert(cmd.name.clone(), bound);
             if let Some(ref mut rt) = cmd.return_type {
                 *rt = ctx.resolve_ty(rt);
             }
@@ -1824,11 +1826,13 @@ fn resolve_externs(env: &mut Env, ctx: &Ctx) {
             .collect();
 
         for may in &mut ext.mays {
+            let empty_bound = HashMap::new();
+            let bound = command_bindings.get(&may.command).unwrap_or(&empty_bound);
             let expected_return = command_return_types
                 .get(&may.command)
                 .and_then(|ty| ty.as_ref());
             for ret in &mut may.returns {
-                *ret = resolve_expr(ctx, &HashMap::new(), ret);
+                *ret = resolve_expr(ctx, bound, ret);
                 if let Some(expected) = expected_return {
                     resolve_ctor_type_from_context(ret, expected);
                 }
@@ -3159,6 +3163,29 @@ scene empty {
             matches!(user.fields[0].ty, Ty::Error),
             "unknown named types should be rewritten to poison, got: {:?}",
             user.fields[0].ty
+        );
+    }
+
+    #[test]
+    fn extern_outcomes_resolve_command_parameters_and_numeric_negation() {
+        for ty in ["real", "float", "int"] {
+            let env = elaborate_src(&format!("extern Quote {{ command quote(value: {ty}) -> {ty} may quote {{ return value return -value }} }}"));
+            assert!(env.errors.is_empty(), "{ty}: {:?}", env.errors);
+            let gateway = env.externs.get("Quote").unwrap();
+            let expected = gateway.commands[0].return_type.as_ref().unwrap();
+            for value in &gateway.mays[0].returns {
+                assert_eq!(value.ty().name(), expected.name(), "{ty}: {value:?}");
+            }
+        }
+        let env = elaborate_src(
+            "extern Quote { command quote(value: real) -> real may quote { return true } }",
+        );
+        let (_, errors) = crate::elab::check::check(&env);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains("returns `bool`")),
+            "{errors:?}"
         );
     }
 

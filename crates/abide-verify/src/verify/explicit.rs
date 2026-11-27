@@ -431,13 +431,14 @@ impl<'a> ExplicitModel<'a> {
         {
             return Ok(None);
         }
-        Self::build_with_extern_calls(obligation, vctx, false)
+        Self::build_with_extern_calls(obligation, vctx, false, None)
     }
 
     fn build_with_extern_calls(
         obligation: &'a transition::TransitionVerifyObligation<'a>,
         vctx: &VerifyContext,
         include_extern_calls: bool,
+        initial_witness: Option<&op::State>,
     ) -> Result<Option<(Self, Vec<ExplicitState>)>, String> {
         let system = obligation.system();
         let defs = defenv::DefEnv::from_ir(system.ir);
@@ -452,16 +453,23 @@ impl<'a> ExplicitModel<'a> {
             let Some(&slot_count) = system.slots_per_entity().get(entity.name.as_str()) else {
                 continue;
             };
-            let mut spec =
-                match build_entity_spec(entity, slot_count, vctx.entities.get(&entity.name)) {
-                    Ok(spec) => spec,
-                    Err(err)
-                        if err.contains("unsupported explicit-state unconstrained int field") =>
-                    {
-                        return Ok(None);
-                    }
-                    Err(err) => return Err(err),
-                };
+            let built = if initial_witness.is_some() {
+                build_entity_spec_with_real_witness(
+                    entity,
+                    slot_count,
+                    vctx.entities.get(&entity.name),
+                    true,
+                )
+            } else {
+                build_entity_spec(entity, slot_count, vctx.entities.get(&entity.name))
+            };
+            let mut spec = match built {
+                Ok(spec) => spec,
+                Err(err) if err.contains("unsupported explicit-state unconstrained int field") => {
+                    return Ok(None);
+                }
+                Err(err) => return Err(err),
+            };
             for transition in spec.transitions.values_mut() {
                 let transition = transition.to_mut();
                 expand_entity_state_expr(&mut transition.guard, &defs)?;
@@ -508,7 +516,21 @@ impl<'a> ExplicitModel<'a> {
                         system_field_types.insert(field.name.clone(), field.ty.clone());
                     }
                 }
-                let values = match enumerate_system_initial_values(std::slice::from_ref(field)) {
+                let candidates = if let Some(witness) = initial_witness
+                    .filter(|_| matches!(explicit_runtime_type(&field.ty), IRType::Real))
+                {
+                    replay_real_initial_values(
+                        field,
+                        witness
+                            .system_fields()
+                            .get(&sys.name)
+                            .and_then(|fields| fields.get(&field.name)),
+                    )
+                    .map(|values| values.into_iter().map(|value| vec![value]).collect())
+                } else {
+                    enumerate_system_initial_values(std::slice::from_ref(field))
+                };
+                let values = match candidates {
                     Ok(values) => values,
                     Err(err)
                         if err.contains("unsupported explicit-state unconstrained int field") =>
@@ -533,7 +555,10 @@ impl<'a> ExplicitModel<'a> {
             }
             for step in &sys.actions {
                 for param in &step.params {
-                    if !(external && matches!(explicit_runtime_type(&param.ty), IRType::Int)) {
+                    if !((external && matches!(explicit_runtime_type(&param.ty), IRType::Int))
+                        || (include_extern_calls
+                            && matches!(explicit_runtime_type(&param.ty), IRType::Real)))
+                    {
                         ensure_supported_explicit_param_type(&param.ty)?;
                     }
                 }
@@ -736,7 +761,20 @@ impl<'a> ExplicitModel<'a> {
             initial_active_slots.insert((entity_index, *slot));
         }
 
-        let initial_constraints = system.initial_constraints().to_vec();
+        // In an initial-predicate position, `assume P` asserts the same
+        // initialization constraint as bare `P`. Keep and evaluate P; do not
+        // erase assumptions inside general executable expressions.
+        let initial_constraints = system
+            .initial_constraints()
+            .iter()
+            .map(|expr| {
+                let mut predicate = expr;
+                while let IRExpr::Assume { expr, .. } = predicate {
+                    predicate = expr;
+                }
+                predicate.clone()
+            })
+            .collect::<Vec<_>>();
         for expr in &initial_constraints {
             if !supports_state_expr(
                 expr,
@@ -834,6 +872,7 @@ impl<'a> ExplicitModel<'a> {
                 &active_slots,
                 initial_system_values.clone(),
                 &initial_int_candidates,
+                initial_witness,
             )?);
         }
         initial_states.retain(|state| {
@@ -941,32 +980,106 @@ impl<'a> ExplicitModel<'a> {
             for bindings in
                 enumerate_param_bindings_for_state(&step.step.params, state, &self.entity_specs)?
             {
-                for (next, choices) in self.execute_step_with_bindings(state, step, &bindings)? {
-                    if !self.state_satisfies_extern_assumptions(&next)? {
-                        continue;
-                    }
-                    out.push((
-                        next,
-                        ExplicitEdge::Step {
-                            system: step.system.clone(),
-                            step_name: step.step.name.clone(),
-                            params: step
-                                .step
-                                .params
-                                .iter()
-                                .map(|param| ExplicitParamBinding {
-                                    name: param.name.clone(),
-                                    value: bindings[&param.name].clone(),
-                                })
-                                .collect(),
-                            choices: choices.choices,
-                            observations: choices.observations,
-                        },
-                    ));
-                }
+                out.extend(self.bound_step_successors(state, step, &bindings)?);
             }
         }
         Ok(out)
+    }
+
+    fn bound_step_successors(
+        &self,
+        state: &ExplicitState,
+        step: &ExplicitStepRef<'_>,
+        bindings: &HashMap<String, ExplicitValue>,
+    ) -> Result<Vec<(ExplicitState, ExplicitEdge)>, String> {
+        let mut out = Vec::new();
+        for (next, choices) in self.execute_step_with_bindings(state, step, bindings)? {
+            if !self.state_satisfies_extern_assumptions(&next)? {
+                continue;
+            }
+            out.push((
+                next,
+                ExplicitEdge::Step {
+                    system: step.system.clone(),
+                    step_name: step.step.name.clone(),
+                    params: step
+                        .step
+                        .params
+                        .iter()
+                        .map(|param| ExplicitParamBinding {
+                            name: param.name.clone(),
+                            value: bindings[&param.name].clone(),
+                        })
+                        .collect(),
+                    choices: choices.choices,
+                    observations: choices.observations,
+                },
+            ));
+        }
+        Ok(out)
+    }
+
+    fn witness_successors(
+        &self,
+        state: &ExplicitState,
+        transition: &op::Transition,
+    ) -> Result<Vec<(ExplicitState, ExplicitEdge)>, String> {
+        if transition.atomic_steps().is_empty() {
+            return Ok(if self.stutter {
+                vec![(state.clone(), ExplicitEdge::Stutter)]
+            } else {
+                vec![]
+            });
+        }
+        let [atomic] = transition.atomic_steps() else {
+            return Err("replay requires one atomic command per transition".to_owned());
+        };
+        let step = self
+            .step_indices
+            .get(&(atomic.system().to_owned(), atomic.command().to_owned()))
+            .map(|index| &self.steps[*index])
+            .filter(|step| !step.external && self.system_is_scheduled(&step.system))
+            .ok_or_else(|| "witness command is unknown or not scheduled".to_owned())?;
+        if atomic.params().len() != step.step.params.len() {
+            return Err("witness command parameter count mismatch".to_owned());
+        }
+        let mut bindings = HashMap::new();
+        for param in &step.step.params {
+            let supplied = atomic
+                .params()
+                .iter()
+                .filter(|binding| binding.name() == param.name)
+                .collect::<Vec<_>>();
+            let [binding] = supplied.as_slice() else {
+                return Err(format!(
+                    "missing or duplicate witness parameter `{}`",
+                    param.name
+                ));
+            };
+            let value = match (explicit_runtime_type(&param.ty), binding.value()) {
+                (IRType::Real, op::WitnessValue::Real(value)) => {
+                    ExplicitValue::Real(parse_replay_real(value)?.to_string())
+                }
+                (IRType::Real, _) => {
+                    return Err(format!("expected real witness parameter `{}`", param.name))
+                }
+                _ => {
+                    let value = witness_to_explicit_value(binding.value())
+                        .ok_or_else(|| format!("unsupported witness parameter `{}`", param.name))?;
+                    if !finite_values_for_param(&param.ty, state, &self.entity_specs)?
+                        .contains(&value)
+                    {
+                        return Err(format!(
+                            "witness parameter `{}` is outside its typed active domain",
+                            param.name
+                        ));
+                    }
+                    value
+                }
+            };
+            bindings.insert(param.name.clone(), value);
+        }
+        self.bound_step_successors(state, step, &bindings)
     }
 
     fn execute_step_with_bindings(
@@ -2033,24 +2146,28 @@ fn visit_counterexample_witness(
             "verify block does not lower to a transition obligation",
         );
     };
-    let (model, initial_states) =
-        match ExplicitModel::build_with_extern_calls(&obligation, &vctx, true) {
-            Ok(Some(pair)) => pair,
-            Ok(None) => {
-                return CounterexampleReplayReport::failed(
-                    steps,
-                    "explicit-state",
-                    "counterexample replay is not supported for this fragment",
-                );
-            }
-            Err(err) => {
-                return CounterexampleReplayReport::failed(
-                    steps,
-                    "explicit-state",
-                    format!("counterexample replay setup failed: {err}"),
-                );
-            }
-        };
+    let (model, initial_states) = match ExplicitModel::build_with_extern_calls(
+        &obligation,
+        &vctx,
+        true,
+        behavior.states().first(),
+    ) {
+        Ok(Some(pair)) => pair,
+        Ok(None) => {
+            return CounterexampleReplayReport::failed(
+                steps,
+                "explicit-state",
+                "counterexample replay is not supported for this fragment",
+            );
+        }
+        Err(err) => {
+            return CounterexampleReplayReport::failed(
+                steps,
+                "explicit-state",
+                format!("counterexample replay setup failed: {err}"),
+            );
+        }
+    };
 
     let Some(first_witness_state) = behavior.states().first() else {
         return CounterexampleReplayReport::failed(0, "explicit-state", "witness has no states");
@@ -2085,20 +2202,16 @@ fn visit_counterexample_witness(
             );
         };
 
-        let mut successors = match model.step_successors(&current_state) {
+        let successors = match model.witness_successors(&current_state, transition) {
             Ok(successors) => successors,
             Err(err) => {
                 return CounterexampleReplayReport::failed(
                     steps,
                     "explicit-state",
-                    format!("could not enumerate successors at step {index}: {err}"),
+                    format!("could not execute witness transition {index}: {err}"),
                 );
             }
         };
-        if model.stutter {
-            successors.push((current_state.clone(), ExplicitEdge::Stutter));
-        }
-
         let Some((next_state, _edge)) = successors.into_iter().find(|(next, edge)| {
             witness_states_match(&model.witness_state(next), expected_next)
                 && accept_transition(edge, transition)
@@ -2733,6 +2846,7 @@ fn enumerate_initial_states(
     active_slots: &HashSet<(usize, usize)>,
     system_value_options: Vec<Vec<ExplicitValue>>,
     initial_int_candidates: &HashMap<(String, String), Vec<i64>>,
+    witness: Option<&op::State>,
 ) -> Result<Vec<ExplicitState>, String> {
     let mut states = system_value_options
         .into_iter()
@@ -2746,7 +2860,7 @@ fn enumerate_initial_states(
         for slot in 0..spec.slot_count {
             let active = active_slots.contains(&(entity_index, slot));
             let slot_options = if active {
-                enumerate_slot_initial_values(spec, slot, initial_int_candidates)?
+                enumerate_slot_initial_values(spec, slot, initial_int_candidates, witness)?
             } else {
                 vec![inactive_slot_placeholder_values(spec, slot)?]
             };
@@ -2822,15 +2936,28 @@ fn enumerate_slot_initial_values(
     spec: &ExplicitEntitySpec<'_>,
     slot: usize,
     initial_int_candidates: &HashMap<(String, String), Vec<i64>>,
+    witness: Option<&op::State>,
 ) -> Result<Vec<Vec<ExplicitValue>>, String> {
     let mut out = vec![Vec::new()];
     for field in &spec.fields {
-        let values = field_initial_values_with_initial_candidates(
-            field,
-            &spec.name,
-            slot,
-            initial_int_candidates,
-        )?;
+        let values = if let Some(witness) =
+            witness.filter(|_| matches!(explicit_runtime_type(&field.ty), IRType::Real))
+        {
+            replay_real_initial_values(
+                field,
+                witness
+                    .entity_slots()
+                    .get(&op::EntitySlotRef::new(&spec.name, slot))
+                    .and_then(|state| state.fields().get(&field.name)),
+            )?
+        } else {
+            field_initial_values_with_initial_candidates(
+                field,
+                &spec.name,
+                slot,
+                initial_int_candidates,
+            )?
+        };
         let mut next = Vec::new();
         for prefix in &out {
             for value in &values {
@@ -2860,6 +2987,7 @@ fn inactive_field_placeholder_value(
     slot: usize,
 ) -> Result<ExplicitValue, String> {
     match explicit_runtime_type(&field.ty) {
+        IRType::Real => Ok(ExplicitValue::Real("0.0".to_owned())),
         IRType::Int => Ok(ExplicitValue::Int(0)),
         IRType::String => Ok(ExplicitValue::Str(String::new())),
         IRType::Bool => Ok(ExplicitValue::Bool(false)),
@@ -3045,6 +3173,32 @@ fn field_values_satisfying_constraint(
         }
     }
     Ok(accepted)
+}
+
+fn replay_real_initial_values(
+    field: &IRField,
+    supplied: Option<&op::WitnessValue>,
+) -> Result<Vec<ExplicitValue>, String> {
+    let Some(op::WitnessValue::Real(text)) = supplied else {
+        return Err(format!(
+            "missing or non-real initial witness field `{}`",
+            field.name
+        ));
+    };
+    let value = ExplicitValue::Real(parse_replay_real(text)?.to_string());
+    if let Some(default) = &field.default {
+        if !expect_bool(eval_eq(
+            value.clone(),
+            eval_static_finite_expr_for_type(default, &field.ty)?,
+        )?)? {
+            return Ok(vec![]);
+        }
+    }
+    if let Some(constraint) = &field.initial_constraint {
+        field_values_satisfying_constraint(constraint, vec![value])
+    } else {
+        Ok(vec![value])
+    }
 }
 
 fn int_domain_from_constraint(expr: &IRExpr) -> Result<Option<ExplicitIntDomain>, String> {
@@ -3439,6 +3593,15 @@ fn build_entity_spec<'a>(
     slot_count: usize,
     entity_info: Option<&EntityInfo>,
 ) -> Result<ExplicitEntitySpec<'a>, String> {
+    build_entity_spec_with_real_witness(entity, slot_count, entity_info, false)
+}
+
+fn build_entity_spec_with_real_witness<'a>(
+    entity: &'a IREntity,
+    slot_count: usize,
+    entity_info: Option<&EntityInfo>,
+    real_witness: bool,
+) -> Result<ExplicitEntitySpec<'a>, String> {
     let fields = entity
         .fields
         .iter()
@@ -3455,11 +3618,15 @@ fn build_entity_spec<'a>(
         .collect::<Vec<_>>();
     let mut field_indices = HashMap::new();
     for (index, field) in fields.iter().enumerate() {
+        let supplied_real =
+            real_witness && matches!(explicit_runtime_type(&field.ty), IRType::Real);
         if let Some(initial_constraint) = &field.initial_constraint {
             let value_locals = HashSet::from(["$".to_owned()]);
             let initial_constraint_field_types =
                 HashMap::from([("$".to_owned(), field.ty.clone())]);
-            constrained_initial_candidates(field, initial_constraint)?;
+            if !supplied_real {
+                constrained_initial_candidates(field, initial_constraint)?;
+            }
             if !supports_state_expr(
                 initial_constraint,
                 None,
@@ -3474,7 +3641,7 @@ fn build_entity_spec<'a>(
                     field.name
                 ));
             }
-        } else {
+        } else if !supplied_real {
             field_initial_values(field, &entity.name, 0)?;
         }
         field_indices.insert(field.name.clone(), index);
@@ -3482,7 +3649,9 @@ fn build_entity_spec<'a>(
     let mut transitions = HashMap::new();
     for transition in &entity.transitions {
         for param in &transition.params {
-            ensure_supported_explicit_param_type(&param.ty)?;
+            if !supports_explicit_argument_type(&param.ty) {
+                ensure_supported_explicit_param_type(&param.ty)?;
+            }
         }
         transitions.insert(transition.name.clone(), Cow::Borrowed(transition));
     }
@@ -3751,7 +3920,7 @@ fn validate_action(
                 transition_slot_locals.insert(decl.name.clone(), entity_index);
             }
             for (arg, param) in args.iter().zip(&trans.params) {
-                if !supports_explicit_param_type(&param.ty)
+                if !supports_explicit_argument_type(&param.ty)
                     || !supports_state_expr(
                         arg,
                         Some(current_system),
@@ -3927,7 +4096,7 @@ fn validate_cross_call_like(
     let mut callee_value_locals = HashSet::new();
     let callee_field_types = field_types_with_params(system_field_types, &callee.step.params);
     for (arg, param) in args.iter().zip(&callee.step.params) {
-        if !(supports_explicit_param_type(&param.ty)
+        if !(supports_explicit_argument_type(&param.ty)
             || (callee.external && matches!(explicit_runtime_type(&param.ty), IRType::Int)))
             || !supports_state_expr(
                 arg,
@@ -6971,7 +7140,7 @@ fn compare_reals(op: &str, left: &str, right: &str) -> Result<bool, String> {
 
 /// Accept exact rational atoms and the rational forms emitted by SMT models.
 /// Algebraic roots and approximate decimals are deliberately not evaluated.
-fn parse_replay_real(text: &str) -> Result<abide_core::real::Real, String> {
+pub(super) fn parse_replay_real(text: &str) -> Result<abide_core::real::Real, String> {
     use abide_core::real::{Real, RealArithError};
     fn expr(
         tokens: &mut std::collections::VecDeque<&str>,
@@ -7422,6 +7591,12 @@ fn eval_static_finite_expr_with_locals(
 
 fn supports_explicit_param_type(ty: &IRType) -> bool {
     matches!(explicit_runtime_type(ty), IRType::Entity { .. }) || finite_values_for_type(ty).is_ok()
+}
+
+// Executing a supplied argument does not require enumerating its domain.
+// Root command enumeration still uses supports_explicit_param_type.
+fn supports_explicit_argument_type(ty: &IRType) -> bool {
+    matches!(explicit_runtime_type(ty), IRType::Real) || supports_explicit_param_type(ty)
 }
 
 fn contains_real_type(ty: &IRType) -> bool {
@@ -9472,6 +9647,7 @@ verify safety [depth: 3] {
             &HashSet::from([(0usize, 0usize)]),
             vec![vec![]],
             &HashMap::new(),
+            None,
         )
         .unwrap();
 
@@ -9517,6 +9693,7 @@ verify safety [depth: 3] {
             &HashSet::from([(0usize, 0usize)]),
             vec![vec![]],
             &HashMap::new(),
+            None,
         )
         .expect("payload initial constraints should enumerate finite values");
 
@@ -9557,6 +9734,7 @@ verify safety [depth: 3] {
             &HashSet::from([(0usize, 0usize)]),
             vec![vec![]],
             &HashMap::new(),
+            None,
         )
         .expect("unconstrained payload fields should enumerate finite values");
 

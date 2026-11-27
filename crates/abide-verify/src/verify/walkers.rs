@@ -83,8 +83,13 @@ fn render_observation_witness_value(value: &op::WitnessValue) -> String {
         op::WitnessValue::Int(v) => v.to_string(),
         op::WitnessValue::BigInt(v) => v.to_string(),
         op::WitnessValue::Bool(v) => v.to_string(),
-        op::WitnessValue::Real(v)
-        | op::WitnessValue::Float(v)
+        // Canonicalize exact rational arguments so solver and executable
+        // observations agree without changing their mathematical values.
+        // Preserve unsupported symbolic values verbatim; never approximate.
+        op::WitnessValue::Real(v) => super::explicit::parse_replay_real(v)
+            .map(|value| value.to_string())
+            .unwrap_or_else(|_| v.clone()),
+        op::WitnessValue::Float(v)
         | op::WitnessValue::String(v)
         | op::WitnessValue::Identity(v) => v.clone(),
         op::WitnessValue::EnumVariant {
@@ -3024,7 +3029,20 @@ mod tests {
         assert!(rendered.contains("field: opaque"));
 
         let observation_rendered = render_observation_witness_value(&tuple);
-        assert_eq!(observation_rendered, rendered);
+        // Display preserves the supplied real spelling; call observations use
+        // its exact canonical value so executable and solver arguments match.
+        assert_eq!(observation_rendered, "(?, true, 3, 0.5, 1.5, txt, id-1, @OrderStatus::Pending, Order[2], {1, 2}, [false], {k -> v}, {field: opaque})");
+        for spelling in ["1/2", "(/ 1.0 2.0)", "0.50"] {
+            assert_eq!(
+                render_observation_witness_value(&op::WitnessValue::Real(spelling.to_owned())),
+                "0.5"
+            );
+        }
+        let algebraic = "(root-obj (+ (^ x 2) (- 2)) 2)";
+        assert_eq!(
+            render_observation_witness_value(&op::WitnessValue::Real(algebraic.to_owned())),
+            algebraic
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Syntax at a Glance
 
-This is a current quick reference for the syntax accepted by the compiler on `master`.
+This is a current quick reference for the syntax accepted by the current implementation.
 
 ## Modules
 
@@ -69,9 +69,15 @@ Concrete simulation is a **partial exact evaluator**: it uses rational arithmeti
 and reports an execution resource limit if an intermediate representation exceeds
 its supported range. This does not bound the mathematical type or invalidate a
 solver witness. Unsupported representations are rejected without rounding.
-Explicit counterexample replay supports real literal equality and ordering, but
-currently rejects real state fields and real arithmetic operations it cannot
-evaluate. A symbolic counterexample does not imply successful concrete replay.
+Explicit counterexample replay supports scalar real state, supplied rational
+command arguments, exact rational arithmetic and declared external outcomes. It
+validates supplied initial values against defaults and initial predicates, then
+checks guards, transitions, call observations and the violated property. This
+does not enumerate the real domain. Algebraic values, unsupported expressions
+and exact-arithmetic resource exhaustion report that replay was not checked.
+A symbolic counterexample does not imply successful concrete replay; see
+[capabilities](capabilities.md) for the remaining initialization and value-shape
+limits.
 Simulation samples command parameters; if no enabled command is found in an
 incomplete parameter search, it reports inconclusive execution rather than
 claiming deadlock. This includes real/rational samples and truncated combinations

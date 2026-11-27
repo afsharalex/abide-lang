@@ -44,12 +44,17 @@ Such a solver value need not be executable by the rational concrete evaluator.
 check exact decimal distinctions, false-contract controls, exported literals and
 solver witnesses on Z3/CVC5. Concrete real arithmetic uses checked 128-bit rational
 components and can report execution resource exhaustion; those components do
-not bound the mathematical domain. Explicit replay supports deterministically
-initialized scalar real system/entity state, exact rational arithmetic and
-comparisons, and equivalent rational solver spellings. It checks initialization,
-updates, unchanged fields and the violated property; evaluation failures cannot
-produce a successful replay report. Unconstrained real initialization, real
-command parameters and algebraic execution remain unsupported. This does not
+not bound the mathematical domain. Explicit replay validates supplied rational values for scalar real system/entity
+initial state and command arguments without enumerating the real domain. It
+supports exact rational arithmetic and comparisons, equivalent rational solver
+spellings, and declared external return alternatives with exact call arguments.
+It checks original defaults and initial predicates, guards, updates, unchanged
+fields, external call counts and the violated property; evaluation failures
+cannot produce a successful replay report. Algebraic execution remains
+unsupported, as do real values nested inside collections and general
+unspecified real-valued allocation. System-field references in verify initial
+assumptions still have resolution gaps; field `where` predicates and quantified
+entity initial predicates are covered by the regressions. This does not
 enable exhaustive exploration of real-valued state or authorize rounding or
 rational-only search over the real domain. Reports disclose the domain and partial execution capabilities separately
 from per-result replay status; a symbolic counterexample is not a replay claim.

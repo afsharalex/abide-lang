@@ -5,6 +5,60 @@ const SOURCE: &str =
     include_str!("../../abide-verify/tests/fixtures/adversarial/exact_real_literals.ab");
 
 #[test]
+fn cli_exact_real_external_arguments_and_both_outcomes_replay() {
+    for relation in [">=", "<="] {
+        let source = format!("extern Quote {{ command quote(value: real) -> real may quote {{ return value return -value }} }}\nsystem Client {{ dep Quote x: real = 0.0 command step(value: real) requires value == 1.0 / 3.0 {{ let answer = Quote::quote(value) x' = answer }} }}\nverify exact [depth: 1] {{ assume {{ let client = Client {{}} stutter }} assert always (x {relation} 0.0) }}");
+        for solver in ["z3", "cvc5"] {
+            let (report, status) = verify_report(&source, solver);
+            assert!(!status.success(), "{report}");
+            assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+            let result = &report["results"][0];
+            assert_eq!(result["kind"], "counterexample", "{report}");
+            assert_eq!(result["replay"]["checked"], true, "{report}");
+            assert_eq!(result["replay"]["property_violated"], true, "{report}");
+        }
+    }
+}
+
+#[test]
+fn cli_exact_real_initial_witnesses_replay_without_enumeration() {
+    for source in [
+        "system Numbers { x: real where $ == 1.0 / 3.0 command stay() {} }\nverify exact [depth: 1] { assume { let n = Numbers {} stutter } assert always (x == 0.0) }",
+        "entity Cell { x: real }\nsystem Numbers(cells: Store<Cell>) { command stay() {} }\nverify exact [depth: 1] { assume { store cells: Cell[1] let n = Numbers { cells: cells } assume all c: Cell | c.x == 1.0 / 3.0 stutter } assert always (all c: Cell | c.x == 0.0) }",
+    ] {
+        for solver in ["z3", "cvc5"] {
+            let (report, status) = verify_report(source, solver);
+            assert!(!status.success(), "{report}");
+            assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+            let result = &report["results"][0];
+            assert_eq!(result["kind"], "counterexample", "{report}");
+            assert_eq!(result["replay"]["checked"], true, "{report}");
+            assert_eq!(result["replay"]["property_violated"], true, "{report}");
+            assert_eq!(result["replay"]["steps"], 1, "{report}");
+        }
+    }
+}
+
+#[test]
+fn cli_exact_real_command_parameters_replay_without_enumeration() {
+    for source in [
+        "system Numbers { x: real = 0.0 command set(value: real) requires value == 1.0 / 3.0 { x' = value } }\nverify exact [depth: 1] { assume { let n = Numbers {} stutter } assert always (x == 0.0) }",
+        "entity Cell { x: real = 0.0 action set(value: real) { x' = value } }\nsystem Numbers(cells: Store<Cell>) { command set(c: Cell, value: real) requires value == 1.0 / 3.0 { c.set(value) } }\nverify exact [depth: 1] { assume { store cells: Cell[1] let n = Numbers { cells: cells } stutter } assert always (all c: Cell | c.x == 0.0) }",
+    ] {
+        for solver in ["z3", "cvc5"] {
+            let (report, status) = verify_report(source, solver);
+            assert!(!status.success(), "{report}");
+            assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+            let result = &report["results"][0];
+            assert_eq!(result["kind"], "counterexample", "{report}");
+            assert_eq!(result["replay"]["checked"], true, "{report}");
+            assert_eq!(result["replay"]["property_violated"], true, "{report}");
+            assert_eq!(result["replay"]["steps"], 1, "{report}");
+        }
+    }
+}
+
+#[test]
 fn cli_exact_real_arithmetic_and_initialized_state_replay() {
     for source in [
         "system Numbers { x: real = 1.0 command step() { x' = x - 1.0 / 3.0 } }\nverify exact [depth: 1] { assume { let n = Numbers {} stutter } assert always (x == 1.0) }",
@@ -118,7 +172,7 @@ verify irrational [depth: 1] {
     assert!(result["replay"]["error"]
         .as_str()
         .unwrap()
-        .contains("step parameters"));
+        .contains("cannot replay real value"));
     assert_eq!(
         report["numeric_semantics"]["real"]["domain"], "mathematical_reals",
         "{report}"

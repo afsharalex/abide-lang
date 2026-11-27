@@ -608,7 +608,14 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
             )
         }
         EExpr::UnOp(ty, op, e, sp) => {
-            EExpr::UnOp(ty.clone(), *op, Box::new(resolve_expr(ctx, bound, e)), *sp)
+            let operand = resolve_expr(ctx, bound, e);
+            let resolved_ty = if matches!(op, crate::elab::types::UnOp::Neg) {
+                infer_numeric_binop_type(BinOp::Sub, &operand.ty(), &operand.ty())
+                    .unwrap_or_else(|| ty.clone())
+            } else {
+                ty.clone()
+            };
+            EExpr::UnOp(resolved_ty, *op, Box::new(operand), *sp)
         }
         EExpr::Call(ty, f, args, sp) => {
             let resolved_func = resolve_expr(ctx, bound, f);

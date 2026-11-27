@@ -1,6 +1,153 @@
 use super::*;
 
 #[test]
+fn real_external_replay_validates_exact_arguments_outcomes_and_call_count() {
+    let ir = lower_source_file("real_extern.ab", "extern Quote { command quote(value: real) -> real may quote { return value return -value } }\nsystem Client { dep Quote x: real = 0.0 command step(value: real) requires value == 1.0 / 3.0 { let answer = Quote::quote(value) x' = answer } }\nverify exact [depth: 1] { assume { let client = Client {} stutter } assert always (x == 0.0) }");
+    let state = |x: &str| {
+        op::State::builder()
+            .system_field("Client", "x", op::WitnessValue::Real(x.to_owned()))
+            .build()
+    };
+    for (next, allowed) in [("1/3", true), ("-1/3", true), ("1/4", false)] {
+        for (argument, count) in [("(/ 1.0 3.0)", 1), ("2/3", 1), ("1/3", 0), ("1/3", 2)] {
+            let mut transition = op::Transition::builder().atomic_step(
+                op::AtomicStep::builder(op::AtomicStepId::new("step").unwrap(), "Client", "step")
+                    .param(
+                        op::Binding::new("value", op::WitnessValue::Real("1/3".to_owned()))
+                            .unwrap(),
+                    )
+                    .build()
+                    .unwrap(),
+            );
+            for _ in 0..count {
+                transition =
+                    transition.observation(super::super::walkers::extern_call_observation(
+                        "Quote",
+                        "quote",
+                        &[op::WitnessValue::Real(argument.to_owned())],
+                    ));
+            }
+            let witness = op::OperationalWitness::counterexample(
+                op::Behavior::from_parts(
+                    vec![state("0.0"), state(next)],
+                    vec![transition.build().unwrap()],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let report = replay_counterexample_witness(&ir, &ir.verifies[0], &witness);
+            let accepted = allowed && argument == "(/ 1.0 3.0)" && count == 1;
+            assert_eq!(
+                report.checked, accepted,
+                "{next}/{argument}/{count}: {report:?}"
+            );
+            assert_eq!(report.property_violated, accepted, "{report:?}");
+        }
+    }
+}
+
+#[test]
+fn real_initial_replay_validates_constraints_defaults_and_each_slot() {
+    for (initializer, value, accepted) in [
+        ("", "1/3", true),
+        ("where $ > 0.0", "(/ 1.0 3.0)", true),
+        ("where $ > 0.0", "-1/3", false),
+        ("= 0.5", "1/3", false),
+        ("", "(root-obj (+ (^ x 2) (- 2)) 2)", false),
+        ("where $ * $ == 0.0", "100000000000000000000", false),
+    ] {
+        let ir = lower_source_file("initial.ab", &format!("system Numbers {{ x: real {initializer} command stay() {{}} }}\nverify exact [depth: 1] {{ assume {{ let n = Numbers {{}} stutter }} assert always (x == 0.0) }}"));
+        let state = op::State::builder()
+            .system_field("Numbers", "x", op::WitnessValue::Real(value.to_owned()))
+            .build();
+        let witness = op::OperationalWitness::counterexample(
+            op::Behavior::from_parts(vec![state], vec![]).unwrap(),
+        )
+        .unwrap();
+        let report = replay_counterexample_witness(&ir, &ir.verifies[0], &witness);
+        assert_eq!(
+            report.checked, accepted,
+            "{initializer}/{value}: {report:?}"
+        );
+        assert_eq!(report.property_violated, accepted, "{report:?}");
+    }
+    for prefix in ["", "assume "] {
+        let ir = lower_source_file("initial_slots.ab", &format!("entity Cell {{ x: real }} system Numbers(cells: Store<Cell>) {{ command stay() {{}} }}\nverify exact [depth: 1] {{ assume {{ store cells: Cell[2] let n = Numbers {{ cells: cells }} {prefix}all c: Cell | c.x > 0.0 stutter }} assert always (all c: Cell | c.x == 0.0) }}"));
+        for (second, accepted) in [("2/3", true), ("-2/3", false)] {
+            let mut state = op::State::builder();
+            for (slot, value) in ["1/3", second].iter().enumerate() {
+                state = state.entity_slot(
+                    op::EntitySlotRef::new("Cell", slot),
+                    op::EntityState::builder(true)
+                        .field("x", op::WitnessValue::Real((*value).to_owned()))
+                        .build(),
+                );
+            }
+            let witness = op::OperationalWitness::counterexample(
+                op::Behavior::from_parts(vec![state.build()], vec![]).unwrap(),
+            )
+            .unwrap();
+            let report = replay_counterexample_witness(&ir, &ir.verifies[0], &witness);
+            assert_eq!(report.checked, accepted, "{prefix}/{second}: {report:?}");
+        }
+    }
+}
+
+#[test]
+fn real_parameter_replay_checks_supplied_inputs_and_guards() {
+    let ir = lower_source_file("real_input.ab", "system Numbers { x: real = 0.0 command set(value: real) requires value > 0.0 { x' = value } }\nverify exact [depth: 1] { assume { let n = Numbers {} stutter } assert always (x == 0.0) }");
+    let state = |x: &str| {
+        op::State::builder()
+            .system_field("Numbers", "x", op::WitnessValue::Real(x.to_owned()))
+            .build()
+    };
+    let real = |x: &str| op::WitnessValue::Real(x.to_owned());
+    for (command, name, value, next, accepted) in [
+        ("set", "value", Some(real("(/ 1.0 3.0)")), "1/3", true),
+        ("set", "value", Some(real("1/3")), "1/2", false),
+        ("set", "value", Some(real("-1/3")), "-1/3", false),
+        (
+            "set",
+            "value",
+            Some(op::WitnessValue::Bool(true)),
+            "1/3",
+            false,
+        ),
+        ("set", "value", Some(op::WitnessValue::Int(1)), "1.0", false),
+        ("set", "wrong", Some(real("1/3")), "1/3", false),
+        ("set", "value", None, "1/3", false),
+        ("unknown", "value", Some(real("1/3")), "1/3", false),
+        (
+            "set",
+            "value",
+            Some(real("(root-obj (+ (^ x 2) (- 2)) 2)")),
+            "1/3",
+            false,
+        ),
+    ] {
+        let mut atomic =
+            op::AtomicStep::builder(op::AtomicStepId::new("step").unwrap(), "Numbers", command);
+        if let Some(value) = value {
+            atomic = atomic.param(op::Binding::new(name, value).unwrap());
+        }
+        let transition = op::Transition::builder()
+            .atomic_step(atomic.build().unwrap())
+            .build()
+            .unwrap();
+        let witness = op::OperationalWitness::counterexample(
+            op::Behavior::from_parts(vec![state("0.0"), state(next)], vec![transition]).unwrap(),
+        )
+        .unwrap();
+        let report = replay_counterexample_witness(&ir, &ir.verifies[0], &witness);
+        assert_eq!(
+            report.checked, accepted,
+            "{command}/{name}/{next}: {report:?}"
+        );
+        assert_eq!(report.property_violated, accepted, "{report:?}");
+    }
+}
+
+#[test]
 fn exact_real_replay_property_execution_error_is_not_success() {
     let ir = lower_source_file("real_resource.ab", "system Numbers { x: real = 100000000000000000000.0 command stay() {} }\nverify large [depth: 1] { assume { let n = Numbers {} stutter } assert always (x * x == 0.0) }");
     let state = op::State::builder()
