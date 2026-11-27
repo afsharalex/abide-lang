@@ -1,6 +1,6 @@
 # Syntax at a Glance
 
-This is a current quick reference for the syntax accepted by the current implementation.
+A quick reference to syntax accepted by the current implementation.
 
 ## Modules
 
@@ -8,8 +8,12 @@ This is a current quick reference for the syntax accepted by the current impleme
 module Commerce
 include "billing.ab"
 use Commerce::Order
-use Commerce::* as C
+use Commerce::*
 ```
+
+The intended namespace-alias form `use Commerce::* as C` makes `C::X` refer to
+`Commerce::X`. The current parser does not yet accept that form; plain wildcard
+imports and selected-name aliases remain supported.
 
 ## Types
 

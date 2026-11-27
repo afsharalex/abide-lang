@@ -8,13 +8,15 @@
 
 **Running Abide from the CLI?** Read [CLI Reference](cli.md) for the current command surface, including `verify`, `simulate`, `qa`, and the REPL.
 
-**Understanding the design?** Read [Core Concepts](core-concepts.md) for the modeling ladder, then explore the `examples/` directory for real specs.
+**Understanding the language?** Start with the [Language Definition](language-definition.md) and [Grammar](grammar.md) drafts for the semantic contracts, feature inventory, syntax coverage and open decisions. [Core Concepts](core-concepts.md) explains the modeling ladder.
 
 ## Pages
 
 | Page | Description |
 |------|-------------|
 | [Getting Started](getting-started.md) | Build the compiler, write and check your first spec |
+| [Language Definition](language-definition.md) | Versioned draft: semantic contracts, feature inventory, trust boundaries and conformance map |
+| [Grammar](grammar.md) | Audited lexical/type/precedence grammar and explicit remaining production coverage |
 | [Syntax at a Glance](syntax-at-a-glance.md) | One-page cheat sheet with compact examples |
 | [Core Concepts](core-concepts.md) | The modeling ladder and how the main constructs fit together |
 | [Keyword Reference](keywords.md) | Current reserved words, legal contexts, and context-sensitive meanings |
@@ -30,4 +32,9 @@
 
 ## Maturity
 
-Abide is usable now for a meaningful bounded-verification and interactive-exploration slice, but the language and backend architecture are still evolving. The constructs marked **Stable** in [Syntax at a Glance](syntax-at-a-glance.md) are unlikely to change significantly. Constructs marked **Evolving** may change in syntax or semantics. Constructs marked **Planned** are designed but not yet implemented.
+Abide supports tested bounded checking, selected unbounded proofs and interactive
+exploration. Support depends on the construct, execution route and backend;
+consult [Tested Capabilities](capabilities.md) for evidence and limits. The
+language definition and grammar are drafts with explicit coverage gaps. Accepted
+syntax alone is not a maturity or soundness guarantee, and historical design
+notes do not establish implemented support.

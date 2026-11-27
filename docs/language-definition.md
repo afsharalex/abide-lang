@@ -1,0 +1,253 @@
+# Abide language definition
+
+**Edition 0, draft 1 — 27 November 2026.** This is the central definition
+index and semantic contract for the current language. It is a draft, not a claim
+that every construct has a complete formal semantics or works on every route.
+The [grammar](grammar.md) records the audited syntax and its coverage. The
+[capability matrix](capabilities.md) records tested implementation coverage.
+The [quick reference](syntax-at-a-glance.md) supplies examples.
+
+Each rule below has a stable identifier. **Contract** means an established
+language requirement; implementation deviations are defects. **Snapshot** means
+a description of current parsing or implementation, pending semantic review.
+**Open** means a decision or specification gap, not permission for a backend to
+invent behavior. None of these labels is a solver verdict.
+
+## Semantic foundation
+
+**CORE-1 — Contract: one meaning per operation.** A numeric operation, function
+contract or state predicate must retain its meaning across system verification,
+function verification and execution. A route that cannot preserve that meaning
+must report its limitation. Surface notation may depend on context, as a type
+arrow differs from workflow sequencing. The resolved types and operations must
+make that distinction explicit before verification; a proof of machine behavior
+cannot silently replace its arithmetic with mathematical operations. Parser
+acceptance is not evidence of executable or verifiable support.
+
+**CORE-2 — Contract: state and transitions.** A system check reasons about
+initial states and allowed transitions under its stated scope and assumptions.
+A transition relates old and new state and may carry command arguments,
+choices and external observations. Entity populations have declared finite
+capacities in the current checking routes. Time-unbounded reasoning does not
+remove those population bounds.
+
+**CORE-3 — Contract: observable granularity.** An entity action describes an
+atomic next-state relation. A pure helper used to compute a next value does not
+add system steps. Imperative local variables and loop iterations inside a
+helper are internal to that call. The current bridge from imperative helpers to
+system checks requires a separately proved exact result and termination in its
+supported fragment; it is not automatic equivalence for arbitrary imperative
+implementations. See [the bridge restrictions](capabilities.md#atomic-actions-and-imperative-functions).
+
+**CORE-4 — Open: general composition.** A common system-level transition model
+is the integration target for declarative and imperative definitions. General
+workflow synchronization, choice, hiding, scheduling and progress laws are not
+settled by this document. In particular, the grammar's precedence table does
+not establish CSP laws or observational equivalence. No extra abstract system
+definition or refinement mapping is introduced here.
+
+## Feature inventory
+
+This inventory names the whole surface by family, including constructs whose
+full grammar or semantics still need specification. A row does not claim all
+combinations are supported. The parser entry points are listed in the grammar;
+coverage evidence is linked below.
+
+| Family | Surface | Meaning or boundary |
+| --- | --- | --- |
+| Files and names | `module`, `include`, `use`, qualified names | Module membership, loading and name resolution; file extensions are conventions. |
+| Values and types | `const`, `type`, `enum`, `struct`, tuples, newtypes | Named values, aliases/refinements, nominal records and variants. |
+| Parameterization | Generic enum/type references, function value parameters | Existing forms require a fuller substitution and instantiation specification; this draft adds no general dependent types. |
+| Collections and relations | `Seq`, `Set`, `Map`, `Rel`, comprehensions, indexing, `<>`, `!*`, `#` | Typed values and operations; definedness and backend limits remain observable. |
+| Functional computation | `fn`, calls, lambdas, `let`, `if`, `match`, patterns | Pure computation and contract verification; higher-order support is route-dependent. |
+| Imperative computation | `var`, assignment, blocks, `while`, `invariant`, `decreases` | Sequential local state and loop obligations, distinct from primed system-state assignments. |
+| Entity structure | `entity`, fields, `identity`, `derived`, `invariant`, `fsm`, `action` | Persistent state, computed observations and atomic transitions; a parsed FSM form is not a universal backend promise. |
+| System behavior | `system`, `command`, `action`, `query`, `pred`, `prop` | Public behavior/observations, internal implementation and properties. |
+| Action selection and allocation | `choose`, `for`, `create`, guards, primed assignment | Selection over declared domains and state changes subject to capacity and definedness. |
+| External boundaries | `interface`, `implements`, `extern`, `dep`, `may`, `return` | Declared call interfaces and allowed outcomes; declarations do not prove external implementations. |
+| Workflow structure | `proc`, `program`, `needs`, `->`, `&`, `||`, `|`, `^|` | Existing composition surface; broader algebraic laws remain open. |
+| Logic | `all`, `exists`, `some`, `no`, `one`, `lone`, Boolean operators | Typed or collection-restricted quantification; store binders range over active members. |
+| Aggregation | `sum`, `product`, `count`, `min`, `max` | Domain/body/filter meaning and supported sorts must be preserved; no silent empty-domain fallback. |
+| Temporal observation | `always`, `eventually`, `until`, `historically`, `once`, `previously`, `since`, `saw` | Trace predicates and event observation; syntax, assertion context and fairness are separate concerns. |
+| Verification scope | `verify`, `assume`, `store`, `activate`, `fair`, `strong fair`, `stutter`, `no stutter`, `under` | Initial conditions, capacity, scheduling/fairness assumptions and shared proof context. |
+| Witness scenarios | `scene`, `given`, `when`, `then`, cardinality and ordering | Existential behavior under the stated constraints, not universal correctness. |
+| Proof declarations | `axiom`, `lemma`, `theorem`, `show`, `by` | Obligations, dependencies and trust; an external filename currently records admission. |
+| Incomplete definitions | `sorry`, `todo` | Stub/admission boundaries, never evidence of a checked proof. |
+| Companion queries | QA `ask`, `explain`, `assert`; REPL | Separate structural query language; graph queries do not constitute SMT proofs. |
+
+## Names, types and values
+
+**NAME-1 — Snapshot.** `::` denotes scoped names, `.` denotes value/member
+access, and `@` introduces constructor/state atoms. Scope resolution precedes
+verification. The current parser has a small set of soft keywords; see the
+grammar. Historical visibility descriptions do not establish current `pub`
+syntax: the audited top-level parser has no `pub` production.
+
+**NAME-2 — Contract and open boundary.** Branch-local variables do not escape
+into sibling branches or the enclosing scope. A binder's type must survive
+lowering, including record and external-return parameters. The complete policy
+for shadowing across quantifiers, patterns, locals and system members is still
+open; this draft does not adopt an accidental resolver behavior as a rule.
+
+**TYPE-1 — Contract.** Records have named, typed fields and nominal record
+types. Construction supplies each required field exactly once. Refinement
+aliases constrain values of their base type; parameter refinements generate
+call-domain obligations. A range restriction alone does not introduce wrapping,
+rounding, an encoding or an execution policy. Return contracts use `ensures`.
+
+**TYPE-2 — Contract.** `a[x := v]` constructs an updated value. The receiver type
+determines sequence, map or record update. Sequence updates require a valid
+index; out-of-bounds/unknown bounds cannot be assumed safe. Nested updates do
+not mutate aliases implicitly. State changes remain explicit assignments of
+the resulting value.
+
+**NUM-1 — Contract.** `int` denotes mathematical integers and `real` mathematical
+reals, including irrationals. Decimal real literals are exact rational values.
+`float` is a distinct binary64 domain. There is no implicit real/float conversion.
+Current builtins do not include dedicated `nat`, rational, complex, arbitrary
+machine-width or target-size types. Future numeric types are not part of this
+edition; nonnegative integers can already be expressed with refinements.
+
+**NUM-2 — Contract.** Integer division and remainder use Euclidean semantics.
+Real division and remainder are exact where defined. Zero divisors must not be
+silently totalized to satisfy an obligation. Concrete real execution is partial:
+its checked rational representation and resource limits do not restrict the
+symbolic real domain. Exact algebraic witnesses remain symbolic when concrete
+execution cannot represent them.
+
+**NUM-3 — Open correction.** Float operations must model their documented IEEE
+format and rounding, preserving exceptional values and signed zero. The current
+float `%` implementation composes rounded division, floor, multiplication and
+subtraction; intermediate overflow can produce negative infinity from finite
+operands. This does not meet the intended Euclidean-remainder contract. The
+replacement rounding/endpoint rule and NaN identity policy require an explicit
+decision before float replay is expanded. Do not infer modulo range guarantees
+from this draft. CVC5 float support remains outside the current tested fragment.
+
+## Computation and obligations
+
+**EXEC-1 — Contract.** Function preconditions are obligations at executable call
+sites. They are not extra guards that silently delete invalid executions.
+Postconditions become available to callers only under the proved call domain
+and applicable proof dependencies. A failed, skipped, admitted or inconclusive
+prerequisite cannot silently become a proved contract.
+
+**EXEC-2 — Contract.** Loop invariants require establishment and preservation;
+termination measures require the relevant decrease and well-foundedness
+obligations. Recursive calls use branch-local induction hypotheses only after
+checking their domain and decrease. A timeout is not termination evidence.
+
+**STATE-1 — Contract.** Initialization preserves defaults, field constraints,
+explicit activations, store floors/capacities and initial assumptions. Updates
+preserve unchanged state through frame conditions in the supported atomic
+fragment. Unsupported assignment shapes must be rejected instead of ignored.
+The currently supported action and helper shapes are in the capability matrix.
+
+**STATE-2 — Contract.** External calls retain the permitted alternatives and
+actual arguments. A specification allowing approved and declined outcomes
+cannot prove approval by dropping the declined branch. `dep` is validation
+metadata, not an assumption about outcomes. The current SMT path conservatively
+rejects potentially repeated calls to the same extern command in an atomic step.
+
+**TRACE-1 — Contract.** Stuttering, terminal prefixes, active populations and
+fairness constrain the behavior being checked. Weak and strong fairness must
+remain distinct; a liveness assertion without fairness does not acquire it
+implicitly. A proof by finite graph closure needs complete exploration of the
+stated model, not a sample or an exploration cutoff.
+
+**TRACE-2 — Snapshot and open boundary.** The parser binds temporal prefixes
+more tightly than `and`/`or`; `always P and Q` parses as `(always P) and Q`.
+Verify assertion context can impose additional trace-wide checking. Parentheses
+make the intended formula explicit, but the overall context/precedence policy
+still needs reconciliation. This draft does not silently change it to
+`always (P and Q)` or equate those formulas in every context.
+
+## Evidence and trust
+
+**RESULT-1 — Contract.** `PROVED` establishes the reported obligation under its
+reported assumptions and model scope. `CHECKED` covers the stated bound.
+`COUNTEREXAMPLE` reports violating evidence for the relevant semantics. A scene
+witness establishes existence. Unknown, timeout, unsupported and internal
+failure are inconclusive, not proofs or counterexamples. `ADMITTED` records
+trust rather than a checked proof.
+
+**RESULT-2 — Contract.** A symbolic counterexample and successful concrete replay
+are separate claims. Replay checks the supplied initial state, inputs, guards,
+updates, frames, observations and violation in its supported fragment. An
+unsupported exact value or evaluation error cannot count as a successful replay.
+Supplying rational values for replay does not permit rational-only search over
+mathematical reals. A simulation with incomplete parameter search cannot certify
+deadlock merely because its samples find no enabled command.
+
+**TRUST-1 — Contract.** Abide's production Rust implementation, SMT encodings,
+solver results, independent replay and separate formal models are distinct
+parts of the assurance argument. Formal results about a modeled core do not
+prove the Rust parser, lowering or solver bridge. External `by "file"` references
+currently record provenance and admission; they do not run a proof checker.
+
+## Conformance map
+
+The listed regressions supply executable evidence for the stated slices, not a
+proof of every implementation path. Negative controls must preserve the input
+scope and require an actual failing verdict or rejected corrupted witness.
+
+| Rules | Implementation and regression evidence |
+| --- | --- |
+| Grammar and names | [Lexer](../crates/abide-syntax/src/lex.rs), [parser](../crates/abide-syntax/src/parse/mod.rs), [syntax tests](../crates/abide-syntax/src/parse/tests.rs) |
+| TYPE-1/2 | [Records](../crates/abide/tests/record_values.rs), [uniform updates](../crates/abide/tests/uniform_updates.rs) |
+| NUM-1/2, RESULT-2 | [Integers](../crates/abide/tests/exact_integers.rs), [integer execution](../crates/abide/tests/exact_integer_runtime.rs), [reals](../crates/abide/tests/real_literals.rs), [replay controls](../crates/abide-verify/src/verify/tests/witness_replay.rs) |
+| NUM-3 | [Current float coverage](../crates/abide/tests/float_semantics.rs); the remainder correction is not yet a completed conformance claim |
+| CORE-3, EXEC-1/2 | [Imperative helper bridge](../crates/abide/tests/imperative_system_helpers.rs), [recursive contracts](../crates/abide/tests/escrow_contracts.rs), [nested recursion](../crates/abide/tests/nested_recursion.rs) |
+| STATE-1/2 | [Sequence transitions](../crates/abide/tests/sequence_state.rs), real/replay tests above; general initialization resolution gaps remain documented in capabilities |
+| TRACE-1 | [Terminal prefixes](../crates/abide/tests/terminal_prefix.rs), [temporal checks](../crates/abide/tests/sequence_temporal.rs), [complete finite VM comparisons](../crates/abide/tests/vm_finite.rs) |
+| RESULT-1, TRUST-1 | [Failure categories](../crates/abide/tests/scene_error_categories.rs), [proof scopes](../crates/abide/tests/proof_scopes.rs), [verifier tests](../crates/abide-verify/src/verify/tests.rs) |
+| Experimental execution route | [Finite safety acceptance](../crates/abide/tests/finite_bmc.rs), [core replay](../crates/sequent-core/tests/replay.rs); Bool/fieldless-enum restrictions remain in force |
+| VM preservation | [General contracts and mutations](../crates/abide/tests/vm_full_run.rs), [22-fixture gate](../tools/check_vm.py); fixture agreement alone is not a general VM proof |
+
+## Verification pipeline and formalization boundary
+
+The production pipeline has separate stages. Each stage needs its own
+correspondence argument; a proof about one stage does not discharge the others.
+
+| Stage | Current source | Required preservation claim |
+| --- | --- | --- |
+| Source to AST | [Syntax](../crates/abide-syntax/src/parse/mod.rs) | Tokens, binding powers and declaration/expression structure match the grammar. |
+| Resolution and checking | [Semantic analysis](../crates/abide-sema/src/elab) | Names, scopes, types and contracts are retained; unsupported constructs cannot acquire a guessed meaning. |
+| Lowering | [IR lowering](../crates/abide-ir/src/ir/lower) | State, call domains, updates and obligations survive translation. |
+| Obligation inventory | [Obligations](../crates/abide-verify/src/verify/obligation.rs) | Required prerequisites and termination obligations are neither omitted nor assumed proved. |
+| Transition encoding | [Transition plans](../crates/abide-verify/src/verify/transition.rs) | Initialization, scope, frames, enabledness, terminal prefixes and requested trace depth match the source model. |
+| SMT terms and backend adapters | [SMT layer](../crates/abide-verify/src/verify/smt.rs) | Sorts, operations and definedness retain meaning on the selected backend; unknown/error is not SAT or UNSAT. |
+| Inductive and IC3 reasoning | [Theorem verification](../crates/abide-verify/src/verify/theorem), [IC3](../crates/abide-verify/src/verify/ic3.rs) | Initial and inductive obligations justify the reported invariant for the stated model. |
+| Finite exploration and replay | [Explicit engine](../crates/abide-verify/src/verify/explicit.rs), [finite route](../crates/abide-verify/src/verify/finite_bmc) | Closure requires completeness; a supplied witness is checked independently against supported source execution. |
+| Worker execution and reporting | [CLI worker](../crates/abide/src/solver_worker.rs) | Resource limits, cancellation and process failures preserve completed evidence and inconclusive status. |
+
+Separate Agda artifacts model a binder-safe expression core, typed partial
+surface translation, stores, traces, fairness and selected verification
+encodings. Their import closure, premises, supported syntax and translation
+relation determine what the theorems establish. This draft does not claim that
+those artifacts cover every current production construct or certify Rust,
+Z3/CVC5, IC3 or the reporting layer. A full formal conformance map must connect
+individual rule IDs above to exact theorem statements and executable translation
+checks, including their assumptions. Archived grammars and comparison examples
+are evidence for their own scopes, not substitutes for that correspondence.
+
+## Completing and evolving the definition
+
+Edition 0 is incomplete: the grammar coverage table identifies productions not
+yet transcribed; full static judgments, desugarings and transition/proof rules
+remain to be formalized. Open decisions include workflow composition,
+shadowing, temporal assertion contexts, float remainder/value identity, and
+parameterized-type substitution. They cannot be resolved by relabeling current
+implementation behavior as intended semantics.
+
+An extension should first show why existing types, functions, records, variants,
+refinements or library operations cannot express it. Its proposal must identify
+syntax and desugaring, binding/type rules, mathematical or operational meaning,
+definedness, supported verification/execution routes, trust boundaries and
+positive/negative conformance examples. A new backend must preserve those rules
+or report unsupported. A new keyword or primitive is not justified merely by a
+backend convenience.
+
+Future proof-language work needs explicit judgments, induction principles,
+proof terms and a checked kernel/translation boundary. This draft reserves no
+new syntax for those features and makes no claim that they already exist.
