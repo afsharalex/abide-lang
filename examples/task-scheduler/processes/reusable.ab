@@ -1,0 +1,24 @@
+module SchedulerProcessExamples
+// Front-end demonstration and unresolved semantic probe: read processes/README.md.
+include "model.ab"
+use SchedulerProcessExamples::*
+
+proc release(staging: Staging) {
+    decide = staging.decide()
+    build = staging.build()
+    scan = staging.scan()
+    publish = staging.publish()
+    reject = staging.reject()
+    audit = staging.audit()
+    decide.Approved -> build -> scan -> publish
+    decide.Declined -> reject
+    audit needs publish or reject
+}
+program PackageWorkflow(packages: Store<Package>) {
+  let staging = Staging { packages: packages }
+  use release(staging)
+}
+
+// Explicit verify proc-pool bounds on this imported/reused proc currently
+// fail name validation (PackageWorkflow has no proc release). This file is an
+// elaboration example; inline proc examples retain the scoped verification probes.

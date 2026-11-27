@@ -47,6 +47,16 @@ not run the separate acceptance files. Do not recursively verify this entire
 directory expecting success: `controls/` contains expected failures, and
 `ambitions/` records unproved boundaries.
 
+## Process composition examples
+
+[Process variants](processes/README.md) cover completion/outcome references,
+arrow chains, Boolean dependencies, joins, outcome match, reuse, namespacing,
+system-local procs, and scene composition operators. Their dedicated runner
+checks eight front-end forms plus paired scene outcomes on Z3/CVC5. The stronger
+proc execution probes currently expose verification gaps and are explicitly
+excluded from the passing scheduler guarantees; use `--probe-workflows` to see
+them fail. The main `execute_job` proc now uses the existing arrow shorthand.
+
 ## Model and business rules
 
 ```mermaid

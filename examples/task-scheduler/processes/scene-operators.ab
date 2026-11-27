@@ -1,0 +1,41 @@
+module SchedulerProcessExamples
+include "model.ab"
+use SchedulerProcessExamples::*
+
+// These are scene occurrence/order constraints, not arbitrary proc expressions.
+scene sequence {
+  given { store packages: Package[1] let staging = Staging { packages: packages } let p = one Package in packages }
+  when { let a = staging.build() let b = staging.scan() assume a -> b }
+  then { assert p.built and p.scanned and p.first == @Build }
+}
+scene same_step {
+  given {
+    store packages: Package[1] store stamps: AuditStamp[1]
+    let staging = Staging { packages: packages } let journal = Journal { stamps: stamps }
+    let p = one Package in packages let s = one AuditStamp in stamps
+  }
+  // Current same-step support requires separate entity types here.
+  when { let a = staging.publish() let b = journal.write() assume a & b }
+  then { assert p.published and s.written }
+}
+scene concurrent_scan_first {
+  given { store packages: Package[1] let staging = Staging { packages: packages } let p = one Package in packages }
+  when { let a = staging.build() let b = staging.scan() assume a || b }
+  then { assert p.built and p.scanned and p.first == @Scan }
+}
+scene unordered_build_first {
+  given { store packages: Package[1] let staging = Staging { packages: packages } let p = one Package in packages }
+  when { let a = staging.build() let b = staging.scan() assume a | b }
+  then { assert p.built and p.scanned and p.first == @Build }
+}
+scene exclusive_branch {
+  given { store packages: Package[1] let staging = Staging { packages: packages } let p = one Package in packages }
+  // `lone` permits each event to be absent; XOR requires exactly one to occur.
+  when { let a = staging.publish(){lone} let b = staging.reject(){lone} assume a ^| b }
+  then { assert p.published != p.rejected }
+}
+scene exclusive_both_impossible {
+  given { store packages: Package[1] let staging = Staging { packages: packages } let p = one Package in packages }
+  when { let a = staging.publish(){lone} let b = staging.reject(){lone} assume a ^| b }
+  then { assert p.published and p.rejected }
+}

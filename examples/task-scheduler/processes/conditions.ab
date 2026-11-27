@@ -1,0 +1,53 @@
+module SchedulerProcessExamples
+// Front-end demonstration and unresolved semantic probe: read processes/README.md.
+include "model.ab"
+use SchedulerProcessExamples::*
+
+// and/or/not/parentheses combine current workflow facts; not x is not a promise that x never happens.
+program PackageWorkflow(packages: Store<Package>) {
+  let staging = Staging { packages: packages }
+  proc release() {
+    decide = staging.decide()
+    build = staging.build()
+    scan = staging.scan()
+    publish = staging.publish()
+    reject = staging.reject()
+    audit = staging.audit()
+    build needs decide.Approved
+    scan needs decide.Approved
+    publish needs (build.done and scan) and not decide.Declined
+    reject needs decide.Declined
+    audit needs publish or reject
+  }
+}
+
+// These checks bind the PROGRAM, so generated workflow transitions really run.
+// One invocation instance, six transitions; no fairness or implicit success.
+verify workflow_safety [depth: 6] {
+  assume {
+    store packages: Package[1]
+    let workflow = PackageWorkflow { packages: packages }
+    proc workflow.release[0..1]
+  }
+  assert always all p: Package | p.published implies p.approved and p.built and p.scanned
+  assert always all p: Package | p.rejected implies p.declined
+  assert always all p: Package | p.audited implies p.published or p.rejected
+}
+// Deliberately false universal claims produce existence witnesses. These are
+// positive reachability controls, NOT requirements the implementation violates.
+verify publication_witness [depth: 6] {
+  assume {
+    store packages: Package[1]
+    let workflow = PackageWorkflow { packages: packages }
+    proc workflow.release[0..1]
+  }
+  assert always all p: Package | not p.published
+}
+verify rejection_witness [depth: 6] {
+  assume {
+    store packages: Package[1]
+    let workflow = PackageWorkflow { packages: packages }
+    proc workflow.release[0..1]
+  }
+  assert always all p: Package | not p.rejected
+}

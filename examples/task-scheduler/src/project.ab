@@ -14,8 +14,7 @@ proc execute_job(admission: Admission, scheduler: Scheduler, job: Job, worker: W
   approve = admission.request(job)
   reserve = scheduler.dispatch(job, worker)
   finish = scheduler.complete(job, worker)
-  reserve needs approve.done
-  finish needs reserve.done
+  approve -> reserve -> finish
 }
 
 program TaskScheduler(jobs: Store<Job>[..8], workers: Store<Worker>[..4], policies: Store<QueuePolicy>[..2]) {
