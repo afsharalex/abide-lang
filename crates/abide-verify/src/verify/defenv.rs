@@ -73,6 +73,21 @@ impl DefEnv {
     /// functions, entities, and systems.
     pub fn from_ir(program: &IRProgram) -> Self {
         let mut defs = HashMap::new();
+        // Closed literals have no evaluation obligations or free variables to
+        // capture from a caller. Computed constants need a separate dependency
+        // and definedness contract; leave those explicitly unbound for now.
+        for constant in &program.constants {
+            if matches!(constant.value, IRExpr::Lit { .. }) {
+                defs.insert(
+                    constant.name.clone(),
+                    DefEntry {
+                        params: vec![],
+                        body: constant.value.clone(),
+                        requires: vec![],
+                    },
+                );
+            }
+        }
         for f in &program.functions {
             let (params, body) = uncurry(&f.body);
             defs.insert(

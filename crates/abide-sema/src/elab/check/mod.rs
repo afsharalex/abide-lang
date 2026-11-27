@@ -2104,6 +2104,7 @@ mod tests {
 
     fn fn_decl(contracts: Vec<EContract>, params: Vec<(String, Ty)>) -> EFn {
         EFn {
+            module: None,
             name: "f".to_string(),
             params,
             ret_ty: Ty::Builtin(BuiltinTy::Int),

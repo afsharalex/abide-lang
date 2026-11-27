@@ -9,7 +9,7 @@ use super::super::types::{
 use super::collection::validate_set_comp_binder_shape;
 use std::collections::{HashMap, HashSet};
 
-fn walk_expr(expr: &EExpr, visit: &mut impl FnMut(&EExpr)) {
+pub(super) fn walk_expr(expr: &EExpr, visit: &mut impl FnMut(&EExpr)) {
     visit(expr);
     match expr {
         EExpr::Always(_, e, _)
@@ -161,7 +161,7 @@ fn walk_expr(expr: &EExpr, visit: &mut impl FnMut(&EExpr)) {
     }
 }
 
-fn walk_contract(contract: &EContract, visit: &mut impl FnMut(&EExpr)) {
+pub(super) fn walk_contract(contract: &EContract, visit: &mut impl FnMut(&EExpr)) {
     match contract {
         EContract::Requires(expr) | EContract::Ensures(expr) | EContract::Invariant(expr) => {
             walk_expr(expr, visit);
@@ -1923,6 +1923,7 @@ mod tests {
         env.consts.insert(
             "bad".to_owned(),
             EConst {
+                module: None,
                 name: "bad".to_owned(),
                 body: sum_bool_body(),
                 span: None,
@@ -1946,6 +1947,7 @@ mod tests {
         valid.consts.insert(
             "count_bool".to_owned(),
             EConst {
+                module: None,
                 name: "count_bool".to_owned(),
                 body: count_body(lit_bool(true)),
                 span: None,
@@ -1962,6 +1964,7 @@ mod tests {
         invalid.consts.insert(
             "count_int".to_owned(),
             EConst {
+                module: None,
                 name: "count_int".to_owned(),
                 body: count_body(var_with_ty("n", int_ty())),
                 span: None,
@@ -1984,6 +1987,7 @@ mod tests {
         env.consts.insert(
             "bad_comp".to_owned(),
             EConst {
+                module: None,
                 name: "bad_comp".to_owned(),
                 body: real_set_comp(None),
                 span: None,

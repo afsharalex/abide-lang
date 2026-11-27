@@ -561,8 +561,15 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
                 // Don't alias-rewrite or constructor-resolve.
                 EExpr::Var(bound_ty.clone(), name.clone(), *sp)
             } else {
-                let resolved_name = ctx.canonical_name(name).to_owned();
+                let mut resolved_name = ctx.canonical_name(name).to_owned();
                 let resolved_ty = resolve_var_type(ctx, &resolved_name);
+                // An unresolved foreign name must not be rebound by later passes
+                // to an unrelated declaration in the importing module.
+                if matches!(resolved_ty, Ty::Error) && !resolved_name.contains("::") {
+                    if let Some(module) = &ctx.unresolved_scope {
+                        resolved_name = format!("{module}::{resolved_name}");
+                    }
+                }
                 EExpr::Var(resolved_ty, resolved_name, *sp)
             }
         }

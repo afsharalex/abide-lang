@@ -915,6 +915,7 @@ pub struct ELemma {
 #[derive(Debug, Clone)]
 pub struct EConst {
     pub name: String,
+    pub module: Option<String>,
     pub body: EExpr,
     pub span: Option<crate::span::Span>,
 }
@@ -923,6 +924,8 @@ pub struct EConst {
 #[derive(Debug, Clone)]
 pub struct EFn {
     pub name: String,
+    /// Lexical module of the declaration, retained across imports.
+    pub module: Option<String>,
     pub params: Vec<(String, Ty)>,
     pub ret_ty: Ty,
     pub contracts: Vec<EContract>,

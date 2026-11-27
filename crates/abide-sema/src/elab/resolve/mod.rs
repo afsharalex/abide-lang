@@ -15,6 +15,7 @@ use super::types::{
 use crate::ast::UseDecl;
 
 mod expr;
+mod modules;
 use expr::{collect_epattern_vars, resolve_expr, resolve_expr_with_expected_type};
 mod collection;
 mod monomorphize;
@@ -33,6 +34,7 @@ use validate::{
 
 /// Immutable context for expression resolution, cloned once from Env.
 pub(super) struct Ctx {
+    unresolved_scope: Option<String>,
     types: HashMap<String, Ty>,
     functions: HashMap<String, Ty>,
     entities: HashMap<String, crate::elab::types::EEntity>,
@@ -65,6 +67,7 @@ impl Ctx {
             }
         }
         Self {
+            unresolved_scope: None,
             types: env.types.clone(),
             functions: env
                 .fns
@@ -126,6 +129,7 @@ fn coerce_int_literal_to_real_if_expected(expr: &mut EExpr, expected: &Ty) {
 /// Resolve all names in the collected environment.
 pub fn resolve(env: &mut Env) {
     resolve_use_declarations(env);
+    modules::canonicalize_declarations(env, env.module_name.clone().as_deref());
     expand_proc_uses(env);
     resolve_all_types(env);
     monomorphize_generics(env);
@@ -142,8 +146,7 @@ pub fn resolve(env: &mut Env) {
     resolve_theorems(env, &ctx);
     resolve_lemmas(env, &ctx);
     resolve_axioms(env, &ctx);
-    resolve_consts(env, &ctx);
-    resolve_fns(env, &ctx);
+    modules::resolve_functions(env, &ctx);
 
     // populate normalized `AssumptionSet` from each
     // verify/theorem/lemma's parsed `assume_block`. Runs late so all
@@ -2203,12 +2206,6 @@ fn resolve_axioms(env: &mut Env, ctx: &Ctx) {
     }
 }
 
-fn resolve_consts(env: &mut Env, ctx: &Ctx) {
-    for c in env.consts.values_mut() {
-        c.body = resolve_expr(ctx, &HashMap::new(), &c.body);
-    }
-}
-
 /// Resolve parameters left-to-right with refinement predicate binding.
 /// Each param's refinement predicate can reference params declared to its left.
 /// `$` and the param name are both bound to the base type inside predicates.
@@ -2253,20 +2250,18 @@ fn resolve_params_lr(
     (resolved_params, bound)
 }
 
-fn resolve_fns(env: &mut Env, ctx: &Ctx) {
-    for f in env.fns.values_mut() {
-        let (resolved_params, bound) = resolve_params_lr(ctx, &f.params, HashMap::new());
-        f.params = resolved_params;
-        f.ret_ty = ctx.resolve_ty(&f.ret_ty);
-        let mut bound_with_result = bound.clone();
-        bound_with_result.insert("result".to_owned(), f.ret_ty.clone());
-        f.contracts = f
-            .contracts
-            .iter()
-            .map(|c| resolve_contract(ctx, &bound, &bound_with_result, c))
-            .collect();
-        f.body = resolve_expr(ctx, &bound, &f.body);
-    }
+fn resolve_fn(f: &mut super::types::EFn, ctx: &Ctx) {
+    let (resolved_params, bound) = resolve_params_lr(ctx, &f.params, HashMap::new());
+    f.params = resolved_params;
+    f.ret_ty = ctx.resolve_ty(&f.ret_ty);
+    let mut bound_with_result = bound.clone();
+    bound_with_result.insert("result".to_owned(), f.ret_ty.clone());
+    f.contracts = f
+        .contracts
+        .iter()
+        .map(|c| resolve_contract(ctx, &bound, &bound_with_result, c))
+        .collect();
+    f.body = resolve_expr(ctx, &bound, &f.body);
 }
 
 fn resolve_contract(
@@ -3424,6 +3419,85 @@ scene empty {
     }
 
     #[test]
+    fn constant_identity_is_distinct_from_local_binders() {
+        for (prefix, expected) in [
+            ("module Application\n", "Application::limit"),
+            ("", "::limit"),
+        ] {
+            let env = elaborate_src(&format!("{prefix}const limit = 1\nfn read_limit(): int = limit\nfn local(limit: int): int = limit"));
+            assert!(env.errors.is_empty(), "{:?}", env.errors);
+            let EExpr::Var(_, name, _) = &env.fns["read_limit"].body else {
+                panic!("expected constant reference")
+            };
+            assert_eq!(name, expected);
+            assert!(env.consts.contains_key(expected));
+            assert!(matches!(&env.fns["local"].body, EExpr::Var(_, name, _) if name == "limit"));
+        }
+    }
+
+    #[test]
+    fn imported_refinement_materializes_private_helper() {
+        let mut env = Env::new();
+        for source in [
+            "module Library\nfn hidden(): int = 1\nfn answer(x: int{$ >= hidden()}): int = x",
+            "module Application\nuse Library::answer\nfn hidden(): int = 2",
+        ] {
+            env.module_name = None;
+            let mut parser = Parser::new(lex::lex(source).unwrap());
+            collect::collect_into(&mut env, &parser.parse_program().unwrap());
+        }
+        env.build_working_namespace();
+        resolve(&mut env);
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        assert!(
+            env.fns.contains_key("Library::hidden"),
+            "{:?}",
+            env.fns.keys()
+        );
+    }
+
+    #[test]
+    fn imported_function_body_resolves_in_defining_module() {
+        let mut env = Env::new();
+        for source in [
+            "module Library\nfn hidden(): int = 1\nfn answer(): int = hidden()",
+            "module Application\nuse Library::answer\nfn hidden(): int = 2",
+        ] {
+            env.module_name = None;
+            let mut parser = Parser::new(lex::lex(source).unwrap());
+            collect::collect_into(&mut env, &parser.parse_program().unwrap());
+        }
+        env.build_working_namespace();
+        resolve(&mut env);
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        let answer = env
+            .fns
+            .values()
+            .find(|f| f.name.ends_with("answer"))
+            .unwrap();
+        let EExpr::Call(_, callee, _, _) = &answer.body else {
+            panic!("{:?}", answer.body)
+        };
+        let EExpr::Var(_, name, _) = callee.as_ref() else {
+            panic!("{callee:?}")
+        };
+        assert_eq!(name, "Library::hidden");
+        let helper = env
+            .fns
+            .get(name)
+            .expect("defining-module helper must be materialized");
+        assert!(
+            matches!(helper.body, EExpr::Lit(_, Literal::Int(1), _)),
+            "{:?}",
+            helper.body
+        );
+        assert!(matches!(
+            env.fns["hidden"].body,
+            EExpr::Lit(_, Literal::Int(2), _)
+        ));
+    }
+
+    #[test]
     fn end_to_end_cross_module_fn_import() {
         use crate::elab;
         use crate::elab::env::Env;
@@ -3457,7 +3531,7 @@ scene empty {
             "fn import should succeed: {import_errors:?}"
         );
 
-        let has_double = result.fns.iter().any(|f| f.name == "double");
+        let has_double = result.fns.iter().any(|f| f.name == "MathLib::double");
         assert!(has_double, "imported fn 'double' should be in result fns");
     }
 
@@ -3562,16 +3636,16 @@ scene empty {
             "alias import should succeed: {import_errors:?}"
         );
 
-        // The const's body should reference "double" (canonical), not "dbl" (alias).
-        let val_const = result.consts.iter().find(|c| c.name == "val");
+        // The const's body should reference "MathLib::double" (canonical), not "dbl" (alias).
+        let val_const = result.consts.iter().find(|c| c.name == "App::val");
         assert!(val_const.is_some(), "const val should exist in result");
         let body = &val_const.unwrap().body;
-        // The body is Call(Var("double"), [Int(5)]) — "double" not "dbl"
+        // The body is Call(Var("MathLib::double"), [Int(5)])
         if let EExpr::Call(_, func, _, _) = body {
             if let EExpr::Var(_, name, _) = func.as_ref() {
                 assert_eq!(
-                    name, "double",
-                    "aliased call should be rewritten to canonical name 'double', got '{name}'"
+                    name, "MathLib::double",
+                    "aliased call should retain its defining module, got '{name}'"
                 );
             } else {
                 panic!("expected Call(Var(...), ...), got Call({func:?}, ...)");
@@ -3608,7 +3682,7 @@ scene empty {
 
         let (result, _errors) = elab::elaborate_env(env);
 
-        let val_const = result.consts.iter().find(|c| c.name == "val").unwrap();
+        let val_const = result.consts.iter().find(|c| c.name == "App::val").unwrap();
         // The body is Let([(f, _, 42)], Var(f))
         // The inner Var should be "f" (bound), NOT "foo" (alias rewrite)
         if let EExpr::Let(_, body, _) = &val_const.body {
@@ -3866,7 +3940,7 @@ scene selected {
     fn relation_join_qualified_builtin_infers_tuple_set_type() {
         let env = elaborate_src(r#"const joined = Rel::join(Set((1, true)), Set((true, "ok")))"#);
 
-        let body = &env.consts.get("joined").expect("joined const").body;
+        let body = &env.consts.get("::joined").expect("joined const").body;
         let EExpr::QualCall(ty, namespace, name, _, _) = body else {
             panic!("expected relation builtin QualCall, got {body:?}");
         };
@@ -3918,7 +3992,7 @@ scene selected {
     fn set_comprehension_infers_binder_type_from_set_source() {
         let env = elaborate_src("const doubled = { x * 2 | x in Set(1, 2, 3) where x > 0 }");
 
-        let body = &env.consts.get("doubled").expect("doubled const").body;
+        let body = &env.consts.get("::doubled").expect("doubled const").body;
         let EExpr::SetComp(ty, projection, binder, domain, source, _, _) = body else {
             panic!("expected sourced set comprehension, got {body:?}");
         };
@@ -3942,7 +4016,7 @@ scene selected {
     fn set_comprehension_infers_binder_type_from_seq_source() {
         let env = elaborate_src("const positive = { x | x in Seq(1.0, 2.0) where x > 0.0 }");
 
-        let body = &env.consts.get("positive").expect("positive const").body;
+        let body = &env.consts.get("::positive").expect("positive const").body;
         let EExpr::SetComp(ty, projection, binder, domain, source, _, _) = body else {
             panic!("expected sourced set comprehension, got {body:?}");
         };
@@ -3967,7 +4041,7 @@ scene selected {
         let env =
             elaborate_src(r#"const keys = { k | (k, _) in Map(1, "one", 2, "two") where k > 1 }"#);
 
-        let body = &env.consts.get("keys").expect("keys const").body;
+        let body = &env.consts.get("::keys").expect("keys const").body;
         let EExpr::SetComp(ty, projection, binder, domain, source, filter, _) = body else {
             panic!("expected sourced set comprehension, got {body:?}");
         };
@@ -4036,7 +4110,7 @@ scene selected {
             "finite real source should not produce elaboration errors: {:?}",
             env.errors
         );
-        let body = &env.consts.get("good").expect("good const").body;
+        let body = &env.consts.get("::good").expect("good const").body;
         let EExpr::SetComp(ty, _, _, domain, source, _, _) = body else {
             panic!("expected sourced set comprehension, got {body:?}");
         };
@@ -4069,7 +4143,7 @@ scene selected {
     fn relation_literal_infers_first_class_relation_type() {
         let env = elaborate_src(r#"const edges = Rel((1, "ok"))"#);
 
-        let body = &env.consts.get("edges").expect("edges const").body;
+        let body = &env.consts.get("::edges").expect("edges const").body;
         let Ty::Relation(columns) = body.ty() else {
             panic!("expected Relation literal type, got {body:?}");
         };
@@ -4139,7 +4213,7 @@ scene selected {
     fn relation_pipe_supports_qualified_associated_call() {
         let env = elaborate_src(r#"const joined = Set((1, true)) |> Rel::join(Set((true, "ok")))"#);
 
-        let body = &env.consts.get("joined").expect("joined const").body;
+        let body = &env.consts.get("::joined").expect("joined const").body;
         let EExpr::QualCall(ty, namespace, name, args, _) = body else {
             panic!("expected relation builtin QualCall, got {body:?}");
         };
@@ -4159,7 +4233,7 @@ scene selected {
     fn relation_namespace_transpose_infers_swapped_tuple_set_type() {
         let env = elaborate_src(r#"const flipped = Rel::transpose(Set((1, "ok")))"#);
 
-        let body = &env.consts.get("flipped").expect("flipped const").body;
+        let body = &env.consts.get("::flipped").expect("flipped const").body;
         let EExpr::QualCall(ty, namespace, name, _, _) = body else {
             panic!("expected relation builtin QualCall, got {body:?}");
         };
@@ -4190,7 +4264,7 @@ scene selected {
     fn relation_product_builds_tuple_relation_from_unary_relations() {
         let env = elaborate_src(r#"const pairs = Rel::product(Set(1), Set("ok"))"#);
 
-        let body = &env.consts.get("pairs").expect("pairs const").body;
+        let body = &env.consts.get("::pairs").expect("pairs const").body;
         let EExpr::QualCall(ty, namespace, name, _, _) = body else {
             panic!("expected relation builtin QualCall, got {body:?}");
         };
@@ -4209,7 +4283,7 @@ scene selected {
     fn relation_project_keeps_selected_tuple_columns() {
         let env = elaborate_src(r#"const projected = Rel::project(Set((1, true, "ok")), 0, 2)"#);
 
-        let body = &env.consts.get("projected").expect("projected const").body;
+        let body = &env.consts.get("::projected").expect("projected const").body;
         let EExpr::QualCall(ty, namespace, name, _, _) = body else {
             panic!("expected relation builtin QualCall, got {body:?}");
         };
@@ -4243,7 +4317,7 @@ scene selected {
 
         let body = &env
             .consts
-            .get("relation_size")
+            .get("::relation_size")
             .expect("relation_size const")
             .body;
         assert!(matches!(

@@ -507,6 +507,35 @@ impl Env {
         }
     }
 
+    /// Reconstruct a declaration's lexical namespace without the importer's names.
+    pub(super) fn lexical_namespace(&self, module: &str) -> Self {
+        let mut scope = self.clone();
+        scope.module_name = Some(module.to_owned());
+        scope.errors.clear();
+        scope.aliases.clear();
+        scope.types = Self::flatten_sorted(&self.qualified_types, Some(module));
+        scope.entities = Self::flatten_sorted(&self.qualified_entities, Some(module));
+        scope.interfaces = Self::flatten_sorted(&self.qualified_interfaces, Some(module));
+        scope.externs = Self::flatten_sorted(&self.qualified_externs, Some(module));
+        scope.systems = Self::flatten_sorted(&self.qualified_systems, Some(module));
+        scope.procs = Self::flatten_sorted(&self.qualified_procs, Some(module));
+        scope.preds = Self::flatten_sorted(&self.qualified_preds, Some(module));
+        scope.props = Self::flatten_sorted(&self.qualified_props, Some(module));
+        scope.consts = Self::flatten_sorted(&self.qualified_consts, Some(module));
+        scope.fns = Self::flatten_sorted(&self.qualified_fns, Some(module));
+        scope.generic_types = Self::flatten_sorted(&self.qualified_generic_types, Some(module));
+        scope
+    }
+
+    pub(super) fn qualified_constant(&self, name: &str) -> Option<&EConst> {
+        self.qualified_consts
+            .get(name.strip_prefix("::").unwrap_or(name))
+    }
+
+    pub(super) fn qualified_function(&self, name: &str) -> Option<&EFn> {
+        self.qualified_fns.get(name)
+    }
+
     /// Import a specific declaration into the bare-name working namespace.
     ///
     /// Reads from the frozen qualified stores (preserved by `build_working_namespace`)

@@ -2070,6 +2070,28 @@ mod fn_contract_residual_mutation_tests {
         }
     }
 
+    #[test]
+    fn literal_constants_expand_without_capturing_caller_variables() {
+        let mut ir = empty_ir();
+        ir.constants.push(crate::ir::types::IRConst {
+            name: "Library::limit".to_owned(),
+            ty: IRType::Int,
+            value: int_lit(1),
+        });
+        ir.constants.push(crate::ir::types::IRConst {
+            name: "unresolved".to_owned(),
+            ty: IRType::Int,
+            value: IRExpr::Var {
+                name: "caller_local".to_owned(),
+                ty: IRType::Int,
+                span: None,
+            },
+        });
+        let defs = defenv::DefEnv::from_ir(&ir);
+        assert_eq!(defs.expand_var("Library::limit"), Some(int_lit(1)));
+        assert_eq!(defs.expand_var("unresolved"), None);
+    }
+
     fn int_lit(value: i64) -> IRExpr {
         IRExpr::Lit {
             ty: IRType::Int,

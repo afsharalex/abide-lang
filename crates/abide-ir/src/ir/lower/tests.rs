@@ -367,6 +367,7 @@ fn lower_fn_preserves_contracts_decreases_and_refinement_requires() {
     let vi = VariantInfo::new();
     let ctx = LowerCtx::new(&vi, std::collections::HashSet::new());
     let ef = E::EFn {
+        module: None,
         name: "discount".to_owned(),
         params: vec![("amount".to_owned(), positive_int_refinement_ty())],
         ret_ty: E::Ty::Builtin(E::BuiltinTy::Int),
@@ -1792,6 +1793,7 @@ fn lower_axiom_propagates_span_and_file() {
 fn lower_fn_propagates_file() {
     let sp = Span { start: 10, end: 40 };
     let ef = E::EFn {
+        module: None,
         name: "f".to_owned(),
         params: vec![("x".to_owned(), E::Ty::Builtin(E::BuiltinTy::Int))],
         ret_ty: E::Ty::Builtin(E::BuiltinTy::Int),
