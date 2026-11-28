@@ -119,6 +119,15 @@ fn imported_function_dependencies_and_aliases_keep_identity() {
 }
 
 fn verify_fixture(library: &str, main: &str, solver: &str) -> (Value, std::process::ExitStatus) {
+    verify_fixture_in_root(library, main, solver, "module Application")
+}
+
+fn verify_fixture_in_root(
+    library: &str,
+    main: &str,
+    solver: &str,
+    root: &str,
+) -> (Value, std::process::ExitStatus) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("library.ab"),
@@ -133,7 +142,7 @@ fn verify_fixture(library: &str, main: &str, solver: &str) -> (Value, std::proce
     let path = dir.path().join("main.ab");
     std::fs::write(
         &path,
-        format!("module Application\ninclude \"library.ab\"\ninclude \"other.ab\"\n{main}"),
+        format!("{root}\ninclude \"library.ab\"\ninclude \"other.ab\"\n{main}"),
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_abide"))
@@ -203,5 +212,71 @@ fn helper_constant_cannot_capture_a_callers_parameter() {
             assert_eq!(result["kind"], kind, "{report}");
             assert_eq!(status.success(), kind == "fn_contract_proved", "{report}");
         }
+    }
+}
+
+#[test]
+fn unnamed_root_cannot_capture_imported_helpers() {
+    for (library, local) in [
+        (
+            "fn hidden(): int = 1\nfn answer(): int = hidden()",
+            "fn hidden(): int = 2",
+        ),
+        (
+            "const hidden = 1\nfn answer(): int = hidden",
+            "const hidden = 2",
+        ),
+        (
+            "fn hidden(): int = 1\nfn answer(): int ensures result == hidden() { hidden() }",
+            "fn hidden(): int = 2",
+        ),
+    ] {
+        for solver in ["z3", "cvc5"] {
+            for expected in [1, 2] {
+                let source = format!("use Library::answer\n{local}\nfn check_scope(): int ensures result == {expected} {{ answer() }}");
+                let (report, status) = verify_fixture_in_root(library, &source, solver, "");
+                assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+                let result = report["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|result| result["name"] == "check_scope")
+                    .unwrap_or_else(|| panic!("{report}"));
+                assert_eq!(
+                    result["kind"],
+                    if expected == 1 {
+                        "fn_contract_proved"
+                    } else {
+                        "fn_contract_failed"
+                    },
+                    "{solver}, {library}, expected {expected}: {report}"
+                );
+                assert_eq!(status.success(), expected == 1, "{report}");
+            }
+        }
+    }
+}
+
+#[test]
+fn unnamed_root_cannot_weaken_imported_preconditions() {
+    for solver in ["z3", "cvc5"] {
+        let (report, status) = verify_fixture_in_root(
+            "fn hidden(): int = 1\nfn answer(x: int{$ >= hidden()}): int = x",
+            "use Library::answer\nfn hidden(): int = 0\nfn check_scope(): int ensures result == 0 { answer(0) }",
+            solver, "",
+        );
+        assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+        let result = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|result| result["name"] == "fn_check_scope")
+            .unwrap_or_else(|| panic!("{report}"));
+        assert_eq!(result["kind"], "unprovable", "{report}");
+        assert_eq!(
+            result["hint"], "precondition of called function may not hold at this call site",
+            "{report}"
+        );
+        assert!(!status.success(), "{report}");
     }
 }

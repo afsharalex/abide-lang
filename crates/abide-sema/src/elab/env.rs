@@ -381,9 +381,16 @@ impl Env {
             .filter(|(k, _)| Self::key_matches_module(k, module))
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        // Sort: bare keys first (no::), then qualified keys alphabetically.
+        // A lexical module's own declarations precede unnamed-root fallbacks.
+        // Project-wide loads retain all identities below, with bare keys first.
         entries.sort_by(|(a, _), (b, _)| {
-            (a.contains("::"), a.as_str()).cmp(&(b.contains("::"), b.as_str()))
+            let qualification = a.contains("::").cmp(&b.contains("::"));
+            let precedence = if module.is_some() {
+                qualification.reverse()
+            } else {
+                qualification
+            };
+            precedence.then_with(|| a.cmp(b))
         });
         let mut counts = HashMap::new();
         if module.is_none() {
@@ -1123,7 +1130,7 @@ mod tests {
         ]);
 
         let a_scope = Env::flatten_sorted(&map, Some("A"));
-        assert_eq!(a_scope.get("Thing"), Some(&0));
+        assert_eq!(a_scope.get("Thing"), Some(&10));
         assert_eq!(a_scope.get("OnlyA"), Some(&1));
         assert!(!a_scope.contains_key("OnlyB"));
 
@@ -1138,6 +1145,20 @@ mod tests {
         );
         assert_eq!(all_scope.get("A::Thing"), Some(&10));
         assert_eq!(all_scope.get("B::Thing"), Some(&20));
+    }
+
+    #[test]
+    fn lexical_namespace_keeps_noncolliding_unnamed_root_declarations() {
+        let map = HashMap::from([
+            ("Library::local".to_owned(), 1),
+            ("global".to_owned(), 2),
+            ("Other::local".to_owned(), 3),
+        ]);
+        let scope = Env::flatten_sorted(&map, Some("Library"));
+        assert_eq!(
+            scope,
+            HashMap::from([("local".to_owned(), 1), ("global".to_owned(), 2)])
+        );
     }
 
     #[test]
