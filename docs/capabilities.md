@@ -102,6 +102,15 @@ entity initial predicates are covered by the regressions. This does not
 enable exhaustive exploration of real-valued state or authorize rounding or
 rational-only search over the real domain. Reports disclose the domain and partial execution capabilities separately
 from per-result replay status; a symbolic counterexample is not a replay claim.
+[Exact rounded remainder controls](../crates/abide/tests/float_remainder.rs)
+compare concrete execution, expression/imperative function contracts, and bounded
+system checks against independently calculated exact rational results rounded
+once to binary64. They cover quotient overflow, subnormals, ties to even, the
+rounded endpoint, and signed zero, with false-contract and counterexample
+controls. Special-value contracts retain NaN behavior and zero-divisor rejection.
+These concrete cases do not constitute a machine-checked proof for all binary64
+inputs or enable explicit float witness replay.
+
 [Float regressions](../crates/abide/tests/float_semantics.rs) cover bounded scalar
 Z3 behavior; CVC5 float checking, explicit float replay and float aggregates are
 unsupported. See the [numeric rules](syntax-at-a-glance.md) for details.

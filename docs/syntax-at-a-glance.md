@@ -101,6 +101,15 @@ rounding. Assignments preserve NaN and the sign of zero; source comparisons use
 IEEE rules, so NaN is unequal to itself and positive and negative zero compare
 equal. Forcing `--solver cvc5` on a float program reports unsupported.
 
+For finite operands and a nonzero divisor, `float` `%` computes the exact
+Euclidean remainder and rounds once to binary64, nearest with ties to even.
+The result is nonnegative, but rounding can make it equal to the divisor's
+magnitude: `-0.00000000000000005551115123125783f % 1.0f == 1.0f`.
+It is not mapped back to zero. Exact zero becomes positive zero. Either signed
+zero divisor is undefined; otherwise any NaN or infinite operand produces NaN.
+This operation has the same meaning in function contracts, imperative code,
+and system checks. Mathematical `int` and `real` remainder remain exact.
+
 The explicit-state checker and counterexample replayer do not evaluate floats;
 verification falls back to symbolic checking, and float witnesses may report
 that replay was not checked. The CHC proof encoder rejects obligations involving

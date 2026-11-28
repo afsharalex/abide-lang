@@ -2850,15 +2850,18 @@ fn try_float_binop(
             "-" | "OpSub" => float_witness(l - r),
             "*" | "OpMul" => float_witness(l * r),
             "/" | "OpDiv" => float_witness(l / r),
-            // Euclidean `%`: `a - |b| * floor(a / |b|)`, computed by the SAME
-            // sequence of correctly-rounded binary64 primitives the SMT backend
-            // composes (`smt::float_rem`), so both agree bit-for-bit (DDR-059).
+            // Exact Euclidean remainder rounded once to binary64. The host
+            // primitive avoids an overflowing quotient; endpoint |r| is kept.
             "%" | "OpMod" => {
                 if r == 0.0 {
                     return Err("float modulo by zero".to_owned());
                 }
-                let abs_b = r.abs();
-                float_witness(l - abs_b * (l / abs_b).floor())
+                let remainder = if l.is_finite() && r.is_finite() {
+                    l.rem_euclid(r)
+                } else {
+                    f64::NAN
+                };
+                float_witness(if remainder == 0.0 { 0.0 } else { remainder })
             }
             // IEEE comparisons: NaN is unordered, +0.0 == -0.0.
             "==" | "OpEq" => WitnessValue::Bool(l == r),
@@ -3771,8 +3774,8 @@ system Defaults {
     fn eval_binop_float_modulo_is_euclidean_binary64() {
         use WitnessValue::Float;
         let f = |s: &str| Float(s.to_owned());
-        // Euclidean `%` matching `smt::float_rem`: `a - |b| * floor(a / |b|)`,
-        // a non-negative result in `[0, |b|)`. 5.5 % 2.0 = 1.5.
+        // Exact Euclidean remainder rounded once, matching `smt::float_rem`.
+        // Rounding can reach |b|; this ordinary case is exactly 1.5.
         assert_eq!(eval_binop("OpMod", &f("5.5"), &f("2")), Ok(f("1.5")));
         // Negative dividend still yields a non-negative remainder: -5.5 % 2 = 0.5.
         assert_eq!(eval_binop("OpMod", &f("-5.5"), &f("2")), Ok(f("0.5")));
@@ -3781,6 +3784,41 @@ system Defaults {
         // Modulo by either signed zero is rejected, never silently rendered NaN.
         assert!(eval_binop("OpMod", &f("5.5"), &f("0")).is_err());
         assert!(eval_binop("OpMod", &f("5.5"), &f("-0")).is_err());
+    }
+
+    #[test]
+    fn float_remainder_rounds_once_without_quotient_overflow() {
+        for (a, b, expected) in [
+            (1e308, 1e-308, f64::from_bits(708_093_261_633_040)),
+            (-1e308, 1e-308, f64::from_bits(1_315_929_271_440_066)),
+            (f64::MAX, 3.0, 2.0),
+            (-f64::EPSILON / 4.0, 1.0, 1.0),
+            (
+                -3.0 * f64::EPSILON / 4.0,
+                1.0,
+                f64::from_bits(4_607_182_418_800_017_406),
+            ),
+            (-0.0, 2.0, 0.0),
+            (-4.0, 2.0, 0.0),
+        ] {
+            assert_eq!(
+                eval_binop("OpMod", &float_witness(a), &float_witness(b)),
+                Ok(float_witness(expected)),
+                "{a} % {b}"
+            );
+        }
+        for (a, b) in [
+            (f64::INFINITY, 1.0),
+            (1.0, f64::INFINITY),
+            (f64::NAN, 1.0),
+            (1.0, f64::NAN),
+        ] {
+            assert_eq!(
+                eval_binop("OpMod", &float_witness(a), &float_witness(b)),
+                Ok(float_witness(f64::NAN))
+            );
+        }
+        assert!(eval_binop("OpMod", &float_witness(f64::NAN), &float_witness(-0.0)).is_err());
     }
 
     #[test]

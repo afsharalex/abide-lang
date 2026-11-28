@@ -549,14 +549,18 @@ pub trait SolverBackend {
     fn float_div(_ctx: &Self::Context, _a: &Self::Float, _b: &Self::Float) -> Self::Float {
         Self::float_unsupported()
     }
+    /// Exact IEEE remainder with a nearest-integer quotient. This primitive
+    /// is adjusted to Euclidean remainder by the backend-neutral SMT layer.
+    fn float_ieee_rem(_ctx: &Self::Context, _a: &Self::Float, _b: &Self::Float) -> Self::Float {
+        Self::float_unsupported()
+    }
     /// IEEE-754 magnitude (`Z3_mk_fpa_abs`), used to build the Euclidean
     /// `float` `%` operator from primitives.
     fn float_abs(_ctx: &Self::Context, _a: &Self::Float) -> Self::Float {
         Self::float_unsupported()
     }
     /// Round toward negative infinity to an integral `float`
-    /// (`Z3_mk_fpa_round_to_integral` with RTN) — the floor used by the
-    /// composed Euclidean `float` `%` operator.
+    /// (`Z3_mk_fpa_round_to_integral` with RTN).
     fn float_floor(_ctx: &Self::Context, _a: &Self::Float) -> Self::Float {
         Self::float_unsupported()
     }
@@ -1037,6 +1041,10 @@ impl SolverBackend for Z3Backend {
 
     fn float_div(_ctx: &Self::Context, a: &Z3Float, b: &Z3Float) -> Z3Float {
         a.div_with_rounding_mode(b.clone(), &Z3RoundingMode::round_nearest_ties_to_even())
+    }
+
+    fn float_ieee_rem(_ctx: &Self::Context, a: &Z3Float, b: &Z3Float) -> Z3Float {
+        a.rem(b.clone())
     }
 
     fn float_abs(_ctx: &Self::Context, a: &Z3Float) -> Z3Float {
@@ -3516,6 +3524,15 @@ impl SolverBackend for RuntimeBackend {
         match (ctx, a, b) {
             (RuntimeContext::Z3(ctx), RuntimeFloat::Z3(a), RuntimeFloat::Z3(b)) => {
                 RuntimeFloat::Z3(Z3Backend::float_div(ctx, a, b))
+            }
+            _ => panic_float_on_cvc5(),
+        }
+    }
+
+    fn float_ieee_rem(ctx: &Self::Context, a: &Self::Float, b: &Self::Float) -> Self::Float {
+        match (ctx, a, b) {
+            (RuntimeContext::Z3(ctx), RuntimeFloat::Z3(a), RuntimeFloat::Z3(b)) => {
+                RuntimeFloat::Z3(Z3Backend::float_ieee_rem(ctx, a, b))
             }
             _ => panic_float_on_cvc5(),
         }

@@ -31332,9 +31332,8 @@ fn float_arithmetic_is_ieee_binary64() {
     );
 }
 
-/// `float` `%` is the composed Euclidean remainder `a - |b| * floor(a/|b|)`,
-/// so `5.5f % 2.0f == 1.5f`. The same primitive sequence runs in the simulator,
-/// guaranteeing SMT/simulation agreement (DDR-059).
+/// `float` `%` rounds the exact Euclidean remainder once to binary64,
+/// so `5.5f % 2.0f == 1.5f`, in agreement with concrete execution.
 #[test]
 fn float_modulo_is_euclidean_binary64() {
     let ir = lower_source_file(

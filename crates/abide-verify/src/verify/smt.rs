@@ -407,17 +407,22 @@ pub fn float_floor(a: &Float) -> Float {
     backend!(float_floor, a)
 }
 
-/// Euclidean `float` remainder (`%`): `a - |b| * floor(a / |b|)`, built from the
-/// IEEE-754 binary64 primitives so it is computed by the identical sequence of
-/// correctly-rounded operations the simulator runs on host `f64` — guaranteeing
-/// bit-for-bit SMT/simulator agreement (DDR-059). This matches the Euclidean
-/// `int`/`real` `%` rather than Z3's native `fpa.rem` (IEEE remainder), which
-/// has no host-`f64` equivalent the simulator could replicate exactly.
+/// Exact Euclidean remainder rounded once to binary64 (nearest, ties to even).
+/// For finite operands, IEEE remainder is exact. If negative, adding |b| gives
+/// the exact Euclidean result with one rounding; otherwise it is already exact.
+/// Keep a rounded endpoint equal to |b| and normalize exact zero to +0.
+/// Nonfinite operands produce NaN. Call-site definedness rejects either zero
+/// divisor; the total SMT primitive must not make such calls valid.
 pub fn float_rem(a: &Float, b: &Float) -> Float {
+    let zero = backend!(float_lit, 0.0);
     let abs_b = float_abs(b);
-    let q = float_floor(&float_div(a, &abs_b));
-    let scaled = float_mul(&abs_b, &q);
-    float_sub(a, &scaled)
+    let ieee = backend!(float_ieee_rem, a, b);
+    let remainder = float_ite(&float_lt(&ieee, &zero), &float_add(&ieee, &abs_b), &ieee);
+    let normalized = float_ite(&float_eq(&remainder, &zero), &zero, &remainder);
+    // IEEE remainder returns a for finite a and infinite b; Abide explicitly
+    // returns NaN for any nonfinite operand. NaN/infinite a already gives NaN.
+    let finite_divisor = float_lt(&abs_b, &backend!(float_lit, f64::INFINITY));
+    float_ite(&finite_divisor, &normalized, &backend!(float_lit, f64::NAN))
 }
 
 // ── Quantifiers ─────────────────────────────────────────────────────
@@ -1704,7 +1709,7 @@ fn coerce_dynamic(op: IRBinOp, dynamic: &Dynamic, other: &SmtValue) -> BinopResu
     }
 }
 
-/// Negate a boolean or apply unary minus to an integer or mathematical real.
+/// Negate a boolean or apply unary minus in the operand's numeric domain.
 /// Accepts IR op names: `"OpNot"`, `"OpNeg"`.
 pub fn unop(op: &str, val: &SmtValue) -> Result<SmtValue, String> {
     let op = IRUnOp::try_from(op)?;
@@ -1718,6 +1723,9 @@ fn unop_typed(op: IRUnOp, val: &SmtValue) -> Result<SmtValue, String> {
             Ok(SmtValue::Bool(backend!(bool_not, b)))
         }
         IRUnOp::OpNeg => {
+            if let SmtValue::Float(float) = val {
+                return Ok(SmtValue::Float(backend!(float_neg, float)));
+            }
             if let SmtValue::Real(real) = val {
                 let zero = backend!(real_val, 0, 1);
                 return Ok(SmtValue::Real(backend!(real_sub, &[&zero, real])));
@@ -2324,9 +2332,8 @@ mod tests {
 
     #[test]
     fn binop_evaluates_float_modulo_as_euclidean_binary64() {
-        // `float` `%` is the composed Euclidean remainder `a - |b| * floor(a/|b|)`
-        // (NOT Z3 `fpa.rem`), the same primitive sequence the simulator runs on
-        // host f64 — so SMT and simulation agree bit-for-bit (DDR-059).
+        // Abide adjusts exact IEEE remainder to the Euclidean result, rounded
+        // once; it does not expose the native nearest-integer sign convention.
         assert_float_value(
             binop("OpMod", &float_lit(5.5), &float_lit(2.0)).expect("float mod"),
             1.5,
@@ -2341,6 +2348,37 @@ mod tests {
             binop("OpMod", &float_lit(5.5), &float_lit(-2.0)).expect("float mod neg divisor"),
             1.5,
         );
+    }
+
+    #[test]
+    fn float_remainder_rounds_once_without_quotient_overflow() {
+        for (a, b, expected) in [
+            (1e308, 1e-308, f64::from_bits(708_093_261_633_040)),
+            (-1e308, 1e-308, f64::from_bits(1_315_929_271_440_066)),
+            (f64::MAX, 3.0, 2.0),
+            (-f64::EPSILON / 4.0, 1.0, 1.0),
+            (
+                -3.0 * f64::EPSILON / 4.0,
+                1.0,
+                f64::from_bits(4_607_182_418_800_017_406),
+            ),
+            (-0.0, 2.0, 0.0),
+            (-4.0, 2.0, 0.0),
+        ] {
+            let actual = binop("OpMod", &float_lit(a), &float_lit(b)).unwrap();
+            // Stored-value equality also distinguishes +0 from -0.
+            let same = smt_eq(&actual, &float_lit(expected)).unwrap();
+            assert_unsat_with(&bool_not(&same));
+        }
+        for (a, b) in [
+            (f64::INFINITY, 1.0),
+            (1.0, f64::INFINITY),
+            (f64::NAN, 1.0),
+            (1.0, f64::NAN),
+        ] {
+            let actual = binop("OpMod", &float_lit(a), &float_lit(b)).unwrap();
+            assert_bool_value(binop("OpNEq", &actual, &actual).unwrap(), true);
+        }
     }
 
     #[test]
@@ -2612,6 +2650,23 @@ mod tests {
         assert!(seq_length_error.contains("cardinality"));
         let seq_empty_error = unop("OpSeqEmpty", &seq_data).expect_err("seq empty should reject");
         assert!(seq_empty_error.contains("length tracking"));
+    }
+
+    #[test]
+    fn float_negation_preserves_binary64_sort_sign_and_special_values() {
+        for (value, expected) in [
+            (1.5, -1.5),
+            (-1.5, 1.5),
+            (0.0, -0.0),
+            (-0.0, 0.0),
+            (f64::INFINITY, f64::NEG_INFINITY),
+            (f64::NAN, f64::NAN),
+        ] {
+            let actual = unop("OpNeg", &float_lit(value)).expect("float negation");
+            assert!(matches!(actual, SmtValue::Float(_)));
+            let same = smt_eq(&actual, &float_lit(expected)).unwrap();
+            assert_unsat_with(&bool_not(&same));
+        }
     }
 
     #[test]

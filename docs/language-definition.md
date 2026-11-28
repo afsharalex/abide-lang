@@ -115,14 +115,14 @@ its checked rational representation and resource limits do not restrict the
 symbolic real domain. Exact algebraic witnesses remain symbolic when concrete
 execution cannot represent them.
 
-**NUM-3 — Open correction.** Float operations must model their documented IEEE
-format and rounding, preserving exceptional values and signed zero. The current
-float `%` implementation composes rounded division, floor, multiplication and
-subtraction; intermediate overflow can produce negative infinity from finite
-operands. This does not meet the intended Euclidean-remainder contract. The
-replacement rounding/endpoint rule and NaN identity policy require an explicit
-decision before float replay is expanded. Do not infer modulo range guarantees
-from this draft. CVC5 float support remains outside the current tested fragment.
+**NUM-3 — Contract.** Float operations model binary64, preserving exceptional
+values and signed zero. For finite operands and a nonzero divisor, float `%`
+rounds the exact Euclidean remainder once, nearest with ties to even. Its result
+is in `[0, |divisor|]`; a rounded endpoint equal to `|divisor|` is retained.
+Exact zero becomes `+0`. Either signed-zero divisor is undefined; otherwise any
+NaN or infinite operand produces NaN. This typed operation has the same meaning
+in systems, imperative bodies and proofs. CVC5 float checking and explicit float
+replay remain unsupported; NaN payload/signaling observability remains open.
 
 ## Computation and obligations
 
@@ -236,7 +236,7 @@ are evidence for their own scopes, not substitutes for that correspondence.
 Edition 0 is incomplete: the grammar coverage table identifies productions not
 yet transcribed; full static judgments, desugarings and transition/proof rules
 remain to be formalized. Open decisions include workflow composition,
-shadowing, temporal assertion contexts, float remainder/value identity, and
+shadowing, temporal assertion contexts, numeric value identity, and
 parameterized-type substitution. They cannot be resolved by relabeling current
 implementation behavior as intended semantics.
 
