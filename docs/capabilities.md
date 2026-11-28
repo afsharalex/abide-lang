@@ -256,12 +256,28 @@ proof. An unproved recursive induction hypothesis or a possibly nonterminating
 loop exit cannot by itself establish a concrete violation. Stronger contracts
 can still be necessary to prove callers.
 
+[Recursive composition](../crates/abide/tests/redo_composition.rs) can expose
+additional defining equations for already verified, terminating functions at
+the caller's original symbolic arguments. This supplemental search also reuses
+proved, domain-guarded postconditions when nested body unfolding stops. A proof
+still requires UNSAT over
+all inputs; the expansion budget never bounds that domain or assigns a value
+to an unexpanded call. Concrete redo-log overwrite checks use this path.
+Arbitrary-length batch retry uses an explicit, verified structural-induction
+helper; Abide does not automatically invent that lemma. Full-file and targeted
+checks preserve the helper's prerequisites and the same retry requirement.
+
 [Nested sequence updates](../crates/abide/tests/sequence_update_composition.rs)
 retain the caller's index bounds when checking helper preconditions.
 [Eager argument checks](../crates/abide/tests/discarded_arguments.rs) retain
 call-domain and arithmetic-definedness obligations even for arguments unused
 by the callee's result. [Record-update helpers in scenes](../crates/abide/tests/record_helper_scenes.rs)
 preserve lexical bindings and unchanged fields on both solvers.
+[Ordered record VM scenes](../crates/abide/tests/record_vm_scenes.rs) cover
+arithmetic, reset/replay and opposite-outcome controls. Scene encoding specializes
+event placements only after proving that the scheduling constraints admit a
+unique step vector. Optional firing choices remain symbolic; non-unique or
+inconclusive scheduling keeps the complete encoding, with unchanged bounds.
 [System record execution](../crates/abide/tests/system_record_runtime.rs)
 covers interleaved whole-record and field assignments with consistent trace
 values and atomic reads of the pre-state.

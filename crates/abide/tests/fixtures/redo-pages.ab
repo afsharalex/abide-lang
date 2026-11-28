@@ -1,0 +1,44 @@
+module PageLog
+enum Page = A | B | C
+struct Pages { a: int, b: int, c: int }
+struct Write { page: Page, value: int }
+
+fn apply_write(p: Pages, e: Write): Pages
+  ensures result.a == (if e.page == @A { e.value } else { p.a })
+  ensures result.b == (if e.page == @B { e.value } else { p.b })
+  ensures result.c == (if e.page == @C { e.value } else { p.c })
+{ match e.page { A => p[a := e.value] B => p[b := e.value] C => p[c := e.value] } }
+
+fn last_value(v: int, log: Seq<Write>, page: Page): int
+  decreases #log
+{ if #log == 0 { v } else {
+    last_value(if log[0].page == page { log[0].value } else { v }, Seq::tail(log), page)
+} }
+
+fn replay(p: Pages, log: Seq<Write>): Pages
+  ensures result.a == last_value(p.a, log, @A)
+  ensures result.b == last_value(p.b, log, @B)
+  ensures result.c == last_value(p.c, log, @C)
+  decreases #log
+{ if #log == 0 { p } else { replay(apply_write(p, log[0]), Seq::tail(log)) } }
+
+fn replay_loop(p: Pages, log: Seq<Write>): Pages
+  ensures result == replay(p, log)
+{
+  var disk = p
+  var pending = log
+  while #pending > 0
+    invariant replay(disk, pending) == replay(p, log)
+    decreases #pending
+  { disk = apply_write(disk, pending[0]) pending = Seq::tail(pending) }
+  disk
+}
+fn retry_write(p: Pages, e: Write): Pages
+  ensures result == apply_write(p, e)
+{ apply_write(apply_write(p, e), e) }
+fn retry_batch(p: Pages, log: Seq<Write>): Pages
+  ensures result == replay(p, log)
+{ replay(replay(p, log), log) }
+fn overwrite_example(): Pages
+  ensures result == Pages { a: 7, b: 20, c: 30 }
+{ replay(Pages { a: 10, b: 20, c: 30 }, Seq(Write { page: @A, value: 99 }, Write { page: @A, value: 7 })) }

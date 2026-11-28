@@ -706,6 +706,49 @@ pub(super) fn verify_single_fn_contract(
             }
         }
     }
+    // Only after ordinary proof/counterexample search is inconclusive, try
+    // additional equations over the unrestricted symbolic inputs. In particular,
+    // this must not perturb the solver models used by existing diagnostics.
+    let proved = {
+        let _facts = LoopProofFacts::enter();
+        let _pending = super::recursive::preserve_pending_unfolds();
+        let _mode = super::recursive::proof_unfolding_scope();
+        let timeout = FN_SOLVER_TIMEOUT_MS.with(Cell::get);
+        solver.set_timeout(if timeout == 0 { 100 } else { timeout.min(100) });
+        solver.push();
+        solver.assert(smt::bool_not(&all_ensures));
+        let mut budget = 16;
+        let mut proved = false;
+        // Encoding failure or budget exhaustion only ends this optional search;
+        // neither is a proof, and the original diagnostic remains available.
+        loop {
+            match super::recursive::unfold_pending_symbolic_calls(vctx, defs, &mut budget) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(reason) => {
+                    last_error = Some(FnContractError::EncodingError(format!(
+                        "supplemental recursive proof encoding failed: {reason}"
+                    )));
+                    break;
+                }
+            }
+            assert_lambda_axioms_on(&solver);
+            match check_with_fn_domains(&solver) {
+                SatResult::Unsat => {
+                    proved = true;
+                    break;
+                }
+                SatResult::Sat => {}
+                SatResult::Unknown(_) => break,
+            }
+        }
+        solver.pop();
+        solver.set_timeout(timeout);
+        proved
+    };
+    if proved {
+        return Ok(());
+    }
     Err(last_error.unwrap_or_else(|| {
         FnContractError::EncodingError(
             "abstract countermodels remained inconclusive after bounded diagnostic search"
@@ -714,8 +757,7 @@ pub(super) fn verify_single_fn_contract(
     }))
 }
 
-/// Small structural witness probes help escape abstract models that keep
-/// choosing empty inputs. They only guide counterexample search, never proofs.
+/// Small structural witness probes explore base cases and nonempty inputs. They only guide counterexample search, never proofs.
 fn append_counterexample_probes(
     ty: &crate::ir::types::IRType,
     value: &SmtValue,
@@ -726,6 +768,7 @@ fn append_counterexample_probes(
         IRType::Int => probes.push(smt::int_eq(value.as_int()?, &smt::int_lit(0))),
         IRType::Seq { element } => {
             let length = smt::seq_length(value, element)?;
+            probes.push(smt::int_eq(length.as_int()?, &smt::int_lit(0)));
             probes.push(smt::int_eq(length.as_int()?, &smt::int_lit(1)));
         }
         IRType::Map {
@@ -2442,6 +2485,29 @@ mod fn_contract_residual_mutation_tests {
     }
 
     #[test]
+    fn counterexample_probes_cover_empty_recursive_inputs() {
+        let ty = crate::ir::types::IRType::Seq {
+            element: Box::new(crate::ir::types::IRType::Int),
+        };
+        let value = smt::dynamic_to_typed_value(
+            smt::dynamic_fresh("input_sequence", &smt::ir_type_to_sort(&ty)),
+            &ty,
+        );
+        let mut probes = Vec::new();
+        append_counterexample_probes(&ty, &value, &mut probes).unwrap();
+        let solver = AbideSolver::new();
+        let length = smt::seq_length(&value, &crate::ir::types::IRType::Int).unwrap();
+        solver.assert(smt::int_eq(length.as_int().unwrap(), &smt::int_lit(0)));
+        let refs: Vec<_> = probes.iter().collect();
+        solver.assert(smt::bool_or(&refs));
+        assert_eq!(
+            solver.check(),
+            SatResult::Sat,
+            "base-case witnesses must remain searchable"
+        );
+    }
+
+    #[test]
     fn function_entry_preserves_nested_enum_domains_without_excluding_variants() {
         let ir = super::super::tests::lower_source_file(
             "enum_domain.ab",
@@ -2484,7 +2550,7 @@ mod fn_contract_residual_mutation_tests {
         );
         assert!(
             results.iter().any(|r| matches!(r,
-            VerificationResult::Unprovable { name, .. } if name == "fn_two")),
+            VerificationResult::FnContractProved { name, .. } if name == "two")),
             "{results:?}"
         );
         assert!(

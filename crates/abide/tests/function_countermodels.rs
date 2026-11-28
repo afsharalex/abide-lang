@@ -39,7 +39,8 @@ fn literal_bad(): int ensures result == 3 { 2 }
         let report = verify(source, solver);
         let results = report["results"].as_array().unwrap();
         assert_eq!(results.len(), 7, "{report}");
-        for name in ["two", "four", "spins"] {
+        {
+            let name = "spins";
             let result = results
                 .iter()
                 .find(|r| r["name"] == name || r["name"] == format!("fn_{name}"))
@@ -50,6 +51,10 @@ fn literal_bad(): int ensures result == 3 { 2 }
                 "{result}"
             );
             assert!(result.get("counterexample").is_none(), "{result}");
+        }
+        for name in ["two", "four"] {
+            let result = results.iter().find(|r| r["name"] == name).unwrap();
+            assert_eq!(result["kind"], "fn_contract_proved", "{solver}: {report}");
         }
         for name in ["bad", "literal_bad", "skipped"] {
             let result = results.iter().find(|r| r["name"] == name).unwrap();

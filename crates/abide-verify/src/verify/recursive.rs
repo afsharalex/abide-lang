@@ -17,6 +17,7 @@ pub(super) struct VerifiedRecursiveFunction {
     function: IRFunction,
     declaration: smt::FuncDecl,
     unfolding: Cell<bool>,
+    encoding_postconditions: Cell<bool>,
     diagnostic_budget: Cell<Option<usize>>,
     diagnostic_cutoffs: RefCell<Vec<smt::Bool>>,
 }
@@ -29,6 +30,7 @@ pub(super) struct PendingUnfold {
 }
 
 thread_local! {
+    static PROOF_UNFOLDING: Cell<bool> = const { Cell::new(false) };
     static PENDING_UNFOLDS: RefCell<Vec<PendingUnfold>> = const { RefCell::new(Vec::new()) };
     static REFINED_CALLS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
@@ -36,6 +38,27 @@ thread_local! {
 pub(super) fn clear_pending_unfolds() {
     PENDING_UNFOLDS.with(|pending| pending.borrow_mut().clear());
     REFINED_CALLS.with(|calls| calls.borrow_mut().clear());
+}
+
+pub(super) struct ProofUnfoldingScope(bool);
+impl Drop for ProofUnfoldingScope {
+    fn drop(&mut self) {
+        PROOF_UNFOLDING.with(|mode| mode.set(self.0));
+    }
+}
+pub(super) fn proof_unfolding_scope() -> ProofUnfoldingScope {
+    ProofUnfoldingScope(PROOF_UNFOLDING.with(|mode| mode.replace(true)))
+}
+
+pub(super) struct PendingUnfoldScope(Vec<PendingUnfold>);
+impl Drop for PendingUnfoldScope {
+    fn drop(&mut self) {
+        PENDING_UNFOLDS.with(|pending| *pending.borrow_mut() = std::mem::take(&mut self.0));
+    }
+}
+
+pub(super) fn preserve_pending_unfolds() -> PendingUnfoldScope {
+    PendingUnfoldScope(PENDING_UNFOLDS.with(|pending| pending.borrow().clone()))
 }
 
 pub(super) struct DiagnosticCallScope(usize);
@@ -113,6 +136,28 @@ pub(super) fn refine_countermodel(
     Ok(changed)
 }
 
+/// Add defining equations at the original symbolic arguments, never at
+/// model-selected inputs. Each equation is valid over the entire source domain.
+/// A finite expansion budget limits effort, not the function's input domain;
+/// remaining calls keep their uninterpreted symbols and proved contracts.
+pub(super) fn unfold_pending_symbolic_calls(
+    vctx: &super::context::VerifyContext,
+    defs: &defenv::DefEnv,
+    budget: &mut usize,
+) -> Result<bool, String> {
+    let calls = PENDING_UNFOLDS.with(|pending| {
+        let mut pending = pending.borrow_mut();
+        let count = pending.len().min(*budget);
+        pending.drain(..count).collect::<Vec<_>>()
+    });
+    let changed = !calls.is_empty();
+    for call in calls {
+        *budget -= 1;
+        unfold_definition(&call.verified, call.values, vctx, defs)?;
+    }
+    Ok(changed)
+}
+
 pub(super) fn is_recursive(function: &IRFunction) -> bool {
     defenv::free_vars(&function.body).contains(&function.name)
 }
@@ -137,6 +182,7 @@ pub(super) fn register(function: &IRFunction, defs: &defenv::DefEnv) {
             function: function.clone(),
             declaration,
             unfolding: Cell::new(false),
+            encoding_postconditions: Cell::new(false),
             diagnostic_budget: Cell::new(None),
             diagnostic_cutoffs: RefCell::new(Vec::new()),
         }),
@@ -225,6 +271,9 @@ pub(super) fn encode_call(
         return Ok(Some(result));
     }
     if verified.unfolding.get() {
+        if PROOF_UNFOLDING.with(Cell::get) {
+            assert_verified_postconditions(&verified, &values, vctx, defs)?;
+        }
         PENDING_UNFOLDS.with(|pending| {
             pending.borrow_mut().push(PendingUnfold {
                 verified: Rc::clone(&verified),
@@ -258,7 +307,7 @@ fn unfold_definition(
     let mut call_env: HashMap<_, _> = entry
         .params
         .iter()
-        .zip(values)
+        .zip(values.iter().cloned())
         .map(|((name, _), value)| (name.clone(), value))
         .collect();
     let requirements = entry
@@ -282,11 +331,58 @@ fn unfold_definition(
     };
     let equation = smt::smt_eq(&result, &body)?;
     fn_verify::push_lambda_axiom(smt::bool_implies(&domain, &equation));
-    // Only proved terminating definitions are registered here.
-    call_env.insert("result".to_owned(), result);
+    // Reuse the already encoded domain and result in the normal call path.
+    if !verified.encoding_postconditions.get() {
+        verified.encoding_postconditions.set(true);
+        let _post_guard = UnfoldGuard(&verified.encoding_postconditions);
+        call_env.insert("result".to_owned(), result);
+        for postcondition in &verified.function.ensures {
+            let postcondition =
+                encode::encode_pure_expr(postcondition, &call_env, vctx, defs)?.to_bool()?;
+            fn_verify::push_lambda_axiom(smt::bool_implies(&domain, &postcondition));
+        }
+    }
+    Ok(())
+}
+
+/// A proved contract remains valid even when body unfolding is suspended.
+/// Do not recursively re-encode the same contract from inside its own clauses.
+fn assert_verified_postconditions(
+    verified: &Rc<VerifiedRecursiveFunction>,
+    values: &[smt::SmtValue],
+    vctx: &super::context::VerifyContext,
+    defs: &defenv::DefEnv,
+) -> Result<(), String> {
+    if verified.encoding_postconditions.get() || verified.function.ensures.is_empty() {
+        return Ok(());
+    }
+    verified.encoding_postconditions.set(true);
+    let _guard = UnfoldGuard(&verified.encoding_postconditions);
+    let entry = defs
+        .get(&verified.function.name)
+        .ok_or("missing recursive definition")?;
+    let mut env: HashMap<_, _> = entry
+        .params
+        .iter()
+        .zip(values)
+        .map(|((name, _), value)| (name.clone(), value.clone()))
+        .collect();
+    let requirements = entry
+        .requires
+        .iter()
+        .map(|req| encode::encode_pure_expr(req, &env, vctx, defs)?.to_bool())
+        .collect::<Result<Vec<_>, String>>()?;
+    let refs: Vec<_> = requirements.iter().collect();
+    let domain = smt::bool_and(&refs);
+    let dynamics: Vec<_> = values.iter().map(smt::SmtValue::to_dynamic).collect();
+    let refs: Vec<_> = dynamics.iter().collect();
+    let result = smt::dynamic_to_typed_value(
+        smt::func_decl_apply(&verified.declaration, &refs),
+        &fn_verify::extract_return_type(&verified.function.ty),
+    );
+    env.insert("result".to_owned(), result);
     for postcondition in &verified.function.ensures {
-        let postcondition =
-            encode::encode_pure_expr(postcondition, &call_env, vctx, defs)?.to_bool()?;
+        let postcondition = encode::encode_pure_expr(postcondition, &env, vctx, defs)?.to_bool()?;
         fn_verify::push_lambda_axiom(smt::bool_implies(&domain, &postcondition));
     }
     Ok(())
@@ -367,7 +463,9 @@ pub(super) fn ordered_functions<'a>(
         ordered.push(f);
         Ok(())
     }
-    for f in &ir.functions {
+    let mut roots: Vec<_> = ir.functions.iter().collect();
+    roots.sort_by(|left, right| left.name.cmp(&right.name));
+    for f in roots {
         if required.contains(&f.name) {
             visit(f, &functions, &mut active, &mut visited, &mut ordered)?;
         }
@@ -379,6 +477,101 @@ pub(super) fn ordered_functions<'a>(
 mod tests {
     use super::*;
     use crate::verify::{context::VerifyContext, tests::lower_source_file};
+
+    #[test]
+    fn recursive_dependency_order_is_independent_of_loader_order() {
+        let mut ir = lower_source_file("order.ab", "fn zebra(): int ensures result == 0 { 0 }\nfn alpha(): int ensures result == 1 { 1 }\nfn caller(): int ensures result == 1 { alpha() }");
+        let required = ir.functions.iter().map(|f| f.name.clone()).collect();
+        let first: Vec<_> = ordered_functions(&ir, &required)
+            .unwrap()
+            .iter()
+            .map(|f| f.name.clone())
+            .collect();
+        ir.functions.reverse();
+        let second: Vec<_> = ordered_functions(&ir, &required)
+            .unwrap()
+            .iter()
+            .map(|f| f.name.clone())
+            .collect();
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn symbolic_unfolding_proves_calls_without_restricting_inputs() {
+        let ir = lower_source_file("composition.ab", "fn countup(n: int): int requires n >= 0 ensures result >= 0 decreases n { if n == 0 { 0 } else { countup(n - 1) + 1 } }\nfn caller(x: int): int { x + countup(2) }");
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        register(
+            ir.functions.iter().find(|f| f.name == "countup").unwrap(),
+            &defs,
+        );
+        clear_pending_unfolds();
+        fn_verify::clear_lambda_axioms();
+        let x = smt::int_var("arbitrary_input");
+        let env = HashMap::from([("x".to_owned(), x.clone())]);
+        let result =
+            encode::encode_pure_expr(&defs.get("caller").unwrap().body, &env, &vctx, &defs)
+                .unwrap();
+        let solver = smt::AbideSolver::new();
+        solver.set_timeout(1000);
+        fn_verify::assert_lambda_axioms_on(&solver);
+        solver.assert(smt::bool_not(&smt::int_eq(
+            result.as_int().unwrap(),
+            &smt::int_add(&[x.as_int().unwrap(), &smt::int_lit(2)]),
+        )));
+        assert_eq!(solver.check(), smt::SatResult::Sat);
+        let mut budget = 16;
+        while unfold_pending_symbolic_calls(&vctx, &defs, &mut budget).unwrap() {
+            fn_verify::assert_lambda_axioms_on(&solver);
+        }
+        assert_eq!(solver.check(), smt::SatResult::Unsat);
+        clear_pending_unfolds();
+        fn_verify::clear_lambda_axioms();
+    }
+
+    #[test]
+    fn nested_verified_recursive_calls_keep_proved_contracts_and_domains() {
+        let _mode = proof_unfolding_scope();
+        let ir = lower_source_file("nested.ab", "fn f(n: int): int requires n >= 0 ensures result >= 0 decreases n { if n == 0 { 0 } else { f(n - 1) } }\nfn caller(n: int): int { f(n) }");
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        register(ir.functions.iter().find(|f| f.name == "f").unwrap(), &defs);
+        let verified = defs.recursive_functions.borrow()["f"].clone();
+        for in_domain in [true, false] {
+            fn_verify::clear_lambda_axioms();
+            clear_pending_unfolds();
+            let n = smt::int_var("n");
+            verified.unfolding.set(true);
+            let result = encode::encode_pure_expr(
+                &defs.get("caller").unwrap().body,
+                &HashMap::from([("n".to_owned(), n.clone())]),
+                &vctx,
+                &defs,
+            )
+            .unwrap();
+            verified.unfolding.set(false);
+            let solver = smt::AbideSolver::new();
+            solver.set_timeout(1000);
+            fn_verify::assert_lambda_axioms_on(&solver);
+            let domain = smt::int_ge(n.as_int().unwrap(), &smt::int_lit(0));
+            solver.assert(if in_domain {
+                domain
+            } else {
+                smt::bool_not(&domain)
+            });
+            solver.assert(smt::int_lt(result.as_int().unwrap(), &smt::int_lit(0)));
+            assert_eq!(
+                solver.check(),
+                if in_domain {
+                    smt::SatResult::Unsat
+                } else {
+                    smt::SatResult::Sat
+                }
+            );
+        }
+        clear_pending_unfolds();
+        fn_verify::clear_lambda_axioms();
+    }
 
     #[test]
     fn registered_recursive_call_exposes_domain_guarded_postcondition() {
