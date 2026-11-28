@@ -263,9 +263,25 @@ proved, domain-guarded postconditions when nested body unfolding stops. A proof
 still requires UNSAT over
 all inputs; the expansion budget never bounds that domain or assigns a value
 to an unexpanded call. Concrete redo-log overwrite checks use this path.
-Arbitrary-length batch retry uses an explicit, verified structural-induction
-helper; Abide does not automatically invent that lemma. Full-file and targeted
-checks preserve the helper's prerequisites and the same retry requirement.
+For sequence folds whose first argument has the result type and whose ranking
+measure is the length of another argument, Abide also tries a checked
+idempotence helper. It copies the algorithm and proves both its ordinary result
+and repeated-application equation using the same contract and termination
+checker. Only a successful proof contributes a reusable postcondition; timeout
+or failure contributes nothing. This proves the arbitrary-length redo batch
+retry regression without a user-written helper. It is a narrow induction
+strategy, not general lemma discovery. Explicit checked helpers remain usable,
+including during targeted verification.
+
+[Quantified prefix and record temporal regressions](../crates/abide/tests/quantified_prefix.rs)
+exercise sequence construction identities and named record values. Sequence
+normalization retains native out-of-bounds terms and does not bound the input
+sequence. The record VM's fair termination proof exhausts its reachable graph
+from the specified initial state; it does not quantify over arbitrary programs
+or initial states. Removing fairness or disabling the final instruction yields
+a replay-checked liveness violation. State-only helper requirements may be
+tried as invariant candidates, but their initial validity and preservation must
+be proved before they can justify unbounded call-domain checks.
 
 [Nested sequence updates](../crates/abide/tests/sequence_update_composition.rs)
 retain the caller's index bounds when checking helper preconditions.

@@ -162,6 +162,116 @@ pub(super) fn is_recursive(function: &IRFunction) -> bool {
     defenv::free_vars(&function.body).contains(&function.name)
 }
 
+/// Try one structural-induction candidate for a sequence fold whose first
+/// argument has the result type. Copy the exact algorithm and ranking measure,
+/// rename only its self calls, and prove both result equations. This is a
+/// checked auxiliary function, not an assumed algebraic law or finite test.
+pub(super) fn infer_fold_idempotence(
+    function: &IRFunction,
+    vctx: &super::context::VerifyContext,
+    defs: &defenv::DefEnv,
+) -> Option<IRExpr> {
+    use crate::ir::types::IRType;
+    let entry = defs.get(&function.name)?;
+    let result_ty = fn_verify::extract_return_type(&function.ty);
+    let (_, first_ty) = entry.params.first()?;
+    if first_ty != &result_ty || entry.params.iter().any(|(name, _)| name == "result") {
+        return None;
+    }
+    let decreases = function.decreases.as_ref()?;
+    let [IRExpr::Card { expr, .. }] = decreases.measures.as_slice() else {
+        return None;
+    };
+    let IRExpr::Var { name: sequence, .. } = expr.as_ref() else {
+        return None;
+    };
+    if decreases.star
+        || !entry
+            .params
+            .iter()
+            .skip(1)
+            .any(|(name, ty)| name == sequence && matches!(ty, IRType::Seq { .. }))
+    {
+        return None;
+    }
+    let args: Vec<_> = entry
+        .params
+        .iter()
+        .map(|(name, ty)| IRExpr::Var {
+            name: name.clone(),
+            ty: ty.clone(),
+            span: None,
+        })
+        .collect();
+    let original = apply_function(function, &args)?;
+    let mut twice_args = args.clone();
+    twice_args[0] = original.clone();
+    let twice = apply_function(function, &twice_args)?;
+    let result = IRExpr::Var {
+        name: "result".to_owned(),
+        ty: result_ty,
+        span: None,
+    };
+    let equality = |left, right| IRExpr::BinOp {
+        op: "OpEq".to_owned(),
+        left: Box::new(left),
+        right: Box::new(right),
+        ty: IRType::Bool,
+        span: None,
+    };
+    let mut helper = function.clone();
+    helper.name = format!("{}__checked_idempotence", function.name);
+    while defs.get(&helper.name).is_some() {
+        helper.name.push('_');
+    }
+    helper.body = defenv::substitute_var(
+        function.body.clone(),
+        &function.name,
+        &IRExpr::Var {
+            name: helper.name.clone(),
+            ty: helper.ty.clone(),
+            span: None,
+        },
+    );
+    helper.ensures = vec![
+        equality(result.clone(), original),
+        equality(result.clone(), twice),
+    ];
+    let mut isolated = defs.clone();
+    isolated.insert_generated_function(&helper);
+    if !fn_verify::verify_inferred_contract(&helper, vctx, &isolated) {
+        return None;
+    }
+    // Totality plus both proved equations establishes f(f(x, s), s)=f(x, s).
+    // Publish only its instantiation at this function's result; no helper
+    // symbol, induction hypothesis or failed proof state is exported.
+    let mut again_args = args;
+    again_args[0] = result.clone();
+    Some(equality(apply_function(function, &again_args)?, result))
+}
+
+fn apply_function(function: &IRFunction, args: &[IRExpr]) -> Option<IRExpr> {
+    let mut ty = function.ty.clone();
+    let mut call = IRExpr::Var {
+        name: function.name.clone(),
+        ty: ty.clone(),
+        span: None,
+    };
+    for arg in args {
+        let crate::ir::types::IRType::Fn { result, .. } = ty else {
+            return None;
+        };
+        ty = *result;
+        call = IRExpr::App {
+            func: Box::new(call),
+            arg: Box::new(arg.clone()),
+            ty: ty.clone(),
+            span: None,
+        };
+    }
+    Some(call)
+}
+
 pub(super) fn register(function: &IRFunction, defs: &defenv::DefEnv) {
     let entry = defs
         .get(&function.name)
@@ -477,6 +587,33 @@ pub(super) fn ordered_functions<'a>(
 mod tests {
     use super::*;
     use crate::verify::{context::VerifyContext, tests::lower_source_file};
+
+    #[test]
+    fn generated_fold_induction_is_checked_before_reuse() {
+        for family in [
+            super::super::SolverFamily::Z3,
+            super::super::SolverFamily::Cvc5,
+        ] {
+            super::super::set_active_solver_family(family).unwrap();
+            {
+                for (update, valid) in [("xs[0]", true), ("v + xs[0]", false)] {
+                    let source = format!("fn fold(v: int, xs: Seq<int>): int decreases #xs {{ if #xs == 0 {{ v }} else {{ fold({update}, Seq::tail(xs)) }} }}");
+                    let ir = lower_source_file("fold.ab", &source);
+                    let vctx = VerifyContext::from_ir(&ir);
+                    let defs = defenv::DefEnv::from_ir(&ir);
+                    let function = &ir.functions[0];
+                    assert!(fn_verify::verify_single_fn_contract(function, &vctx, &defs).is_ok());
+                    register(function, &defs);
+                    assert_eq!(
+                        infer_fold_idempotence(function, &vctx, &defs).is_some(),
+                        valid,
+                        "{family:?}: {update}"
+                    );
+                }
+            }
+            super::super::set_active_solver_family(super::super::SolverFamily::Z3).unwrap();
+        }
+    }
 
     #[test]
     fn recursive_dependency_order_is_independent_of_loader_order() {

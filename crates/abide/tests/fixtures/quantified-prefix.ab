@@ -1,0 +1,11 @@
+module NaturalVM
+
+enum Instruction = Push { value: int } | Add | Sub | Pop | PrintTop | Halt
+struct State { code: Seq<Instruction>, pc: int, stack: Seq<int>, output: Seq<int>, stopped: bool, ok: bool }
+
+fn prefix(xs: Seq<int>, n: int): Seq<int>
+  requires n >= 0 and n <= #xs
+  ensures #result == n
+  ensures all i: int | i >= 0 and i < n implies result[i] == xs[i]
+  decreases n
+{ if n == 0 { Seq() } else { Seq::concat(Seq(xs[0]), prefix(Seq::tail(xs), n - 1)) } }

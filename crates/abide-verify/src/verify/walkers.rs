@@ -1784,7 +1784,9 @@ fn extract_witness_value_with_pool(
                     .ok_or_else(|| {
                         "failed to evaluate Float-backed opaque witness value".to_owned()
                     }),
-                SmtValue::Dynamic(d) | SmtValue::SeqUpdate { value: d, .. } => model
+                SmtValue::Dynamic(d)
+                | SmtValue::SeqUpdate { value: d, .. }
+                | SmtValue::SeqView { value: d, .. } => model
                     .eval(d, true)
                     .map(|v| op::WitnessValue::Opaque {
                         display: format!("{v}"),

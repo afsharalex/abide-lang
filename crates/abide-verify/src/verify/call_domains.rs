@@ -4,9 +4,11 @@ use super::smt::{self, AbideSolver, Bool, SatResult};
 use super::transition::{TransitionSmtEncoding, TransitionSystemSpec};
 use super::VerifyConfig;
 use crate::ir::types::IRExpr;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 thread_local! {
+    static COLLECT_CANDIDATES: Cell<bool> = const { Cell::new(false) };
+    static STATE_CANDIDATES: RefCell<Vec<IRExpr>> = const { RefCell::new(Vec::new()) };
     static OBLIGATIONS: RefCell<Vec<(Bool, String)>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -21,6 +23,85 @@ pub(super) fn record(precondition: Bool, name: String) {
             .borrow_mut()
             .push((smt::bool_implies(&guard, &precondition), name))
     });
+}
+
+/// A state-only call requirement is a candidate, never an assumption. Restrict
+/// extraction to unshadowed entity fields; parameters and selected receivers
+/// require relational candidates and remain on the original checking path.
+pub(super) fn record_state_candidate(
+    ctx: &super::harness::SlotEncodeCtx<'_>,
+    requirement: &IRExpr,
+) {
+    if !COLLECT_CANDIDATES.with(Cell::get) {
+        return;
+    }
+    let Some(entity) = ctx.vctx.entities.get(ctx.entity) else {
+        return;
+    };
+    let vars = super::defenv::free_vars(requirement);
+    if vars.is_empty()
+        || vars.iter().any(|name| {
+            ctx.params.contains_key(name)
+                || ctx.bindings.contains_key(name)
+                || !entity.fields.iter().any(|field| &field.name == name)
+        })
+    {
+        return;
+    }
+    let mut binder = "__call_domain_receiver".to_owned();
+    while vars.contains(&binder) {
+        binder.push('_');
+    }
+    let domain = crate::ir::types::IRType::Entity {
+        name: ctx.entity.to_owned(),
+    };
+    let mut body = requirement.clone();
+    for field in &entity.fields {
+        if vars.contains(&field.name) {
+            let qualified = IRExpr::Field {
+                expr: Box::new(IRExpr::Var {
+                    name: binder.clone(),
+                    ty: domain.clone(),
+                    span: None,
+                }),
+                field: field.name.clone(),
+                ty: field.ty.clone(),
+                span: None,
+            };
+            body = super::defenv::substitute_var(body, &field.name, &qualified);
+        }
+    }
+    let predicate = IRExpr::Forall {
+        var: binder,
+        domain,
+        body: Box::new(body),
+        span: None,
+    };
+    STATE_CANDIDATES.with(|items| {
+        let mut items = items.borrow_mut();
+        if !items
+            .iter()
+            .any(|item| format!("{item:?}") == format!("{predicate:?}"))
+        {
+            items.push(predicate);
+        }
+    });
+}
+
+struct CandidateCollection(bool);
+impl CandidateCollection {
+    fn enter() -> Self {
+        Self(COLLECT_CANDIDATES.with(|collect| collect.replace(true)))
+    }
+}
+impl Drop for CandidateCollection {
+    fn drop(&mut self) {
+        COLLECT_CANDIDATES.with(|collect| collect.set(self.0));
+    }
+}
+
+fn take_state_candidates() -> Vec<IRExpr> {
+    STATE_CANDIDATES.with(|items| std::mem::take(&mut *items.borrow_mut()))
 }
 
 pub(super) fn mark() -> usize {
@@ -139,9 +220,14 @@ pub(super) fn check_system(
     config: &VerifyConfig,
 ) -> Result<Scope, String> {
     take();
-    let encoding = TransitionSmtEncoding::for_prefix_probe(system.clone(), 1)
-        .map_err(|error| format!("call precondition encoding failed: {error}"))?;
+    take_state_candidates();
+    let encoding = {
+        let _collection = CandidateCollection::enter();
+        TransitionSmtEncoding::for_prefix_probe(system.clone(), 1)
+    }
+    .map_err(|error| format!("call precondition encoding failed: {error}"))?;
     let obligations = take();
+    let candidates = take_state_candidates();
     if obligations.is_empty() {
         return Ok(Scope::Unbounded);
     }
@@ -158,8 +244,29 @@ pub(super) fn check_system(
     // inductive invariant can be much harder than proving the reachable domain.
     // A failed candidate still falls through to the independent arbitrary-state
     // proof; neither the candidate nor an initial-state fact is assumed here.
-    if invariant_domains(system, config, &encoding, &solver, &obligations) == Some(true) {
+    if invariant_domains(system, config, &encoding, &solver, &obligations, None) == Some(true) {
         return Ok(Scope::Unbounded);
+    }
+    if !candidates.is_empty() {
+        let mut optional_config = config.clone();
+        optional_config.bmc_timeout_ms = if config.bmc_timeout_ms == 0 {
+            200
+        } else {
+            config.bmc_timeout_ms.min(200)
+        };
+        solver.set_timeout(optional_config.bmc_timeout_ms);
+        let established = invariant_domains(
+            system,
+            &optional_config,
+            &encoding,
+            &solver,
+            &obligations,
+            Some(&candidates),
+        ) == Some(true);
+        solver.set_timeout(config.bmc_timeout_ms);
+        if established {
+            return Ok(Scope::Unbounded);
+        }
     }
     if all_hold(&solver, &obligations) {
         return Ok(Scope::Unbounded);
@@ -186,6 +293,7 @@ fn invariant_domains(
     step: &TransitionSmtEncoding<'_>,
     step_solver: &AbideSolver,
     obligations: &[(Bool, String)],
+    inferred: Option<&[IRExpr]>,
 ) -> Option<bool> {
     let targets: Vec<_> = system
         .relevant_systems()
@@ -193,8 +301,16 @@ fn invariant_domains(
         .filter(|target| system.selected_system_names().contains(&target.name))
         .cloned()
         .collect();
-    let invariants =
-        super::collect_in_scope_invariants(&system.vctx.defs, system.relevant_entities(), &targets);
+    let invariants = inferred.map_or_else(
+        || {
+            super::collect_in_scope_invariants(
+                &system.vctx.defs,
+                system.relevant_entities(),
+                &targets,
+            )
+        },
+        <[IRExpr]>::to_vec,
+    );
     if invariants.is_empty() {
         return None;
     }
@@ -280,6 +396,38 @@ fn invariant_predicate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn call_requirements_supply_only_checked_inductive_candidates() {
+        let source = r"
+fn increment(n: int): int requires n >= 0 { n + 1 }
+entity Counter { value: int = 0 action tick() { value' = increment(value) } }
+system Runner(counters: Store<Counter>) { command tick() { choose c: Counter where true { c.tick() } } }
+verify safe [depth: 3] { assume { store counters: Counter[1] let runner = Runner { counters: counters } stutter } assert always true }
+";
+        for (source, expected) in [
+            (source.to_owned(), true),
+            (source.replace("value: int = 0", "value: int = -1"), false),
+            (source.replace("n + 1", "n - 1"), false),
+        ] {
+            let ir = crate::verify::tests::lower_source_file("domain_candidate.ab", &source);
+            let vctx = super::super::context::VerifyContext::from_ir(&ir);
+            let system =
+                TransitionSystemSpec::for_verify(&ir, &vctx, &ir.verifies[0], &vctx.defs).unwrap();
+            let result = check_system(&system, &VerifyConfig::default());
+            if expected {
+                assert!(
+                    matches!(result, Ok(Scope::Unbounded)),
+                    "valid domain must be proved inductive"
+                );
+            } else {
+                assert!(
+                    result.is_err(),
+                    "invalid base or step must not acquire an assumption"
+                );
+            }
+        }
+    }
 
     #[test]
     fn valid_domain_batch_uses_one_query_and_preserves_failure_diagnostics() {

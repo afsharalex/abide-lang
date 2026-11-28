@@ -169,7 +169,16 @@ fn cli_helper_call_domains_respect_guards_and_reachable_prefixes() {
         // This fixture has one store; named-store parity is checked separately.
         let proof_source = source("n + 1").replace("all c: Counter in counters", "all c: Counter");
         let unbounded = verify_with_options(&proof_source, solver, &["--unbounded-only", "--ic3"]);
-        assert_kind(&unbounded, "bounded", "unprovable");
+        // The state-only helper domain is now discovered as an invariant and
+        // checked at initialization and across every transition before reuse.
+        assert_kind(&unbounded, "bounded", "proved");
+        for bad in [
+            proof_source.replace("value: int = 0", "value: int = -1"),
+            proof_source.replace("value' = increment(value)", "value' = increment(value) - 2"),
+        ] {
+            let report = verify_with_options(&bad, solver, &["--unbounded-only", "--ic3"]);
+            assert_kind(&report, "bounded", "unprovable");
+        }
         let guarded_unbounded =
             proof_source.replace("requires value < 2", "requires value >= 0 and value < 2");
         let report =

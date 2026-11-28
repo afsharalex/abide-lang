@@ -474,6 +474,7 @@ fn try_encode_slot_app(
         if let Some(preconditions) = ctx.vctx.defs.call_preconditions(expr) {
             for precondition in &preconditions {
                 let condition = try_encode_slot_expr(ctx, precondition, step)?.to_bool()?;
+                crate::verify::call_domains::record_state_candidate(ctx, precondition);
                 crate::verify::call_domains::record(condition, full_name.clone());
             }
         }

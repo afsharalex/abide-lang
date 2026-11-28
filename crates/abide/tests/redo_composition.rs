@@ -44,16 +44,17 @@ fn redo_concrete_calls_and_arbitrary_log_induction_compose() {
         let results = report["results"].as_array().unwrap();
         assert_eq!(results.len(), 7, "{report}");
         for result in results {
-            assert_eq!(
-                result["kind"],
-                if result["name"] == "fn_retry_batch" {
-                    "unprovable"
-                } else {
-                    "fn_contract_proved"
-                },
-                "{solver}: {report}"
-            );
+            assert_eq!(result["kind"], "fn_contract_proved", "{solver}: {report}");
         }
+        let targeted = verify(source, solver, Some("fn:retry_batch"));
+        let targeted_results = targeted["results"].as_array().unwrap();
+        assert!(targeted_results.iter().any(|r| r["name"] == "retry_batch"));
+        assert!(
+            targeted_results
+                .iter()
+                .all(|r| r["kind"] == "fn_contract_proved"),
+            "{solver}: {targeted}"
+        );
         // This supplies induction evidence without changing the retry requirement,
         // bounding the log, or adding an unreachable enum wildcard.
         let composed = format!("{INDUCTION}{}", source.replace("module PageLog", "").replace("{ replay(replay(p, log), log) }", "{ var a_proof = stable(log, @A, p.a) var b_proof = stable(log, @B, p.b) var c_proof = stable(log, @C, p.c) replay(replay(p, log), log) }"));

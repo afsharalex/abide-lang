@@ -1,0 +1,98 @@
+module NaturalVM
+
+enum Instruction = Push { value: int } | Add | Sub | Pop | PrintTop | Halt
+struct State { code: Seq<Instruction>, pc: int, stack: Seq<int>, output: Seq<int>, stopped: bool, ok: bool }
+
+fn rank(s: State): int
+  requires s.pc >= 0
+  ensures result >= 0
+  ensures not s.stopped implies result > 0
+{ if s.stopped { 0 } else { if s.pc >= #s.code { 1 } else { #s.code - s.pc + 1 } } }
+
+fn tick(s: State): State
+  requires s.pc >= 0
+  ensures result.pc >= s.pc
+  ensures result.code == s.code
+  ensures not s.stopped implies rank(result) < rank(s)
+  ensures s.stopped implies result == s
+  ensures not s.stopped and s.pc >= #s.code implies
+    result == s[stopped := true][ok := true]
+  ensures not s.stopped and s.pc < #s.code implies
+    match s.code[s.pc] {
+      Push { value: n } => result.pc == s.pc + 1 and result.stack == Seq::concat(Seq(n), s.stack) and result.output == s.output and not result.stopped
+      Halt => result == s[stopped := true][ok := true]
+      Add => if #s.stack < 2 { result == s[stopped := true][ok := false] } else {
+        result.pc == s.pc + 1 and result.stack == Seq::concat(Seq(s.stack[1] + s.stack[0]), Seq::tail(Seq::tail(s.stack))) and result.output == s.output and not result.stopped
+      }
+      Sub => if #s.stack < 2 { result == s[stopped := true][ok := false] } else {
+        result.pc == s.pc + 1 and result.stack == Seq::concat(Seq(s.stack[1] - s.stack[0]), Seq::tail(Seq::tail(s.stack))) and result.output == s.output and not result.stopped
+      }
+      Pop => if #s.stack == 0 { result == s[stopped := true][ok := false] } else {
+        result.pc == s.pc + 1 and result.stack == Seq::tail(s.stack) and result.output == s.output and not result.stopped
+      }
+      PrintTop => if #s.stack == 0 { result == s[stopped := true][ok := false] } else {
+        result.pc == s.pc + 1 and result.stack == s.stack and result.output == Seq::concat(s.output, Seq(s.stack[0])) and not result.stopped
+      }
+    }
+{
+ if s.stopped { s } else { if s.pc >= #s.code { State { code: s.code, pc: s.pc, stack: s.stack, output: s.output, stopped: true, ok: true } } else {
+  match s.code[s.pc] {
+   Push { value: n } => State { code: s.code, pc: s.pc + 1, stack: Seq::concat(Seq(n), s.stack), output: s.output, stopped: s.stopped, ok: s.ok }
+   Halt => State { code: s.code, pc: s.pc, stack: s.stack, output: s.output, stopped: true, ok: true }
+   Add => if #s.stack < 2 { State { code: s.code, pc: s.pc, stack: s.stack, output: s.output, stopped: true, ok: false } } else { State { code: s.code, pc: s.pc + 1, stack: Seq::concat(Seq(s.stack[1] + s.stack[0]), Seq::tail(Seq::tail(s.stack))), output: s.output, stopped: s.stopped, ok: s.ok } }
+   Sub => if #s.stack < 2 { State { code: s.code, pc: s.pc, stack: s.stack, output: s.output, stopped: true, ok: false } } else { State { code: s.code, pc: s.pc + 1, stack: Seq::concat(Seq(s.stack[1] - s.stack[0]), Seq::tail(Seq::tail(s.stack))), output: s.output, stopped: s.stopped, ok: s.ok } }
+   Pop => if #s.stack == 0 { State { code: s.code, pc: s.pc, stack: s.stack, output: s.output, stopped: true, ok: false } } else { State { code: s.code, pc: s.pc + 1, stack: Seq::tail(s.stack), output: s.output, stopped: s.stopped, ok: s.ok } }
+   PrintTop => if #s.stack == 0 { State { code: s.code, pc: s.pc, stack: s.stack, output: s.output, stopped: true, ok: false } } else { State { code: s.code, pc: s.pc + 1, stack: s.stack, output: Seq::concat(s.output, Seq(s.stack[0])), stopped: s.stopped, ok: s.ok } }
+  }
+ } }
+}
+
+fn execute(s: State): State
+  requires s.pc >= 0
+  ensures result.stopped and result.code == s.code and result.pc >= s.pc
+  decreases rank(s)
+{ if s.stopped { s } else { execute(tick(s)) } }
+
+fn reset(s: State): State
+  ensures result.pc == 0 and result.stack == Seq() and result.output == Seq()
+  ensures result.code == s.code and not result.stopped and result.ok
+{ State { code: s.code, pc: 0, stack: Seq(), output: Seq(), stopped: false, ok: true } }
+
+fn resume(s: State): State
+  ensures result.pc == s.pc and result.stack == s.stack and result.code == s.code
+  ensures result.output == Seq() and not result.stopped and result.ok
+{ State { code: s.code, pc: s.pc, stack: s.stack, output: Seq(), stopped: false, ok: true } }
+
+fn run(s: State): State
+  requires s.pc >= 0
+  ensures result == execute(resume(s))
+  ensures result.stopped and result.code == s.code
+{
+  var initial = resume(s)
+  var answer = initial
+  while not answer.stopped
+    invariant answer.pc >= 0
+    invariant answer.code == s.code
+    invariant execute(answer) == execute(initial)
+    decreases rank(answer)
+  { answer = tick(answer) }
+  answer
+}
+
+entity Machine {
+ identity id
+ state: State = State { code: Seq(@Push { value: 10 }, @Push { value: 2 }, @Push { value: 3 }, @Push { value: 2 }, @Sub, @PrintTop, @Pop, @Add, @PrintTop, @Halt), pc: 0, stack: Seq(), output: Seq(), stopped: false, ok: true }
+ action tick_once() requires not state.stopped { state' = tick(state) }
+ action reset_once() { state' = reset(state) }
+ action resume_once() { state' = resume(state) }
+}
+system Runner(machines: Store<Machine>) { command tick() { choose m: Machine where not m.state.stopped { m.tick_once() } } }
+system Client(machines: Store<Machine>) {
+ command reset() { choose m: Machine where true { m.reset_once() } }
+ command resume() { choose m: Machine where true { m.resume_once() } }
+}
+
+verify termination [depth: 12] {
+ assume { store machines: Machine[1] let runner = Runner { machines: machines } fair Runner::tick }
+ assert eventually all m: Machine | m.state.stopped
+}

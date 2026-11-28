@@ -567,12 +567,17 @@ fn slot_expr_family_helpers_cover_representative_dispatch() {
         },
         span: None,
     };
-    assert!(matches!(
-        super::expr::try_encode_slot_collection_expr(&ctx, &seq_expr, 0)
-            .expect("collection family")
-            .expect("collection value"),
-        SmtValue::Dynamic(_)
-    ));
+    let sequence = super::expr::try_encode_slot_collection_expr(&ctx, &seq_expr, 0)
+        .expect("collection family")
+        .expect("collection value");
+    assert_value_eq(
+        &smt::seq_length(&sequence, &IRType::Int).unwrap(),
+        &smt::int_val(1),
+    );
+    assert_value_eq(
+        &smt::seq_index(&sequence, &smt::int_val(0), &IRType::Int).unwrap(),
+        &smt::int_val(4),
+    );
 
     let exact_choose_expr = IRExpr::Choose {
         var: "n".to_owned(),

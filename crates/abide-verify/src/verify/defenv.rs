@@ -238,6 +238,19 @@ impl DefEnv {
             .clone()
     }
 
+    /// Isolated generated definitions use the same uncurrying as source functions.
+    pub(super) fn insert_generated_function(&mut self, function: &crate::ir::types::IRFunction) {
+        let (params, body) = uncurry(&function.body);
+        self.defs.insert(
+            function.name.clone(),
+            DefEntry {
+                params,
+                body,
+                requires: function.requires.clone(),
+            },
+        );
+    }
+
     /// Add a proved lemma body expression as a trusted fact.
     ///
     /// Stored under the lemma's declared name so that later theorems and verify
@@ -1493,7 +1506,7 @@ fn free_vars_rel_comp(
 /// Capture-avoiding substitution: replace all free occurrences of `Var(var_name)`
 /// with `replacement` in `expr`. Alpha-renames binders when replacement contains
 /// free variables that would be captured.
-fn substitute_var(expr: IRExpr, var_name: &str, replacement: &IRExpr) -> IRExpr {
+pub(super) fn substitute_var(expr: IRExpr, var_name: &str, replacement: &IRExpr) -> IRExpr {
     // Cache free vars of replacement — needed for capture checks at binders.
     let repl_fv = free_vars(replacement);
     substitute_var_inner(expr, var_name, replacement, &repl_fv)

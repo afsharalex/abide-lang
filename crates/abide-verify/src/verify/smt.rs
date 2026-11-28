@@ -775,6 +775,11 @@ pub enum SmtValue {
         index: Int,
         replacement: Box<SmtValue>,
     },
+    /// Native sequence with exact construction metadata for guarded indexing.
+    SeqView {
+        value: Dynamic,
+        view: Rc<SequenceView>,
+    },
     /// Uninterpreted/dynamic sort — used for complex types and array select results.
     Dynamic(Dynamic),
     /// Uninterpreted function — used for lambda encodings.
@@ -782,6 +787,14 @@ pub enum SmtValue {
     /// Carries (`FuncDecl`, `param_sorts`, `range_sort`) for partial application.
     /// Wrapped in Rc because `FuncDecl` does not implement Clone.
     Func(std::rc::Rc<(FuncDecl, Vec<Sort>, Sort)>),
+}
+
+#[derive(Debug, Clone)]
+pub enum SequenceView {
+    Literal(Vec<SmtValue>),
+    Concat(SmtValue, SmtValue),
+    Tail(SmtValue),
+    Choice(Bool, SmtValue, SmtValue),
 }
 
 impl SmtValue {
@@ -825,7 +838,9 @@ impl SmtValue {
             SmtValue::Real(r) => backend!(dynamic_from_real, r),
             SmtValue::Float(f) => backend!(dynamic_from_float, f),
             SmtValue::Array(a) => backend!(dynamic_from_array, a),
-            SmtValue::Tuple { value, .. } | SmtValue::SeqUpdate { value, .. } => value.clone(),
+            SmtValue::Tuple { value, .. }
+            | SmtValue::SeqUpdate { value, .. }
+            | SmtValue::SeqView { value, .. } => value.clone(),
             SmtValue::Dynamic(d) => d.clone(),
             SmtValue::Func(f) => {
                 // A function value as Dynamic: create a nullary application
@@ -973,7 +988,9 @@ pub fn map_range(map: &SmtValue, key_ty: &IRType, value_ty: &IRType) -> Result<S
 
 fn seq_dynamic(value: &SmtValue) -> Result<Dynamic, String> {
     match value {
-        SmtValue::Dynamic(d) | SmtValue::SeqUpdate { value: d, .. } => Ok(d.clone()),
+        SmtValue::Dynamic(d)
+        | SmtValue::SeqUpdate { value: d, .. }
+        | SmtValue::SeqView { value: d, .. } => Ok(d.clone()),
         other => Err(format!(
             "type error: expected Seq dynamic value, got {other:?}"
         )),
@@ -983,6 +1000,28 @@ fn seq_dynamic(value: &SmtValue) -> Result<Dynamic, String> {
 pub fn seq_length(value: &SmtValue, _element_ty: &IRType) -> Result<SmtValue, String> {
     let seq = seq_dynamic(value)?;
     let native = SmtValue::Int(backend!(seq_length, &seq));
+    if let SmtValue::SeqView { view, .. } = value {
+        return match view.as_ref() {
+            SequenceView::Literal(elements) => Ok(int_val(elements.len() as i64)),
+            SequenceView::Concat(left, right) => Ok(SmtValue::Int(int_add(&[
+                seq_length(left, _element_ty)?.as_int()?,
+                seq_length(right, _element_ty)?.as_int()?,
+            ]))),
+            SequenceView::Tail(original) => {
+                let length = seq_length(original, _element_ty)?;
+                Ok(smt_ite(
+                    &int_gt(length.as_int()?, &int_lit(0)),
+                    &SmtValue::Int(int_sub(&[length.as_int()?, &int_lit(1)])),
+                    &int_val(0),
+                ))
+            }
+            SequenceView::Choice(condition, left, right) => Ok(smt_ite(
+                condition,
+                &seq_length(left, _element_ty)?,
+                &seq_length(right, _element_ty)?,
+            )),
+        };
+    }
     if let SmtValue::SeqUpdate {
         original, index, ..
     } = value
@@ -1024,7 +1063,10 @@ pub fn seq_literal(element_ty: &IRType, elements: &[SmtValue]) -> SmtValue {
         let unit = backend!(seq_unit, &element.to_dynamic());
         seq = backend!(seq_concat, &seq, &unit);
     }
-    SmtValue::Dynamic(seq)
+    SmtValue::SeqView {
+        value: seq,
+        view: Rc::new(SequenceView::Literal(elements.to_vec())),
+    }
 }
 
 pub fn seq_index(
@@ -1035,6 +1077,68 @@ pub fn seq_index(
     let seq = seq_dynamic(value)?;
     let index = key.as_int()?;
     let native = dynamic_to_typed_value(backend!(seq_nth, &seq, index), element_ty);
+    // Ground reads are already cheap in the native sequence theory. Expanding
+    // their construction tree introduces redundant branches in recursive VCs;
+    // reserve the view rewrite for symbolic indices (notably quantified ones).
+    if let Some(index) = index.as_i64().and_then(|n| usize::try_from(n).ok()) {
+        if let SmtValue::SeqView { view, .. } = value {
+            let literal = match view.as_ref() {
+                SequenceView::Literal(elements) => Some(elements),
+                SequenceView::Concat(SmtValue::SeqView { view, .. }, _) => match view.as_ref() {
+                    SequenceView::Literal(elements) => Some(elements),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(element) = literal.and_then(|elements| elements.get(index)) {
+                return Ok(element.clone());
+            }
+            return Ok(native);
+        }
+    }
+    if let SmtValue::SeqView { view, .. } = value {
+        let selected = match view.as_ref() {
+            SequenceView::Literal(elements) => {
+                let mut result = native.clone();
+                for (i, element) in elements.iter().enumerate().rev() {
+                    result = smt_ite(&int_eq(index, &int_lit(i as i64)), element, &result);
+                }
+                return Ok(result);
+            }
+            SequenceView::Concat(left, right) => {
+                let length = seq_length(left, element_ty)?;
+                smt_ite(
+                    &int_lt(index, length.as_int()?),
+                    &seq_index(left, key, element_ty)?,
+                    &seq_index(
+                        right,
+                        &SmtValue::Int(int_sub(&[index, length.as_int()?])),
+                        element_ty,
+                    )?,
+                )
+            }
+            SequenceView::Tail(original) => seq_index(
+                original,
+                &SmtValue::Int(int_add(&[index, &int_lit(1)])),
+                element_ty,
+            )?,
+            SequenceView::Choice(condition, left, right) => {
+                return Ok(smt_ite(
+                    condition,
+                    &seq_index(left, key, element_ty)?,
+                    &seq_index(right, key, element_ty)?,
+                ))
+            }
+        };
+        // Outside the source index domain keep the original unspecified native
+        // term. Normalization must never invent an out-of-bounds value.
+        let length = seq_length(value, element_ty)?;
+        return Ok(smt_ite(
+            &sequence_index_in_bounds(index, length.as_int()?),
+            &selected,
+            &native,
+        ));
+    }
     if let SmtValue::SeqUpdate {
         original,
         index: update_index,
@@ -1083,15 +1187,30 @@ pub fn seq_update(
     })
 }
 
-pub fn seq_tail(value: &SmtValue, _element_ty: &IRType) -> Result<SmtValue, String> {
+pub fn seq_tail(value: &SmtValue, element_ty: &IRType) -> Result<SmtValue, String> {
+    // Exact constructor identities remove native extract/concat terms before
+    // recursive definitions see them. These rules need no input bound or axiom.
+    if let SmtValue::SeqView { view, .. } = value {
+        match view.as_ref() {
+            SequenceView::Literal(elements) => {
+                return Ok(seq_literal(element_ty, elements.get(1..).unwrap_or(&[])));
+            }
+            SequenceView::Concat(SmtValue::SeqView { view, .. }, right) => {
+                if let SequenceView::Literal(elements) = view.as_ref() {
+                    if elements.len() == 1 {
+                        return Ok(right.clone());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
     let seq = seq_dynamic(value)?;
     let length = backend!(seq_length, &seq);
-    Ok(SmtValue::Dynamic(backend!(
-        seq_extract,
-        &seq,
-        &int_lit(1),
-        &length
-    )))
+    Ok(SmtValue::SeqView {
+        value: backend!(seq_extract, &seq, &int_lit(1), &length),
+        view: Rc::new(SequenceView::Tail(value.clone())),
+    })
 }
 
 pub fn seq_concat(
@@ -1099,9 +1218,22 @@ pub fn seq_concat(
     right: &SmtValue,
     _element_ty: &IRType,
 ) -> Result<SmtValue, String> {
-    let left = seq_dynamic(left)?;
-    let right = seq_dynamic(right)?;
-    Ok(SmtValue::Dynamic(backend!(seq_concat, &left, &right)))
+    let l = seq_dynamic(left)?;
+    let r = seq_dynamic(right)?;
+    let empty_literal = |value: &SmtValue| {
+        matches!(value, SmtValue::SeqView { view, .. }
+            if matches!(view.as_ref(), SequenceView::Literal(elements) if elements.is_empty()))
+    };
+    if empty_literal(left) {
+        return Ok(right.clone());
+    }
+    if empty_literal(right) {
+        return Ok(left.clone());
+    }
+    Ok(SmtValue::SeqView {
+        value: backend!(seq_concat, &l, &r),
+        view: Rc::new(SequenceView::Concat(left.clone(), right.clone())),
+    })
 }
 
 // ── Sort mapping ────────────────────────────────────────────────────
@@ -1329,10 +1461,18 @@ pub fn smt_eq(a: &SmtValue, b: &SmtValue) -> Result<Bool, String> {
             Ok(bool_and(&refs))
         }
         // Cross-variant: coerce both to Dynamic for generic equality
-        (SmtValue::Dynamic(d) | SmtValue::SeqUpdate { value: d, .. }, other)
-        | (other, SmtValue::Dynamic(d) | SmtValue::SeqUpdate { value: d, .. }) => {
-            Ok(backend!(dynamic_eq, d, &other.to_dynamic()))
-        }
+        (
+            SmtValue::Dynamic(d)
+            | SmtValue::SeqUpdate { value: d, .. }
+            | SmtValue::SeqView { value: d, .. },
+            other,
+        )
+        | (
+            other,
+            SmtValue::Dynamic(d)
+            | SmtValue::SeqUpdate { value: d, .. }
+            | SmtValue::SeqView { value: d, .. },
+        ) => Ok(backend!(dynamic_eq, d, &other.to_dynamic())),
         _ => Err(format!("sort mismatch in equality: {a:?} vs {b:?}")),
     }
 }
@@ -1346,6 +1486,28 @@ pub fn smt_neq(a: &SmtValue, b: &SmtValue) -> Result<Bool, String> {
 /// Conditional select: `if cond then then_val else else_val`.
 /// Both branches must have the same sort.
 pub fn smt_ite(cond: &Bool, then_val: &SmtValue, else_val: &SmtValue) -> SmtValue {
+    if (matches!(
+        then_val,
+        SmtValue::SeqView { .. } | SmtValue::SeqUpdate { .. }
+    ) || matches!(
+        else_val,
+        SmtValue::SeqView { .. } | SmtValue::SeqUpdate { .. }
+    )) && dynamic_sort(&then_val.to_dynamic()) == dynamic_sort(&else_val.to_dynamic())
+    {
+        return SmtValue::SeqView {
+            value: backend!(
+                dynamic_ite,
+                cond,
+                &then_val.to_dynamic(),
+                &else_val.to_dynamic()
+            ),
+            view: Rc::new(SequenceView::Choice(
+                cond.clone(),
+                then_val.clone(),
+                else_val.clone(),
+            )),
+        };
+    }
     match (then_val, else_val) {
         (SmtValue::Int(t), SmtValue::Int(e)) => SmtValue::Int(backend!(int_ite, cond, t, e)),
         (SmtValue::Bool(t), SmtValue::Bool(e)) => SmtValue::Bool(backend!(bool_ite, cond, t, e)),
@@ -1642,10 +1804,10 @@ fn set_member(elem: &SmtValue, set: &Array) -> BinopResult {
 }
 
 fn dynamic_binop(op: IRBinOp, lhs: &SmtValue, rhs: &SmtValue) -> Option<BinopResult> {
-    if let SmtValue::SeqUpdate { value, .. } = lhs {
+    if let SmtValue::SeqUpdate { value, .. } | SmtValue::SeqView { value, .. } = lhs {
         return dynamic_binop(op, &SmtValue::Dynamic(value.clone()), rhs);
     }
-    if let SmtValue::SeqUpdate { value, .. } = rhs {
+    if let SmtValue::SeqUpdate { value, .. } | SmtValue::SeqView { value, .. } = rhs {
         return dynamic_binop(op, lhs, &SmtValue::Dynamic(value.clone()));
     }
     let (dynamic, other, dynamic_on_left) = match (lhs, rhs) {
@@ -1702,9 +1864,9 @@ fn coerce_dynamic(op: IRBinOp, dynamic: &Dynamic, other: &SmtValue) -> BinopResu
             .ok_or_else(|| format!("type error: Dynamic->Float cast failed in {op}")),
         SmtValue::Dynamic(_) => unreachable!("handled by dynamic_binop"),
         SmtValue::Array(_) => Err(format!("type error: cannot apply {op} to Array operand")),
-        SmtValue::Tuple { .. } | SmtValue::SeqUpdate { .. } => Err(format!(
-            "type error: cannot apply {op} to structured operand"
-        )),
+        SmtValue::Tuple { .. } | SmtValue::SeqUpdate { .. } | SmtValue::SeqView { .. } => Err(
+            format!("type error: cannot apply {op} to structured operand"),
+        ),
         SmtValue::Func(_) => Err(format!("type error: cannot apply {op} to function value")),
     }
 }
@@ -1812,6 +1974,123 @@ mod tests {
 
     fn assert_real_value(actual: SmtValue, numerator: i64, denominator: i64) {
         assert_value_eq(&actual, &real_val(numerator, denominator));
+    }
+
+    #[test]
+    fn normalized_sequence_reads_agree_with_native_in_and_out_of_bounds() {
+        for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+            super::super::set_active_solver_family(family).unwrap();
+            {
+                let ty = IRType::Int;
+                let xs = SmtValue::Dynamic(dynamic_fresh("xs", &seq_sort(&ty)));
+                let singleton = seq_literal(&ty, &[int_val(7)]);
+                let prepend = seq_concat(&singleton, &xs, &ty).unwrap();
+                let native_tail = SmtValue::Dynamic(backend!(
+                    seq_extract,
+                    &prepend.to_dynamic(),
+                    &int_lit(1),
+                    &backend!(seq_length, &prepend.to_dynamic())
+                ));
+                let solver = AbideSolver::new();
+                solver.set_timeout(1000);
+                solver.assert(bool_not(
+                    &smt_eq(&seq_tail(&prepend, &ty).unwrap(), &native_tail).unwrap(),
+                ));
+                assert_eq!(
+                    solver.check(),
+                    SatResult::Unsat,
+                    "{family:?}: tail identity"
+                );
+                let literal = seq_literal(&ty, &[int_val(7), int_val(8)]);
+                let tail = seq_tail(&xs, &ty).unwrap();
+                let joined = seq_concat(&literal, &tail, &ty).unwrap();
+                let choice = smt_ite(bool_var("choice").as_bool().unwrap(), &joined, &literal);
+                for value in [&literal, &tail, &joined, &choice] {
+                    let i = int_var("index");
+                    let normalized = seq_index(value, &i, &ty).unwrap();
+                    let native = dynamic_to_typed_value(
+                        backend!(seq_nth, &value.to_dynamic(), i.as_int().unwrap()),
+                        &ty,
+                    );
+                    let solver = AbideSolver::new();
+                    solver.set_timeout(1000);
+                    solver.assert(int_le(
+                        seq_length(&xs, &ty).unwrap().as_int().unwrap(),
+                        &int_lit(2),
+                    ));
+                    // No restriction on the index: negative and past-end reads
+                    // must keep exactly the native unspecified value.
+                    solver.assert(bool_not(&smt_eq(&normalized, &native).unwrap()));
+                    assert_eq!(solver.check(), SatResult::Unsat, "{family:?}: {value:?}");
+                }
+            }
+            super::super::set_active_solver_family(SolverFamily::Z3).unwrap();
+        }
+    }
+
+    #[test]
+    fn sequence_prefix_induction_keeps_symbolic_index_reasoning_small() {
+        for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+            super::super::set_active_solver_family(family).unwrap();
+            {
+                let ty = IRType::Int;
+                let xs = SmtValue::Dynamic(dynamic_fresh("xs", &seq_sort(&ty)));
+                let rest = SmtValue::Dynamic(dynamic_fresh("rest", &seq_sort(&ty)));
+                let n = int_var("n");
+                let i = int_var("i");
+                let tail = seq_tail(&xs, &ty).unwrap();
+                let head = seq_index(&xs, &int_val(0), &ty).unwrap();
+                let built = seq_concat(&seq_literal(&ty, &[head]), &rest, &ty).unwrap();
+                let zero = int_eq(n.as_int().unwrap(), &int_lit(0));
+                let result =
+                    super::super::encode::encode_ite(&zero, &seq_literal(&ty, &[]), &built)
+                        .unwrap();
+                let in_range = |limit: &Int| {
+                    bool_and(&[
+                        &int_ge(i.as_int().unwrap(), &int_lit(0)),
+                        &int_lt(i.as_int().unwrap(), limit),
+                    ])
+                };
+                let previous = int_sub(&[n.as_int().unwrap(), &int_lit(1)]);
+                let ih = forall(
+                    &[&i.to_dynamic()],
+                    &bool_implies(
+                        &in_range(&previous),
+                        &smt_eq(
+                            &seq_index(&rest, &i, &ty).unwrap(),
+                            &seq_index(&tail, &i, &ty).unwrap(),
+                        )
+                        .unwrap(),
+                    ),
+                );
+                let goal = forall(
+                    &[&i.to_dynamic()],
+                    &bool_implies(
+                        &in_range(n.as_int().unwrap()),
+                        &smt_eq(
+                            &seq_index(&result, &i, &ty).unwrap(),
+                            &seq_index(&xs, &i, &ty).unwrap(),
+                        )
+                        .unwrap(),
+                    ),
+                );
+                let solver = AbideSolver::new();
+                solver.set_timeout(1000);
+                solver.assert(int_ge(n.as_int().unwrap(), &int_lit(0)));
+                solver.assert(int_le(
+                    n.as_int().unwrap(),
+                    seq_length(&xs, &ty).unwrap().as_int().unwrap(),
+                ));
+                solver.assert(bool_implies(
+                    &bool_not(&zero),
+                    &int_eq(seq_length(&rest, &ty).unwrap().as_int().unwrap(), &previous),
+                ));
+                solver.assert(bool_implies(&bool_not(&zero), &ih));
+                solver.assert(bool_not(&goal));
+                assert_eq!(solver.check(), SatResult::Unsat, "{family:?}");
+            }
+            super::super::set_active_solver_family(SolverFamily::Z3).unwrap();
+        }
     }
 
     #[test]

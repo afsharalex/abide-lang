@@ -50,7 +50,9 @@ pub(super) fn make_z3_var_from_smt(name: &str, template: &SmtValue) -> SmtValue 
             // For arrays/dynamic/func, fall back to int (best effort)
             smt::int_var(name)
         }
-        SmtValue::Tuple { value, .. } | SmtValue::SeqUpdate { value, .. } => {
+        SmtValue::Tuple { value, .. }
+        | SmtValue::SeqUpdate { value, .. }
+        | SmtValue::SeqView { value, .. } => {
             SmtValue::Dynamic(smt::dynamic_const(name, &smt::dynamic_sort(value)))
         }
         SmtValue::Dynamic(d) => SmtValue::Dynamic(smt::dynamic_const(name, &smt::dynamic_sort(d))),
@@ -1900,6 +1902,15 @@ pub(super) fn encode_ite(
     then_val: &SmtValue,
     else_val: &SmtValue,
 ) -> Result<SmtValue, String> {
+    if matches!(
+        then_val,
+        SmtValue::SeqView { .. } | SmtValue::SeqUpdate { .. }
+    ) || matches!(
+        else_val,
+        SmtValue::SeqView { .. } | SmtValue::SeqUpdate { .. }
+    ) {
+        return Ok(smt::smt_ite(cond, then_val, else_val));
+    }
     match (then_val, else_val) {
         (SmtValue::Int(t), SmtValue::Int(e)) => Ok(SmtValue::Int(smt::int_ite(cond, t, e))),
         (SmtValue::Bool(t), SmtValue::Bool(e)) => Ok(SmtValue::Bool(smt::bool_ite(cond, t, e))),

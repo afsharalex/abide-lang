@@ -39,6 +39,7 @@ enum ExplicitValue {
         variant: String,
         fields: Vec<(String, ExplicitValue)>,
     },
+    Record(BTreeMap<String, ExplicitValue>),
     Tuple(Vec<ExplicitValue>),
     Seq(Vec<ExplicitValue>),
     Identity(String),
@@ -49,6 +50,7 @@ impl ExplicitValue {
     fn has_abstract_integer(&self) -> bool {
         match self {
             Self::IntDomain(_) => true,
+            Self::Record(fields) => fields.values().any(Self::has_abstract_integer),
             Self::Tuple(values) | Self::Seq(values) => {
                 values.iter().any(Self::has_abstract_integer)
             }
@@ -2393,6 +2395,17 @@ fn params_match(expected: &[ExplicitParamBinding], actual: &[op::Binding]) -> bo
 
 fn witness_to_explicit_value(value: &op::WitnessValue) -> Option<ExplicitValue> {
     match value {
+        op::WitnessValue::Record(fields) => fields
+            .iter()
+            .map(|(name, value)| Some((name.clone(), witness_to_explicit_value(value)?)))
+            .collect::<Option<BTreeMap<_, _>>>()
+            .map(ExplicitValue::Record),
+        op::WitnessValue::Tuple(values) => values
+            .iter()
+            .map(witness_to_explicit_value)
+            .collect::<Option<Vec<_>>>()
+            .map(ExplicitValue::Tuple),
+        op::WitnessValue::String(value) => Some(ExplicitValue::Str(value.clone())),
         op::WitnessValue::Seq(values) => values
             .iter()
             .map(witness_to_explicit_value)
@@ -5303,14 +5316,14 @@ fn explicit_expr_type(expr: &IRExpr) -> Option<&IRType> {
     }
 }
 
-fn enum_payload_type_has_field(ty: &IRType, field: &str) -> bool {
-    matches!(
-        ty,
-        IRType::Enum { variants, .. }
-            if variants
-                .iter()
-                .any(|variant| variant.fields.iter().any(|payload| payload.name == field))
-    )
+fn product_type_has_field(ty: &IRType, field: &str) -> bool {
+    match ty {
+        IRType::Record { fields, .. } => fields.iter().any(|item| item.name == field),
+        IRType::Enum { variants, .. } => variants
+            .iter()
+            .any(|variant| variant.fields.iter().any(|item| item.name == field)),
+        _ => false,
+    }
 }
 
 fn fieldless_enum_variant_value(
@@ -5417,12 +5430,11 @@ fn supports_state_expr(
                             .iter()
                             .any(|spec| spec.field_indices.contains_key(field)))
                     || resolve_system_field_type(name, current_system, system_field_types)
-                        .is_some_and(|ty| enum_payload_type_has_field(ty, field))
-                    || explicit_expr_type(expr)
-                        .is_some_and(|ty| enum_payload_type_has_field(ty, field))
+                        .is_some_and(|ty| product_type_has_field(ty, field))
+                    || explicit_expr_type(expr).is_some_and(|ty| product_type_has_field(ty, field))
             }
             _ => {
-                explicit_expr_type(expr).is_some_and(|ty| enum_payload_type_has_field(ty, field))
+                explicit_expr_type(expr).is_some_and(|ty| product_type_has_field(ty, field))
                     && supports_state_expr(
                         expr,
                         current_system,
@@ -6174,6 +6186,10 @@ fn eval_expr_with_store_ranges(
                 }
             }
             match eval_expr_with_store_ranges(ctx, expr)? {
+                ExplicitValue::Record(fields) => fields
+                    .get(field)
+                    .cloned()
+                    .ok_or_else(|| format!("unknown explicit-state record field `{field}`")),
                 ExplicitValue::Enum { fields, .. } => fields
                     .into_iter()
                     .find_map(|(name, value)| (name == *field).then_some(value))
@@ -6280,11 +6296,13 @@ fn eval_expr_with_store_ranges(
                 body,
             )
         }
-        IRExpr::Tuple { elements, .. } => elements
-            .iter()
-            .map(|element| eval_expr_with_store_ranges(ctx, element))
-            .collect::<Result<Vec<_>, _>>()
-            .map(ExplicitValue::Tuple),
+        IRExpr::Tuple { elements, ty, .. } => explicit_product_value(
+            ty,
+            elements
+                .iter()
+                .map(|element| eval_expr_with_store_ranges(ctx, element))
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
         IRExpr::IfElse {
             cond,
             then_body,
@@ -6781,6 +6799,27 @@ fn eval_cardinality_expr(ctx: ExplicitEvalCtx<'_, '_>, expr: &IRExpr) -> Result<
             Ok(i64::try_from(unique.len()).unwrap_or(0))
         }
         _ => Err("unsupported cardinality expression in explicit-state fragment".to_owned()),
+    }
+}
+
+fn explicit_product_value(
+    ty: &IRType,
+    elements: Vec<ExplicitValue>,
+) -> Result<ExplicitValue, String> {
+    match ty {
+        IRType::Record { fields, .. } if fields.len() == elements.len() => {
+            Ok(ExplicitValue::Record(
+                fields
+                    .iter()
+                    .map(|field| field.name.clone())
+                    .zip(elements)
+                    .collect(),
+            ))
+        }
+        IRType::Tuple { elements: types } if types.len() == elements.len() => {
+            Ok(ExplicitValue::Tuple(elements))
+        }
+        _ => Err("explicit-state product shape does not match its type".to_owned()),
     }
 }
 
@@ -7400,7 +7439,7 @@ fn finite_default_value(field: &IRField) -> Result<ExplicitValue, String> {
             value @ ExplicitValue::Real(_) => Ok(value),
             _ => Err(format!("unsupported explicit-state field `{}`; real default must evaluate to real", field.name)),
         },
-        (IRType::Seq { .. }, Some(default)) => eval_static_finite_expr_for_type(default, &field.ty),
+        (IRType::Seq { .. } | IRType::Record { .. }, Some(default)) => eval_static_finite_expr_for_type(default, &field.ty),
         (IRType::Int, Some(default)) => match eval_static_finite_expr_for_type(default, &field.ty)?
         {
             value @ (ExplicitValue::Int(_) | ExplicitValue::BigInt(_)) => Ok(value),
@@ -7560,6 +7599,19 @@ fn eval_static_finite_expr_with_locals(
     expected_ty: Option<&IRType>,
 ) -> Result<ExplicitValue, String> {
     match expr {
+        IRExpr::Tuple { elements, ty, .. } => explicit_product_value(
+            ty,
+            elements
+                .iter()
+                .map(|element| {
+                    eval_static_finite_expr_with_locals(
+                        element,
+                        value_locals,
+                        explicit_expr_type(element),
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
         IRExpr::SeqLit { elements, ty, .. } => {
             let element = match ty {
                 IRType::Seq { element } => Some(element.as_ref()),
@@ -7642,6 +7694,10 @@ fn eval_static_finite_expr_with_locals(
             .ok_or_else(|| format!("unknown explicit-state static finite local `{name}`")),
         IRExpr::Field { expr, field, .. } => {
             match eval_static_finite_expr_with_locals(expr, value_locals, None)? {
+                ExplicitValue::Record(fields) => fields
+                    .get(field)
+                    .cloned()
+                    .ok_or_else(|| format!("unknown explicit-state record field `{field}`")),
                 ExplicitValue::Enum { fields, .. } => fields
                     .into_iter()
                     .find_map(|(name, value)| (name == *field).then_some(value))
@@ -7901,6 +7957,12 @@ fn finite_values_for_fair_param(
 
 fn witness_value(value: &ExplicitValue) -> op::WitnessValue {
     match value {
+        ExplicitValue::Record(fields) => op::WitnessValue::Record(
+            fields
+                .iter()
+                .map(|(name, value)| (name.clone(), witness_value(value)))
+                .collect(),
+        ),
         ExplicitValue::Seq(values) => {
             op::WitnessValue::Seq(values.iter().map(witness_value).collect())
         }
@@ -7962,6 +8024,15 @@ fn render_choice_suffix(tuple: &[ExplicitChoiceBinding]) -> String {
 
 fn render_explicit_value(value: &ExplicitValue) -> String {
     match value {
+        ExplicitValue::Record(fields) => format!(
+            "{{{}}}",
+            fields
+                .iter()
+                .map(|(name, value)| format!("{name}: {}", render_explicit_value(value)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+
         ExplicitValue::Seq(values) => format!(
             "Seq({})",
             values
@@ -8127,6 +8198,44 @@ mod tests {
                 span: None,
             },
         }
+    }
+
+    #[test]
+    fn record_values_preserve_names_projection_and_replay() {
+        let ty = IRType::Record {
+            name: "Cell".to_owned(),
+            fields: vec![
+                crate::ir::types::IRRecordField {
+                    name: "value".to_owned(),
+                    ty: IRType::Int,
+                },
+                crate::ir::types::IRRecordField {
+                    name: "ready".to_owned(),
+                    ty: IRType::Bool,
+                },
+            ],
+        };
+        let expr = IRExpr::Tuple {
+            elements: vec![int_lit(7), bool_lit(true)],
+            ty,
+            span: None,
+        };
+        let value = eval_static_finite_expr(&expr).expect("record literal");
+        let witness = witness_value(&value);
+        assert!(
+            matches!(&witness, op::WitnessValue::Record(fields) if fields.get("value") == Some(&op::WitnessValue::Int(7)))
+        );
+        assert_eq!(witness_to_explicit_value(&witness), Some(value));
+        let field = IRExpr::Field {
+            expr: Box::new(expr),
+            field: "value".to_owned(),
+            ty: IRType::Int,
+            span: None,
+        };
+        assert_eq!(
+            eval_static_finite_expr(&field).unwrap(),
+            ExplicitValue::Int(7)
+        );
     }
 
     #[test]
@@ -9507,7 +9616,7 @@ verify safety [depth: 3] {
         assert_eq!(payload_bindings.len(), 3);
         assert!(field_types_with_params(&HashMap::new(), &payload_params)
             .get("decision")
-            .is_some_and(|ty| enum_payload_type_has_field(ty, "allowed")));
+            .is_some_and(|ty| product_type_has_field(ty, "allowed")));
 
         let entity_param = vec![IRTransParam {
             name: "task".to_owned(),

@@ -216,6 +216,35 @@ impl Drop for LoopProofFacts {
     }
 }
 
+/// Optional generated lemmas use the ordinary contract and well-founded
+/// self-call checker. This entry point is invoked between source obligations,
+/// never inside an active caller proof. No generated fact survives failure.
+pub(super) fn verify_inferred_contract(
+    function: &IRFunction,
+    vctx: &VerifyContext,
+    defs: &defenv::DefEnv,
+) -> bool {
+    struct Timeout(u64);
+    impl Drop for Timeout {
+        fn drop(&mut self) {
+            set_fn_solver_timeout_ms(self.0);
+        }
+    }
+    let previous = FN_SOLVER_TIMEOUT_MS.with(Cell::get);
+    let _timeout = Timeout(previous);
+    set_fn_solver_timeout_ms(if previous == 0 {
+        200
+    } else {
+        previous.min(200)
+    });
+    matches!(
+        panic::catch_unwind(AssertUnwindSafe(|| verify_single_fn_contract(
+            function, vctx, defs
+        ))),
+        Ok(Ok(()))
+    )
+}
+
 // ── Top-level fn contract verification ──────────────────────────────
 
 ///
@@ -363,6 +392,13 @@ pub(super) fn verify_fn_contracts(
         let has_assume = body_contains_assume(&func.body);
         if recursive && result.is_ok() && !has_assume {
             super::recursive::register(func, defs);
+            if remaining_budget_ms(deadline) != Some(0) {
+                if let Some(summary) = super::recursive::infer_fold_idempotence(func, vctx, defs) {
+                    let mut strengthened = func.clone();
+                    strengthened.ensures.push(summary);
+                    super::recursive::register(&strengthened, defs);
+                }
+            }
         }
         if !recursive && result.is_ok() && !has_assume && remaining_budget_ms(deadline) != Some(0) {
             set_fn_solver_timeout_ms(fn_solver_timeout_ms(config, deadline));
@@ -549,7 +585,8 @@ pub(super) fn verify_single_fn_contract(
     // Assert ensures constraints from recursive self-calls (modular reasoning).
     // These assume the function's postcondition holds for recursive calls,
     // which is sound because proves the postcondition by induction.
-    for c in &take_recursive_call_constraints() {
+    let recursive_constraints = take_recursive_call_constraints();
+    for c in &recursive_constraints {
         solver.assert(c);
     }
 
@@ -595,8 +632,38 @@ pub(super) fn verify_single_fn_contract(
     // Assert lambda definitional axioms AFTER all encoding (body + ensures).
     // Lambdas may appear in either body or ensures; all their axioms must be
     // available before the solver check.
-    for axiom in &clone_lambda_axioms() {
+    let axioms = clone_lambda_axioms();
+    for axiom in &axioms {
         solver.assert(axiom);
+    }
+
+    // A large disjunction of failed postconditions can obscure small,
+    // independent proofs. Try every conjunct over the full source domain;
+    // one failed/unknown query leaves the original joint diagnostic unchanged.
+    if ensures_bools.len() > 1 {
+        // Use a separate solver: optional proof attempts must not perturb the
+        // model search used by the original counterexample diagnostics.
+        let proof_solver = new_timed_solver();
+        for constraint in entry_assumptions
+            .iter()
+            .chain(&solver_constraints)
+            .chain(&recursive_constraints)
+            .chain(&axioms)
+        {
+            proof_solver.assert(constraint);
+        }
+        let timeout = FN_SOLVER_TIMEOUT_MS.with(Cell::get);
+        proof_solver.set_timeout(if timeout == 0 { 100 } else { timeout.min(100) });
+        let proved = ensures_bools.iter().all(|postcondition| {
+            proof_solver.push();
+            proof_solver.assert(smt::bool_not(postcondition));
+            let proved = check_with_fn_domains(&proof_solver) == SatResult::Unsat;
+            proof_solver.pop();
+            proved
+        });
+        if proved {
+            return Ok(());
+        }
     }
 
     let mut unfold_budget = 16;
