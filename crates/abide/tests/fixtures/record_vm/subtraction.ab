@@ -1,0 +1,23 @@
+entity Machine {
+ identity id
+ state: State = State { code: Seq(@Push { value: 99 }, @Push { value: 2 }, @Push { value: 5 }, @Sub), pc: 0, stack: Seq(), output: Seq(), stopped: false, ok: true }
+ action tick_once() requires not state.stopped { state' = tick(state) }
+ action reset_once() { state' = reset(state) }
+ action resume_once() { state' = resume(state) }
+}
+system Runner(machines: Store<Machine>) { command tick() { choose m: Machine where not m.state.stopped { m.tick_once() } } }
+system Client(machines: Store<Machine>) {
+ command reset() { choose m: Machine where true { m.reset_once() } }
+ command resume() { choose m: Machine where true { m.resume_once() } }
+}
+
+scene fixture_run {
+ given { store machines: Machine[1] let runner = Runner { machines: machines } let client = Client { machines: machines } let m = one Machine in machines }
+ when { let e0 = runner.tick()
+let e1 = runner.tick()
+let e2 = runner.tick()
+let e3 = runner.tick()
+let e4 = runner.tick()
+assume e0 -> e1 -> e2 -> e3 -> e4 }
+ then { assert m.state.stopped and m.state.ok == true and m.state.pc == 4 and m.state.stack == Seq(-3, 99) and m.state.output == Seq() }
+}

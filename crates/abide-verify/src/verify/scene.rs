@@ -935,6 +935,25 @@ pub(super) fn check_scene_block(
                 Err(result) => return *result,
             };
 
+            // Schedule-only reasoning avoids sending record/sequence state to
+            // these optional queries. SAT alone never selects a schedule: all
+            // alternative step vectors must be proved impossible.
+            let schedule_solver = AbideSolver::new();
+            schedule_solver.set_timeout(timeout.min(50));
+            if let Err(result) = assert_scene_schedule_constraints(
+                &SceneScheduleCtx {
+                    scene,
+                    solver: &schedule_solver,
+                    relevant_systems: &scope.relevant_systems,
+                },
+                &plan,
+                scope.bound,
+            ) {
+                return *result;
+            }
+            let steps: Vec<_> = plan.instances.iter().map(|i| i.step_var.clone()).collect();
+            let fixed_steps = unique_scene_steps(&schedule_solver, &steps);
+
             let transition_ctx = SceneTransitionCtx {
                 scene,
                 pool: &pool,
@@ -947,7 +966,12 @@ pub(super) fn check_scene_block(
                 given_bindings: &bindings.given,
                 bound: scope.bound,
             };
-            if let Err(result) = assert_scene_step_transitions(&transition_ctx, &plan, &groups) {
+            if let Err(result) = assert_scene_step_transitions(
+                &transition_ctx,
+                &plan,
+                &groups,
+                fixed_steps.as_deref(),
+            ) {
                 return *result;
             }
 
@@ -2242,16 +2266,48 @@ fn validate_scene_ordering_vars(
     Ok(())
 }
 
+// Prove that scheduling constraints determine every instance step before
+// specializing any transition. An inconclusive check must retain all placements.
+fn unique_scene_steps(solver: &AbideSolver, steps: &[Int]) -> Option<Vec<i64>> {
+    if solver.check() != SatResult::Sat {
+        return None;
+    }
+    let model = solver.get_model()?;
+    let values = steps
+        .iter()
+        .map(|step| model.eval(step, true)?.as_i64())
+        .collect::<Option<Vec<_>>>()?;
+    let equalities: Vec<_> = steps
+        .iter()
+        .zip(&values)
+        .map(|(step, value)| smt::int_eq(step, &smt::int_lit(*value)))
+        .collect();
+    let refs: Vec<_> = equalities.iter().collect();
+    solver.push();
+    solver.assert(smt::bool_not(&smt::bool_and(&refs)));
+    let unique = solver.check() == SatResult::Unsat;
+    solver.pop();
+    unique.then_some(values)
+}
+
 fn assert_scene_step_transitions(
     ctx: &SceneTransitionCtx<'_>,
     plan: &SceneFiringPlan<'_>,
     groups: &SceneGroupPlan,
+    fixed_steps: Option<&[i64]>,
 ) -> SceneCheckResult<()> {
     for step in 0..ctx.bound {
         let mut disjuncts = Vec::new();
         for root in &groups.inst_group_roots {
+            if fixed_steps.is_some_and(|steps| steps[*root] != step as i64) {
+                continue;
+            }
             let members = scene_group_members(&groups.inst_group, *root);
-            let guard = smt::int_eq(&plan.instances[*root].step_var, &smt::int_lit(step as i64));
+            let guard = if fixed_steps.is_some() {
+                smt::bool_const(true)
+            } else {
+                smt::int_eq(&plan.instances[*root].step_var, &smt::int_lit(step as i64))
+            };
             let branch = if members.len() == 1 {
                 scene_single_instance_branch(ctx, plan, members[0], step, &guard)?
             } else {
@@ -2259,7 +2315,9 @@ fn assert_scene_step_transitions(
             };
             disjuncts.push(branch);
         }
-        disjuncts.push(scene_stutter_branch(ctx, groups, plan, step));
+        if fixed_steps.is_none() || disjuncts.is_empty() {
+            disjuncts.push(scene_stutter_branch(ctx, groups, plan, step));
+        }
         let refs: Vec<&Bool> = disjuncts.iter().collect();
         ctx.solver.assert(smt::bool_or(&refs));
     }
@@ -2594,6 +2652,35 @@ fn bool_and_values(values: Vec<Bool>) -> Bool {
 mod tests {
     use super::*;
     use crate::verify::unsupported_corpus;
+
+    #[test]
+    fn unique_schedule_requires_a_proof_and_preserves_alternatives() {
+        for family in [
+            super::super::SolverFamily::Z3,
+            super::super::SolverFamily::Cvc5,
+        ] {
+            {
+                super::super::set_active_solver_family(family).unwrap();
+                let solver = AbideSolver::new();
+                solver.set_timeout(1000);
+                let steps: Vec<_> = (0..4)
+                    .map(|i| smt::int_named(&format!("scheduled_{i}")))
+                    .collect();
+                for step in &steps {
+                    solver.assert(smt::int_ge(step, &smt::int_lit(0)));
+                    solver.assert(smt::int_lt(step, &smt::int_lit(4)));
+                }
+                assert_eq!(unique_scene_steps(&solver, &steps), None);
+                for pair in steps.windows(2) {
+                    solver.assert(smt::int_lt(&pair[0], &pair[1]));
+                }
+                assert_eq!(unique_scene_steps(&solver, &steps), Some(vec![0, 1, 2, 3]));
+                solver.assert(smt::int_eq(&steps[0], &steps[3]));
+                assert_eq!(unique_scene_steps(&solver, &steps), None);
+            }
+            super::super::set_active_solver_family(super::super::SolverFamily::Z3).unwrap();
+        }
+    }
 
     #[test]
     fn scene_lookup_domains_preserve_named_store_offsets() {

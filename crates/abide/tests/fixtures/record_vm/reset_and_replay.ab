@@ -1,0 +1,35 @@
+entity Machine {
+ identity id
+ state: State = State { code: Seq(@Push { value: 10 }, @Push { value: 2 }, @Push { value: 3 }, @Push { value: 2 }, @Sub, @PrintTop, @Pop, @Add, @PrintTop, @Halt), pc: 9, stack: Seq(12), output: Seq(), stopped: false, ok: true }
+ action tick_once() requires not state.stopped { state' = tick(state) }
+ action reset_once() { state' = reset(state) }
+ action resume_once() { state' = resume(state) }
+}
+system Runner(machines: Store<Machine>) { command tick() { choose m: Machine where not m.state.stopped { m.tick_once() } } }
+system Client(machines: Store<Machine>) {
+ command reset() { choose m: Machine where true { m.reset_once() } }
+ command resume() { choose m: Machine where true { m.resume_once() } }
+}
+
+scene fixture_reset {
+ given { store machines: Machine[1] let runner = Runner { machines: machines } let client = Client { machines: machines } let m = one Machine in machines }
+ when { let e0 = client.reset() }
+ then { assert m.state.pc == 0 and m.state.stack == Seq() and m.state.code == Seq(@Push { value: 10 }, @Push { value: 2 }, @Push { value: 3 }, @Push { value: 2 }, @Sub, @PrintTop, @Pop, @Add, @PrintTop, @Halt) }
+}
+
+scene fixture_replay {
+ given { store machines: Machine[1] let runner = Runner { machines: machines } let client = Client { machines: machines } let m = one Machine in machines }
+ when { let e0 = client.reset()
+let e1 = runner.tick()
+let e2 = runner.tick()
+let e3 = runner.tick()
+let e4 = runner.tick()
+let e5 = runner.tick()
+let e6 = runner.tick()
+let e7 = runner.tick()
+let e8 = runner.tick()
+let e9 = runner.tick()
+let e10 = runner.tick()
+assume e0 -> e1 -> e2 -> e3 -> e4 -> e5 -> e6 -> e7 -> e8 -> e9 -> e10 }
+ then { assert m.state.stopped and m.state.ok == true and m.state.pc == 9 and m.state.stack == Seq(12) and m.state.output == Seq(1, 12) }
+}

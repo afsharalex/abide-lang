@@ -1,0 +1,91 @@
+module NaturalVM
+
+enum Instruction = Push { value: int } | Add | Sub | Pop | PrintTop | Halt
+struct State { code: Seq<Instruction>, pc: int, stack: Seq<int>, output: Seq<int>, stopped: bool, ok: bool }
+
+fn rank(s: State): int
+  requires s.pc >= 0
+  ensures result >= 0
+  ensures not s.stopped implies result > 0
+{ if s.stopped { 0 } else { if s.pc >= #s.code { 1 } else { #s.code - s.pc + 1 } } }
+
+fn tick(s: State): State
+  requires s.pc >= 0
+  ensures result.pc >= s.pc
+  ensures result.code == s.code
+  ensures not s.stopped implies rank(result) < rank(s)
+  ensures s.stopped implies result == s
+  ensures not s.stopped and s.pc >= #s.code implies
+    result == s[stopped := true][ok := true]
+  ensures not s.stopped and s.pc < #s.code implies
+    match s.code[s.pc] {
+      Push { value: n } => result.pc == s.pc + 1 and result.stack == Seq::concat(Seq(n), s.stack) and result.output == s.output and not result.stopped
+      Halt => result == s[stopped := true][ok := true]
+      Add => if #s.stack < 2 { result == s[stopped := true][ok := false] } else {
+        result.pc == s.pc + 1 and result.stack == Seq::concat(Seq(s.stack[1] + s.stack[0]), Seq::tail(Seq::tail(s.stack))) and result.output == s.output and not result.stopped
+      }
+      Sub => if #s.stack < 2 { result == s[stopped := true][ok := false] } else {
+        result.pc == s.pc + 1 and result.stack == Seq::concat(Seq(s.stack[1] - s.stack[0]), Seq::tail(Seq::tail(s.stack))) and result.output == s.output and not result.stopped
+      }
+      Pop => if #s.stack == 0 { result == s[stopped := true][ok := false] } else {
+        result.pc == s.pc + 1 and result.stack == Seq::tail(s.stack) and result.output == s.output and not result.stopped
+      }
+      PrintTop => if #s.stack == 0 { result == s[stopped := true][ok := false] } else {
+        result.pc == s.pc + 1 and result.stack == s.stack and result.output == Seq::concat(s.output, Seq(s.stack[0])) and not result.stopped
+      }
+    }
+{
+  if s.stopped { s } else {
+    if s.pc >= #s.code { s[stopped := true][ok := true] } else {
+      match s.code[s.pc] {
+        Push { value: n } => s[pc := s.pc + 1][stack := Seq::concat(Seq(n), s.stack)]
+        Halt => s[stopped := true][ok := true]
+        Add | Sub => if #s.stack < 2 { s[stopped := true][ok := false] } else {
+            let n = #s.stack in
+            let lhs = s.stack[1] in
+            let rhs = s.stack[0] in
+            let value = match s.code[s.pc] { Add => lhs + rhs _ => lhs - rhs } in
+            s[pc := s.pc + 1][stack := Seq::concat(Seq(value), Seq::tail(Seq::tail(s.stack)))]
+          }
+        Pop => if #s.stack == 0 { s[stopped := true][ok := false] } else {
+          s[pc := s.pc + 1][stack := Seq::tail(s.stack)]
+        }
+        PrintTop => if #s.stack == 0 { s[stopped := true][ok := false] } else {
+          s[pc := s.pc + 1][output := Seq::concat(s.output, Seq(s.stack[0]))]
+        }
+      }
+    }
+  }
+}
+
+fn execute(s: State): State
+  requires s.pc >= 0
+  ensures result.stopped and result.code == s.code and result.pc >= s.pc
+  decreases rank(s)
+{ if s.stopped { s } else { execute(tick(s)) } }
+
+fn reset(s: State): State
+  ensures result.pc == 0 and result.stack == Seq() and result.output == Seq()
+  ensures result.code == s.code and not result.stopped and result.ok
+{ s[pc := 0][stack := Seq()][output := Seq()][stopped := false][ok := true] }
+
+fn resume(s: State): State
+  ensures result.pc == s.pc and result.stack == s.stack and result.code == s.code
+  ensures result.output == Seq() and not result.stopped and result.ok
+{ s[output := Seq()][stopped := false][ok := true] }
+
+fn run(s: State): State
+  requires s.pc >= 0
+  ensures result == execute(resume(s))
+  ensures result.stopped and result.code == s.code
+{
+  var initial = resume(s)
+  var answer = initial
+  while not answer.stopped
+    invariant answer.pc >= 0
+    invariant answer.code == s.code
+    invariant execute(answer) == execute(initial)
+    decreases rank(answer)
+  { answer = tick(answer) }
+  answer
+}
