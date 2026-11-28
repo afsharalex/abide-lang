@@ -385,6 +385,89 @@ fn simulation_state_assertion(assertion: &IRExpr) -> Option<&IRExpr> {
     }
 }
 
+fn system_projection_path(expr: &IRExpr) -> Option<String> {
+    match expr {
+        IRExpr::Var { name, .. } => Some(name.clone()),
+        IRExpr::Field { expr, field, .. } => {
+            Some(format!("{}.{field}", system_projection_path(expr)?))
+        }
+        _ => None,
+    }
+}
+
+/// System IR stores record components under flat names. Reconstruct a value
+/// on read, keeping a single canonical state representation for frames/traces.
+fn system_record_value(
+    fields: &BTreeMap<String, WitnessValue>,
+    name: &str,
+) -> Option<WitnessValue> {
+    if let Some(value) = fields.get(name) {
+        return Some(value.clone());
+    }
+    let prefix = format!("{name}.");
+    let children: BTreeSet<_> = fields
+        .keys()
+        .filter_map(|key| key.strip_prefix(&prefix)?.split('.').next())
+        .collect();
+    if children.is_empty() {
+        let (parent, field) = name.rsplit_once('.')?;
+        let WitnessValue::Record(record) = system_record_value(fields, parent)? else {
+            return None;
+        };
+        return record.get(field).cloned();
+    }
+    let mut record = BTreeMap::new();
+    for child in children {
+        record.insert(
+            child.to_owned(),
+            system_record_value(fields, &format!("{prefix}{child}"))?,
+        );
+    }
+    Some(WitnessValue::Record(record))
+}
+
+fn assign_system_record_value(
+    fields: &mut BTreeMap<String, WitnessValue>,
+    name: &str,
+    value: WitnessValue,
+) -> Result<(), String> {
+    if fields.contains_key(name) {
+        fields.insert(name.to_owned(), value);
+        return Ok(());
+    }
+    let prefix = format!("{name}.");
+    let mut updates = Vec::new();
+    for key in fields.keys().filter(|key| key.starts_with(&prefix)) {
+        let mut component = &value;
+        for field in key[prefix.len()..].split('.') {
+            let WitnessValue::Record(record) = component else {
+                return Err(format!(
+                    "expected record when assigning system field `{key}`"
+                ));
+            };
+            component = record
+                .get(field)
+                .ok_or_else(|| format!("missing component `{field}` when assigning `{name}`"))?;
+        }
+        updates.push((key.clone(), component.clone()));
+    }
+    if updates.is_empty() {
+        if let Some((parent, field)) = name.rsplit_once('.') {
+            if let Some(WitnessValue::Record(mut record)) = system_record_value(fields, parent) {
+                let component = record
+                    .get_mut(field)
+                    .ok_or_else(|| format!("unknown record component `{name}` in simulation"))?;
+                *component = value;
+                return assign_system_record_value(fields, parent, WitnessValue::Record(record));
+            }
+        }
+        return Err(format!("unknown system field `{name}` in simulation"));
+    }
+    // Validate all projections before changing the canonical flat state.
+    fields.extend(updates);
+    Ok(())
+}
+
 #[derive(Clone, Debug)]
 struct LcgRng {
     state: u64,
@@ -1465,7 +1548,7 @@ impl<'a> Runtime<'a> {
                     .system_fields
                     .get_mut(&system)
                     .ok_or_else(|| format!("missing runtime system scope `{system}`"))?;
-                fields.insert(field, value);
+                assign_system_record_value(fields, &field, value)?;
             }
             AssignmentTarget::EntityField { slot, field } => {
                 let slot_state = self
@@ -1514,6 +1597,24 @@ impl<'a> Runtime<'a> {
             IRExpr::Field {
                 expr: base, field, ..
             } => {
+                if let Some(path) = system_projection_path(expr) {
+                    let root = path.split('.').next().expect("nonempty field path");
+                    let shadowed = locals.contains_key(root)
+                        || current_slot.is_some_and(|slot| self.slot_field(slot, root).is_some());
+                    if !shadowed
+                        && self
+                            .read_state()
+                            .system_fields
+                            .get(current_system)
+                            .and_then(|fields| system_record_value(fields, &path))
+                            .is_some()
+                    {
+                        return Ok(Some(AssignmentTarget::SystemField {
+                            system: current_system.to_owned(),
+                            field: path,
+                        }));
+                    }
+                }
                 let env = Self::eval_env(current_system, current_slot, locals);
                 match self.eval_expr(base, &env)? {
                     WitnessValue::SlotRef(slot) => Ok(Some(AssignmentTarget::EntityField {
@@ -1885,8 +1986,8 @@ impl<'a> Runtime<'a> {
             }
         }
         if let Some(fields) = self.read_state().system_fields.get(env.current_system) {
-            if let Some(value) = fields.get(name) {
-                return Ok(value.clone());
+            if let Some(value) = system_record_value(fields, name) {
+                return Ok(value);
             }
         }
         if let Some(constant) = self
@@ -3537,6 +3638,52 @@ system Demo(items: Store<Item>) {
             assert!(eval_binop("OpDiv", &a, &Int(0)).is_err());
             assert!(eval_binop("OpMod", &a, &Int(0)).is_err());
         }
+    }
+
+    #[test]
+    fn system_record_helper_reads_initial_value_and_updates_flat_state() {
+        let lowered = lower_source(
+            "struct Cell { value: int, retained: int }\n\
+             fn changed(c: Cell): Cell { c[value := c.value + 1] }\n\
+             system Editing { cell: Cell = Cell { value: 0, retained: 7 }\n\
+             command change() { cell' = changed(cell) } }",
+        );
+        assert!(lowered.diagnostics.iter().all(|d| !d.is_error()));
+        let result = simulate_program(
+            &lowered.ir_program,
+            &SimulateConfig {
+                steps: 2,
+                ..SimulateConfig::default()
+            },
+        )
+        .expect("record helper execution");
+        for (index, state) in result.behavior.states().iter().enumerate() {
+            let fields = &state.system_fields()["Editing"];
+            assert_eq!(fields["cell.value"], WitnessValue::Int(index as i64));
+            assert_eq!(fields["cell.retained"], WitnessValue::Int(7));
+            assert!(!fields.contains_key("cell"));
+        }
+    }
+
+    #[test]
+    fn system_record_leaf_assignment_agrees_with_whole_value_reads() {
+        let lowered = lower_source(
+            "struct Cell { value: int, retained: int }\n\
+             system Editing { cell: Cell = Cell { value: 0, retained: 7 }\n\
+             command change() { cell.value' = cell.value + 1 } }",
+        );
+        assert!(lowered.diagnostics.iter().all(|d| !d.is_error()));
+        let result = simulate_program(
+            &lowered.ir_program,
+            &SimulateConfig {
+                steps: 1,
+                ..SimulateConfig::default()
+            },
+        )
+        .expect("record field execution");
+        let fields = &result.behavior.states()[1].system_fields()["Editing"];
+        assert_eq!(fields["cell.value"], WitnessValue::Int(1));
+        assert_eq!(fields["cell.retained"], WitnessValue::Int(7));
     }
 
     #[test]
