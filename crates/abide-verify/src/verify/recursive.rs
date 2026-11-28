@@ -5,7 +5,7 @@
 //! the symbol without further unfolding. These are definitional consequences,
 //! guarded by the function's domain, not user-supplied axioms or fuel bounds.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -17,6 +17,100 @@ pub(super) struct VerifiedRecursiveFunction {
     function: IRFunction,
     declaration: smt::FuncDecl,
     unfolding: Cell<bool>,
+    diagnostic_budget: Cell<Option<usize>>,
+    diagnostic_cutoffs: RefCell<Vec<smt::Bool>>,
+}
+
+#[derive(Clone)]
+pub(super) struct PendingUnfold {
+    verified: Rc<VerifiedRecursiveFunction>,
+    values: Vec<smt::SmtValue>,
+    reached: smt::Bool,
+}
+
+thread_local! {
+    static PENDING_UNFOLDS: RefCell<Vec<PendingUnfold>> = const { RefCell::new(Vec::new()) };
+    static REFINED_CALLS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+
+pub(super) fn clear_pending_unfolds() {
+    PENDING_UNFOLDS.with(|pending| pending.borrow_mut().clear());
+    REFINED_CALLS.with(|calls| calls.borrow_mut().clear());
+}
+
+pub(super) struct DiagnosticCallScope(usize);
+impl Drop for DiagnosticCallScope {
+    fn drop(&mut self) {
+        PENDING_UNFOLDS.with(|pending| pending.borrow_mut().truncate(self.0));
+    }
+}
+
+/// Calls in loop-preservation/termination VCs belong to their local arbitrary
+/// iteration states, not to the final contract countermodel.
+pub(super) fn isolate_countermodel_calls() -> DiagnosticCallScope {
+    DiagnosticCallScope(PENDING_UNFOLDS.with(|pending| pending.borrow().len()))
+}
+
+/// Ground diagnostic instances in the current candidate, before its solver
+/// scope is popped. Keep only source-call arguments, never arbitrary results.
+pub(super) fn ground_countermodel_calls(
+    model: &smt::Model,
+    defs: &defenv::DefEnv,
+) -> Result<Vec<PendingUnfold>, String> {
+    let pending = PENDING_UNFOLDS.with(|pending| pending.borrow().clone());
+    let mut grounded = Vec::new();
+    for call in pending {
+        if model.eval(&call.reached, true).and_then(|v| v.as_bool()) != Some(true) {
+            continue;
+        }
+        let entry = defs
+            .get(&call.verified.function.name)
+            .ok_or("missing recursive definition")?;
+        let values = call
+            .values
+            .iter()
+            .zip(&entry.params)
+            .map(|(value, (_, ty))| {
+                let value = model
+                    .eval(&value.to_dynamic(), true)
+                    .ok_or("could not ground recursive countermodel arguments")?;
+                Ok(smt::dynamic_to_typed_value(value, ty))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let key = format!(
+            "{}:{:?}",
+            call.verified.function.name,
+            values
+                .iter()
+                .map(|v| v.to_dynamic().to_string())
+                .collect::<Vec<_>>()
+        );
+        if REFINED_CALLS.with(|calls| calls.borrow_mut().insert(key)) {
+            grounded.push(PendingUnfold {
+                verified: call.verified,
+                values,
+                reached: smt::bool_const(true),
+            });
+        }
+    }
+    Ok(grounded)
+}
+
+/// Add exact defining equations at candidate arguments. Exhausting this
+/// diagnostic budget is never proof evidence or a bound on the input domain.
+pub(super) fn refine_countermodel(
+    calls: Vec<PendingUnfold>,
+    vctx: &super::context::VerifyContext,
+    defs: &defenv::DefEnv,
+    budget: &mut usize,
+) -> Result<bool, String> {
+    let mut changed = false;
+    for call in calls.into_iter().take(*budget) {
+        *budget -= 1;
+        unfold_definition(&call.verified, call.values, vctx, defs)?;
+        changed = true;
+    }
+    Ok(changed)
 }
 
 pub(super) fn is_recursive(function: &IRFunction) -> bool {
@@ -43,8 +137,30 @@ pub(super) fn register(function: &IRFunction, defs: &defenv::DefEnv) {
             function: function.clone(),
             declaration,
             unfolding: Cell::new(false),
+            diagnostic_budget: Cell::new(None),
+            diagnostic_cutoffs: RefCell::new(Vec::new()),
         }),
     );
+}
+
+/// A private bounded body evaluator, never a published recursive contract.
+/// Its caller must prove that no truncation is reachable before accepting a
+/// counterexample, and check definedness without the disputed self-contract.
+pub(super) fn diagnostic_copy(
+    function: &IRFunction,
+    defs: &defenv::DefEnv,
+) -> (defenv::DefEnv, Rc<VerifiedRecursiveFunction>) {
+    let local = defs.clone();
+    let mut definition = function.clone();
+    definition.ensures.clear();
+    register(&definition, &local);
+    let recursive = local.recursive_functions.borrow()[&function.name].clone();
+    recursive.diagnostic_budget.set(Some(16));
+    (local, recursive)
+}
+
+pub(super) fn diagnostic_cutoffs(definition: &VerifiedRecursiveFunction) -> Vec<smt::Bool> {
+    definition.diagnostic_cutoffs.borrow().clone()
 }
 
 struct UnfoldGuard<'a>(&'a Cell<bool>);
@@ -96,10 +212,49 @@ pub(super) fn encode_call(
         smt::func_decl_apply(&verified.declaration, &refs),
         &fn_verify::extract_return_type(&verified.function.ty),
     );
-    if verified.unfolding.replace(true) {
+    if let Some(remaining) = verified.diagnostic_budget.get() {
+        if remaining == 0 {
+            verified
+                .diagnostic_cutoffs
+                .borrow_mut()
+                .push(super::property::current_harness_div_guard());
+        } else {
+            verified.diagnostic_budget.set(Some(remaining - 1));
+            unfold_definition(&verified, values, vctx, defs)?;
+        }
         return Ok(Some(result));
     }
+    if verified.unfolding.get() {
+        PENDING_UNFOLDS.with(|pending| {
+            pending.borrow_mut().push(PendingUnfold {
+                verified: Rc::clone(&verified),
+                values,
+                reached: super::property::current_harness_div_guard(),
+            })
+        });
+        return Ok(Some(result));
+    }
+    unfold_definition(&verified, values, vctx, defs)?;
+    Ok(Some(result))
+}
+
+fn unfold_definition(
+    verified: &Rc<VerifiedRecursiveFunction>,
+    values: Vec<smt::SmtValue>,
+    vctx: &super::context::VerifyContext,
+    defs: &defenv::DefEnv,
+) -> Result<(), String> {
+    verified.unfolding.set(true);
     let _guard = UnfoldGuard(&verified.unfolding);
+    let entry = defs
+        .get(&verified.function.name)
+        .ok_or("missing recursive definition")?;
+    let dynamics: Vec<_> = values.iter().map(smt::SmtValue::to_dynamic).collect();
+    let refs: Vec<_> = dynamics.iter().collect();
+    let result = smt::dynamic_to_typed_value(
+        smt::func_decl_apply(&verified.declaration, &refs),
+        &fn_verify::extract_return_type(&verified.function.ty),
+    );
     let mut call_env: HashMap<_, _> = entry
         .params
         .iter()
@@ -113,19 +268,28 @@ pub(super) fn encode_call(
         .collect::<Result<Vec<_>, String>>()?;
     let requirement_refs: Vec<_> = requirements.iter().collect();
     let domain = smt::bool_and(&requirement_refs);
-    let body = encode::encode_pure_expr(&entry.body, &call_env, vctx, defs)?;
+    let body = if verified.diagnostic_budget.get().is_some() {
+        let assumptions = [domain.clone(), super::property::current_harness_div_guard()];
+        let context = encode::PrecheckCtx {
+            fn_requires: &[],
+            extra_assumptions: &assumptions,
+            self_fn: None,
+            self_measures: None,
+        };
+        encode::encode_pure_expr_checked(&entry.body, &call_env, vctx, defs, &context)?
+    } else {
+        encode::encode_pure_expr(&entry.body, &call_env, vctx, defs)?
+    };
     let equation = smt::smt_eq(&result, &body)?;
     fn_verify::push_lambda_axiom(smt::bool_implies(&domain, &equation));
-    // Registration requires proof of termination and the contract. Its
-    // postconditions are therefore available at every call in its domain,
-    // including when one unfolding cannot expose enough of a recursive body.
-    call_env.insert("result".to_owned(), result.clone());
+    // Only proved terminating definitions are registered here.
+    call_env.insert("result".to_owned(), result);
     for postcondition in &verified.function.ensures {
         let postcondition =
             encode::encode_pure_expr(postcondition, &call_env, vctx, defs)?.to_bool()?;
         fn_verify::push_lambda_axiom(smt::bool_implies(&domain, &postcondition));
     }
-    Ok(Some(result))
+    Ok(())
 }
 
 fn function_dependencies(f: &IRFunction) -> HashSet<String> {

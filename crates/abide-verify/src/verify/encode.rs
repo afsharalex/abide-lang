@@ -616,7 +616,33 @@ pub(super) fn encode_pure_expr_inner(
         IRExpr::Index { map, key, ty, .. } => {
             let map_val = encode_pure_expr_inner(map, env, vctx, defs, precheck)?;
             let key_val = encode_pure_expr_inner(key, env, vctx, defs, precheck)?;
-            collections::encode_collection_index(&map_val, &key_val, expr_type(map), ty)
+            let selected = collections::encode_collection_index(&map_val, &key_val, expr_type(map), ty)?;
+            // Ground instances of sequence element domains avoid asking the
+            // solver to discover the index instantiation in every call-domain
+            // or postcondition obligation. Out-of-bounds nth remains arbitrary.
+            if let Some(IRType::Seq { element }) = expr_type(map) {
+                let mut domains = Vec::new();
+                super::harness::append_value_enum_domains(vctx, element, &selected, &mut domains);
+                if !domains.is_empty() {
+                    let length = smt::seq_length(&map_val, element)?;
+                    let in_bounds = smt::bool_and(&[
+                        &smt::int_ge(key_val.as_int()?, &smt::int_lit(0)),
+                        &smt::int_lt(key_val.as_int()?, length.as_int()?),
+                    ]);
+                    let refs: Vec<_> = domains.iter().collect();
+                    super::push_lambda_axiom(smt::bool_implies(&in_bounds, &smt::bool_and(&refs)));
+                }
+            }
+            if let Some(IRType::Map { value, .. }) = expr_type(map) {
+                let mut domains = Vec::new();
+                super::harness::append_value_enum_domains(vctx, value, &selected, &mut domains);
+                if !domains.is_empty() {
+                    let present = smt::map_has(&map_val, &key_val, value)?.to_bool()?;
+                    let refs: Vec<_> = domains.iter().collect();
+                    super::push_lambda_axiom(smt::bool_implies(&present, &smt::bool_and(&refs)));
+                }
+            }
+            Ok(selected)
         }
 
         IRExpr::MapUpdate {
@@ -886,6 +912,48 @@ fn validate_ctor_fields(
 }
 
 fn encode_pure_app(expr: &IRExpr, scope: PureEncodingScope<'_>) -> Result<SmtValue, String> {
+    // Evaluate actual arguments in the caller's context before entering the
+    // callee. Bind their values under fresh names so beta-reduction neither
+    // drops obligations nor moves them beneath the callee's branch guards.
+    if let Some((name, args)) = defenv::decompose_app_chain_public(expr) {
+        if let Some(entry) = scope.defs.get(&name) {
+            if args.len() == entry.params.len() {
+                let mut env = scope.env.clone();
+                let mut variables = Vec::new();
+                for (argument, (_, ty)) in args.iter().zip(&entry.params) {
+                    let value = encode_pure_expr_inner(
+                        argument,
+                        scope.env,
+                        scope.vctx,
+                        scope.defs,
+                        scope.precheck,
+                    )?;
+                    let id = LAMBDA_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let name = format!("$call_argument_{id}");
+                    env.insert(name.clone(), value);
+                    variables.push(IRExpr::Var {
+                        name,
+                        ty: ty.clone(),
+                        span: super::expr_span(argument),
+                    });
+                }
+                let mut call = expr.clone();
+                let mut cursor = &mut call;
+                for variable in variables.into_iter().rev() {
+                    let IRExpr::App { func, arg, .. } = cursor else {
+                        unreachable!("decomposed application retains its arity")
+                    };
+                    **arg = variable;
+                    cursor = func;
+                }
+                return encode_pure_app_values(&call, PureEncodingScope { env: &env, ..scope });
+            }
+        }
+    }
+    encode_pure_app_values(expr, scope)
+}
+
+fn encode_pure_app_values(expr: &IRExpr, scope: PureEncodingScope<'_>) -> Result<SmtValue, String> {
     verify_call_preconditions(expr, scope)?;
     if let Some(value) = encode_recursive_app(expr, scope)? {
         return Ok(value);
@@ -937,7 +1005,9 @@ fn verify_call_preconditions(expr: &IRExpr, scope: PureEncodingScope<'_>) -> Res
         context_bools.push(assumption.clone());
     }
     for pre in &preconditions {
-        let pre_val = encode_pure_expr(pre, scope.env, scope.vctx, scope.defs)?;
+        // Nested calls in a precondition still execute in the caller's
+        // context. In particular, an inlined sequence update needs its bounds.
+        let pre_val = encode_pure_expr_inner(pre, scope.env, scope.vctx, scope.defs, Some(ctx))?;
         let pre_bool = pre_val.to_bool()?;
         let vc_solver = AbideSolver::new();
         super::assert_lambda_axioms_on(&vc_solver);
@@ -945,7 +1015,7 @@ fn verify_call_preconditions(expr: &IRExpr, scope: PureEncodingScope<'_>) -> Res
             vc_solver.assert(ctx_bool);
         }
         vc_solver.assert(smt::bool_not(&pre_bool));
-        if vc_solver.check() != SatResult::Unsat {
+        if super::fn_verify::check_with_fn_domains(&vc_solver) != SatResult::Unsat {
             record_fn_precondition_failure_span(super::expr_span(expr));
             return Err(crate::messages::FN_CALL_PRECONDITION_FAILED.to_owned());
         }
@@ -978,7 +1048,7 @@ fn check_fn_div_well_defined(
         return Ok(());
     };
     vc.assert(is_zero);
-    if vc.check() != SatResult::Unsat {
+    if super::fn_verify::check_with_fn_domains(&vc) != SatResult::Unsat {
         record_fn_precondition_failure_span(span);
         return Err(crate::messages::FN_DIVISION_BY_ZERO.to_owned());
     }
@@ -1786,16 +1856,18 @@ fn encode_pure_guarded(
     scope: PureEncodingScope<'_>,
     guard: &Bool,
 ) -> Result<SmtValue, String> {
-    let Some(ctx) = scope.precheck else {
-        return encode_pure_expr(expr, scope.env, scope.vctx, scope.defs);
-    };
-    let mut assumptions = ctx.extra_assumptions.to_vec();
-    assumptions.push(guard.clone());
-    let guarded = PrecheckCtx {
-        extra_assumptions: &assumptions,
-        ..*ctx
-    };
-    encode_pure_expr_checked(expr, scope.env, scope.vctx, scope.defs, &guarded)
+    super::call_domains::with_guard(guard.clone(), || {
+        let Some(ctx) = scope.precheck else {
+            return encode_pure_expr(expr, scope.env, scope.vctx, scope.defs);
+        };
+        let mut assumptions = ctx.extra_assumptions.to_vec();
+        assumptions.push(guard.clone());
+        let guarded = PrecheckCtx {
+            extra_assumptions: &assumptions,
+            ..*ctx
+        };
+        encode_pure_expr_checked(expr, scope.env, scope.vctx, scope.defs, &guarded)
+    })
 }
 
 // ── Literal, ITE, match ─────────────────────────────────────────────

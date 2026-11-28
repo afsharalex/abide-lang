@@ -238,6 +238,34 @@ integer values. Decoding more than 10,000 value nodes reports an extraction
 error rather than silently truncating the model. This is a reporting resource
 limit, not a bound on the verified input domain.
 
+[Function-domain regressions](../crates/abide/tests/function_domains.rs) cover
+closed enum parameters, record and variant payloads, and nested sequences,
+maps and sets. Invalid enum representations cannot serve as source
+counterexamples. Empty collections and the last declared variant remain valid
+inputs. These checks impose type membership, not a size bound on collections.
+They do not extend the transition-state encoder to unrestricted quantified
+collection domains.
+
+A satisfiable modular verification condition can reflect a weak recursive
+contract or loop invariant rather than an actual program error. The
+[countermodel regressions](../crates/abide/tests/function_countermodels.rs)
+require corroboration before reporting a function counterexample. Diagnostic
+unfolding of already verified recursive definitions is bounded; exhausting it
+leaves `UNPROVABLE`, and finding no violation during that search is never a
+proof. An unproved recursive induction hypothesis or a possibly nonterminating
+loop exit cannot by itself establish a concrete violation. Stronger contracts
+can still be necessary to prove callers.
+
+[Nested sequence updates](../crates/abide/tests/sequence_update_composition.rs)
+retain the caller's index bounds when checking helper preconditions.
+[Eager argument checks](../crates/abide/tests/discarded_arguments.rs) retain
+call-domain and arithmetic-definedness obligations even for arguments unused
+by the callee's result. [Record-update helpers in scenes](../crates/abide/tests/record_helper_scenes.rs)
+preserve lexical bindings and unchanged fields on both solvers.
+[System record execution](../crates/abide/tests/system_record_runtime.rs)
+covers interleaved whole-record and field assignments with consistent trace
+values and atomic reads of the pre-state.
+
 ## VM guarantee coverage
 
 The [owned VM corpus](../crates/abide/tests/fixtures/vm/README.md) pins the source,

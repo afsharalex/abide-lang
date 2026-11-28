@@ -337,7 +337,7 @@ pub fn domain_constraints(
             for field in &entity.fields {
                 for step in 0..=pool.bound {
                     if let Some(value) = pool.field_at(&entity.name, slot, &field.name, step) {
-                        append_product_enum_domains(vctx, &field.ty, value, &mut constraints);
+                        append_enum_domains(vctx, &field.ty, value, &mut constraints, false);
                     }
                 }
             }
@@ -351,11 +351,24 @@ pub fn domain_constraints(
 // Their finite domains must therefore be imposed on projections as well as on
 // top-level fields. Otherwise an arbitrary record can contain a nonexistent
 // variant and generate a spurious counterexample.
-fn append_product_enum_domains(
+pub(super) fn append_value_enum_domains(
     vctx: &VerifyContext,
     ty: &IRType,
     value: &SmtValue,
     constraints: &mut Vec<Bool>,
+) {
+    append_enum_domains(vctx, ty, value, constraints, true);
+}
+
+// Keep the state encoder's established product-domain fragment. Whole-value
+// collection domains are requested at function entry; eagerly quantifying all
+// transition-state collections also obstructs the existing VM temporal gate.
+fn append_enum_domains(
+    vctx: &VerifyContext,
+    ty: &IRType,
+    value: &SmtValue,
+    constraints: &mut Vec<Bool>,
+    collections: bool,
 ) {
     match ty {
         IRType::Enum { name, .. } => {
@@ -364,13 +377,98 @@ fn append_product_enum_domains(
             {
                 constraints.push(smt::int_ge(var, &smt::int_lit(min_id)));
                 constraints.push(smt::int_le(var, &smt::int_lit(max_id)));
+            } else if let Some(sort) = vctx.adt_sorts.get(name).filter(|_| collections) {
+                let IRType::Enum { variants, .. } = ty else {
+                    unreachable!()
+                };
+                for (variant, encoded) in variants.iter().zip(&sort.variants) {
+                    let mut payload_domains = Vec::new();
+                    for (field, accessor) in variant.fields.iter().zip(&encoded.accessors) {
+                        let projected = smt::dynamic_to_typed_value(
+                            smt::func_decl_apply(accessor, &[&value.to_dynamic()]),
+                            &field.ty,
+                        );
+                        append_enum_domains(
+                            vctx,
+                            &field.ty,
+                            &projected,
+                            &mut payload_domains,
+                            collections,
+                        );
+                    }
+                    if !payload_domains.is_empty() {
+                        let active = smt::func_decl_apply(&encoded.tester, &[&value.to_dynamic()]);
+                        let active =
+                            smt::dynamic_as_bool(&active).expect("boolean constructor tester");
+                        let refs: Vec<_> = payload_domains.iter().collect();
+                        constraints.push(smt::bool_implies(&active, &smt::bool_and(&refs)));
+                    }
+                }
+            }
+        }
+        IRType::Map {
+            key,
+            value: value_ty,
+        } if collections => {
+            let index = smt::dynamic_fresh("enum_map_key", &smt::ir_type_to_sort(key));
+            let key_value = smt::dynamic_to_typed_value(index.clone(), key);
+            let selected = smt::map_lookup(value, &key_value, value_ty).expect("typed map lookup");
+            let mut domains = Vec::new();
+            append_enum_domains(vctx, key, &key_value, &mut domains, collections);
+            append_enum_domains(vctx, value_ty, &selected, &mut domains, collections);
+            if !domains.is_empty() {
+                let present = smt::map_has(value, &key_value, value_ty)
+                    .expect("typed map membership")
+                    .to_bool()
+                    .expect("boolean map membership");
+                let refs: Vec<_> = domains.iter().collect();
+                constraints.push(smt::forall(
+                    &[&index],
+                    &smt::bool_implies(&present, &smt::bool_and(&refs)),
+                ));
+            }
+        }
+        IRType::Set { element } if collections => {
+            let member = smt::dynamic_fresh("enum_set_member", &smt::ir_type_to_sort(element));
+            let member_value = smt::dynamic_to_typed_value(member.clone(), element);
+            let mut domains = Vec::new();
+            append_enum_domains(vctx, element, &member_value, &mut domains, collections);
+            if !domains.is_empty() {
+                let selected = value.as_array().expect("typed set array").select(&member);
+                let present = smt::dynamic_as_bool(&selected).expect("boolean set membership");
+                let refs: Vec<_> = domains.iter().collect();
+                constraints.push(smt::forall(
+                    &[&member],
+                    &smt::bool_implies(&present, &smt::bool_and(&refs)),
+                ));
+            }
+        }
+        IRType::Seq { element } if collections => {
+            let index = smt::dynamic_fresh("enum_domain_index", &smt::sort_int());
+            let index_value = smt::dynamic_to_typed_value(index.clone(), &IRType::Int);
+            let projected = smt::seq_index(value, &index_value, element)
+                .expect("sequence value must retain its declared element sort");
+            let mut element_domains = Vec::new();
+            append_enum_domains(vctx, element, &projected, &mut element_domains, collections);
+            if !element_domains.is_empty() {
+                let length = smt::seq_length(value, element).expect("sequence length");
+                let index_int = index_value.as_int().expect("integer sequence index");
+                let in_bounds = smt::bool_and(&[
+                    &smt::int_ge(index_int, &smt::int_lit(0)),
+                    &smt::int_lt(index_int, length.as_int().expect("integer length")),
+                ]);
+                let refs: Vec<_> = element_domains.iter().collect();
+                constraints.push(smt::forall(
+                    &[&index],
+                    &smt::bool_implies(&in_bounds, &smt::bool_and(&refs)),
+                ));
             }
         }
         IRType::Record { fields, .. } => {
             for field in fields {
                 let projected = smt::record_field(value, ty, &field.name)
                     .expect("record state field must retain its declared sort");
-                append_product_enum_domains(vctx, &field.ty, &projected, constraints);
+                append_enum_domains(vctx, &field.ty, &projected, constraints, collections);
             }
         }
         IRType::Tuple { elements } => {
@@ -383,11 +481,11 @@ fn append_product_enum_domains(
                     ),
                     element,
                 );
-                append_product_enum_domains(vctx, element, &projected, constraints);
+                append_enum_domains(vctx, element, &projected, constraints, collections);
             }
         }
         IRType::Refinement { base, .. } => {
-            append_product_enum_domains(vctx, base, value, constraints)
+            append_enum_domains(vctx, base, value, constraints, collections)
         }
         _ => {}
     }

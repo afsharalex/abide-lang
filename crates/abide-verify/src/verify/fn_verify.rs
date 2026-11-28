@@ -32,6 +32,27 @@ thread_local! {
     static RECURSIVE_CALL_CONSTRAINTS: RefCell<Vec<Bool>> =
         const { RefCell::new(Vec::new()) };
     static FN_SOLVER_TIMEOUT_MS: Cell<u64> = const { Cell::new(0) };
+    static FN_TYPE_DOMAINS: RefCell<Vec<Bool>> = const { RefCell::new(Vec::new()) };
+    static PARTIAL_LOOP_REACH: RefCell<Vec<Bool>> = const { RefCell::new(Vec::new()) };
+    static SELF_CALL_REACH: RefCell<Vec<Bool>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Try the larger SMT domain first: UNSAT there is also a proof over source
+/// values. Only a non-proof needs the full typed domain (which may quantify
+/// over sequence indices). Never publish an unconstrained SAT countermodel.
+pub(super) fn check_with_fn_domains(solver: &AbideSolver) -> SatResult {
+    let first = solver.check();
+    if first == SatResult::Unsat {
+        return first;
+    }
+    let domains = FN_TYPE_DOMAINS.with(|domains| domains.borrow().clone());
+    if domains.is_empty() {
+        return first;
+    }
+    for domain in domains {
+        solver.assert(domain);
+    }
+    solver.check()
 }
 
 pub(super) fn push_recursive_call_constraint(c: Bool) {
@@ -163,6 +184,35 @@ impl Drop for FunctionProofFacts {
     fn drop(&mut self) {
         clear_lambda_axioms();
         take_recursive_call_constraints();
+        FN_TYPE_DOMAINS.with(|domains| domains.borrow_mut().clear());
+        super::recursive::clear_pending_unfolds();
+        PARTIAL_LOOP_REACH.with(|guards| guards.borrow_mut().clear());
+        SELF_CALL_REACH.with(|guards| guards.borrow_mut().clear());
+    }
+}
+
+// Definitions and induction hypotheses created for arbitrary loop-iteration
+// states belong to those side obligations. Re-encoding the post-loop invariant
+// supplies the facts needed by the enclosing contract, without unrelated VCs.
+struct LoopProofFacts {
+    lambdas: Vec<Bool>,
+    recursive: Vec<Bool>,
+}
+
+impl LoopProofFacts {
+    fn enter() -> Self {
+        Self {
+            lambdas: clone_lambda_axioms(),
+            recursive: RECURSIVE_CALL_CONSTRAINTS.with(|facts| facts.borrow().clone()),
+        }
+    }
+}
+
+impl Drop for LoopProofFacts {
+    fn drop(&mut self) {
+        LAMBDA_AXIOMS.with(|facts| *facts.borrow_mut() = std::mem::take(&mut self.lambdas));
+        RECURSIVE_CALL_CONSTRAINTS
+            .with(|facts| *facts.borrow_mut() = std::mem::take(&mut self.recursive));
     }
 }
 
@@ -257,6 +307,7 @@ pub(super) fn verify_fn_contracts(
 
         clear_lambda_axioms();
         take_recursive_call_constraints();
+        FN_TYPE_DOMAINS.with(|domains| domains.borrow_mut().clear());
 
         // Functions with postconditions check domain/decrease and guarded
         // recursive hypotheses jointly in the body VC below. Termination-only
@@ -419,6 +470,9 @@ pub(super) fn verify_single_fn_contract(
     clear_fn_precondition_failure_span();
     take_recursive_call_constraints();
     let _proof_facts = FunctionProofFacts;
+    super::recursive::clear_pending_unfolds();
+    PARTIAL_LOOP_REACH.with(|guards| guards.borrow_mut().clear());
+    SELF_CALL_REACH.with(|guards| guards.borrow_mut().clear());
 
     // Uncurry the function to get params and body
     let entry = defs.get(&func.name).ok_or_else(|| {
@@ -430,12 +484,16 @@ pub(super) fn verify_single_fn_contract(
 
     // Create Z3 variables for each parameter (using vctx for ADT-encoded enums)
     let mut env: HashMap<String, SmtValue> = HashMap::new();
+    let mut domains = Vec::new();
     for (name, ty) in params {
         let var = make_z3_var_ctx(name, ty, Some(vctx)).map_err(FnContractError::EncodingError)?;
+        super::harness::append_value_enum_domains(vctx, ty, &var, &mut domains);
         env.insert(name.clone(), var);
     }
+    FN_TYPE_DOMAINS.with(|slot| *slot.borrow_mut() = domains);
+    let entry_env = env.clone();
 
-    // Freeze requires in the entry environment: parameters may later mutate.
+    // Freeze type domains and requires before parameters can mutate.
     let mut entry_assumptions = Vec::new();
     for req in &func.requires {
         let req_val =
@@ -533,7 +591,6 @@ pub(super) fn verify_single_fn_contract(
 
     let ensures_refs: Vec<&Bool> = ensures_bools.iter().collect();
     let all_ensures = smt::bool_and(&ensures_refs);
-    solver.assert(smt::bool_not(&all_ensures));
 
     // Assert lambda definitional axioms AFTER all encoding (body + ensures).
     // Lambdas may appear in either body or ensures; all their axioms must be
@@ -542,32 +599,314 @@ pub(super) fn verify_single_fn_contract(
         solver.assert(axiom);
     }
 
-    // Check
-    match solver.check() {
-        SatResult::Unsat => Ok(()), // Proved: no counterexample exists
-        SatResult::Sat => {
-            // Extract counterexample
-            let model = solver.get_model().ok_or_else(|| {
-                FnContractError::EncodingError(
-                    "solver reported sat but did not provide a model".to_owned(),
-                )
-            })?;
-            let mut ce = Vec::new();
-            for (name, ty) in params {
-                let val = env.get(name).ok_or_else(|| {
-                    FnContractError::EncodingError(format!(
-                        "missing parameter `{name}` in function contract environment"
-                    ))
-                })?;
-                let val_str = extract_model_value(&model, val, &vctx.variants, ty)
-                    .map_err(FnContractError::EncodingError)?;
-                ce.push((name.clone(), val_str));
-            }
-            Err(FnContractError::Counterexample(ce))
+    let mut unfold_budget = 16;
+    let mut last_error = None;
+    let mut probes = Vec::new();
+    for (name, ty) in params {
+        append_counterexample_probes(ty, &entry_env[name], &mut probes)?;
+    }
+    // The first query covers the full domain. Later probes diversify witness
+    // search only; their UNSAT results can never establish a proof.
+    for attempt in 0..=probes.len().min(8) {
+        solver.push();
+        if attempt > 0 {
+            solver.assert(&probes[attempt - 1]);
         }
-        SatResult::Unknown(_) => Err(FnContractError::EncodingError(
-            "solver returned unknown (timeout or incomplete theory)".to_owned(),
-        )),
+        solver.assert(smt::bool_not(&all_ensures));
+        match check_with_fn_domains(&solver) {
+            SatResult::Unsat if attempt == 0 => return Ok(()),
+            SatResult::Unsat => {
+                solver.pop();
+                continue;
+            }
+            SatResult::Sat => {
+                let model = solver.get_model().ok_or_else(|| {
+                    FnContractError::EncodingError(
+                        "solver reported sat but did not provide a model".to_owned(),
+                    )
+                })?;
+                let mut ce = Vec::new();
+                let mut input_values = Vec::new();
+                let mut concrete_env = HashMap::new();
+                for (name, ty) in params {
+                    let val = entry_env.get(name).ok_or_else(|| {
+                        FnContractError::EncodingError(format!(
+                            "missing parameter `{name}` in function contract environment"
+                        ))
+                    })?;
+                    let val_str = extract_model_value(&model, val, &vctx.variants, ty)?;
+                    let value = val.to_dynamic();
+                    let concrete = model.eval(&value, true).ok_or_else(|| {
+                        FnContractError::EncodingError(
+                            "could not fix countermodel input".to_owned(),
+                        )
+                    })?;
+                    concrete_env.insert(
+                        name.clone(),
+                        smt::dynamic_to_typed_value(concrete.clone(), ty),
+                    );
+                    input_values.push(smt::dynamic_eq(&value, &concrete));
+                    ce.push((name.clone(), val_str));
+                }
+                solver.pop();
+                if !SELF_CALL_REACH.with(|guards| guards.borrow().is_empty()) {
+                    match validate_recursive_countermodel(func, concrete_env, vctx, defs) {
+                        Ok(true) => return Err(FnContractError::Counterexample(ce)),
+                        Ok(false) => {
+                            last_error = Some(FnContractError::EncodingError(
+                                "abstract induction countermodel has no confirmed body execution"
+                                    .to_owned(),
+                            ))
+                        }
+                        Err(error) => last_error = Some(error),
+                    }
+                    continue;
+                }
+                // If every completion at every input violates, the typed SAT
+                // model already witnesses failure. Avoid pinning array models
+                // with solver-specific as-array terms in this common case.
+                if PARTIAL_LOOP_REACH.with(|guards| guards.borrow().is_empty())
+                    && SELF_CALL_REACH.with(|guards| guards.borrow().is_empty())
+                {
+                    // This optional shortcut must not consume the command's
+                    // entire budget before fixed-input diagnostics can run.
+                    let timeout = FN_SOLVER_TIMEOUT_MS.with(Cell::get);
+                    solver.set_timeout(if timeout == 0 { 100 } else { timeout.min(100) });
+                    solver.push();
+                    solver.assert(&all_ensures);
+                    let all_violate = solver.check() == SatResult::Unsat;
+                    solver.pop();
+                    solver.set_timeout(timeout);
+                    if all_violate {
+                        return Err(FnContractError::Counterexample(ce));
+                    }
+                }
+                // Fix source inputs, never abstract results or loop post-states.
+                solver.push();
+                for input in input_values {
+                    solver.assert(input);
+                }
+                let confirmed =
+                    validate_countermodel(&solver, &all_ensures, vctx, defs, &mut unfold_budget);
+                solver.pop();
+                match confirmed {
+                    Ok(true) => return Err(FnContractError::Counterexample(ce)),
+                    Ok(false) => {}
+                    Err(error) => last_error = Some(error),
+                }
+                // A spurious input may hide a real violation at a different
+                // input. Try the next structural probe. Keep potentially costly
+                // ground definitions inside validation of a fixed input.
+            }
+            SatResult::Unknown(_) => {
+                solver.pop();
+                last_error = Some(FnContractError::EncodingError(
+                    "solver returned unknown (timeout or incomplete theory)".to_owned(),
+                ));
+            }
+        }
+    }
+    Err(last_error.unwrap_or_else(|| {
+        FnContractError::EncodingError(
+            "abstract countermodels remained inconclusive after bounded diagnostic search"
+                .to_owned(),
+        )
+    }))
+}
+
+/// Small structural witness probes help escape abstract models that keep
+/// choosing empty inputs. They only guide counterexample search, never proofs.
+fn append_counterexample_probes(
+    ty: &crate::ir::types::IRType,
+    value: &SmtValue,
+    probes: &mut Vec<Bool>,
+) -> Result<(), String> {
+    use crate::ir::types::IRType;
+    match ty {
+        IRType::Int => probes.push(smt::int_eq(value.as_int()?, &smt::int_lit(0))),
+        IRType::Seq { element } => {
+            let length = smt::seq_length(value, element)?;
+            probes.push(smt::int_eq(length.as_int()?, &smt::int_lit(1)));
+        }
+        IRType::Map {
+            key,
+            value: element,
+        } => {
+            let empty = SmtValue::Array(smt::const_array(
+                &smt::ir_type_to_sort(key),
+                &smt::map_none_dynamic(element),
+            ));
+            probes.push(smt::smt_eq(value, &empty)?);
+            let k = smt::dynamic_to_typed_value(
+                smt::dynamic_fresh("diagnostic_key", &smt::ir_type_to_sort(key)),
+                key,
+            );
+            let v = smt::dynamic_to_typed_value(
+                smt::dynamic_fresh("diagnostic_value", &smt::ir_type_to_sort(element)),
+                element,
+            );
+            let singleton = smt::map_store(&empty, &k, &v, element)?;
+            probes.push(smt::smt_eq(value, &singleton)?);
+        }
+        IRType::Set { element } => {
+            let empty = smt::const_array(
+                &smt::ir_type_to_sort(element),
+                &smt::bool_to_dynamic(&smt::bool_const(false)),
+            );
+            probes.push(smt::array_eq(value.as_array()?, &empty));
+            let member = smt::dynamic_fresh("diagnostic_member", &smt::ir_type_to_sort(element));
+            let singleton = empty.store(&member, &smt::bool_to_dynamic(&smt::bool_const(true)));
+            probes.push(smt::array_eq(value.as_array()?, &singleton));
+        }
+        IRType::Record { fields, .. } => {
+            for field in fields.iter().rev() {
+                append_counterexample_probes(
+                    &field.ty,
+                    &smt::record_field(value, ty, &field.name)?,
+                    probes,
+                )?;
+            }
+        }
+        IRType::Refinement { base, .. } => append_counterexample_probes(base, value, probes)?,
+        _ => {}
+    }
+    Ok(())
+}
+
+fn validate_recursive_countermodel(
+    func: &IRFunction,
+    mut env: HashMap<String, SmtValue>,
+    vctx: &VerifyContext,
+    defs: &defenv::DefEnv,
+) -> Result<bool, FnContractError> {
+    // Discard the original induction hypotheses in this separate query. All
+    // facts and diagnostic calls are restored on return, including on errors.
+    let _facts = LoopProofFacts::enter();
+    let _calls = super::recursive::isolate_countermodel_calls();
+    clear_lambda_axioms();
+    take_recursive_call_constraints();
+    let (local, definition) = super::recursive::diagnostic_copy(func, defs);
+    let entry = local.get(&func.name).expect("function definition exists");
+    let assumptions = func
+        .requires
+        .iter()
+        .map(|req| encode_pure_expr(req, &env, vctx, &local)?.to_bool())
+        .collect::<Result<Vec<_>, String>>()?;
+    let context = PrecheckCtx {
+        fn_requires: &[],
+        extra_assumptions: &assumptions,
+        self_fn: None,
+        self_measures: None,
+    };
+    let result = encode_pure_expr_checked(&entry.body, &env, vctx, &local, &context)?;
+    env.insert("result".to_owned(), result);
+    let ensures = func
+        .ensures
+        .iter()
+        .map(|ens| encode_pure_expr_checked(ens, &env, vctx, &local, &context)?.to_bool())
+        .collect::<Result<Vec<_>, String>>()?;
+    let ensures = smt::bool_and(&ensures.iter().collect::<Vec<_>>());
+    let solver = new_timed_solver();
+    for assumption in assumptions {
+        solver.assert(assumption);
+    }
+    assert_lambda_axioms_on(&solver);
+    let cutoffs = super::recursive::diagnostic_cutoffs(&definition);
+    solver.push();
+    solver.assert(smt::bool_or(&cutoffs.iter().collect::<Vec<_>>()));
+    let complete = solver.check() == SatResult::Unsat;
+    solver.pop();
+    if !complete {
+        return Ok(false);
+    }
+    solver.push();
+    solver.assert(smt::bool_not(&ensures));
+    let violation = solver.check() == SatResult::Sat;
+    solver.pop();
+    if !violation {
+        return Ok(false);
+    }
+    solver.assert(ensures);
+    Ok(solver.check() == SatResult::Unsat)
+}
+
+fn validate_countermodel(
+    solver: &AbideSolver,
+    ensures: &Bool,
+    vctx: &VerifyContext,
+    defs: &defenv::DefEnv,
+    unfold_budget: &mut usize,
+) -> Result<bool, FnContractError> {
+    let timeout = FN_SOLVER_TIMEOUT_MS.with(Cell::get);
+    solver.set_timeout(if timeout == 0 { 500 } else { timeout.min(500) });
+    // The caller pins every parameter to a value from a model that already
+    // satisfies the full typed domain. Reasserting quantified entry domains
+    // here is redundant and can obstruct ground countermodel validation.
+    assert_lambda_axioms_on(solver);
+    loop {
+        // Exact equations can remove a spurious candidate. Check that this
+        // fixed input still has a violating completion before testing whether
+        // every completion violates. Disappearance is not a universal proof.
+        solver.push();
+        solver.assert(smt::bool_not(ensures));
+        let negative = solver.check();
+        let calls = if negative == SatResult::Sat {
+            let model = solver.get_model().ok_or_else(|| {
+                FnContractError::EncodingError("missing countermodel during validation".to_owned())
+            })?;
+            super::recursive::ground_countermodel_calls(&model, defs)?
+        } else {
+            solver.pop();
+            return if negative == SatResult::Unsat {
+                Ok(false)
+            } else {
+                Err(FnContractError::EncodingError(
+                    "abstract countermodel validation returned unknown".to_owned(),
+                ))
+            };
+        };
+        solver.pop();
+        solver.push();
+        solver.assert(ensures);
+        let positive = solver.check();
+        solver.pop();
+        if positive == SatResult::Unsat {
+            // A possibly nonterminating loop need not reach any abstract exit.
+            // Confirm that every such loop is unreachable at these inputs.
+            let partial_loops = PARTIAL_LOOP_REACH.with(|guards| guards.borrow().clone());
+            for guard in partial_loops {
+                solver.push();
+                solver.assert(guard);
+                let reached = solver.check();
+                solver.pop();
+                if reached != SatResult::Unsat {
+                    return Err(FnContractError::EncodingError(
+                        "abstract loop exit is not a confirmed counterexample: loop termination is unproved".to_owned(),
+                    ));
+                }
+            }
+            let self_calls = SELF_CALL_REACH.with(|guards| guards.borrow().clone());
+            for guard in self_calls {
+                solver.push();
+                solver.assert(guard);
+                let reached = solver.check();
+                solver.pop();
+                if reached != SatResult::Unsat {
+                    return Err(FnContractError::EncodingError(
+                        "abstract induction countermodel is not a confirmed violation: the recursive self-contract is still unproved".to_owned(),
+                    ));
+                }
+            }
+            return Ok(true);
+        }
+        if !matches!(positive, SatResult::Sat)
+            || !super::recursive::refine_countermodel(calls, vctx, defs, unfold_budget)?
+        {
+            return Err(FnContractError::EncodingError(
+                "abstract countermodel is inconclusive: these inputs may permit the postcondition; strengthen recursive contracts or loop invariants (diagnostic unfolding is bounded)".to_owned(),
+            ));
+        }
+        assert_lambda_axioms_on(solver);
     }
 }
 
@@ -748,7 +1087,7 @@ pub(super) fn encode_fn_body(
             vc_solver.assert(smt::bool_not(&assert_bool));
             assert_lambda_axioms_on(&vc_solver);
 
-            match vc_solver.check() {
+            match check_with_fn_domains(&vc_solver) {
                 SatResult::Unsat => {
                     // Proved: assertion holds. Make it available as a fact.
                     solver_constraints.push(assert_bool);
@@ -823,6 +1162,14 @@ fn encode_while_hoare(
         ctx.loop_vc(),
     )?;
 
+    if decreases.as_ref().is_none_or(|dec| dec.star) {
+        let condition = encode_pure_expr(cond, env, ctx.vctx, ctx.defs)?.to_bool()?;
+        let mut path = ctx.extra_assumptions.to_vec();
+        path.push(condition);
+        let refs: Vec<_> = path.iter().collect();
+        PARTIAL_LOOP_REACH.with(|guards| guards.borrow_mut().push(smt::bool_and(&refs)));
+    }
+
     // ── Step 3: Post-loop abstraction ───────────────────────────────
     // Create fresh Z3 variables for all modified variables.
     // Assert invariant ∧ ¬cond on the main solver.
@@ -871,6 +1218,8 @@ fn verify_loop_conditions(
     env: &HashMap<String, SmtValue>,
     ctx: LoopVcCtx<'_>,
 ) -> Result<(), FnContractError> {
+    let _countermodel_scope = super::recursive::isolate_countermodel_calls();
+    let _loop_facts = LoopProofFacts::enter();
     if invariants.is_empty() {
         return Err(FnContractError::EncodingError(
             crate::messages::FN_LOOP_NO_INVARIANT.to_owned(),
@@ -936,7 +1285,7 @@ fn verify_loop_init(
     // Assert lambda axioms after all encoding (invariants may contain lambdas)
     assert_lambda_axioms_on(&vc_solver);
 
-    match vc_solver.check() {
+    match check_with_fn_domains(&vc_solver) {
         SatResult::Unsat => Ok(()),
         SatResult::Sat | SatResult::Unknown(_) => Err(FnContractError::spanned(
             crate::messages::FN_LOOP_INIT_FAILED,
@@ -1045,7 +1394,7 @@ fn verify_loop_preservation(
     // Assert lambda axioms after all encoding
     assert_lambda_axioms_on(&vc_solver);
 
-    match vc_solver.check() {
+    match check_with_fn_domains(&vc_solver) {
         SatResult::Unsat => Ok(()),
         SatResult::Sat | SatResult::Unknown(_) => Err(FnContractError::spanned(
             crate::messages::FN_LOOP_PRESERVATION_FAILED,
@@ -1189,7 +1538,7 @@ fn verify_loop_termination(
     // Assert lambda axioms after all encoding
     assert_lambda_axioms_on(&vc_solver);
 
-    match vc_solver.check() {
+    match check_with_fn_domains(&vc_solver) {
         SatResult::Unsat => Ok(()),
         SatResult::Sat | SatResult::Unknown(_) => Err(FnContractError::spanned(
             crate::messages::FN_LOOP_TERMINATION_FAILED,
@@ -1419,7 +1768,7 @@ fn execute_loop_body(
             vc_solver.assert(smt::bool_not(&assert_bool));
             assert_lambda_axioms_on(&vc_solver);
 
-            match vc_solver.check() {
+            match check_with_fn_domains(&vc_solver) {
                 SatResult::Unsat => {
                     // Proved: assertion holds in loop body. Make available as fact.
                     constraints.push(assert_bool);
@@ -1577,7 +1926,7 @@ pub(super) fn encode_recursive_self_call(
             solver.assert(fact);
         }
         solver.assert(smt::bool_not(&obligation));
-        if solver.check() != SatResult::Unsat {
+        if check_with_fn_domains(&solver) != SatResult::Unsat {
             return Err(message.to_owned());
         }
     }
@@ -1589,6 +1938,7 @@ pub(super) fn encode_recursive_self_call(
     )?;
     call_env.insert("result".to_owned(), result.clone());
     let reached = smt::bool_and(&context.iter().collect::<Vec<_>>());
+    SELF_CALL_REACH.with(|guards| guards.borrow_mut().push(reached.clone()));
     for postcondition in &self_fn.ensures {
         let postcondition =
             encode_pure_expr(postcondition, &call_env, scope.vctx, scope.defs)?.to_bool()?;
@@ -1642,12 +1992,18 @@ fn verify_fn_termination(
         .ok_or_else(|| format!("function '{}' not found in DefEnv", func.name))?;
     let params = &entry.params;
 
-    // Create Z3 variables for each parameter
+    // Termination is checked over the same typed input domain as contracts.
+    let _proof_facts = FunctionProofFacts;
     let mut env: HashMap<String, SmtValue> = HashMap::new();
+    let mut domains = Vec::new();
+    let mut requires_bools = Vec::new();
     for (name, ty) in params {
-        let var = make_z3_var(name, ty)?;
+        let var = make_z3_var_ctx(name, ty, Some(vctx))?;
+        super::harness::append_value_enum_domains(vctx, ty, &var, &mut domains);
         env.insert(name.clone(), var);
     }
+
+    FN_TYPE_DOMAINS.with(|slot| *slot.borrow_mut() = domains);
 
     // Find all recursive call sites with their path conditions
     // call_sites: (path_conditions, actual_args, env_at_call_site)
@@ -1668,8 +2024,7 @@ fn verify_fn_termination(
         return Ok(()); // no recursive calls — trivially terminating
     }
 
-    // Encode fn requires as Bool values
-    let mut requires_bools: Vec<Bool> = Vec::new();
+    // Add explicit preconditions to the typed input domain.
     for req in &func.requires {
         let req_val = encode_pure_expr(req, &env, vctx, defs)?;
         requires_bools.push(req_val.to_bool()?);
@@ -1725,7 +2080,7 @@ fn verify_fn_termination(
             let callee_refs: Vec<&Bool> = callee_requires_bools.iter().collect();
             let all_callee_req = smt::bool_and(&callee_refs);
             vc_solver.assert(smt::bool_not(&all_callee_req));
-            if vc_solver.check() != SatResult::Unsat {
+            if check_with_fn_domains(&vc_solver) != SatResult::Unsat {
                 return Err(FnContractError::spanned(
                     crate::messages::FN_CALL_PRECONDITION_FAILED,
                     *call_span,
@@ -1775,7 +2130,7 @@ fn verify_fn_termination(
                 vc_solver.assert(smt::bool_not(&lex_ok));
             }
 
-            match vc_solver.check() {
+            match check_with_fn_domains(&vc_solver) {
                 SatResult::Unsat => {}
                 _ => {
                     return Err(FnContractError::spanned(
@@ -2084,6 +2439,205 @@ mod fn_contract_residual_mutation_tests {
             lemmas: vec![],
             scenes: vec![],
         }
+    }
+
+    #[test]
+    fn function_entry_preserves_nested_enum_domains_without_excluding_variants() {
+        let ir = super::super::tests::lower_source_file(
+            "enum_domain.ab",
+            "enum Earlier = X | Y\nenum Page = A | B | C\n\
+             struct Cell { page: Page }\n\
+             fn valid(xs: Seq<Cell>): bool requires #xs > 0 ensures result\n\
+             { xs[0].page == @A or xs[0].page == @B or xs[0].page == @C }\n\
+             fn invalid(p: Page): bool requires p == @C ensures result { p == @A }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let valid = ir.functions.iter().find(|f| f.name == "valid").unwrap();
+        assert!(verify_single_fn_contract(valid, &vctx, &defs).is_ok());
+        let invalid = ir.functions.iter().find(|f| f.name == "invalid").unwrap();
+        assert!(matches!(
+            verify_single_fn_contract(invalid, &vctx, &defs),
+            Err(FnContractError::Counterexample(_))
+        ));
+    }
+
+    #[test]
+    fn modular_countermodels_do_not_claim_concrete_contract_violations() {
+        let ir = super::super::tests::lower_source_file(
+            "modular_countermodel.ab",
+            "fn countup(n: int): int requires n >= 0 ensures result >= 0 decreases n\n\
+             { if n == 0 { 0 } else { countup(n - 1) + 1 } }\n\
+             fn two(): int ensures result == 2 { countup(2) }\n\
+             fn bad(): int ensures result < 0 { countup(2) }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let mut results = Vec::new();
+        verify_fn_contracts(
+            &ir,
+            &vctx,
+            &defs,
+            &VerifyConfig::default(),
+            None,
+            &mut |r| results.push(r),
+        );
+        assert!(
+            results.iter().any(|r| matches!(r,
+            VerificationResult::Unprovable { name, .. } if name == "fn_two")),
+            "{results:?}"
+        );
+        assert!(
+            results.iter().any(|r| matches!(r,
+            VerificationResult::FnContractFailed { name, .. } if name == "bad")),
+            "{results:?}"
+        );
+    }
+
+    #[test]
+    fn partial_loop_exit_is_not_a_concrete_counterexample() {
+        let ir = super::super::tests::lower_source_file(
+            "partial_loop.ab",
+            "fn spins(): int ensures result == 0 { var n = 0\n\
+             while n == 0 invariant n >= 0 { n = n }\n n }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        assert!(matches!(
+            verify_single_fn_contract(&ir.functions[0], &vctx, &defs),
+            Err(FnContractError::EncodingError(_))
+        ));
+    }
+
+    #[test]
+    fn nested_update_call_preconditions_keep_the_calling_context() {
+        let ir = super::super::tests::lower_source_file(
+            "nested_updates.ab",
+            "fn put(xs: Seq<int>, i: int, v: int): Seq<int> requires i >= 0 and i < #xs\n\
+             ensures #result == #xs { xs[i := v] }\n\
+             fn retry(xs: Seq<int>, i: int, v: int): Seq<int> requires i >= 0 and i < #xs\n\
+             ensures #result == #xs and result[i] == v { put(put(xs, i, v), i, v) }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let retry = ir.functions.iter().find(|f| f.name == "retry").unwrap();
+        assert!(verify_single_fn_contract(retry, &vctx, &defs).is_ok());
+    }
+
+    #[test]
+    fn map_parameter_enum_domain_excludes_impossible_payloads() {
+        let ir = super::super::tests::lower_source_file(
+            "map_domain.ab",
+            "enum Page = A | B | C\n\
+             fn valid(m: Map<int, Page>): bool requires Map::has(m, 0) ensures result\n\
+             { m[0] == @A or m[0] == @B or m[0] == @C }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        assert!(verify_single_fn_contract(&ir.functions[0], &vctx, &defs).is_ok());
+    }
+
+    #[test]
+    fn induction_counterexample_does_not_assume_an_unproved_self_contract() {
+        let ir = super::super::tests::lower_source_file("induction_model.ab",
+            "fn f(n: int): int requires n >= 0 ensures result == 0 decreases n { if n == 0 { 1 } else { f(n - 1) - 1 } }");
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let Err(FnContractError::Counterexample(values)) =
+            verify_single_fn_contract(&ir.functions[0], &vctx, &defs)
+        else {
+            panic!("find the real base-case counterexample");
+        };
+        let n: i64 = values[0].1.parse().unwrap();
+        assert_ne!(1 - n, 0, "reported a non-violating input: {values:?}");
+    }
+
+    #[test]
+    fn recursive_step_mutation_retains_a_real_counterexample() {
+        let ir = super::super::tests::lower_source_file(
+            "recursive_step.ab",
+            "fn identity(n: int): int requires n >= 0 ensures result == n decreases n { if n == 0 { 0 } else { 2 + identity(n - 1) } }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let Err(FnContractError::Counterexample(values)) =
+            verify_single_fn_contract(&ir.functions[0], &vctx, &defs)
+        else {
+            panic!("find a real recursive-step counterexample");
+        };
+        let n: i64 = values[0].1.parse().unwrap();
+        assert!(n > 0, "base case is not a violation: {values:?}");
+    }
+
+    #[test]
+    fn recursive_diagnostic_requires_complete_defined_execution() {
+        let ir = super::super::tests::lower_source_file(
+            "diagnostic_cutoff.ab",
+            "fn forever(n: int): int ensures result == 1 decreases n { 0 * forever(n) }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        assert!(matches!(
+            validate_recursive_countermodel(
+                &ir.functions[0],
+                HashMap::from([("n".to_owned(), smt::int_val(0))]),
+                &vctx,
+                &defs,
+            ),
+            Ok(false)
+        ));
+        assert!(
+            defs.recursive_functions.borrow().is_empty(),
+            "diagnostics published a contract"
+        );
+        let ir = super::super::tests::lower_source_file(
+            "diagnostic_undefined.ab",
+            "fn undefined(n: int): int requires n >= 0 ensures result == 1 decreases n { if n == 0 { 1 / n } else { undefined(n - 1) } }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        assert!(validate_recursive_countermodel(
+            &ir.functions[0],
+            HashMap::from([("n".to_owned(), smt::int_val(1))]),
+            &vctx,
+            &defs,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn unused_actual_argument_retains_its_call_preconditions() {
+        let ir = super::super::tests::lower_source_file(
+            "unused_argument.ab",
+            "fn put(xs: Seq<int>, i: int): Seq<int> requires i >= 0 and i < #xs { xs[i := 1] }\n\
+             fn ignore(xs: Seq<int>): int { 0 }\n\
+             fn bad(xs: Seq<int>): int ensures result == 0 { ignore(put(xs, #xs)) }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let bad = ir.functions.iter().find(|f| f.name == "bad").unwrap();
+        assert!(matches!(
+            verify_single_fn_contract(bad, &vctx, &defs),
+            Err(FnContractError::EncodingError(_))
+                | Err(FnContractError::SpannedEncodingError { .. })
+        ));
+    }
+
+    #[test]
+    fn eager_argument_is_checked_before_the_callee_branch() {
+        let ir = super::super::tests::lower_source_file(
+            "branch_argument.ab",
+            "fn select_value(n: int, flag: bool): int { if flag { n } else { 0 } }\n\
+             fn bad(d: int): int requires d == 0 ensures result == 0 { select_value(1 / d, false) }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let bad = ir.functions.iter().find(|f| f.name == "bad").unwrap();
+        assert!(matches!(
+            verify_single_fn_contract(bad, &vctx, &defs),
+            Err(FnContractError::EncodingError(_))
+                | Err(FnContractError::SpannedEncodingError { .. })
+        ));
     }
 
     #[test]
@@ -2503,7 +3057,7 @@ mod fn_contract_residual_mutation_tests {
             solver.assert(smt::bool_not(
                 &smt::smt_eq(&env["outer"], &smt::int_val(7)).unwrap(),
             ));
-            assert_eq!(solver.check(), SatResult::Unsat);
+            assert_eq!(check_with_fn_domains(&solver), SatResult::Unsat);
         }
     }
 
@@ -2573,7 +3127,7 @@ mod fn_contract_residual_mutation_tests {
             let actual = encode_pure_expr(&args[0], call_env, &vctx, &defs).unwrap();
             let solver = AbideSolver::new();
             solver.assert(smt::bool_not(&smt::smt_eq(&actual, &original).unwrap()));
-            assert_eq!(solver.check(), SatResult::Unsat, "{body}");
+            assert_eq!(check_with_fn_domains(&solver), SatResult::Unsat, "{body}");
         }
     }
 

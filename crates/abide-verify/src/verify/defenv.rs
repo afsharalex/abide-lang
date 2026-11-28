@@ -27,7 +27,7 @@ pub struct DefEntry {
 
 /// Definition environment built from `IRProgram.functions`, plus the
 /// derived field index from `IRProgram.entities` and `IRProgram.systems`.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct DefEnv {
     defs: HashMap<String, DefEntry>,
     /// Exact, total replacements established by function verification. Keep
