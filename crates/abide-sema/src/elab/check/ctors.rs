@@ -5,86 +5,15 @@ use std::collections::HashSet;
 use super::super::error::{ElabError, ErrorKind};
 use super::super::types::{EExpr, Ty, VariantFieldsMap};
 
-/// Walk an `EEventAction` tree for ctor/struct-ctor well-formedness checks.
-pub(super) fn walk_event_action_for_ctor_check(
-    ea: &super::super::types::EEventAction,
-    variant_fields: &VariantFieldsMap,
-    errors: &mut Vec<ElabError>,
-) {
-    use super::super::types::EEventAction;
-    match ea {
-        EEventAction::Choose(_, _, guard, body) => {
-            check_ctor_records_in_expr(guard, variant_fields, errors);
-            for child in body {
-                walk_event_action_for_ctor_check(child, variant_fields, errors);
-            }
-        }
-        EEventAction::ForAll(_, _, body) => {
-            for child in body {
-                walk_event_action_for_ctor_check(child, variant_fields, errors);
-            }
-        }
-        EEventAction::Create(_, _store, fields) => {
-            for (_, e) in fields {
-                check_ctor_records_in_expr(e, variant_fields, errors);
-            }
-        }
-        EEventAction::CrossCall(_, _, args) => {
-            for a in args {
-                check_ctor_records_in_expr(a, variant_fields, errors);
-            }
-        }
-        EEventAction::LetCrossCall(_, _, _, args) => {
-            for a in args {
-                check_ctor_records_in_expr(a, variant_fields, errors);
-            }
-        }
-        EEventAction::Match(scrutinee, arms) => {
-            if let super::super::types::EMatchScrutinee::CrossCall(_, _, args) = scrutinee {
-                for a in args {
-                    check_ctor_records_in_expr(a, variant_fields, errors);
-                }
-            }
-            for arm in arms {
-                if let Some(guard) = &arm.guard {
-                    check_ctor_records_in_expr(guard, variant_fields, errors);
-                }
-                for child in &arm.body {
-                    walk_event_action_for_ctor_check(child, variant_fields, errors);
-                }
-            }
-        }
-        EEventAction::Apply(target, _, refs, args) => {
-            check_ctor_records_in_expr(target, variant_fields, errors);
-            for r in refs {
-                check_ctor_records_in_expr(r, variant_fields, errors);
-            }
-            for a in args {
-                check_ctor_records_in_expr(a, variant_fields, errors);
-            }
-        }
-        EEventAction::Expr(e) => {
-            check_ctor_records_in_expr(e, variant_fields, errors);
-        }
-    }
-}
-
-/// Walk an expression tree and check all `EExpr::CtorRecord` for:
-/// - unknown fields (not declared in the constructor)
-/// - duplicate fields
-/// - missing fields (arity mismatch)
-///   Reports errors via `ElabError`.
-pub(super) fn check_ctor_records_in_expr(
+/// Validate constructor fields and collection update types at one expression.
+/// The caller owns traversal so every expression is checked exactly once.
+pub(super) fn check_ctor_record_node(
     expr: &EExpr,
     variant_fields: &VariantFieldsMap,
     errors: &mut Vec<ElabError>,
 ) {
     match expr {
         EExpr::CtorRecord(ty, qual, ctor_name, fields, span) => {
-            // Recurse into field value expressions
-            for (_, e) in fields {
-                check_ctor_records_in_expr(e, variant_fields, errors);
-            }
             // Find the declared fields for this constructor.
             // Type-directed resolution priority:
             // 1. Qualifier (@Enum::Ctor) — most specific
@@ -233,86 +162,6 @@ pub(super) fn check_ctor_records_in_expr(
                 errors.push(err);
             }
         }
-        // Recurse into all child expressions
-        EExpr::BinOp(_, _, l, r, _)
-        | EExpr::Assign(_, l, r, _)
-        | EExpr::Seq(_, l, r, _)
-        | EExpr::SameStep(_, l, r, _)
-        | EExpr::Pipe(_, l, r, _)
-        | EExpr::In(_, l, r, _)
-        | EExpr::Until(_, l, r, _)
-        | EExpr::Since(_, l, r, _) => {
-            check_ctor_records_in_expr(l, variant_fields, errors);
-            check_ctor_records_in_expr(r, variant_fields, errors);
-        }
-        EExpr::UnOp(_, _, e, _)
-        | EExpr::Always(_, e, _)
-        | EExpr::Eventually(_, e, _)
-        | EExpr::Historically(_, e, _)
-        | EExpr::Once(_, e, _)
-        | EExpr::Previously(_, e, _)
-        | EExpr::Assert(_, e, _)
-        | EExpr::Assume(_, e, _)
-        | EExpr::Prime(_, e, _)
-        | EExpr::Card(_, e, _)
-        | EExpr::Field(_, e, _, _)
-        | EExpr::NamedPair(_, _, e, _) => {
-            check_ctor_records_in_expr(e, variant_fields, errors);
-        }
-        EExpr::Call(_, f, args, _) | EExpr::CallR(_, f, _, args, _) => {
-            check_ctor_records_in_expr(f, variant_fields, errors);
-            for a in args {
-                check_ctor_records_in_expr(a, variant_fields, errors);
-            }
-        }
-        EExpr::QualCall(_, _, _, args, _) => {
-            for a in args {
-                check_ctor_records_in_expr(a, variant_fields, errors);
-            }
-        }
-        EExpr::Quant(_, _, _, _, body, _) | EExpr::Lam(_, _, body, _) => {
-            check_ctor_records_in_expr(body, variant_fields, errors);
-        }
-        EExpr::Choose(_, _, _, predicate, _) => {
-            if let Some(pred) = predicate {
-                check_ctor_records_in_expr(pred, variant_fields, errors);
-            }
-        }
-        EExpr::Let(binds, body, _) => {
-            for (_, _, e) in binds {
-                check_ctor_records_in_expr(e, variant_fields, errors);
-            }
-            check_ctor_records_in_expr(body, variant_fields, errors);
-        }
-        EExpr::Match(scrut, arms, _) => {
-            check_ctor_records_in_expr(scrut, variant_fields, errors);
-            for (_, guard, body) in arms {
-                if let Some(g) = guard {
-                    check_ctor_records_in_expr(g, variant_fields, errors);
-                }
-                check_ctor_records_in_expr(body, variant_fields, errors);
-            }
-        }
-        EExpr::Block(items, _) => {
-            for e in items {
-                check_ctor_records_in_expr(e, variant_fields, errors);
-            }
-        }
-        EExpr::VarDecl(_, _, init, rest, _) => {
-            check_ctor_records_in_expr(init, variant_fields, errors);
-            check_ctor_records_in_expr(rest, variant_fields, errors);
-        }
-        EExpr::While(cond, _, body, _) => {
-            check_ctor_records_in_expr(cond, variant_fields, errors);
-            check_ctor_records_in_expr(body, variant_fields, errors);
-        }
-        EExpr::IfElse(cond, then_body, else_body, _) => {
-            check_ctor_records_in_expr(cond, variant_fields, errors);
-            check_ctor_records_in_expr(then_body, variant_fields, errors);
-            if let Some(eb) = else_body {
-                check_ctor_records_in_expr(eb, variant_fields, errors);
-            }
-        }
         EExpr::MapUpdate(_, m, k, v, span) => {
             let base = m.ty();
             let mut base = &base;
@@ -325,18 +174,20 @@ pub(super) fn check_ctor_records_in_expr(
                 error.span = *span;
                 errors.push(error);
             };
+            let membership = Ty::Builtin(super::super::types::BuiltinTy::Bool);
             let types = match base {
                 Ty::Seq(element) => Some((
                     Ty::Builtin(super::super::types::BuiltinTy::Int),
                     element.as_ref(),
                 )),
                 Ty::Map(key, value) => Some((key.as_ref().clone(), value.as_ref())),
+                Ty::Set(element) => Some((element.as_ref().clone(), &membership)),
                 Ty::Record(..) => {
                     report("record update selector must be a field name".to_owned());
                     None
                 }
                 _ => {
-                    report("bracket update requires a map, sequence, or record".to_owned());
+                    report("bracket update requires a map, sequence, set, or record".to_owned());
                     None
                 }
             };
@@ -351,67 +202,11 @@ pub(super) fn check_ctor_records_in_expr(
                     }
                 }
             }
-            check_ctor_records_in_expr(m, variant_fields, errors);
-            check_ctor_records_in_expr(k, variant_fields, errors);
-            check_ctor_records_in_expr(v, variant_fields, errors);
-        }
-        EExpr::Index(_, m, k, _) => {
-            check_ctor_records_in_expr(m, variant_fields, errors);
-            check_ctor_records_in_expr(k, variant_fields, errors);
-        }
-        EExpr::SetComp(_, proj, _, _, source, filter, _) => {
-            if let Some(p) = proj {
-                check_ctor_records_in_expr(p, variant_fields, errors);
-            }
-            if let Some(source) = source {
-                check_ctor_records_in_expr(source, variant_fields, errors);
-            }
-            check_ctor_records_in_expr(filter, variant_fields, errors);
-        }
-        EExpr::RelComp(_, projection, bindings, filter, _) => {
-            check_ctor_records_in_expr(projection, variant_fields, errors);
-            for binding in bindings {
-                if let Some(source) = &binding.source {
-                    check_ctor_records_in_expr(source, variant_fields, errors);
-                }
-            }
-            check_ctor_records_in_expr(filter, variant_fields, errors);
-        }
-        EExpr::TupleLit(_, elems, _) | EExpr::SetLit(_, elems, _) | EExpr::SeqLit(_, elems, _) => {
-            for e in elems {
-                check_ctor_records_in_expr(e, variant_fields, errors);
-            }
-        }
-        EExpr::MapLit(_, entries, _) => {
-            for (k, v) in entries {
-                check_ctor_records_in_expr(k, variant_fields, errors);
-                check_ctor_records_in_expr(v, variant_fields, errors);
-            }
-        }
-        EExpr::Saw(_, _, _, args, _) => {
-            for e in args.iter().flatten() {
-                check_ctor_records_in_expr(e, variant_fields, errors);
-            }
-        }
-        EExpr::Aggregate(_, _, _, _, body, in_filter, _) => {
-            check_ctor_records_in_expr(body, variant_fields, errors);
-            if let Some(f) = in_filter {
-                check_ctor_records_in_expr(f, variant_fields, errors);
-            }
         }
         EExpr::StructCtor(ty, name, fields, span) => {
             check_struct_fields(ty, name, fields, *span, errors);
-            for (_, e) in fields {
-                check_ctor_records_in_expr(e, variant_fields, errors);
-            }
         }
-        // Leaf nodes — no CtorRecord possible
-        EExpr::Lit(..)
-        | EExpr::Var(..)
-        | EExpr::Qual(..)
-        | EExpr::Unresolved(..)
-        | EExpr::Sorry(_)
-        | EExpr::Todo(_) => {}
+        _ => {}
     }
 }
 
@@ -531,6 +326,16 @@ mod tests {
         )
     }
 
+    fn check_ctor_records_in_expr(
+        expr: &EExpr,
+        variants: &VariantFieldsMap,
+        errors: &mut Vec<ElabError>,
+    ) {
+        crate::elab::resolve::validate::walk_expr(expr, &mut |node| {
+            check_ctor_record_node(node, variants, errors);
+        });
+    }
+
     fn collect_ctor_errors(expr: &EExpr) -> Vec<ElabError> {
         let mut errors = Vec::new();
         check_ctor_records_in_expr(expr, &variant_fields(), &mut errors);
@@ -553,6 +358,32 @@ mod tests {
             2,
             "index and value must both be checked: {errors:?}"
         );
+    }
+
+    #[test]
+    fn set_update_checks_element_key_and_boolean_membership_value() {
+        let ty = Ty::Set(Box::new(Ty::Builtin(BuiltinTy::Int)));
+        let update = |key, value| {
+            EExpr::MapUpdate(
+                ty.clone(),
+                Box::new(EExpr::Var(ty.clone(), "members".to_owned(), None)),
+                Box::new(key),
+                Box::new(value),
+                None,
+            )
+        };
+        for present in [true, false] {
+            let errors = collect_ctor_errors(&update(int_lit(3), bool_lit(present)));
+            assert!(errors.is_empty(), "{errors:?}");
+        }
+        let errors = collect_ctor_errors(&update(bool_lit(true), int_lit(3)));
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(errors
+            .iter()
+            .any(|e| e.message.contains("update index expects int")));
+        assert!(errors
+            .iter()
+            .any(|e| e.message.contains("update value expects bool")));
     }
 
     #[test]
@@ -726,7 +557,9 @@ mod tests {
             ],
         );
         let mut action_errors = Vec::new();
-        walk_event_action_for_ctor_check(&event_action, &variant_fields(), &mut action_errors);
+        crate::elab::resolve::validate::walk_event_action(&event_action, &mut |node| {
+            check_ctor_record_node(node, &variant_fields(), &mut action_errors);
+        });
         assert!(
             action_errors.len() >= 6,
             "expected constructor errors from guard, create, match arg, arm guard, target, refs, and args: {action_errors:?}"

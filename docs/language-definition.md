@@ -96,7 +96,9 @@ call-domain obligations. A range restriction alone does not introduce wrapping,
 rounding, an encoding or an execution policy. Return contracts use `ensures`.
 
 **TYPE-2 — Contract.** `a[x := v]` constructs an updated value. The receiver type
-determines sequence, map or record update. Sequence updates require a valid
+determines sequence, map, set membership or record update. Set updates use an
+element key and a Boolean value: `true` includes it, `false` removes it; other
+members are unchanged. Sequence updates require a valid
 index; out-of-bounds/unknown bounds cannot be assumed safe. Nested updates do
 not mutate aliases implicitly. State changes remain explicit assignments of
 the resulting value.

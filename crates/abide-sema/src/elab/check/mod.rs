@@ -9,7 +9,7 @@ mod functions;
 mod matches;
 mod system;
 
-use ctors::{check_ctor_records_in_expr, walk_event_action_for_ctor_check};
+use ctors::check_ctor_record_node;
 use entity::{check_entity, check_invariant_body_state_only};
 use matches::check_match_exhaustiveness;
 use system::{check_extern, check_system};
@@ -84,53 +84,11 @@ pub fn check(env: &Env) -> (ElabResult, Vec<ElabError>) {
         errors.extend(check_refinement_predicates(f));
     }
 
-    // Check constructor record well-formedness (unknown/missing/duplicate fields)
-    for f in env.fns.values() {
-        check_ctor_records_in_expr(&f.body, &env.variant_fields, &mut errors);
-        for c in &f.contracts {
-            match c {
-                EContract::Requires(e) | EContract::Ensures(e) | EContract::Invariant(e) => {
-                    check_ctor_records_in_expr(e, &env.variant_fields, &mut errors);
-                }
-                EContract::Decreases { measures, .. } => {
-                    for m in measures {
-                        check_ctor_records_in_expr(m, &env.variant_fields, &mut errors);
-                    }
-                }
-            }
-        }
-    }
-    for pred in env.preds.values() {
-        check_ctor_records_in_expr(&pred.body, &env.variant_fields, &mut errors);
-    }
-    for prop in env.props.values() {
-        check_ctor_records_in_expr(&prop.body, &env.variant_fields, &mut errors);
-    }
-    // walk system action guards/bodies and query bodies for
-    // StructCtor (and CtorRecord) well-formedness.
-    for system in env.systems.values() {
-        for step in &system.actions {
-            for req in &step.requires {
-                check_ctor_records_in_expr(req, &env.variant_fields, &mut errors);
-            }
-            for ea in &step.body {
-                walk_event_action_for_ctor_check(ea, &env.variant_fields, &mut errors);
-            }
-            // walk return expression for ctor checks
-            if let Some(ref re) = step.return_expr {
-                check_ctor_records_in_expr(re, &env.variant_fields, &mut errors);
-            }
-        }
-        for query in &system.queries {
-            check_ctor_records_in_expr(&query.body, &env.variant_fields, &mut errors);
-        }
-        for inv in &system.invariants {
-            check_ctor_records_in_expr(&inv.body, &env.variant_fields, &mut errors);
-        }
-        for d in &system.derived_fields {
-            check_ctor_records_in_expr(&d.body, &env.variant_fields, &mut errors);
-        }
-    }
+    // Apply constructor and update checks consistently across executable and
+    // verification expressions. The shared walk visits each node only once.
+    super::resolve::validate::walk_env_exprs(env, &mut |expr| {
+        check_ctor_record_node(expr, &env.variant_fields, &mut errors);
+    });
 
     // Check for cyclic pred/prop definitions
     errors.extend(check_pred_prop_cycles(env));
@@ -2076,6 +2034,84 @@ fn collect_epattern_vars(pat: &EPattern, vars: &mut HashSet<String>) {
 mod tests {
     use super::*;
     use crate::elab::types::{EExpr, EPred, EProp, Literal, Ty};
+
+    #[test]
+    fn collection_update_types_are_checked_in_verification_and_scene_expressions() {
+        use crate::elab::types::{EScene, EVerify};
+        let int = Ty::Builtin(BuiltinTy::Int);
+        let map = Ty::Map(Box::new(int.clone()), Box::new(int));
+        let invalid = EExpr::MapUpdate(
+            map.clone(),
+            Box::new(EExpr::Var(map, "m".to_owned(), None)),
+            Box::new(bool_lit(true)),
+            Box::new(bool_lit(false)),
+            Some(crate::span::Span { start: 10, end: 20 }),
+        );
+        let invalid = EExpr::BinOp(
+            Ty::Builtin(BuiltinTy::Bool),
+            crate::elab::types::BinOp::Eq,
+            Box::new(EExpr::Var(invalid.ty(), "m".to_owned(), None)),
+            Box::new(invalid),
+            None,
+        );
+        for context in 0..4 {
+            let mut env = Env::new();
+            if context < 2 {
+                env.verifies.push(EVerify {
+                    name: "check".to_owned(),
+                    depth: None,
+                    stores: vec![],
+                    proc_bounds: vec![],
+                    let_bindings: vec![],
+                    activations: vec![],
+                    initial_constraints: if context == 0 {
+                        vec![invalid.clone()]
+                    } else {
+                        vec![]
+                    },
+                    asserts: if context == 1 {
+                        vec![invalid.clone()]
+                    } else {
+                        vec![]
+                    },
+                    assume_block: None,
+                    assumption_set: Default::default(),
+                    span: None,
+                    file: None,
+                });
+            } else {
+                env.scenes.push(EScene {
+                    name: "witness".to_owned(),
+                    stores: vec![],
+                    let_bindings: vec![],
+                    givens: vec![],
+                    whens: vec![],
+                    activations: vec![],
+                    given_constraints: if context == 2 {
+                        vec![invalid.clone()]
+                    } else {
+                        vec![]
+                    },
+                    thens: if context == 3 {
+                        vec![invalid.clone()]
+                    } else {
+                        vec![]
+                    },
+                    span: None,
+                    file: None,
+                });
+            }
+            let (_, errors) = check(&env);
+            let updates: Vec<_> = errors
+                .iter()
+                .filter(|e| e.message.starts_with("update "))
+                .collect();
+            assert_eq!(updates.len(), 2, "context {context}: {errors:?}");
+            assert!(updates
+                .iter()
+                .all(|e| e.span == Some(crate::span::Span { start: 10, end: 20 })));
+        }
+    }
 
     /// Helper: make an unknown uppercase Var that should trigger the hint.
     fn unresolved_var(name: &str) -> EExpr {

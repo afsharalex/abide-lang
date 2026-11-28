@@ -185,7 +185,7 @@ fn walk_field_default(default: &EFieldDefault, visit: &mut impl FnMut(&EExpr)) {
     }
 }
 
-fn walk_event_action(action: &EEventAction, visit: &mut impl FnMut(&EExpr)) {
+pub(crate) fn walk_event_action(action: &EEventAction, visit: &mut impl FnMut(&EExpr)) {
     match action {
         EEventAction::Choose(_, _, guard, body) => {
             walk_expr(guard, visit);
@@ -247,7 +247,7 @@ fn walk_scene_when(when: &ESceneWhen, visit: &mut impl FnMut(&EExpr)) {
     }
 }
 
-pub(super) fn walk_env_exprs(env: &Env, visit: &mut impl FnMut(&EExpr)) {
+pub(crate) fn walk_env_exprs(env: &Env, visit: &mut impl FnMut(&EExpr)) {
     for verify in &env.verifies {
         for constraint in &verify.initial_constraints {
             walk_expr(constraint, visit);

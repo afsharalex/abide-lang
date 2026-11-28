@@ -299,6 +299,7 @@ scene successful_payment {
 
 ```abide
 map[key := value]       // insert or replace a map entry
+set[element := true]    // include an element (false removes it)
 xs[index := value]      // replace an existing sequence element
 record[field := value] // replace a declared field
 xs[i := a][j := b]      // chained updates, left to right
@@ -310,6 +311,9 @@ Record selectors are field labels, even when a local variable has the same name.
 Replacement values must match the selected element/field type. Unknown fields,
 wrong types and unproved bounds cannot produce a successful proof. In actions,
 assign the new value with a prime, for example `cells' = cells[i := value]`.
+Set membership updates require an element of the set's type and a Boolean
+value. They are supported by the tested SMT verification paths; concrete
+simulation of Set updates is not yet supported.
 See [the executable example](../examples/updates.ab).
 
 ## Collections
