@@ -137,7 +137,7 @@ fn try_encode_slot_field_expr(
     step: usize,
 ) -> Result<SmtValue, String> {
     if let Some(ty @ IRType::Record { .. }) = expr_type(recv) {
-        let flattened_system_field = matches!(recv, IRExpr::Var { name, .. } if ctx.pool.is_system_struct_field(ctx.system_name, name));
+        let flattened_system_field = matches!(recv, IRExpr::Var { name, .. } if !ctx.params.contains_key(name) && ctx.pool.is_system_struct_field(ctx.system_name, name));
         if !flattened_system_field {
             let value = try_encode_slot_expr(ctx, recv, step)?;
             return smt::record_field(&value, ty, field);
@@ -872,6 +872,37 @@ pub(super) fn try_encode_slot_control_expr(
     step: usize,
 ) -> Option<Result<SmtValue, String>> {
     match expr {
+        IRExpr::Let {
+            bindings: locals,
+            body,
+            ..
+        } => Some((|| {
+            let mut params = ctx.params.clone();
+            let mut bindings = ctx.bindings.clone();
+            let mut entity_types = ctx.entity_param_types.clone();
+            for binding in locals {
+                let local_ctx = SlotEncodeCtx {
+                    params: params.clone(),
+                    bindings: bindings.clone(),
+                    entity_param_types: &entity_types,
+                    ..*ctx
+                };
+                let value = try_encode_slot_expr(&local_ctx, &binding.expr, step)?;
+                params.insert(binding.name.clone(), value);
+                bindings.remove(&binding.name);
+                entity_types.remove(&binding.name);
+                if let IRType::Entity { name } = &binding.ty {
+                    entity_types.insert(binding.name.clone(), name.clone());
+                }
+            }
+            let local_ctx = SlotEncodeCtx {
+                params,
+                bindings,
+                entity_param_types: &entity_types,
+                ..*ctx
+            };
+            try_encode_slot_expr(&local_ctx, body, step)
+        })()),
         IRExpr::IfElse {
             cond,
             then_body,
@@ -1275,6 +1306,36 @@ mod tests {
             entity_param_types,
             store_param_types,
         }
+    }
+
+    #[test]
+    fn slot_record_update_helper_preserves_lexical_bindings_and_fields() {
+        let program = crate::verify::tests::lower_source_file(
+            "record_update.ab",
+            "struct Cell { value: int, retained: int }\n\
+             fn changed(c: Cell): Cell { c[value := 1][retained := c.retained] }\n\
+             fn invoke(): Cell { changed(Cell { value: 0, retained: 7 }) }",
+        );
+        let vctx = VerifyContext::from_ir(&program);
+        let pool = create_slot_pool(&[], &HashMap::new(), 0);
+        let types = HashMap::new();
+        let ctx = empty_slot_encode_ctx(&pool, &vctx, &types, &types);
+        let function = program
+            .functions
+            .iter()
+            .find(|f| f.name == "invoke")
+            .unwrap();
+        let value = try_encode_slot_expr(&ctx, &function.body, 0).expect("record update helper");
+        let ty = crate::verify::fn_verify::extract_return_type(&function.ty);
+        let solver = AbideSolver::new();
+        let changed = smt::record_field(&value, &ty, "value").unwrap();
+        let retained = smt::record_field(&value, &ty, "retained").unwrap();
+        solver.assert(smt::bool_or(&[
+            &smt::bool_not(&smt::smt_eq(&changed, &smt::int_val(1)).unwrap()),
+            &smt::bool_not(&smt::smt_eq(&retained, &smt::int_val(7)).unwrap()),
+        ]));
+        assert_eq!(solver.check(), SatResult::Unsat);
+        assert!(ctx.params.is_empty());
     }
 
     #[test]
