@@ -13,14 +13,22 @@ use crate::verify::transition::{solve_transition_obligation, TransitionObligatio
 fn cvc5_term_to_ir_translates_arithmetic_invariant() {
     use crate::ir::types::{IRExpr, IRType, LitVal};
     let tm = Cvc5Tm::new();
-    let int_sort = tm.integer_sort();
-    let total = tm.mk_var(int_sort.clone(), "total");
-    let zero = tm.mk_integer(0);
-    let hundred = tm.mk_integer(100);
+    let int_sort = tm.integer_sort().expect("valid native test operation");
+    let total = tm
+        .mk_var(int_sort.clone(), "total")
+        .expect("valid native test operation");
+    let zero = tm.mk_integer(0).expect("valid native test operation");
+    let hundred = tm.mk_integer(100).expect("valid native test operation");
     // total >= 0 AND total <= 100
-    let lo = tm.mk_term(Cvc5Kind::CVC5_KIND_GEQ, &[total.clone(), zero]);
-    let hi = tm.mk_term(Cvc5Kind::CVC5_KIND_LEQ, &[total, hundred]);
-    let conj = tm.mk_term(Cvc5Kind::CVC5_KIND_AND, &[lo, hi]);
+    let lo = tm
+        .mk_term(Cvc5Kind::Geq, &[total.clone(), zero])
+        .expect("valid native test operation");
+    let hi = tm
+        .mk_term(Cvc5Kind::Leq, &[total, hundred])
+        .expect("valid native test operation");
+    let conj = tm
+        .mk_term(Cvc5Kind::And, &[lo, hi])
+        .expect("valid native test operation");
 
     let var_types = HashMap::from([("total".to_owned(), IRType::Int)]);
     let ir = cvc5_term_to_ir(&conj, &var_types).expect("arithmetic invariant should translate");
@@ -60,10 +68,14 @@ fn cvc5_term_to_ir_translates_arithmetic_invariant() {
 fn cvc5_term_to_ir_rejects_unknown_variable() {
     use crate::ir::types::IRType;
     let tm = Cvc5Tm::new();
-    let int_sort = tm.integer_sort();
-    let mystery = tm.mk_var(int_sort.clone(), "mystery");
-    let zero = tm.mk_integer(0);
-    let cmp = tm.mk_term(Cvc5Kind::CVC5_KIND_GEQ, &[mystery, zero]);
+    let int_sort = tm.integer_sort().expect("valid native test operation");
+    let mystery = tm
+        .mk_var(int_sort.clone(), "mystery")
+        .expect("valid native test operation");
+    let zero = tm.mk_integer(0).expect("valid native test operation");
+    let cmp = tm
+        .mk_term(Cvc5Kind::Geq, &[mystery, zero])
+        .expect("valid native test operation");
     let var_types = HashMap::from([("total".to_owned(), IRType::Int)]);
     assert!(
         cvc5_term_to_ir(&cmp, &var_types).is_err(),
@@ -80,14 +92,22 @@ fn cvc5_term_to_ir_rejects_unknown_variable() {
 fn cvc5_term_to_ir_translates_pooled_slot_qualified_invariant() {
     use crate::ir::types::{IRExpr, IRType};
     let tm = Cvc5Tm::new();
-    let bool_sort = tm.boolean_sort();
-    let int_sort = tm.integer_sort();
-    let active = tm.mk_var(bool_sort, "Item_0_active");
-    let total = tm.mk_var(int_sort, "Item_0_total");
-    let zero = tm.mk_integer(0);
+    let bool_sort = tm.boolean_sort().expect("valid native test operation");
+    let int_sort = tm.integer_sort().expect("valid native test operation");
+    let active = tm
+        .mk_var(bool_sort, "Item_0_active")
+        .expect("valid native test operation");
+    let total = tm
+        .mk_var(int_sort, "Item_0_total")
+        .expect("valid native test operation");
+    let zero = tm.mk_integer(0).expect("valid native test operation");
     // Item_0_active => Item_0_total >= 0
-    let ge = tm.mk_term(Cvc5Kind::CVC5_KIND_GEQ, &[total, zero]);
-    let implies = tm.mk_term(Cvc5Kind::CVC5_KIND_IMPLIES, &[active, ge]);
+    let ge = tm
+        .mk_term(Cvc5Kind::Geq, &[total, zero])
+        .expect("valid native test operation");
+    let implies = tm
+        .mk_term(Cvc5Kind::Implies, &[active, ge])
+        .expect("valid native test operation");
 
     let var_types = HashMap::from([
         ("Item_0_active".to_owned(), IRType::Bool),
@@ -126,18 +146,30 @@ fn counter_obligation_terms() -> (
     Cvc5Term,
 ) {
     let tm = Cvc5Tm::new();
-    let int_sort = tm.integer_sort();
-    let x = tm.mk_var(int_sort.clone(), "x");
-    let x_next = tm.mk_var(int_sort, "x_next");
-    let zero = tm.mk_integer(0);
-    let one = tm.mk_integer(1);
+    let int_sort = tm.integer_sort().expect("valid native test operation");
+    let x = tm
+        .mk_var(int_sort.clone(), "x")
+        .expect("valid native test operation");
+    let x_next = tm
+        .mk_var(int_sort, "x_next")
+        .expect("valid native test operation");
+    let zero = tm.mk_integer(0).expect("valid native test operation");
+    let one = tm.mk_integer(1).expect("valid native test operation");
     // pre: x = 0
-    let pre = tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[x.clone(), zero.clone()]);
+    let pre = tm
+        .mk_term(Cvc5Kind::Equal, &[x.clone(), zero.clone()])
+        .expect("valid native test operation");
     // trans: x_next = x + 1
-    let inc = tm.mk_term(Cvc5Kind::CVC5_KIND_ADD, &[x.clone(), one]);
-    let trans = tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[x_next.clone(), inc]);
+    let inc = tm
+        .mk_term(Cvc5Kind::Add, &[x.clone(), one])
+        .expect("valid native test operation");
+    let trans = tm
+        .mk_term(Cvc5Kind::Equal, &[x_next.clone(), inc])
+        .expect("valid native test operation");
     // post: x >= 0
-    let post = tm.mk_term(Cvc5Kind::CVC5_KIND_GEQ, &[x.clone(), zero]);
+    let post = tm
+        .mk_term(Cvc5Kind::Geq, &[x.clone(), zero])
+        .expect("valid native test operation");
     (tm, vec![x], vec![x_next], pre, trans, post)
 }
 
@@ -146,9 +178,13 @@ fn counter_obligation_terms() -> (
 #[test]
 fn revalidate_accepts_valid_inductive_invariant() {
     let (tm, curr, next, pre, trans, post) = counter_obligation_terms();
-    let zero = tm.mk_integer(0);
-    let inv_curr = tm.mk_term(Cvc5Kind::CVC5_KIND_GEQ, &[curr[0].clone(), zero.clone()]);
-    let inv_next = tm.mk_term(Cvc5Kind::CVC5_KIND_GEQ, &[next[0].clone(), zero]);
+    let zero = tm.mk_integer(0).expect("valid native test operation");
+    let inv_curr = tm
+        .mk_term(Cvc5Kind::Geq, &[curr[0].clone(), zero.clone()])
+        .expect("valid native test operation");
+    let inv_next = tm
+        .mk_term(Cvc5Kind::Geq, &[next[0].clone(), zero])
+        .expect("valid native test operation");
     let outcome = revalidate_invariant_obligations(
         &InvariantObligations {
             tm: &tm,
@@ -174,8 +210,8 @@ fn revalidate_accepts_valid_inductive_invariant() {
 #[test]
 fn revalidate_rejects_invariant_violating_safety() {
     let (tm, curr, next, pre, trans, post) = counter_obligation_terms();
-    let inv_curr = tm.mk_true();
-    let inv_next = tm.mk_true();
+    let inv_curr = tm.mk_true().expect("valid native test operation");
+    let inv_next = tm.mk_true().expect("valid native test operation");
     let outcome = revalidate_invariant_obligations(
         &InvariantObligations {
             tm: &tm,
@@ -201,9 +237,13 @@ fn revalidate_rejects_invariant_violating_safety() {
 #[test]
 fn revalidate_rejects_non_inductive_invariant() {
     let (tm, curr, next, pre, trans, post) = counter_obligation_terms();
-    let zero = tm.mk_integer(0);
-    let inv_curr = tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[curr[0].clone(), zero.clone()]);
-    let inv_next = tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[next[0].clone(), zero]);
+    let zero = tm.mk_integer(0).expect("valid native test operation");
+    let inv_curr = tm
+        .mk_term(Cvc5Kind::Equal, &[curr[0].clone(), zero.clone()])
+        .expect("valid native test operation");
+    let inv_next = tm
+        .mk_term(Cvc5Kind::Equal, &[next[0].clone(), zero])
+        .expect("valid native test operation");
     let outcome = revalidate_invariant_obligations(
         &InvariantObligations {
             tm: &tm,
@@ -229,17 +269,27 @@ fn revalidate_rejects_non_inductive_invariant() {
 #[test]
 fn apply_synth_solution_beta_reduces_lambda() {
     let tm = Cvc5Tm::new();
-    let int_sort = tm.integer_sort();
-    let bound = tm.mk_var(int_sort.clone(), "v");
-    let zero = tm.mk_integer(0);
-    let body = tm.mk_term(Cvc5Kind::CVC5_KIND_GEQ, &[bound.clone(), zero]);
-    let var_list = tm.mk_term(Cvc5Kind::CVC5_KIND_VARIABLE_LIST, &[bound]);
-    let lambda = tm.mk_term(Cvc5Kind::CVC5_KIND_LAMBDA, &[var_list, body]);
-    let arg = tm.mk_var(int_sort, "x");
+    let int_sort = tm.integer_sort().expect("valid native test operation");
+    let bound = tm
+        .mk_var(int_sort.clone(), "v")
+        .expect("valid native test operation");
+    let zero = tm.mk_integer(0).expect("valid native test operation");
+    let body = tm
+        .mk_term(Cvc5Kind::Geq, &[bound.clone(), zero])
+        .expect("valid native test operation");
+    let var_list = tm
+        .mk_term(Cvc5Kind::VariableList, &[bound])
+        .expect("valid native test operation");
+    let lambda = tm
+        .mk_term(Cvc5Kind::Lambda, &[var_list, body])
+        .expect("valid native test operation");
+    let arg = tm
+        .mk_var(int_sort, "x")
+        .expect("valid native test operation");
     let applied = apply_synth_solution(&lambda, std::slice::from_ref(&arg))
         .expect("lambda of arity 1 applies to one argument");
     // Result should be `x >= 0`: a GEQ whose first child is the arg.
-    assert_eq!(applied.kind(), Cvc5Kind::CVC5_KIND_GEQ);
+    assert_eq!(applied.kind(), Cvc5Kind::Geq);
     assert_eq!(applied.num_children(), 2);
 }
 
@@ -709,7 +759,7 @@ fn sygus_real_literals_preserve_exact_numerators_and_denominators() {
         )
         .unwrap();
         assert!(term.is_real_value());
-        assert_eq!(term.real_value(), rational);
+        assert_eq!(term.real_value().expect("real literal"), rational);
     }
 }
 
@@ -992,7 +1042,8 @@ fn sygus_expr_encoder_supports_dynamic_payload_constructor_destructuring() {
         .expect("Decision datatype sort should be available");
     let vars = HashMap::from([(
         "decision".to_owned(),
-        tm.mk_var(decision_sort.clone(), "decision"),
+        tm.mk_var(decision_sort.clone(), "decision")
+            .expect("valid native test operation"),
     )]);
 
     let expr = IRExpr::Match {
@@ -1064,7 +1115,8 @@ fn sygus_expr_encoder_supports_payload_field_projection() {
         .expect("Decision datatype sort should be available");
     let vars = HashMap::from([(
         "decision".to_owned(),
-        tm.mk_var(decision_sort.clone(), "decision"),
+        tm.mk_var(decision_sort.clone(), "decision")
+            .expect("valid native test operation"),
     )]);
     let dynamic_projection = IRExpr::Field {
         expr: Box::new(IRExpr::Var {
@@ -1316,7 +1368,11 @@ fn sygus_expr_encoder_supports_finite_aggregate_kinds() {
 #[test]
 fn sygus_expr_encoder_supports_prime_wrappers() {
     let tm = Cvc5Tm::new();
-    let vars = HashMap::from([("x".to_owned(), tm.mk_var(tm.integer_sort(), "x"))]);
+    let vars = HashMap::from([(
+        "x".to_owned(),
+        tm.mk_var(tm.integer_sort().expect("valid native test operation"), "x")
+            .expect("valid native test operation"),
+    )]);
     let enum_catalog = EnumCatalog::new();
     let expr = IRExpr::Prime {
         expr: Box::new(IRExpr::Var {
@@ -1334,7 +1390,11 @@ fn sygus_expr_encoder_supports_prime_wrappers() {
 #[test]
 fn sygus_expr_encoder_supports_derived_field_bindings() {
     let tm = Cvc5Tm::new();
-    let mut vars = HashMap::from([("x".to_owned(), tm.mk_var(tm.integer_sort(), "x"))]);
+    let mut vars = HashMap::from([(
+        "x".to_owned(),
+        tm.mk_var(tm.integer_sort().expect("valid native test operation"), "x")
+            .expect("valid native test operation"),
+    )]);
     let enum_catalog = EnumCatalog::new();
 
     extend_with_derived_fields(
@@ -1404,10 +1464,15 @@ fn sygus_system_step_allows_unused_action_return_expr() {
     let mut next_vars = HashMap::new();
     for field in &system.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -1486,10 +1551,15 @@ fn sygus_system_step_stages_top_level_exprstmt_updates() {
     let mut next_vars = HashMap::new();
     for field in &system.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -1567,10 +1637,15 @@ fn sygus_system_step_supports_real_fields_and_arithmetic() {
     let mut next_vars = HashMap::new();
     for field in &system.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -1639,10 +1714,15 @@ fn sygus_system_step_supports_block_and_vardecl_rhs() {
     let mut next_vars = HashMap::new();
     for field in &system.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -1704,10 +1784,15 @@ fn sygus_system_step_supports_finite_aggregate_rhs() {
     let mut next_vars = HashMap::new();
     for field in &system.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -1787,10 +1872,15 @@ fn sygus_system_step_supports_payload_field_projection_rhs() {
     let mut next_vars = HashMap::new();
     for field in &system.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -1816,10 +1906,15 @@ fn sygus_system_step_supports_sorry_guards() {
     let mut next_vars = HashMap::new();
     for field in &system.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -1846,10 +1941,15 @@ fn sygus_system_step_supports_finite_setcomp_cardinality_guards() {
     let mut next_vars = HashMap::new();
     for field in &system.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -1882,10 +1982,15 @@ fn sygus_system_step_supports_sourced_finite_setcomp_cardinality_guards() {
     let mut next_vars = HashMap::new();
     for field in &system.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -1913,10 +2018,15 @@ fn sygus_system_step_supports_finite_setcomp_membership_guards() {
     let mut next_vars = HashMap::new();
     for field in &system.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -1942,10 +2052,15 @@ fn sygus_system_step_supports_finite_set_union_membership_guards() {
     let mut next_vars = HashMap::new();
     for field in &system.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -1976,10 +2091,15 @@ fn sygus_system_step_supports_finite_set_union_cardinality_guards() {
     let mut next_vars = HashMap::new();
     for field in &system.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -2005,10 +2125,15 @@ fn sygus_system_step_supports_finite_set_subset_guards() {
     let mut next_vars = HashMap::new();
     for field in &system.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -2034,10 +2159,15 @@ fn sygus_system_step_supports_finite_set_disjoint_guards() {
     let mut next_vars = HashMap::new();
     for field in &system.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -2063,10 +2193,15 @@ fn sygus_system_step_supports_finite_map_literal_lookup_guards() {
     let mut next_vars = HashMap::new();
     for field in &system.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -2092,10 +2227,15 @@ fn sygus_system_step_supports_finite_map_update_lookup_guards() {
     let mut next_vars = HashMap::new();
     for field in &system.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -2126,10 +2266,15 @@ fn sygus_system_step_supports_finite_map_update_cardinality_guards() {
     let mut next_vars = HashMap::new();
     for field in &system.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -2155,10 +2300,15 @@ fn sygus_system_step_supports_finite_seq_literal_index_guards() {
     let mut next_vars = HashMap::new();
     for field in &system.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -2277,10 +2427,15 @@ fn sygus_system_step_supports_action_match_on_system_field() {
     let mut next_vars = HashMap::new();
     for field in &system.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -2356,10 +2511,15 @@ fn sygus_single_entity_transition_supports_postconditions() {
     let mut next_vars = HashMap::new();
     for field in &entity.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -2432,10 +2592,15 @@ fn sygus_single_entity_transition_supports_fsm_constraints() {
     let mut next_vars = HashMap::new();
     for field in &entity.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -2464,10 +2629,15 @@ fn sygus_system_step_supports_fsm_constraints() {
     let mut next_vars = HashMap::new();
     for field in &system.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog).expect("field sort should build");
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(
+            field.name.clone(),
+            tm.mk_var(sort.clone(), &field.name)
+                .expect("valid native test operation"),
+        );
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))
+                .expect("valid native test operation"),
         );
     }
 
@@ -8645,9 +8815,13 @@ fn cvc5_sygus_system_safety_returns_unknown_for_int_step_params() {
 #[test]
 fn revalidate_backend_failures_never_certify_a_candidate() {
     let (tm, curr, next, pre, trans, post) = counter_obligation_terms();
-    let zero = tm.mk_integer(0);
-    let inv_curr = tm.mk_term(Cvc5Kind::CVC5_KIND_GEQ, &[curr[0].clone(), zero.clone()]);
-    let inv_next = tm.mk_term(Cvc5Kind::CVC5_KIND_GEQ, &[next[0].clone(), zero]);
+    let zero = tm.mk_integer(0).expect("valid native test operation");
+    let inv_curr = tm
+        .mk_term(Cvc5Kind::Geq, &[curr[0].clone(), zero.clone()])
+        .expect("valid native test operation");
+    let inv_next = tm
+        .mk_term(Cvc5Kind::Geq, &[next[0].clone(), zero])
+        .expect("valid native test operation");
     let obligations = InvariantObligations {
         tm: &tm,
         pre_body: &pre,

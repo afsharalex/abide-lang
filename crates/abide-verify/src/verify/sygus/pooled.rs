@@ -763,11 +763,17 @@ pub(super) fn try_cvc5_sygus_multi_system_pooled_safety_inner(
     }
 
     let tm = Cvc5Tm::new();
-    let mut solver = Cvc5Solver::new(&tm);
-    solver.set_option("sygus", "true");
-    solver.set_option("incremental", "false");
+    let mut solver = tm.solver()?;
+    solver
+        .set_option("sygus", "true")
+        .map_err(crate::verify::solver::BackendError::from)?;
+    solver
+        .set_option("incremental", "false")
+        .map_err(crate::verify::solver::BackendError::from)?;
     if timeout_ms > 0 {
-        solver.set_option("tlimit-per", &timeout_ms.to_string());
+        solver
+            .set_option("tlimit-per", &timeout_ms.to_string())
+            .map_err(crate::verify::solver::BackendError::from)?;
     }
     let ordered_system_fields = collect_unique_system_fields(systems)?;
     let all_fields: Vec<IRField> = ordered_system_fields
@@ -796,7 +802,9 @@ pub(super) fn try_cvc5_sygus_multi_system_pooled_safety_inner(
     } else {
         "LIA"
     };
-    solver.set_logic(logic);
+    solver
+        .set_logic(logic)
+        .map_err(crate::verify::solver::BackendError::from)?;
 
     let mut curr_vars = HashMap::new();
     let mut next_vars = HashMap::new();
@@ -805,8 +813,8 @@ pub(super) fn try_cvc5_sygus_multi_system_pooled_safety_inner(
 
     for (_, field) in &ordered_system_fields {
         let sort = sort_for_field(&tm, field, &enum_catalog)?;
-        let curr = tm.mk_var(sort.clone(), &field.name);
-        let next = tm.mk_var(sort, &format!("{}_next", field.name));
+        let curr = tm.mk_var(sort.clone(), &field.name)?;
+        let next = tm.mk_var(sort, &format!("{}_next", field.name))?;
         curr_vars.insert(field.name.clone(), curr.clone());
         next_vars.insert(field.name.clone(), next.clone());
         curr_order.push(curr);
@@ -832,13 +840,13 @@ pub(super) fn try_cvc5_sygus_multi_system_pooled_safety_inner(
         let mut entity_active_next = HashMap::new();
         for slot in 0..n_slots {
             let active = tm.mk_var(
-                tm.boolean_sort(),
+                tm.boolean_sort()?,
                 &format!("{}_{}_active", entity.name, slot),
-            );
+            )?;
             let active_n = tm.mk_var(
-                tm.boolean_sort(),
+                tm.boolean_sort()?,
                 &format!("{}_{}_active_next", entity.name, slot),
-            );
+            )?;
             entity_active_curr.insert(slot, active.clone());
             entity_active_next.insert(slot, active_n.clone());
             curr_order.push(active);
@@ -849,11 +857,11 @@ pub(super) fn try_cvc5_sygus_multi_system_pooled_safety_inner(
                 let curr = tm.mk_var(
                     sort.clone(),
                     &format!("{}_{}_{}", entity.name, slot, field.name),
-                );
+                )?;
                 let next = tm.mk_var(
                     sort,
                     &format!("{}_{}_{}_next", entity.name, slot, field.name),
-                );
+                )?;
                 slot_curr.insert(
                     pool_slot_field_key(&entity.name, slot, &field.name),
                     curr.clone(),
@@ -906,7 +914,7 @@ pub(super) fn try_cvc5_sygus_multi_system_pooled_safety_inner(
         for slot in 0..n_slots {
             pre_conjuncts.push(
                 tm.mk_term(
-                    Cvc5Kind::CVC5_KIND_NOT,
+                    Cvc5Kind::Not,
                     &[active_curr
                         .get(entity_name)
                         .and_then(|slots| slots.get(&slot))
@@ -914,7 +922,7 @@ pub(super) fn try_cvc5_sygus_multi_system_pooled_safety_inner(
                             format!("missing active variable for {entity_name} slot {slot}")
                         })?
                         .clone()],
-                ),
+                )?,
             );
             for field in &entity.fields {
                 if let Some(default) = &field.default {
@@ -934,13 +942,12 @@ pub(super) fn try_cvc5_sygus_multi_system_pooled_safety_inner(
                         &pre_ctx,
                         &enum_catalog,
                     )?;
-                    pre_conjuncts
-                        .push(tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[next.clone(), encoded]));
+                    pre_conjuncts.push(tm.mk_term(Cvc5Kind::Equal, &[next.clone(), encoded])?);
                 }
             }
         }
     }
-    let pre_body = mk_and(&tm, &pre_conjuncts);
+    let pre_body = mk_and(&tm, &pre_conjuncts)?;
 
     let trans_clauses = root_system
         .actions
@@ -971,7 +978,7 @@ pub(super) fn try_cvc5_sygus_multi_system_pooled_safety_inner(
     if trans_clauses.is_empty() {
         return Err("cvc5 SyGuS pooled system safety requires at least one step".to_owned());
     }
-    let trans_body = mk_or(&tm, &trans_clauses);
+    let trans_body = mk_or(&tm, &trans_clauses)?;
 
     let prop_ctx = PooledSyGuSCtx {
         slots_per_entity,
@@ -988,38 +995,52 @@ pub(super) fn try_cvc5_sygus_multi_system_pooled_safety_inner(
         &enum_catalog,
     )?;
 
-    let bool_sort = tm.boolean_sort();
+    let bool_sort = tm.boolean_sort()?;
     let mut trans_params = curr_order.clone();
     trans_params.extend(next_order.iter().cloned());
 
-    let pre_fun = solver.define_fun(
-        "pre_abide",
-        &curr_order,
-        bool_sort.clone(),
-        pre_body.clone(),
-        false,
-    );
-    let trans_fun = solver.define_fun(
-        "trans_abide",
-        &trans_params,
-        bool_sort.clone(),
-        trans_body.clone(),
-        false,
-    );
-    let post_fun = solver.define_fun(
-        "post_abide",
-        &curr_order,
-        bool_sort.clone(),
-        property_body.clone(),
-        false,
-    );
-    let inv_fun = solver.synth_fun("inv_abide", &curr_order, bool_sort);
+    let pre_fun = solver
+        .define_fun(
+            "pre_abide",
+            &curr_order,
+            bool_sort.clone(),
+            pre_body.clone(),
+            false,
+        )
+        .map_err(crate::verify::solver::BackendError::from)?;
+    let trans_fun = solver
+        .define_fun(
+            "trans_abide",
+            &trans_params,
+            bool_sort.clone(),
+            trans_body.clone(),
+            false,
+        )
+        .map_err(crate::verify::solver::BackendError::from)?;
+    let post_fun = solver
+        .define_fun(
+            "post_abide",
+            &curr_order,
+            bool_sort.clone(),
+            property_body.clone(),
+            false,
+        )
+        .map_err(crate::verify::solver::BackendError::from)?;
+    let inv_fun = solver
+        .synth_fun("inv_abide", &curr_order, bool_sort)
+        .map_err(crate::verify::solver::BackendError::from)?;
 
-    solver.add_sygus_inv_constraint(inv_fun.clone(), pre_fun, trans_fun, post_fun);
+    solver
+        .add_sygus_inv_constraint(inv_fun.clone(), pre_fun, trans_fun, post_fun)
+        .map_err(crate::verify::solver::BackendError::from)?;
 
-    let result = solver.check_synth();
+    let result = solver
+        .check_synth()
+        .map_err(crate::verify::solver::BackendError::from)?;
     if result.has_solution() {
-        let solution = solver.get_synth_solution(inv_fun);
+        let solution = solver
+            .get_synth_solution(inv_fun)
+            .map_err(crate::verify::solver::BackendError::from)?;
         // Soundness: independently re-validate the synthesized invariant's
         // init/induction/safety obligations with plain SMT before reporting
         // success; failure downgrades to Err instead of a false PROVED.
@@ -1126,11 +1147,11 @@ pub(super) fn encode_pooled_transition_at_slot_for_test(
     let mut active_next = HashMap::new();
     active_curr.insert(
         entity.name.clone(),
-        HashMap::from([(0usize, tm.mk_boolean(true))]),
+        HashMap::from([(0usize, tm.mk_boolean(true)?)]),
     );
     active_next.insert(
         entity.name.clone(),
-        HashMap::from([(0usize, tm.mk_boolean(true))]),
+        HashMap::from([(0usize, tm.mk_boolean(true)?)]),
     );
 
     let mut slot_curr = HashMap::new();
@@ -1139,11 +1160,11 @@ pub(super) fn encode_pooled_transition_at_slot_for_test(
         let sort = sort_for_field(tm, field, enum_catalog)?;
         slot_curr.insert(
             pool_slot_field_key(&entity.name, 0, &field.name),
-            tm.mk_var(sort.clone(), &format!("{}_0_{}", entity.name, field.name)),
+            tm.mk_var(sort.clone(), &format!("{}_0_{}", entity.name, field.name))?,
         );
         slot_next.insert(
             pool_slot_field_key(&entity.name, 0, &field.name),
-            tm.mk_var(sort, &format!("{}_0_{}_next", entity.name, field.name)),
+            tm.mk_var(sort, &format!("{}_0_{}_next", entity.name, field.name))?,
         );
     }
     extend_pooled_slot_with_derived_fields(tm, entity, 0, &mut slot_curr, enum_catalog)?;
@@ -1220,10 +1241,10 @@ pub(super) fn encode_pooled_system_step_for_systems_test(
     let mut next_vars = HashMap::new();
     for field in &system.fields {
         let sort = sort_for_field(tm, field, enum_catalog)?;
-        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name));
+        curr_vars.insert(field.name.clone(), tm.mk_var(sort.clone(), &field.name)?);
         next_vars.insert(
             field.name.clone(),
-            tm.mk_var(sort, &format!("{}_next", field.name)),
+            tm.mk_var(sort, &format!("{}_next", field.name))?,
         );
     }
     extend_with_derived_fields(tm, &mut curr_vars, &system.derived_fields, enum_catalog)?;
@@ -1243,16 +1264,16 @@ pub(super) fn encode_pooled_system_step_for_systems_test(
             per_active_curr.insert(
                 slot,
                 tm.mk_var(
-                    tm.boolean_sort(),
+                    tm.boolean_sort()?,
                     &format!("{}_{}_active", entity.name, slot),
-                ),
+                )?,
             );
             per_active_next.insert(
                 slot,
                 tm.mk_var(
-                    tm.boolean_sort(),
+                    tm.boolean_sort()?,
                     &format!("{}_{}_active_next", entity.name, slot),
-                ),
+                )?,
             );
             for field in &entity.fields {
                 let sort = sort_for_field(tm, field, enum_catalog)?;
@@ -1261,14 +1282,14 @@ pub(super) fn encode_pooled_system_step_for_systems_test(
                     tm.mk_var(
                         sort.clone(),
                         &format!("{}_{}_{}", entity.name, slot, field.name),
-                    ),
+                    )?,
                 );
                 slot_next.insert(
                     pool_slot_field_key(&entity.name, slot, &field.name),
                     tm.mk_var(
                         sort,
                         &format!("{}_{}_{}_next", entity.name, slot, field.name),
-                    ),
+                    )?,
                 );
             }
             extend_pooled_slot_with_derived_fields(tm, entity, slot, &mut slot_curr, enum_catalog)?;
@@ -1310,7 +1331,7 @@ fn frame_pooled_slot(
     slot_next: &HashMap<String, Cvc5Term>,
 ) -> Result<Cvc5Term, String> {
     let mut conjuncts = vec![tm.mk_term(
-        Cvc5Kind::CVC5_KIND_EQUAL,
+        Cvc5Kind::Equal,
         &[
             active_next
                 .get(&entity.name)
@@ -1333,11 +1354,11 @@ fn frame_pooled_slot(
                 })?
                 .clone(),
         ],
-    )];
+    )?];
     for field in &entity.fields {
         conjuncts.push(
             tm.mk_term(
-                Cvc5Kind::CVC5_KIND_EQUAL,
+                Cvc5Kind::Equal,
                 &[
                     slot_next
                         .get(&pool_slot_field_key(&entity.name, slot, &field.name))
@@ -1348,10 +1369,10 @@ fn frame_pooled_slot(
                         .ok_or_else(|| format!("missing current pooled field `{}`", field.name))?
                         .clone(),
                 ],
-            ),
+            )?,
         );
     }
-    Ok(mk_and(tm, &conjuncts))
+    mk_and(tm, &conjuncts)
 }
 
 fn frame_other_pooled_slots(
@@ -1430,7 +1451,7 @@ fn frame_all_system_fields(
                     field.name, system.name
                 )
             })?;
-            frames.push(tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[next.clone(), curr.clone()]));
+            frames.push(tm.mk_term(Cvc5Kind::Equal, &[next.clone(), curr.clone()])?);
         }
     }
     Ok(frames)
@@ -1461,7 +1482,7 @@ fn frame_system_fields_except(
                     field.name, system.name
                 )
             })?;
-            frames.push(tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[next.clone(), curr.clone()]));
+            frames.push(tm.mk_term(Cvc5Kind::Equal, &[next.clone(), curr.clone()])?);
         }
     }
     Ok(frames)
@@ -1518,7 +1539,7 @@ fn enumerate_pooled_param_envs(
                     let mut extended = env.clone();
                     extended
                         .terms
-                        .insert(param.name.clone(), tm.mk_integer(slot as i64));
+                        .insert(param.name.clone(), tm.mk_integer(slot as i64)?);
                     extended
                         .entity_bindings
                         .insert(param.name.clone(), (name.to_owned(), slot));
@@ -1689,12 +1710,12 @@ fn override_pooled_slot_fields(
     map
 }
 
-fn mk_exists(tm: &Cvc5Tm, vars: &[Cvc5Term], body: Cvc5Term) -> Cvc5Term {
+fn mk_exists(tm: &Cvc5Tm, vars: &[Cvc5Term], body: Cvc5Term) -> Result<Cvc5Term, String> {
     if vars.is_empty() {
-        body
+        Ok(body)
     } else {
-        let var_list = tm.mk_term(Cvc5Kind::CVC5_KIND_VARIABLE_LIST, vars);
-        tm.mk_term(Cvc5Kind::CVC5_KIND_EXISTS, &[var_list, body])
+        let var_list = tm.mk_term(Cvc5Kind::VariableList, vars)?;
+        Ok(tm.mk_term(Cvc5Kind::Exists, &[var_list, body])?)
     }
 }
 
@@ -1732,7 +1753,7 @@ fn encode_pooled_ops_for_target(
                     "__abide_sygus_{}_slot{}_{}_inter{}",
                     target_entity.name, target_slot, field.name, stage
                 );
-                let term = tm.mk_var(sort, &name);
+                let term = tm.mk_var(sort, &name)?;
                 bound.push(term.clone());
                 fields.insert(field.name.clone(), term);
             }
@@ -1789,7 +1810,7 @@ fn encode_pooled_ops_for_target(
                 },
             )?);
         }
-        return Ok(mk_exists(tm, &bound, mk_and(tm, &conjuncts)));
+        return mk_exists(tm, &bound, mk_and(tm, &conjuncts)?);
     }
     match &ops[0] {
         IRAction::Apply {
@@ -1884,9 +1905,9 @@ fn encode_pooled_ops_for_target(
                             },
                         )?,
                     ],
-                ));
+                )?);
             }
-            Ok(mk_or(tm, &branches))
+            Ok(mk_or(tm, &branches)?)
         }
         IRAction::ForAll {
             var,
@@ -1983,9 +2004,9 @@ fn encode_pooled_ops_forall_for_target(
                 ..ctx
             },
         )?;
-        conjuncts.push(tm.mk_term(Cvc5Kind::CVC5_KIND_IMPLIES, &[active, body]));
+        conjuncts.push(tm.mk_term(Cvc5Kind::Implies, &[active, body])?);
     }
-    Ok(mk_and(tm, &conjuncts))
+    mk_and(tm, &conjuncts)
 }
 
 fn pooled_target_scoped_vars(
@@ -2094,9 +2115,9 @@ fn encode_pooled_ops_match_for_target(
                 enum_catalog,
             )?
         } else {
-            tm.mk_boolean(true)
+            tm.mk_boolean(true)?
         };
-        let arm_cond = mk_and(tm, &[pat_cond, guard_cond]);
+        let arm_cond = mk_and(tm, &[pat_cond, guard_cond])?;
         let arm_body = encode_pooled_ops_for_target(
             tm,
             &arm.body,
@@ -2123,9 +2144,7 @@ fn encode_pooled_ops_match_for_target(
                     );
                 }
             }
-            Some(else_term) => {
-                tm.mk_term(Cvc5Kind::CVC5_KIND_ITE, &[arm_cond, arm_body, else_term])
-            }
+            Some(else_term) => tm.mk_term(Cvc5Kind::Ite, &[arm_cond, arm_body, else_term])?,
         });
     }
 
@@ -2217,7 +2236,7 @@ fn encode_pooled_transition_at_slot(
         };
         conjuncts.push(
             tm.mk_term(
-                Cvc5Kind::CVC5_KIND_EQUAL,
+                Cvc5Kind::Equal,
                 &[
                     slot_next
                         .get(&pool_slot_field_key(&entity.name, slot, &field.name))
@@ -2225,7 +2244,7 @@ fn encode_pooled_transition_at_slot(
                         .clone(),
                     rhs,
                 ],
-            ),
+            )?,
         );
     }
     let mut next_scoped = HashMap::new();
@@ -2282,7 +2301,7 @@ fn encode_pooled_transition_at_slot(
         )?);
     }
 
-    Ok(mk_and(tm, &conjuncts))
+    mk_and(tm, &conjuncts)
 }
 
 fn exprstmt_target_field<'a>(expr: &'a IRExpr, target_var: &str) -> Result<&'a str, String> {
@@ -2402,7 +2421,7 @@ fn encode_pooled_entity_exprstmt_at_slot(
                 .ok_or_else(|| format!("missing current pooled field `{}`", field.name))?
                 .clone()
         };
-        conjuncts.push(tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[next.clone(), value]));
+        conjuncts.push(tm.mk_term(Cvc5Kind::Equal, &[next.clone(), value])?);
         next_scoped.insert(field.name.clone(), next);
     }
     conjuncts.extend(encode_fsm_constraints(
@@ -2413,7 +2432,7 @@ fn encode_pooled_entity_exprstmt_at_slot(
         &next_scoped,
         enum_catalog,
     )?);
-    Ok(mk_and(tm, &conjuncts))
+    mk_and(tm, &conjuncts)
 }
 
 fn encode_pooled_create_action(
@@ -2453,7 +2472,7 @@ fn encode_pooled_create_action(
     let mut branches = Vec::new();
     for slot in 0..n_slots {
         let mut conjuncts = vec![tm.mk_term(
-            Cvc5Kind::CVC5_KIND_NOT,
+            Cvc5Kind::Not,
             &[active_curr
                 .get(&entity.name)
                 .and_then(|slots| slots.get(&slot))
@@ -2464,7 +2483,7 @@ fn encode_pooled_create_action(
                     )
                 })?
                 .clone()],
-        )];
+        )?];
         conjuncts.push(
             active_next
                 .get(&entity.name)
@@ -2495,7 +2514,7 @@ fn encode_pooled_create_action(
             };
             conjuncts.push(
                 tm.mk_term(
-                    Cvc5Kind::CVC5_KIND_EQUAL,
+                    Cvc5Kind::Equal,
                     &[
                         slot_next
                             .get(&pool_slot_field_key(&entity.name, slot, &field.name))
@@ -2503,7 +2522,7 @@ fn encode_pooled_create_action(
                             .clone(),
                         rhs,
                     ],
-                ),
+                )?,
             );
         }
         conjuncts.extend(frame_other_pooled_slots(
@@ -2518,9 +2537,9 @@ fn encode_pooled_create_action(
             },
             n_slots,
         )?);
-        branches.push(mk_and(tm, &conjuncts));
+        branches.push(mk_and(tm, &conjuncts)?);
     }
-    Ok(mk_or(tm, &branches))
+    mk_or(tm, &branches)
 }
 
 fn encode_pooled_choose_action(
@@ -2610,9 +2629,9 @@ fn encode_pooled_choose_action(
             },
             n_slots,
         )?);
-        branches.push(mk_and(tm, &conjuncts));
+        branches.push(mk_and(tm, &conjuncts)?);
     }
-    Ok(mk_or(tm, &branches))
+    mk_or(tm, &branches)
 }
 
 fn encode_pooled_forall_action(
@@ -2687,11 +2706,11 @@ fn encode_pooled_forall_action(
                     },
                 )?,
             ],
-        );
+        )?;
         let inactive_branch = mk_and(
             tm,
             &[
-                tm.mk_term(Cvc5Kind::CVC5_KIND_NOT, &[active]),
+                tm.mk_term(Cvc5Kind::Not, &[active])?,
                 frame_pooled_slot(
                     tm,
                     entity,
@@ -2702,10 +2721,10 @@ fn encode_pooled_forall_action(
                     slot_next,
                 )?,
             ],
-        );
-        conjuncts.push(mk_or(tm, &[active_branch, inactive_branch]));
+        )?;
+        conjuncts.push(mk_or(tm, &[active_branch, inactive_branch])?);
     }
-    Ok(mk_and(tm, &conjuncts))
+    mk_and(tm, &conjuncts)
 }
 
 fn encode_pooled_system_exprstmt_update(
@@ -2756,7 +2775,7 @@ fn encode_pooled_system_exprstmt_update(
     let rhs = encode_pooled_expr(tm, right, vars, &HashMap::new(), pool_ctx, enum_catalog)?;
     Ok((
         name.clone(),
-        tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[next.clone(), rhs]),
+        tm.mk_term(Cvc5Kind::Equal, &[next.clone(), rhs])?,
     ))
 }
 
@@ -2835,7 +2854,7 @@ fn encode_pooled_system_exprstmt_formula(
                 .get(&entity_name)
                 .ok_or_else(|| format!("missing slot scope for `{entity_name}`"))?,
         )?);
-        return Ok(mk_and(tm, &conjuncts));
+        return mk_and(tm, &conjuncts);
     }
     let (field_name, update) = encode_pooled_system_exprstmt_update(
         tm,
@@ -2872,7 +2891,7 @@ fn encode_pooled_system_exprstmt_formula(
         slot_curr,
         slot_next,
     )?);
-    Ok(mk_and(tm, &conjuncts))
+    mk_and(tm, &conjuncts)
 }
 
 fn exprstmt_bound_entity_target(
@@ -2957,7 +2976,7 @@ fn encode_pooled_system_action(
                 ctx.frames,
             )?);
             Ok(PooledActionResult {
-                formula: mk_and(tm, &conjuncts_local),
+                formula: mk_and(tm, &conjuncts_local)?,
                 locals: local_bindings.clone(),
             })
         }
@@ -2995,7 +3014,7 @@ fn encode_pooled_system_action(
                 ctx.frames,
             )?);
             Ok(PooledActionResult {
-                formula: mk_and(tm, &conjuncts_local),
+                formula: mk_and(tm, &conjuncts_local)?,
                 locals: local_bindings.clone(),
             })
         }
@@ -3031,7 +3050,7 @@ fn encode_pooled_system_action(
                 ctx.frames,
             )?);
             Ok(PooledActionResult {
-                formula: mk_and(tm, &conjuncts_local),
+                formula: mk_and(tm, &conjuncts_local)?,
                 locals: local_bindings.clone(),
             })
         }
@@ -3204,7 +3223,7 @@ fn encode_pooled_system_step_with_param_envs(
                     slot_curr,
                     slot_next,
                 )?,
-            )
+            )?
         } else if step.body.len() == 1 {
             if let IRAction::ExprStmt { expr } = &step.body[0] {
                 encode_pooled_system_exprstmt_formula(
@@ -3280,7 +3299,7 @@ fn encode_pooled_system_step_with_param_envs(
                             "__abide_sygus_{}_{}_inter{}",
                             system.name, field.name, stage
                         );
-                        let term = tm.mk_var(sort, &name);
+                        let term = tm.mk_var(sort, &name)?;
                         bound.push(term.clone());
                         system_vars.insert(field.name.clone(), term);
                     }
@@ -3305,7 +3324,7 @@ fn encode_pooled_system_step_with_param_envs(
                             "__abide_sygus_{}_slot{}_active_inter{}",
                             entity_name, slot, stage
                         );
-                        let active_term = tm.mk_var(tm.boolean_sort(), &active_name);
+                        let active_term = tm.mk_var(tm.boolean_sort()?, &active_name)?;
                         bound.push(active_term.clone());
                         per_slot.insert(slot, active_term);
                         for field in &entity.fields {
@@ -3314,7 +3333,7 @@ fn encode_pooled_system_step_with_param_envs(
                                 "__abide_sygus_{}_slot{}_{}_inter{}",
                                 entity_name, slot, field.name, stage
                             );
-                            let term = tm.mk_var(sort, &name);
+                            let term = tm.mk_var(sort, &name)?;
                             bound.push(term.clone());
                             slot_map
                                 .insert(pool_slot_field_key(entity_name, slot, &field.name), term);
@@ -3428,17 +3447,17 @@ fn encode_pooled_system_step_with_param_envs(
                             stage_system_next,
                         )?;
                         framed.push(action_result.formula);
-                        action_terms.push(mk_and(tm, &framed));
+                        action_terms.push(mk_and(tm, &framed)?);
                         locals = action_result.locals;
                     }
                 }
             }
-            mk_exists(tm, &bound, mk_and(tm, &action_terms))
+            mk_exists(tm, &bound, mk_and(tm, &action_terms)?)?
         };
         conjuncts.push(body_term);
-        branches.push(mk_and(tm, &conjuncts));
+        branches.push(mk_and(tm, &conjuncts)?);
     }
-    Ok(mk_or(tm, &branches))
+    mk_or(tm, &branches)
 }
 
 fn encode_pooled_system_action_sequence(
@@ -3471,7 +3490,7 @@ fn encode_pooled_system_action_sequence(
             slot_next,
         )?);
         return Ok(PooledActionResult {
-            formula: mk_and(tm, &framed),
+            formula: mk_and(tm, &framed)?,
             locals: local_bindings.clone(),
         });
     }
@@ -3497,7 +3516,7 @@ fn encode_pooled_system_action_sequence(
                     "__abide_sygus_{}_{}_arm_inter{}",
                     system.name, field.name, stage
                 );
-                let term = tm.mk_var(sort, &name);
+                let term = tm.mk_var(sort, &name)?;
                 bound.push(term.clone());
                 system_vars.insert(field.name.clone(), term);
             }
@@ -3518,7 +3537,7 @@ fn encode_pooled_system_action_sequence(
                     "__abide_sygus_{}_slot{}_active_arm_inter{}",
                     entity_name, slot, stage
                 );
-                let active_term = tm.mk_var(tm.boolean_sort(), &active_name);
+                let active_term = tm.mk_var(tm.boolean_sort()?, &active_name)?;
                 bound.push(active_term.clone());
                 per_slot.insert(slot, active_term);
                 for field in &entity.fields {
@@ -3527,7 +3546,7 @@ fn encode_pooled_system_action_sequence(
                         "__abide_sygus_{}_slot{}_{}_arm_inter{}",
                         entity_name, slot, field.name, stage
                     );
-                    let term = tm.mk_var(sort, &name);
+                    let term = tm.mk_var(sort, &name)?;
                     bound.push(term.clone());
                     slot_map.insert(pool_slot_field_key(entity_name, slot, &field.name), term);
                 }
@@ -3637,14 +3656,14 @@ fn encode_pooled_system_action_sequence(
                 let mut framed =
                     frame_all_system_fields(tm, systems_by_name, &stage_vars, stage_system_next)?;
                 framed.push(action_result.formula);
-                action_terms.push(mk_and(tm, &framed));
+                action_terms.push(mk_and(tm, &framed)?);
                 locals = action_result.locals;
             }
         }
     }
 
     Ok(PooledActionResult {
-        formula: mk_exists(tm, &bound, mk_and(tm, &action_terms)),
+        formula: mk_exists(tm, &bound, mk_and(tm, &action_terms)?)?,
         locals,
     })
 }
@@ -3692,9 +3711,9 @@ fn encode_pooled_match_expr(
                 enum_catalog,
             )?
         } else {
-            tm.mk_boolean(true)
+            tm.mk_boolean(true)?
         };
-        let arm_cond = mk_and(tm, &[pat_cond, guard_cond]);
+        let arm_cond = mk_and(tm, &[pat_cond, guard_cond])?;
         let arm_body = encode_pooled_expr(
             tm,
             &arm.body,
@@ -3719,9 +3738,7 @@ fn encode_pooled_match_expr(
                     );
                 }
             }
-            Some(else_term) => {
-                tm.mk_term(Cvc5Kind::CVC5_KIND_ITE, &[arm_cond, arm_body, else_term])
-            }
+            Some(else_term) => tm.mk_term(Cvc5Kind::Ite, &[arm_cond, arm_body, else_term])?,
         });
     }
     fallback.ok_or_else(|| "cvc5 SyGuS match required at least one arm".to_owned())
@@ -3738,7 +3755,7 @@ fn encode_pooled_finite_choose_expr(
     let entity_bindings = env.entity_bindings;
     let pool_ctx = env.pool_ctx;
     let enum_catalog = env.enum_catalog;
-    let Some(candidates) = finite_domain_values(tm, domain, enum_catalog) else {
+    let Some(candidates) = finite_domain_values(tm, domain, enum_catalog)? else {
         return Err(
             "cvc5 SyGuS pooled system safety only supports finite Bool/enum domains for choose"
                 .to_owned(),
@@ -3762,9 +3779,9 @@ fn encode_pooled_finite_choose_expr(
                 enum_catalog,
             )?
         } else {
-            tm.mk_boolean(true)
+            tm.mk_boolean(true)?
         };
-        choice = tm.mk_term(Cvc5Kind::CVC5_KIND_ITE, &[cond, candidate.clone(), choice]);
+        choice = tm.mk_term(Cvc5Kind::Ite, &[cond, candidate.clone(), choice])?;
     }
     Ok(choice)
 }
@@ -3782,7 +3799,7 @@ fn encode_pooled_finite_aggregate_expr(
     let entity_bindings = env.entity_bindings;
     let pool_ctx = env.pool_ctx;
     let enum_catalog = env.enum_catalog;
-    let Some(candidates) = finite_domain_values(tm, domain, enum_catalog) else {
+    let Some(candidates) = finite_domain_values(tm, domain, enum_catalog)? else {
         return Err(
             "cvc5 SyGuS pooled system safety only supports finite Bool/enum domains for finite aggregates"
                 .to_owned(),
@@ -3791,9 +3808,9 @@ fn encode_pooled_finite_aggregate_expr(
     if candidates.is_empty() {
         return match kind {
             crate::ir::types::IRAggKind::Sum | crate::ir::types::IRAggKind::Count => {
-                Ok(tm.mk_integer(0))
+                Ok(tm.mk_integer(0)?)
             }
-            crate::ir::types::IRAggKind::Product => Ok(tm.mk_integer(1)),
+            crate::ir::types::IRAggKind::Product => Ok(tm.mk_integer(1)?),
             crate::ir::types::IRAggKind::Min | crate::ir::types::IRAggKind::Max => Err(format!(
                 "cvc5 SyGuS pooled {kind:?} aggregate requires a non-empty finite domain"
             )),
@@ -3804,7 +3821,7 @@ fn encode_pooled_finite_aggregate_expr(
     for candidate in candidates {
         let mut scoped = vars.clone();
         scoped.insert(var.to_owned(), candidate);
-        let mut active = tm.mk_boolean(true);
+        let mut active = tm.mk_boolean(true)?;
         if let Some(filter) = in_filter {
             active =
                 encode_pooled_expr(tm, filter, &scoped, entity_bindings, pool_ctx, enum_catalog)?;
@@ -3812,8 +3829,8 @@ fn encode_pooled_finite_aggregate_expr(
         if kind == crate::ir::types::IRAggKind::Count {
             let pred =
                 encode_pooled_expr(tm, body, &scoped, entity_bindings, pool_ctx, enum_catalog)?;
-            active = mk_and(tm, &[active, pred]);
-            slot_data.push((active, tm.mk_integer(1)));
+            active = mk_and(tm, &[active, pred])?;
+            slot_data.push((active, tm.mk_integer(1)?));
         } else {
             let value =
                 encode_pooled_expr(tm, body, &scoped, entity_bindings, pool_ctx, enum_catalog)?;
@@ -3824,27 +3841,25 @@ fn encode_pooled_finite_aggregate_expr(
     match kind {
         crate::ir::types::IRAggKind::Sum | crate::ir::types::IRAggKind::Count => {
             let sample = &slot_data[0].1;
-            let zero = zero_like(tm, sample);
+            let zero = zero_like(tm, sample)?;
             let mut acc = zero.clone();
             for (active, value) in &slot_data {
                 let contribution = tm.mk_term(
-                    Cvc5Kind::CVC5_KIND_ITE,
+                    Cvc5Kind::Ite,
                     &[active.clone(), value.clone(), zero.clone()],
-                );
-                acc = tm.mk_term(Cvc5Kind::CVC5_KIND_ADD, &[acc, contribution]);
+                )?;
+                acc = tm.mk_term(Cvc5Kind::Add, &[acc, contribution])?;
             }
             Ok(acc)
         }
         crate::ir::types::IRAggKind::Product => {
             let sample = &slot_data[0].1;
-            let one = one_like(tm, sample);
+            let one = one_like(tm, sample)?;
             let mut acc = one.clone();
             for (active, value) in &slot_data {
-                let contribution = tm.mk_term(
-                    Cvc5Kind::CVC5_KIND_ITE,
-                    &[active.clone(), value.clone(), one.clone()],
-                );
-                acc = tm.mk_term(Cvc5Kind::CVC5_KIND_MULT, &[acc, contribution]);
+                let contribution =
+                    tm.mk_term(Cvc5Kind::Ite, &[active.clone(), value.clone(), one.clone()])?;
+                acc = tm.mk_term(Cvc5Kind::Mult, &[acc, contribution])?;
             }
             Ok(acc)
         }
@@ -3853,25 +3868,21 @@ fn encode_pooled_finite_aggregate_expr(
             let mut acc = slot_data[0].1.clone();
             let mut any_active = slot_data[0].0.clone();
             for (active, value) in slot_data.iter().skip(1) {
-                let better_kind = if is_min {
-                    Cvc5Kind::CVC5_KIND_LT
-                } else {
-                    Cvc5Kind::CVC5_KIND_GT
-                };
-                let better = tm.mk_term(better_kind, &[value.clone(), acc.clone()]);
+                let better_kind = if is_min { Cvc5Kind::Lt } else { Cvc5Kind::Gt };
+                let better = tm.mk_term(better_kind, &[value.clone(), acc.clone()])?;
                 let first_active = mk_and(
                     tm,
                     &[
                         active.clone(),
-                        tm.mk_term(Cvc5Kind::CVC5_KIND_NOT, &[any_active.clone()]),
+                        tm.mk_term(Cvc5Kind::Not, &[any_active.clone()])?,
                     ],
-                );
-                let take = mk_or(tm, &[first_active, mk_and(tm, &[active.clone(), better])]);
-                acc = tm.mk_term(Cvc5Kind::CVC5_KIND_ITE, &[take, value.clone(), acc]);
-                any_active = mk_or(tm, &[any_active, active.clone()]);
+                )?;
+                let take = mk_or(tm, &[first_active, mk_and(tm, &[active.clone(), better])?])?;
+                acc = tm.mk_term(Cvc5Kind::Ite, &[take, value.clone(), acc])?;
+                any_active = mk_or(tm, &[any_active, active.clone()])?;
             }
-            let undef = tm.mk_var(acc.sort(), &format!("__sygus_pooled_{kind:?}_{var}_undef"));
-            Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_ITE, &[any_active, acc, undef]))
+            let undef = tm.mk_var(acc.sort(), &format!("__sygus_pooled_{kind:?}_{var}_undef"))?;
+            Ok(tm.mk_term(Cvc5Kind::Ite, &[any_active, acc, undef])?)
         }
     }
 }
@@ -3927,16 +3938,16 @@ fn encode_pooled_expr(
 ) -> Result<Cvc5Term, String> {
     match expr {
         IRExpr::Lit { value, .. } => match value {
-            LitVal::Int { value } => Ok(tm.mk_integer(*value)),
-            LitVal::BigInt { value } => Ok(tm.mk_integer_from_str(&value.to_string())),
+            LitVal::Int { value } => Ok(tm.mk_integer(*value)?),
+            LitVal::BigInt { value } => Ok(tm.mk_integer_from_str(&value.to_string())?),
             LitVal::Real { value } => real_lit_term(tm, *value),
-            LitVal::Bool { value } => Ok(tm.mk_boolean(*value)),
+            LitVal::Bool { value } => Ok(tm.mk_boolean(*value)?),
             LitVal::Float { .. } | LitVal::Str { .. } => Err(
                 "cvc5 SyGuS pooled system safety only supports integer, real, and boolean literals today"
                     .to_owned(),
             ),
         },
-        IRExpr::Sorry { .. } => Ok(tm.mk_boolean(true)),
+        IRExpr::Sorry { .. } => Ok(tm.mk_boolean(true)?),
         IRExpr::Todo { .. } => Err("todo expression in cvc5 SyGuS pooled slice".to_owned()),
         IRExpr::Ctor {
             enum_name,
@@ -3959,19 +3970,20 @@ fn encode_pooled_expr(
             let idx = lookup_enum_ctor_index(enum_catalog, enum_name, ctor).ok_or_else(|| {
                 format!("unsupported enum constructor `{enum_name}::{ctor}` in pooled SyGuS slice")
             })?;
-            Ok(tm.mk_integer(*idx))
+            Ok(tm.mk_integer(*idx)?)
         }
-        IRExpr::Var { name, ty, .. } => vars
-            .get(name)
-            .cloned()
-            .or_else(|| encode_enum_atom_var(tm, name, ty, enum_catalog))
-            .ok_or_else(|| {
+        IRExpr::Var { name, ty, .. } => {
+            if let Some(value) = vars.get(name) {
+                return Ok(value.clone());
+            }
+            encode_enum_atom_var(tm, name, ty, enum_catalog)?.ok_or_else(|| {
                 if entity_bindings.contains_key(name) {
                     format!("bare entity variable `{name}` is not supported in pooled SyGuS slice")
                 } else {
                     format!("unsupported free variable `{name}` in pooled SyGuS slice")
                 }
-            }),
+            })
+        }
         IRExpr::App { func, arg, .. } => {
             let IRExpr::Lam { param, body, .. } = func.as_ref() else {
                 return Err(
@@ -4121,12 +4133,12 @@ fn encode_pooled_expr(
                             })?
                             .clone();
                         let slot_eq = tm.mk_term(
-                            Cvc5Kind::CVC5_KIND_EQUAL,
-                            &[key_term.clone(), tm.mk_integer(slot as i64)],
-                        );
-                        disjuncts.push(mk_and(tm, &[slot_eq, active]));
+                            Cvc5Kind::Equal,
+                            &[key_term.clone(), tm.mk_integer(slot as i64)?],
+                        )?;
+                        disjuncts.push(mk_and(tm, &[slot_eq, active])?);
                     }
-                    return Ok(mk_or(tm, &disjuncts));
+                    return mk_or(tm, &disjuncts);
                 }
             }
             Err("cvc5 SyGuS pooled system safety only supports index on store params".to_owned())
@@ -4135,8 +4147,8 @@ fn encode_pooled_expr(
             let inner =
                 encode_pooled_expr(tm, operand, vars, entity_bindings, pool_ctx, enum_catalog)?;
             match op.as_str() {
-                "OpNot" | "not" | "!" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_NOT, &[inner])),
-                "OpNeg" | "-" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_NEG, &[inner])),
+                "OpNot" | "not" | "!" => Ok(tm.mk_term(Cvc5Kind::Not, &[inner])?),
+                "OpNeg" | "-" => Ok(tm.mk_term(Cvc5Kind::Neg, &[inner])?),
                 _ => Err(format!(
                     "unsupported unary op `{op}` in pooled cvc5 SyGuS slice"
                 )),
@@ -4194,29 +4206,29 @@ fn encode_pooled_expr(
             let lhs = encode_pooled_expr(tm, left, vars, entity_bindings, pool_ctx, enum_catalog)?;
             let rhs = encode_pooled_expr(tm, right, vars, entity_bindings, pool_ctx, enum_catalog)?;
             match op.as_str() {
-                "OpAnd" | "and" | "&&" => Ok(mk_and(tm, &[lhs, rhs])),
-                "OpOr" | "or" | "||" => Ok(mk_or(tm, &[lhs, rhs])),
+                "OpAnd" | "and" | "&&" => Ok(mk_and(tm, &[lhs, rhs])?),
+                "OpOr" | "or" | "||" => Ok(mk_or(tm, &[lhs, rhs])?),
                 "OpImplies" | "implies" | "=>" => {
-                    Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_IMPLIES, &[lhs, rhs]))
+                    Ok(tm.mk_term(Cvc5Kind::Implies, &[lhs, rhs])?)
                 }
-                "OpXor" | "xor" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_XOR, &[lhs, rhs])),
-                "OpEq" | "==" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[lhs, rhs])),
+                "OpXor" | "xor" => Ok(tm.mk_term(Cvc5Kind::Xor, &[lhs, rhs])?),
+                "OpEq" | "==" => Ok(tm.mk_term(Cvc5Kind::Equal, &[lhs, rhs])?),
                 "OpNEq" | "!=" => Ok(tm.mk_term(
-                    Cvc5Kind::CVC5_KIND_NOT,
-                    &[tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[lhs, rhs])],
-                )),
-                "OpLt" | "<" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_LT, &[lhs, rhs])),
-                "OpLe" | "<=" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_LEQ, &[lhs, rhs])),
-                "OpGt" | ">" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_GT, &[lhs, rhs])),
-                "OpGe" | ">=" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_GEQ, &[lhs, rhs])),
-                "OpAdd" | "+" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_ADD, &[lhs, rhs])),
-                "OpSub" | "-" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_SUB, &[lhs, rhs])),
-                "OpMul" | "*" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_MULT, &[lhs, rhs])),
+                    Cvc5Kind::Not,
+                    &[tm.mk_term(Cvc5Kind::Equal, &[lhs, rhs])?],
+                )?),
+                "OpLt" | "<" => Ok(tm.mk_term(Cvc5Kind::Lt, &[lhs, rhs])?),
+                "OpLe" | "<=" => Ok(tm.mk_term(Cvc5Kind::Leq, &[lhs, rhs])?),
+                "OpGt" | ">" => Ok(tm.mk_term(Cvc5Kind::Gt, &[lhs, rhs])?),
+                "OpGe" | ">=" => Ok(tm.mk_term(Cvc5Kind::Geq, &[lhs, rhs])?),
+                "OpAdd" | "+" => Ok(tm.mk_term(Cvc5Kind::Add, &[lhs, rhs])?),
+                "OpSub" | "-" => Ok(tm.mk_term(Cvc5Kind::Sub, &[lhs, rhs])?),
+                "OpMul" | "*" => Ok(tm.mk_term(Cvc5Kind::Mult, &[lhs, rhs])?),
                 "OpDiv" | "/" if matches!(ty, IRType::Real) => {
-                    Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_DIVISION, &[lhs, rhs]))
+                    Ok(tm.mk_term(Cvc5Kind::Division, &[lhs, rhs])?)
                 }
-                "OpDiv" | "/" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_INTS_DIVISION, &[lhs, rhs])),
-                "OpMod" | "%" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_INTS_MODULUS, &[lhs, rhs])),
+                "OpDiv" | "/" => Ok(tm.mk_term(Cvc5Kind::IntsDivision, &[lhs, rhs])?),
+                "OpMod" | "%" => Ok(tm.mk_term(Cvc5Kind::IntsModulus, &[lhs, rhs])?),
                 _ => Err(format!(
                     "unsupported binary op `{op}` in pooled cvc5 SyGuS slice"
                 )),
@@ -4238,7 +4250,7 @@ fn encode_pooled_expr(
             encode_pooled_expr(tm, body, &local, entity_bindings, pool_ctx, enum_catalog)
         }
         IRExpr::Block { exprs, .. } => {
-            let mut last = tm.mk_boolean(true);
+            let mut last = tm.mk_boolean(true)?;
             for expr in exprs {
                 last = encode_pooled_expr(
                     tm,
@@ -4291,7 +4303,7 @@ fn encode_pooled_expr(
                 pool_ctx,
                 enum_catalog,
             )?;
-            Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_ITE, &[cond, then_term, else_term]))
+            Ok(tm.mk_term(Cvc5Kind::Ite, &[cond, then_term, else_term])?)
         }
         IRExpr::Match {
             scrutinee, arms, ..
@@ -4390,17 +4402,17 @@ fn encode_pooled_expr(
                         enum_catalog,
                     )?;
                     bodies.push(match kind {
-                        "forall" => tm.mk_term(Cvc5Kind::CVC5_KIND_IMPLIES, &[active, body_term]),
-                        "exists" | "one" | "lone" => mk_and(tm, &[active, body_term]),
+                        "forall" => tm.mk_term(Cvc5Kind::Implies, &[active, body_term])?,
+                        "exists" | "one" | "lone" => mk_and(tm, &[active, body_term])?,
                         _ => unreachable!(),
                     });
                 }
                 return match kind {
-                    "forall" => Ok(mk_and(tm, &bodies)),
-                    "exists" => Ok(mk_or(tm, &bodies)),
+                    "forall" => Ok(mk_and(tm, &bodies)?),
+                    "exists" => Ok(mk_or(tm, &bodies)?),
                     "one" => {
                         if bodies.is_empty() {
-                            Ok(tm.mk_boolean(false))
+                            Ok(tm.mk_boolean(false)?)
                         } else {
                             let mut disjuncts = Vec::new();
                             for i in 0..bodies.len() {
@@ -4408,30 +4420,30 @@ fn encode_pooled_expr(
                                 for (j, body_j) in bodies.iter().enumerate() {
                                     if i != j {
                                         conjuncts.push(tm.mk_term(
-                                            Cvc5Kind::CVC5_KIND_NOT,
+                                            Cvc5Kind::Not,
                                             std::slice::from_ref(body_j),
-                                        ));
+                                        )?);
                                     }
                                 }
-                                disjuncts.push(mk_and(tm, &conjuncts));
+                                disjuncts.push(mk_and(tm, &conjuncts)?);
                             }
-                            Ok(mk_or(tm, &disjuncts))
+                            Ok(mk_or(tm, &disjuncts)?)
                         }
                     }
                     "lone" => {
                         if bodies.len() <= 1 {
-                            Ok(tm.mk_boolean(true))
+                            Ok(tm.mk_boolean(true)?)
                         } else {
                             let mut conjuncts = Vec::new();
                             for i in 0..bodies.len() {
                                 for j in (i + 1)..bodies.len() {
                                     conjuncts.push(tm.mk_term(
-                                        Cvc5Kind::CVC5_KIND_NOT,
-                                        &[mk_and(tm, &[bodies[i].clone(), bodies[j].clone()])],
-                                    ));
+                                        Cvc5Kind::Not,
+                                        &[mk_and(tm, &[bodies[i].clone(), bodies[j].clone()])?],
+                                    )?);
                                 }
                             }
-                            Ok(mk_and(tm, &conjuncts))
+                            Ok(mk_and(tm, &conjuncts)?)
                         }
                     }
                     _ => unreachable!(),
@@ -4454,7 +4466,7 @@ fn encode_pooled_expr(
                 let mut bodies = Vec::new();
                 for slot in 0..n_slots {
                     let mut scoped = vars.clone();
-                    scoped.insert(var.clone(), tm.mk_integer(slot as i64));
+                    scoped.insert(var.clone(), tm.mk_integer(slot as i64)?);
                     let mut inner_bindings = entity_bindings.clone();
                     inner_bindings.insert(var.clone(), (entity_name.clone(), slot));
                     bodies.push(encode_pooled_expr(
@@ -4467,11 +4479,11 @@ fn encode_pooled_expr(
                     )?);
                 }
                 return match kind {
-                    "forall" => Ok(mk_and(tm, &bodies)),
-                    "exists" => Ok(mk_or(tm, &bodies)),
+                    "forall" => Ok(mk_and(tm, &bodies)?),
+                    "exists" => Ok(mk_or(tm, &bodies)?),
                     "one" => {
                         if bodies.is_empty() {
-                            Ok(tm.mk_boolean(false))
+                            Ok(tm.mk_boolean(false)?)
                         } else {
                             let mut disjuncts = Vec::new();
                             for i in 0..bodies.len() {
@@ -4479,37 +4491,37 @@ fn encode_pooled_expr(
                                 for (j, body_j) in bodies.iter().enumerate() {
                                     if i != j {
                                         conjuncts.push(tm.mk_term(
-                                            Cvc5Kind::CVC5_KIND_NOT,
+                                            Cvc5Kind::Not,
                                             std::slice::from_ref(body_j),
-                                        ));
+                                        )?);
                                     }
                                 }
-                                disjuncts.push(mk_and(tm, &conjuncts));
+                                disjuncts.push(mk_and(tm, &conjuncts)?);
                             }
-                            Ok(mk_or(tm, &disjuncts))
+                            Ok(mk_or(tm, &disjuncts)?)
                         }
                     }
                     "lone" => {
                         if bodies.len() <= 1 {
-                            Ok(tm.mk_boolean(true))
+                            Ok(tm.mk_boolean(true)?)
                         } else {
                             let mut conjuncts = Vec::new();
                             for i in 0..bodies.len() {
                                 for j in (i + 1)..bodies.len() {
                                     conjuncts.push(tm.mk_term(
-                                        Cvc5Kind::CVC5_KIND_NOT,
-                                        &[mk_and(tm, &[bodies[i].clone(), bodies[j].clone()])],
-                                    ));
+                                        Cvc5Kind::Not,
+                                        &[mk_and(tm, &[bodies[i].clone(), bodies[j].clone()])?],
+                                    )?);
                                 }
                             }
-                            Ok(mk_and(tm, &conjuncts))
+                            Ok(mk_and(tm, &conjuncts)?)
                         }
                     }
                     _ => unreachable!(),
                 };
             }
 
-            let Some(candidates) = finite_domain_values(tm, domain, enum_catalog) else {
+            let Some(candidates) = finite_domain_values(tm, domain, enum_catalog)? else {
                 return Err(
                     "cvc5 SyGuS pooled system safety only supports finite Bool/enum domains for finite quantifiers"
                         .to_owned(),
@@ -4529,11 +4541,11 @@ fn encode_pooled_expr(
                 )?);
             }
             match kind {
-                "forall" => Ok(mk_and(tm, &bodies)),
-                "exists" => Ok(mk_or(tm, &bodies)),
+                "forall" => Ok(mk_and(tm, &bodies)?),
+                "exists" => Ok(mk_or(tm, &bodies)?),
                 "one" => {
                     if bodies.is_empty() {
-                        Ok(tm.mk_boolean(false))
+                        Ok(tm.mk_boolean(false)?)
                     } else {
                         let mut disjuncts = Vec::new();
                         for i in 0..bodies.len() {
@@ -4541,30 +4553,30 @@ fn encode_pooled_expr(
                             for (j, body_j) in bodies.iter().enumerate() {
                                 if i != j {
                                     conjuncts.push(tm.mk_term(
-                                        Cvc5Kind::CVC5_KIND_NOT,
+                                        Cvc5Kind::Not,
                                         std::slice::from_ref(body_j),
-                                    ));
+                                    )?);
                                 }
                             }
-                            disjuncts.push(mk_and(tm, &conjuncts));
+                            disjuncts.push(mk_and(tm, &conjuncts)?);
                         }
-                        Ok(mk_or(tm, &disjuncts))
+                        Ok(mk_or(tm, &disjuncts)?)
                     }
                 }
                 "lone" => {
                     if bodies.len() <= 1 {
-                        Ok(tm.mk_boolean(true))
+                        Ok(tm.mk_boolean(true)?)
                     } else {
                         let mut conjuncts = Vec::new();
                         for i in 0..bodies.len() {
                             for j in (i + 1)..bodies.len() {
                                 conjuncts.push(tm.mk_term(
-                                    Cvc5Kind::CVC5_KIND_NOT,
-                                    &[mk_and(tm, &[bodies[i].clone(), bodies[j].clone()])],
-                                ));
+                                    Cvc5Kind::Not,
+                                    &[mk_and(tm, &[bodies[i].clone(), bodies[j].clone()])?],
+                                )?);
                             }
                         }
-                        Ok(mk_and(tm, &conjuncts))
+                        Ok(mk_and(tm, &conjuncts)?)
                     }
                 }
                 _ => unreachable!(),
@@ -4764,7 +4776,7 @@ fn encode_pooled_action_match(
         crate::ir::types::IRActionMatchScrutinee::Var { name } => {
             if let Some(binding) = local_bindings.get(name) {
                 (
-                    tm.mk_boolean(true),
+                    tm.mk_boolean(true)?,
                     binding.term.clone(),
                     binding.ty.clone(),
                 )
@@ -4786,7 +4798,7 @@ fn encode_pooled_action_match(
                             .find(|field| field.name == *name)
                             .map(|field| field.ty.clone())
                     });
-                (tm.mk_boolean(true), scrut_term, scrut_ty)
+                (tm.mk_boolean(true)?, scrut_term, scrut_ty)
             }
         }
         crate::ir::types::IRActionMatchScrutinee::CrossCall {
@@ -4860,9 +4872,9 @@ fn encode_pooled_action_match(
                 enum_catalog,
             )?
         } else {
-            tm.mk_boolean(true)
+            tm.mk_boolean(true)?
         };
-        let arm_cond = mk_and(tm, &[pat_cond, guard_cond]);
+        let arm_cond = mk_and(tm, &[pat_cond, guard_cond])?;
         let arm_body = encode_pooled_system_action_sequence(
             tm,
             &arm.body,
@@ -4903,13 +4915,11 @@ fn encode_pooled_action_match(
                     );
                 }
             }
-            Some(else_term) => {
-                tm.mk_term(Cvc5Kind::CVC5_KIND_ITE, &[arm_cond, arm_body, else_term])
-            }
+            Some(else_term) => tm.mk_term(Cvc5Kind::Ite, &[arm_cond, arm_body, else_term])?,
         });
     }
 
-    Ok(mk_and(
+    mk_and(
         tm,
         &[
             prefix_formula,
@@ -4917,5 +4927,5 @@ fn encode_pooled_action_match(
                 "cvc5 SyGuS pooled action match required at least one arm".to_owned()
             })?,
         ],
-    ))
+    )
 }

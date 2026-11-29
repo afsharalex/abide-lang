@@ -97,7 +97,7 @@ dependencies = [
  "abide-sema",
  "abide-syntax",
  "abide-witness",
- "cvc5-rs",
+ "cvc5",
  "rustsat",
  "rustsat-batsat",
  "sequent-core",
@@ -493,6 +493,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
 
 [[package]]
+name = "convert_case"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "affbf0190ed2caf063e3def54ff444b449371d55c58e513a95ab98eca50adb49"
+dependencies = [
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "core-foundation-sys"
 version = "0.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -563,21 +572,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "cvc5-rs"
-version = "0.3.2"
+name = "cvc5"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f70ec78df5ba25214b17e01507e3d61c4388ca490d5c232ca09957a471338496"
+checksum = "f8e648879be7ca252763a818c3e3027454c9fa39a28f2b4540e9276b959226de"
 dependencies = [
  "cvc5-sys",
 ]
 
 [[package]]
 name = "cvc5-sys"
-version = "0.3.1"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d580e4bc6b26687ef4fcec1109c81e8dc265cefe9eb21575a126f34a986c100"
+checksum = "70e364f844a43ecc209f5ae0866ee5c0c335319900fc7c441adb178b0ce867bc"
 dependencies = [
  "bindgen",
+ "cc",
+ "convert_case",
+ "glob",
  "toml",
 ]
 

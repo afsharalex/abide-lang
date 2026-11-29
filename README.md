@@ -135,9 +135,12 @@ spec/        Language specification notes
 
 ## Building
 
-Requires a Rust toolchain (stable).
+Requires the pinned Rust toolchain, Python 3.11 or newer, curl, and the native
+C/C++ build tools. CVC5 build inputs are downloaded from its pinned upstream
+static release and checked against SHA-256; Z3 is built from vendored sources.
 
 ```sh
+python3 tools/prepare_cvc5.py
 cargo build --release
 ```
 

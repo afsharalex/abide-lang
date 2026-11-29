@@ -1,5 +1,13 @@
 use super::*;
 
+#[test]
+fn malformed_native_datatype_returns_a_backend_error() {
+    let ctx = Cvc5Backend::context_new();
+    let empty = Cvc5Backend::datatype_builder_new(&ctx, "NoConstructors");
+    let result = Cvc5Backend::datatype_builder_finish(&ctx, empty);
+    assert!(matches!(result, Err(error) if error.backend == SolverFamily::Cvc5));
+}
+
 fn session_controls<B: SolverBackend>() {
     let ctx = B::context_new();
     let solver = AbideSolver::<B>::new();

@@ -141,22 +141,31 @@ impl EnumCatalog {
             return Ok(());
         }
 
-        let mut decl = tm.mk_dt_decl(name, false);
+        let mut decl = tm.mk_dt_decl(name, false)?;
         for variant in variants {
-            let mut ctor = tm.mk_dt_cons_decl(&variant.name);
+            let mut ctor = tm.mk_dt_cons_decl(&variant.name)?;
             for field in &variant.fields {
-                ctor.add_selector(&field.name, self.sort_for_payload_field(tm, &field.ty)?);
+                Cvc5Tm::name("datatype_selector", &field.name)?;
+                ctor.add_selector(&field.name, self.sort_for_payload_field(tm, &field.ty)?)
+                    .map_err(crate::verify::solver::BackendError::from)?;
             }
-            decl.add_constructor(&ctor);
+            decl.add_constructor(&ctor)
+                .map_err(crate::verify::solver::BackendError::from)?;
         }
-        let sort = tm.mk_dt_sort(&decl);
-        let datatype = sort.datatype();
+        let sort = tm.mk_dt_sort(&decl)?;
+        let datatype = sort
+            .datatype()
+            .map_err(crate::verify::solver::BackendError::from)?;
         let mut payload_variants = Vec::with_capacity(variants.len());
         for (idx, variant) in variants.iter().enumerate() {
-            let cvc5_ctor = datatype.constructor(idx);
+            let cvc5_ctor = datatype
+                .constructor(idx)
+                .map_err(crate::verify::solver::BackendError::from)?;
             let mut accessors = HashMap::new();
             for field in &variant.fields {
-                let selector = cvc5_ctor.selector_by_name(&field.name);
+                let selector = cvc5_ctor
+                    .selector_by_name(&field.name)
+                    .map_err(crate::verify::solver::BackendError::from)?;
                 accessors.insert(
                     field.name.clone(),
                     PayloadAccessorInfo {
@@ -189,13 +198,13 @@ impl EnumCatalog {
 
     fn sort_for_payload_field(&self, tm: &Cvc5Tm, ty: &IRType) -> Result<Cvc5Sort, String> {
         match ty {
-            IRType::Int => Ok(tm.integer_sort()),
-            IRType::Real => Ok(tm.real_sort()),
-            IRType::Bool => Ok(tm.boolean_sort()),
+            IRType::Int => Ok(tm.integer_sort()?),
+            IRType::Real => Ok(tm.real_sort()?),
+            IRType::Bool => Ok(tm.boolean_sort()?),
             IRType::Enum { name, variants }
                 if variants.iter().all(|variant| variant.fields.is_empty()) =>
             {
-                Ok(tm.integer_sort())
+                Ok(tm.integer_sort()?)
             }
             IRType::Enum { name, .. } => self.payload_sort(name).cloned().ok_or_else(|| {
                 format!(
@@ -239,7 +248,7 @@ pub(super) fn real_lit_term(
     value: abide_core::real::Real,
 ) -> Result<Cvc5Term, String> {
     let (num, den) = value.parts();
-    Ok(tm.mk_real_from_str(&format!("{num}/{den}")))
+    Ok(tm.mk_real_from_str(&format!("{num}/{den}"))?)
 }
 
 pub(super) fn lookup_enum_ctor_index<'a>(
@@ -260,14 +269,16 @@ pub(super) fn encode_enum_atom_var(
     name: &str,
     ty: &IRType,
     enum_catalog: &EnumCatalog,
-) -> Option<Cvc5Term> {
+) -> Result<Option<Cvc5Term>, String> {
     let IRType::Enum {
         name: enum_name, ..
     } = ty
     else {
-        return None;
+        return Ok(None);
     };
-    lookup_enum_ctor_index(enum_catalog, enum_name, name).map(|idx| tm.mk_integer(*idx))
+    Ok(lookup_enum_ctor_index(enum_catalog, enum_name, name)
+        .map(|idx| tm.mk_integer(*idx))
+        .transpose()?)
 }
 
 pub(super) fn system_store_param_types(system: &IRSystem) -> HashMap<String, String> {
@@ -354,11 +365,17 @@ pub(super) fn try_cvc5_sygus_single_entity_inner(
 ) -> Result<(), String> {
     let start = Instant::now();
     let tm = Cvc5Tm::new();
-    let mut solver = Cvc5Solver::new(&tm);
-    solver.set_option("sygus", "true");
-    solver.set_option("incremental", "false");
+    let mut solver = tm.solver()?;
+    solver
+        .set_option("sygus", "true")
+        .map_err(crate::verify::solver::BackendError::from)?;
+    solver
+        .set_option("incremental", "false")
+        .map_err(crate::verify::solver::BackendError::from)?;
     if should_set_cvc5_timeout(timeout_ms) {
-        solver.set_option("tlimit-per", &timeout_ms.to_string());
+        solver
+            .set_option("tlimit-per", &timeout_ms.to_string())
+            .map_err(crate::verify::solver::BackendError::from)?;
     }
     let enum_catalog =
         build_enum_catalog_with_derived(&tm, &entity.fields, &entity.derived_fields)?;
@@ -367,7 +384,9 @@ pub(super) fn try_cvc5_sygus_single_entity_inner(
     } else {
         "LIA"
     };
-    solver.set_logic(logic);
+    solver
+        .set_logic(logic)
+        .map_err(crate::verify::solver::BackendError::from)?;
 
     let mut curr_vars = HashMap::new();
     let mut next_vars = HashMap::new();
@@ -376,8 +395,8 @@ pub(super) fn try_cvc5_sygus_single_entity_inner(
 
     for field in &entity.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog)?;
-        let curr = tm.mk_var(sort.clone(), &field.name);
-        let next = tm.mk_var(sort, &format!("{}_next", field.name));
+        let curr = tm.mk_var(sort.clone(), &field.name)?;
+        let next = tm.mk_var(sort, &format!("{}_next", field.name))?;
         curr_vars.insert(field.name.clone(), curr.clone());
         next_vars.insert(field.name.clone(), next.clone());
         curr_order.push(curr);
@@ -392,7 +411,7 @@ pub(super) fn try_cvc5_sygus_single_entity_inner(
             .iter()
             .map(|field| encode_initial_field(&tm, field, &curr_vars, &enum_catalog))
             .collect::<Result<Vec<_>, _>>()?,
-    );
+    )?;
 
     let trans_clauses = entity
         .transitions
@@ -415,7 +434,7 @@ pub(super) fn try_cvc5_sygus_single_entity_inner(
     if trans_clauses.is_empty() {
         return Err("cvc5 SyGuS single-entity safety requires at least one transition".to_owned());
     }
-    let trans_body = mk_or(&tm, &trans_clauses);
+    let trans_body = mk_or(&tm, &trans_clauses)?;
 
     let property_body = encode_expr(
         &tm,
@@ -424,38 +443,52 @@ pub(super) fn try_cvc5_sygus_single_entity_inner(
         &enum_catalog,
     )?;
 
-    let bool_sort = tm.boolean_sort();
+    let bool_sort = tm.boolean_sort()?;
     let mut trans_params = curr_order.clone();
     trans_params.extend(next_order.iter().cloned());
 
-    let pre_fun = solver.define_fun(
-        "pre_abide",
-        &curr_order,
-        bool_sort.clone(),
-        pre_body.clone(),
-        false,
-    );
-    let trans_fun = solver.define_fun(
-        "trans_abide",
-        &trans_params,
-        bool_sort.clone(),
-        trans_body.clone(),
-        false,
-    );
-    let post_fun = solver.define_fun(
-        "post_abide",
-        &curr_order,
-        bool_sort.clone(),
-        property_body.clone(),
-        false,
-    );
-    let inv_fun = solver.synth_fun("inv_abide", &curr_order, bool_sort);
+    let pre_fun = solver
+        .define_fun(
+            "pre_abide",
+            &curr_order,
+            bool_sort.clone(),
+            pre_body.clone(),
+            false,
+        )
+        .map_err(crate::verify::solver::BackendError::from)?;
+    let trans_fun = solver
+        .define_fun(
+            "trans_abide",
+            &trans_params,
+            bool_sort.clone(),
+            trans_body.clone(),
+            false,
+        )
+        .map_err(crate::verify::solver::BackendError::from)?;
+    let post_fun = solver
+        .define_fun(
+            "post_abide",
+            &curr_order,
+            bool_sort.clone(),
+            property_body.clone(),
+            false,
+        )
+        .map_err(crate::verify::solver::BackendError::from)?;
+    let inv_fun = solver
+        .synth_fun("inv_abide", &curr_order, bool_sort)
+        .map_err(crate::verify::solver::BackendError::from)?;
 
-    solver.add_sygus_inv_constraint(inv_fun.clone(), pre_fun, trans_fun, post_fun);
+    solver
+        .add_sygus_inv_constraint(inv_fun.clone(), pre_fun, trans_fun, post_fun)
+        .map_err(crate::verify::solver::BackendError::from)?;
 
-    let result = solver.check_synth();
+    let result = solver
+        .check_synth()
+        .map_err(crate::verify::solver::BackendError::from)?;
     if result.has_solution() {
-        let solution = solver.get_synth_solution(inv_fun);
+        let solution = solver
+            .get_synth_solution(inv_fun)
+            .map_err(crate::verify::solver::BackendError::from)?;
         let _elapsed = start.elapsed();
         // Soundness: independently re-validate the synthesized invariant's
         // init/induction/safety obligations with plain SMT before reporting
@@ -503,11 +536,17 @@ pub(super) fn try_cvc5_sygus_system_safety_inner(
         return Err("cvc5 SyGuS system safety does not support entity pools yet".to_owned());
     }
     let tm = Cvc5Tm::new();
-    let mut solver = Cvc5Solver::new(&tm);
-    solver.set_option("sygus", "true");
-    solver.set_option("incremental", "false");
+    let mut solver = tm.solver()?;
+    solver
+        .set_option("sygus", "true")
+        .map_err(crate::verify::solver::BackendError::from)?;
+    solver
+        .set_option("incremental", "false")
+        .map_err(crate::verify::solver::BackendError::from)?;
     if should_set_cvc5_timeout(timeout_ms) {
-        solver.set_option("tlimit-per", &timeout_ms.to_string());
+        solver
+            .set_option("tlimit-per", &timeout_ms.to_string())
+            .map_err(crate::verify::solver::BackendError::from)?;
     }
     let enum_catalog =
         build_enum_catalog_with_derived(&tm, &system.fields, &system.derived_fields)?;
@@ -518,7 +557,9 @@ pub(super) fn try_cvc5_sygus_system_safety_inner(
     } else {
         "LIA"
     };
-    solver.set_logic(logic);
+    solver
+        .set_logic(logic)
+        .map_err(crate::verify::solver::BackendError::from)?;
 
     let mut curr_vars = HashMap::new();
     let mut next_vars = HashMap::new();
@@ -527,8 +568,8 @@ pub(super) fn try_cvc5_sygus_system_safety_inner(
 
     for field in &system.fields {
         let sort = sort_for_field(&tm, field, &enum_catalog)?;
-        let curr = tm.mk_var(sort.clone(), &field.name);
-        let next = tm.mk_var(sort, &format!("{}_next", field.name));
+        let curr = tm.mk_var(sort.clone(), &field.name)?;
+        let next = tm.mk_var(sort, &format!("{}_next", field.name))?;
         curr_vars.insert(field.name.clone(), curr.clone());
         next_vars.insert(field.name.clone(), next.clone());
         curr_order.push(curr);
@@ -543,7 +584,7 @@ pub(super) fn try_cvc5_sygus_system_safety_inner(
             .iter()
             .map(|field| encode_initial_field(&tm, field, &curr_vars, &enum_catalog))
             .collect::<Result<Vec<_>, _>>()?,
-    );
+    )?;
 
     let trans_clauses = system
         .actions
@@ -563,7 +604,7 @@ pub(super) fn try_cvc5_sygus_system_safety_inner(
     if trans_clauses.is_empty() {
         return Err("cvc5 SyGuS system safety requires at least one step".to_owned());
     }
-    let trans_body = mk_or(&tm, &trans_clauses);
+    let trans_body = mk_or(&tm, &trans_clauses)?;
 
     let property_body = encode_expr(
         &tm,
@@ -572,38 +613,52 @@ pub(super) fn try_cvc5_sygus_system_safety_inner(
         &enum_catalog,
     )?;
 
-    let bool_sort = tm.boolean_sort();
+    let bool_sort = tm.boolean_sort()?;
     let mut trans_params = curr_order.clone();
     trans_params.extend(next_order.iter().cloned());
 
-    let pre_fun = solver.define_fun(
-        "pre_abide",
-        &curr_order,
-        bool_sort.clone(),
-        pre_body.clone(),
-        false,
-    );
-    let trans_fun = solver.define_fun(
-        "trans_abide",
-        &trans_params,
-        bool_sort.clone(),
-        trans_body.clone(),
-        false,
-    );
-    let post_fun = solver.define_fun(
-        "post_abide",
-        &curr_order,
-        bool_sort.clone(),
-        property_body.clone(),
-        false,
-    );
-    let inv_fun = solver.synth_fun("inv_abide", &curr_order, bool_sort);
+    let pre_fun = solver
+        .define_fun(
+            "pre_abide",
+            &curr_order,
+            bool_sort.clone(),
+            pre_body.clone(),
+            false,
+        )
+        .map_err(crate::verify::solver::BackendError::from)?;
+    let trans_fun = solver
+        .define_fun(
+            "trans_abide",
+            &trans_params,
+            bool_sort.clone(),
+            trans_body.clone(),
+            false,
+        )
+        .map_err(crate::verify::solver::BackendError::from)?;
+    let post_fun = solver
+        .define_fun(
+            "post_abide",
+            &curr_order,
+            bool_sort.clone(),
+            property_body.clone(),
+            false,
+        )
+        .map_err(crate::verify::solver::BackendError::from)?;
+    let inv_fun = solver
+        .synth_fun("inv_abide", &curr_order, bool_sort)
+        .map_err(crate::verify::solver::BackendError::from)?;
 
-    solver.add_sygus_inv_constraint(inv_fun.clone(), pre_fun, trans_fun, post_fun);
+    solver
+        .add_sygus_inv_constraint(inv_fun.clone(), pre_fun, trans_fun, post_fun)
+        .map_err(crate::verify::solver::BackendError::from)?;
 
-    let result = solver.check_synth();
+    let result = solver
+        .check_synth()
+        .map_err(crate::verify::solver::BackendError::from)?;
     if result.has_solution() {
-        let solution = solver.get_synth_solution(inv_fun);
+        let solution = solver
+            .get_synth_solution(inv_fun)
+            .map_err(crate::verify::solver::BackendError::from)?;
         // Soundness: do not trust the SyGuS engine's claim. Independently
         // re-validate the synthesized invariant's init/induction/safety
         // obligations with plain SMT before reporting success; any failure
@@ -768,14 +823,22 @@ pub(super) fn apply_synth_solution(
     solution: &Cvc5Term,
     args: &[Cvc5Term],
 ) -> Result<Cvc5Term, String> {
-    if solution.kind() != Cvc5Kind::CVC5_KIND_LAMBDA {
+    if solution.kind() != Cvc5Kind::Lambda {
         return Ok(solution.clone());
     }
-    let var_list = solution.child(0);
-    let body = solution.child(1);
+    let var_list = solution
+        .child(0)
+        .map_err(crate::verify::solver::BackendError::from)?;
+    let body = solution
+        .child(1)
+        .map_err(crate::verify::solver::BackendError::from)?;
     let params: Vec<Cvc5Term> = (0..var_list.num_children())
-        .map(|i| var_list.child(i))
-        .collect();
+        .map(|i| {
+            var_list
+                .child(i)
+                .map_err(crate::verify::solver::BackendError::from)
+        })
+        .collect::<Result<_, _>>()?;
     if params.len() != args.len() {
         return Err(format!(
             "synthesized invariant arity {} does not match state arity {}",
@@ -783,7 +846,9 @@ pub(super) fn apply_synth_solution(
             args.len()
         ));
     }
-    Ok(body.substitute_terms(&params, args))
+    Ok(body
+        .substitute_terms(&params, args)
+        .map_err(crate::verify::solver::BackendError::from)?)
 }
 
 /// The SyGuS-INV obligation context for an independent invariant
@@ -831,11 +896,21 @@ pub(super) fn cvc5_term_to_ir(
         if n == 0 {
             return Err(format!("cvc5 term `{kind:?}` has no children"));
         }
-        let mut acc = cvc5_term_to_ir(&term.child(n - 1), var_types)?;
+        let mut acc = cvc5_term_to_ir(
+            &term
+                .child(n - 1)
+                .map_err(crate::verify::solver::BackendError::from)?,
+            var_types,
+        )?;
         for i in (0..n - 1).rev() {
             acc = IRExpr::BinOp {
                 op: op.to_owned(),
-                left: Box::new(cvc5_term_to_ir(&term.child(i), var_types)?),
+                left: Box::new(cvc5_term_to_ir(
+                    &term
+                        .child(i)
+                        .map_err(crate::verify::solver::BackendError::from)?,
+                    var_types,
+                )?),
                 right: Box::new(acc),
                 ty: ty.clone(),
                 span: None,
@@ -849,8 +924,18 @@ pub(super) fn cvc5_term_to_ir(
         }
         Ok(IRExpr::BinOp {
             op: op.to_owned(),
-            left: Box::new(cvc5_term_to_ir(&term.child(0), var_types)?),
-            right: Box::new(cvc5_term_to_ir(&term.child(1), var_types)?),
+            left: Box::new(cvc5_term_to_ir(
+                &term
+                    .child(0)
+                    .map_err(crate::verify::solver::BackendError::from)?,
+                var_types,
+            )?),
+            right: Box::new(cvc5_term_to_ir(
+                &term
+                    .child(1)
+                    .map_err(crate::verify::solver::BackendError::from)?,
+                var_types,
+            )?),
             ty,
             span: None,
         })
@@ -861,14 +946,19 @@ pub(super) fn cvc5_term_to_ir(
         }
         Ok(IRExpr::UnOp {
             op: op.to_owned(),
-            operand: Box::new(cvc5_term_to_ir(&term.child(0), var_types)?),
+            operand: Box::new(cvc5_term_to_ir(
+                &term
+                    .child(0)
+                    .map_err(crate::verify::solver::BackendError::from)?,
+                var_types,
+            )?),
             ty,
             span: None,
         })
     };
 
     match kind {
-        Cvc5Kind::CVC5_KIND_CONST_BOOLEAN => {
+        Cvc5Kind::ConstBoolean => {
             let value = match term.to_string().as_str() {
                 "true" => true,
                 "false" => false,
@@ -880,8 +970,10 @@ pub(super) fn cvc5_term_to_ir(
                 span: None,
             })
         }
-        Cvc5Kind::CVC5_KIND_CONST_INTEGER => {
-            let raw = term.integer_value();
+        Cvc5Kind::ConstInteger => {
+            let raw = term
+                .integer_value()
+                .map_err(crate::verify::solver::BackendError::from)?;
             let value: i64 = raw
                 .parse()
                 .map_err(|_| format!("integer constant `{raw}` out of range"))?;
@@ -891,11 +983,13 @@ pub(super) fn cvc5_term_to_ir(
                 span: None,
             })
         }
-        Cvc5Kind::CVC5_KIND_VARIABLE | Cvc5Kind::CVC5_KIND_CONSTANT => {
+        Cvc5Kind::Variable | Cvc5Kind::Constant => {
             if !term.has_symbol() {
                 return Err("synthesized invariant references an unnamed variable".to_owned());
             }
-            let name = term.symbol();
+            let name = term
+                .symbol()
+                .map_err(crate::verify::solver::BackendError::from)?;
             let ty = var_types.get(name).ok_or_else(|| {
                 format!("synthesized invariant references unknown variable `{name}`")
             })?;
@@ -905,20 +999,20 @@ pub(super) fn cvc5_term_to_ir(
                 span: None,
             })
         }
-        Cvc5Kind::CVC5_KIND_NOT => unary("OpNot", IRType::Bool),
-        Cvc5Kind::CVC5_KIND_NEG => unary("OpNeg", IRType::Int),
-        Cvc5Kind::CVC5_KIND_AND => fold("OpAnd", IRType::Bool),
-        Cvc5Kind::CVC5_KIND_OR => fold("OpOr", IRType::Bool),
-        Cvc5Kind::CVC5_KIND_IMPLIES => binary("OpImplies", IRType::Bool),
-        Cvc5Kind::CVC5_KIND_EQUAL => binary("OpEq", IRType::Bool),
-        Cvc5Kind::CVC5_KIND_DISTINCT => binary("OpNEq", IRType::Bool),
-        Cvc5Kind::CVC5_KIND_LT => binary("OpLt", IRType::Bool),
-        Cvc5Kind::CVC5_KIND_LEQ => binary("OpLe", IRType::Bool),
-        Cvc5Kind::CVC5_KIND_GT => binary("OpGt", IRType::Bool),
-        Cvc5Kind::CVC5_KIND_GEQ => binary("OpGe", IRType::Bool),
-        Cvc5Kind::CVC5_KIND_ADD => fold("OpAdd", IRType::Int),
-        Cvc5Kind::CVC5_KIND_SUB => binary("OpSub", IRType::Int),
-        Cvc5Kind::CVC5_KIND_MULT => fold("OpMul", IRType::Int),
+        Cvc5Kind::Not => unary("OpNot", IRType::Bool),
+        Cvc5Kind::Neg => unary("OpNeg", IRType::Int),
+        Cvc5Kind::And => fold("OpAnd", IRType::Bool),
+        Cvc5Kind::Or => fold("OpOr", IRType::Bool),
+        Cvc5Kind::Implies => binary("OpImplies", IRType::Bool),
+        Cvc5Kind::Equal => binary("OpEq", IRType::Bool),
+        Cvc5Kind::Distinct => binary("OpNEq", IRType::Bool),
+        Cvc5Kind::Lt => binary("OpLt", IRType::Bool),
+        Cvc5Kind::Leq => binary("OpLe", IRType::Bool),
+        Cvc5Kind::Gt => binary("OpGt", IRType::Bool),
+        Cvc5Kind::Geq => binary("OpGe", IRType::Bool),
+        Cvc5Kind::Add => fold("OpAdd", IRType::Int),
+        Cvc5Kind::Sub => binary("OpSub", IRType::Int),
+        Cvc5Kind::Mult => fold("OpMul", IRType::Int),
         other => Err(format!(
             "unsupported cvc5 term kind `{other:?}` in synthesized invariant"
         )),
@@ -944,18 +1038,18 @@ pub(super) fn revalidate_invariant_obligations(
     inv_next: &Cvc5Term,
 ) -> Result<(), String> {
     let tm = ob.tm;
-    let negate = |t: &Cvc5Term| tm.mk_term(Cvc5Kind::CVC5_KIND_NOT, std::slice::from_ref(t));
-    let conj = |ts: &[Cvc5Term]| tm.mk_term(Cvc5Kind::CVC5_KIND_AND, ts);
+    let negate = |t: &Cvc5Term| tm.mk_term(Cvc5Kind::Not, std::slice::from_ref(t));
+    let conj = |ts: &[Cvc5Term]| tm.mk_term(Cvc5Kind::And, ts);
 
     // init: ¬(pre ⇒ inv) ≡ pre ∧ ¬inv
     let init_violation =
         super::super::solver::checked(super::super::SolverFamily::Cvc5, "term", || {
-            Ok(conj(&[ob.pre_body.clone(), negate(inv_curr)]))
+            conj(&[ob.pre_body.clone(), negate(inv_curr)?])
         })?;
     require_obligation_unsat(tm, &init_violation, ob.curr_order, ob.logic, "init")?;
 
     // induction: ¬(inv ∧ trans ⇒ inv′) ≡ inv ∧ trans ∧ ¬inv′
-    let induction_violation = conj(&[inv_curr.clone(), ob.trans_body.clone(), negate(inv_next)]);
+    let induction_violation = conj(&[inv_curr.clone(), ob.trans_body.clone(), negate(inv_next)?])?;
     let mut both_states = ob.curr_order.to_vec();
     both_states.extend_from_slice(ob.next_order);
     require_obligation_unsat(
@@ -967,7 +1061,7 @@ pub(super) fn revalidate_invariant_obligations(
     )?;
 
     // safety: ¬(inv ⇒ post) ≡ inv ∧ ¬post
-    let safety_violation = conj(&[inv_curr.clone(), negate(ob.post_body)]);
+    let safety_violation = conj(&[inv_curr.clone(), negate(ob.post_body)?])?;
     require_obligation_unsat(tm, &safety_violation, ob.curr_order, ob.logic, "safety")?;
 
     Ok(())
@@ -991,22 +1085,32 @@ fn require_obligation_unsat(
         .iter()
         .enumerate()
         .map(|(i, v)| tm.mk_const(v.sort(), &format!("abide_revalidate_{stage}_{i}")))
-        .collect();
+        .collect::<Result<_, _>>()?;
     let grounded = if state_vars.is_empty() {
         violation.clone()
     } else {
-        violation.substitute_terms(state_vars, &consts)
+        violation
+            .substitute_terms(state_vars, &consts)
+            .map_err(crate::verify::solver::BackendError::from)?
     };
-    let mut solver = checked(SolverFamily::Cvc5, "new", || Ok(Cvc5Solver::new(tm)))?;
+    let mut solver = checked(SolverFamily::Cvc5, "new", || tm.solver())?;
     checked(SolverFamily::Cvc5, "logic", || {
-        solver.set_logic(logic);
+        solver
+            .set_logic(logic)
+            .map_err(crate::verify::solver::BackendError::from)?;
         Ok(())
     })?;
     checked(SolverFamily::Cvc5, "assert", || {
-        solver.assert_formula(grounded);
+        solver
+            .assert_formula(grounded)
+            .map_err(crate::verify::solver::BackendError::from)?;
         Ok(())
     })?;
-    let result = checked(SolverFamily::Cvc5, "check", || Ok(solver.check_sat()))?;
+    let result = checked(SolverFamily::Cvc5, "check", || {
+        solver
+            .check_sat()
+            .map_err(crate::verify::solver::BackendError::from)
+    })?;
     if result.is_unsat() {
         Ok(())
     } else if result.is_sat() {
@@ -1026,17 +1130,17 @@ pub(super) fn sort_for_field(
     enum_catalog: &EnumCatalog,
 ) -> Result<Cvc5Sort, String> {
     match &field.ty {
-        IRType::Int => Ok(tm.integer_sort()),
-        IRType::Real => Ok(tm.real_sort()),
-        IRType::Bool => Ok(tm.boolean_sort()),
-        IRType::Entity { .. } => Ok(tm.integer_sort()),
+        IRType::Int => Ok(tm.integer_sort()?),
+        IRType::Real => Ok(tm.real_sort()?),
+        IRType::Bool => Ok(tm.boolean_sort()?),
+        IRType::Entity { .. } => Ok(tm.integer_sort()?),
         IRType::Refinement { base, .. } if matches!(base.as_ref(), IRType::Entity { .. }) => {
-            Ok(tm.integer_sort())
+            Ok(tm.integer_sort()?)
         }
         IRType::Enum { variants, .. }
             if variants.iter().all(|variant| variant.fields.is_empty()) =>
         {
-            Ok(tm.integer_sort())
+            Ok(tm.integer_sort()?)
         }
         IRType::Enum { name, .. } => enum_catalog.payload_sort(name).cloned().ok_or_else(|| {
             format!(
@@ -1063,7 +1167,7 @@ pub(super) fn encode_initial_field(
     let mut conjuncts = Vec::new();
     if let Some(default) = &field.default {
         let encoded = encode_expr(tm, default, curr_vars, enum_catalog)?;
-        conjuncts.push(tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[current.clone(), encoded]));
+        conjuncts.push(tm.mk_term(Cvc5Kind::Equal, &[current.clone(), encoded])?);
     }
     if let Some(initial_constraint) = &field.initial_constraint {
         let mut scoped = curr_vars.clone();
@@ -1076,7 +1180,7 @@ pub(super) fn encode_initial_field(
             field.name
         ));
     }
-    Ok(mk_and(tm, &conjuncts))
+    mk_and(tm, &conjuncts)
 }
 
 #[cfg(test)]
@@ -1121,7 +1225,7 @@ pub(super) fn encode_transition(
                     .ok_or_else(|| format!("missing current variable for field `{}`", field.name))?
                     .clone()
             };
-            conjuncts.push(tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[next.clone(), rhs]));
+            conjuncts.push(tm.mk_term(Cvc5Kind::Equal, &[next.clone(), rhs])?);
         }
         conjuncts.extend(encode_fsm_constraints(
             tm,
@@ -1142,10 +1246,10 @@ pub(super) fn encode_transition(
             );
             conjuncts.push(encode_expr(tm, postcondition, &post_scoped, enum_catalog)?);
         }
-        param_branches.push(mk_and(tm, &conjuncts));
+        param_branches.push(mk_and(tm, &conjuncts)?);
     }
 
-    Ok(mk_or(tm, &param_branches))
+    mk_or(tm, &param_branches)
 }
 
 pub(super) fn encode_system_step(
@@ -1176,7 +1280,7 @@ pub(super) fn encode_system_step(
                     .expect("missing current variable for field")
                     .clone()
             });
-            conjuncts.push(tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[next.clone(), rhs]));
+            conjuncts.push(tm.mk_term(Cvc5Kind::Equal, &[next.clone(), rhs])?);
         }
         conjuncts.extend(encode_fsm_constraints(
             tm,
@@ -1186,10 +1290,10 @@ pub(super) fn encode_system_step(
             next_vars,
             enum_catalog,
         )?);
-        param_branches.push(mk_and(tm, &conjuncts));
+        param_branches.push(mk_and(tm, &conjuncts)?);
     }
 
-    Ok(mk_or(tm, &param_branches))
+    mk_or(tm, &param_branches)
 }
 
 pub(super) fn encode_fsm_constraints(
@@ -1211,8 +1315,7 @@ pub(super) fn encode_fsm_constraints(
         let next = next_vars
             .get(&fsm.field)
             .ok_or_else(|| format!("missing next FSM field `{}`", fsm.field))?;
-        let mut allowed =
-            vec![tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[curr.clone(), next.clone()])];
+        let mut allowed = vec![tm.mk_term(Cvc5Kind::Equal, &[curr.clone(), next.clone()])?];
         for edge in &fsm.transitions {
             let from = lookup_enum_ctor_index(enum_catalog, &fsm.enum_name, &edge.from)
                 .ok_or_else(|| {
@@ -1229,17 +1332,11 @@ pub(super) fn encode_fsm_constraints(
                     )
                 },
             )?;
-            let from_eq = tm.mk_term(
-                Cvc5Kind::CVC5_KIND_EQUAL,
-                &[curr.clone(), tm.mk_integer(*from)],
-            );
-            let to_eq = tm.mk_term(
-                Cvc5Kind::CVC5_KIND_EQUAL,
-                &[next.clone(), tm.mk_integer(*to)],
-            );
-            allowed.push(mk_and(tm, &[from_eq, to_eq]));
+            let from_eq = tm.mk_term(Cvc5Kind::Equal, &[curr.clone(), tm.mk_integer(*from)?])?;
+            let to_eq = tm.mk_term(Cvc5Kind::Equal, &[next.clone(), tm.mk_integer(*to)?])?;
+            allowed.push(mk_and(tm, &[from_eq, to_eq])?);
         }
-        constraints.push(mk_or(tm, &allowed));
+        constraints.push(mk_or(tm, &allowed)?);
     }
     Ok(constraints)
 }
@@ -1386,10 +1483,7 @@ fn merge_system_match_update_maps(
             .unwrap_or_else(|| current.clone());
         merged.insert(
             field,
-            tm.mk_term(
-                Cvc5Kind::CVC5_KIND_ITE,
-                &[cond.clone(), then_term, else_term],
-            ),
+            tm.mk_term(Cvc5Kind::Ite, &[cond.clone(), then_term, else_term])?,
         );
     }
     Ok(merged)
@@ -1446,9 +1540,9 @@ fn collect_system_match_updates(
         let guard_cond = if let Some(guard) = &arm.guard {
             encode_expr(tm, guard, &arm_vars, enum_catalog)?
         } else {
-            tm.mk_boolean(true)
+            tm.mk_boolean(true)?
         };
-        let arm_cond = mk_and(tm, &[pat_cond, guard_cond]);
+        let arm_cond = mk_and(tm, &[pat_cond, guard_cond])?;
         let arm_updates =
             collect_system_action_sequence_updates(tm, &arm.body, fields, &arm_vars, enum_catalog)?;
         fallback = Some(match fallback {
@@ -1508,7 +1602,7 @@ pub(super) fn finite_param_values(
     param: &IRTransParam,
     enum_catalog: &EnumCatalog,
 ) -> Result<Vec<Cvc5Term>, String> {
-    finite_domain_values(tm, &param.ty, enum_catalog).ok_or_else(|| {
+    finite_domain_values(tm, &param.ty, enum_catalog)?.ok_or_else(|| {
         format!(
             "cvc5 SyGuS system safety only supports finite Bool/enum action params today (`{}`: {:?})",
             param.name, param.ty
@@ -1520,42 +1614,49 @@ pub(super) fn finite_domain_values(
     tm: &Cvc5Tm,
     domain: &IRType,
     enum_catalog: &EnumCatalog,
-) -> Option<Vec<Cvc5Term>> {
-    match domain {
-        IRType::Bool => Some(vec![tm.mk_boolean(false), tm.mk_boolean(true)]),
+) -> Result<Option<Vec<Cvc5Term>>, String> {
+    Ok(match domain {
+        IRType::Bool => Some(vec![tm.mk_boolean(false)?, tm.mk_boolean(true)?]),
         IRType::Enum { name, variants }
             if variants.iter().all(|variant| variant.fields.is_empty()) =>
         {
-            let mapping = enum_catalog.get(name)?;
-            let mut values: Vec<_> = variants
-                .iter()
-                .map(|variant| mapping.get(&variant.name).map(|idx| tm.mk_integer(*idx)))
-                .collect::<Option<Vec<_>>>()?;
-            if values.is_empty() {
-                return None;
+            let Some(mapping) = enum_catalog.get(name) else {
+                return Ok(None);
+            };
+            let mut values = Vec::new();
+            for variant in variants {
+                let Some(idx) = mapping.get(&variant.name) else {
+                    return Ok(None);
+                };
+                values.push(tm.mk_integer(*idx)?);
             }
-            Some(std::mem::take(&mut values))
+            (!values.is_empty()).then_some(values)
         }
         IRType::Enum { name, variants } => {
             let mut values = Vec::new();
             for variant in variants {
-                let payload_variant = enum_catalog.payload_variant(name, &variant.name)?;
-                let field_values = variant
-                    .fields
-                    .iter()
-                    .map(|field| finite_domain_values(tm, &field.ty, enum_catalog))
-                    .collect::<Option<Vec<_>>>()?;
+                let Some(payload_variant) = enum_catalog.payload_variant(name, &variant.name)
+                else {
+                    return Ok(None);
+                };
+                let mut field_values = Vec::new();
+                for field in &variant.fields {
+                    let Some(values) = finite_domain_values(tm, &field.ty, enum_catalog)? else {
+                        return Ok(None);
+                    };
+                    field_values.push(values);
+                }
                 for args in cartesian_product_terms(&field_values) {
                     let mut children = Vec::with_capacity(1 + args.len());
                     children.push(payload_variant.constructor.clone());
                     children.extend(args);
-                    values.push(tm.mk_term(Cvc5Kind::CVC5_KIND_APPLY_CONSTRUCTOR, &children));
+                    values.push(tm.mk_term(Cvc5Kind::ApplyConstructor, &children)?);
                 }
             }
             (!values.is_empty()).then_some(values)
         }
         _ => None,
-    }
+    })
 }
 
 fn cartesian_product_terms(groups: &[Vec<Cvc5Term>]) -> Vec<Vec<Cvc5Term>> {
@@ -1586,7 +1687,7 @@ pub(super) fn encode_finite_quantifier_expr(
     vars: &HashMap<String, Cvc5Term>,
     enum_catalog: &EnumCatalog,
 ) -> Result<Cvc5Term, String> {
-    let Some(candidates) = finite_domain_values(tm, domain, enum_catalog) else {
+    let Some(candidates) = finite_domain_values(tm, domain, enum_catalog)? else {
         return Err(
             "cvc5 SyGuS only supports finite Bool/enum domains for finite quantifiers".to_owned(),
         );
@@ -1600,38 +1701,36 @@ pub(super) fn encode_finite_quantifier_expr(
     }
 
     match kind {
-        "forall" => Ok(mk_and(tm, &bodies)),
-        "exists" => Ok(mk_or(tm, &bodies)),
+        "forall" => Ok(mk_and(tm, &bodies)?),
+        "exists" => Ok(mk_or(tm, &bodies)?),
         "one" => {
             if bodies.is_empty() {
-                return Ok(tm.mk_boolean(false));
+                return Ok(tm.mk_boolean(false)?);
             }
             let mut disjuncts = Vec::new();
             for i in 0..bodies.len() {
                 let mut conjuncts = vec![bodies[i].clone()];
                 for (j, body_j) in bodies.iter().enumerate() {
                     if i != j {
-                        conjuncts.push(
-                            tm.mk_term(Cvc5Kind::CVC5_KIND_NOT, std::slice::from_ref(body_j)),
-                        );
+                        conjuncts.push(tm.mk_term(Cvc5Kind::Not, std::slice::from_ref(body_j))?);
                     }
                 }
-                disjuncts.push(mk_and(tm, &conjuncts));
+                disjuncts.push(mk_and(tm, &conjuncts)?);
             }
-            Ok(mk_or(tm, &disjuncts))
+            Ok(mk_or(tm, &disjuncts)?)
         }
         "lone" => {
             if bodies.len() <= 1 {
-                return Ok(tm.mk_boolean(true));
+                return Ok(tm.mk_boolean(true)?);
             }
             let mut conjuncts = Vec::new();
             for i in 0..bodies.len() {
                 for j in (i + 1)..bodies.len() {
-                    let both = mk_and(tm, &[bodies[i].clone(), bodies[j].clone()]);
-                    conjuncts.push(tm.mk_term(Cvc5Kind::CVC5_KIND_NOT, &[both]));
+                    let both = mk_and(tm, &[bodies[i].clone(), bodies[j].clone()])?;
+                    conjuncts.push(tm.mk_term(Cvc5Kind::Not, &[both])?);
                 }
             }
-            Ok(mk_and(tm, &conjuncts))
+            Ok(mk_and(tm, &conjuncts)?)
         }
         _ => Err(format!(
             "unknown finite quantifier kind in cvc5 SyGuS slice: {kind}"
@@ -1647,7 +1746,7 @@ pub(super) fn encode_finite_choose_expr(
     vars: &HashMap<String, Cvc5Term>,
     enum_catalog: &EnumCatalog,
 ) -> Result<Cvc5Term, String> {
-    let Some(candidates) = finite_domain_values(tm, domain, enum_catalog) else {
+    let Some(candidates) = finite_domain_values(tm, domain, enum_catalog)? else {
         return Err("cvc5 SyGuS only supports finite Bool/enum domains for choose".to_owned());
     };
     let Some(default) = candidates.first().cloned() else {
@@ -1661,27 +1760,27 @@ pub(super) fn encode_finite_choose_expr(
         let cond = if let Some(predicate) = predicate {
             encode_expr(tm, predicate, &scoped, enum_catalog)?
         } else {
-            tm.mk_boolean(true)
+            tm.mk_boolean(true)?
         };
-        choice = tm.mk_term(Cvc5Kind::CVC5_KIND_ITE, &[cond, candidate.clone(), choice]);
+        choice = tm.mk_term(Cvc5Kind::Ite, &[cond, candidate.clone(), choice])?;
     }
     Ok(choice)
 }
 
-pub(super) fn zero_like(tm: &Cvc5Tm, term: &Cvc5Term) -> Cvc5Term {
-    if term.sort() == tm.real_sort() {
-        tm.mk_real_from_rational(0, 1)
+pub(super) fn zero_like(tm: &Cvc5Tm, term: &Cvc5Term) -> Result<Cvc5Term, String> {
+    Ok(if term.sort() == tm.real_sort()? {
+        tm.mk_real_from_rational(0, 1)?
     } else {
-        tm.mk_integer(0)
-    }
+        tm.mk_integer(0)?
+    })
 }
 
-pub(super) fn one_like(tm: &Cvc5Tm, term: &Cvc5Term) -> Cvc5Term {
-    if term.sort() == tm.real_sort() {
-        tm.mk_real_from_rational(1, 1)
+pub(super) fn one_like(tm: &Cvc5Tm, term: &Cvc5Term) -> Result<Cvc5Term, String> {
+    Ok(if term.sort() == tm.real_sort()? {
+        tm.mk_real_from_rational(1, 1)?
     } else {
-        tm.mk_integer(1)
-    }
+        tm.mk_integer(1)?
+    })
 }
 
 fn encode_finite_aggregate_expr(
@@ -1695,7 +1794,7 @@ fn encode_finite_aggregate_expr(
 ) -> Result<Cvc5Term, String> {
     let vars = env.vars;
     let enum_catalog = env.enum_catalog;
-    let Some(candidates) = finite_domain_values(tm, domain, enum_catalog) else {
+    let Some(candidates) = finite_domain_values(tm, domain, enum_catalog)? else {
         return Err(
             "cvc5 SyGuS only supports finite Bool/enum domains for finite aggregates".to_owned(),
         );
@@ -1703,9 +1802,9 @@ fn encode_finite_aggregate_expr(
     if candidates.is_empty() {
         return match kind {
             crate::ir::types::IRAggKind::Sum | crate::ir::types::IRAggKind::Count => {
-                Ok(tm.mk_integer(0))
+                Ok(tm.mk_integer(0)?)
             }
-            crate::ir::types::IRAggKind::Product => Ok(tm.mk_integer(1)),
+            crate::ir::types::IRAggKind::Product => Ok(tm.mk_integer(1)?),
             crate::ir::types::IRAggKind::Min | crate::ir::types::IRAggKind::Max => Err(format!(
                 "cvc5 SyGuS {kind:?} aggregate requires a non-empty finite domain"
             )),
@@ -1716,14 +1815,14 @@ fn encode_finite_aggregate_expr(
     for candidate in candidates {
         let mut scoped = vars.clone();
         scoped.insert(var.to_owned(), candidate);
-        let mut active = tm.mk_boolean(true);
+        let mut active = tm.mk_boolean(true)?;
         if let Some(filter) = in_filter {
             active = encode_expr(tm, filter, &scoped, enum_catalog)?;
         }
         if aggregate_counts_predicate(kind) {
             let pred = encode_expr(tm, body, &scoped, enum_catalog)?;
-            active = mk_and(tm, &[active, pred]);
-            slot_data.push((active, tm.mk_integer(1)));
+            active = mk_and(tm, &[active, pred])?;
+            slot_data.push((active, tm.mk_integer(1)?));
         } else {
             let value = encode_expr(tm, body, &scoped, enum_catalog)?;
             slot_data.push((active, value));
@@ -1733,27 +1832,25 @@ fn encode_finite_aggregate_expr(
     match kind {
         crate::ir::types::IRAggKind::Sum | crate::ir::types::IRAggKind::Count => {
             let sample = &slot_data[0].1;
-            let zero = zero_like(tm, sample);
+            let zero = zero_like(tm, sample)?;
             let mut acc = zero.clone();
             for (active, value) in &slot_data {
                 let contribution = tm.mk_term(
-                    Cvc5Kind::CVC5_KIND_ITE,
+                    Cvc5Kind::Ite,
                     &[active.clone(), value.clone(), zero.clone()],
-                );
-                acc = tm.mk_term(Cvc5Kind::CVC5_KIND_ADD, &[acc, contribution]);
+                )?;
+                acc = tm.mk_term(Cvc5Kind::Add, &[acc, contribution])?;
             }
             Ok(acc)
         }
         crate::ir::types::IRAggKind::Product => {
             let sample = &slot_data[0].1;
-            let one = one_like(tm, sample);
+            let one = one_like(tm, sample)?;
             let mut acc = one.clone();
             for (active, value) in &slot_data {
-                let contribution = tm.mk_term(
-                    Cvc5Kind::CVC5_KIND_ITE,
-                    &[active.clone(), value.clone(), one.clone()],
-                );
-                acc = tm.mk_term(Cvc5Kind::CVC5_KIND_MULT, &[acc, contribution]);
+                let contribution =
+                    tm.mk_term(Cvc5Kind::Ite, &[active.clone(), value.clone(), one.clone()])?;
+                acc = tm.mk_term(Cvc5Kind::Mult, &[acc, contribution])?;
             }
             Ok(acc)
         }
@@ -1762,25 +1859,21 @@ fn encode_finite_aggregate_expr(
             let mut acc = slot_data[0].1.clone();
             let mut any_active = slot_data[0].0.clone();
             for (active, value) in slot_data.iter().skip(1) {
-                let better_kind = if is_min {
-                    Cvc5Kind::CVC5_KIND_LT
-                } else {
-                    Cvc5Kind::CVC5_KIND_GT
-                };
-                let better = tm.mk_term(better_kind, &[value.clone(), acc.clone()]);
+                let better_kind = if is_min { Cvc5Kind::Lt } else { Cvc5Kind::Gt };
+                let better = tm.mk_term(better_kind, &[value.clone(), acc.clone()])?;
                 let first_active = mk_and(
                     tm,
                     &[
                         active.clone(),
-                        tm.mk_term(Cvc5Kind::CVC5_KIND_NOT, &[any_active.clone()]),
+                        tm.mk_term(Cvc5Kind::Not, &[any_active.clone()])?,
                     ],
-                );
-                let take = mk_or(tm, &[first_active, mk_and(tm, &[active.clone(), better])]);
-                acc = tm.mk_term(Cvc5Kind::CVC5_KIND_ITE, &[take, value.clone(), acc]);
-                any_active = mk_or(tm, &[any_active, active.clone()]);
+                )?;
+                let take = mk_or(tm, &[first_active, mk_and(tm, &[active.clone(), better])?])?;
+                acc = tm.mk_term(Cvc5Kind::Ite, &[take, value.clone(), acc])?;
+                any_active = mk_or(tm, &[any_active, active.clone()])?;
             }
-            let undef = tm.mk_var(acc.sort(), &format!("__sygus_{kind:?}_{var}_undef"));
-            Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_ITE, &[any_active, acc, undef]))
+            let undef = tm.mk_var(acc.sort(), &format!("__sygus_{kind:?}_{var}_undef"))?;
+            Ok(tm.mk_term(Cvc5Kind::Ite, &[any_active, acc, undef])?)
         }
     }
 }
@@ -1789,16 +1882,16 @@ fn aggregate_counts_predicate(kind: crate::ir::types::IRAggKind) -> bool {
     kind == crate::ir::types::IRAggKind::Count
 }
 
-fn sum_bool_terms(tm: &Cvc5Tm, predicates: &[Cvc5Term]) -> Cvc5Term {
-    let mut acc = tm.mk_integer(0);
+fn sum_bool_terms(tm: &Cvc5Tm, predicates: &[Cvc5Term]) -> Result<Cvc5Term, String> {
+    let mut acc = tm.mk_integer(0)?;
     for predicate in predicates {
         let contribution = tm.mk_term(
-            Cvc5Kind::CVC5_KIND_ITE,
-            &[predicate.clone(), tm.mk_integer(1), tm.mk_integer(0)],
-        );
-        acc = tm.mk_term(Cvc5Kind::CVC5_KIND_ADD, &[acc, contribution]);
+            Cvc5Kind::Ite,
+            &[predicate.clone(), tm.mk_integer(1)?, tm.mk_integer(0)?],
+        )?;
+        acc = tm.mk_term(Cvc5Kind::Add, &[acc, contribution])?;
     }
-    acc
+    Ok(acc)
 }
 
 fn encode_finite_map_key_membership_expr<F>(
@@ -1816,9 +1909,9 @@ where
             let mut matches = Vec::with_capacity(entries.len());
             for (key, _) in entries {
                 let key_term = encode_with_vars(key, vars)?;
-                matches.push(tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[key_term, candidate.clone()]));
+                matches.push(tm.mk_term(Cvc5Kind::Equal, &[key_term, candidate.clone()])?);
             }
-            Ok(Some(mk_or(tm, &matches)))
+            Ok(Some(mk_or(tm, &matches)?))
         }
         IRExpr::MapUpdate { map, key, .. } => {
             let prior = encode_finite_map_key_membership_expr(
@@ -1833,8 +1926,8 @@ where
                     .to_owned()
             })?;
             let key_term = encode_with_vars(key, vars)?;
-            let updated_key = tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[key_term, candidate.clone()]);
-            Ok(Some(mk_or(tm, &[updated_key, prior])))
+            let updated_key = tm.mk_term(Cvc5Kind::Equal, &[key_term, candidate.clone()])?;
+            Ok(Some(mk_or(tm, &[updated_key, prior])?))
         }
         _ => Ok(None),
     }
@@ -1851,7 +1944,7 @@ where
     F: FnMut(&IRExpr, &HashMap<String, Cvc5Term>) -> Result<Cvc5Term, String>,
 {
     let Some(source) = source else {
-        return Ok(tm.mk_boolean(true));
+        return Ok(tm.mk_boolean(true)?);
     };
     let elements = match source {
         IRExpr::SetLit { elements, .. } | IRExpr::SeqLit { elements, .. } => elements,
@@ -1865,12 +1958,9 @@ where
     let mut matches = Vec::with_capacity(elements.len());
     for element in elements {
         let element_term = encode_with_vars(element, vars)?;
-        matches.push(tm.mk_term(
-            Cvc5Kind::CVC5_KIND_EQUAL,
-            &[element_term, candidate.clone()],
-        ));
+        matches.push(tm.mk_term(Cvc5Kind::Equal, &[element_term, candidate.clone()])?);
     }
-    Ok(mk_or(tm, &matches))
+    mk_or(tm, &matches)
 }
 
 pub(super) fn encode_finite_card_expr<F>(
@@ -1884,7 +1974,7 @@ where
     F: FnMut(&IRExpr, &HashMap<String, Cvc5Term>) -> Result<Cvc5Term, String>,
 {
     match expr {
-        IRExpr::SeqLit { elements, .. } => Ok(tm.mk_integer(elements.len() as i64)),
+        IRExpr::SeqLit { elements, .. } => Ok(tm.mk_integer(elements.len() as i64)?),
         IRExpr::SetLit {
             elements,
             ty: IRType::Set {
@@ -1892,7 +1982,7 @@ where
             },
             ..
         } => {
-            let Some(candidates) = finite_domain_values(tm, element_ty, enum_catalog) else {
+            let Some(candidates) = finite_domain_values(tm, element_ty, enum_catalog)? else {
                 return Err(
                     "cvc5 SyGuS cardinality only supports finite Bool/enum set literals today"
                         .to_owned(),
@@ -1903,21 +1993,18 @@ where
                 let mut matches = Vec::with_capacity(elements.len());
                 for element in elements {
                     let element_term = encode_with_vars(element, vars)?;
-                    matches.push(tm.mk_term(
-                        Cvc5Kind::CVC5_KIND_EQUAL,
-                        &[element_term, candidate.clone()],
-                    ));
+                    matches.push(tm.mk_term(Cvc5Kind::Equal, &[element_term, candidate.clone()])?);
                 }
-                memberships.push(mk_or(tm, &matches));
+                memberships.push(mk_or(tm, &matches)?);
             }
-            Ok(sum_bool_terms(tm, &memberships))
+            Ok(sum_bool_terms(tm, &memberships)?)
         }
         IRExpr::MapLit {
             entries,
             ty: IRType::Map { key: key_ty, .. },
             ..
         } => {
-            let Some(candidates) = finite_domain_values(tm, key_ty, enum_catalog) else {
+            let Some(candidates) = finite_domain_values(tm, key_ty, enum_catalog)? else {
                 return Err(
                     "cvc5 SyGuS cardinality only supports finite Bool/enum map literal keys today"
                         .to_owned(),
@@ -1928,19 +2015,17 @@ where
                 let mut matches = Vec::with_capacity(entries.len());
                 for (key, _) in entries {
                     let key_term = encode_with_vars(key, vars)?;
-                    matches.push(
-                        tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[key_term, candidate.clone()]),
-                    );
+                    matches.push(tm.mk_term(Cvc5Kind::Equal, &[key_term, candidate.clone()])?);
                 }
-                memberships.push(mk_or(tm, &matches));
+                memberships.push(mk_or(tm, &matches)?);
             }
-            Ok(sum_bool_terms(tm, &memberships))
+            Ok(sum_bool_terms(tm, &memberships)?)
         }
         IRExpr::MapUpdate {
             ty: IRType::Map { key: key_ty, .. },
             ..
         } => {
-            let Some(candidates) = finite_domain_values(tm, key_ty, enum_catalog) else {
+            let Some(candidates) = finite_domain_values(tm, key_ty, enum_catalog)? else {
                 return Err(
                     "cvc5 SyGuS cardinality only supports finite Bool/enum map update keys today"
                         .to_owned(),
@@ -1961,7 +2046,7 @@ where
                 })?;
                 memberships.push(key_member);
             }
-            Ok(sum_bool_terms(tm, &memberships))
+            Ok(sum_bool_terms(tm, &memberships)?)
         }
         IRExpr::SetComp {
             var,
@@ -1971,7 +2056,7 @@ where
             projection,
             ..
         } => {
-            let Some(domain_values) = finite_domain_values(tm, domain, enum_catalog) else {
+            let Some(domain_values) = finite_domain_values(tm, domain, enum_catalog)? else {
                 return Err(
                     "cvc5 SyGuS cardinality only supports finite Bool/enum set-comprehension domains"
                         .to_owned(),
@@ -1984,7 +2069,7 @@ where
                         "cvc5 SyGuS cardinality requires a finite projection type".to_owned()
                     );
                 };
-                let Some(projected_values) = finite_domain_values(tm, projection_ty, enum_catalog)
+                let Some(projected_values) = finite_domain_values(tm, projection_ty, enum_catalog)?
                 else {
                     return Err(
                         "cvc5 SyGuS cardinality only supports finite Bool/enum set-comprehension projections"
@@ -2007,14 +2092,14 @@ where
                         let filter_term = encode_with_vars(filter, &scoped)?;
                         let projection_term = encode_with_vars(projection, &scoped)?;
                         let projection_eq = tm.mk_term(
-                            Cvc5Kind::CVC5_KIND_EQUAL,
+                            Cvc5Kind::Equal,
                             &[projection_term, projected_value.clone()],
-                        );
-                        witnesses.push(mk_and(tm, &[source_member, filter_term, projection_eq]));
+                        )?;
+                        witnesses.push(mk_and(tm, &[source_member, filter_term, projection_eq])?);
                     }
-                    memberships.push(mk_or(tm, &witnesses));
+                    memberships.push(mk_or(tm, &witnesses)?);
                 }
-                return Ok(sum_bool_terms(tm, &memberships));
+                return sum_bool_terms(tm, &memberships);
             }
 
             let mut memberships = Vec::with_capacity(domain_values.len());
@@ -2029,16 +2114,16 @@ where
                 )?;
                 scoped.insert(var.clone(), domain_value);
                 let filter_term = encode_with_vars(filter, &scoped)?;
-                memberships.push(mk_and(tm, &[source_member, filter_term]));
+                memberships.push(mk_and(tm, &[source_member, filter_term])?);
             }
-            Ok(sum_bool_terms(tm, &memberships))
+            Ok(sum_bool_terms(tm, &memberships)?)
         }
         IRExpr::BinOp {
             op,
             ty: IRType::Set { element },
             ..
         } if matches!(op.as_str(), "OpSetUnion" | "OpSetIntersect" | "OpSetDiff") => {
-            let Some(candidates) = finite_domain_values(tm, element, enum_catalog) else {
+            let Some(candidates) = finite_domain_values(tm, element, enum_catalog)? else {
                 return Err(
                     "cvc5 SyGuS cardinality only supports finite Bool/enum set algebra domains"
                         .to_owned(),
@@ -2055,7 +2140,7 @@ where
                     &mut encode_with_vars,
                 )?);
             }
-            Ok(sum_bool_terms(tm, &memberships))
+            Ok(sum_bool_terms(tm, &memberships)?)
         }
         _ => Err(format!(
             "cvc5 SyGuS cardinality does not support expression shape: {expr:?}"
@@ -2101,10 +2186,9 @@ where
             let mut matches = Vec::with_capacity(elements.len());
             for element in elements {
                 let element_term = encode_with_vars(element, vars)?;
-                matches
-                    .push(tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[element_term, key_term.clone()]));
+                matches.push(tm.mk_term(Cvc5Kind::Equal, &[element_term, key_term.clone()])?);
             }
-            Ok(mk_or(tm, &matches))
+            Ok(mk_or(tm, &matches)?)
         }
         IRExpr::SetComp {
             var,
@@ -2114,7 +2198,7 @@ where
             projection,
             ..
         } => {
-            let Some(domain_values) = finite_domain_values(tm, domain, enum_catalog) else {
+            let Some(domain_values) = finite_domain_values(tm, domain, enum_catalog)? else {
                 return Err(
                     "cvc5 SyGuS set membership only supports finite Bool/enum set-comprehension domains"
                         .to_owned(),
@@ -2134,16 +2218,13 @@ where
                 let filter_term = encode_with_vars(filter, &scoped)?;
                 let member_term = if let Some(projection) = projection {
                     let projection_term = encode_with_vars(projection, &scoped)?;
-                    tm.mk_term(
-                        Cvc5Kind::CVC5_KIND_EQUAL,
-                        &[projection_term, key_term.clone()],
-                    )
+                    tm.mk_term(Cvc5Kind::Equal, &[projection_term, key_term.clone()])?
                 } else {
-                    tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[domain_value, key_term.clone()])
+                    tm.mk_term(Cvc5Kind::Equal, &[domain_value, key_term.clone()])?
                 };
-                witnesses.push(mk_and(tm, &[source_member, filter_term, member_term]));
+                witnesses.push(mk_and(tm, &[source_member, filter_term, member_term])?);
             }
-            Ok(mk_or(tm, &witnesses))
+            Ok(mk_or(tm, &witnesses)?)
         }
         IRExpr::BinOp {
             op, left, right, ..
@@ -2165,12 +2246,9 @@ where
                 encode_with_vars,
             )?;
             match op.as_str() {
-                "OpSetUnion" => Ok(mk_or(tm, &[lhs, rhs])),
-                "OpSetIntersect" => Ok(mk_and(tm, &[lhs, rhs])),
-                "OpSetDiff" => Ok(mk_and(
-                    tm,
-                    &[lhs, tm.mk_term(Cvc5Kind::CVC5_KIND_NOT, &[rhs])],
-                )),
+                "OpSetUnion" => Ok(mk_or(tm, &[lhs, rhs])?),
+                "OpSetIntersect" => Ok(mk_and(tm, &[lhs, rhs])?),
+                "OpSetDiff" => Ok(mk_and(tm, &[lhs, tm.mk_term(Cvc5Kind::Not, &[rhs])?])?),
                 _ => unreachable!(),
             }
         }
@@ -2195,7 +2273,7 @@ where
         Some(IRType::Set { element }) => element.as_ref(),
         _ => return Ok(None),
     };
-    let Some(candidates) = finite_domain_values(tm, element_ty, enum_catalog) else {
+    let Some(candidates) = finite_domain_values(tm, element_ty, enum_catalog)? else {
         return Err(
             "cvc5 SyGuS set subset only supports finite Bool/enum element domains".to_owned(),
         );
@@ -2218,9 +2296,9 @@ where
             enum_catalog,
             &mut encode_with_vars,
         )?;
-        constraints.push(tm.mk_term(Cvc5Kind::CVC5_KIND_IMPLIES, &[lhs, rhs]));
+        constraints.push(tm.mk_term(Cvc5Kind::Implies, &[lhs, rhs])?);
     }
-    Ok(Some(mk_and(tm, &constraints)))
+    Ok(Some(mk_and(tm, &constraints)?))
 }
 
 pub(super) fn encode_finite_set_disjoint_expr<F>(
@@ -2238,7 +2316,7 @@ where
         Some(IRType::Set { element }) => element.as_ref(),
         _ => return Ok(None),
     };
-    let Some(candidates) = finite_domain_values(tm, element_ty, enum_catalog) else {
+    let Some(candidates) = finite_domain_values(tm, element_ty, enum_catalog)? else {
         return Err(
             "cvc5 SyGuS set disjoint only supports finite Bool/enum element domains".to_owned(),
         );
@@ -2261,10 +2339,10 @@ where
             enum_catalog,
             &mut encode_with_vars,
         )?;
-        let both = mk_and(tm, &[lhs, rhs]);
-        constraints.push(tm.mk_term(Cvc5Kind::CVC5_KIND_NOT, &[both]));
+        let both = mk_and(tm, &[lhs, rhs])?;
+        constraints.push(tm.mk_term(Cvc5Kind::Not, &[both])?);
     }
-    Ok(Some(mk_and(tm, &constraints)))
+    Ok(Some(mk_and(tm, &constraints)?))
 }
 
 fn default_term_for_type(
@@ -2273,10 +2351,10 @@ fn default_term_for_type(
     enum_catalog: &EnumCatalog,
 ) -> Result<Cvc5Term, String> {
     match ty {
-        IRType::Bool => Ok(tm.mk_boolean(false)),
-        IRType::Int => Ok(tm.mk_integer(0)),
-        IRType::Real => Ok(tm.mk_real_from_rational(0, 1)),
-        IRType::Enum { .. } => finite_domain_values(tm, ty, enum_catalog)
+        IRType::Bool => Ok(tm.mk_boolean(false)?),
+        IRType::Int => Ok(tm.mk_integer(0)?),
+        IRType::Real => Ok(tm.mk_real_from_rational(0, 1)?),
+        IRType::Enum { .. } => finite_domain_values(tm, ty, enum_catalog)?
             .and_then(|values| values.into_iter().next())
             .ok_or_else(|| {
                 "cvc5 SyGuS map literal lookup requires a non-empty finite enum value type"
@@ -2337,10 +2415,10 @@ where
                     );
                 }
                 let index_eq = tm.mk_term(
-                    Cvc5Kind::CVC5_KIND_EQUAL,
-                    &[key_term.clone(), tm.mk_integer(index as i64)],
-                );
-                choice = tm.mk_term(Cvc5Kind::CVC5_KIND_ITE, &[index_eq, element_term, choice]);
+                    Cvc5Kind::Equal,
+                    &[key_term.clone(), tm.mk_integer(index as i64)?],
+                )?;
+                choice = tm.mk_term(Cvc5Kind::Ite, &[index_eq, element_term, choice])?;
             }
             Ok(Some(choice))
         }
@@ -2379,11 +2457,8 @@ where
                             .to_owned(),
                     );
                 }
-                let key_eq = tm.mk_term(
-                    Cvc5Kind::CVC5_KIND_EQUAL,
-                    &[entry_key_term, key_term.clone()],
-                );
-                choice = tm.mk_term(Cvc5Kind::CVC5_KIND_ITE, &[key_eq, entry_value_term, choice]);
+                let key_eq = tm.mk_term(Cvc5Kind::Equal, &[entry_key_term, key_term.clone()])?;
+                choice = tm.mk_term(Cvc5Kind::Ite, &[key_eq, entry_value_term, choice])?;
             }
             Ok(Some(choice))
         }
@@ -2407,11 +2482,10 @@ where
             if update_value.sort() != prior.sort() {
                 return Err("cvc5 SyGuS map update lookup value has incompatible sort".to_owned());
             }
-            let key_eq = tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[update_key, key_term]);
-            Ok(Some(tm.mk_term(
-                Cvc5Kind::CVC5_KIND_ITE,
-                &[key_eq, update_value, prior],
-            )))
+            let key_eq = tm.mk_term(Cvc5Kind::Equal, &[update_key, key_term])?;
+            Ok(Some(
+                tm.mk_term(Cvc5Kind::Ite, &[key_eq, update_value, prior])?,
+            ))
         }
         IRExpr::MapLit { ty, .. } => Err(format!(
             "cvc5 SyGuS map literal lookup requires Map type, got {ty:?}"
@@ -2498,9 +2572,9 @@ pub(super) fn bind_pattern_vars(
                             )
                         })?;
                         let selected = tm.mk_term(
-                            Cvc5Kind::CVC5_KIND_APPLY_SELECTOR,
+                            Cvc5Kind::ApplySelector,
                             &[accessor.term.clone(), scrut.clone()],
-                        );
+                        )?;
                         bind_pattern_vars(
                             tm,
                             &field.pattern,
@@ -2602,23 +2676,27 @@ fn encode_static_payload_pattern_cond(
     tm: &Cvc5Tm,
     pattern: &crate::ir::types::IRPattern,
     scrutinee: &IRExpr,
-) -> Option<Cvc5Term> {
+) -> Result<Option<Cvc5Term>, String> {
     use crate::ir::types::IRPattern;
-    match (pattern, scrutinee) {
-        (IRPattern::PWild | IRPattern::PVar { .. }, _) => Some(tm.mk_boolean(true)),
+    Ok(match (pattern, scrutinee) {
+        (IRPattern::PWild | IRPattern::PVar { .. }, _) => Some(tm.mk_boolean(true)?),
         (
             IRPattern::PCtor { name, fields },
             IRExpr::Ctor {
                 enum_name, ctor, ..
             },
-        ) if !fields.is_empty() => Some(tm.mk_boolean(ctor_name_matches(name, enum_name, ctor))),
+        ) if !fields.is_empty() => Some(tm.mk_boolean(ctor_name_matches(name, enum_name, ctor))?),
         (IRPattern::POr { left, right }, _) => {
-            let lhs = encode_static_payload_pattern_cond(tm, left, scrutinee)?;
-            let rhs = encode_static_payload_pattern_cond(tm, right, scrutinee)?;
-            Some(mk_or(tm, &[lhs, rhs]))
+            let Some(lhs) = encode_static_payload_pattern_cond(tm, left, scrutinee)? else {
+                return Ok(None);
+            };
+            let Some(rhs) = encode_static_payload_pattern_cond(tm, right, scrutinee)? else {
+                return Ok(None);
+            };
+            Some(mk_or(tm, &[lhs, rhs])?)
         }
         _ => None,
-    }
+    })
 }
 
 pub(super) fn encode_pattern_cond(
@@ -2630,7 +2708,7 @@ pub(super) fn encode_pattern_cond(
 ) -> Result<Cvc5Term, String> {
     use crate::ir::types::IRPattern;
     match pattern {
-        IRPattern::PWild | IRPattern::PVar { .. } => Ok(tm.mk_boolean(true)),
+        IRPattern::PWild | IRPattern::PVar { .. } => Ok(tm.mk_boolean(true)?),
         IRPattern::PCtor { name, fields } => match scrut_ty {
             Some(IRType::Enum {
                 name: enum_name, ..
@@ -2639,9 +2717,9 @@ pub(super) fn encode_pattern_cond(
                     .payload_variant(enum_name, name)
                     .expect("payload variant checked above");
                 Ok(tm.mk_term(
-                    Cvc5Kind::CVC5_KIND_APPLY_TESTER,
+                    Cvc5Kind::ApplyTester,
                     &[variant.tester.clone(), scrutinee.clone()],
-                ))
+                )?)
             }
             Some(IRType::Enum {
                 name: enum_name, ..
@@ -2663,10 +2741,7 @@ pub(super) fn encode_pattern_cond(
                     .ok_or_else(|| {
                         format!("unsupported enum constructor pattern `{name}` in cvc5 SyGuS slice")
                     })?;
-                Ok(tm.mk_term(
-                    Cvc5Kind::CVC5_KIND_EQUAL,
-                    &[scrutinee.clone(), tm.mk_integer(idx)],
-                ))
+                Ok(tm.mk_term(Cvc5Kind::Equal, &[scrutinee.clone(), tm.mk_integer(idx)?])?)
             }
             _ => Err(format!(
                 "constructor pattern `{name}` requires a fieldless-enum scrutinee in cvc5 SyGuS"
@@ -2675,7 +2750,7 @@ pub(super) fn encode_pattern_cond(
         IRPattern::POr { left, right } => {
             let lhs = encode_pattern_cond(tm, left, scrutinee, scrut_ty, enum_catalog)?;
             let rhs = encode_pattern_cond(tm, right, scrutinee, scrut_ty, enum_catalog)?;
-            Ok(mk_or(tm, &[lhs, rhs]))
+            Ok(mk_or(tm, &[lhs, rhs])?)
         }
     }
 }
@@ -2698,7 +2773,7 @@ pub(super) fn encode_match_expr(
                 IRExpr::Ctor { args, .. } if !args.is_empty()
             ) =>
         {
-            tm.mk_integer(0)
+            tm.mk_integer(0)?
         }
         Err(err) => return Err(err),
     };
@@ -2724,7 +2799,7 @@ pub(super) fn encode_match_expr(
                 enum_catalog,
             )?;
         }
-        let pat_cond = encode_static_payload_pattern_cond(tm, &arm.pattern, scrutinee)
+        let pat_cond = encode_static_payload_pattern_cond(tm, &arm.pattern, scrutinee)?
             .map_or_else(
                 || {
                     encode_pattern_cond(
@@ -2740,9 +2815,9 @@ pub(super) fn encode_match_expr(
         let guard_cond = if let Some(guard) = &arm.guard {
             encode_expr(tm, guard, &arm_env, enum_catalog)?
         } else {
-            tm.mk_boolean(true)
+            tm.mk_boolean(true)?
         };
-        let arm_cond = mk_and(tm, &[pat_cond, guard_cond]);
+        let arm_cond = mk_and(tm, &[pat_cond, guard_cond])?;
         let arm_body = encode_expr(tm, &arm.body, &arm_env, enum_catalog)?;
         fallback = Some(match fallback {
             None => {
@@ -2760,9 +2835,7 @@ pub(super) fn encode_match_expr(
                     );
                 }
             }
-            Some(else_term) => {
-                tm.mk_term(Cvc5Kind::CVC5_KIND_ITE, &[arm_cond, arm_body, else_term])
-            }
+            Some(else_term) => tm.mk_term(Cvc5Kind::Ite, &[arm_cond, arm_body, else_term])?,
         });
     }
 
@@ -2800,7 +2873,13 @@ where
                 )
             })?;
         let arg_term = encode_arg(arg_expr)?;
-        if arg_term.sort() != accessor.term.sort().dt_selector_codomain() {
+        if arg_term.sort()
+            != accessor
+                .term
+                .sort()
+                .dt_selector_codomain()
+                .map_err(crate::verify::solver::BackendError::from)?
+        {
             return Err(format!(
                 "cvc5 SyGuS payload constructor `{enum_name}::{ctor}` field `{field_name}` has incompatible sort"
             ));
@@ -2812,9 +2891,7 @@ where
             "cvc5 SyGuS payload constructor `{enum_name}::{ctor}` received unexpected fields"
         ));
     }
-    Ok(Some(
-        tm.mk_term(Cvc5Kind::CVC5_KIND_APPLY_CONSTRUCTOR, &children),
-    ))
+    Ok(Some(tm.mk_term(Cvc5Kind::ApplyConstructor, &children)?))
 }
 
 pub(super) fn encode_static_payload_field_projection<F>(
@@ -2845,9 +2922,9 @@ pub(super) fn encode_dynamic_payload_field_projection(
         return Ok(None);
     };
     Ok(Some(tm.mk_term(
-        Cvc5Kind::CVC5_KIND_APPLY_SELECTOR,
+        Cvc5Kind::ApplySelector,
         &[accessor.term.clone(), receiver],
-    )))
+    )?))
 }
 
 pub(super) fn encode_expr(
@@ -2858,16 +2935,16 @@ pub(super) fn encode_expr(
 ) -> Result<Cvc5Term, String> {
     match expr {
         IRExpr::Lit { value, .. } => match value {
-            LitVal::Int { value } => Ok(tm.mk_integer(*value)),
-            LitVal::BigInt { value } => Ok(tm.mk_integer_from_str(&value.to_string())),
+            LitVal::Int { value } => Ok(tm.mk_integer(*value)?),
+            LitVal::BigInt { value } => Ok(tm.mk_integer_from_str(&value.to_string())?),
             LitVal::Real { value } => real_lit_term(tm, *value),
-            LitVal::Bool { value } => Ok(tm.mk_boolean(*value)),
+            LitVal::Bool { value } => Ok(tm.mk_boolean(*value)?),
             LitVal::Float { .. } | LitVal::Str { .. } => Err(
                 "cvc5 SyGuS single-entity safety only supports integer, real, and boolean literals today"
                     .to_owned(),
             ),
         },
-        IRExpr::Sorry { .. } => Ok(tm.mk_boolean(true)),
+        IRExpr::Sorry { .. } => Ok(tm.mk_boolean(true)?),
         IRExpr::Todo { .. } => Err("todo expression in cvc5 SyGuS slice".to_owned()),
         IRExpr::Ctor {
             enum_name,
@@ -2890,13 +2967,15 @@ pub(super) fn encode_expr(
             let idx = lookup_enum_ctor_index(enum_catalog, enum_name, ctor).ok_or_else(|| {
                 format!("unsupported enum constructor `{enum_name}::{ctor}` in SyGuS slice")
             })?;
-            Ok(tm.mk_integer(*idx))
+            Ok(tm.mk_integer(*idx)?)
         }
-        IRExpr::Var { name, ty, .. } => vars
-            .get(name)
-            .cloned()
-            .or_else(|| encode_enum_atom_var(tm, name, ty, enum_catalog))
-            .ok_or_else(|| format!("unsupported free variable `{name}` in SyGuS slice")),
+        IRExpr::Var { name, ty, .. } => {
+            if let Some(value) = vars.get(name) {
+                return Ok(value.clone());
+            }
+            encode_enum_atom_var(tm, name, ty, enum_catalog)?
+                .ok_or_else(|| format!("unsupported free variable `{name}` in SyGuS slice"))
+        }
         IRExpr::Field {
             expr: receiver,
             field,
@@ -2937,8 +3016,8 @@ pub(super) fn encode_expr(
         IRExpr::UnOp { op, operand, .. } => {
             let inner = encode_expr(tm, operand, vars, enum_catalog)?;
             match op.as_str() {
-                "OpNot" | "not" | "!" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_NOT, &[inner])),
-                "OpNeg" | "-" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_NEG, &[inner])),
+                "OpNot" | "not" | "!" => Ok(tm.mk_term(Cvc5Kind::Not, &[inner])?),
+                "OpNeg" | "-" => Ok(tm.mk_term(Cvc5Kind::Neg, &[inner])?),
                 _ => Err(format!("unsupported unary op `{op}` in cvc5 SyGuS slice")),
             }
         }
@@ -2970,29 +3049,29 @@ pub(super) fn encode_expr(
             let lhs = encode_expr(tm, left, vars, enum_catalog)?;
             let rhs = encode_expr(tm, right, vars, enum_catalog)?;
             match op.as_str() {
-                "OpAnd" | "and" | "&&" => Ok(mk_and(tm, &[lhs, rhs])),
-                "OpOr" | "or" | "||" => Ok(mk_or(tm, &[lhs, rhs])),
+                "OpAnd" | "and" | "&&" => Ok(mk_and(tm, &[lhs, rhs])?),
+                "OpOr" | "or" | "||" => Ok(mk_or(tm, &[lhs, rhs])?),
                 "OpImplies" | "implies" | "=>" => {
-                    Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_IMPLIES, &[lhs, rhs]))
+                    Ok(tm.mk_term(Cvc5Kind::Implies, &[lhs, rhs])?)
                 }
-                "OpXor" | "xor" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_XOR, &[lhs, rhs])),
-                "OpEq" | "==" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[lhs, rhs])),
+                "OpXor" | "xor" => Ok(tm.mk_term(Cvc5Kind::Xor, &[lhs, rhs])?),
+                "OpEq" | "==" => Ok(tm.mk_term(Cvc5Kind::Equal, &[lhs, rhs])?),
                 "OpNEq" | "!=" => Ok(tm.mk_term(
-                    Cvc5Kind::CVC5_KIND_NOT,
-                    &[tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[lhs, rhs])],
-                )),
-                "OpLt" | "<" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_LT, &[lhs, rhs])),
-                "OpLe" | "<=" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_LEQ, &[lhs, rhs])),
-                "OpGt" | ">" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_GT, &[lhs, rhs])),
-                "OpGe" | ">=" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_GEQ, &[lhs, rhs])),
-                "OpAdd" | "+" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_ADD, &[lhs, rhs])),
-                "OpSub" | "-" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_SUB, &[lhs, rhs])),
-                "OpMul" | "*" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_MULT, &[lhs, rhs])),
+                    Cvc5Kind::Not,
+                    &[tm.mk_term(Cvc5Kind::Equal, &[lhs, rhs])?],
+                )?),
+                "OpLt" | "<" => Ok(tm.mk_term(Cvc5Kind::Lt, &[lhs, rhs])?),
+                "OpLe" | "<=" => Ok(tm.mk_term(Cvc5Kind::Leq, &[lhs, rhs])?),
+                "OpGt" | ">" => Ok(tm.mk_term(Cvc5Kind::Gt, &[lhs, rhs])?),
+                "OpGe" | ">=" => Ok(tm.mk_term(Cvc5Kind::Geq, &[lhs, rhs])?),
+                "OpAdd" | "+" => Ok(tm.mk_term(Cvc5Kind::Add, &[lhs, rhs])?),
+                "OpSub" | "-" => Ok(tm.mk_term(Cvc5Kind::Sub, &[lhs, rhs])?),
+                "OpMul" | "*" => Ok(tm.mk_term(Cvc5Kind::Mult, &[lhs, rhs])?),
                 "OpDiv" | "/" if matches!(ty, IRType::Real) => {
-                    Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_DIVISION, &[lhs, rhs]))
+                    Ok(tm.mk_term(Cvc5Kind::Division, &[lhs, rhs])?)
                 }
-                "OpDiv" | "/" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_INTS_DIVISION, &[lhs, rhs])),
-                "OpMod" | "%" => Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_INTS_MODULUS, &[lhs, rhs])),
+                "OpDiv" | "/" => Ok(tm.mk_term(Cvc5Kind::IntsDivision, &[lhs, rhs])?),
+                "OpMod" | "%" => Ok(tm.mk_term(Cvc5Kind::IntsModulus, &[lhs, rhs])?),
                 _ => Err(format!("unsupported binary op `{op}` in cvc5 SyGuS slice")),
             }
         }
@@ -3005,7 +3084,7 @@ pub(super) fn encode_expr(
             encode_expr(tm, body, &local, enum_catalog)
         }
         IRExpr::Block { exprs, .. } => {
-            let mut last = tm.mk_boolean(true);
+            let mut last = tm.mk_boolean(true)?;
             for expr in exprs {
                 last = encode_expr(tm, expr, vars, enum_catalog)?;
             }
@@ -3039,7 +3118,7 @@ pub(super) fn encode_expr(
                 vars,
                 enum_catalog,
             )?;
-            Ok(tm.mk_term(Cvc5Kind::CVC5_KIND_ITE, &[cond, then_term, else_term]))
+            Ok(tm.mk_term(Cvc5Kind::Ite, &[cond, then_term, else_term])?)
         }
         IRExpr::Match {
             scrutinee, arms, ..
@@ -3108,20 +3187,20 @@ pub(super) fn encode_expr(
     }
 }
 
-pub(super) fn mk_and(tm: &Cvc5Tm, args: &[Cvc5Term]) -> Cvc5Term {
-    match args {
-        [] => tm.mk_boolean(true),
+pub(super) fn mk_and(tm: &Cvc5Tm, args: &[Cvc5Term]) -> Result<Cvc5Term, String> {
+    Ok(match args {
+        [] => tm.mk_boolean(true)?,
         [only] => only.clone(),
-        many => tm.mk_term(Cvc5Kind::CVC5_KIND_AND, many),
-    }
+        many => tm.mk_term(Cvc5Kind::And, many)?,
+    })
 }
 
-pub(super) fn mk_or(tm: &Cvc5Tm, args: &[Cvc5Term]) -> Cvc5Term {
-    match args {
-        [] => tm.mk_boolean(false),
+pub(super) fn mk_or(tm: &Cvc5Tm, args: &[Cvc5Term]) -> Result<Cvc5Term, String> {
+    Ok(match args {
+        [] => tm.mk_boolean(false)?,
         [only] => only.clone(),
-        many => tm.mk_term(Cvc5Kind::CVC5_KIND_OR, many),
-    }
+        many => tm.mk_term(Cvc5Kind::Or, many)?,
+    })
 }
 
 #[cfg(test)]
@@ -3203,8 +3282,22 @@ mod tests {
         let tm = Cvc5Tm::new();
         let fields = vec![bool_field("status"), bool_field("flag")];
         let curr_vars = HashMap::from([
-            ("status".to_owned(), tm.mk_var(tm.boolean_sort(), "status")),
-            ("flag".to_owned(), tm.mk_var(tm.boolean_sort(), "flag")),
+            (
+                "status".to_owned(),
+                tm.mk_var(
+                    tm.boolean_sort().expect("valid native test operation"),
+                    "status",
+                )
+                .expect("valid native test operation"),
+            ),
+            (
+                "flag".to_owned(),
+                tm.mk_var(
+                    tm.boolean_sort().expect("valid native test operation"),
+                    "flag",
+                )
+                .expect("valid native test operation"),
+            ),
         ]);
         let arms = vec![IRActionMatchArm {
             pattern: IRPattern::PWild,
@@ -3247,13 +3340,33 @@ mod tests {
             },
         )
         .expect("count aggregate over bool domain");
-        let equals_two = tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[count, tm.mk_integer(2)]);
-        let not_equals_two = tm.mk_term(Cvc5Kind::CVC5_KIND_NOT, &[equals_two]);
-        let mut solver = Cvc5Solver::new(&tm);
-        solver.set_logic("LIA");
-        solver.assert_formula(not_equals_two);
+        let equals_two = tm
+            .mk_term(
+                Cvc5Kind::Equal,
+                &[
+                    count,
+                    tm.mk_integer(2).expect("valid native test operation"),
+                ],
+            )
+            .expect("valid native test operation");
+        let not_equals_two = tm
+            .mk_term(Cvc5Kind::Not, &[equals_two])
+            .expect("valid native test operation");
+        let mut solver = tm.solver().expect("valid native test operation");
+        solver
+            .set_logic("LIA")
+            .map_err(crate::verify::solver::BackendError::from)
+            .expect("valid native test operation");
+        solver
+            .assert_formula(not_equals_two)
+            .map_err(crate::verify::solver::BackendError::from)
+            .expect("valid native test operation");
         assert!(
-            solver.check_sat().is_unsat(),
+            solver
+                .check_sat()
+                .map_err(crate::verify::solver::BackendError::from)
+                .expect("valid native test operation")
+                .is_unsat(),
             "count b: bool | true should encode as exactly 2"
         );
     }
@@ -3331,7 +3444,7 @@ mod tests {
         let err = encode_finite_set_membership_term(
             &tm,
             &expr,
-            &tm.mk_integer(1),
+            &tm.mk_integer(1).expect("valid native test operation"),
             &HashMap::new(),
             &EnumCatalog::new(),
             &mut encode_with_vars,
@@ -3359,7 +3472,7 @@ mod tests {
             let membership = encode_finite_set_membership_term(
                 &tm,
                 &expr,
-                &tm.mk_integer(1),
+                &tm.mk_integer(1).expect("valid native test operation"),
                 &HashMap::new(),
                 &EnumCatalog::new(),
                 &mut encode_with_vars,
@@ -3455,6 +3568,7 @@ mod tests {
         let scrutinee = payload_ctor("Result", "Some", "value", int_lit(7));
 
         let wildcard_cond = encode_static_payload_pattern_cond(&tm, &IRPattern::PWild, &scrutinee)
+            .expect("native wildcard")
             .expect("wildcard condition");
         assert_cvc5_bool_tautology(&tm, wildcard_cond, "wildcard pattern");
 
@@ -3465,6 +3579,7 @@ mod tests {
             },
             &scrutinee,
         )
+        .expect("native pattern")
         .expect("variable pattern condition");
         assert_cvc5_bool_tautology(&tm, var_cond, "variable pattern");
 
@@ -3475,6 +3590,7 @@ mod tests {
             right: Box::new(right_wildcard),
         };
         let or_cond = encode_static_payload_pattern_cond(&tm, &or_pattern, &scrutinee)
+            .expect("native or")
             .expect("or-pattern condition");
         assert_cvc5_bool_tautology(&tm, or_cond, "or-pattern fallback");
 
@@ -3483,7 +3599,9 @@ mod tests {
             fields: Vec::new(),
         };
         assert!(
-            encode_static_payload_pattern_cond(&tm, &fieldless_ctor, &scrutinee).is_none(),
+            encode_static_payload_pattern_cond(&tm, &fieldless_ctor, &scrutinee)
+                .expect("native pattern")
+                .is_none(),
             "fieldless constructors should stay on the regular pattern path"
         );
     }
@@ -3573,17 +3691,29 @@ mod tests {
     }
 
     fn assert_cvc5_bool_unsat_when_asserted(tm: &Cvc5Tm, term: Cvc5Term, label: &str) {
-        let mut solver = Cvc5Solver::new(tm);
-        solver.set_logic("LIA");
-        solver.assert_formula(term);
+        let mut solver = tm.solver().expect("valid native test operation");
+        solver
+            .set_logic("LIA")
+            .map_err(crate::verify::solver::BackendError::from)
+            .expect("valid native test operation");
+        solver
+            .assert_formula(term)
+            .map_err(crate::verify::solver::BackendError::from)
+            .expect("valid native test operation");
         assert!(
-            solver.check_sat().is_unsat(),
+            solver
+                .check_sat()
+                .map_err(crate::verify::solver::BackendError::from)
+                .expect("valid native test operation")
+                .is_unsat(),
             "{label} should encode as false"
         );
     }
 
     fn assert_cvc5_bool_tautology(tm: &Cvc5Tm, term: Cvc5Term, label: &str) {
-        let negated = tm.mk_term(Cvc5Kind::CVC5_KIND_NOT, &[term]);
+        let negated = tm
+            .mk_term(Cvc5Kind::Not, &[term])
+            .expect("valid native test operation");
         assert_cvc5_bool_unsat_when_asserted(tm, negated, label);
     }
 }

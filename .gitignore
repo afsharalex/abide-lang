@@ -12,3 +12,5 @@ vendor/z3/doc/
 vendor/z3/docker/
 vendor/z3/examples/
 vendor/z3/scripts/__pycache__/
+
+/.native/

@@ -9,7 +9,9 @@
 //! 2. Change the type aliases in this file to point to CVC5Backend
 //! 3. All verify/ code automatically uses the new backend
 
+pub(super) mod cvc5_native;
 mod errors;
+use cvc5_native::{value as cvc5_value, Manager as Cvc5TermManager};
 pub(crate) use errors::{checked, pending_error, FailureScope};
 pub use errors::{BackendError, BackendResult};
 #[cfg(test)]
@@ -44,10 +46,15 @@ use z3::{
 // to access z3 trait/type names without their own `use z3::` imports.
 pub use z3::ast::Ast;
 
-use cvc5_rs::{
+use cvc5::{
     unknown_explanation_to_string as cvc5_unknown_to_string, Kind as Cvc5Kind,
-    Solver as Cvc5Solver, Sort as Cvc5Sort, Term as Cvc5Term, TermManager as Cvc5TermManager,
+    Solver as Cvc5Solver, Sort as NativeCvc5Sort, Term as NativeCvc5Term,
 };
+
+// Error-carrying values preserve the existing batched SMT facade without
+// constructing placeholder terms. Consumers must propagate or record Err.
+type Cvc5Term = BackendResult<NativeCvc5Term>;
+type Cvc5Sort = BackendResult<NativeCvc5Sort>;
 
 // ── Solver-independent result type ──────────────────────────────────
 
@@ -130,31 +137,31 @@ pub struct SolverDatatypeSort<S, F> {
 pub struct Cvc5Context {
     // Rust drops fields in declaration order: release cached terms before
     // releasing the manager that owns them.
-    named_constants: Rc<RefCell<BTreeMap<String, Vec<Cvc5Term>>>>,
+    named_constants: Rc<RefCell<BTreeMap<String, Vec<NativeCvc5Term>>>>,
     array_definitions: Rc<RefCell<BTreeMap<u64, Cvc5ArrayDefinition>>>,
     tm: Cvc5TermManager,
 }
 
 #[derive(Clone)]
 struct Cvc5ArrayDefinition {
-    captures: Vec<Cvc5Term>,
-    index: Cvc5Term,
-    body: Cvc5Term,
+    captures: Vec<NativeCvc5Term>,
+    index: NativeCvc5Term,
+    body: NativeCvc5Term,
 }
 
 impl Cvc5Context {
     /// Match Z3's named-constant semantics. CVC5's mk_const is always fresh,
     /// even for identical names. Compare actual sorts, not their display text:
     /// distinct datatype/uninterpreted sorts can have the same printed name.
-    fn named_constant(&self, name: &str, sort: Cvc5Sort) -> Cvc5Term {
+    fn named_constant(&self, name: &str, sort: NativeCvc5Sort) -> Cvc5Term {
         let mut constants = self.named_constants.borrow_mut();
         let overloads = constants.entry(name.to_owned()).or_default();
         if let Some(term) = overloads.iter().find(|term| term.sort() == sort) {
-            return term.clone();
+            return Ok(term.clone());
         }
-        let term = self.tm.mk_const(sort, name);
+        let term = self.tm.mk_const(sort, name)?;
         overloads.push(term.clone());
-        term
+        Ok(term)
     }
 }
 
@@ -171,15 +178,14 @@ pub struct Cvc5Model {
 }
 
 impl Cvc5Model {
-    fn eval_term(&self, term: &Cvc5Term) -> BackendResult<Option<Cvc5Term>> {
-        let term = cvc5_normalize_arrays(&self.context, term);
-        // A whole symbolic array need not have a finite store-chain rendering.
-        // Never report an unconstrained abstraction symbol as its actual value.
-        if cvc5_contains_array_definition(&self.context, &term) {
+    fn eval_term(&self, term: &Cvc5Term) -> BackendResult<Option<NativeCvc5Term>> {
+        let term = cvc5_normalize_arrays(&self.context, cvc5_value(term)?)?;
+        if cvc5_contains_array_definition(&self.context, &term)? {
             return Ok(None);
         }
         checked(SolverFamily::Cvc5, "model_read", || {
-            Ok(Some(self.solver.as_ref().borrow().get_value(term)))
+            cvc5_native::native("get_value", self.solver.as_ref().borrow().get_value(term))
+                .map(Some)
         })
     }
 }
@@ -1411,54 +1417,55 @@ fn cvc5_context() -> Cvc5Context {
     })
 }
 
-fn cvc5_apply_kind(term: &Cvc5Term) -> Cvc5Kind {
+fn cvc5_apply_kind(term: &NativeCvc5Term) -> Cvc5Kind {
     let sort = term.sort();
     if sort.is_dt_constructor() {
-        Cvc5Kind::CVC5_KIND_APPLY_CONSTRUCTOR
+        Cvc5Kind::ApplyConstructor
     } else if sort.is_dt_selector() {
-        Cvc5Kind::CVC5_KIND_APPLY_SELECTOR
+        Cvc5Kind::ApplySelector
     } else if sort.is_dt_tester() {
-        Cvc5Kind::CVC5_KIND_APPLY_TESTER
+        Cvc5Kind::ApplyTester
     } else {
-        Cvc5Kind::CVC5_KIND_APPLY_UF
+        Cvc5Kind::ApplyUf
     }
 }
 
-fn cvc5_apply_term(ctx: &Cvc5Context, func: &Cvc5Term, args: &[&Cvc5Term]) -> Cvc5Term {
+fn cvc5_apply_term(ctx: &Cvc5Context, func: &NativeCvc5Term, args: &[&NativeCvc5Term]) -> Cvc5Term {
     let mut children = Vec::with_capacity(args.len() + 1);
     children.push(func.clone());
     children.extend(args.iter().map(|arg| (*arg).clone()));
     ctx.tm.mk_term(cvc5_apply_kind(func), &children)
 }
 
-fn cvc5_free_terms(body: &Cvc5Term, excluded: &[&Cvc5Term], constants: bool) -> Vec<Cvc5Term> {
+fn cvc5_free_terms(
+    body: &NativeCvc5Term,
+    excluded: &[&NativeCvc5Term],
+    constants: bool,
+) -> BackendResult<Vec<NativeCvc5Term>> {
     fn visit(
-        term: &Cvc5Term,
+        term: &NativeCvc5Term,
         bound: &std::collections::HashSet<u64>,
         constants: bool,
-        out: &mut BTreeMap<u64, Cvc5Term>,
-    ) {
+        out: &mut BTreeMap<u64, NativeCvc5Term>,
+    ) -> BackendResult<()> {
         if bound.contains(&term.id()) {
-            return;
+            return Ok(());
         }
         if matches!(
             term.kind(),
-            Cvc5Kind::CVC5_KIND_FORALL
-                | Cvc5Kind::CVC5_KIND_EXISTS
-                | Cvc5Kind::CVC5_KIND_LAMBDA
-                | Cvc5Kind::CVC5_KIND_WITNESS
+            Cvc5Kind::Forall | Cvc5Kind::Exists | Cvc5Kind::Lambda | Cvc5Kind::Witness
         ) {
             let mut inner = bound.clone();
-            let variables = term.child(0);
-            inner.extend((0..variables.num_children()).map(|i| variables.child(i).id()));
-            for i in 1..term.num_children() {
-                visit(&term.child(i), &inner, constants, out);
+            let variables = term.child(0)?;
+            for i in 0..variables.num_children() {
+                inner.insert(variables.child(i)?.id());
             }
-            return;
+            for i in 1..term.num_children() {
+                visit(&term.child(i)?, &inner, constants, out)?;
+            }
+            return Ok(());
         }
-        if term.kind() == Cvc5Kind::CVC5_KIND_VARIABLE
-            || (constants && term.kind() == Cvc5Kind::CVC5_KIND_CONSTANT)
-        {
+        if term.kind() == Cvc5Kind::Variable || (constants && term.kind() == Cvc5Kind::Constant) {
             let sort = term.sort();
             if !sort.is_fun()
                 && !sort.is_dt_constructor()
@@ -1470,213 +1477,259 @@ fn cvc5_free_terms(body: &Cvc5Term, excluded: &[&Cvc5Term], constants: bool) -> 
             }
         }
         for i in 0..term.num_children() {
-            visit(&term.child(i), bound, constants, out);
+            visit(&term.child(i)?, bound, constants, out)?;
         }
+        Ok(())
     }
     let excluded = excluded.iter().map(|t| t.id()).collect();
     let mut terms = BTreeMap::new();
-    visit(body, &excluded, constants, &mut terms);
-    terms.into_values().collect()
+    visit(body, &excluded, constants, &mut terms)?;
+    Ok(terms.into_values().collect())
 }
 
 fn cvc5_array_definition(
     ctx: &Cvc5Context,
-    array: &Cvc5Term,
-) -> Option<(Cvc5ArrayDefinition, Vec<Cvc5Term>)> {
+    array: &NativeCvc5Term,
+) -> BackendResult<Option<(Cvc5ArrayDefinition, Vec<NativeCvc5Term>)>> {
     if !array.sort().is_array() {
-        return None;
+        return Ok(None);
     }
-    let (symbol, actuals) = if array.kind() == Cvc5Kind::CVC5_KIND_APPLY_UF {
+    let (symbol, actuals) = if array.kind() == Cvc5Kind::ApplyUf {
         (
-            array.child(0),
-            (1..array.num_children()).map(|i| array.child(i)).collect(),
+            array.child(0)?,
+            (1..array.num_children())
+                .map(|i| array.child(i))
+                .collect::<cvc5::Result<Vec<_>>>()?,
         )
     } else {
         (array.clone(), Vec::new())
     };
-    let definition = ctx
+    Ok(ctx
         .array_definitions
         .as_ref()
         .borrow()
-        .get(&symbol.id())?
-        .clone();
-    Some((definition, actuals))
+        .get(&symbol.id())
+        .cloned()
+        .map(|d| (d, actuals)))
 }
 
 fn cvc5_array_body(
     definition: &Cvc5ArrayDefinition,
-    actuals: &[Cvc5Term],
-    index: &Cvc5Term,
+    actuals: &[NativeCvc5Term],
+    index: &NativeCvc5Term,
 ) -> Cvc5Term {
-    assert_eq!(definition.captures.len(), actuals.len());
+    if definition.captures.len() != actuals.len() {
+        return Err(cvc5_native::error(
+            "array_definition",
+            "captured argument count mismatch",
+        ));
+    }
     let mut originals = definition.captures.clone();
     originals.push(definition.index.clone());
     let mut replacements = actuals.to_vec();
     replacements.push(index.clone());
-    definition.body.substitute_terms(&originals, &replacements)
+    Ok(definition
+        .body
+        .substitute_terms(&originals, &replacements)?)
 }
 
-fn cvc5_contains_array_definition(ctx: &Cvc5Context, term: &Cvc5Term) -> bool {
+fn cvc5_contains_array_definition(ctx: &Cvc5Context, term: &NativeCvc5Term) -> BackendResult<bool> {
     let mut pending = vec![term.clone()];
     let mut visited = std::collections::HashSet::new();
     while let Some(term) = pending.pop() {
         if !visited.insert(term.id()) {
             continue;
         }
-        if cvc5_array_definition(ctx, &term).is_some() {
-            return true;
+        if cvc5_array_definition(ctx, &term)?.is_some() {
+            return Ok(true);
         }
-        pending.extend((0..term.num_children()).map(|i| term.child(i)));
+        for i in 0..term.num_children() {
+            pending.push(term.child(i)?);
+        }
     }
-    false
+    Ok(false)
 }
 
 /// Exact array laws remove quantified definitions from ordinary reads and
-/// extensional comparisons. Keep real array sorts for stores, arguments and
-/// opaque uses; those retain their scoped definitional axioms below.
-fn cvc5_normalize_arrays(ctx: &Cvc5Context, term: &Cvc5Term) -> Cvc5Term {
+/// extensional comparisons. Real array sorts and scoped axioms remain intact.
+fn cvc5_normalize_arrays(ctx: &Cvc5Context, term: &NativeCvc5Term) -> Cvc5Term {
     fn normalize(
         ctx: &Cvc5Context,
-        term: &Cvc5Term,
-        cache: &mut BTreeMap<u64, Cvc5Term>,
+        term: &NativeCvc5Term,
+        cache: &mut BTreeMap<u64, NativeCvc5Term>,
     ) -> Cvc5Term {
         if let Some(result) = cache.get(&term.id()) {
-            return result.clone();
+            return Ok(result.clone());
         }
-        let children: Vec<_> = (0..term.num_children()).map(|i| term.child(i)).collect();
-        let normalized: Vec<_> = children
+        let children = (0..term.num_children())
+            .map(|i| term.child(i))
+            .collect::<cvc5::Result<Vec<_>>>()?;
+        let normalized = children
             .iter()
             .map(|child| normalize(ctx, child, cache))
-            .collect();
+            .collect::<BackendResult<Vec<_>>>()?;
         let mut result = if children == normalized {
             term.clone()
         } else {
-            term.substitute_terms(&children, &normalized)
+            term.substitute_terms(&children, &normalized)?
         };
-        if result.kind() == Cvc5Kind::CVC5_KIND_SELECT {
-            let array = result.child(0);
-            let index = result.child(1);
-            if let Some((definition, actuals)) = cvc5_array_definition(ctx, &array) {
-                result = normalize(ctx, &cvc5_array_body(&definition, &actuals, &index), cache);
-            } else if cvc5_contains_array_definition(ctx, &array) {
+        if result.kind() == Cvc5Kind::Select {
+            let array = result.child(0)?;
+            let index = result.child(1)?;
+            if let Some((definition, actuals)) = cvc5_array_definition(ctx, &array)? {
+                result = normalize(ctx, &cvc5_array_body(&definition, &actuals, &index)?, cache)?;
+            } else if cvc5_contains_array_definition(ctx, &array)? {
                 let expression = match array.kind() {
-                    Cvc5Kind::CVC5_KIND_STORE => {
+                    Cvc5Kind::Store => {
                         let condition = ctx
                             .tm
-                            .mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[index.clone(), array.child(1)]);
+                            .mk_term(Cvc5Kind::Equal, &[index.clone(), array.child(1)?])?;
                         let otherwise = ctx
                             .tm
-                            .mk_term(Cvc5Kind::CVC5_KIND_SELECT, &[array.child(0), index]);
-                        Some(ctx.tm.mk_term(
-                            Cvc5Kind::CVC5_KIND_ITE,
-                            &[condition, array.child(2), otherwise],
-                        ))
-                    }
-                    Cvc5Kind::CVC5_KIND_ITE => {
-                        let yes = ctx
-                            .tm
-                            .mk_term(Cvc5Kind::CVC5_KIND_SELECT, &[array.child(1), index.clone()]);
-                        let no = ctx
-                            .tm
-                            .mk_term(Cvc5Kind::CVC5_KIND_SELECT, &[array.child(2), index]);
+                            .mk_term(Cvc5Kind::Select, &[array.child(0)?, index])?;
                         Some(
                             ctx.tm
-                                .mk_term(Cvc5Kind::CVC5_KIND_ITE, &[array.child(0), yes, no]),
+                                .mk_term(Cvc5Kind::Ite, &[condition, array.child(2)?, otherwise])?,
                         )
+                    }
+                    Cvc5Kind::Ite => {
+                        let yes = ctx
+                            .tm
+                            .mk_term(Cvc5Kind::Select, &[array.child(1)?, index.clone()])?;
+                        let no = ctx
+                            .tm
+                            .mk_term(Cvc5Kind::Select, &[array.child(2)?, index])?;
+                        Some(ctx.tm.mk_term(Cvc5Kind::Ite, &[array.child(0)?, yes, no])?)
                     }
                     _ => None,
                 };
                 if let Some(expression) = expression {
-                    result = normalize(ctx, &expression, cache);
+                    result = normalize(ctx, &expression, cache)?;
                 }
             }
-        } else if result.kind() == Cvc5Kind::CVC5_KIND_EQUAL
-            && result.child(0).sort().is_array()
-            && cvc5_contains_array_definition(ctx, &result)
+        } else if result.kind() == Cvc5Kind::Equal
+            && result.child(0)?.sort().is_array()
+            && cvc5_contains_array_definition(ctx, &result)?
         {
-            let index_sort = Cvc5Backend::sort_array_domain(ctx, &result.child(0).sort())
-                .expect("array index sort");
-            let index = ctx.tm.mk_anonymous_var(index_sort);
-            let left = ctx.tm.mk_term(
-                Cvc5Kind::CVC5_KIND_SELECT,
-                &[result.child(0), index.clone()],
-            );
-            let right = ctx.tm.mk_term(
-                Cvc5Kind::CVC5_KIND_SELECT,
-                &[result.child(1), index.clone()],
-            );
+            let index_sort = result.child(0)?.sort().array_index_sort()?;
+            let index = ctx.tm.mk_anonymous_var(index_sort)?;
+            let left = ctx
+                .tm
+                .mk_term(Cvc5Kind::Select, &[result.child(0)?, index.clone()])?;
+            let right = ctx
+                .tm
+                .mk_term(Cvc5Kind::Select, &[result.child(1)?, index.clone()])?;
             let equality = normalize(
                 ctx,
-                &ctx.tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[left, right]),
+                &ctx.tm.mk_term(Cvc5Kind::Equal, &[left, right])?,
                 cache,
-            );
-            result = Cvc5Backend::forall(ctx, &[&index], &equality);
+            )?;
+            result = cvc5_binder(ctx, Cvc5Kind::Forall, &[&index], &equality)?;
         }
         cache.insert(term.id(), result.clone());
-        result
+        Ok(result)
     }
     if ctx.array_definitions.as_ref().borrow().is_empty() {
-        return term.clone();
+        return Ok(term.clone());
     }
     normalize(ctx, term, &mut BTreeMap::new())
 }
 
-/// The facade accepts constants to bind, as Z3's `*_const` API does.
-/// CVC5 requires VARIABLE terms and does not bind constants implicitly.
+/// Bind constants exactly as the Z3 facade does, substituting fresh variables.
 fn cvc5_binder(
     ctx: &Cvc5Context,
     kind: Cvc5Kind,
-    bound: &[&Cvc5Term],
-    body: &Cvc5Term,
+    bound: &[&NativeCvc5Term],
+    body: &NativeCvc5Term,
 ) -> Cvc5Term {
-    if bound.is_empty() && kind != Cvc5Kind::CVC5_KIND_LAMBDA {
-        return body.clone();
+    if bound.is_empty() && kind != Cvc5Kind::Lambda {
+        return Ok(body.clone());
     }
     let mut originals = Vec::new();
     let mut replacements = Vec::new();
-    let variables: Vec<_> = bound
-        .iter()
-        .map(|term| match term.kind() {
-            Cvc5Kind::CVC5_KIND_VARIABLE => (*term).clone(),
-            Cvc5Kind::CVC5_KIND_CONSTANT => {
-                let variable = ctx.tm.mk_anonymous_var(term.sort());
+    let mut variables = Vec::new();
+    for term in bound {
+        variables.push(match term.kind() {
+            Cvc5Kind::Variable => (*term).clone(),
+            Cvc5Kind::Constant => {
+                let variable = ctx.tm.mk_anonymous_var(term.sort())?;
                 originals.push((*term).clone());
                 replacements.push(variable.clone());
                 variable
             }
-            other => panic!("cannot bind non-variable CVC5 term of kind {other:?}"),
-        })
-        .collect();
+            other => {
+                return Err(cvc5_native::error(
+                    "binder",
+                    format!("cannot bind term of kind {other:?}"),
+                ))
+            }
+        });
+    }
     let body = if originals.is_empty() {
         body.clone()
     } else {
-        body.substitute_terms(&originals, &replacements)
+        body.substitute_terms(&originals, &replacements)?
     };
-    let variables = ctx
-        .tm
-        .mk_term(Cvc5Kind::CVC5_KIND_VARIABLE_LIST, &variables);
+    let variables = ctx.tm.mk_term(Cvc5Kind::VariableList, &variables)?;
     ctx.tm.mk_term(kind, &[variables, body])
 }
 
-fn cvc5_bool_term(ctx: &Cvc5Context, kind: Cvc5Kind, args: &[Cvc5Term]) -> Cvc5Term {
+fn cvc5_bool_term(ctx: &Cvc5Context, kind: Cvc5Kind, args: &[NativeCvc5Term]) -> Cvc5Term {
     match (kind, args) {
-        (Cvc5Kind::CVC5_KIND_AND, []) => return ctx.tm.mk_boolean(true),
-        (Cvc5Kind::CVC5_KIND_OR, []) => return ctx.tm.mk_boolean(false),
-        (Cvc5Kind::CVC5_KIND_AND | Cvc5Kind::CVC5_KIND_OR, [only]) => return only.clone(),
+        (Cvc5Kind::And, []) => return ctx.tm.mk_boolean(true),
+        (Cvc5Kind::Or, []) => return ctx.tm.mk_boolean(false),
+        (Cvc5Kind::And | Cvc5Kind::Or, [only]) => return Ok(only.clone()),
         _ => {}
     }
     ctx.tm.mk_term(kind, args)
 }
 
-fn cvc5_int_value(term: &Cvc5Term) -> Option<i64> {
-    if term.is_int64_value() {
-        Some(term.int64_value())
+fn cvc5_int_value(term: &NativeCvc5Term) -> BackendResult<Option<i64>> {
+    Ok(if term.is_int64_value() {
+        Some(term.int64_value()?)
     } else if term.is_int32_value() {
-        Some(i64::from(term.int32_value()))
+        Some(i64::from(term.int32_value()?))
     } else if term.is_integer_value() {
-        term.integer_value().parse().ok()
+        term.integer_value()?.parse().ok()
     } else {
         None
+    })
+}
+
+fn cvc5_bool_value(term: &NativeCvc5Term) -> BackendResult<Option<bool>> {
+    Ok(if term.is_boolean_value() {
+        Some(term.boolean_value()?)
+    } else {
+        None
+    })
+}
+
+fn cvc5_text<T: fmt::Display>(value: &BackendResult<T>) -> String {
+    match value {
+        Ok(value) => value.to_string(),
+        Err(error) => {
+            errors::record(error);
+            format!("[backend failure: {error}]")
+        }
+    }
+}
+
+fn display_cvc5<T: fmt::Display>(
+    value: &BackendResult<T>,
+    f: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+    // Diagnostic formatting only. The failure scope prevents this text from
+    // escaping as a successful model/witness or reusable proof fact.
+    f.write_str(&cvc5_text(value))
+}
+
+fn cvc5_optional<T>(result: BackendResult<Option<T>>) -> Option<T> {
+    match result {
+        Ok(value) => value,
+        Err(error) => {
+            errors::record(&error);
+            None
+        }
     }
 }
 
@@ -1737,13 +1790,13 @@ impl SolverBackend for Cvc5Backend {
     type Params = Cvc5Params;
 
     fn solver_new(ctx: &Self::Context) -> BackendResult<Self> {
-        let mut solver = Cvc5Solver::new(&ctx.tm);
-        solver.set_logic("ALL");
-        solver.set_option("produce-models", "true");
-        solver.set_option("incremental", "true");
+        let mut solver = ctx.tm.solver()?;
+        cvc5_native::native("set_logic", solver.set_logic("ALL"))?;
+        cvc5_native::native("set_option", solver.set_option("produce-models", "true"))?;
+        cvc5_native::native("set_option", solver.set_option("incremental", "true"))?;
         // Collection defaults use constant arrays (STORE_ALL). CVC5 requires
         // its extended array support for these terms under quantification.
-        solver.set_option("arrays-exp", "true");
+        cvc5_native::native("set_option", solver.set_option("arrays-exp", "true"))?;
         Ok(Self {
             solver: Rc::new(RefCell::new(solver)),
             timeout_ms: Cell::new(0),
@@ -1755,7 +1808,7 @@ impl SolverBackend for Cvc5Backend {
         // Definitions are asserted in the same push/pop scope as each use.
         // Discover transitively, and instantiate captured arguments at the use
         // site: an enclosing quantifier may have substituted those arguments.
-        let c = cvc5_normalize_arrays(&self.context, c);
+        let c = cvc5_normalize_arrays(&self.context, cvc5_value(c)?)?;
         let mut pending = vec![c.clone()];
         let mut visited = std::collections::HashSet::new();
         let mut definitions = Vec::new();
@@ -1763,30 +1816,29 @@ impl SolverBackend for Cvc5Backend {
             if !visited.insert(term.id()) {
                 continue;
             }
-            if let Some((definition, actuals)) = cvc5_array_definition(&self.context, &term) {
-                let index = self.context.tm.mk_anonymous_var(definition.index.sort());
-                let body = cvc5_array_body(&definition, &actuals, &index);
+            if let Some((definition, actuals)) = cvc5_array_definition(&self.context, &term)? {
+                let index = self.context.tm.mk_anonymous_var(definition.index.sort())?;
+                let body = cvc5_array_body(&definition, &actuals, &index)?;
                 let select = self
                     .context
                     .tm
-                    .mk_term(Cvc5Kind::CVC5_KIND_SELECT, &[term.clone(), index.clone()]);
-                let equality = self
-                    .context
-                    .tm
-                    .mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[select, body]);
-                let free = cvc5_free_terms(&equality, &[], false);
+                    .mk_term(Cvc5Kind::Select, &[term.clone(), index.clone()])?;
+                let equality = self.context.tm.mk_term(Cvc5Kind::Equal, &[select, body])?;
+                let free = cvc5_free_terms(&equality, &[], false)?;
                 let refs: Vec<_> = free.iter().collect();
-                let axiom = Self::forall(&self.context, &refs, &equality);
+                let axiom = cvc5_binder(&self.context, Cvc5Kind::Forall, &refs, &equality)?;
                 pending.push(axiom.clone());
                 definitions.push(axiom);
             }
-            pending.extend((0..term.num_children()).map(|i| term.child(i)));
+            for i in 0..term.num_children() {
+                pending.push(term.child(i)?);
+            }
         }
         let mut solver = self.solver.borrow_mut();
         for definition in definitions {
-            solver.assert_formula(definition);
+            cvc5_native::native("assert", solver.assert_formula(definition))?;
         }
-        solver.assert_formula(c.clone());
+        cvc5_native::native("assert", solver.assert_formula(c.clone()))?;
         Ok(())
     }
 
@@ -1798,7 +1850,7 @@ impl SolverBackend for Cvc5Backend {
         if let Some(timeout_ms) = limits.timeout_ms() {
             self.solver_set_timeout(timeout_ms)?;
         }
-        let result = self.solver.borrow_mut().check_sat();
+        let result = cvc5_native::native("check", self.solver.borrow_mut().check_sat())?;
         Ok(if result.is_sat() {
             SatResult::Sat
         } else if result.is_unsat() {
@@ -1809,19 +1861,22 @@ impl SolverBackend for Cvc5Backend {
     }
 
     fn solver_push(&self) -> BackendResult<()> {
-        self.solver.borrow_mut().push(1);
+        cvc5_native::native("push", self.solver.borrow_mut().push(1))?;
         Ok(())
     }
 
     fn solver_pop(&self) -> BackendResult<()> {
-        self.solver.borrow_mut().pop(1);
+        cvc5_native::native("pop", self.solver.borrow_mut().pop(1))?;
         Ok(())
     }
 
     fn solver_set_timeout(&self, ms: u64) -> BackendResult<()> {
-        self.solver
-            .borrow_mut()
-            .set_option("tlimit-per", &ms.to_string());
+        cvc5_native::native(
+            "timeout",
+            self.solver
+                .borrow_mut()
+                .set_option("tlimit-per", &ms.to_string()),
+        )?;
         self.timeout_ms.set(ms);
         Ok(())
     }
@@ -1838,43 +1893,54 @@ impl SolverBackend for Cvc5Backend {
     }
 
     fn bool_var(ctx: &Self::Context, name: &str) -> Self::Bool {
-        ctx.named_constant(name, ctx.tm.boolean_sort())
+        ctx.named_constant(name, ctx.tm.boolean_sort()?)
     }
 
     fn bool_and(ctx: &Self::Context, args: &[&Self::Bool]) -> Self::Bool {
+        let args = args
+            .iter()
+            .map(|value| cvc5_value(value))
+            .collect::<BackendResult<Vec<_>>>()?;
         cvc5_bool_term(
             ctx,
-            Cvc5Kind::CVC5_KIND_AND,
+            Cvc5Kind::And,
             &args.iter().map(|a| (*a).clone()).collect::<Vec<_>>(),
         )
     }
 
     fn bool_or(ctx: &Self::Context, args: &[&Self::Bool]) -> Self::Bool {
+        let args = args
+            .iter()
+            .map(|value| cvc5_value(value))
+            .collect::<BackendResult<Vec<_>>>()?;
         cvc5_bool_term(
             ctx,
-            Cvc5Kind::CVC5_KIND_OR,
+            Cvc5Kind::Or,
             &args.iter().map(|a| (*a).clone()).collect::<Vec<_>>(),
         )
     }
 
     fn bool_not(ctx: &Self::Context, b: &Self::Bool) -> Self::Bool {
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_NOT, std::slice::from_ref(b))
+        let b = cvc5_value(b)?;
+        ctx.tm.mk_term(Cvc5Kind::Not, std::slice::from_ref(b))
     }
 
     fn bool_implies(ctx: &Self::Context, a: &Self::Bool, b: &Self::Bool) -> Self::Bool {
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_IMPLIES, &[a.clone(), b.clone()])
+        let a = cvc5_value(a)?;
+        let b = cvc5_value(b)?;
+        ctx.tm.mk_term(Cvc5Kind::Implies, &[a.clone(), b.clone()])
     }
 
     fn bool_xor(ctx: &Self::Context, a: &Self::Bool, b: &Self::Bool) -> Self::Bool {
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_XOR, &[a.clone(), b.clone()])
+        let a = cvc5_value(a)?;
+        let b = cvc5_value(b)?;
+        ctx.tm.mk_term(Cvc5Kind::Xor, &[a.clone(), b.clone()])
     }
 
     fn bool_eq(ctx: &Self::Context, a: &Self::Bool, b: &Self::Bool) -> Self::Bool {
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[a.clone(), b.clone()])
+        let a = cvc5_value(a)?;
+        let b = cvc5_value(b)?;
+        ctx.tm.mk_term(Cvc5Kind::Equal, &[a.clone(), b.clone()])
     }
 
     fn bool_ite(
@@ -1883,10 +1949,11 @@ impl SolverBackend for Cvc5Backend {
         t: &Self::Bool,
         e: &Self::Bool,
     ) -> Self::Bool {
-        ctx.tm.mk_term(
-            Cvc5Kind::CVC5_KIND_ITE,
-            &[cond.clone(), t.clone(), e.clone()],
-        )
+        let cond = cvc5_value(cond)?;
+        let t = cvc5_value(t)?;
+        let e = cvc5_value(e)?;
+        ctx.tm
+            .mk_term(Cvc5Kind::Ite, &[cond.clone(), t.clone(), e.clone()])
     }
 
     fn int_lit(ctx: &Self::Context, n: i64) -> Self::Int {
@@ -1898,102 +1965,126 @@ impl SolverBackend for Cvc5Backend {
     }
 
     fn int_var(ctx: &Self::Context, name: &str) -> Self::Int {
-        ctx.named_constant(name, ctx.tm.integer_sort())
+        ctx.named_constant(name, ctx.tm.integer_sort()?)
     }
 
     fn int_add(ctx: &Self::Context, args: &[&Self::Int]) -> Self::Int {
-        match args {
+        let args = args
+            .iter()
+            .map(|value| cvc5_value(value))
+            .collect::<BackendResult<Vec<_>>>()?;
+        match args.as_slice() {
             [] => return Self::int_lit(ctx, 0),
-            [only] => return (*only).clone(),
+            [only] => return Ok((*only).clone()),
             _ => {}
         }
         ctx.tm.mk_term(
-            Cvc5Kind::CVC5_KIND_ADD,
+            Cvc5Kind::Add,
             &args.iter().map(|a| (*a).clone()).collect::<Vec<_>>(),
         )
     }
 
     fn int_sub(ctx: &Self::Context, args: &[&Self::Int]) -> Self::Int {
-        assert!(
-            !args.is_empty(),
-            "subtraction requires at least one operand"
-        );
-        if let [only] = args {
-            return (*only).clone();
+        let args = args
+            .iter()
+            .map(|value| cvc5_value(value))
+            .collect::<BackendResult<Vec<_>>>()?;
+        if args.is_empty() {
+            return Err(cvc5_native::error(
+                "subtract",
+                "at least one operand required",
+            ));
+        }
+        if let [only] = args.as_slice() {
+            return Ok((*only).clone());
         }
         ctx.tm.mk_term(
-            Cvc5Kind::CVC5_KIND_SUB,
+            Cvc5Kind::Sub,
             &args.iter().map(|a| (*a).clone()).collect::<Vec<_>>(),
         )
     }
 
     fn int_mul(ctx: &Self::Context, args: &[&Self::Int]) -> Self::Int {
-        match args {
+        let args = args
+            .iter()
+            .map(|value| cvc5_value(value))
+            .collect::<BackendResult<Vec<_>>>()?;
+        match args.as_slice() {
             [] => return Self::int_lit(ctx, 1),
-            [only] => return (*only).clone(),
+            [only] => return Ok((*only).clone()),
             _ => {}
         }
         ctx.tm.mk_term(
-            Cvc5Kind::CVC5_KIND_MULT,
+            Cvc5Kind::Mult,
             &args.iter().map(|a| (*a).clone()).collect::<Vec<_>>(),
         )
     }
 
     fn int_div(ctx: &Self::Context, a: &Self::Int, b: &Self::Int) -> Self::Int {
+        let a = cvc5_value(a)?;
+        let b = cvc5_value(b)?;
         ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_INTS_DIVISION, &[a.clone(), b.clone()])
+            .mk_term(Cvc5Kind::IntsDivision, &[a.clone(), b.clone()])
     }
 
     fn int_modulo(ctx: &Self::Context, a: &Self::Int, b: &Self::Int) -> Self::Int {
+        let a = cvc5_value(a)?;
+        let b = cvc5_value(b)?;
         ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_INTS_MODULUS, &[a.clone(), b.clone()])
+            .mk_term(Cvc5Kind::IntsModulus, &[a.clone(), b.clone()])
     }
 
     fn int_neg(ctx: &Self::Context, a: &Self::Int) -> Self::Int {
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_NEG, std::slice::from_ref(a))
+        let a = cvc5_value(a)?;
+        ctx.tm.mk_term(Cvc5Kind::Neg, std::slice::from_ref(a))
     }
 
     fn int_eq(ctx: &Self::Context, a: &Self::Int, b: &Self::Int) -> Self::Bool {
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[a.clone(), b.clone()])
+        let a = cvc5_value(a)?;
+        let b = cvc5_value(b)?;
+        ctx.tm.mk_term(Cvc5Kind::Equal, &[a.clone(), b.clone()])
     }
 
     fn int_lt(ctx: &Self::Context, a: &Self::Int, b: &Self::Int) -> Self::Bool {
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_LT, &[a.clone(), b.clone()])
+        let a = cvc5_value(a)?;
+        let b = cvc5_value(b)?;
+        ctx.tm.mk_term(Cvc5Kind::Lt, &[a.clone(), b.clone()])
     }
 
     fn int_le(ctx: &Self::Context, a: &Self::Int, b: &Self::Int) -> Self::Bool {
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_LEQ, &[a.clone(), b.clone()])
+        let a = cvc5_value(a)?;
+        let b = cvc5_value(b)?;
+        ctx.tm.mk_term(Cvc5Kind::Leq, &[a.clone(), b.clone()])
     }
 
     fn int_gt(ctx: &Self::Context, a: &Self::Int, b: &Self::Int) -> Self::Bool {
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_GT, &[a.clone(), b.clone()])
+        let a = cvc5_value(a)?;
+        let b = cvc5_value(b)?;
+        ctx.tm.mk_term(Cvc5Kind::Gt, &[a.clone(), b.clone()])
     }
 
     fn int_ge(ctx: &Self::Context, a: &Self::Int, b: &Self::Int) -> Self::Bool {
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_GEQ, &[a.clone(), b.clone()])
+        let a = cvc5_value(a)?;
+        let b = cvc5_value(b)?;
+        ctx.tm.mk_term(Cvc5Kind::Geq, &[a.clone(), b.clone()])
     }
 
     fn int_ite(ctx: &Self::Context, cond: &Self::Bool, t: &Self::Int, e: &Self::Int) -> Self::Int {
-        ctx.tm.mk_term(
-            Cvc5Kind::CVC5_KIND_ITE,
-            &[cond.clone(), t.clone(), e.clone()],
-        )
+        let cond = cvc5_value(cond)?;
+        let t = cvc5_value(t)?;
+        let e = cvc5_value(e)?;
+        ctx.tm
+            .mk_term(Cvc5Kind::Ite, &[cond.clone(), t.clone(), e.clone()])
     }
 
     fn int_to_real(ctx: &Self::Context, a: &Self::Int) -> Self::Real {
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_TO_REAL, std::slice::from_ref(a))
+        let a = cvc5_value(a)?;
+        ctx.tm.mk_term(Cvc5Kind::ToReal, std::slice::from_ref(a))
     }
 
     fn real_to_int(ctx: &Self::Context, a: &Self::Real) -> Self::Int {
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_TO_INTEGER, std::slice::from_ref(a))
+        let a = cvc5_value(a)?;
+        ctx.tm.mk_term(Cvc5Kind::ToInteger, std::slice::from_ref(a))
     }
 
     fn real_val(ctx: &Self::Context, num: i64, den: i64) -> Self::Real {
@@ -2006,75 +2097,95 @@ impl SolverBackend for Cvc5Backend {
     }
 
     fn real_var(ctx: &Self::Context, name: &str) -> Self::Real {
-        ctx.named_constant(name, ctx.tm.real_sort())
+        ctx.named_constant(name, ctx.tm.real_sort()?)
     }
 
     fn real_add(ctx: &Self::Context, args: &[&Self::Real]) -> Self::Real {
-        match args {
+        let args = args
+            .iter()
+            .map(|value| cvc5_value(value))
+            .collect::<BackendResult<Vec<_>>>()?;
+        match args.as_slice() {
             [] => return Self::real_val(ctx, 0, 1),
-            [only] => return (*only).clone(),
+            [only] => return Ok((*only).clone()),
             _ => {}
         }
         ctx.tm.mk_term(
-            Cvc5Kind::CVC5_KIND_ADD,
+            Cvc5Kind::Add,
             &args.iter().map(|a| (*a).clone()).collect::<Vec<_>>(),
         )
     }
 
     fn real_sub(ctx: &Self::Context, args: &[&Self::Real]) -> Self::Real {
-        assert!(
-            !args.is_empty(),
-            "subtraction requires at least one operand"
-        );
-        if let [only] = args {
-            return (*only).clone();
+        let args = args
+            .iter()
+            .map(|value| cvc5_value(value))
+            .collect::<BackendResult<Vec<_>>>()?;
+        if args.is_empty() {
+            return Err(cvc5_native::error(
+                "subtract",
+                "at least one operand required",
+            ));
+        }
+        if let [only] = args.as_slice() {
+            return Ok((*only).clone());
         }
         ctx.tm.mk_term(
-            Cvc5Kind::CVC5_KIND_SUB,
+            Cvc5Kind::Sub,
             &args.iter().map(|a| (*a).clone()).collect::<Vec<_>>(),
         )
     }
 
     fn real_mul(ctx: &Self::Context, args: &[&Self::Real]) -> Self::Real {
-        match args {
+        let args = args
+            .iter()
+            .map(|value| cvc5_value(value))
+            .collect::<BackendResult<Vec<_>>>()?;
+        match args.as_slice() {
             [] => return Self::real_val(ctx, 1, 1),
-            [only] => return (*only).clone(),
+            [only] => return Ok((*only).clone()),
             _ => {}
         }
         ctx.tm.mk_term(
-            Cvc5Kind::CVC5_KIND_MULT,
+            Cvc5Kind::Mult,
             &args.iter().map(|a| (*a).clone()).collect::<Vec<_>>(),
         )
     }
 
     fn real_div(ctx: &Self::Context, a: &Self::Real, b: &Self::Real) -> Self::Real {
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_DIVISION, &[a.clone(), b.clone()])
+        let a = cvc5_value(a)?;
+        let b = cvc5_value(b)?;
+        ctx.tm.mk_term(Cvc5Kind::Division, &[a.clone(), b.clone()])
     }
 
     fn real_eq(ctx: &Self::Context, a: &Self::Real, b: &Self::Real) -> Self::Bool {
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[a.clone(), b.clone()])
+        let a = cvc5_value(a)?;
+        let b = cvc5_value(b)?;
+        ctx.tm.mk_term(Cvc5Kind::Equal, &[a.clone(), b.clone()])
     }
 
     fn real_lt(ctx: &Self::Context, a: &Self::Real, b: &Self::Real) -> Self::Bool {
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_LT, &[a.clone(), b.clone()])
+        let a = cvc5_value(a)?;
+        let b = cvc5_value(b)?;
+        ctx.tm.mk_term(Cvc5Kind::Lt, &[a.clone(), b.clone()])
     }
 
     fn real_le(ctx: &Self::Context, a: &Self::Real, b: &Self::Real) -> Self::Bool {
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_LEQ, &[a.clone(), b.clone()])
+        let a = cvc5_value(a)?;
+        let b = cvc5_value(b)?;
+        ctx.tm.mk_term(Cvc5Kind::Leq, &[a.clone(), b.clone()])
     }
 
     fn real_gt(ctx: &Self::Context, a: &Self::Real, b: &Self::Real) -> Self::Bool {
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_GT, &[a.clone(), b.clone()])
+        let a = cvc5_value(a)?;
+        let b = cvc5_value(b)?;
+        ctx.tm.mk_term(Cvc5Kind::Gt, &[a.clone(), b.clone()])
     }
 
     fn real_ge(ctx: &Self::Context, a: &Self::Real, b: &Self::Real) -> Self::Bool {
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_GEQ, &[a.clone(), b.clone()])
+        let a = cvc5_value(a)?;
+        let b = cvc5_value(b)?;
+        ctx.tm.mk_term(Cvc5Kind::Geq, &[a.clone(), b.clone()])
     }
 
     fn real_ite(
@@ -2083,10 +2194,11 @@ impl SolverBackend for Cvc5Backend {
         t: &Self::Real,
         e: &Self::Real,
     ) -> Self::Real {
-        ctx.tm.mk_term(
-            Cvc5Kind::CVC5_KIND_ITE,
-            &[cond.clone(), t.clone(), e.clone()],
-        )
+        let cond = cvc5_value(cond)?;
+        let t = cvc5_value(t)?;
+        let e = cvc5_value(e)?;
+        ctx.tm
+            .mk_term(Cvc5Kind::Ite, &[cond.clone(), t.clone(), e.clone()])
     }
 
     fn int_sort(ctx: &Self::Context) -> Self::Sort {
@@ -2102,31 +2214,42 @@ impl SolverBackend for Cvc5Backend {
     }
 
     fn array_sort(ctx: &Self::Context, domain: &Self::Sort, range: &Self::Sort) -> Self::Sort {
+        let domain = cvc5_value(domain)?;
+        let range = cvc5_value(range)?;
         ctx.tm.mk_array_sort(domain.clone(), range.clone())
     }
 
     fn sort_array_domain(_ctx: &Self::Context, s: &Self::Sort) -> Option<Self::Sort> {
-        s.is_array().then(|| s.array_index_sort())
+        cvc5_optional(cvc5_value(s).map(|s| {
+            s.is_array()
+                .then(|| cvc5_native::native("array_index_sort", s.array_index_sort()))
+        }))
     }
 
     fn sort_array_range(_ctx: &Self::Context, s: &Self::Sort) -> Option<Self::Sort> {
-        s.is_array().then(|| s.array_element_sort())
+        cvc5_optional(cvc5_value(s).map(|s| {
+            s.is_array()
+                .then(|| cvc5_native::native("array_element_sort", s.array_element_sort()))
+        }))
     }
 
     fn sort_to_string(_ctx: &Self::Context, s: &Self::Sort) -> String {
-        s.to_string()
+        cvc5_text(s)
     }
 
     fn dynamic_fresh(ctx: &Self::Context, prefix: &str, sort: &Self::Sort) -> Self::Dynamic {
+        let sort = cvc5_value(sort)?;
         let id = CVC5_FRESH_COUNTER.fetch_add(1, Ordering::Relaxed);
         ctx.tm.mk_const(sort.clone(), &format!("{prefix}!{id}"))
     }
 
     fn dynamic_const(ctx: &Self::Context, name: &str, sort: &Self::Sort) -> Self::Dynamic {
+        let sort = cvc5_value(sort)?;
         ctx.named_constant(name, sort.clone())
     }
 
     fn dynamic_bound_var(ctx: &Self::Context, name: &str, sort: &Self::Sort) -> Self::Dynamic {
+        let sort = cvc5_value(sort)?;
         ctx.tm.mk_var(sort.clone(), name)
     }
 
@@ -2147,24 +2270,29 @@ impl SolverBackend for Cvc5Backend {
     }
 
     fn dynamic_as_bool(_ctx: &Self::Context, d: &Self::Dynamic) -> Option<Self::Bool> {
-        d.sort().is_boolean().then(|| d.clone())
+        cvc5_optional(
+            cvc5_value(d).map(|value| value.sort().is_boolean().then(|| Ok(value.clone()))),
+        )
     }
 
     fn dynamic_as_int(_ctx: &Self::Context, d: &Self::Dynamic) -> Option<Self::Int> {
-        d.sort().is_integer().then(|| d.clone())
+        cvc5_optional(
+            cvc5_value(d).map(|value| value.sort().is_integer().then(|| Ok(value.clone()))),
+        )
     }
 
     fn dynamic_as_real(_ctx: &Self::Context, d: &Self::Dynamic) -> Option<Self::Real> {
-        d.sort().is_real().then(|| d.clone())
+        cvc5_optional(cvc5_value(d).map(|value| value.sort().is_real().then(|| Ok(value.clone()))))
     }
 
     fn dynamic_as_array(_ctx: &Self::Context, d: &Self::Dynamic) -> Option<Self::Array> {
-        d.sort().is_array().then(|| d.clone())
+        cvc5_optional(cvc5_value(d).map(|value| value.sort().is_array().then(|| Ok(value.clone()))))
     }
 
     fn dynamic_eq(ctx: &Self::Context, a: &Self::Dynamic, b: &Self::Dynamic) -> Self::Bool {
-        ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[a.clone(), b.clone()])
+        let a = cvc5_value(a)?;
+        let b = cvc5_value(b)?;
+        ctx.tm.mk_term(Cvc5Kind::Equal, &[a.clone(), b.clone()])
     }
 
     fn dynamic_ite(
@@ -2173,44 +2301,51 @@ impl SolverBackend for Cvc5Backend {
         t: &Self::Dynamic,
         e: &Self::Dynamic,
     ) -> Self::Dynamic {
-        ctx.tm.mk_term(
-            Cvc5Kind::CVC5_KIND_ITE,
-            &[cond.clone(), t.clone(), e.clone()],
-        )
+        let cond = cvc5_value(cond)?;
+        let t = cvc5_value(t)?;
+        let e = cvc5_value(e)?;
+        ctx.tm
+            .mk_term(Cvc5Kind::Ite, &[cond.clone(), t.clone(), e.clone()])
     }
 
     fn dynamic_get_sort(_ctx: &Self::Context, d: &Self::Dynamic) -> Self::Sort {
-        d.sort()
+        Ok(cvc5_value(d)?.sort())
     }
 
     // Native sequences keep equality, length and indexing consistent in all contexts.
     fn seq_sort(ctx: &Self::Context, element: &Self::Sort) -> Self::Sort {
+        let element = cvc5_value(element)?;
         ctx.tm.mk_sequence_sort(element.clone())
     }
     fn seq_empty(ctx: &Self::Context, element: &Self::Sort) -> Self::Dynamic {
+        let element = cvc5_value(element)?;
         ctx.tm.mk_empty_sequence(element.clone())
     }
     fn seq_unit(ctx: &Self::Context, element: &Self::Dynamic) -> Self::Dynamic {
+        let element = cvc5_value(element)?;
         ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_SEQ_UNIT, std::slice::from_ref(element))
+            .mk_term(Cvc5Kind::SeqUnit, std::slice::from_ref(element))
     }
     fn seq_concat(
         ctx: &Self::Context,
         left: &Self::Dynamic,
         right: &Self::Dynamic,
     ) -> Self::Dynamic {
-        ctx.tm.mk_term(
-            Cvc5Kind::CVC5_KIND_SEQ_CONCAT,
-            &[left.clone(), right.clone()],
-        )
+        let left = cvc5_value(left)?;
+        let right = cvc5_value(right)?;
+        ctx.tm
+            .mk_term(Cvc5Kind::SeqConcat, &[left.clone(), right.clone()])
     }
     fn seq_length(ctx: &Self::Context, seq: &Self::Dynamic) -> Self::Int {
+        let seq = cvc5_value(seq)?;
         ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_SEQ_LENGTH, std::slice::from_ref(seq))
+            .mk_term(Cvc5Kind::SeqLength, std::slice::from_ref(seq))
     }
     fn seq_nth(ctx: &Self::Context, seq: &Self::Dynamic, index: &Self::Int) -> Self::Dynamic {
+        let seq = cvc5_value(seq)?;
+        let index = cvc5_value(index)?;
         ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_SEQ_NTH, &[seq.clone(), index.clone()])
+            .mk_term(Cvc5Kind::SeqNth, &[seq.clone(), index.clone()])
     }
     fn seq_extract(
         ctx: &Self::Context,
@@ -2218,8 +2353,11 @@ impl SolverBackend for Cvc5Backend {
         offset: &Self::Int,
         length: &Self::Int,
     ) -> Self::Dynamic {
+        let seq = cvc5_value(seq)?;
+        let offset = cvc5_value(offset)?;
+        let length = cvc5_value(length)?;
         ctx.tm.mk_term(
-            Cvc5Kind::CVC5_KIND_SEQ_EXTRACT,
+            Cvc5Kind::SeqExtract,
             &[seq.clone(), offset.clone(), length.clone()],
         )
     }
@@ -2229,7 +2367,9 @@ impl SolverBackend for Cvc5Backend {
         domain: &Self::Sort,
         range: &Self::Sort,
     ) -> Self::Array {
-        let sort = ctx.tm.mk_array_sort(domain.clone(), range.clone());
+        let domain = cvc5_value(domain)?;
+        let range = cvc5_value(range)?;
+        let sort = ctx.tm.mk_array_sort(domain.clone(), range.clone())?;
         ctx.named_constant(name, sort)
     }
 
@@ -2238,14 +2378,18 @@ impl SolverBackend for Cvc5Backend {
         domain: &Self::Sort,
         default: &Self::Dynamic,
     ) -> Self::Array {
+        let domain = cvc5_value(domain)?;
+        let default = cvc5_value(default)?;
         let range = default.sort();
-        let array_sort = ctx.tm.mk_array_sort(domain.clone(), range);
+        let array_sort = ctx.tm.mk_array_sort(domain.clone(), range)?;
         ctx.tm.mk_const_array(array_sort, default.clone())
     }
 
     fn array_select(ctx: &Self::Context, a: &Self::Array, index: &Self::Dynamic) -> Self::Dynamic {
+        let a = cvc5_value(a)?;
+        let index = cvc5_value(index)?;
         ctx.tm
-            .mk_term(Cvc5Kind::CVC5_KIND_SELECT, &[a.clone(), index.clone()])
+            .mk_term(Cvc5Kind::Select, &[a.clone(), index.clone()])
     }
 
     fn array_store(
@@ -2254,14 +2398,17 @@ impl SolverBackend for Cvc5Backend {
         index: &Self::Dynamic,
         value: &Self::Dynamic,
     ) -> Self::Array {
-        ctx.tm.mk_term(
-            Cvc5Kind::CVC5_KIND_STORE,
-            &[a.clone(), index.clone(), value.clone()],
-        )
+        let a = cvc5_value(a)?;
+        let index = cvc5_value(index)?;
+        let value = cvc5_value(value)?;
+        ctx.tm
+            .mk_term(Cvc5Kind::Store, &[a.clone(), index.clone(), value.clone()])
     }
 
     fn array_eq(ctx: &Self::Context, a: &Self::Array, b: Self::Array) -> Self::Bool {
-        ctx.tm.mk_term(Cvc5Kind::CVC5_KIND_EQUAL, &[a.clone(), b])
+        let a = cvc5_value(a)?;
+        let b = cvc5_value(&b)?.clone();
+        ctx.tm.mk_term(Cvc5Kind::Equal, &[a.clone(), b])
     }
 
     fn array_ite(
@@ -2270,44 +2417,65 @@ impl SolverBackend for Cvc5Backend {
         t: &Self::Array,
         e: &Self::Array,
     ) -> Self::Array {
-        ctx.tm.mk_term(
-            Cvc5Kind::CVC5_KIND_ITE,
-            &[cond.clone(), t.clone(), e.clone()],
-        )
+        let cond = cvc5_value(cond)?;
+        let t = cvc5_value(t)?;
+        let e = cvc5_value(e)?;
+        ctx.tm
+            .mk_term(Cvc5Kind::Ite, &[cond.clone(), t.clone(), e.clone()])
     }
 
     fn array_get_sort(_ctx: &Self::Context, a: &Self::Array) -> Self::Sort {
-        a.sort()
+        Ok(cvc5_value(a)?.sort())
     }
 
     fn forall(ctx: &Self::Context, bound: &[&Self::Dynamic], body: &Self::Bool) -> Self::Bool {
-        cvc5_binder(ctx, Cvc5Kind::CVC5_KIND_FORALL, bound, body)
+        let bound = bound
+            .iter()
+            .map(|value| cvc5_value(value))
+            .collect::<BackendResult<Vec<_>>>()?;
+        let body = cvc5_value(body)?;
+        cvc5_binder(ctx, Cvc5Kind::Forall, &bound, body)
     }
 
     fn exists(ctx: &Self::Context, bound: &[&Self::Dynamic], body: &Self::Bool) -> Self::Bool {
-        cvc5_binder(ctx, Cvc5Kind::CVC5_KIND_EXISTS, bound, body)
+        let bound = bound
+            .iter()
+            .map(|value| cvc5_value(value))
+            .collect::<BackendResult<Vec<_>>>()?;
+        let body = cvc5_value(body)?;
+        cvc5_binder(ctx, Cvc5Kind::Exists, &bound, body)
     }
 
     fn lambda(ctx: &Self::Context, bound: &[&Self::Dynamic], body: &Self::Dynamic) -> Self::Array {
-        // CVC5 LAMBDA is function-sorted. Use an array-valued symbol whose
-        // arguments explicitly carry every free value. Pointwise definitions
-        // are instantiated when asserted, including under outer quantifiers.
-        assert_eq!(bound.len(), 1, "collection arrays require one index binder");
-        let sort = ctx.tm.mk_array_sort(bound[0].sort(), body.sort());
-        let captures = cvc5_free_terms(body, bound, true);
+        let body = cvc5_value(body)?;
+        let bound = bound
+            .iter()
+            .map(|v| cvc5_value(v))
+            .collect::<BackendResult<Vec<_>>>()?;
+        if bound.len() != 1 {
+            return Err(cvc5_native::error(
+                "lambda",
+                "collection arrays require one index binder",
+            ));
+        }
+        let sort = ctx.tm.mk_array_sort(bound[0].sort(), body.sort())?;
+        let captures = cvc5_free_terms(body, &bound, true)?;
         let symbol_sort = if captures.is_empty() {
             sort
         } else {
             ctx.tm.mk_fun_sort(
-                &captures.iter().map(Cvc5Term::sort).collect::<Vec<_>>(),
+                &captures
+                    .iter()
+                    .map(NativeCvc5Term::sort)
+                    .collect::<Vec<_>>(),
                 sort,
-            )
+            )?
         };
-        let symbol = ctx.tm.mk_anonymous_const(symbol_sort);
+        let symbol = ctx.tm.mk_anonymous_const(symbol_sort)?;
         let array = if captures.is_empty() {
             symbol.clone()
         } else {
-            cvc5_apply_term(ctx, &symbol, &captures.iter().collect::<Vec<_>>())
+            cvc5_apply_term(ctx, &symbol, &captures.iter().collect::<Vec<_>>())?
         };
         ctx.array_definitions.borrow_mut().insert(
             symbol.id(),
@@ -2317,7 +2485,7 @@ impl SolverBackend for Cvc5Backend {
                 body: body.clone(),
             },
         );
-        array
+        Ok(array)
     }
 
     fn func_decl_new(
@@ -2326,10 +2494,11 @@ impl SolverBackend for Cvc5Backend {
         domain: &[&Self::Sort],
         range: &Self::Sort,
     ) -> Self::FuncDecl {
-        let sort = ctx.tm.mk_fun_sort(
-            &domain.iter().map(|s| (*s).clone()).collect::<Vec<_>>(),
-            range.clone(),
-        );
+        let domain = domain
+            .iter()
+            .map(|s| cvc5_value(s).cloned())
+            .collect::<BackendResult<Vec<_>>>()?;
+        let sort = ctx.tm.mk_fun_sort(&domain, cvc5_value(range)?.clone())?;
         ctx.named_constant(name, sort)
     }
 
@@ -2338,15 +2507,22 @@ impl SolverBackend for Cvc5Backend {
         f: &Self::FuncDecl,
         args: &[&Self::Dynamic],
     ) -> Self::Dynamic {
-        cvc5_apply_term(ctx, f, args)
+        let f = cvc5_value(f)?;
+        let args = args
+            .iter()
+            .map(|value| cvc5_value(value))
+            .collect::<BackendResult<Vec<_>>>()?;
+        cvc5_apply_term(ctx, f, &args)
     }
 
     fn func_decl_name(_ctx: &Self::Context, f: &Self::FuncDecl) -> String {
-        if f.has_symbol() {
-            f.symbol().to_owned()
-        } else {
-            format!("{f}")
-        }
+        cvc5_text(&cvc5_value(f).and_then(|value| {
+            if value.has_symbol() {
+                cvc5_native::native("symbol", value.symbol()).map(str::to_owned)
+            } else {
+                Ok(value.to_string())
+            }
+        }))
     }
 
     fn datatype_builder_new(ctx: &Self::Context, name: &str) -> Self::DatatypeBuilder {
@@ -2377,30 +2553,38 @@ impl SolverBackend for Cvc5Backend {
         _ctx: &Self::Context,
         builder: Self::DatatypeBuilder,
     ) -> BackendResult<Self::DatatypeSort> {
-        let mut decl = builder.tm.mk_dt_decl(&builder.name, false);
+        let mut decl = builder.tm.mk_dt_decl(&builder.name, false)?;
         for (ctor_name, fields) in &builder.variants {
-            let mut ctor = builder.tm.mk_dt_cons_decl(ctor_name);
+            let mut ctor = builder.tm.mk_dt_cons_decl(ctor_name)?;
             for (field_name, sort) in fields {
-                ctor.add_selector(field_name, sort.clone());
+                Cvc5TermManager::name("add_selector", field_name)?;
+                cvc5_native::native(
+                    "add_selector",
+                    ctor.add_selector(field_name, cvc5_value(sort)?.clone()),
+                )?;
             }
-            decl.add_constructor(&ctor);
+            cvc5_native::native("add_constructor", decl.add_constructor(&ctor))?;
         }
-        let sort = builder.tm.mk_dt_sort(&decl);
-        let dt = sort.datatype();
+        let sort = builder.tm.mk_dt_sort(&decl)?;
+        let dt = sort.datatype()?;
         let mut variants = Vec::with_capacity(dt.num_constructors());
         for idx in 0..dt.num_constructors() {
-            let ctor = dt.constructor(idx);
-            let accessors = (0..ctor.num_selectors())
-                .map(|i| ctor.selector(i).term())
-                .collect();
+            let ctor = dt.constructor(idx)?;
+            let mut accessors = Vec::with_capacity(ctor.num_selectors());
+            for i in 0..ctor.num_selectors() {
+                accessors.push(Ok(ctor.selector(i)?.term()));
+            }
             variants.push(DatatypeVariant {
                 name: ctor.name().to_owned(),
-                constructor: ctor.term(),
-                tester: ctor.tester_term(),
+                constructor: Ok(ctor.term()),
+                tester: Ok(ctor.tester_term()),
                 accessors,
             });
         }
-        Ok(SolverDatatypeSort { sort, variants })
+        Ok(SolverDatatypeSort {
+            sort: Ok(sort),
+            variants,
+        })
     }
 
     fn datatype_accessor_sort(_ctx: &Self::Context, sort: Self::Sort) -> Self::DatatypeAccessor {
@@ -2427,14 +2611,14 @@ impl SolverBackend for Cvc5Backend {
         let Some(value) = model.eval_term(b)? else {
             return Ok(None);
         };
-        Ok(value.is_boolean_value().then(|| value.boolean_value()))
+        cvc5_bool_value(&value)
     }
 
     fn model_eval_int(model: &Self::Model, i: &Self::Int) -> BackendResult<Option<i64>> {
         let Some(value) = model.eval_term(i)? else {
             return Ok(None);
         };
-        Ok(cvc5_int_value(&value))
+        cvc5_int_value(&value)
     }
 
     fn model_eval_dynamic(model: &Self::Model, d: &Self::Dynamic) -> BackendResult<Option<String>> {
@@ -2641,7 +2825,7 @@ impl RuntimeBool {
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             RuntimeBool::Z3(b) => b.as_bool(),
-            RuntimeBool::Cvc5(b) => b.is_boolean_value().then(|| b.boolean_value()),
+            RuntimeBool::Cvc5(b) => cvc5_optional(cvc5_value(b).and_then(cvc5_bool_value)),
         }
     }
 }
@@ -2654,7 +2838,7 @@ impl RuntimeInt {
     pub fn as_i64(&self) -> Option<i64> {
         match self {
             RuntimeInt::Z3(i) => i.as_i64(),
-            RuntimeInt::Cvc5(i) => cvc5_int_value(i),
+            RuntimeInt::Cvc5(i) => cvc5_optional(cvc5_value(i).and_then(cvc5_int_value)),
         }
     }
 }
@@ -2701,9 +2885,9 @@ impl RuntimeModelEval for RuntimeBool {
             (RuntimeModel::Z3(model), RuntimeBool::Z3(ast)) => {
                 model.eval(ast, true).map(RuntimeBool::Z3)
             }
-            (RuntimeModel::Cvc5(model), RuntimeBool::Cvc5(ast)) => {
-                model.eval_term(ast)?.map(RuntimeBool::Cvc5)
-            }
+            (RuntimeModel::Cvc5(model), RuntimeBool::Cvc5(ast)) => model
+                .eval_term(ast)?
+                .map(|value| RuntimeBool::Cvc5(Ok(value))),
             _ => None,
         })
     }
@@ -2720,9 +2904,9 @@ impl RuntimeModelEval for RuntimeInt {
             (RuntimeModel::Z3(model), RuntimeInt::Z3(ast)) => {
                 model.eval(ast, true).map(RuntimeInt::Z3)
             }
-            (RuntimeModel::Cvc5(model), RuntimeInt::Cvc5(ast)) => {
-                model.eval_term(ast)?.map(RuntimeInt::Cvc5)
-            }
+            (RuntimeModel::Cvc5(model), RuntimeInt::Cvc5(ast)) => model
+                .eval_term(ast)?
+                .map(|value| RuntimeInt::Cvc5(Ok(value))),
             _ => None,
         })
     }
@@ -2739,9 +2923,9 @@ impl RuntimeModelEval for RuntimeReal {
             (RuntimeModel::Z3(model), RuntimeReal::Z3(ast)) => {
                 model.eval(ast, true).map(RuntimeReal::Z3)
             }
-            (RuntimeModel::Cvc5(model), RuntimeReal::Cvc5(ast)) => {
-                model.eval_term(ast)?.map(RuntimeReal::Cvc5)
-            }
+            (RuntimeModel::Cvc5(model), RuntimeReal::Cvc5(ast)) => model
+                .eval_term(ast)?
+                .map(|value| RuntimeReal::Cvc5(Ok(value))),
             _ => None,
         })
     }
@@ -2758,9 +2942,9 @@ impl RuntimeModelEval for RuntimeDynamic {
             (RuntimeModel::Z3(model), RuntimeDynamic::Z3(ast)) => {
                 model.eval(ast, true).map(RuntimeDynamic::Z3)
             }
-            (RuntimeModel::Cvc5(model), RuntimeDynamic::Cvc5(ast)) => {
-                model.eval_term(ast)?.map(RuntimeDynamic::Cvc5)
-            }
+            (RuntimeModel::Cvc5(model), RuntimeDynamic::Cvc5(ast)) => model
+                .eval_term(ast)?
+                .map(|value| RuntimeDynamic::Cvc5(Ok(value))),
             _ => None,
         })
     }
@@ -2777,9 +2961,9 @@ impl RuntimeModelEval for RuntimeArray {
             (RuntimeModel::Z3(model), RuntimeArray::Z3(ast)) => {
                 model.eval(ast, true).map(RuntimeArray::Z3)
             }
-            (RuntimeModel::Cvc5(model), RuntimeArray::Cvc5(ast)) => {
-                model.eval_term(ast)?.map(RuntimeArray::Cvc5)
-            }
+            (RuntimeModel::Cvc5(model), RuntimeArray::Cvc5(ast)) => model
+                .eval_term(ast)?
+                .map(|value| RuntimeArray::Cvc5(Ok(value))),
             _ => None,
         })
     }
@@ -2789,7 +2973,7 @@ impl fmt::Display for RuntimeBool {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             RuntimeBool::Z3(v) => write!(f, "{v}"),
-            RuntimeBool::Cvc5(v) => write!(f, "{v}"),
+            RuntimeBool::Cvc5(v) => display_cvc5(v, f),
         }
     }
 }
@@ -2798,7 +2982,7 @@ impl fmt::Display for RuntimeInt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             RuntimeInt::Z3(v) => write!(f, "{v}"),
-            RuntimeInt::Cvc5(v) => write!(f, "{v}"),
+            RuntimeInt::Cvc5(v) => display_cvc5(v, f),
         }
     }
 }
@@ -2807,7 +2991,7 @@ impl fmt::Display for RuntimeReal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             RuntimeReal::Z3(v) => write!(f, "{v}"),
-            RuntimeReal::Cvc5(v) => write!(f, "{v}"),
+            RuntimeReal::Cvc5(v) => display_cvc5(v, f),
         }
     }
 }
@@ -2832,7 +3016,7 @@ impl fmt::Display for RuntimeFloat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             RuntimeFloat::Z3(v) => write!(f, "{v}"),
-            RuntimeFloat::Cvc5(v) => write!(f, "{v}"),
+            RuntimeFloat::Cvc5(v) => display_cvc5(v, f),
         }
     }
 }
@@ -2841,7 +3025,7 @@ impl fmt::Display for RuntimeDynamic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             RuntimeDynamic::Z3(v) => write!(f, "{v}"),
-            RuntimeDynamic::Cvc5(v) => write!(f, "{v}"),
+            RuntimeDynamic::Cvc5(v) => display_cvc5(v, f),
         }
     }
 }
@@ -2850,7 +3034,7 @@ impl fmt::Display for RuntimeArray {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             RuntimeArray::Z3(v) => write!(f, "{v}"),
-            RuntimeArray::Cvc5(v) => write!(f, "{v}"),
+            RuntimeArray::Cvc5(v) => display_cvc5(v, f),
         }
     }
 }
@@ -5370,7 +5554,7 @@ mod tests {
         let x = Cvc5Backend::int_var(&a, "x");
         let y = Cvc5Backend::int_var(&b, "y");
         let sum = Cvc5Backend::int_add(&a, &[&x, &y]);
-        assert!(sum.sort().is_integer());
+        assert!(sum.expect("integer sum").sort().is_integer());
     }
 
     #[test]

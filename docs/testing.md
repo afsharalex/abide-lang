@@ -99,3 +99,21 @@ The fast route changes the frequency of checks, not the meaning of verification
 results or the bounds, fairness assumptions, expected verdicts and mutation
 controls in the full gate. No finite set of regression tests proves the entire
 implementation sound.
+
+### Native CVC5 inputs
+
+Run `python3 tools/prepare_cvc5.py` once before Cargo on macOS or Linux
+(arm64 or x86_64). It provisions the pinned CVC5 1.4.2 static archive under
+`.native/cvc5`, verifies its upstream SHA-256, and retains its license and a
+file manifest. Later invocations check that manifest. For offline builds, pass
+`--archive /path/to/cvc5-<platform>-static.zip`; the same checksum is required.
+An existing mismatched installation is rejected, not overwritten. Cross builds
+must select a matching `--platform` and C/C++ toolchain explicitly.
+
+The Rust bindings are pinned to `cvc5`/`cvc5-sys` 0.6.1. The release archive,
+including headers, overrides their source-build default. No installed CVC5
+version is needed to run the resulting executable. Platform C/C++ runtimes
+still follow the operating system's deployment requirements. Library/LSP
+callers do not gain a hard deadline from static linking: the CLI's supervised
+worker process enforces its deadline by termination, independently of native
+solver cancellation support. In-process CVC5 synthesis remains opt-in.

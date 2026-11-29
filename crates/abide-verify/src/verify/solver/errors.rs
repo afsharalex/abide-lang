@@ -77,3 +77,9 @@ pub(crate) fn checked<T>(
     let _ = (backend, operation);
     f().inspect_err(record)
 }
+
+impl From<cvc5::Error> for BackendError {
+    fn from(error: cvc5::Error) -> Self {
+        super::cvc5_native::error("native_api", error)
+    }
+}

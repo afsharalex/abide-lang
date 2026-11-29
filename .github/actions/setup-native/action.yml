@@ -15,8 +15,10 @@ runs:
           ~/.cargo/git
           ~/.cargo/bin/cargo-nextest
           target
-        key: native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', '.github/actions/setup-native/action.yml') }}
+          .native/cvc5
+        key: native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/prepare_cvc5.py', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', '.github/actions/setup-native/action.yml') }}
     - shell: bash
       run: |
+        python3 tools/prepare_cvc5.py
         cargo fetch --locked
         cargo install cargo-nextest --version 0.9.133 --locked

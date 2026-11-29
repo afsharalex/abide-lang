@@ -2,10 +2,7 @@ use std::collections::HashMap;
 #[cfg(test)]
 use std::time::Instant;
 
-use cvc5_rs::{
-    Kind as Cvc5Kind, Solver as Cvc5Solver, Sort as Cvc5Sort, Term as Cvc5Term,
-    TermManager as Cvc5Tm,
-};
+use cvc5::{Kind as Cvc5Kind, Sort as Cvc5Sort, Term as Cvc5Term};
 
 use crate::ir::types::{
     IRAction, IRCreateField, IRDerivedField, IREntity, IRExpr, IRField, IRFsm, IRSystem,
@@ -80,3 +77,5 @@ pub(super) fn try_cvc5_sygus_multi_system_pooled_safety_opted_in(
         timeout_ms,
     )
 }
+
+use super::solver::cvc5_native::Manager as Cvc5Tm;

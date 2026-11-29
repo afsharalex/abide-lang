@@ -206,6 +206,16 @@
       "binary": "abide-verify",
       "name": "verify::walkers::tests::scene_precheck_rejects_shared_unsupported_ir_corpus",
       "purpose": "Unsupported syntax cannot silently become a proof through this encoder"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::solver::failure_tests::malformed_native_datatype_returns_a_backend_error",
+      "purpose": "Native datatype construction failure must remain an error, never abort or evidence"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::solver::cvc5_native::tests::term_and_solver_handles_survive_manager_handle_drop",
+      "purpose": "Maintained CVC5 arena lifetime preserves solver and term validity"
     }
   ]
 }
