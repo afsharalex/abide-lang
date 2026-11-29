@@ -77,15 +77,21 @@ impl Session for Z3Session {
     }
     fn assert(&mut self, value: &Term) -> Result<(), RunError> {
         self.solver.assert(boolean(value)?);
-        Ok(())
+        self.solver
+            .status()
+            .map_err(|error| RunError::Engine(error.to_string()))
     }
     fn push(&mut self) -> Result<(), RunError> {
         self.solver.push();
-        Ok(())
+        self.solver
+            .status()
+            .map_err(|error| RunError::Engine(error.to_string()))
     }
     fn pop(&mut self) -> Result<(), RunError> {
         self.solver.pop();
-        Ok(())
+        self.solver
+            .status()
+            .map_err(|error| RunError::Engine(error.to_string()))
     }
     fn check(&mut self) -> Result<Check, RunError> {
         self.cancel.check()?;
@@ -109,6 +115,7 @@ impl Session for Z3Session {
         let result = match self.solver.check() {
             smt::SatResult::Sat => Check::Sat,
             smt::SatResult::Unsat => Check::Unsat,
+            smt::SatResult::Error(error) => return Err(RunError::Engine(error.to_string())),
             smt::SatResult::Unknown(reason) => Check::Unknown(reason),
         };
         self.cancel.check()?;

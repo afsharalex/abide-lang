@@ -589,8 +589,11 @@ pub fn datatype_builder_variant(
 }
 
 /// Finish a datatype builder.
-pub fn datatype_builder_finish(builder: DatatypeBuilder) -> DatatypeSort {
-    backend!(datatype_builder_finish, builder)
+pub fn datatype_builder_finish(builder: DatatypeBuilder) -> Result<DatatypeSort, String> {
+    solver::checked(AB::family(), "datatype", || {
+        backend!(datatype_builder_finish, builder)
+    })
+    .map_err(String::from)
 }
 
 /// Construct a datatype field accessor from a sort.
@@ -605,12 +608,12 @@ fn stable_hash_hex(s: &str) -> String {
     format!("{:016x}", hasher.finish())
 }
 
-pub fn map_option_sort(value_ty: &IRType) -> Rc<DatatypeSort> {
+pub fn map_option_sort(value_ty: &IRType) -> Result<Rc<DatatypeSort>, String> {
     let family = AB::family();
     let key = format!("{value_ty:?}");
     MAP_OPTION_SORT_CACHE.with(|cache| {
         if let Some(found) = cache.borrow().get(&(family, key.clone())) {
-            return Rc::clone(found);
+            return Ok(Rc::clone(found));
         }
 
         let name = format!("MapValOption_{}", stable_hash_hex(&key));
@@ -618,24 +621,27 @@ pub fn map_option_sort(value_ty: &IRType) -> Rc<DatatypeSort> {
         let builder = datatype_builder_variant(
             builder,
             "Some",
-            vec![("value", datatype_accessor_sort(ir_type_to_sort(value_ty)))],
+            vec![("value", datatype_accessor_sort(ir_type_to_sort(value_ty)?))],
         );
-        let sort = Rc::new(datatype_builder_finish(builder));
+        let sort = Rc::new(datatype_builder_finish(builder)?);
         cache.borrow_mut().insert((family, key), Rc::clone(&sort));
-        sort
+        Ok(sort)
     })
 }
 
-pub fn seq_sort(element_ty: &IRType) -> Sort {
-    backend!(seq_sort, &ir_type_to_sort(element_ty))
+pub fn seq_sort(element_ty: &IRType) -> Result<Sort, String> {
+    Ok({
+        let sort = ir_type_to_sort(element_ty)?;
+        backend!(seq_sort, &sort)
+    })
 }
 
-pub fn tuple_sort(elements: &[IRType]) -> Rc<DatatypeSort> {
+pub fn tuple_sort(elements: &[IRType]) -> Result<Rc<DatatypeSort>, String> {
     let family = AB::family();
     let key = format!("{elements:?}");
     TUPLE_SORT_CACHE.with(|cache| {
         if let Some(found) = cache.borrow().get(&(family, key.clone())) {
-            return Rc::clone(found);
+            return Ok(Rc::clone(found));
         }
 
         let name = format!("TupleVal_{}", stable_hash_hex(&key));
@@ -644,26 +650,29 @@ pub fn tuple_sort(elements: &[IRType]) -> Rc<DatatypeSort> {
             .collect::<Vec<_>>();
         let field_accessors = elements
             .iter()
-            .map(|ty| datatype_accessor_sort(ir_type_to_sort(ty)))
-            .collect::<Vec<_>>();
+            .map(|ty| Ok(datatype_accessor_sort(ir_type_to_sort(ty)?)))
+            .collect::<Result<Vec<_>, String>>()?;
         let field_refs = field_names
             .iter()
             .zip(field_accessors)
             .map(|(name, accessor)| (name.as_str(), accessor))
             .collect::<Vec<_>>();
         let builder = datatype_builder_variant(datatype_builder(&name), "Tuple", field_refs);
-        let sort = Rc::new(datatype_builder_finish(builder));
+        let sort = Rc::new(datatype_builder_finish(builder)?);
         cache.borrow_mut().insert((family, key), Rc::clone(&sort));
-        sort
+        Ok(sort)
     })
 }
 
-pub fn enum_sort(name: &str, variants: &[crate::ir::types::IRVariant]) -> Rc<DatatypeSort> {
+pub fn enum_sort(
+    name: &str,
+    variants: &[crate::ir::types::IRVariant],
+) -> Result<Rc<DatatypeSort>, String> {
     let family = AB::family();
     let key = format!("{name}:{variants:?}");
     ENUM_SORT_CACHE.with(|cache| {
         if let Some(found) = cache.borrow().get(&(family, key.clone())) {
-            return Rc::clone(found);
+            return Ok(Rc::clone(found));
         }
         let mut builder = datatype_builder(name);
         for variant in variants {
@@ -671,41 +680,44 @@ pub fn enum_sort(name: &str, variants: &[crate::ir::types::IRVariant]) -> Rc<Dat
                 .fields
                 .iter()
                 .map(|field| {
-                    (
+                    Ok((
                         field.name.as_str(),
-                        datatype_accessor_sort(ir_type_to_sort(&field.ty)),
-                    )
+                        datatype_accessor_sort(ir_type_to_sort(&field.ty)?),
+                    ))
                 })
-                .collect();
+                .collect::<Result<Vec<_>, String>>()?;
             builder = datatype_builder_variant(builder, &variant.name, fields);
         }
-        let sort = Rc::new(datatype_builder_finish(builder));
+        let sort = Rc::new(datatype_builder_finish(builder)?);
         cache.borrow_mut().insert((family, key), Rc::clone(&sort));
-        sort
+        Ok(sort)
     })
 }
 
-pub fn record_sort(name: &str, fields: &[crate::ir::types::IRRecordField]) -> Rc<DatatypeSort> {
+pub fn record_sort(
+    name: &str,
+    fields: &[crate::ir::types::IRRecordField],
+) -> Result<Rc<DatatypeSort>, String> {
     let family = AB::family();
     let key = format!("{name}:{fields:?}");
     RECORD_SORT_CACHE.with(|cache| {
         if let Some(found) = cache.borrow().get(&(family, key.clone())) {
-            return Rc::clone(found);
+            return Ok(Rc::clone(found));
         }
         let sort_name = format!("RecordVal_{}", stable_hash_hex(&key));
         let accessors = fields
             .iter()
             .map(|field| {
-                (
+                Ok((
                     field.name.as_str(),
-                    datatype_accessor_sort(ir_type_to_sort(&field.ty)),
-                )
+                    datatype_accessor_sort(ir_type_to_sort(&field.ty)?),
+                ))
             })
-            .collect();
+            .collect::<Result<Vec<_>, String>>()?;
         let builder = datatype_builder_variant(datatype_builder(&sort_name), "Record", accessors);
-        let sort = Rc::new(datatype_builder_finish(builder));
+        let sort = Rc::new(datatype_builder_finish(builder)?);
         cache.borrow_mut().insert((family, key), Rc::clone(&sort));
-        sort
+        Ok(sort)
     })
 }
 
@@ -716,7 +728,7 @@ pub fn product_value(ty: &IRType, elements: Vec<SmtValue>) -> Result<SmtValue, S
             if fields.len() != elements.len() {
                 return Err("record arity mismatch".to_owned());
             }
-            let sort = record_sort(name, fields);
+            let sort = record_sort(name, fields)?;
             let args = elements
                 .iter()
                 .map(SmtValue::to_dynamic)
@@ -738,7 +750,7 @@ pub fn record_field(value: &SmtValue, ty: &IRType, field: &str) -> Result<SmtVal
         .iter()
         .position(|f| f.name == field)
         .ok_or_else(|| format!("unknown field `{field}` in record `{name}`"))?;
-    let sort = record_sort(name, fields);
+    let sort = record_sort(name, fields)?;
     let projected = func_decl_apply(&sort.variants[0].accessors[index], &[&value.to_dynamic()]);
     Ok(dynamic_to_typed_value(projected, &fields[index].ty))
 }
@@ -896,35 +908,43 @@ pub fn dynamic_to_typed_value(d: Dynamic, ty: &IRType) -> SmtValue {
     }
 }
 
-pub fn map_none_dynamic(value_ty: &IRType) -> Dynamic {
-    let option = map_option_sort(value_ty);
-    func_decl_apply(&option.variants[0].constructor, &[])
+pub fn map_none_dynamic(value_ty: &IRType) -> Result<Dynamic, String> {
+    Ok({
+        let option = map_option_sort(value_ty)?;
+        func_decl_apply(&option.variants[0].constructor, &[])
+    })
 }
 
-pub fn map_some_dynamic(value_ty: &IRType, value: &SmtValue) -> Dynamic {
-    let option = map_option_sort(value_ty);
-    let payload = value.to_dynamic();
-    func_decl_apply(&option.variants[1].constructor, &[&payload])
+pub fn map_some_dynamic(value_ty: &IRType, value: &SmtValue) -> Result<Dynamic, String> {
+    Ok({
+        let option = map_option_sort(value_ty)?;
+        let payload = value.to_dynamic();
+        func_decl_apply(&option.variants[1].constructor, &[&payload])
+    })
 }
 
-pub fn map_is_some(value_ty: &IRType, opt: &Dynamic) -> Bool {
-    let option = map_option_sort(value_ty);
-    dynamic_as_bool(&func_decl_apply(&option.variants[1].tester, &[opt]))
-        .expect("map option tester must return Bool")
+pub fn map_is_some(value_ty: &IRType, opt: &Dynamic) -> Result<Bool, String> {
+    Ok({
+        let option = map_option_sort(value_ty)?;
+        dynamic_as_bool(&func_decl_apply(&option.variants[1].tester, &[opt]))
+            .expect("map option tester must return Bool")
+    })
 }
 
-pub fn map_unwrap_or_default(value_ty: &IRType, opt: &Dynamic) -> SmtValue {
-    let option = map_option_sort(value_ty);
-    let some_guard = map_is_some(value_ty, opt);
-    let payload = func_decl_apply(&option.variants[1].accessors[0], &[opt]);
-    let then_val = dynamic_to_typed_value(payload, value_ty);
-    let else_val = dynamic_to_typed_value(default_dynamic(value_ty), value_ty);
-    smt_ite(&some_guard, &then_val, &else_val)
+pub fn map_unwrap_or_default(value_ty: &IRType, opt: &Dynamic) -> Result<SmtValue, String> {
+    Ok({
+        let option = map_option_sort(value_ty)?;
+        let some_guard = map_is_some(value_ty, opt)?;
+        let payload = func_decl_apply(&option.variants[1].accessors[0], &[opt]);
+        let then_val = dynamic_to_typed_value(payload, value_ty);
+        let else_val = dynamic_to_typed_value(default_dynamic(value_ty)?, value_ty);
+        smt_ite(&some_guard, &then_val, &else_val)
+    })
 }
 
 pub fn map_lookup(map: &SmtValue, key: &SmtValue, value_ty: &IRType) -> Result<SmtValue, String> {
     let opt = map.as_array()?.select(&key.to_dynamic());
-    Ok(map_unwrap_or_default(value_ty, &opt))
+    map_unwrap_or_default(value_ty, &opt)
 }
 
 pub fn map_store(
@@ -935,20 +955,20 @@ pub fn map_store(
 ) -> Result<SmtValue, String> {
     let stored = map
         .as_array()?
-        .store(&key.to_dynamic(), &map_some_dynamic(value_ty, value));
+        .store(&key.to_dynamic(), &map_some_dynamic(value_ty, value)?);
     Ok(SmtValue::Array(stored))
 }
 
 pub fn map_has(map: &SmtValue, key: &SmtValue, value_ty: &IRType) -> Result<SmtValue, String> {
     let opt = map.as_array()?.select(&key.to_dynamic());
-    Ok(SmtValue::Bool(map_is_some(value_ty, &opt)))
+    Ok(SmtValue::Bool(map_is_some(value_ty, &opt)?))
 }
 
 pub fn map_domain(map: &SmtValue, key_ty: &IRType, value_ty: &IRType) -> Result<SmtValue, String> {
     let arr = map.as_array()?;
-    let key_sort = ir_type_to_sort(key_ty);
+    let key_sort = ir_type_to_sort(key_ty)?;
     let key = dynamic_fresh("md", &key_sort);
-    let body = bool_to_dynamic(&map_is_some(value_ty, &arr.select(&key)));
+    let body = bool_to_dynamic(&map_is_some(value_ty, &arr.select(&key))?);
     Ok(SmtValue::Array(lambda(&[&key], &body)))
 }
 
@@ -960,23 +980,23 @@ pub fn map_merge(
 ) -> Result<SmtValue, String> {
     let left_arr = left.as_array()?;
     let right_arr = right.as_array()?;
-    let key_sort = ir_type_to_sort(key_ty);
+    let key_sort = ir_type_to_sort(key_ty)?;
     let key = dynamic_fresh("mm", &key_sort);
     let left_opt = left_arr.select(&key);
     let right_opt = right_arr.select(&key);
-    let body = dynamic_ite(&map_is_some(value_ty, &right_opt), &right_opt, &left_opt);
+    let body = dynamic_ite(&map_is_some(value_ty, &right_opt)?, &right_opt, &left_opt);
     Ok(SmtValue::Array(lambda(&[&key], &body)))
 }
 
 pub fn map_range(map: &SmtValue, key_ty: &IRType, value_ty: &IRType) -> Result<SmtValue, String> {
     let arr = map.as_array()?;
-    let key_sort = ir_type_to_sort(key_ty);
-    let value_sort = ir_type_to_sort(value_ty);
+    let key_sort = ir_type_to_sort(key_ty)?;
+    let value_sort = ir_type_to_sort(value_ty)?;
     let value = dynamic_fresh("mr", &value_sort);
     let key = dynamic_fresh("mk", &key_sort);
     let opt = arr.select(&key);
-    let present = map_is_some(value_ty, &opt);
-    let candidate = map_unwrap_or_default(value_ty, &opt);
+    let present = map_is_some(value_ty, &opt)?;
+    let candidate = map_unwrap_or_default(value_ty, &opt)?;
     let value_expr = dynamic_to_typed_value(value.clone(), value_ty);
     let matches = smt_eq(&candidate, &value_expr)?;
     let witness = exists(&[&key], &bool_and(&[&present, &matches]));
@@ -1045,7 +1065,7 @@ pub fn tuple_value(element_tys: &[IRType], elements: Vec<SmtValue>) -> Result<Sm
             elements.len()
         ));
     }
-    let sort = tuple_sort(element_tys);
+    let sort = tuple_sort(element_tys)?;
     let args = elements
         .iter()
         .map(SmtValue::to_dynamic)
@@ -1057,16 +1077,19 @@ pub fn tuple_value(element_tys: &[IRType], elements: Vec<SmtValue>) -> Result<Sm
     })
 }
 
-pub fn seq_literal(element_ty: &IRType, elements: &[SmtValue]) -> SmtValue {
-    let mut seq = backend!(seq_empty, &ir_type_to_sort(element_ty));
-    for element in elements {
-        let unit = backend!(seq_unit, &element.to_dynamic());
-        seq = backend!(seq_concat, &seq, &unit);
-    }
-    SmtValue::SeqView {
-        value: seq,
-        view: Rc::new(SequenceView::Literal(elements.to_vec())),
-    }
+pub fn seq_literal(element_ty: &IRType, elements: &[SmtValue]) -> Result<SmtValue, String> {
+    Ok({
+        let sort = ir_type_to_sort(element_ty)?;
+        let mut seq = backend!(seq_empty, &sort);
+        for element in elements {
+            let unit = backend!(seq_unit, &element.to_dynamic());
+            seq = backend!(seq_concat, &seq, &unit);
+        }
+        SmtValue::SeqView {
+            value: seq,
+            view: Rc::new(SequenceView::Literal(elements.to_vec())),
+        }
+    })
 }
 
 pub fn seq_index(
@@ -1193,7 +1216,7 @@ pub fn seq_tail(value: &SmtValue, element_ty: &IRType) -> Result<SmtValue, Strin
     if let SmtValue::SeqView { view, .. } = value {
         match view.as_ref() {
             SequenceView::Literal(elements) => {
-                return Ok(seq_literal(element_ty, elements.get(1..).unwrap_or(&[])));
+                return seq_literal(element_ty, elements.get(1..).unwrap_or(&[]));
             }
             SequenceView::Concat(SmtValue::SeqView { view, .. }, right) => {
                 if let SequenceView::Literal(elements) = view.as_ref() {
@@ -1243,31 +1266,35 @@ pub fn seq_concat(
 /// Fieldless enums use integer variant IDs; payload enums and records use
 /// shared nominal datatype sorts, including inside collections and products.
 #[allow(clippy::match_same_arms)] // arms will diverge as encoding matures
-pub fn ir_type_to_sort(ty: &IRType) -> Sort {
-    match ty {
-        IRType::Int | IRType::Identity => backend!(int_sort),
-        IRType::Bool => backend!(bool_sort),
-        IRType::Real => backend!(real_sort),
-        IRType::Float => backend!(float_sort),
-        IRType::String => backend!(int_sort), // strings as uninterpreted ints for now
-        IRType::Enum { name, variants } if ty.has_variant_fields() => {
-            enum_sort(name, variants).sort()
+pub fn ir_type_to_sort(ty: &IRType) -> Result<Sort, String> {
+    Ok({
+        match ty {
+            IRType::Int | IRType::Identity => backend!(int_sort),
+            IRType::Bool => backend!(bool_sort),
+            IRType::Real => backend!(real_sort),
+            IRType::Float => backend!(float_sort),
+            IRType::String => backend!(int_sort), // strings as uninterpreted ints for now
+            IRType::Enum { name, variants } if ty.has_variant_fields() => {
+                enum_sort(name, variants)?.sort()
+            }
+            IRType::Enum { .. } => backend!(int_sort),
+            IRType::Entity { .. } => backend!(int_sort), // entity refs as slot indices
+            IRType::Fn { .. } => backend!(int_sort),     // functions as uninterpreted for now
+            IRType::Record { name, fields } => record_sort(name, fields)?.sort(),
+            IRType::Set { element } => {
+                let sort = ir_type_to_sort(element)?;
+                backend!(array_sort, &sort, &backend!(bool_sort))
+            }
+            IRType::Seq { element } => seq_sort(element)?,
+            IRType::Map { key, value } => {
+                let option_sort = map_option_sort(value)?;
+                let key_sort = ir_type_to_sort(key)?;
+                backend!(array_sort, &key_sort, &option_sort.sort)
+            }
+            IRType::Tuple { elements } => tuple_sort(elements)?.sort(),
+            IRType::Refinement { base, .. } => ir_type_to_sort(base)?, // use base type sort
         }
-        IRType::Enum { .. } => backend!(int_sort),
-        IRType::Entity { .. } => backend!(int_sort), // entity refs as slot indices
-        IRType::Fn { .. } => backend!(int_sort),     // functions as uninterpreted for now
-        IRType::Record { name, fields } => record_sort(name, fields).sort(),
-        IRType::Set { element } => {
-            backend!(array_sort, &ir_type_to_sort(element), &backend!(bool_sort))
-        }
-        IRType::Seq { element } => seq_sort(element),
-        IRType::Map { key, value } => {
-            let option_sort = map_option_sort(value);
-            backend!(array_sort, &ir_type_to_sort(key), &option_sort.sort)
-        }
-        IRType::Tuple { elements } => tuple_sort(elements).sort(),
-        IRType::Refinement { base, .. } => ir_type_to_sort(base), // use base type sort
-    }
+    })
 }
 
 // ── Literal construction ────────────────────────────────────────────
@@ -1385,35 +1412,37 @@ pub fn float_ite(cond: &Bool, then_val: &Float, else_val: &Float) -> Float {
 /// Default value for a given IR type, returned as Dynamic.
 /// Used for constant-array initialization in collection literal encoding.
 /// Recurses for nested collections: `Map<K, Set<T>>` gets a const-array default.
-pub fn default_dynamic(ty: &IRType) -> Dynamic {
-    match ty {
-        IRType::Bool => backend!(dynamic_from_bool, &backend!(bool_const, false)),
-        IRType::Real => backend!(dynamic_from_real, &backend!(real_val, 0, 1)),
-        IRType::Float => backend!(dynamic_from_float, &backend!(float_lit, 0.0)),
-        IRType::Map { key, value } => {
-            let key_sort = ir_type_to_sort(key);
-            let val_default = map_none_dynamic(value);
-            backend!(
-                dynamic_from_array,
-                &backend!(array_const_array, &key_sort, &val_default)
-            )
+pub fn default_dynamic(ty: &IRType) -> Result<Dynamic, String> {
+    Ok({
+        match ty {
+            IRType::Bool => backend!(dynamic_from_bool, &backend!(bool_const, false)),
+            IRType::Real => backend!(dynamic_from_real, &backend!(real_val, 0, 1)),
+            IRType::Float => backend!(dynamic_from_float, &backend!(float_lit, 0.0)),
+            IRType::Map { key, value } => {
+                let key_sort = ir_type_to_sort(key)?;
+                let val_default = map_none_dynamic(value)?;
+                backend!(
+                    dynamic_from_array,
+                    &backend!(array_const_array, &key_sort, &val_default)
+                )
+            }
+            IRType::Set { element } => {
+                let elem_sort = ir_type_to_sort(element)?;
+                let false_val = backend!(dynamic_from_bool, &backend!(bool_const, false));
+                backend!(
+                    dynamic_from_array,
+                    &backend!(array_const_array, &elem_sort, &false_val)
+                )
+            }
+            IRType::Seq { element } => seq_literal(element, &[])?.to_dynamic(),
+            _ => backend!(dynamic_from_int, &backend!(int_lit, 0)),
         }
-        IRType::Set { element } => {
-            let elem_sort = ir_type_to_sort(element);
-            let false_val = backend!(dynamic_from_bool, &backend!(bool_const, false));
-            backend!(
-                dynamic_from_array,
-                &backend!(array_const_array, &elem_sort, &false_val)
-            )
-        }
-        IRType::Seq { element } => seq_literal(element, &[]).to_dynamic(),
-        _ => backend!(dynamic_from_int, &backend!(int_lit, 0)),
-    }
+    })
 }
 
 /// Create a named Array variable for a Map/Set/Seq field.
 pub fn array_var(name: &str, ty: &IRType) -> Result<SmtValue, String> {
-    let sort = ir_type_to_sort(ty);
+    let sort = ir_type_to_sort(ty)?;
     let domain = backend!(sort_array_domain, &sort)
         .ok_or_else(|| format!("type error: expected array sort for '{name}', got {ty:?}"))?;
     let range = backend!(sort_array_range, &sort)
@@ -1982,8 +2011,11 @@ mod tests {
             super::super::set_active_solver_family(family).unwrap();
             {
                 let ty = IRType::Int;
-                let xs = SmtValue::Dynamic(dynamic_fresh("xs", &seq_sort(&ty)));
-                let singleton = seq_literal(&ty, &[int_val(7)]);
+                let xs = SmtValue::Dynamic(dynamic_fresh(
+                    "xs",
+                    &seq_sort(&ty).expect("valid test encoding"),
+                ));
+                let singleton = seq_literal(&ty, &[int_val(7)]).expect("valid test encoding");
                 let prepend = seq_concat(&singleton, &xs, &ty).unwrap();
                 let native_tail = SmtValue::Dynamic(backend!(
                     seq_extract,
@@ -2001,7 +2033,8 @@ mod tests {
                     SatResult::Unsat,
                     "{family:?}: tail identity"
                 );
-                let literal = seq_literal(&ty, &[int_val(7), int_val(8)]);
+                let literal =
+                    seq_literal(&ty, &[int_val(7), int_val(8)]).expect("valid test encoding");
                 let tail = seq_tail(&xs, &ty).unwrap();
                 let joined = seq_concat(&literal, &tail, &ty).unwrap();
                 let choice = smt_ite(bool_var("choice").as_bool().unwrap(), &joined, &literal);
@@ -2034,17 +2067,31 @@ mod tests {
             super::super::set_active_solver_family(family).unwrap();
             {
                 let ty = IRType::Int;
-                let xs = SmtValue::Dynamic(dynamic_fresh("xs", &seq_sort(&ty)));
-                let rest = SmtValue::Dynamic(dynamic_fresh("rest", &seq_sort(&ty)));
+                let xs = SmtValue::Dynamic(dynamic_fresh(
+                    "xs",
+                    &seq_sort(&ty).expect("valid test encoding"),
+                ));
+                let rest = SmtValue::Dynamic(dynamic_fresh(
+                    "rest",
+                    &seq_sort(&ty).expect("valid test encoding"),
+                ));
                 let n = int_var("n");
                 let i = int_var("i");
                 let tail = seq_tail(&xs, &ty).unwrap();
                 let head = seq_index(&xs, &int_val(0), &ty).unwrap();
-                let built = seq_concat(&seq_literal(&ty, &[head]), &rest, &ty).unwrap();
+                let built = seq_concat(
+                    &seq_literal(&ty, &[head]).expect("valid test encoding"),
+                    &rest,
+                    &ty,
+                )
+                .unwrap();
                 let zero = int_eq(n.as_int().unwrap(), &int_lit(0));
-                let result =
-                    super::super::encode::encode_ite(&zero, &seq_literal(&ty, &[]), &built)
-                        .unwrap();
+                let result = super::super::encode::encode_ite(
+                    &zero,
+                    &seq_literal(&ty, &[]).expect("valid test encoding"),
+                    &built,
+                )
+                .unwrap();
                 let in_range = |limit: &Int| {
                     bool_and(&[
                         &int_ge(i.as_int().unwrap(), &int_lit(0)),
@@ -2128,7 +2175,10 @@ mod tests {
         let set_ty = IRType::Set {
             element: Box::new(IRType::Int),
         };
-        let set = dynamic_to_typed_value(default_dynamic(&set_ty), &set_ty);
+        let set = dynamic_to_typed_value(
+            default_dynamic(&set_ty).expect("valid test encoding"),
+            &set_ty,
+        );
         let mut array = set
             .as_array()
             .expect("set default should decode as array")
@@ -2275,7 +2325,7 @@ mod tests {
                 let elements: Vec<_> = (0..length)
                     .map(|i| int_var(&format!("element_{i}")))
                     .collect();
-                let xs = seq_literal(&IRType::Int, &elements);
+                let xs = seq_literal(&IRType::Int, &elements).expect("valid test encoding");
                 for index in -1..=length + 1 {
                     let updated =
                         seq_update(&xs, &int_val(index), &int_var("replacement")).unwrap();
@@ -2300,7 +2350,10 @@ mod tests {
     fn uniform_sequence_update_symbolic_frame() {
         for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
             solver::set_active_solver_family(family).unwrap();
-            let xs = SmtValue::Dynamic(dynamic_const("update_xs", &seq_sort(&IRType::Int)));
+            let xs = SmtValue::Dynamic(dynamic_const(
+                "update_xs",
+                &seq_sort(&IRType::Int).expect("valid test encoding"),
+            ));
             let i = SmtValue::Int(int_const("update_i"));
             let j = SmtValue::Int(int_const("update_j"));
             let updated = seq_update(&xs, &i, &int_val(9)).unwrap();
@@ -2326,29 +2379,32 @@ mod tests {
 
     #[test]
     fn symbolic_sequence_length_is_nonnegative() {
-        let xs = SmtValue::Dynamic(dynamic_const("xs", &seq_sort(&IRType::Int)));
+        let xs = SmtValue::Dynamic(dynamic_const(
+            "xs",
+            &seq_sort(&IRType::Int).expect("valid test encoding"),
+        ));
         let length = seq_length(&xs, &IRType::Int).unwrap();
         assert_unsat_with(&int_lt(length.as_int().unwrap(), &int_lit(0)));
     }
 
     #[test]
     fn sequence_equality_ignores_out_of_range_array_entries() {
-        let empty = seq_literal(&IRType::Int, &[]);
-        let one = seq_literal(&IRType::Int, &[int_val(42)]);
+        let empty = seq_literal(&IRType::Int, &[]).expect("valid test encoding");
+        let one = seq_literal(&IRType::Int, &[int_val(42)]).expect("valid test encoding");
         let tail = seq_tail(&one, &IRType::Int).unwrap();
         assert_value_eq(&tail, &empty);
         assert_bool_value(binop("OpEq", &tail, &empty).unwrap(), true);
         assert_bool_value(binop("OpNEq", &tail, &empty).unwrap(), false);
         assert_bool_value(binop("OpEq", &one, &empty).unwrap(), false);
-        let other = seq_literal(&IRType::Int, &[int_val(43)]);
+        let other = seq_literal(&IRType::Int, &[int_val(43)]).expect("valid test encoding");
         assert_bool_value(binop("OpEq", &one, &other).unwrap(), false);
         let nested_ty = IRType::Seq {
             element: Box::new(IRType::Int),
         };
-        let nested_tail = seq_literal(&nested_ty, &[tail]);
-        let nested_empty = seq_literal(&nested_ty, &[empty]);
+        let nested_tail = seq_literal(&nested_ty, &[tail]).expect("valid test encoding");
+        let nested_empty = seq_literal(&nested_ty, &[empty]).expect("valid test encoding");
         assert_value_eq(&nested_tail, &nested_empty);
-        let nested_other = seq_literal(&nested_ty, &[other]);
+        let nested_other = seq_literal(&nested_ty, &[other]).expect("valid test encoding");
         assert_bool_value(binop("OpEq", &nested_tail, &nested_other).unwrap(), false);
     }
 
@@ -2356,8 +2412,8 @@ mod tests {
     fn sequence_logical_equality_and_lengths_work_on_both_backends() {
         for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
             solver::set_active_solver_family(family).unwrap();
-            let one = seq_literal(&IRType::Int, &[int_val(3)]);
-            let empty = seq_literal(&IRType::Int, &[]);
+            let one = seq_literal(&IRType::Int, &[int_val(3)]).expect("valid test encoding");
+            let empty = seq_literal(&IRType::Int, &[]).expect("valid test encoding");
             let tail = seq_tail(&one, &IRType::Int).unwrap();
             assert_value_eq(&tail, &empty);
             assert_int_value(seq_length(&tail, &IRType::Int).unwrap(), 0);
@@ -2393,8 +2449,14 @@ mod tests {
         let set_ty = IRType::Set {
             element: Box::new(IRType::Int),
         };
-        let empty_left = dynamic_to_typed_value(default_dynamic(&set_ty), &set_ty);
-        let empty_right = dynamic_to_typed_value(default_dynamic(&set_ty), &set_ty);
+        let empty_left = dynamic_to_typed_value(
+            default_dynamic(&set_ty).expect("valid test encoding"),
+            &set_ty,
+        );
+        let empty_right = dynamic_to_typed_value(
+            default_dynamic(&set_ty).expect("valid test encoding"),
+            &set_ty,
+        );
         let set_eq = smt_eq(&empty_left, &empty_right).expect("array equality");
         assert_unsat_with(&bool_not(&set_eq));
     }
@@ -2440,7 +2502,10 @@ mod tests {
         let set_ty = IRType::Set {
             element: Box::new(IRType::Int),
         };
-        let empty_set = dynamic_to_typed_value(default_dynamic(&set_ty), &set_ty);
+        let empty_set = dynamic_to_typed_value(
+            default_dynamic(&set_ty).expect("valid test encoding"),
+            &set_ty,
+        );
         let singleton_set = binop("OpSetUnion", &empty_set, &empty_set).expect("set union");
         let array_choice = smt_ite(&true_cond, &empty_set, &singleton_set);
         assert!(matches!(array_choice, SmtValue::Array(_)));
@@ -2448,25 +2513,40 @@ mod tests {
 
     #[test]
     fn smt_default_dynamic_decodes_to_zero_values_and_empty_collections() {
-        let bool_default = dynamic_to_typed_value(default_dynamic(&IRType::Bool), &IRType::Bool);
+        let bool_default = dynamic_to_typed_value(
+            default_dynamic(&IRType::Bool).expect("valid test encoding"),
+            &IRType::Bool,
+        );
         let bool_eq = smt_eq(&bool_default, &bool_val(false)).expect("bool default equality");
         assert_unsat_with(&bool_not(&bool_eq));
 
-        let int_default = dynamic_to_typed_value(default_dynamic(&IRType::Int), &IRType::Int);
+        let int_default = dynamic_to_typed_value(
+            default_dynamic(&IRType::Int).expect("valid test encoding"),
+            &IRType::Int,
+        );
         let int_eq = smt_eq(&int_default, &int_val(0)).expect("int default equality");
         assert_unsat_with(&bool_not(&int_eq));
 
-        let real_default = dynamic_to_typed_value(default_dynamic(&IRType::Real), &IRType::Real);
+        let real_default = dynamic_to_typed_value(
+            default_dynamic(&IRType::Real).expect("valid test encoding"),
+            &IRType::Real,
+        );
         let real_eq = smt_eq(&real_default, &real_val(0, 1)).expect("real default equality");
         assert_unsat_with(&bool_not(&real_eq));
 
-        let float_default = dynamic_to_typed_value(default_dynamic(&IRType::Float), &IRType::Float);
+        let float_default = dynamic_to_typed_value(
+            default_dynamic(&IRType::Float).expect("valid test encoding"),
+            &IRType::Float,
+        );
         assert_float_value(float_default, 0.0);
 
         let seq_ty = IRType::Seq {
             element: Box::new(IRType::Int),
         };
-        let seq_default = dynamic_to_typed_value(default_dynamic(&seq_ty), &seq_ty);
+        let seq_default = dynamic_to_typed_value(
+            default_dynamic(&seq_ty).expect("valid test encoding"),
+            &seq_ty,
+        );
         let seq_len = seq_length(&seq_default, &IRType::Int).expect("seq length");
         let seq_len_eq = smt_eq(&seq_len, &int_val(0)).expect("seq length equality");
         assert_unsat_with(&bool_not(&seq_len_eq));
@@ -2474,7 +2554,10 @@ mod tests {
         let set_ty = IRType::Set {
             element: Box::new(IRType::Int),
         };
-        let set_default = dynamic_to_typed_value(default_dynamic(&set_ty), &set_ty);
+        let set_default = dynamic_to_typed_value(
+            default_dynamic(&set_ty).expect("valid test encoding"),
+            &set_ty,
+        );
         let member = binop("OpSetMember", &int_val(1), &set_default).expect("set membership");
         let member_eq = smt_eq(&member, &bool_val(false)).expect("set default membership");
         assert_unsat_with(&bool_not(&member_eq));
@@ -2483,7 +2566,10 @@ mod tests {
             key: Box::new(IRType::Int),
             value: Box::new(IRType::Bool),
         };
-        let map_default = dynamic_to_typed_value(default_dynamic(&map_ty), &map_ty);
+        let map_default = dynamic_to_typed_value(
+            default_dynamic(&map_ty).expect("valid test encoding"),
+            &map_ty,
+        );
         let map_has_key = map_has(&map_default, &int_val(1), &IRType::Bool).expect("map has");
         let map_has_eq = smt_eq(&map_has_key, &bool_val(false)).expect("map default has");
         assert_unsat_with(&bool_not(&map_has_eq));
@@ -2785,7 +2871,10 @@ mod tests {
         let set_ty = IRType::Set {
             element: Box::new(IRType::Int),
         };
-        let empty_set = dynamic_to_typed_value(default_dynamic(&set_ty), &set_ty);
+        let empty_set = dynamic_to_typed_value(
+            default_dynamic(&set_ty).expect("valid test encoding"),
+            &set_ty,
+        );
         let singleton_set = SmtValue::Array(
             empty_set
                 .as_array()
@@ -2876,8 +2965,8 @@ mod tests {
             true,
         );
 
-        let seq_one = seq_literal(&IRType::Int, &[int_val(1)]);
-        let seq_two = seq_literal(&IRType::Int, &[int_val(2)]);
+        let seq_one = seq_literal(&IRType::Int, &[int_val(1)]).expect("valid test encoding");
+        let seq_two = seq_literal(&IRType::Int, &[int_val(2)]).expect("valid test encoding");
         assert_bool_value(binop("OpEq", &seq_one, &seq_one).expect("dynamic eq"), true);
         assert_bool_value(
             binop("OpNEq", &seq_one, &seq_two).expect("dynamic neq"),

@@ -272,17 +272,20 @@ fn apply_function(function: &IRFunction, args: &[IRExpr]) -> Option<IRExpr> {
     Some(call)
 }
 
-pub(super) fn register(function: &IRFunction, defs: &defenv::DefEnv) {
+pub(super) fn register(function: &IRFunction, defs: &defenv::DefEnv) -> Result<(), String> {
+    if let Some(error) = super::solver::pending_error() {
+        return Err(error.to_string());
+    }
     let entry = defs
         .get(&function.name)
-        .expect("verified definition exists");
+        .ok_or_else(|| "verified definition does not exist".to_owned())?;
     let sorts: Vec<_> = entry
         .params
         .iter()
         .map(|(_, ty)| smt::ir_type_to_sort(ty))
-        .collect();
+        .collect::<Result<Vec<_>, _>>()?;
     let domain: Vec<_> = sorts.iter().collect();
-    let range = smt::ir_type_to_sort(&fn_verify::extract_return_type(&function.ty));
+    let range = smt::ir_type_to_sort(&fn_verify::extract_return_type(&function.ty))?;
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let declaration = smt::func_decl(&format!("__proved_rec_{id}"), &domain, &range);
@@ -297,6 +300,7 @@ pub(super) fn register(function: &IRFunction, defs: &defenv::DefEnv) {
             diagnostic_cutoffs: RefCell::new(Vec::new()),
         }),
     );
+    Ok(())
 }
 
 /// A private bounded body evaluator, never a published recursive contract.
@@ -305,14 +309,14 @@ pub(super) fn register(function: &IRFunction, defs: &defenv::DefEnv) {
 pub(super) fn diagnostic_copy(
     function: &IRFunction,
     defs: &defenv::DefEnv,
-) -> (defenv::DefEnv, Rc<VerifiedRecursiveFunction>) {
+) -> Result<(defenv::DefEnv, Rc<VerifiedRecursiveFunction>), String> {
     let local = defs.clone();
     let mut definition = function.clone();
     definition.ensures.clear();
-    register(&definition, &local);
+    register(&definition, &local)?;
     let recursive = local.recursive_functions.borrow()[&function.name].clone();
     recursive.diagnostic_budget.set(Some(16));
-    (local, recursive)
+    Ok((local, recursive))
 }
 
 pub(super) fn diagnostic_cutoffs(definition: &VerifiedRecursiveFunction) -> Vec<smt::Bool> {
@@ -603,7 +607,7 @@ mod tests {
                     let defs = defenv::DefEnv::from_ir(&ir);
                     let function = &ir.functions[0];
                     assert!(fn_verify::verify_single_fn_contract(function, &vctx, &defs).is_ok());
-                    register(function, &defs);
+                    register(function, &defs).expect("valid recursive test registration");
                     assert_eq!(
                         infer_fold_idempotence(function, &vctx, &defs).is_some(),
                         valid,
@@ -641,7 +645,8 @@ mod tests {
         register(
             ir.functions.iter().find(|f| f.name == "countup").unwrap(),
             &defs,
-        );
+        )
+        .expect("valid recursive test registration");
         clear_pending_unfolds();
         fn_verify::clear_lambda_axioms();
         let x = smt::int_var("arbitrary_input");
@@ -672,7 +677,8 @@ mod tests {
         let ir = lower_source_file("nested.ab", "fn f(n: int): int requires n >= 0 ensures result >= 0 decreases n { if n == 0 { 0 } else { f(n - 1) } }\nfn caller(n: int): int { f(n) }");
         let vctx = VerifyContext::from_ir(&ir);
         let defs = defenv::DefEnv::from_ir(&ir);
-        register(ir.functions.iter().find(|f| f.name == "f").unwrap(), &defs);
+        register(ir.functions.iter().find(|f| f.name == "f").unwrap(), &defs)
+            .expect("valid recursive test registration");
         let verified = defs.recursive_functions.borrow()["f"].clone();
         for in_domain in [true, false] {
             fn_verify::clear_lambda_axioms();
@@ -716,7 +722,7 @@ mod tests {
         let vctx = VerifyContext::from_ir(&ir);
         let defs = defenv::DefEnv::from_ir(&ir);
         let f = ir.functions.iter().find(|f| f.name == "f").unwrap();
-        register(f, &defs);
+        register(f, &defs).expect("valid recursive test registration");
         for in_domain in [true, false] {
             fn_verify::clear_lambda_axioms();
             let n = smt::int_var("n");

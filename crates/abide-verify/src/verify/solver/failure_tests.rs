@@ -1,0 +1,70 @@
+use super::*;
+
+fn session_controls<B: SolverBackend>() {
+    let ctx = B::context_new();
+    let solver = AbideSolver::<B>::new();
+    solver.set_timeout(234);
+    failure_probe::with_failure("timeout", || solver.set_timeout(987));
+    assert_eq!(solver.configured_timeout_ms(), Some(234));
+    assert!(matches!(
+        solver.check(),
+        SatResult::Error(BackendError {
+            operation: "timeout",
+            ..
+        })
+    ));
+
+    let solver = AbideSolver::<B>::new();
+    solver.push();
+    solver.assert(B::bool_const(&ctx, false));
+    assert_eq!(solver.check(), SatResult::Unsat);
+    failure_probe::with_failure("pop", || solver.pop());
+    // Neither a second pop nor a new timeout can revive a failed session.
+    solver.pop();
+    solver.set_timeout(50);
+    assert!(matches!(
+        solver.check(),
+        SatResult::Error(BackendError {
+            operation: "pop",
+            ..
+        })
+    ));
+    assert!(solver.try_get_model().is_err());
+
+    let solver = AbideSolver::<B>::new();
+    solver.pop();
+    assert!(matches!(
+        solver.check(),
+        SatResult::Error(BackendError {
+            operation: "pop",
+            ..
+        })
+    ));
+
+    let solver = AbideSolver::<B>::new();
+    solver.push();
+    solver.assert(B::bool_const(&ctx, false));
+    assert_eq!(solver.check(), SatResult::Unsat);
+    solver.pop();
+    assert_eq!(solver.check(), SatResult::Sat);
+    assert!(solver.try_get_model().unwrap().is_some());
+}
+
+#[test]
+fn backend_failed_pop_invalidates_reuse_and_timeout_metadata_is_transactional() {
+    session_controls::<Z3Backend>();
+    session_controls::<Cvc5Backend>();
+}
+
+#[test]
+fn backend_failure_scopes_do_not_leak_between_runs() {
+    let _outer = FailureScope::enter();
+    let solver = AbideSolver::<Z3Backend>::new();
+    failure_probe::with_failure("assert", || solver.assert(Z3Bool::from_bool(false)));
+    assert!(pending_error().is_some());
+    {
+        let _inner = FailureScope::enter();
+        assert!(pending_error().is_none());
+    }
+    assert_eq!(pending_error().unwrap().operation, "assert");
+}

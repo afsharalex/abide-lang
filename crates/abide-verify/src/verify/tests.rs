@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 // - witness_replay: replayable operational counterexample evidence.
 // Future mechanical slices should follow feature boundaries such as
 // explicit_state, collections, theorem_dispatch, temporal, and solver_selection.
+mod backend_failures;
 mod explicit_routing;
 mod proof_scopes;
 mod quantified_liveness;
@@ -11638,7 +11639,8 @@ fn theorem_step_obligation_finds_confirm_order_countermodel() {
     let vctx = VerifyContext::from_ir(&ir);
     let defs = defenv::DefEnv::from_ir(&ir);
     let scope = HashMap::from([("Order".to_owned(), 2_usize)]);
-    let pool = create_slot_pool_with_systems(&ir.entities, &scope, 1, &ir.systems);
+    let pool = create_slot_pool_with_systems(&ir.entities, &scope, 1, &ir.systems)
+        .expect("valid test encoding");
     let property = IRExpr::Forall {
         var: "o".to_owned(),
         domain: IRType::Entity {
@@ -11699,7 +11701,7 @@ fn theorem_step_obligation_finds_confirm_order_countermodel() {
     )
     .expect("transition");
     let solver = AbideSolver::new();
-    for constraint in domain_constraints(&pool, &vctx, &ir.entities) {
+    for constraint in domain_constraints(&pool, &vctx, &ir.entities).expect("valid test encoding") {
         solver.assert(&constraint);
     }
     solver.assert(&prop_t0);
@@ -21290,7 +21292,8 @@ fn temporal_monitor_saved_fields_have_the_pool_field_sorts() {
         transition::TransitionVerifyObligation::for_verify(&ir, &vctx, &ir.verifies[0], &defs)
             .unwrap();
     let pool =
-        harness::create_slot_pool(&ir.entities, &HashMap::from([("Queue".to_owned(), 1)]), 1);
+        harness::create_slot_pool(&ir.entities, &HashMap::from([("Queue".to_owned(), 1)]), 1)
+            .expect("valid test encoding");
     let saved = liveness_saved_state(&pool, obligation.system(), "test").unwrap();
     for (entity, slot, field, value) in &saved.fields {
         let original = pool.field_at(entity, *slot, field, 0).unwrap();
@@ -26560,7 +26563,7 @@ fn lasso_encoding_rejects_empty_buchi_automaton() {
     let ir = lower_source_file("empty_module.ab", "module M\n");
     let vctx = VerifyContext::from_ir(&ir);
     let defs = defenv::DefEnv::empty();
-    let pool = harness::create_slot_pool(&[], &HashMap::new(), 0);
+    let pool = harness::create_slot_pool(&[], &HashMap::new(), 0).expect("valid test encoding");
     let pctx = property::PropertyCtx::new();
 
     // 130 distinct atoms -> the closure caps the Büchi automaton to empty.

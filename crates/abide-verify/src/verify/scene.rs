@@ -171,6 +171,7 @@ fn scene_solver_result(
             span: None,
             file: None,
         },
+        SatResult::Error(error) => super::backend_failure_result(&scene.name, &error),
         SatResult::Unknown(reason) => VerificationResult::SceneUnknown {
             name: scene.name.clone(),
             category: match reason.as_str() {
@@ -836,12 +837,15 @@ pub(super) fn check_scene_block(
         Ok(scope) => scope,
         Err(result) => return *result,
     };
-    let pool = create_slot_pool_with_systems(
+    let pool = match create_slot_pool_with_systems(
         &scope.relevant_entities,
         &scope.scope,
         scope.bound,
         &scope.relevant_systems,
-    );
+    ) {
+        Ok(pool) => pool,
+        Err(reason) => return super::encoding_failure_result(&scene.name, reason),
+    };
     if let Err(result) = validate_scene_givens(scene, defs) {
         return *result;
     }
@@ -881,7 +885,11 @@ pub(super) fn check_scene_block(
                 );
             };
             solver.set_timeout(timeout);
-            assert_scene_domain_constraints(&pool, vctx, &scope.relevant_entities, &solver);
+            if let Err(reason) =
+                assert_scene_domain_constraints(&pool, vctx, &scope.relevant_entities, &solver)
+            {
+                return super::encoding_failure_result(&scene.name, reason);
+            }
 
             let mut bindings = match encode_scene_initial_state(
                 &SceneInitCtx {
@@ -1024,7 +1032,7 @@ pub(super) fn check_scene_block(
                     let elapsed = elapsed_ms(&start);
                     scene_solver_result(scene, result, elapsed, evidence)
                 }
-                result @ (SatResult::Unsat | SatResult::Unknown(_)) => {
+                result @ (SatResult::Unsat | SatResult::Unknown(_) | SatResult::Error(_)) => {
                     let elapsed = elapsed_ms(&start);
                     scene_solver_result(scene, result, elapsed, None)
                 }
@@ -1222,10 +1230,11 @@ fn assert_scene_domain_constraints(
     vctx: &VerifyContext,
     relevant_entities: &[IREntity],
     solver: &AbideSolver,
-) {
-    for constraint in domain_constraints(pool, vctx, relevant_entities) {
+) -> Result<(), String> {
+    for constraint in domain_constraints(pool, vctx, relevant_entities)? {
         solver.assert(&constraint);
     }
+    solver.status().map_err(String::from)
 }
 
 fn scene_store_ranges(scene: &IRScene) -> SceneStores {
@@ -2820,7 +2829,8 @@ mod tests {
             &HashMap::from([("Log".to_owned(), 1)]),
             1,
             &ir.systems,
-        );
+        )
+        .expect("valid test encoding");
         let vctx = VerifyContext::from_ir(&ir);
         let defs = defenv::DefEnv::from_ir(&ir);
         let solver = AbideSolver::new();
@@ -3026,7 +3036,8 @@ mod tests {
             &HashMap::from([("Item".to_owned(), 1)]),
             1,
             &[],
-        );
+        )
+        .expect("valid test encoding");
         let vctx = VerifyContext::from_ir(&ir);
         let defs = defenv::DefEnv::from_ir(&ir);
         let solver = AbideSolver::new();
@@ -3065,7 +3076,8 @@ mod tests {
             &HashMap::from([("Item".to_owned(), 2)]),
             1,
             &[],
-        );
+        )
+        .expect("valid test encoding");
         let vctx = VerifyContext::from_ir(&ir);
         let defs = defenv::DefEnv::from_ir(&ir);
         let solver = AbideSolver::new();
@@ -3134,7 +3146,8 @@ mod tests {
                 &HashMap::from([("Item".to_owned(), 1)]),
                 1,
                 &[],
-            );
+            )
+            .expect("valid test encoding");
             let vctx = VerifyContext::from_ir(&ir);
             let defs = defenv::DefEnv::from_ir(&ir);
             let solver = AbideSolver::new();
@@ -3756,7 +3769,8 @@ mod tests {
             &HashMap::from([("Copy".to_owned(), 1)]),
             1,
             &[],
-        );
+        )
+        .expect("valid test encoding");
         let action = IRSystemAction {
             name: "checkout".to_owned(),
             params: vec![crate::ir::types::IRTransParam {
@@ -3815,7 +3829,8 @@ mod tests {
         let ir = empty_ir();
         let vctx = VerifyContext::from_ir(&ir);
         let defs = defenv::DefEnv::from_ir(&ir);
-        let pool = create_slot_pool_with_systems(&[], &HashMap::new(), 1, &[]);
+        let pool = create_slot_pool_with_systems(&[], &HashMap::new(), 1, &[])
+            .expect("valid test encoding");
         let action = IRSystemAction {
             name: "set_one".to_owned(),
             params: vec![crate::ir::types::IRTransParam {

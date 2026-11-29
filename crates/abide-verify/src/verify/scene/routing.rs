@@ -620,7 +620,8 @@ scene selected {
             &HashMap::from([("Item".to_owned(), 2)]),
             1,
             &ir.systems,
-        );
+        )
+        .expect("valid test encoding");
         let vctx = super::super::VerifyContext::from_ir(&ir);
         let defs = super::super::defenv::DefEnv::from_ir(&ir);
         for (source_active, source_value, step, expected) in [
@@ -724,7 +725,8 @@ system Items(target: Store<Item>) {
             &HashMap::from([("Item".to_owned(), 2)]),
             1,
             &ir.systems,
-        );
+        )
+        .expect("valid test encoding");
         let vctx = super::super::VerifyContext::from_ir(&ir);
         let defs = super::super::defenv::DefEnv::from_ir(&ir);
         let property = super::super::PropertyCtx::new().with_store_ranges(HashMap::from([(
@@ -836,7 +838,8 @@ scene selected {
             &std::collections::HashMap::from([("Item".to_owned(), 3)]),
             1,
             &[],
-        );
+        )
+        .expect("valid test encoding");
         for selected in [0, 1, 2] {
             let solver = AbideSolver::new();
             solver.assert(restrict_activation_to_store(&pool, "Item", 1..2, 0));
@@ -994,7 +997,8 @@ system Items(items: Store<Item>, audits: Store<Audit>) {
             &HashMap::from([("Item".to_owned(), 1), ("Audit".to_owned(), 1)]),
             1,
             &ir.systems,
-        );
+        )
+        .expect("valid test encoding");
         let vctx = super::super::VerifyContext::from_ir(&ir);
         let defs = super::super::defenv::DefEnv::from_ir(&ir);
         let property = super::super::PropertyCtx::new().with_store_ranges(
@@ -1120,7 +1124,8 @@ scene selected {
             &HashMap::from([("Item".to_owned(), 2), ("Marker".to_owned(), 1)]),
             1,
             &ir.systems,
-        );
+        )
+        .expect("valid test encoding");
         let vctx = super::super::VerifyContext::from_ir(&ir);
         let defs = super::super::defenv::DefEnv::from_ir(&ir);
         for (done, expected) in [(true, SatResult::Sat), (false, SatResult::Unsat)] {
@@ -1209,7 +1214,8 @@ scene selected {
             &HashMap::from([("Item".to_owned(), 4)]),
             1,
             &ir.systems,
-        );
+        )
+        .expect("valid test encoding");
         let vctx = super::super::VerifyContext::from_ir(&ir);
         let defs = super::super::defenv::DefEnv::from_ir(&ir);
         for (after, expected) in [

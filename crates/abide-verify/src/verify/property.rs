@@ -177,16 +177,18 @@ fn finite_domain_values_with_payloads(
     finite_domain_values(domain).or_else(|| finite_payload_enum_values(vctx, domain))
 }
 
-fn ir_type_to_prop_sort(vctx: &VerifyContext, ty: &IRType) -> smt::Sort {
-    match ty {
-        IRType::Enum { name, .. } => vctx
-            .adt_sorts
-            .get(name)
-            .map(|sort| sort.sort())
-            .unwrap_or_else(|| smt::ir_type_to_sort(ty)),
-        IRType::Refinement { base, .. } => ir_type_to_prop_sort(vctx, base),
-        _ => smt::ir_type_to_sort(ty),
-    }
+fn ir_type_to_prop_sort(vctx: &VerifyContext, ty: &IRType) -> Result<smt::Sort, String> {
+    Ok({
+        match ty {
+            IRType::Enum { name, .. } => vctx
+                .adt_sorts
+                .get(name)
+                .map(|sort| Ok(sort.sort()))
+                .unwrap_or_else(|| smt::ir_type_to_sort(ty))?,
+            IRType::Refinement { base, .. } => ir_type_to_prop_sort(vctx, base)?,
+            _ => smt::ir_type_to_sort(ty)?,
+        }
+    })
 }
 
 fn finite_payload_enum_values(vctx: &VerifyContext, domain: &IRType) -> Option<Vec<SmtValue>> {
@@ -3566,7 +3568,7 @@ fn encode_prop_set_lit_value(
         IRType::Set { element } => element.as_ref(),
         _ => return Err(format!("SetLit with non-Set type: {ty:?}")),
     };
-    let elem_sort = ir_type_to_prop_sort(enc.vctx, elem_ty);
+    let elem_sort = ir_type_to_prop_sort(enc.vctx, elem_ty)?;
     let false_val = smt::bool_val(false).to_dynamic();
     let true_val = smt::bool_val(true).to_dynamic();
     let mut arr = smt::const_array(&elem_sort, &false_val);
@@ -3864,7 +3866,7 @@ fn empty_set_comp_array(vctx: &VerifyContext, ty: &IRType) -> Result<smt::Array,
     let IRType::Set { element } = ty else {
         return Err(format!("SetComp with non-Set result type: {ty:?}"));
     };
-    let result_elem_sort = ir_type_to_prop_sort(vctx, element);
+    let result_elem_sort = ir_type_to_prop_sort(vctx, element)?;
     let false_val = smt::bool_val(false).to_dynamic();
     Ok(smt::const_array(&result_elem_sort, &false_val))
 }
@@ -3875,7 +3877,7 @@ fn entity_set_comp_sort(
     ty: &IRType,
 ) -> Result<smt::Sort, String> {
     match (projection, ty) {
-        (Some(_), IRType::Set { element }) => Ok(ir_type_to_prop_sort(vctx, element)),
+        (Some(_), IRType::Set { element }) => Ok(ir_type_to_prop_sort(vctx, element)?),
         (Some(_), _) => Err(format!(
             "projection SetComp with non-Set result type: {ty:?}"
         )),
@@ -4755,7 +4757,7 @@ mod tests {
 
     fn empty_pool() -> SlotPool {
         let scopes = HashMap::new();
-        create_slot_pool(&[], &scopes, 0)
+        create_slot_pool(&[], &scopes, 0).expect("empty test pool")
     }
 
     fn make_order_entity() -> IREntity {
@@ -4784,7 +4786,8 @@ mod tests {
         };
         let vctx = VerifyContext::from_ir(&ir);
         let defs = defenv::DefEnv::from_ir(&ir);
-        let pool = create_slot_pool(&[entity], &HashMap::from([("Order".to_owned(), 2)]), 0);
+        let pool = create_slot_pool(&[entity], &HashMap::from([("Order".to_owned(), 2)]), 0)
+            .expect("valid test encoding");
         let ctx = PropertyCtx::new().with_binding("known", "Order", 1);
         let receiver = |name: &str| IRExpr::Var {
             name: name.to_owned(),
@@ -5062,7 +5065,8 @@ mod tests {
             std::slice::from_ref(&entity),
             &HashMap::from([("Flag".to_owned(), 1_usize)]),
             1,
-        );
+        )
+        .expect("valid test encoding");
         let ctx = PropertyCtx::new().with_binding("flag", "Flag", 0);
         let nested_always = IRExpr::Always {
             body: Box::new(IRExpr::Var {
@@ -5913,7 +5917,7 @@ mod tests {
         let defs = defenv::DefEnv::from_ir(&ir);
         let mut scopes = HashMap::new();
         scopes.insert("Order".to_owned(), 2usize);
-        let pool = create_slot_pool(&[entity], &scopes, 0);
+        let pool = create_slot_pool(&[entity], &scopes, 0).expect("valid test encoding");
         let ctx = PropertyCtx::new();
 
         let eq_one = |name: &str| IRExpr::BinOp {
@@ -6563,7 +6567,7 @@ mod tests {
     fn encode_prop_expr_with_ctx_supports_entity_choose_in_setcomp_projection() {
         let order = make_order_entity();
         let scopes = HashMap::from([("Order".to_owned(), 1usize)]);
-        let pool = create_slot_pool(&[order], &scopes, 0);
+        let pool = create_slot_pool(&[order], &scopes, 0).expect("valid test encoding");
         let ir = empty_ir();
         let vctx = VerifyContext::from_ir(&ir);
         let defs = defenv::DefEnv::from_ir(&ir);
@@ -6673,7 +6677,7 @@ mod tests {
     fn encode_prop_expr_with_ctx_counts_entity_choose_projection_cardinality() {
         let order = make_order_entity();
         let scopes = HashMap::from([("Order".to_owned(), 1usize)]);
-        let pool = create_slot_pool(&[order], &scopes, 0);
+        let pool = create_slot_pool(&[order], &scopes, 0).expect("valid test encoding");
         let ir = empty_ir();
         let vctx = VerifyContext::from_ir(&ir);
         let defs = defenv::DefEnv::from_ir(&ir);
@@ -7104,7 +7108,7 @@ mod tests {
         let defs = defenv::DefEnv::from_ir(&ir);
         let mut scopes = HashMap::new();
         scopes.insert("Order".to_owned(), 2usize);
-        let pool = create_slot_pool(&[entity], &scopes, 0);
+        let pool = create_slot_pool(&[entity], &scopes, 0).expect("valid test encoding");
         let ctx = PropertyCtx::new();
         let projected = IRExpr::SetComp {
             var: "o".to_owned(),
@@ -7248,7 +7252,7 @@ mod tests {
         let defs = defenv::DefEnv::from_ir(&ir);
         let mut scopes = HashMap::new();
         scopes.insert("Order".to_owned(), 2usize);
-        let pool = create_slot_pool(&[entity], &scopes, 0);
+        let pool = create_slot_pool(&[entity], &scopes, 0).expect("valid test encoding");
         let mut ranges = HashMap::new();
         ranges.insert(
             "orders".to_owned(),
@@ -7382,7 +7386,7 @@ mod tests {
         let defs = defenv::DefEnv::from_ir(&ir);
         let mut scopes = HashMap::new();
         scopes.insert("Order".to_owned(), 2usize);
-        let pool = create_slot_pool(&[entity], &scopes, 0);
+        let pool = create_slot_pool(&[entity], &scopes, 0).expect("valid test encoding");
         let mut ranges = HashMap::new();
         ranges.insert(
             "pending".to_owned(),
@@ -7715,7 +7719,8 @@ mod tests {
             std::slice::from_ref(&entity),
             &HashMap::from([("Order".to_owned(), 1_usize)]),
             0,
-        );
+        )
+        .expect("valid test encoding");
         let ctx = PropertyCtx::new().with_store_ranges(HashMap::from([(
             "orders".to_owned(),
             crate::verify::scope::VerifyStoreRange {
@@ -7818,7 +7823,7 @@ mod tests {
         let defs = defenv::DefEnv::from_ir(&ir);
         let mut scopes = HashMap::new();
         scopes.insert("Order".to_owned(), 2usize);
-        let pool = create_slot_pool(&[entity], &scopes, 0);
+        let pool = create_slot_pool(&[entity], &scopes, 0).expect("valid test encoding");
         let ctx = PropertyCtx::new();
 
         let make_quantifier = |kind: &str, var: &str, domain: IRType| match kind {

@@ -298,15 +298,15 @@ mod tests {
     #[test]
     fn fresh_smt_value_covers_scalar_and_dynamic_types() {
         assert!(matches!(
-            fresh_smt_value("b", &IRType::Bool),
+            fresh_smt_value("b", &IRType::Bool).expect("valid test encoding"),
             SmtValue::Bool(_)
         ));
         assert!(matches!(
-            fresh_smt_value("i", &IRType::Int),
+            fresh_smt_value("i", &IRType::Int).expect("valid test encoding"),
             SmtValue::Int(_)
         ));
         assert!(matches!(
-            fresh_smt_value("r", &IRType::Real),
+            fresh_smt_value("r", &IRType::Real).expect("valid test encoding"),
             SmtValue::Real(_)
         ));
         assert!(matches!(
@@ -316,7 +316,8 @@ mod tests {
                     key: Box::new(IRType::Int),
                     value: Box::new(IRType::Int),
                 }
-            ),
+            )
+            .expect("valid test encoding"),
             SmtValue::Array(_)
         ));
     }
@@ -329,7 +330,8 @@ mod tests {
             std::slice::from_ref(&entity),
             &HashMap::from([(entity.name.clone(), 1_usize)]),
             1,
-        );
+        )
+        .expect("valid test encoding");
         let entity_param_types = HashMap::new();
         let store_param_types = HashMap::new();
         let ctx = SlotEncodeCtx {
@@ -494,7 +496,8 @@ mod tests {
             std::slice::from_ref(&entity),
             &HashMap::from([(entity.name.clone(), 2_usize)]),
             1,
-        );
+        )
+        .expect("valid test encoding");
         let params = HashMap::from([("o.total".to_owned(), smt::int_val(1))]);
 
         let (expr_formulas, expr_touched, _) = nested::try_encode_nested_op(
@@ -587,7 +590,8 @@ mod tests {
             std::slice::from_ref(&entity),
             &HashMap::from([(entity.name.clone(), 2_usize)]),
             1,
-        );
+        )
+        .expect("valid test encoding");
         let params = HashMap::from([("o.total".to_owned(), smt::int_val(1))]);
 
         let direct_apply = IRAction::Apply {
@@ -700,7 +704,8 @@ mod tests {
             std::slice::from_ref(&entity),
             &HashMap::from([(entity.name.clone(), 1_usize)]),
             1,
-        );
+        )
+        .expect("valid test encoding");
         let params = HashMap::new();
         let missing = IRAction::CrossCall {
             system: "Missing".to_owned(),
@@ -938,7 +943,8 @@ mod tests {
             std::slice::from_ref(&entity),
             &HashMap::from([(entity.name.clone(), 1)]),
             1,
-        );
+        )
+        .expect("valid test encoding");
         let (formula, _) = try_encode_step_inner(
             &pool,
             &vctx,
@@ -1012,7 +1018,8 @@ mod tests {
             std::slice::from_ref(&entity),
             &HashMap::from([(entity.name.clone(), 1_usize)]),
             1,
-        );
+        )
+        .expect("valid test encoding");
 
         let (formula, touched) = try_encode_step_inner(
             &pool,
@@ -1211,7 +1218,8 @@ mod tests {
                 ("Marker".to_owned(), 1_usize),
             ]),
             1,
-        );
+        )
+        .expect("valid test encoding");
 
         let (formula, _touched) = try_encode_step_inner(
             &pool,
@@ -1326,7 +1334,8 @@ mod tests {
             std::slice::from_ref(&entity),
             &HashMap::from([(entity.name.clone(), 1_usize)]),
             1,
-        );
+        )
+        .expect("valid test encoding");
         let systems = vec![relay.clone(), decision];
         let (formula, touched) = try_encode_step_inner(
             &pool,
@@ -1404,7 +1413,8 @@ mod tests {
             std::slice::from_ref(&entity),
             &HashMap::from([(entity.name.clone(), 1_usize)]),
             1,
-        );
+        )
+        .expect("valid test encoding");
         let systems = vec![relay.clone(), decision];
         let enabled = super::super::try_encode_step_enabled(
             &pool,
@@ -1482,7 +1492,8 @@ mod tests {
             std::slice::from_ref(&entity),
             &HashMap::from([(entity.name.clone(), 1_usize)]),
             1,
-        );
+        )
+        .expect("valid test encoding");
         let systems = vec![relay.clone(), decision];
         let err = try_encode_step_inner(
             &pool,
@@ -1521,7 +1532,8 @@ mod tests {
             std::slice::from_ref(&entity),
             &HashMap::from([(entity.name.clone(), 1_usize)]),
             1,
-        );
+        )
+        .expect("valid test encoding");
         let err = try_encode_step_inner(
             &pool,
             &vctx,
@@ -1591,7 +1603,8 @@ mod tests {
             std::slice::from_ref(&entity),
             &HashMap::from([(entity.name.clone(), 1_usize)]),
             1,
-        );
+        )
+        .expect("valid test encoding");
         let systems = vec![relay.clone(), decision];
         let (formula, _) = try_encode_step_inner(
             &pool,
@@ -1643,7 +1656,8 @@ mod tests {
             std::slice::from_ref(&entity),
             &HashMap::from([(entity.name.clone(), 1_usize)]),
             1,
-        );
+        )
+        .expect("valid test encoding");
         let systems = vec![relay.clone(), decision];
         let err = try_encode_step_inner(
             &pool,

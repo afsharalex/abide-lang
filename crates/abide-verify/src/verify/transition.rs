@@ -1066,7 +1066,7 @@ impl<'a> TransitionSmtEncoding<'a> {
             system.slots_per_entity(),
             steps,
             system.relevant_systems(),
-        )
+        )?
         .with_scheduled_systems(system.selected_system_names());
         let initial_bindings =
             allocate_initial_activations(system.store_ranges(), system.activations())?;
@@ -1124,7 +1124,7 @@ impl<'a> TransitionSmtEncoding<'a> {
             Vec::new()
         };
         let mut domain_constraints =
-            domain_constraints(&pool, system.vctx, system.relevant_entities());
+            domain_constraints(&pool, system.vctx, system.relevant_entities())?;
         domain_constraints.extend(try_extern_assume_expr_constraints(
             &pool,
             system.vctx,

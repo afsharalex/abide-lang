@@ -562,6 +562,7 @@ pub enum VerificationErrorCategory {
     Timeout,
     #[default]
     SolverUnknown,
+    BackendFailure,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -2057,7 +2058,10 @@ where
     F: FnOnce() -> VerificationResult,
 {
     match panic::catch_unwind(AssertUnwindSafe(f)) {
-        Ok(result) => result,
+        Ok(result) => match solver::pending_error() {
+            Some(error) => backend_failure_result(name, &error).with_source(span, file),
+            None => result,
+        },
         Err(payload) => VerificationResult::VerificationError {
             name: name.to_owned(),
             category: VerificationErrorCategory::Internal,
@@ -2068,6 +2072,35 @@ where
             span,
             file,
         },
+    }
+}
+
+fn encoding_failure_result(name: &str, reason: String) -> VerificationResult {
+    if let Some(error) = solver::pending_error() {
+        return backend_failure_result(name, &error);
+    }
+    VerificationResult::VerificationError {
+        name: name.into(),
+        category: VerificationErrorCategory::Internal,
+        phase: VerificationPhase::Verification,
+        backend: solver_label(active_solver_family()).into(),
+        reason,
+        completed_results: vec![],
+        span: None,
+        file: None,
+    }
+}
+
+fn backend_failure_result(name: &str, error: &solver::BackendError) -> VerificationResult {
+    VerificationResult::VerificationError {
+        name: name.to_owned(),
+        category: VerificationErrorCategory::BackendFailure,
+        phase: VerificationPhase::Solver,
+        backend: solver_label(error.backend).to_owned(),
+        reason: error.to_string(),
+        completed_results: Vec::new(),
+        span: None,
+        file: None,
     }
 }
 
@@ -2471,7 +2504,22 @@ pub fn verify_function_contracts_only(
 
     match panic::catch_unwind(AssertUnwindSafe(|| {
         let mut event_sink = ignore_verification_stream_event;
-        let mut run = VerifyAllRun::new(ir, config, solver_family, solver_family, &mut event_sink);
+        let _failures = solver::FailureScope::enter();
+        let mut run =
+            match VerifyAllRun::new(ir, config, solver_family, solver_family, &mut event_sink) {
+                Ok(run) => run,
+                Err(reason) => {
+                    return vec![match solver::pending_error() {
+                        Some(error) => backend_failure_result("verification_context", &error),
+                        None => VerificationResult::Unprovable {
+                            name: "verification_context".into(),
+                            hint: reason,
+                            span: None,
+                            file: None,
+                        },
+                    }]
+                }
+            };
         run.verify_function_contracts();
         run.finish()
     })) {
@@ -2519,7 +2567,22 @@ pub fn verify_proof_obligations_only(
 
     match panic::catch_unwind(AssertUnwindSafe(|| {
         let mut event_sink = ignore_verification_stream_event;
-        let mut run = VerifyAllRun::new(ir, config, solver_family, solver_family, &mut event_sink);
+        let _failures = solver::FailureScope::enter();
+        let mut run =
+            match VerifyAllRun::new(ir, config, solver_family, solver_family, &mut event_sink) {
+                Ok(run) => run,
+                Err(reason) => {
+                    return vec![match solver::pending_error() {
+                        Some(error) => backend_failure_result("verification_context", &error),
+                        None => VerificationResult::Unprovable {
+                            name: "verification_context".into(),
+                            hint: reason,
+                            span: None,
+                            file: None,
+                        },
+                    }]
+                }
+            };
         run.verify_lemmas();
         run.verify_theorems();
         run.finish()
@@ -2593,7 +2656,27 @@ fn verify_all_single_impl(
         emit_stream_result(event_sink, &result);
         return vec![result];
     }
-    VerifyAllRun::new(ir, config, solver_family, scene_solver_family, event_sink).run()
+    let _failures = solver::FailureScope::enter();
+    match VerifyAllRun::new(ir, config, solver_family, scene_solver_family, event_sink) {
+        Ok(run) => run.run(),
+        Err(reason) => {
+            let result = match solver::pending_error() {
+                Some(error) => backend_failure_result("verification_context", &error),
+                None => VerificationResult::VerificationError {
+                    name: "verification_context".into(),
+                    category: VerificationErrorCategory::Internal,
+                    phase: VerificationPhase::Verification,
+                    backend: solver_label(solver_family).into(),
+                    reason,
+                    completed_results: vec![],
+                    span: None,
+                    file: None,
+                },
+            };
+            emit_stream_result(event_sink, &result);
+            vec![result]
+        }
+    }
 }
 
 struct VerifyAllRun<'a, 'e> {
@@ -2616,19 +2699,19 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
         solver_family: SolverFamily,
         scene_solver_family: SolverFamily,
         event_sink: &'e mut dyn FnMut(&VerificationStreamEvent),
-    ) -> Self {
-        Self {
+    ) -> Result<Self, String> {
+        Ok(Self {
             ir,
             config,
             solver_family,
             scene_solver_family,
-            vctx: context::VerifyContext::from_ir(ir),
+            vctx: context::VerifyContext::try_from_ir(ir)?,
             defs: defenv::DefEnv::from_ir(ir),
             deadline: verification_deadline(config),
             results: Vec::new(),
             axiom_assumptions: build_axiom_assumptions(&ir.axioms),
             event_sink,
-        }
+        })
     }
 
     fn run(mut self) -> Vec<VerificationResult> {
@@ -2644,11 +2727,29 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
         self.finish()
     }
 
-    fn finish(self) -> Vec<VerificationResult> {
+    fn finish(mut self) -> Vec<VerificationResult> {
+        if let Some(error) = solver::pending_error() {
+            if !self.results.iter().any(|result| {
+                matches!(
+                    result,
+                    VerificationResult::VerificationError {
+                        category: VerificationErrorCategory::BackendFailure,
+                        ..
+                    }
+                )
+            }) {
+                self.push_result(backend_failure_result("verification", &error));
+            }
+        }
         self.results
     }
 
     fn push_result(&mut self, result: VerificationResult) {
+        let result = match solver::pending_error() {
+            Some(error) => backend_failure_result(result.name(), &error)
+                .with_source(result.span(), result.file().map(str::to_owned)),
+            None => result,
+        };
         let result = result.with_axioms(&self.axiom_assumptions);
         emit_stream_result(self.event_sink, &result);
         self.results.push(result);
@@ -2660,6 +2761,9 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
         span: Option<crate::span::Span>,
         file: Option<String>,
     ) -> Option<VerifyConfig> {
+        if solver::pending_error().is_some() {
+            return None;
+        }
         let Some(effective_config) = clamp_config_to_deadline(self.config, self.deadline) else {
             self.push_result(VerificationResult::Unprovable {
                 name: name.to_owned(),
@@ -2725,6 +2829,9 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
         span: Option<crate::span::Span>,
         file: Option<String>,
     ) -> Option<VerifyConfig> {
+        if solver::pending_error().is_some() {
+            return None;
+        }
         let Some(effective_config) = clamp_config_to_deadline(self.config, self.deadline) else {
             if selected {
                 self.push_result(VerificationResult::Unprovable {
@@ -2902,6 +3009,11 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
                 &config,
                 self.deadline,
                 &mut |result| {
+                    let result = match solver::pending_error() {
+                        Some(error) => backend_failure_result(result.name(), &error)
+                            .with_source(result.span(), result.file().map(str::to_owned)),
+                        None => result,
+                    };
                     emit_stream_result(event_sink, &result);
                     results.push(result);
                 },
@@ -2933,7 +3045,9 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
         self.results.iter().any(|result| {
             matches!(
                 result,
-                VerificationResult::FnContractFailed { .. } | VerificationResult::Unprovable { .. }
+                VerificationResult::FnContractFailed { .. }
+                    | VerificationResult::Unprovable { .. }
+                    | VerificationResult::VerificationError { .. }
             )
         })
     }
@@ -3318,6 +3432,7 @@ fn check_for_deadlock(
                 file: None,
             })
         }
+        SatResult::Error(error) => Some(backend_failure_result("initial_state", &error)),
         SatResult::Sat | SatResult::Unknown(_) => None,
     }
 }
@@ -3376,6 +3491,7 @@ fn find_deadlock_step(ctx: DeadlockProbeCtx<'_>) -> Result<Option<DeadlockProbeO
         solver.assert(smt::bool_not(&has_successor));
         match solver.check() {
             SatResult::Unsat => continue,
+            SatResult::Error(error) => return Err(error.to_string()),
             SatResult::Unknown(reason) => {
                 return Err(format!(
                     "symbolic deadlock probe was inconclusive: {reason}"
@@ -3433,12 +3549,12 @@ fn record_verify_assert_precondition_obligations(
     vctx: &VerifyContext,
     defs: &defenv::DefEnv,
     verify_block: &IRVerify,
-) {
+) -> Result<(), String> {
     let (scope, system_names, bound, store_ranges) = compute_verify_scope(ir, verify_block);
     let (relevant_entities, relevant_systems) = select_verify_relevant(ir, &scope, &system_names);
     let pool_bound = bound.max(1);
     let pool =
-        create_slot_pool_with_systems(&relevant_entities, &scope, pool_bound, &relevant_systems);
+        create_slot_pool_with_systems(&relevant_entities, &scope, pool_bound, &relevant_systems)?;
 
     for assert_expr in &verify_block.asserts {
         let _ = encode_property_at_step(
@@ -3451,6 +3567,7 @@ fn record_verify_assert_precondition_obligations(
             &relevant_systems,
         );
     }
+    Ok(())
 }
 
 /// Check a verify block using tiered dispatch ():
@@ -3563,7 +3680,11 @@ fn check_verify_block_tiered(
         .is_some_and(transition::TransitionVerifyObligation::has_liveness);
 
     clear_prop_div_obligations();
-    record_verify_assert_precondition_obligations(ir, vctx, defs, effective_block);
+    if let Err(reason) =
+        record_verify_assert_precondition_obligations(ir, vctx, defs, effective_block)
+    {
+        return encoding_failure_result(&effective_block.name, reason);
+    }
 
     // Well-definedness: surface a reachable integer div-by-zero before any proof
     // technique runs, so it cannot be silently absorbed or proved around. Only
@@ -4024,6 +4145,7 @@ fn check_static_verify_assertions(
             span: verify_block.span,
             file: verify_block.file.clone(),
         },
+        SatResult::Error(error) => backend_failure_result(&verify_block.name, &error),
         SatResult::Unknown(reason) => VerificationResult::Unprovable {
             name: verify_block.name.clone(),
             hint: format!("static verify assertion check was inconclusive: {reason}"),
@@ -4208,7 +4330,11 @@ fn try_induction_on_verify(
         return None;
     }
 
-    if !prove_induction_base(safety, vctx, defs, config)? {
+    let base = match prove_induction_base(safety, vctx, defs, config) {
+        Ok(result) => result?,
+        Err(reason) => return Some(encoding_failure_result("induction_base", reason)),
+    };
+    if !base {
         return None;
     }
     if !prove_induction_step(safety, vctx, defs, config)? {
@@ -4255,46 +4381,49 @@ fn prove_induction_base(
     vctx: &VerifyContext,
     defs: &defenv::DefEnv,
     config: &VerifyConfig,
-) -> Option<bool> {
+) -> Result<Option<bool>, String> {
     let system = safety.system();
     let pool = create_slot_pool_with_systems(
         system.relevant_entities(),
         system.slots_per_entity(),
         0,
         system.relevant_systems(),
-    );
-    let solver = induction_solver(config);
-    let initial_bindings =
-        allocate_initial_activations(system.store_ranges(), system.activations()).ok()?;
-    let initial_active_slots = initial_active_slots_with_store_ranges(
-        &initial_bindings.active_slots,
-        system.store_ranges(),
-    );
-    for c in initial_state_constraints_with_store_ranges(
-        &pool,
-        &initial_bindings.active_slots,
-        system.store_ranges(),
-    ) {
-        solver.assert(&c);
-    }
-    for c in try_entity_field_initial_constraints(
-        &pool,
-        vctx,
-        system.relevant_entities(),
-        &initial_active_slots,
-    )
-    .ok()?
-    {
-        solver.assert(&c);
-    }
-    for c in store_active_cardinality_constraints(&pool, system.store_ranges()) {
-        solver.assert(&c);
-    }
-    for c in domain_constraints(&pool, vctx, system.relevant_entities()) {
-        solver.assert(&c);
-    }
-    assert_negated_induction_properties(&solver, &pool, safety, vctx, defs, 0)?;
-    Some(matches!(solver.check(), SatResult::Unsat))
+    )?;
+    let domains = domain_constraints(&pool, vctx, system.relevant_entities())?;
+    Ok((|| {
+        let solver = induction_solver(config);
+        let initial_bindings =
+            allocate_initial_activations(system.store_ranges(), system.activations()).ok()?;
+        let initial_active_slots = initial_active_slots_with_store_ranges(
+            &initial_bindings.active_slots,
+            system.store_ranges(),
+        );
+        for c in initial_state_constraints_with_store_ranges(
+            &pool,
+            &initial_bindings.active_slots,
+            system.store_ranges(),
+        ) {
+            solver.assert(&c);
+        }
+        for c in try_entity_field_initial_constraints(
+            &pool,
+            vctx,
+            system.relevant_entities(),
+            &initial_active_slots,
+        )
+        .ok()?
+        {
+            solver.assert(&c);
+        }
+        for c in store_active_cardinality_constraints(&pool, system.store_ranges()) {
+            solver.assert(&c);
+        }
+        for c in domains {
+            solver.assert(&c);
+        }
+        assert_negated_induction_properties(&solver, &pool, safety, vctx, defs, 0)?;
+        Some(matches!(solver.check(), SatResult::Unsat))
+    })())
 }
 
 fn prove_induction_step(
@@ -4886,6 +5015,7 @@ fn revalidate_sygus_invariant_via_z3(
             SatResult::Sat => Err(format!(
                 "synthesized invariant failed independent Z3/IR {obligation} revalidation"
             )),
+            SatResult::Error(error) => Err(error.to_string()),
             SatResult::Unknown(why) => Err(format!(
                 "independent Z3/IR {obligation} revalidation was inconclusive: {why}"
             )),
@@ -5061,6 +5191,7 @@ fn revalidate_pooled_sygus_invariant_via_z3(
             SatResult::Sat => Err(format!(
                 "synthesized pooled invariant failed independent Z3/IR {obligation} revalidation"
             )),
+            SatResult::Error(error) => Err(error.to_string()),
             SatResult::Unknown(why) => Err(format!(
                 "independent Z3/IR {obligation} revalidation was inconclusive: {why}"
             )),
@@ -5612,7 +5743,7 @@ pub(super) fn div_by_zero_well_definedness(
     match solver.check() {
         SatResult::Sat => DivWellDefinedness::Reachable,
         SatResult::Unsat => DivWellDefinedness::Defined,
-        SatResult::Unknown(_) => DivWellDefinedness::Inconclusive,
+        SatResult::Error(_) | SatResult::Unknown(_) => DivWellDefinedness::Inconclusive,
     }
 }
 
@@ -5840,6 +5971,7 @@ fn bmc_solver_result(
             }
         }
         SatResult::Sat => bmc_counterexample(ctx, solver, pool, fire_tracking),
+        SatResult::Error(error) => backend_failure_result(&ctx.verify_block.name, &error),
         SatResult::Unknown(reason) => bmc_unknown_result(ctx.verify_block, ctx.config, &reason),
     }
 }
@@ -6132,6 +6264,7 @@ fn check_lasso_asserts(
         solver.assert(&violation);
         let result = match solver.check() {
             SatResult::Sat => Some(lasso_violation_result(ctx, solver, assert_expr)),
+            SatResult::Error(error) => Some(backend_failure_result(&ctx.verify_block.name, &error)),
             SatResult::Unknown(_) => Some(verify_unprovable(
                 ctx.verify_block,
                 crate::messages::BMC_UNKNOWN.to_owned(),

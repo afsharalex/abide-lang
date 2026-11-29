@@ -9,6 +9,14 @@
 //! 2. Change the type aliases in this file to point to CVC5Backend
 //! 3. All verify/ code automatically uses the new backend
 
+mod errors;
+pub(crate) use errors::{checked, pending_error, FailureScope};
+pub use errors::{BackendError, BackendResult};
+#[cfg(test)]
+pub(crate) mod failure_probe;
+#[cfg(test)]
+mod failure_tests;
+
 use std::borrow::Borrow;
 use std::cell::{Cell, RefCell};
 use std::fmt;
@@ -55,6 +63,8 @@ pub enum SatResult {
     Unsat,
     /// Solver did not conclude. Carries the solver's reason string.
     Unknown(String),
+    /// A backend API operation failed; this is not a solver verdict.
+    Error(BackendError),
 }
 
 /// Result of a CHC (Constrained Horn Clause) satisfiability check.
@@ -161,14 +171,16 @@ pub struct Cvc5Model {
 }
 
 impl Cvc5Model {
-    fn eval_term(&self, term: &Cvc5Term) -> Option<Cvc5Term> {
+    fn eval_term(&self, term: &Cvc5Term) -> BackendResult<Option<Cvc5Term>> {
         let term = cvc5_normalize_arrays(&self.context, term);
         // A whole symbolic array need not have a finite store-chain rendering.
         // Never report an unconstrained abstraction symbol as its actual value.
         if cvc5_contains_array_definition(&self.context, &term) {
-            return None;
+            return Ok(None);
         }
-        Some(self.solver.as_ref().borrow().get_value(term))
+        checked(SolverFamily::Cvc5, "model_read", || {
+            Ok(Some(self.solver.as_ref().borrow().get_value(term)))
+        })
     }
 }
 
@@ -392,7 +404,7 @@ fn with_z3_interrupt_after<R>(limits: SolverLimits, f: impl FnOnce() -> R) -> R 
 ///
 /// This trait does NOT need to be object-safe (`dyn SolverBackend`).
 /// All dispatch is compile-time via type aliases.
-pub trait SolverBackend {
+pub trait SolverBackend: Sized {
     /// Which concrete backend family this implementation belongs to.
     fn family() -> SolverFamily;
 
@@ -449,19 +461,19 @@ pub trait SolverBackend {
     type Params: fmt::Debug;
 
     // ── Solver lifecycle ────────────────────────────────────────────
-    fn solver_new(ctx: &Self::Context) -> Self;
-    fn solver_assert(&self, c: &Self::Bool);
-    fn solver_check(&self) -> SatResult;
-    fn solver_check_with_limits(&self, limits: SolverLimits) -> SatResult {
+    fn solver_new(ctx: &Self::Context) -> BackendResult<Self>;
+    fn solver_assert(&self, c: &Self::Bool) -> BackendResult<()>;
+    fn solver_check(&self) -> BackendResult<SatResult>;
+    fn solver_check_with_limits(&self, limits: SolverLimits) -> BackendResult<SatResult> {
         if let Some(timeout_ms) = limits.timeout_ms() {
-            self.solver_set_timeout(timeout_ms);
+            self.solver_set_timeout(timeout_ms)?;
         }
         self.solver_check()
     }
-    fn solver_push(&self);
-    fn solver_pop(&self);
-    fn solver_set_timeout(&self, ms: u64);
-    fn solver_get_model(&self) -> Option<Self::Model>;
+    fn solver_push(&self) -> BackendResult<()>;
+    fn solver_pop(&self) -> BackendResult<()>;
+    fn solver_set_timeout(&self, ms: u64) -> BackendResult<()>;
+    fn solver_get_model(&self) -> BackendResult<Option<Self::Model>>;
 
     // ── Bool operations ─────────────────────────────────────────────
     fn bool_const(ctx: &Self::Context, val: bool) -> Self::Bool;
@@ -709,7 +721,7 @@ pub trait SolverBackend {
     fn datatype_builder_finish(
         ctx: &Self::Context,
         builder: Self::DatatypeBuilder,
-    ) -> Self::DatatypeSort;
+    ) -> BackendResult<Self::DatatypeSort>;
     fn datatype_accessor_sort(ctx: &Self::Context, sort: Self::Sort) -> Self::DatatypeAccessor;
 
     // ── Params ──────────────────────────────────────────────────────
@@ -719,9 +731,9 @@ pub trait SolverBackend {
     fn params_set_symbol(params: &mut Self::Params, key: &str, val: &str);
 
     // ── Model operations ────────────────────────────────────────────
-    fn model_eval_bool(model: &Self::Model, b: &Self::Bool) -> Option<bool>;
-    fn model_eval_int(model: &Self::Model, i: &Self::Int) -> Option<i64>;
-    fn model_eval_dynamic(model: &Self::Model, d: &Self::Dynamic) -> Option<String>;
+    fn model_eval_bool(model: &Self::Model, b: &Self::Bool) -> BackendResult<Option<bool>>;
+    fn model_eval_int(model: &Self::Model, i: &Self::Int) -> BackendResult<Option<i64>>;
+    fn model_eval_dynamic(model: &Self::Model, d: &Self::Dynamic) -> BackendResult<Option<String>>;
 }
 
 // ── Z3 backend ──────────────────────────────────────────────────────
@@ -779,52 +791,58 @@ impl SolverBackend for Z3Backend {
 
     // ── Solver lifecycle ────────────────────────────────────────────
 
-    fn solver_new(_ctx: &Self::Context) -> Self {
-        Self {
+    fn solver_new(_ctx: &Self::Context) -> BackendResult<Self> {
+        Ok(Self {
             solver: Z3Solver::new(),
             timeout_ms: Cell::new(0),
-        }
-    }
-
-    fn solver_assert(&self, c: &Z3Bool) {
-        self.solver.assert(c);
-    }
-
-    fn solver_check(&self) -> SatResult {
-        self.solver_check_with_limits(SolverLimits::from_timeout_ms(self.timeout_ms.get()))
-    }
-
-    fn solver_check_with_limits(&self, limits: SolverLimits) -> SatResult {
-        if let Some(timeout_ms) = limits.timeout_ms() {
-            self.solver_set_timeout(timeout_ms);
-        }
-        with_z3_interrupt_after(limits, || match self.solver.check() {
-            Z3SatResult::Sat => SatResult::Sat,
-            Z3SatResult::Unsat => SatResult::Unsat,
-            Z3SatResult::Unknown => {
-                // abide-audit: allow-silent-fallback -- empty collection/string is the documented neutral value for this path
-                SatResult::Unknown(self.solver.get_reason_unknown().unwrap_or_default())
-            }
         })
     }
 
-    fn solver_push(&self) {
+    fn solver_assert(&self, c: &Z3Bool) -> BackendResult<()> {
+        self.solver.assert(c);
+        Ok(())
+    }
+
+    fn solver_check(&self) -> BackendResult<SatResult> {
+        self.solver_check_with_limits(SolverLimits::from_timeout_ms(self.timeout_ms.get()))
+    }
+
+    fn solver_check_with_limits(&self, limits: SolverLimits) -> BackendResult<SatResult> {
+        if let Some(timeout_ms) = limits.timeout_ms() {
+            self.solver_set_timeout(timeout_ms)?;
+        }
+        Ok(with_z3_interrupt_after(limits, || {
+            match self.solver.check() {
+                Z3SatResult::Sat => SatResult::Sat,
+                Z3SatResult::Unsat => SatResult::Unsat,
+                Z3SatResult::Unknown => {
+                    // abide-audit: allow-silent-fallback -- empty collection/string is the documented neutral value for this path
+                    SatResult::Unknown(self.solver.get_reason_unknown().unwrap_or_default())
+                }
+            }
+        }))
+    }
+
+    fn solver_push(&self) -> BackendResult<()> {
         self.solver.push();
+        Ok(())
     }
 
-    fn solver_pop(&self) {
+    fn solver_pop(&self) -> BackendResult<()> {
         self.solver.pop(1);
+        Ok(())
     }
 
-    fn solver_set_timeout(&self, ms: u64) {
-        self.timeout_ms.set(ms);
+    fn solver_set_timeout(&self, ms: u64) -> BackendResult<()> {
         let mut params = Z3Params::new();
         params.set_u32("timeout", ms.min(u64::from(u32::MAX)) as u32);
         self.solver.set_params(&params);
+        self.timeout_ms.set(ms);
+        Ok(())
     }
 
-    fn solver_get_model(&self) -> Option<Z3Model> {
-        self.solver.get_model()
+    fn solver_get_model(&self) -> BackendResult<Option<Z3Model>> {
+        Ok(self.solver.get_model())
     }
 
     // ── Bool operations ─────────────────────────────────────────────
@@ -1318,7 +1336,7 @@ impl SolverBackend for Z3Backend {
     fn datatype_builder_finish(
         _ctx: &Self::Context,
         builder: Z3DatatypeBuilder,
-    ) -> SolverDatatypeSort<Z3Sort, Z3FuncDecl> {
+    ) -> BackendResult<SolverDatatypeSort<Z3Sort, Z3FuncDecl>> {
         let dt = builder.finish();
         let variants = dt
             .variants
@@ -1330,10 +1348,10 @@ impl SolverBackend for Z3Backend {
                 accessors: variant.accessors,
             })
             .collect();
-        SolverDatatypeSort {
+        Ok(SolverDatatypeSort {
             sort: dt.sort,
             variants,
-        }
+        })
     }
 
     fn datatype_accessor_sort(_ctx: &Self::Context, sort: Z3Sort) -> Z3DatatypeAccessor {
@@ -1360,16 +1378,16 @@ impl SolverBackend for Z3Backend {
 
     // ── Model operations ────────────────────────────────────────────
 
-    fn model_eval_bool(model: &Z3Model, b: &Z3Bool) -> Option<bool> {
-        model.eval(b, true).and_then(|v| v.as_bool())
+    fn model_eval_bool(model: &Z3Model, b: &Z3Bool) -> BackendResult<Option<bool>> {
+        Ok(model.eval(b, true).and_then(|v| v.as_bool()))
     }
 
-    fn model_eval_int(model: &Z3Model, i: &Z3Int) -> Option<i64> {
-        model.eval(i, true).and_then(|v| v.as_i64())
+    fn model_eval_int(model: &Z3Model, i: &Z3Int) -> BackendResult<Option<i64>> {
+        Ok(model.eval(i, true).and_then(|v| v.as_i64()))
     }
 
-    fn model_eval_dynamic(model: &Z3Model, d: &Z3Dynamic) -> Option<String> {
-        model.eval(d, true).map(|v| format!("{v}"))
+    fn model_eval_dynamic(model: &Z3Model, d: &Z3Dynamic) -> BackendResult<Option<String>> {
+        Ok(model.eval(d, true).map(|v| format!("{v}")))
     }
 }
 
@@ -1718,7 +1736,7 @@ impl SolverBackend for Cvc5Backend {
     type DatatypeBuilder = Cvc5DatatypeBuilder;
     type Params = Cvc5Params;
 
-    fn solver_new(ctx: &Self::Context) -> Self {
+    fn solver_new(ctx: &Self::Context) -> BackendResult<Self> {
         let mut solver = Cvc5Solver::new(&ctx.tm);
         solver.set_logic("ALL");
         solver.set_option("produce-models", "true");
@@ -1726,14 +1744,14 @@ impl SolverBackend for Cvc5Backend {
         // Collection defaults use constant arrays (STORE_ALL). CVC5 requires
         // its extended array support for these terms under quantification.
         solver.set_option("arrays-exp", "true");
-        Self {
+        Ok(Self {
             solver: Rc::new(RefCell::new(solver)),
             timeout_ms: Cell::new(0),
             context: ctx.clone(),
-        }
+        })
     }
 
-    fn solver_assert(&self, c: &Self::Bool) {
+    fn solver_assert(&self, c: &Self::Bool) -> BackendResult<()> {
         // Definitions are asserted in the same push/pop scope as each use.
         // Discover transitively, and instantiate captured arguments at the use
         // site: an enclosing quantifier may have substituted those arguments.
@@ -1769,46 +1787,50 @@ impl SolverBackend for Cvc5Backend {
             solver.assert_formula(definition);
         }
         solver.assert_formula(c.clone());
+        Ok(())
     }
 
-    fn solver_check(&self) -> SatResult {
+    fn solver_check(&self) -> BackendResult<SatResult> {
         self.solver_check_with_limits(SolverLimits::from_timeout_ms(self.timeout_ms.get()))
     }
 
-    fn solver_check_with_limits(&self, limits: SolverLimits) -> SatResult {
+    fn solver_check_with_limits(&self, limits: SolverLimits) -> BackendResult<SatResult> {
         if let Some(timeout_ms) = limits.timeout_ms() {
-            self.solver_set_timeout(timeout_ms);
+            self.solver_set_timeout(timeout_ms)?;
         }
         let result = self.solver.borrow_mut().check_sat();
-        if result.is_sat() {
+        Ok(if result.is_sat() {
             SatResult::Sat
         } else if result.is_unsat() {
             SatResult::Unsat
         } else {
             SatResult::Unknown(cvc5_unknown_to_string(result.unknown_explanation()))
-        }
+        })
     }
 
-    fn solver_push(&self) {
+    fn solver_push(&self) -> BackendResult<()> {
         self.solver.borrow_mut().push(1);
+        Ok(())
     }
 
-    fn solver_pop(&self) {
+    fn solver_pop(&self) -> BackendResult<()> {
         self.solver.borrow_mut().pop(1);
+        Ok(())
     }
 
-    fn solver_set_timeout(&self, ms: u64) {
-        self.timeout_ms.set(ms);
+    fn solver_set_timeout(&self, ms: u64) -> BackendResult<()> {
         self.solver
             .borrow_mut()
             .set_option("tlimit-per", &ms.to_string());
+        self.timeout_ms.set(ms);
+        Ok(())
     }
 
-    fn solver_get_model(&self) -> Option<Self::Model> {
-        Some(Cvc5Model {
+    fn solver_get_model(&self) -> BackendResult<Option<Self::Model>> {
+        Ok(Some(Cvc5Model {
             solver: self.solver.clone(),
             context: self.context.clone(),
-        })
+        }))
     }
 
     fn bool_const(ctx: &Self::Context, val: bool) -> Self::Bool {
@@ -2354,7 +2376,7 @@ impl SolverBackend for Cvc5Backend {
     fn datatype_builder_finish(
         _ctx: &Self::Context,
         builder: Self::DatatypeBuilder,
-    ) -> Self::DatatypeSort {
+    ) -> BackendResult<Self::DatatypeSort> {
         let mut decl = builder.tm.mk_dt_decl(&builder.name, false);
         for (ctor_name, fields) in &builder.variants {
             let mut ctor = builder.tm.mk_dt_cons_decl(ctor_name);
@@ -2378,7 +2400,7 @@ impl SolverBackend for Cvc5Backend {
                 accessors,
             });
         }
-        SolverDatatypeSort { sort, variants }
+        Ok(SolverDatatypeSort { sort, variants })
     }
 
     fn datatype_accessor_sort(_ctx: &Self::Context, sort: Self::Sort) -> Self::DatatypeAccessor {
@@ -2401,18 +2423,22 @@ impl SolverBackend for Cvc5Backend {
         params.values.insert(key.to_owned(), val.to_owned());
     }
 
-    fn model_eval_bool(model: &Self::Model, b: &Self::Bool) -> Option<bool> {
-        let value = model.eval_term(b)?;
-        value.is_boolean_value().then(|| value.boolean_value())
+    fn model_eval_bool(model: &Self::Model, b: &Self::Bool) -> BackendResult<Option<bool>> {
+        let Some(value) = model.eval_term(b)? else {
+            return Ok(None);
+        };
+        Ok(value.is_boolean_value().then(|| value.boolean_value()))
     }
 
-    fn model_eval_int(model: &Self::Model, i: &Self::Int) -> Option<i64> {
-        let value = model.eval_term(i)?;
-        cvc5_int_value(&value)
+    fn model_eval_int(model: &Self::Model, i: &Self::Int) -> BackendResult<Option<i64>> {
+        let Some(value) = model.eval_term(i)? else {
+            return Ok(None);
+        };
+        Ok(cvc5_int_value(&value))
     }
 
-    fn model_eval_dynamic(model: &Self::Model, d: &Self::Dynamic) -> Option<String> {
-        Some(format!("{}", model.eval_term(d)?))
+    fn model_eval_dynamic(model: &Self::Model, d: &Self::Dynamic) -> BackendResult<Option<String>> {
+        Ok(model.eval_term(d)?.map(|value| format!("{value}")))
     }
 }
 
@@ -2513,7 +2539,11 @@ pub enum RuntimeBackend {
 }
 
 pub trait RuntimeModelEval: Sized {
-    fn runtime_eval(model: &RuntimeModel, ast: &Self, model_completion: bool) -> Option<Self>;
+    fn runtime_eval(
+        model: &RuntimeModel,
+        ast: &Self,
+        model_completion: bool,
+    ) -> BackendResult<Option<Self>>;
 }
 
 impl RuntimeArray {
@@ -2636,83 +2666,122 @@ impl RuntimeDatatypeSort {
 }
 
 impl RuntimeModel {
-    pub fn eval<T: RuntimeModelEval>(&self, ast: &T, _model_completion: bool) -> Option<T> {
-        T::runtime_eval(self, ast, _model_completion)
+    pub fn try_eval<T: RuntimeModelEval>(
+        &self,
+        ast: &T,
+        model_completion: bool,
+    ) -> BackendResult<Option<T>> {
+        let family = match self {
+            Self::Z3(_) => SolverFamily::Z3,
+            Self::Cvc5(_) => SolverFamily::Cvc5,
+        };
+        checked(family, "model_read", || {
+            T::runtime_eval(self, ast, model_completion)
+        })
+    }
+    pub fn eval<T: RuntimeModelEval>(&self, ast: &T, model_completion: bool) -> Option<T> {
+        match self.try_eval(ast, model_completion) {
+            Ok(value) => value,
+            Err(error) => {
+                errors::record(&error);
+                None
+            }
+        }
     }
 }
 
 #[allow(unreachable_patterns)]
 impl RuntimeModelEval for RuntimeBool {
-    fn runtime_eval(model: &RuntimeModel, ast: &Self, _model_completion: bool) -> Option<Self> {
-        match (model, ast) {
+    fn runtime_eval(
+        model: &RuntimeModel,
+        ast: &Self,
+        _model_completion: bool,
+    ) -> BackendResult<Option<Self>> {
+        Ok(match (model, ast) {
             (RuntimeModel::Z3(model), RuntimeBool::Z3(ast)) => {
                 model.eval(ast, true).map(RuntimeBool::Z3)
             }
             (RuntimeModel::Cvc5(model), RuntimeBool::Cvc5(ast)) => {
-                model.eval_term(ast).map(RuntimeBool::Cvc5)
+                model.eval_term(ast)?.map(RuntimeBool::Cvc5)
             }
             _ => None,
-        }
+        })
     }
 }
 
 #[allow(unreachable_patterns)]
 impl RuntimeModelEval for RuntimeInt {
-    fn runtime_eval(model: &RuntimeModel, ast: &Self, _model_completion: bool) -> Option<Self> {
-        match (model, ast) {
+    fn runtime_eval(
+        model: &RuntimeModel,
+        ast: &Self,
+        _model_completion: bool,
+    ) -> BackendResult<Option<Self>> {
+        Ok(match (model, ast) {
             (RuntimeModel::Z3(model), RuntimeInt::Z3(ast)) => {
                 model.eval(ast, true).map(RuntimeInt::Z3)
             }
             (RuntimeModel::Cvc5(model), RuntimeInt::Cvc5(ast)) => {
-                model.eval_term(ast).map(RuntimeInt::Cvc5)
+                model.eval_term(ast)?.map(RuntimeInt::Cvc5)
             }
             _ => None,
-        }
+        })
     }
 }
 
 #[allow(unreachable_patterns)]
 impl RuntimeModelEval for RuntimeReal {
-    fn runtime_eval(model: &RuntimeModel, ast: &Self, _model_completion: bool) -> Option<Self> {
-        match (model, ast) {
+    fn runtime_eval(
+        model: &RuntimeModel,
+        ast: &Self,
+        _model_completion: bool,
+    ) -> BackendResult<Option<Self>> {
+        Ok(match (model, ast) {
             (RuntimeModel::Z3(model), RuntimeReal::Z3(ast)) => {
                 model.eval(ast, true).map(RuntimeReal::Z3)
             }
             (RuntimeModel::Cvc5(model), RuntimeReal::Cvc5(ast)) => {
-                model.eval_term(ast).map(RuntimeReal::Cvc5)
+                model.eval_term(ast)?.map(RuntimeReal::Cvc5)
             }
             _ => None,
-        }
+        })
     }
 }
 
 #[allow(unreachable_patterns)]
 impl RuntimeModelEval for RuntimeDynamic {
-    fn runtime_eval(model: &RuntimeModel, ast: &Self, _model_completion: bool) -> Option<Self> {
-        match (model, ast) {
+    fn runtime_eval(
+        model: &RuntimeModel,
+        ast: &Self,
+        _model_completion: bool,
+    ) -> BackendResult<Option<Self>> {
+        Ok(match (model, ast) {
             (RuntimeModel::Z3(model), RuntimeDynamic::Z3(ast)) => {
                 model.eval(ast, true).map(RuntimeDynamic::Z3)
             }
             (RuntimeModel::Cvc5(model), RuntimeDynamic::Cvc5(ast)) => {
-                model.eval_term(ast).map(RuntimeDynamic::Cvc5)
+                model.eval_term(ast)?.map(RuntimeDynamic::Cvc5)
             }
             _ => None,
-        }
+        })
     }
 }
 
 #[allow(unreachable_patterns)]
 impl RuntimeModelEval for RuntimeArray {
-    fn runtime_eval(model: &RuntimeModel, ast: &Self, _model_completion: bool) -> Option<Self> {
-        match (model, ast) {
+    fn runtime_eval(
+        model: &RuntimeModel,
+        ast: &Self,
+        _model_completion: bool,
+    ) -> BackendResult<Option<Self>> {
+        Ok(match (model, ast) {
             (RuntimeModel::Z3(model), RuntimeArray::Z3(ast)) => {
                 model.eval(ast, true).map(RuntimeArray::Z3)
             }
             (RuntimeModel::Cvc5(model), RuntimeArray::Cvc5(ast)) => {
-                model.eval_term(ast).map(RuntimeArray::Cvc5)
+                model.eval_term(ast)?.map(RuntimeArray::Cvc5)
             }
             _ => None,
-        }
+        })
     }
 }
 
@@ -2744,14 +2813,18 @@ impl fmt::Display for RuntimeReal {
 }
 
 impl RuntimeModelEval for RuntimeFloat {
-    fn runtime_eval(model: &RuntimeModel, ast: &Self, _model_completion: bool) -> Option<Self> {
-        match (model, ast) {
+    fn runtime_eval(
+        model: &RuntimeModel,
+        ast: &Self,
+        _model_completion: bool,
+    ) -> BackendResult<Option<Self>> {
+        Ok(match (model, ast) {
             (RuntimeModel::Z3(model), RuntimeFloat::Z3(ast)) => {
                 model.eval(ast, true).map(RuntimeFloat::Z3)
             }
             // cvc5 never holds a float value.
             _ => None,
-        }
+        })
     }
 }
 
@@ -2837,14 +2910,14 @@ impl SolverBackend for RuntimeBackend {
         }
     }
 
-    fn solver_new(ctx: &Self::Context) -> Self {
+    fn solver_new(ctx: &Self::Context) -> BackendResult<Self> {
         match ctx {
-            RuntimeContext::Z3(ctx) => RuntimeBackend::Z3(Z3Backend::solver_new(ctx)),
-            RuntimeContext::Cvc5(ctx) => RuntimeBackend::Cvc5(Cvc5Backend::solver_new(ctx)),
+            RuntimeContext::Z3(ctx) => Z3Backend::solver_new(ctx).map(RuntimeBackend::Z3),
+            RuntimeContext::Cvc5(ctx) => Cvc5Backend::solver_new(ctx).map(RuntimeBackend::Cvc5),
         }
     }
 
-    fn solver_assert(&self, c: &Self::Bool) {
+    fn solver_assert(&self, c: &Self::Bool) -> BackendResult<()> {
         match (self, c) {
             (RuntimeBackend::Z3(solver), RuntimeBool::Z3(c)) => solver.solver_assert(c),
             (RuntimeBackend::Cvc5(solver), RuntimeBool::Cvc5(c)) => solver.solver_assert(c),
@@ -2853,45 +2926,49 @@ impl SolverBackend for RuntimeBackend {
         }
     }
 
-    fn solver_check(&self) -> SatResult {
+    fn solver_check(&self) -> BackendResult<SatResult> {
         match self {
             RuntimeBackend::Z3(solver) => solver.solver_check(),
             RuntimeBackend::Cvc5(solver) => solver.solver_check(),
         }
     }
 
-    fn solver_check_with_limits(&self, limits: SolverLimits) -> SatResult {
+    fn solver_check_with_limits(&self, limits: SolverLimits) -> BackendResult<SatResult> {
         match self {
             RuntimeBackend::Z3(solver) => solver.solver_check_with_limits(limits),
             RuntimeBackend::Cvc5(solver) => solver.solver_check_with_limits(limits),
         }
     }
 
-    fn solver_push(&self) {
+    fn solver_push(&self) -> BackendResult<()> {
         match self {
             RuntimeBackend::Z3(solver) => solver.solver_push(),
             RuntimeBackend::Cvc5(solver) => solver.solver_push(),
         }
     }
 
-    fn solver_pop(&self) {
+    fn solver_pop(&self) -> BackendResult<()> {
         match self {
             RuntimeBackend::Z3(solver) => solver.solver_pop(),
             RuntimeBackend::Cvc5(solver) => solver.solver_pop(),
         }
     }
 
-    fn solver_set_timeout(&self, ms: u64) {
+    fn solver_set_timeout(&self, ms: u64) -> BackendResult<()> {
         match self {
             RuntimeBackend::Z3(solver) => solver.solver_set_timeout(ms),
             RuntimeBackend::Cvc5(solver) => solver.solver_set_timeout(ms),
         }
     }
 
-    fn solver_get_model(&self) -> Option<Self::Model> {
+    fn solver_get_model(&self) -> BackendResult<Option<Self::Model>> {
         match self {
-            RuntimeBackend::Z3(solver) => solver.solver_get_model().map(RuntimeModel::Z3),
-            RuntimeBackend::Cvc5(solver) => solver.solver_get_model().map(RuntimeModel::Cvc5),
+            RuntimeBackend::Z3(solver) => solver
+                .solver_get_model()
+                .map(|model| model.map(RuntimeModel::Z3)),
+            RuntimeBackend::Cvc5(solver) => solver
+                .solver_get_model()
+                .map(|model| model.map(RuntimeModel::Cvc5)),
         }
     }
 
@@ -4387,10 +4464,10 @@ impl SolverBackend for RuntimeBackend {
     fn datatype_builder_finish(
         ctx: &Self::Context,
         builder: Self::DatatypeBuilder,
-    ) -> Self::DatatypeSort {
-        match (ctx, builder) {
+    ) -> BackendResult<Self::DatatypeSort> {
+        Ok(match (ctx, builder) {
             (RuntimeContext::Z3(ctx), RuntimeDatatypeBuilder::Z3(builder)) => {
-                let dt = Z3Backend::datatype_builder_finish(ctx, builder);
+                let dt = Z3Backend::datatype_builder_finish(ctx, builder)?;
                 RuntimeDatatypeSort {
                     sort: RuntimeSort::Z3(dt.sort),
                     variants: dt
@@ -4410,7 +4487,7 @@ impl SolverBackend for RuntimeBackend {
                 }
             }
             (RuntimeContext::Cvc5(ctx), RuntimeDatatypeBuilder::Cvc5(builder)) => {
-                let dt = Cvc5Backend::datatype_builder_finish(ctx, builder);
+                let dt = Cvc5Backend::datatype_builder_finish(ctx, builder)?;
                 RuntimeDatatypeSort {
                     sort: RuntimeSort::Cvc5(dt.sort),
                     variants: dt
@@ -4431,7 +4508,7 @@ impl SolverBackend for RuntimeBackend {
             }
             (RuntimeContext::Z3(_), _) => panic_mixed_solver_terms(SolverFamily::Z3),
             (RuntimeContext::Cvc5(_), _) => panic_mixed_solver_terms(SolverFamily::Cvc5),
-        }
+        })
     }
 
     fn datatype_accessor_sort(ctx: &Self::Context, sort: Self::Sort) -> Self::DatatypeAccessor {
@@ -4475,7 +4552,7 @@ impl SolverBackend for RuntimeBackend {
         }
     }
 
-    fn model_eval_bool(model: &Self::Model, b: &Self::Bool) -> Option<bool> {
+    fn model_eval_bool(model: &Self::Model, b: &Self::Bool) -> BackendResult<Option<bool>> {
         match (model, b) {
             (RuntimeModel::Z3(model), RuntimeBool::Z3(b)) => Z3Backend::model_eval_bool(model, b),
             (RuntimeModel::Cvc5(model), RuntimeBool::Cvc5(b)) => {
@@ -4486,7 +4563,7 @@ impl SolverBackend for RuntimeBackend {
         }
     }
 
-    fn model_eval_int(model: &Self::Model, i: &Self::Int) -> Option<i64> {
+    fn model_eval_int(model: &Self::Model, i: &Self::Int) -> BackendResult<Option<i64>> {
         match (model, i) {
             (RuntimeModel::Z3(model), RuntimeInt::Z3(i)) => Z3Backend::model_eval_int(model, i),
             (RuntimeModel::Cvc5(model), RuntimeInt::Cvc5(i)) => {
@@ -4497,7 +4574,7 @@ impl SolverBackend for RuntimeBackend {
         }
     }
 
-    fn model_eval_dynamic(model: &Self::Model, d: &Self::Dynamic) -> Option<String> {
+    fn model_eval_dynamic(model: &Self::Model, d: &Self::Dynamic) -> BackendResult<Option<String>> {
         match (model, d) {
             (RuntimeModel::Z3(model), RuntimeDynamic::Z3(d)) => {
                 Z3Backend::model_eval_dynamic(model, d)
@@ -4557,66 +4634,122 @@ pub(crate) fn cvc5_check_chc(chc_text: &str, _error_relation: &str, _timeout_ms:
 
 // ── AbideSolver wrapper ─────────────────────────────────────────────
 
-/// Thin wrapper around a concrete backend solver.
+/// A checked solver session. A failed API operation permanently invalidates
+/// this session. Mutation methods latch errors for the batched encoder API;
+/// checked consumers can use `status` immediately. Verdict/model reads cannot
+/// bypass the latch, and the obligation scope records failures before proof reuse.
 pub struct AbideSolver<B: SolverBackend = Z3Backend> {
     _ctx: B::Context,
-    backend: B,
+    backend: BackendResult<B>,
+    error: RefCell<Option<BackendError>>,
     timeout_ms: Cell<Option<u64>>,
+    depth: Cell<usize>,
 }
-
 impl<B: SolverBackend> AbideSolver<B> {
     pub fn new() -> Self {
         let ctx = B::context_new();
+        let backend = checked(B::family(), "new", || B::solver_new(&ctx));
         Self {
-            backend: B::solver_new(&ctx),
+            backend,
             _ctx: ctx,
+            error: RefCell::new(None),
             timeout_ms: Cell::new(None),
+            depth: Cell::new(0),
         }
     }
-
+    pub fn status(&self) -> BackendResult<()> {
+        if let Some(error) = self.error.borrow().as_ref() {
+            return Err(error.clone());
+        }
+        self.backend.as_ref().map(|_| ()).map_err(Clone::clone)
+    }
+    fn perform<T>(
+        &self,
+        operation: &'static str,
+        f: impl FnOnce(&B) -> BackendResult<T>,
+    ) -> BackendResult<T> {
+        self.status().inspect_err(errors::record)?;
+        let backend = self.backend.as_ref().map_err(Clone::clone)?;
+        checked(B::family(), operation, || f(backend)).inspect_err(|error| {
+            *self.error.borrow_mut() = Some(error.clone());
+        })
+    }
+    fn mutate(&self, operation: &'static str, f: impl FnOnce(&B) -> BackendResult<()>) {
+        if let Err(error) = self.perform(operation, f) {
+            errors::record(&error);
+        }
+    }
     pub fn assert<T: Borrow<B::Bool>>(&self, c: T) {
-        self.backend.solver_assert(c.borrow());
+        self.mutate("assert", |b| b.solver_assert(c.borrow()));
     }
-
     pub fn check(&self) -> SatResult {
-        self.backend.solver_check()
+        match self.perform("check", SolverBackend::solver_check) {
+            Ok(result) => result,
+            Err(error) => SatResult::Error(error),
+        }
     }
-
     pub fn check_with_limits(&self, limits: SolverLimits) -> SatResult {
-        self.backend.solver_check_with_limits(limits)
+        if let Some(ms) = limits.timeout_ms() {
+            self.set_timeout(ms);
+        }
+        match self.perform("check", |b| b.solver_check_with_limits(limits)) {
+            Ok(result) => result,
+            Err(error) => SatResult::Error(error),
+        }
     }
-
     pub fn push(&self) {
-        self.backend.solver_push();
+        self.mutate("push", |b| {
+            b.solver_push()?;
+            self.depth.set(self.depth.get() + 1);
+            Ok(())
+        });
     }
-
     pub fn pop(&self) {
-        self.backend.solver_pop();
+        self.mutate("pop", |b| {
+            let depth = self
+                .depth
+                .get()
+                .checked_sub(1)
+                .ok_or_else(|| BackendError {
+                    backend: B::family(),
+                    operation: "pop",
+                    message: "empty assertion stack".into(),
+                })?;
+            b.solver_pop()?;
+            self.depth.set(depth);
+            Ok(())
+        });
     }
-
     pub fn set_timeout(&self, ms: u64) {
-        self.timeout_ms.set(Some(ms));
-        self.backend.solver_set_timeout(ms);
+        self.mutate("timeout", |b| {
+            b.solver_set_timeout(ms)?;
+            self.timeout_ms.set(Some(ms));
+            Ok(())
+        });
     }
-
     #[cfg(test)]
     pub(crate) fn configured_timeout_ms(&self) -> Option<u64> {
         self.timeout_ms.get()
     }
-
-    pub fn get_model(&self) -> Option<B::Model> {
-        self.backend.solver_get_model()
+    pub fn try_get_model(&self) -> BackendResult<Option<B::Model>> {
+        self.perform("model", SolverBackend::solver_get_model)
     }
-
+    pub fn get_model(&self) -> Option<B::Model> {
+        match self.try_get_model() {
+            Ok(model) => model,
+            Err(error) => {
+                errors::record(&error);
+                None
+            }
+        }
+    }
     pub fn family(&self) -> SolverFamily {
         B::family()
     }
-
     pub fn capabilities(&self) -> SolverCapabilities {
         B::capabilities()
     }
 }
-
 impl<B: SolverBackend> Default for AbideSolver<B> {
     fn default() -> Self {
         Self::new()
@@ -4646,6 +4779,25 @@ pub type Params = <ActiveBackend as SolverBackend>::Params;
 #[allow(clippy::let_unit_value)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_assertion_invalidates_solver_session() {
+        fn check<B: SolverBackend>() {
+            let solver = AbideSolver::<B>::new();
+            let ctx = B::context_new();
+            failure_probe::with_failure("assert", || {
+                solver.assert(B::bool_const(&ctx, false));
+                let result = solver.check();
+                assert!(
+                    format!("{result:?}").contains("Error"),
+                    "failed assertion must invalidate the session, got {result:?}"
+                );
+                assert!(format!("{:?}", solver.check()).contains("Error"));
+            });
+        }
+        check::<Z3Backend>();
+        check::<Cvc5Backend>();
+    }
 
     #[test]
     fn named_backend_symbols_reconstruct_the_same_model_values() {
@@ -4855,7 +5007,8 @@ mod tests {
                 "None",
                 vec![],
             ),
-        );
+        )
+        .expect("valid test datatype");
         let _ = format!("{dt:?}");
 
         let mut params = B::params_new();
@@ -4882,9 +5035,17 @@ mod tests {
         ));
         assert_eq!(solver.check(), SatResult::Sat);
         let model = solver.get_model().expect("sat model");
-        assert_eq!(B::model_eval_bool(&model, &b), Some(true));
-        assert_eq!(B::model_eval_int(&model, &x), Some(6));
-        assert!(B::model_eval_dynamic(&model, &dx).is_some());
+        assert_eq!(
+            B::model_eval_bool(&model, &b).expect("successful model read"),
+            Some(true)
+        );
+        assert_eq!(
+            B::model_eval_int(&model, &x).expect("successful model read"),
+            Some(6)
+        );
+        assert!(B::model_eval_dynamic(&model, &dx)
+            .expect("successful model read")
+            .is_some());
     }
 
     #[test]
@@ -4926,10 +5087,18 @@ mod tests {
         assert_eq!(Z3Backend::family(), SolverFamily::Z3);
         assert_eq!(Cvc5Backend::family(), SolverFamily::Cvc5);
         assert!(Cvc5Backend::capabilities().native_sequences);
-        assert!(format!("{:?}", Z3Backend::solver_new(&())).contains("Z3Backend"));
+        assert!(format!(
+            "{:?}",
+            Z3Backend::solver_new(&()).expect("backend test operation")
+        )
+        .contains("Z3Backend"));
         let cvc5_ctx = Cvc5Backend::context_new();
         assert!(format!("{cvc5_ctx:?}").contains("Cvc5Context"));
-        assert!(format!("{:?}", Cvc5Backend::solver_new(&cvc5_ctx)).contains("Cvc5Backend"));
+        assert!(format!(
+            "{:?}",
+            Cvc5Backend::solver_new(&cvc5_ctx).expect("backend test operation")
+        )
+        .contains("Cvc5Backend"));
 
         exercise_backend_surface::<Z3Backend>();
         exercise_backend_surface::<Cvc5Backend>();
@@ -5449,35 +5618,58 @@ mod tests {
     fn runtime_backend_model_eval_facade_returns_concrete_values_for_each_backend() {
         for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
             with_runtime_family(family, |ctx| {
-                let solver = RuntimeBackend::solver_new(ctx);
+                let solver = RuntimeBackend::solver_new(ctx).expect("backend test operation");
                 let b = RuntimeBackend::bool_var(ctx, "runtime_facade_b");
                 let b_true = RuntimeBackend::bool_var(ctx, "runtime_facade_b_true");
                 let i = RuntimeBackend::int_var(ctx, "runtime_facade_i");
                 let d = RuntimeBackend::dynamic_from_int(ctx, &i);
 
-                solver.solver_assert(&RuntimeBackend::bool_eq(
-                    ctx,
-                    &b,
-                    &RuntimeBackend::bool_const(ctx, false),
-                ));
-                solver.solver_assert(&RuntimeBackend::bool_eq(
-                    ctx,
-                    &b_true,
-                    &RuntimeBackend::bool_const(ctx, true),
-                ));
-                solver.solver_assert(&RuntimeBackend::int_eq(
-                    ctx,
-                    &i,
-                    &RuntimeBackend::int_lit(ctx, 42),
-                ));
-                assert_eq!(solver.solver_check(), SatResult::Sat);
+                solver
+                    .solver_assert(&RuntimeBackend::bool_eq(
+                        ctx,
+                        &b,
+                        &RuntimeBackend::bool_const(ctx, false),
+                    ))
+                    .expect("backend test operation");
+                solver
+                    .solver_assert(&RuntimeBackend::bool_eq(
+                        ctx,
+                        &b_true,
+                        &RuntimeBackend::bool_const(ctx, true),
+                    ))
+                    .expect("backend test operation");
+                solver
+                    .solver_assert(&RuntimeBackend::int_eq(
+                        ctx,
+                        &i,
+                        &RuntimeBackend::int_lit(ctx, 42),
+                    ))
+                    .expect("backend test operation");
+                assert_eq!(
+                    solver.solver_check().expect("backend test operation"),
+                    SatResult::Sat
+                );
 
-                let model = solver.solver_get_model().expect("runtime model");
-                assert_eq!(RuntimeBackend::model_eval_bool(&model, &b), Some(false));
-                assert_eq!(RuntimeBackend::model_eval_bool(&model, &b_true), Some(true));
-                assert_eq!(RuntimeBackend::model_eval_int(&model, &i), Some(42));
-                let dynamic_value =
-                    RuntimeBackend::model_eval_dynamic(&model, &d).expect("dynamic value");
+                let model = solver
+                    .solver_get_model()
+                    .expect("backend test operation")
+                    .expect("runtime model");
+                assert_eq!(
+                    RuntimeBackend::model_eval_bool(&model, &b).expect("successful model read"),
+                    Some(false)
+                );
+                assert_eq!(
+                    RuntimeBackend::model_eval_bool(&model, &b_true)
+                        .expect("successful model read"),
+                    Some(true)
+                );
+                assert_eq!(
+                    RuntimeBackend::model_eval_int(&model, &i).expect("successful model read"),
+                    Some(42)
+                );
+                let dynamic_value = RuntimeBackend::model_eval_dynamic(&model, &d)
+                    .expect("successful model read")
+                    .expect("dynamic value");
                 assert!(dynamic_value.contains("42"));
             });
         }
@@ -5487,23 +5679,36 @@ mod tests {
     fn runtime_solver_lifecycle_forwards_push_pop_and_timeout_for_each_backend() {
         for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
             with_runtime_family(family, |ctx| {
-                let solver = RuntimeBackend::solver_new(ctx);
-                solver.solver_set_timeout(321);
+                let solver = RuntimeBackend::solver_new(ctx).expect("backend test operation");
+                solver
+                    .solver_set_timeout(321)
+                    .expect("backend test operation");
                 match &solver {
                     RuntimeBackend::Z3(backend) => assert_eq!(backend.timeout_ms.get(), 321),
                     RuntimeBackend::Cvc5(backend) => assert_eq!(backend.timeout_ms.get(), 321),
                 }
 
                 let flag = RuntimeBackend::bool_var(ctx, "runtime_lifecycle_flag");
-                solver.solver_assert(&flag);
-                assert_eq!(solver.solver_check(), SatResult::Sat);
+                solver.solver_assert(&flag).expect("backend test operation");
+                assert_eq!(
+                    solver.solver_check().expect("backend test operation"),
+                    SatResult::Sat
+                );
 
-                solver.solver_push();
-                solver.solver_assert(&RuntimeBackend::bool_not(ctx, &flag));
-                assert_eq!(solver.solver_check(), SatResult::Unsat);
+                solver.solver_push().expect("backend test operation");
+                solver
+                    .solver_assert(&RuntimeBackend::bool_not(ctx, &flag))
+                    .expect("backend test operation");
+                assert_eq!(
+                    solver.solver_check().expect("backend test operation"),
+                    SatResult::Unsat
+                );
 
-                solver.solver_pop();
-                assert_eq!(solver.solver_check(), SatResult::Sat);
+                solver.solver_pop().expect("backend test operation");
+                assert_eq!(
+                    solver.solver_check().expect("backend test operation"),
+                    SatResult::Sat
+                );
             });
         }
     }
@@ -5570,48 +5775,67 @@ mod tests {
                         &RuntimeBackend::real_val(ctx, 3, 2),
                     ],
                 );
-                let solver = RuntimeBackend::solver_new(ctx);
-                solver.solver_assert(&RuntimeBackend::bool_eq(
-                    ctx,
-                    &bool_and,
-                    &RuntimeBackend::bool_const(ctx, true),
-                ));
-                solver.solver_assert(&RuntimeBackend::bool_eq(
-                    ctx,
-                    &bool_or,
-                    &RuntimeBackend::bool_const(ctx, true),
-                ));
-                solver.solver_assert(&RuntimeBackend::int_eq(
-                    ctx,
-                    &int_add,
-                    &RuntimeBackend::int_lit(ctx, 5),
-                ));
-                solver.solver_assert(&RuntimeBackend::int_eq(
-                    ctx,
-                    &int_sub,
-                    &RuntimeBackend::int_lit(ctx, 5),
-                ));
-                solver.solver_assert(&RuntimeBackend::int_eq(
-                    ctx,
-                    &int_mul,
-                    &RuntimeBackend::int_lit(ctx, 12),
-                ));
-                solver.solver_assert(&RuntimeBackend::real_eq(
-                    ctx,
-                    &real_add,
-                    &RuntimeBackend::real_val(ctx, 2, 1),
-                ));
-                solver.solver_assert(&RuntimeBackend::real_eq(
-                    ctx,
-                    &real_sub,
-                    &RuntimeBackend::real_val(ctx, 2, 1),
-                ));
-                solver.solver_assert(&RuntimeBackend::real_eq(
-                    ctx,
-                    &real_mul,
-                    &RuntimeBackend::real_val(ctx, 3, 1),
-                ));
-                assert_eq!(solver.solver_check(), SatResult::Sat);
+                let solver = RuntimeBackend::solver_new(ctx).expect("backend test operation");
+                solver
+                    .solver_assert(&RuntimeBackend::bool_eq(
+                        ctx,
+                        &bool_and,
+                        &RuntimeBackend::bool_const(ctx, true),
+                    ))
+                    .expect("backend test operation");
+                solver
+                    .solver_assert(&RuntimeBackend::bool_eq(
+                        ctx,
+                        &bool_or,
+                        &RuntimeBackend::bool_const(ctx, true),
+                    ))
+                    .expect("backend test operation");
+                solver
+                    .solver_assert(&RuntimeBackend::int_eq(
+                        ctx,
+                        &int_add,
+                        &RuntimeBackend::int_lit(ctx, 5),
+                    ))
+                    .expect("backend test operation");
+                solver
+                    .solver_assert(&RuntimeBackend::int_eq(
+                        ctx,
+                        &int_sub,
+                        &RuntimeBackend::int_lit(ctx, 5),
+                    ))
+                    .expect("backend test operation");
+                solver
+                    .solver_assert(&RuntimeBackend::int_eq(
+                        ctx,
+                        &int_mul,
+                        &RuntimeBackend::int_lit(ctx, 12),
+                    ))
+                    .expect("backend test operation");
+                solver
+                    .solver_assert(&RuntimeBackend::real_eq(
+                        ctx,
+                        &real_add,
+                        &RuntimeBackend::real_val(ctx, 2, 1),
+                    ))
+                    .expect("backend test operation");
+                solver
+                    .solver_assert(&RuntimeBackend::real_eq(
+                        ctx,
+                        &real_sub,
+                        &RuntimeBackend::real_val(ctx, 2, 1),
+                    ))
+                    .expect("backend test operation");
+                solver
+                    .solver_assert(&RuntimeBackend::real_eq(
+                        ctx,
+                        &real_mul,
+                        &RuntimeBackend::real_val(ctx, 3, 1),
+                    ))
+                    .expect("backend test operation");
+                assert_eq!(
+                    solver.solver_check().expect("backend test operation"),
+                    SatResult::Sat
+                );
             });
         }
     }
@@ -5683,10 +5907,18 @@ mod tests {
                 let selected = RuntimeBackend::dynamic_as_int(ctx, &selected).unwrap();
                 let equal = RuntimeBackend::int_eq(ctx, &selected, &body);
                 let check = |formula: &RuntimeBool, expected| {
-                    let solver = RuntimeBackend::solver_new(ctx);
-                    solver.solver_set_timeout(5000);
-                    solver.solver_assert(formula);
-                    assert_eq!(solver.solver_check(), expected, "{family:?}");
+                    let solver = RuntimeBackend::solver_new(ctx).expect("backend test operation");
+                    solver
+                        .solver_set_timeout(5000)
+                        .expect("backend test operation");
+                    solver
+                        .solver_assert(formula)
+                        .expect("backend test operation");
+                    assert_eq!(
+                        solver.solver_check().expect("backend test operation"),
+                        expected,
+                        "{family:?}"
+                    );
                 };
                 check(&RuntimeBackend::bool_not(ctx, &equal), SatResult::Unsat);
                 // Binding the captured free value outside the array term must
@@ -5748,32 +5980,57 @@ mod tests {
 
                 // Scalar witnesses must evaluate the same defined array as
                 // assertions, including after an unrelated store.
-                let witness = RuntimeBackend::solver_new(ctx);
-                witness.solver_set_timeout(5000);
-                witness.solver_assert(&RuntimeBackend::int_eq(
-                    ctx,
-                    &fi,
-                    &RuntimeBackend::int_lit(ctx, 3),
-                ));
-                witness.solver_assert(&exact);
-                assert_eq!(witness.solver_check(), SatResult::Sat);
-                let model = witness.solver_get_model().unwrap();
-                assert_eq!(RuntimeBackend::model_eval_int(&model, &at_zero), Some(3));
-                let incremental = RuntimeBackend::solver_new(ctx);
-                incremental.solver_set_timeout(5000);
+                let witness = RuntimeBackend::solver_new(ctx).expect("backend test operation");
+                witness
+                    .solver_set_timeout(5000)
+                    .expect("backend test operation");
+                witness
+                    .solver_assert(&RuntimeBackend::int_eq(
+                        ctx,
+                        &fi,
+                        &RuntimeBackend::int_lit(ctx, 3),
+                    ))
+                    .expect("backend test operation");
+                witness
+                    .solver_assert(&exact)
+                    .expect("backend test operation");
+                assert_eq!(
+                    witness.solver_check().expect("backend test operation"),
+                    SatResult::Sat
+                );
+                let model = witness
+                    .solver_get_model()
+                    .expect("backend test operation")
+                    .unwrap();
+                assert_eq!(
+                    RuntimeBackend::model_eval_int(&model, &at_zero)
+                        .expect("successful model read"),
+                    Some(3)
+                );
+                let incremental = RuntimeBackend::solver_new(ctx).expect("backend test operation");
+                incremental
+                    .solver_set_timeout(5000)
+                    .expect("backend test operation");
                 for _ in 0..2 {
-                    incremental.solver_push();
-                    incremental.solver_assert(&RuntimeBackend::bool_not(ctx, &exact));
+                    incremental.solver_push().expect("backend test operation");
+                    incremental
+                        .solver_assert(&RuntimeBackend::bool_not(ctx, &exact))
+                        .expect("backend test operation");
                     assert_eq!(
-                        incremental.solver_check(),
+                        incremental.solver_check().expect("backend test operation"),
                         SatResult::Unsat,
                         "{family:?}: definition must survive reuse after pop"
                     );
-                    incremental.solver_pop();
-                    incremental.solver_push();
-                    incremental.solver_assert(&RuntimeBackend::bool_not(ctx, &observed_equal));
-                    assert_eq!(incremental.solver_check(), SatResult::Unsat);
-                    incremental.solver_pop();
+                    incremental.solver_pop().expect("backend test operation");
+                    incremental.solver_push().expect("backend test operation");
+                    incremental
+                        .solver_assert(&RuntimeBackend::bool_not(ctx, &observed_equal))
+                        .expect("backend test operation");
+                    assert_eq!(
+                        incremental.solver_check().expect("backend test operation"),
+                        SatResult::Unsat
+                    );
+                    incremental.solver_pop().expect("backend test operation");
                 }
             });
         }
@@ -5791,9 +6048,15 @@ mod tests {
                 let yi = RuntimeBackend::dynamic_as_int(ctx, &y).unwrap();
                 let fi = RuntimeBackend::dynamic_as_int(ctx, &free).unwrap();
                 let check = |formula: &RuntimeBool, expected| {
-                    let solver = RuntimeBackend::solver_new(ctx);
-                    solver.solver_assert(formula);
-                    assert_eq!(solver.solver_check(), expected, "{family:?}");
+                    let solver = RuntimeBackend::solver_new(ctx).expect("backend test operation");
+                    solver
+                        .solver_assert(formula)
+                        .expect("backend test operation");
+                    assert_eq!(
+                        solver.solver_check().expect("backend test operation"),
+                        expected,
+                        "{family:?}"
+                    );
                 };
                 let all_equal_free =
                     RuntimeBackend::forall(ctx, &[&x], &RuntimeBackend::int_eq(ctx, &xi, &fi));
@@ -5838,10 +6101,17 @@ mod tests {
                 let lambda_sort = RuntimeBackend::array_get_sort(ctx, &lambda);
                 assert!(!RuntimeBackend::sort_to_string(ctx, &lambda_sort).is_empty());
 
-                let solver = RuntimeBackend::solver_new(ctx);
-                solver.solver_assert(&forall);
-                solver.solver_assert(&exists);
-                assert_eq!(solver.solver_check(), SatResult::Sat);
+                let solver = RuntimeBackend::solver_new(ctx).expect("backend test operation");
+                solver
+                    .solver_assert(&forall)
+                    .expect("backend test operation");
+                solver
+                    .solver_assert(&exists)
+                    .expect("backend test operation");
+                assert_eq!(
+                    solver.solver_check().expect("backend test operation"),
+                    SatResult::Sat
+                );
 
                 let func = RuntimeBackend::func_decl_new(
                     ctx,
@@ -5874,7 +6144,8 @@ mod tests {
                             RuntimeBackend::datatype_accessor_sort(ctx, int_sort.clone()),
                         )],
                     ),
-                );
+                )
+                .expect("valid test datatype");
                 assert_eq!(datatype.variants.len(), 1);
                 assert_eq!(datatype.variants[0].name, "Some");
                 assert_eq!(

@@ -163,7 +163,8 @@ system Items(target: Store<Item>) {
             &HashMap::from([("Item".to_owned(), 4)]),
             1,
             &ir.systems,
-        );
+        )
+        .expect("valid test encoding");
         let vctx = VerifyContext::from_ir(&ir);
         for (receiver, after, expected) in [
             (0, [3, 0, 7, 13], SatResult::Sat),
@@ -245,7 +246,8 @@ system Items(target: Store<Item>) {{
             &HashMap::from([("Item".to_owned(), capacity)]),
             1,
             &ir.systems,
-        );
+        )
+        .expect("valid test encoding");
         let vctx = VerifyContext::from_ir(&ir);
         let params = HashMap::new();
         let solver = AbideSolver::new();

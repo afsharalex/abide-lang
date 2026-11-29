@@ -11,7 +11,8 @@ fn fixed_lasso(
     let vctx = VerifyContext::from_ir(&ir);
     let defs = defenv::DefEnv::from_ir(&ir);
     let pool =
-        harness::create_slot_pool(&ir.entities, &HashMap::from([("Order".to_owned(), 1)]), 2);
+        harness::create_slot_pool(&ir.entities, &HashMap::from([("Order".to_owned(), 1)]), 2)
+            .expect("valid test encoding");
     let solver = smt::AbideSolver::new();
     for step in 0..3 {
         for (value, expected) in [

@@ -262,7 +262,8 @@ system Items {
             &HashMap::from([("Item".to_owned(), 2)]),
             1,
             &ir.systems,
-        );
+        )
+        .expect("valid test encoding");
         let vctx = VerifyContext::from_ir(&ir);
         let defs = DefEnv::from_ir(&ir);
         let property = PropertyCtx::new();
@@ -413,7 +414,8 @@ system Items(target: Store<Item>) {
             &HashMap::from([("Item".to_owned(), 1)]),
             1,
             &ir.systems,
-        );
+        )
+        .expect("valid test encoding");
         let vctx = VerifyContext::from_ir(&ir);
         let defs = DefEnv::from_ir(&ir);
         let property = PropertyCtx::new()

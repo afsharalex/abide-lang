@@ -2640,7 +2640,8 @@ entity Ticket {
 
     let path_str = path.to_str().expect("fixture path should be utf-8");
     let prog = lower_file(path_str);
-    let vctx = abide::verify::context::VerifyContext::from_ir(&prog);
+    let vctx =
+        abide::verify::context::VerifyContext::try_from_ir(&prog).expect("valid test context");
     let ticket = vctx
         .entities
         .get("Ticket")

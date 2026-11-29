@@ -180,7 +180,8 @@ scene selected {
             &HashMap::from([("Item".to_owned(), 1)]),
             1,
             &[],
-        );
+        )
+        .expect("valid test encoding");
         for initially_active in [true, false] {
             let solver = AbideSolver::new();
             let Some(SmtValue::Bool(before)) = pool.active_at("Item", 0, 0) else {

@@ -48,7 +48,7 @@ fn encode_pure_property_expr(
         let val = encode_pure_expr_inner(expr, &env, vctx, defs, None)?;
         return val.to_bool().map_err(|e| e.to_string());
     }
-    let pool = create_slot_pool_with_systems(&[], &HashMap::new(), 0, &[]);
+    let pool = create_slot_pool_with_systems(&[], &HashMap::new(), 0, &[])?;
     encode_prop_expr_with_ctx(&pool, vctx, defs, &PropertyCtx::new(), expr, 0)
 }
 
@@ -242,12 +242,15 @@ fn theorem_reachable_div_by_zero(
 
     // Gate: single-step encoding to detect integer div/mod presence.
     clear_prop_div_obligations();
-    let pool0 = create_slot_pool_with_systems(
+    let pool0 = match create_slot_pool_with_systems(
         system.relevant_entities(),
         system.slots_per_entity(),
         1,
         system.relevant_systems(),
-    );
+    ) {
+        Ok(value) => value,
+        Err(reason) => return Some(super::encoding_failure_result(&theorem.name, reason)),
+    };
     for prop in safety.step_properties() {
         let _ = encode_property_at_step(
             &pool0,
@@ -437,12 +440,15 @@ fn theorem_initial_state_falsification(
 ) -> Option<VerificationResult> {
     let safety = super::transition::TransitionSafetySpec::for_theorem(ir, vctx, theorem, defs)?;
     let system = safety.system();
-    let pool = create_slot_pool_with_systems(
+    let pool = match create_slot_pool_with_systems(
         system.relevant_entities(),
         system.slots_per_entity(),
         0,
         system.relevant_systems(),
-    );
+    ) {
+        Ok(value) => value,
+        Err(reason) => return Some(super::encoding_failure_result(&theorem.name, reason)),
+    };
     let solver = AbideSolver::new();
     solver.set_timeout(config.induction_timeout_ms);
     let initial_bindings =
@@ -472,7 +478,10 @@ fn theorem_initial_state_falsification(
     for constraint in store_active_cardinality_constraints(&pool, system.store_ranges()) {
         solver.assert(&constraint);
     }
-    for constraint in domain_constraints(&pool, vctx, system.relevant_entities()) {
+    for constraint in match domain_constraints(&pool, vctx, system.relevant_entities()) {
+        Ok(value) => value,
+        Err(reason) => return Some(super::encoding_failure_result(&theorem.name, reason)),
+    } {
         solver.assert(&constraint);
     }
     let mut negated = Vec::new();
@@ -511,6 +520,7 @@ fn theorem_initial_state_falsification(
             file: theorem.file.clone(),
         }),
         SatResult::Unsat => None,
+        SatResult::Error(error) => Some(super::backend_failure_result(&theorem.name, &error)),
         SatResult::Unknown(_) => Some(VerificationResult::Unprovable {
             name: theorem.name.clone(),
             hint: crate::messages::THEOREM_BASE_UNKNOWN.to_owned(),
@@ -926,8 +936,15 @@ fn run_theorem_induction(ctx: TheoremInductionCtx<'_>) -> Option<VerificationRes
 }
 
 fn prove_invariant_base(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationResult> {
-    let pool =
-        create_slot_pool_with_systems(ctx.relevant_entities, ctx.scope, 0, ctx.relevant_systems);
+    let pool = match create_slot_pool_with_systems(
+        ctx.relevant_entities,
+        ctx.scope,
+        0,
+        ctx.relevant_systems,
+    ) {
+        Ok(value) => value,
+        Err(reason) => return Some(super::encoding_failure_result(&ctx.theorem.name, reason)),
+    };
     let solver = match induction_solver(ctx) {
         Ok(solver) => solver,
         Err(result) => return Some(*result),
@@ -935,7 +952,9 @@ fn prove_invariant_base(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationRes
     if let Some(result) = assert_theorem_initial_state(ctx, &pool, &solver) {
         return Some(result);
     }
-    assert_domain_and_lemmas(ctx, &pool, &solver);
+    if let Err(reason) = assert_domain_and_lemmas(ctx, &pool, &solver) {
+        return Some(super::encoding_failure_result(&ctx.theorem.name, reason));
+    }
     if let Some(result) =
         assert_negated_properties(ctx, &pool, &solver, &ctx.theorem.invariants, 0, "invariant")
     {
@@ -951,6 +970,7 @@ fn prove_invariant_base(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationRes
             span: None,
             file: None,
         }),
+        SatResult::Error(error) => Some(super::backend_failure_result(&ctx.theorem.name, &error)),
         SatResult::Unknown(_) => Some(VerificationResult::Unprovable {
             name: ctx.theorem.name.clone(),
             hint: crate::messages::THEOREM_INV_BASE_UNKNOWN.to_owned(),
@@ -961,14 +981,23 @@ fn prove_invariant_base(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationRes
 }
 
 fn prove_invariant_step(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationResult> {
-    let pool =
-        create_slot_pool_with_systems(ctx.relevant_entities, ctx.scope, 1, ctx.relevant_systems)
-            .with_scheduled_systems(&ctx.theorem.systems);
+    let pool = match create_slot_pool_with_systems(
+        ctx.relevant_entities,
+        ctx.scope,
+        1,
+        ctx.relevant_systems,
+    ) {
+        Ok(value) => value,
+        Err(reason) => return Some(super::encoding_failure_result(&ctx.theorem.name, reason)),
+    }
+    .with_scheduled_systems(&ctx.theorem.systems);
     let solver = match induction_solver(ctx) {
         Ok(solver) => solver,
         Err(result) => return Some(*result),
     };
-    assert_domain_and_lemmas(ctx, &pool, &solver);
+    if let Err(reason) = assert_domain_and_lemmas(ctx, &pool, &solver) {
+        return Some(super::encoding_failure_result(&ctx.theorem.name, reason));
+    }
     if let Some(result) =
         assert_properties(ctx, &pool, &solver, &ctx.theorem.invariants, 0, "invariant")
     {
@@ -992,6 +1021,7 @@ fn prove_invariant_step(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationRes
             span: None,
             file: None,
         }),
+        SatResult::Error(error) => Some(super::backend_failure_result(&ctx.theorem.name, &error)),
         SatResult::Unknown(_) => Some(VerificationResult::Unprovable {
             name: ctx.theorem.name.clone(),
             hint: crate::messages::THEOREM_INV_STEP_UNKNOWN.to_owned(),
@@ -1002,8 +1032,15 @@ fn prove_invariant_step(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationRes
 }
 
 fn prove_theorem_base(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationResult> {
-    let pool =
-        create_slot_pool_with_systems(ctx.relevant_entities, ctx.scope, 0, ctx.relevant_systems);
+    let pool = match create_slot_pool_with_systems(
+        ctx.relevant_entities,
+        ctx.scope,
+        0,
+        ctx.relevant_systems,
+    ) {
+        Ok(value) => value,
+        Err(reason) => return Some(super::encoding_failure_result(&ctx.theorem.name, reason)),
+    };
     let solver = match induction_solver(ctx) {
         Ok(solver) => solver,
         Err(result) => return Some(*result),
@@ -1011,7 +1048,9 @@ fn prove_theorem_base(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationResul
     if let Some(result) = assert_theorem_initial_state(ctx, &pool, &solver) {
         return Some(result);
     }
-    assert_domain_and_lemmas(ctx, &pool, &solver);
+    if let Err(reason) = assert_domain_and_lemmas(ctx, &pool, &solver) {
+        return Some(super::encoding_failure_result(&ctx.theorem.name, reason));
+    }
     if let Some(result) = assert_negated_properties(
         ctx,
         &pool,
@@ -1030,6 +1069,7 @@ fn prove_theorem_base(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationResul
             span: None,
             file: None,
         }),
+        SatResult::Error(error) => Some(super::backend_failure_result(&ctx.theorem.name, &error)),
         SatResult::Unknown(_) => Some(VerificationResult::Unprovable {
             name: ctx.theorem.name.clone(),
             hint: crate::messages::THEOREM_BASE_UNKNOWN.to_owned(),
@@ -1040,14 +1080,23 @@ fn prove_theorem_base(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationResul
 }
 
 fn prove_theorem_step(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationResult> {
-    let pool =
-        create_slot_pool_with_systems(ctx.relevant_entities, ctx.scope, 1, ctx.relevant_systems)
-            .with_scheduled_systems(&ctx.theorem.systems);
+    let pool = match create_slot_pool_with_systems(
+        ctx.relevant_entities,
+        ctx.scope,
+        1,
+        ctx.relevant_systems,
+    ) {
+        Ok(value) => value,
+        Err(reason) => return Some(super::encoding_failure_result(&ctx.theorem.name, reason)),
+    }
+    .with_scheduled_systems(&ctx.theorem.systems);
     let solver = match induction_solver(ctx) {
         Ok(solver) => solver,
         Err(result) => return Some(*result),
     };
-    assert_domain_and_lemmas(ctx, &pool, &solver);
+    if let Err(reason) = assert_domain_and_lemmas(ctx, &pool, &solver) {
+        return Some(super::encoding_failure_result(&ctx.theorem.name, reason));
+    }
     if let Some(result) =
         assert_properties(ctx, &pool, &solver, &ctx.theorem.invariants, 0, "invariant")
     {
@@ -1086,6 +1135,7 @@ fn prove_theorem_step(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationResul
             span: ctx.theorem.span,
             file: ctx.theorem.file.clone(),
         }),
+        SatResult::Error(error) => Some(super::backend_failure_result(&ctx.theorem.name, &error)),
         SatResult::Unknown(_) => Some(VerificationResult::Unprovable {
             name: ctx.theorem.name.clone(),
             hint: crate::messages::THEOREM_STEP_UNKNOWN.to_owned(),
@@ -1203,13 +1253,18 @@ fn induction_solver(ctx: &TheoremInductionCtx<'_>) -> Result<AbideSolver, BoxedV
     Ok(solver)
 }
 
-fn assert_domain_and_lemmas(ctx: &TheoremInductionCtx<'_>, pool: &SlotPool, solver: &AbideSolver) {
-    for c in domain_constraints(pool, ctx.vctx, ctx.relevant_entities) {
+fn assert_domain_and_lemmas(
+    ctx: &TheoremInductionCtx<'_>,
+    pool: &SlotPool,
+    solver: &AbideSolver,
+) -> Result<(), String> {
+    for c in domain_constraints(pool, ctx.vctx, ctx.relevant_entities)? {
         solver.assert(&c);
     }
     for lb in ctx.lemma_bools {
         solver.assert(lb);
     }
+    solver.status().map_err(String::from)
 }
 
 fn assert_properties<'a>(
@@ -1363,9 +1418,16 @@ fn assert_non_vacuous_no_stutter(ctx: &TheoremInductionCtx<'_>) -> Option<Verifi
             file: None,
         });
     }
-    let pool =
-        create_slot_pool_with_systems(ctx.relevant_entities, ctx.scope, 1, ctx.relevant_systems)
-            .with_scheduled_systems(&ctx.theorem.systems);
+    let pool = match create_slot_pool_with_systems(
+        ctx.relevant_entities,
+        ctx.scope,
+        1,
+        ctx.relevant_systems,
+    ) {
+        Ok(value) => value,
+        Err(reason) => return Some(super::encoding_failure_result(&ctx.theorem.name, reason)),
+    }
+    .with_scheduled_systems(&ctx.theorem.systems);
     let solver = match induction_solver(ctx) {
         Ok(solver) => solver,
         Err(result) => return Some(*result),
@@ -1373,7 +1435,10 @@ fn assert_non_vacuous_no_stutter(ctx: &TheoremInductionCtx<'_>) -> Option<Verifi
     if let Some(result) = assert_theorem_initial_state(ctx, &pool, &solver) {
         return Some(result);
     }
-    for c in domain_constraints(&pool, ctx.vctx, ctx.relevant_entities) {
+    for c in match domain_constraints(&pool, ctx.vctx, ctx.relevant_entities) {
+        Ok(value) => value,
+        Err(reason) => return Some(super::encoding_failure_result(&ctx.theorem.name, reason)),
+    } {
         solver.assert(&c);
     }
     if let Some(result) = assert_transition_step(ctx, &pool, &solver) {
@@ -1417,12 +1482,15 @@ fn try_ic3_on_theorem(
     // from a contradictory transition relation. Bail to UNPROVABLE
     // here (mirroring the induction-side fix in `check_theorem_block`).
     if !theorem.assumption_set.stutter {
-        let pool = create_slot_pool_with_systems(
+        let pool = match create_slot_pool_with_systems(
             system.relevant_entities(),
             system.slots_per_entity(),
             1,
             system.relevant_systems(),
-        )
+        ) {
+            Ok(value) => value,
+            Err(reason) => return Some(super::encoding_failure_result(&theorem.name, reason)),
+        }
         .with_scheduled_systems(system.selected_system_names());
         let probe_solver = AbideSolver::new();
         if let Some(timeout_ms) = clamp_timeout_to_deadline(config.ic3_timeout_ms, deadline) {
@@ -1468,7 +1536,10 @@ fn try_ic3_on_theorem(
         for c in store_active_cardinality_constraints(&pool, system.store_ranges()) {
             probe_solver.assert(&c);
         }
-        for c in domain_constraints(&pool, vctx, system.relevant_entities()) {
+        for c in match domain_constraints(&pool, vctx, system.relevant_entities()) {
+            Ok(value) => value,
+            Err(reason) => return Some(super::encoding_failure_result(&theorem.name, reason)),
+        } {
             probe_solver.assert(&c);
         }
         let trans = match try_transition_constraints(
@@ -1675,6 +1746,7 @@ pub(super) fn check_lemma_block(
                 file: lemma.file.clone(),
             }
         }
+        SatResult::Error(error) => super::backend_failure_result(&lemma.name, &error),
         SatResult::Unknown(_) => VerificationResult::Unprovable {
             name: lemma.name.clone(),
             hint: "Z3 returned unknown for lemma".to_owned(),

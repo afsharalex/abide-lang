@@ -185,6 +185,7 @@ fn individual_violation(
                     "precondition of '{name}' may not hold at an executable call site"
                 ))
             }
+            SatResult::Error(error) => return Err(error.to_string()),
             SatResult::Unknown(reason) => {
                 return Err(format!(
                     "precondition of '{name}' could not be established: {reason}"
@@ -198,7 +199,7 @@ fn individual_violation(
 fn all_hold(solver: &AbideSolver, obligations: &[(Bool, String)]) -> bool {
     match batch_result(solver, obligations) {
         SatResult::Unsat => true,
-        SatResult::Sat => false,
+        SatResult::Sat | SatResult::Error(_) => false,
         // A large conjunction can be harder than its individual obligations.
         // Preserve the existing independent proof fallback; unknown is not proof.
         SatResult::Unknown(_) => individual_violation(solver, obligations).is_ok(),

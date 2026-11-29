@@ -275,6 +275,9 @@ pub(super) fn verify_fn_contracts(
         }
     };
     for func in ordered {
+        if super::solver::pending_error().is_some() {
+            break;
+        }
         if matches!(remaining_budget_ms(deadline), Some(0)) {
             emit(VerificationResult::Unprovable {
                 name: format!("fn_{}", func.name),
@@ -389,14 +392,37 @@ pub(super) fn verify_fn_contracts(
                 ),
             ))
         });
+        if let Some(error) = super::solver::pending_error() {
+            emit(
+                super::backend_failure_result(&func.name, &error)
+                    .with_source(func.span, func.file.clone()),
+            );
+            break;
+        }
         let has_assume = body_contains_assume(&func.body);
         if recursive && result.is_ok() && !has_assume {
-            super::recursive::register(func, defs);
+            if let Err(reason) = super::recursive::register(func, defs) {
+                emit(VerificationResult::Unprovable {
+                    name: func.name.clone(),
+                    hint: reason,
+                    span: func.span,
+                    file: func.file.clone(),
+                });
+                break;
+            }
             if remaining_budget_ms(deadline) != Some(0) {
                 if let Some(summary) = super::recursive::infer_fold_idempotence(func, vctx, defs) {
                     let mut strengthened = func.clone();
                     strengthened.ensures.push(summary);
-                    super::recursive::register(&strengthened, defs);
+                    if let Err(reason) = super::recursive::register(&strengthened, defs) {
+                        emit(VerificationResult::Unprovable {
+                            name: func.name.clone(),
+                            hint: reason,
+                            span: func.span,
+                            file: func.file.clone(),
+                        });
+                        break;
+                    }
                 }
             }
         }
@@ -407,9 +433,19 @@ pub(super) fn verify_fn_contracts(
             if let Ok(Some(body)) = panic::catch_unwind(AssertUnwindSafe(|| {
                 super::exact_helpers::prove(func, vctx, defs)
             })) {
+                if super::solver::pending_error().is_some() {
+                    break;
+                }
                 defs.register_exact_helper(&func.name, body.clone());
                 vctx.defs.register_exact_helper(&func.name, body);
             }
+        }
+        if let Some(error) = super::solver::pending_error() {
+            emit(
+                super::backend_failure_result(&func.name, &error)
+                    .with_source(func.span, func.file.clone()),
+            );
+            break;
         }
         let time_ms = elapsed_ms(&start);
         let vr = match result {
@@ -523,7 +559,7 @@ pub(super) fn verify_single_fn_contract(
     let mut domains = Vec::new();
     for (name, ty) in params {
         let var = make_z3_var_ctx(name, ty, Some(vctx)).map_err(FnContractError::EncodingError)?;
-        super::harness::append_value_enum_domains(vctx, ty, &var, &mut domains);
+        super::harness::append_value_enum_domains(vctx, ty, &var, &mut domains)?;
         env.insert(name.clone(), var);
     }
     FN_TYPE_DOMAINS.with(|slot| *slot.borrow_mut() = domains);
@@ -599,7 +635,7 @@ pub(super) fn verify_single_fn_contract(
         ));
     }
     let actual_sort = smt::dynamic_sort(&body_val.to_dynamic());
-    let expected_sort = smt::ir_type_to_sort(&extract_return_type(&func.ty));
+    let expected_sort = smt::ir_type_to_sort(&extract_return_type(&func.ty))?;
     if actual_sort != expected_sort {
         return Err(FnContractError::EncodingError(format!(
             "function result type mismatch: expected {}, found {}",
@@ -765,6 +801,7 @@ pub(super) fn verify_single_fn_contract(
                 // input. Try the next structural probe. Keep potentially costly
                 // ground definitions inside validation of a fixed input.
             }
+            SatResult::Error(error) => return Err(error.to_string().into()),
             SatResult::Unknown(_) => {
                 solver.pop();
                 last_error = Some(FnContractError::EncodingError(
@@ -806,6 +843,7 @@ pub(super) fn verify_single_fn_contract(
                     break;
                 }
                 SatResult::Sat => {}
+                SatResult::Error(error) => return Err(error.to_string().into()),
                 SatResult::Unknown(_) => break,
             }
         }
@@ -843,16 +881,16 @@ fn append_counterexample_probes(
             value: element,
         } => {
             let empty = SmtValue::Array(smt::const_array(
-                &smt::ir_type_to_sort(key),
-                &smt::map_none_dynamic(element),
+                &smt::ir_type_to_sort(key)?,
+                &smt::map_none_dynamic(element)?,
             ));
             probes.push(smt::smt_eq(value, &empty)?);
             let k = smt::dynamic_to_typed_value(
-                smt::dynamic_fresh("diagnostic_key", &smt::ir_type_to_sort(key)),
+                smt::dynamic_fresh("diagnostic_key", &smt::ir_type_to_sort(key)?),
                 key,
             );
             let v = smt::dynamic_to_typed_value(
-                smt::dynamic_fresh("diagnostic_value", &smt::ir_type_to_sort(element)),
+                smt::dynamic_fresh("diagnostic_value", &smt::ir_type_to_sort(element)?),
                 element,
             );
             let singleton = smt::map_store(&empty, &k, &v, element)?;
@@ -860,11 +898,11 @@ fn append_counterexample_probes(
         }
         IRType::Set { element } => {
             let empty = smt::const_array(
-                &smt::ir_type_to_sort(element),
+                &smt::ir_type_to_sort(element)?,
                 &smt::bool_to_dynamic(&smt::bool_const(false)),
             );
             probes.push(smt::array_eq(value.as_array()?, &empty));
-            let member = smt::dynamic_fresh("diagnostic_member", &smt::ir_type_to_sort(element));
+            let member = smt::dynamic_fresh("diagnostic_member", &smt::ir_type_to_sort(element)?);
             let singleton = empty.store(&member, &smt::bool_to_dynamic(&smt::bool_const(true)));
             probes.push(smt::array_eq(value.as_array()?, &singleton));
         }
@@ -895,7 +933,7 @@ fn validate_recursive_countermodel(
     let _calls = super::recursive::isolate_countermodel_calls();
     clear_lambda_axioms();
     take_recursive_call_constraints();
-    let (local, definition) = super::recursive::diagnostic_copy(func, defs);
+    let (local, definition) = super::recursive::diagnostic_copy(func, defs)?;
     let entry = local.get(&func.name).expect("function definition exists");
     let assumptions = func
         .requires
@@ -1203,6 +1241,7 @@ pub(super) fn encode_fn_body(
                     solver_constraints.push(assert_bool);
                     Ok(smt::bool_val(true))
                 }
+                SatResult::Error(error) => Err(error.to_string().into()),
                 SatResult::Sat | SatResult::Unknown(_) => Err(FnContractError::spanned(
                     crate::messages::FN_ASSERT_FAILED,
                     *span,
@@ -1397,6 +1436,7 @@ fn verify_loop_init(
 
     match check_with_fn_domains(&vc_solver) {
         SatResult::Unsat => Ok(()),
+        SatResult::Error(error) => Err(error.to_string().into()),
         SatResult::Sat | SatResult::Unknown(_) => Err(FnContractError::spanned(
             crate::messages::FN_LOOP_INIT_FAILED,
             invariants.first().and_then(super::expr_span),
@@ -1506,6 +1546,7 @@ fn verify_loop_preservation(
 
     match check_with_fn_domains(&vc_solver) {
         SatResult::Unsat => Ok(()),
+        SatResult::Error(error) => Err(error.to_string().into()),
         SatResult::Sat | SatResult::Unknown(_) => Err(FnContractError::spanned(
             crate::messages::FN_LOOP_PRESERVATION_FAILED,
             invariants.first().and_then(super::expr_span),
@@ -1650,6 +1691,7 @@ fn verify_loop_termination(
 
     match check_with_fn_domains(&vc_solver) {
         SatResult::Unsat => Ok(()),
+        SatResult::Error(error) => Err(error.to_string().into()),
         SatResult::Sat | SatResult::Unknown(_) => Err(FnContractError::spanned(
             crate::messages::FN_LOOP_TERMINATION_FAILED,
             measures.first().and_then(super::expr_span),
@@ -1884,6 +1926,7 @@ fn execute_loop_body(
                     constraints.push(assert_bool);
                     Ok(())
                 }
+                SatResult::Error(error) => Err(error.to_string().into()),
                 SatResult::Sat | SatResult::Unknown(_) => Err(FnContractError::spanned(
                     crate::messages::FN_ASSERT_FAILED,
                     *span,
@@ -2109,7 +2152,7 @@ fn verify_fn_termination(
     let mut requires_bools = Vec::new();
     for (name, ty) in params {
         let var = make_z3_var_ctx(name, ty, Some(vctx))?;
-        super::harness::append_value_enum_domains(vctx, ty, &var, &mut domains);
+        super::harness::append_value_enum_domains(vctx, ty, &var, &mut domains)?;
         env.insert(name.clone(), var);
     }
 
@@ -2557,7 +2600,10 @@ mod fn_contract_residual_mutation_tests {
             element: Box::new(crate::ir::types::IRType::Int),
         };
         let value = smt::dynamic_to_typed_value(
-            smt::dynamic_fresh("input_sequence", &smt::ir_type_to_sort(&ty)),
+            smt::dynamic_fresh(
+                "input_sequence",
+                &smt::ir_type_to_sort(&ty).expect("valid test encoding"),
+            ),
             &ty,
         );
         let mut probes = Vec::new();

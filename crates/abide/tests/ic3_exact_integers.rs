@@ -36,7 +36,7 @@ verify exact {{
                 lowered.diagnostics
             );
             let ir = &lowered.ir_program;
-            let context = VerifyContext::from_ir(ir);
+            let context = VerifyContext::try_from_ir(ir).expect("valid test context");
             let property = &ir.verifies[0].asserts[0];
             let multi = ic3::try_ic3_multi_slot(&ir.entities[0], &context, property, 2, 5_000);
             let system = ic3::try_ic3_system(

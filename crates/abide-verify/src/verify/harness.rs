@@ -169,7 +169,7 @@ pub fn create_slot_pool(
     entities: &[IREntity],
     scopes: &HashMap<String, usize>,
     bound: usize,
-) -> SlotPool {
+) -> Result<SlotPool, String> {
     create_slot_pool_with_systems(entities, scopes, bound, &[])
 }
 
@@ -180,113 +180,119 @@ pub fn create_slot_pool_with_systems(
     scopes: &HashMap<String, usize>,
     bound: usize,
     systems: &[IRSystem],
-) -> SlotPool {
-    let mut field_vars = HashMap::new();
-    let mut active_vars = HashMap::new();
-    let mut pool_sizes = HashMap::new();
-    let mut identity_offset = 0_i64;
-    let mut identity_labels = HashMap::new();
+) -> Result<SlotPool, String> {
+    Ok({
+        let mut field_vars = HashMap::new();
+        let mut active_vars = HashMap::new();
+        let mut pool_sizes = HashMap::new();
+        let mut identity_offset = 0_i64;
+        let mut identity_labels = HashMap::new();
 
-    for entity in entities {
-        let n_slots = scopes.get(&entity.name).copied().unwrap_or(1);
-        pool_sizes.insert(entity.name.clone(), n_slots);
+        for entity in entities {
+            let n_slots = scopes.get(&entity.name).copied().unwrap_or(1);
+            pool_sizes.insert(entity.name.clone(), n_slots);
 
-        for slot in 0..n_slots {
-            let identity = identity_offset + i64::try_from(slot).expect("slot fits i64");
-            if entity.fields.iter().any(|field| field.is_identity) {
-                identity_labels.insert(identity.to_string(), format!("{}#{slot}", entity.name));
+            for slot in 0..n_slots {
+                let identity = identity_offset + i64::try_from(slot).expect("slot fits i64");
+                if entity.fields.iter().any(|field| field.is_identity) {
+                    identity_labels.insert(identity.to_string(), format!("{}#{slot}", entity.name));
+                }
+                // Active flag per slot per step
+                let actives: Vec<SmtValue> = (0..=bound)
+                    .map(|step| {
+                        smt::bool_var(&format!("{}_s{}__active_t{}", entity.name, slot, step))
+                    })
+                    .collect();
+                active_vars.insert((entity.name.clone(), slot), actives);
+
+                // Field variables per slot per step
+                for field in &entity.fields {
+                    let vars: Vec<SmtValue> = (0..=bound)
+                        .map(|step| {
+                            if field.is_identity {
+                                // Slots are only activated, never destroyed/reused by the
+                                // current IR. One constant therefore represents the entire
+                                // lifetime; reserve disjoint ranges across entity types.
+                                return Ok(smt::int_val(identity));
+                            }
+                            let name =
+                                format!("{}_s{}_{}_t{}", entity.name, slot, field.name, step);
+                            Ok(match &field.ty {
+                                IRType::Bool => smt::bool_var(&name),
+                                IRType::Real => smt::real_var(&name),
+                                IRType::Float => smt::float_var(&name),
+                                IRType::Map { .. } | IRType::Set { .. } => {
+                                    smt::array_var(&name, &field.ty)?
+                                }
+                                IRType::Seq { element } => SmtValue::Dynamic(smt::dynamic_const(
+                                    &name,
+                                    &smt::seq_sort(element)?,
+                                )),
+                                IRType::Record { .. } | IRType::Tuple { .. } => SmtValue::Dynamic(
+                                    smt::dynamic_const(&name, &smt::ir_type_to_sort(&field.ty)?),
+                                ),
+                                _ => smt::int_var(&name),
+                            })
+                        })
+                        .collect::<Result<Vec<_>, String>>()?;
+                    field_vars.insert((entity.name.clone(), slot, field.name.clone()), vars);
+                }
             }
-            // Active flag per slot per step
-            let actives: Vec<SmtValue> = (0..=bound)
-                .map(|step| smt::bool_var(&format!("{}_s{}__active_t{}", entity.name, slot, step)))
-                .collect();
-            active_vars.insert((entity.name.clone(), slot), actives);
+            identity_offset = identity_offset
+                .checked_add(i64::try_from(n_slots).expect("scope fits i64"))
+                .expect("total identity capacity fits i64");
+        }
 
-            // Field variables per slot per step
-            for field in &entity.fields {
+        // create Z3 variables for system flat state fields.
+        let mut system_field_vars = HashMap::new();
+        let mut system_struct_fields: HashMap<String, HashSet<String>> = HashMap::new();
+        for sys in systems {
+            for field in &sys.fields {
                 let vars: Vec<SmtValue> = (0..=bound)
                     .map(|step| {
-                        if field.is_identity {
-                            // Slots are only activated, never destroyed/reused by the
-                            // current IR. One constant therefore represents the entire
-                            // lifetime; reserve disjoint ranges across entity types.
-                            return smt::int_val(identity);
-                        }
-                        let name = format!("{}_s{}_{}_t{}", entity.name, slot, field.name, step);
-                        match &field.ty {
+                        let name = format!("{}__{}_t{}", sys.name, field.name, step);
+                        Ok(match &field.ty {
                             IRType::Bool => smt::bool_var(&name),
                             IRType::Real => smt::real_var(&name),
                             IRType::Float => smt::float_var(&name),
                             IRType::Map { .. } | IRType::Set { .. } => {
-                                smt::array_var(&name, &field.ty)
-                                    .expect("internal: array sort expected for Map/Set field")
+                                smt::array_var(&name, &field.ty)?
                             }
                             IRType::Seq { element } => SmtValue::Dynamic(smt::dynamic_const(
                                 &name,
-                                &smt::seq_sort(element),
+                                &smt::seq_sort(element)?,
                             )),
                             IRType::Record { .. } | IRType::Tuple { .. } => SmtValue::Dynamic(
-                                smt::dynamic_const(&name, &smt::ir_type_to_sort(&field.ty)),
+                                smt::dynamic_const(&name, &smt::ir_type_to_sort(&field.ty)?),
                             ),
                             _ => smt::int_var(&name),
-                        }
+                        })
                     })
-                    .collect();
-                field_vars.insert((entity.name.clone(), slot, field.name.clone()), vars);
-            }
-        }
-        identity_offset = identity_offset
-            .checked_add(i64::try_from(n_slots).expect("scope fits i64"))
-            .expect("total identity capacity fits i64");
-    }
-
-    // create Z3 variables for system flat state fields.
-    let mut system_field_vars = HashMap::new();
-    let mut system_struct_fields: HashMap<String, HashSet<String>> = HashMap::new();
-    for sys in systems {
-        for field in &sys.fields {
-            let vars: Vec<SmtValue> = (0..=bound)
-                .map(|step| {
-                    let name = format!("{}__{}_t{}", sys.name, field.name, step);
-                    match &field.ty {
-                        IRType::Bool => smt::bool_var(&name),
-                        IRType::Real => smt::real_var(&name),
-                        IRType::Float => smt::float_var(&name),
-                        IRType::Map { .. } | IRType::Set { .. } => smt::array_var(&name, &field.ty)
-                            .expect("internal: array sort expected for Map/Set field"),
-                        IRType::Seq { element } => {
-                            SmtValue::Dynamic(smt::dynamic_const(&name, &smt::seq_sort(element)))
-                        }
-                        IRType::Record { .. } | IRType::Tuple { .. } => SmtValue::Dynamic(
-                            smt::dynamic_const(&name, &smt::ir_type_to_sort(&field.ty)),
-                        ),
-                        _ => smt::int_var(&name),
+                    .collect::<Result<Vec<_>, String>>()?;
+                system_field_vars.insert((sys.name.clone(), field.name.clone()), vars);
+                // Track struct base names (fields with "." in their name).
+                if let Some(base) = field.name.split('.').next() {
+                    if field.name.contains('.') {
+                        system_struct_fields
+                            .entry(sys.name.clone())
+                            .or_default()
+                            .insert(base.to_owned());
                     }
-                })
-                .collect();
-            system_field_vars.insert((sys.name.clone(), field.name.clone()), vars);
-            // Track struct base names (fields with "." in their name).
-            if let Some(base) = field.name.split('.').next() {
-                if field.name.contains('.') {
-                    system_struct_fields
-                        .entry(sys.name.clone())
-                        .or_default()
-                        .insert(base.to_owned());
                 }
             }
         }
-    }
 
-    SlotPool {
-        field_vars,
-        active_vars,
-        pool_sizes,
-        identity_labels,
-        bound,
-        system_field_vars,
-        system_struct_fields,
-        scheduled_systems: None,
-    }
+        SlotPool {
+            field_vars,
+            active_vars,
+            pool_sizes,
+            identity_labels,
+            bound,
+            system_field_vars,
+            system_struct_fields,
+            scheduled_systems: None,
+        }
+    })
 }
 
 // ── Slot-scoped encoding context ─────────────────────────────────────
@@ -328,23 +334,25 @@ pub fn domain_constraints(
     pool: &SlotPool,
     vctx: &VerifyContext,
     entities: &[IREntity],
-) -> Vec<Bool> {
-    let mut constraints = Vec::new();
+) -> Result<Vec<Bool>, String> {
+    Ok({
+        let mut constraints = Vec::new();
 
-    for entity in entities {
-        let n_slots = pool.slots_for(&entity.name);
-        for slot in 0..n_slots {
-            for field in &entity.fields {
-                for step in 0..=pool.bound {
-                    if let Some(value) = pool.field_at(&entity.name, slot, &field.name, step) {
-                        append_enum_domains(vctx, &field.ty, value, &mut constraints, false);
+        for entity in entities {
+            let n_slots = pool.slots_for(&entity.name);
+            for slot in 0..n_slots {
+                for field in &entity.fields {
+                    for step in 0..=pool.bound {
+                        if let Some(value) = pool.field_at(&entity.name, slot, &field.name, step) {
+                            append_enum_domains(vctx, &field.ty, value, &mut constraints, false)?;
+                        }
                     }
                 }
             }
         }
-    }
 
-    constraints
+        constraints
+    })
 }
 
 // Product sorts preserve field sorts, but fieldless enums use integer IDs.
@@ -356,8 +364,9 @@ pub(super) fn append_value_enum_domains(
     ty: &IRType,
     value: &SmtValue,
     constraints: &mut Vec<Bool>,
-) {
-    append_enum_domains(vctx, ty, value, constraints, true);
+) -> Result<(), String> {
+    append_enum_domains(vctx, ty, value, constraints, true)?;
+    Ok(())
 }
 
 // Keep the state encoder's established product-domain fragment. Whole-value
@@ -369,7 +378,7 @@ fn append_enum_domains(
     value: &SmtValue,
     constraints: &mut Vec<Bool>,
     collections: bool,
-) {
+) -> Result<(), String> {
     match ty {
         IRType::Enum { name, .. } => {
             if let (Some(&(min_id, max_id)), SmtValue::Int(var)) =
@@ -394,7 +403,7 @@ fn append_enum_domains(
                             &projected,
                             &mut payload_domains,
                             collections,
-                        );
+                        )?;
                     }
                     if !payload_domains.is_empty() {
                         let active = smt::func_decl_apply(&encoded.tester, &[&value.to_dynamic()]);
@@ -410,15 +419,14 @@ fn append_enum_domains(
             key,
             value: value_ty,
         } if collections => {
-            let index = smt::dynamic_fresh("enum_map_key", &smt::ir_type_to_sort(key));
+            let index = smt::dynamic_fresh("enum_map_key", &smt::ir_type_to_sort(key)?);
             let key_value = smt::dynamic_to_typed_value(index.clone(), key);
-            let selected = smt::map_lookup(value, &key_value, value_ty).expect("typed map lookup");
+            let selected = smt::map_lookup(value, &key_value, value_ty)?;
             let mut domains = Vec::new();
-            append_enum_domains(vctx, key, &key_value, &mut domains, collections);
-            append_enum_domains(vctx, value_ty, &selected, &mut domains, collections);
+            append_enum_domains(vctx, key, &key_value, &mut domains, collections)?;
+            append_enum_domains(vctx, value_ty, &selected, &mut domains, collections)?;
             if !domains.is_empty() {
-                let present = smt::map_has(value, &key_value, value_ty)
-                    .expect("typed map membership")
+                let present = smt::map_has(value, &key_value, value_ty)?
                     .to_bool()
                     .expect("boolean map membership");
                 let refs: Vec<_> = domains.iter().collect();
@@ -429,10 +437,10 @@ fn append_enum_domains(
             }
         }
         IRType::Set { element } if collections => {
-            let member = smt::dynamic_fresh("enum_set_member", &smt::ir_type_to_sort(element));
+            let member = smt::dynamic_fresh("enum_set_member", &smt::ir_type_to_sort(element)?);
             let member_value = smt::dynamic_to_typed_value(member.clone(), element);
             let mut domains = Vec::new();
-            append_enum_domains(vctx, element, &member_value, &mut domains, collections);
+            append_enum_domains(vctx, element, &member_value, &mut domains, collections)?;
             if !domains.is_empty() {
                 let selected = value.as_array().expect("typed set array").select(&member);
                 let present = smt::dynamic_as_bool(&selected).expect("boolean set membership");
@@ -446,10 +454,9 @@ fn append_enum_domains(
         IRType::Seq { element } if collections => {
             let index = smt::dynamic_fresh("enum_domain_index", &smt::sort_int());
             let index_value = smt::dynamic_to_typed_value(index.clone(), &IRType::Int);
-            let projected = smt::seq_index(value, &index_value, element)
-                .expect("sequence value must retain its declared element sort");
+            let projected = smt::seq_index(value, &index_value, element)?;
             let mut element_domains = Vec::new();
-            append_enum_domains(vctx, element, &projected, &mut element_domains, collections);
+            append_enum_domains(vctx, element, &projected, &mut element_domains, collections)?;
             if !element_domains.is_empty() {
                 let length = smt::seq_length(value, element).expect("sequence length");
                 let index_int = index_value.as_int().expect("integer sequence index");
@@ -466,13 +473,12 @@ fn append_enum_domains(
         }
         IRType::Record { fields, .. } => {
             for field in fields {
-                let projected = smt::record_field(value, ty, &field.name)
-                    .expect("record state field must retain its declared sort");
-                append_enum_domains(vctx, &field.ty, &projected, constraints, collections);
+                let projected = smt::record_field(value, ty, &field.name)?;
+                append_enum_domains(vctx, &field.ty, &projected, constraints, collections)?;
             }
         }
         IRType::Tuple { elements } => {
-            let sort = smt::tuple_sort(elements);
+            let sort = smt::tuple_sort(elements)?;
             for (index, element) in elements.iter().enumerate() {
                 let projected = smt::dynamic_to_typed_value(
                     smt::func_decl_apply(
@@ -481,14 +487,15 @@ fn append_enum_domains(
                     ),
                     element,
                 );
-                append_enum_domains(vctx, element, &projected, constraints, collections);
+                append_enum_domains(vctx, element, &projected, constraints, collections)?;
             }
         }
         IRType::Refinement { base, .. } => {
-            append_enum_domains(vctx, base, value, constraints, collections)
+            append_enum_domains(vctx, base, value, constraints, collections)?
         }
         _ => {}
     }
+    Ok(())
 }
 
 /// Generate initial state constraints.

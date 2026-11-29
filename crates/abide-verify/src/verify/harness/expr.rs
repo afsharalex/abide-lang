@@ -699,7 +699,7 @@ fn try_encode_slot_finite_set_comp_expr(
     let IRType::Set { element } = ty else {
         return Err(format!("SetComp with non-Set result type: {ty:?}"));
     };
-    let elem_sort = smt::ir_type_to_sort(element);
+    let elem_sort = smt::ir_type_to_sort(element)?;
     let false_val = smt::bool_val(false).to_dynamic();
     let true_val = smt::bool_val(true).to_dynamic();
     let mut arr = smt::const_array(&elem_sort, &false_val);
@@ -1318,7 +1318,7 @@ mod tests {
              fn invoke(): Cell { changed(Cell { value: 0, retained: 7 }) }",
         );
         let vctx = VerifyContext::from_ir(&program);
-        let pool = create_slot_pool(&[], &HashMap::new(), 0);
+        let pool = create_slot_pool(&[], &HashMap::new(), 0).expect("valid test encoding");
         let types = HashMap::new();
         let ctx = empty_slot_encode_ctx(&pool, &vctx, &types, &types);
         let function = program
@@ -1372,7 +1372,7 @@ fn invoke(): int { increment(-1) }
 ",
         );
         let vctx = VerifyContext::from_ir(&program);
-        let pool = create_slot_pool(&[], &HashMap::new(), 0);
+        let pool = create_slot_pool(&[], &HashMap::new(), 0).expect("valid test encoding");
         let entity_param_types = HashMap::new();
         let store_param_types = HashMap::new();
         let ctx = empty_slot_encode_ctx(&pool, &vctx, &entity_param_types, &store_param_types);
@@ -1410,7 +1410,7 @@ fn invoke(): int { increment(-1) }
     fn slot_constructor_accepts_qualified_fieldless_enum_variant() {
         let program = enum_test_program();
         let vctx = VerifyContext::from_ir(&program);
-        let pool = create_slot_pool(&[], &HashMap::new(), 0);
+        let pool = create_slot_pool(&[], &HashMap::new(), 0).expect("valid test encoding");
         let entity_param_types = HashMap::new();
         let store_param_types = HashMap::new();
         let ctx = empty_slot_encode_ctx(&pool, &vctx, &entity_param_types, &store_param_types);
@@ -1430,7 +1430,7 @@ fn invoke(): int { increment(-1) }
     fn slot_match_encodes_fieldless_enum_arms() {
         let program = enum_test_program();
         let vctx = VerifyContext::from_ir(&program);
-        let pool = create_slot_pool(&[], &HashMap::new(), 0);
+        let pool = create_slot_pool(&[], &HashMap::new(), 0).expect("valid test encoding");
         let entity_param_types = HashMap::new();
         let store_param_types = HashMap::new();
         let ctx = empty_slot_encode_ctx(&pool, &vctx, &entity_param_types, &store_param_types);
@@ -1481,7 +1481,7 @@ fn invoke(): int { increment(-1) }
     fn set_comprehension_cardinality_rejects_unsupported_domain_without_zero_fallback() {
         let program = empty_test_program();
         let vctx = VerifyContext::from_ir(&program);
-        let pool = create_slot_pool(&[], &HashMap::new(), 0);
+        let pool = create_slot_pool(&[], &HashMap::new(), 0).expect("valid test encoding");
         let entity_param_types = HashMap::new();
         let store_param_types = HashMap::new();
         let ctx = empty_slot_encode_ctx(&pool, &vctx, &entity_param_types, &store_param_types);
@@ -1510,7 +1510,7 @@ fn invoke(): int { increment(-1) }
     fn set_comprehension_value_rejects_unsupported_domain_without_empty_fallback() {
         let program = empty_test_program();
         let vctx = VerifyContext::from_ir(&program);
-        let pool = create_slot_pool(&[], &HashMap::new(), 0);
+        let pool = create_slot_pool(&[], &HashMap::new(), 0).expect("valid test encoding");
         let entity_param_types = HashMap::new();
         let store_param_types = HashMap::new();
         let ctx = empty_slot_encode_ctx(&pool, &vctx, &entity_param_types, &store_param_types);
@@ -1542,7 +1542,7 @@ fn invoke(): int { increment(-1) }
     fn slot_encoder_rejects_shared_unsupported_ir_corpus() {
         let program = empty_test_program();
         let vctx = VerifyContext::from_ir(&program);
-        let pool = create_slot_pool(&[], &HashMap::new(), 0);
+        let pool = create_slot_pool(&[], &HashMap::new(), 0).expect("valid test encoding");
         let entity_param_types = HashMap::new();
         let store_param_types = HashMap::new();
         let ctx = empty_slot_encode_ctx(&pool, &vctx, &entity_param_types, &store_param_types);

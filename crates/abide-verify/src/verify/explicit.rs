@@ -1959,7 +1959,7 @@ pub fn explore_verify_state_space(
     verify_block: &IRVerify,
     config: &super::VerifyConfig,
 ) -> Result<Option<ExplicitStateSpace>, String> {
-    let vctx = VerifyContext::from_ir(ir);
+    let vctx = VerifyContext::try_from_ir(ir)?;
     let defs = defenv::DefEnv::from_ir(ir);
     let obligation =
         match transition::TransitionVerifyObligation::for_verify(ir, &vctx, verify_block, &defs) {
@@ -2142,7 +2142,10 @@ fn visit_counterexample_witness(
         }
     };
     let steps = behavior.transitions().len();
-    let vctx = VerifyContext::from_ir(ir);
+    let vctx = match VerifyContext::try_from_ir(ir) {
+        Ok(vctx) => vctx,
+        Err(reason) => return CounterexampleReplayReport::failed(steps, "explicit-state", &reason),
+    };
     let defs = defenv::DefEnv::from_ir(ir);
     let Some(obligation) =
         transition::TransitionVerifyObligation::for_verify(ir, &vctx, verify_block, &defs)

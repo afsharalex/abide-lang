@@ -948,7 +948,10 @@ pub(super) fn revalidate_invariant_obligations(
     let conj = |ts: &[Cvc5Term]| tm.mk_term(Cvc5Kind::CVC5_KIND_AND, ts);
 
     // init: ¬(pre ⇒ inv) ≡ pre ∧ ¬inv
-    let init_violation = conj(&[ob.pre_body.clone(), negate(inv_curr)]);
+    let init_violation =
+        super::super::solver::checked(super::super::SolverFamily::Cvc5, "term", || {
+            Ok(conj(&[ob.pre_body.clone(), negate(inv_curr)]))
+        })?;
     require_obligation_unsat(tm, &init_violation, ob.curr_order, ob.logic, "init")?;
 
     // induction: ¬(inv ∧ trans ⇒ inv′) ≡ inv ∧ trans ∧ ¬inv′
@@ -983,6 +986,7 @@ fn require_obligation_unsat(
     logic: &str,
     stage: &str,
 ) -> Result<(), String> {
+    use super::super::solver::{checked, SolverFamily};
     let consts: Vec<Cvc5Term> = state_vars
         .iter()
         .enumerate()
@@ -993,10 +997,16 @@ fn require_obligation_unsat(
     } else {
         violation.substitute_terms(state_vars, &consts)
     };
-    let mut solver = Cvc5Solver::new(tm);
-    solver.set_logic(logic);
-    solver.assert_formula(grounded);
-    let result = solver.check_sat();
+    let mut solver = checked(SolverFamily::Cvc5, "new", || Ok(Cvc5Solver::new(tm)))?;
+    checked(SolverFamily::Cvc5, "logic", || {
+        solver.set_logic(logic);
+        Ok(())
+    })?;
+    checked(SolverFamily::Cvc5, "assert", || {
+        solver.assert_formula(grounded);
+        Ok(())
+    })?;
+    let result = checked(SolverFamily::Cvc5, "check", || Ok(solver.check_sat()))?;
     if result.is_unsat() {
         Ok(())
     } else if result.is_sat() {

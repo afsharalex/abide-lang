@@ -8641,3 +8641,32 @@ fn cvc5_sygus_system_safety_returns_unknown_for_int_step_params() {
         "expected honest Unknown for unsupported int step params, got: {result:?}"
     );
 }
+
+#[test]
+fn revalidate_backend_failures_never_certify_a_candidate() {
+    let (tm, curr, next, pre, trans, post) = counter_obligation_terms();
+    let zero = tm.mk_integer(0);
+    let inv_curr = tm.mk_term(Cvc5Kind::CVC5_KIND_GEQ, &[curr[0].clone(), zero.clone()]);
+    let inv_next = tm.mk_term(Cvc5Kind::CVC5_KIND_GEQ, &[next[0].clone(), zero]);
+    let obligations = InvariantObligations {
+        tm: &tm,
+        pre_body: &pre,
+        trans_body: &trans,
+        post_body: &post,
+        curr_order: &curr,
+        next_order: &next,
+        logic: "LIA",
+    };
+    for operation in ["term", "new", "logic", "assert", "check"] {
+        let result = super::super::solver::failure_probe::with_failure(operation, || {
+            revalidate_invariant_obligations(&obligations, &inv_curr, &inv_next)
+        });
+        assert!(
+            result
+                .as_ref()
+                .is_err_and(|reason| reason.contains(operation)),
+            "{result:?}"
+        );
+    }
+    assert!(revalidate_invariant_obligations(&obligations, &inv_curr, &inv_next).is_ok());
+}

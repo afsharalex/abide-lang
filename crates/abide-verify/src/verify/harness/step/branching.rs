@@ -13,7 +13,8 @@ mod extern_parameter_tests {
     fn mixed_command_return_belongs_to_its_own_declaration() {
         let ir = crate::verify::tests::lower_source_file("returns.ab", "system Oracle { command value() -> int { return 3 } } system Forward { command value() -> int { Oracle::value() } }");
         let vctx = VerifyContext::from_ir(&ir);
-        let pool = create_slot_pool_with_systems(&ir.entities, &HashMap::new(), 1, &ir.systems);
+        let pool = create_slot_pool_with_systems(&ir.entities, &HashMap::new(), 1, &ir.systems)
+            .expect("valid test encoding");
         let ctx = StepEncodingCtx {
             pool: &pool,
             vctx: &vctx,
@@ -49,7 +50,8 @@ mod extern_parameter_tests {
                 &HashMap::from([("Item".to_owned(), 1)]),
                 1,
                 &ir.systems,
-            );
+            )
+            .expect("valid test encoding");
             for step in [0, 1] {
                 let solver = AbideSolver::new();
                 solver.assert(pool.active_at("Item", 0, step).unwrap().to_bool().unwrap());
@@ -111,7 +113,8 @@ system Child(outer: Store<Outer>, items: Store<Item>) {
             &HashMap::from([("Outer".to_owned(), 2), ("Item".to_owned(), 1)]),
             1,
             &ir.systems,
-        );
+        )
+        .expect("valid test encoding");
         let solver = AbideSolver::new();
         for slot in 0..2 {
             solver.assert(smt::bool_not(
@@ -181,7 +184,8 @@ system Items(target: Store<Item>) {
             &HashMap::from([("Item".to_owned(), 1), ("Marker".to_owned(), 1)]),
             1,
             &ir.systems,
-        );
+        )
+        .expect("valid test encoding");
         let vctx = VerifyContext::from_ir(&ir);
         let scope = step_scope_metadata(&ir.systems, event);
         let state = LegacyStepState::new(event, None, 0, &scope);
@@ -223,7 +227,8 @@ system Items(items: Store<Item>, markers: Store<Marker>) {
             &HashMap::from([("Item".to_owned(), 1), ("Marker".to_owned(), 1)]),
             1,
             &ir.systems,
-        );
+        )
+        .expect("valid test encoding");
         let vctx = VerifyContext::from_ir(&ir);
         let scope = step_scope_metadata(&ir.systems, event);
         let params = HashMap::from([("Item".to_owned(), smt::int_val(0))]);
@@ -268,7 +273,8 @@ system Items(markers: Store<Marker>) {
             &HashMap::from([("Marker".to_owned(), 3)]),
             1,
             &ir.systems,
-        );
+        )
+        .expect("valid test encoding");
         let vctx = VerifyContext::from_ir(&ir);
         let (formula, touched) = try_encode_step_inner(
             &pool,
@@ -361,8 +367,8 @@ entity Marker { action shared() {} }
     #[test]
     fn float_fresh_and_legacy_bindings_use_binary64_sort() {
         let values = [
-            fresh_smt_value("fresh_float", &IRType::Float),
-            legacy_fresh_field_value("legacy_float", &IRType::Float),
+            fresh_smt_value("fresh_float", &IRType::Float).expect("valid test encoding"),
+            legacy_fresh_field_value("legacy_float", &IRType::Float).expect("valid test encoding"),
         ];
         assert_eq!(
             values
@@ -800,7 +806,7 @@ fn encode_legacy_choose(
     }
     state.touched.extend(nested_touched);
     if let Some(entity) = entity {
-        register_legacy_choose_params(state, var, entity, ctx.step.step);
+        register_legacy_choose_params(state, var, entity, ctx.step.step)?;
     }
     Ok(())
 }
@@ -847,7 +853,7 @@ fn encode_legacy_choose_slot(
     );
     crate::verify::property::pop_harness_div_guard();
     ops_result?;
-    constrain_legacy_choose_slot_params(ctx, bound, &mut parts);
+    constrain_legacy_choose_slot_params(ctx, bound, &mut parts)?;
     parts.extend(frame_entity_slots_except(
         ctx.step.pool,
         bound.entity,
@@ -862,24 +868,25 @@ fn register_legacy_choose_params(
     var: &str,
     entity: &IREntity,
     step: usize,
-) {
+) -> Result<(), String> {
     for field in &entity.fields {
         let shared_name = format!("choose_{var}_{}_t{step}", field.name);
-        let shared_var = legacy_fresh_field_value(&shared_name, &field.ty);
+        let shared_var = legacy_fresh_field_value(&shared_name, &field.ty)?;
         state
             .choose_var_params
             .insert(format!("{var}.{}", field.name), shared_var);
     }
+    Ok(())
 }
 
 fn constrain_legacy_choose_slot_params(
     ctx: &LegacyActionCtx<'_>,
     bound: LegacyBoundSlot<'_>,
     parts: &mut Vec<Bool>,
-) {
+) -> Result<(), String> {
     for field in &bound.entity.fields {
         let shared_name = format!("choose_{}_{}_t{}", bound.var, field.name, ctx.step.step);
-        let shared_var = legacy_fresh_field_value(&shared_name, &field.ty);
+        let shared_var = legacy_fresh_field_value(&shared_name, &field.ty)?;
         if let Some(slot_val) =
             ctx.step
                 .pool
@@ -890,6 +897,7 @@ fn constrain_legacy_choose_slot_params(
             }
         }
     }
+    Ok(())
 }
 
 fn encode_legacy_forall(
@@ -1249,7 +1257,7 @@ fn encode_legacy_multi_bound_ops(
     parts: &mut Vec<Bool>,
     nested_touched: &mut HashSet<(String, usize)>,
 ) -> Result<(), String> {
-    let chain = legacy_chain_state(ctx, state, bound, applies.len());
+    let chain = legacy_chain_state(ctx, state, bound, applies.len())?;
     for (index, apply) in applies.iter().enumerate() {
         encode_legacy_chain_apply(ctx, bound, slot_ctx, &chain, index, *apply, parts)?;
     }
@@ -1270,8 +1278,8 @@ fn legacy_chain_state(
     state: &LegacyStepState,
     bound: LegacyBoundSlot<'_>,
     n_applies: usize,
-) -> LegacyChainState {
-    LegacyChainState {
+) -> Result<LegacyChainState, String> {
+    Ok(LegacyChainState {
         read_step: legacy_field_values(
             ctx.step.pool,
             bound.entity_name,
@@ -1288,8 +1296,8 @@ fn legacy_chain_state(
         ),
         intermediates: (0..n_applies - 1)
             .map(|index| legacy_intermediate_values(ctx, state, bound, index))
-            .collect(),
-    }
+            .collect::<Result<Vec<_>, String>>()?,
+    })
 }
 
 fn encode_legacy_chain_apply(
@@ -1922,17 +1930,17 @@ fn legacy_intermediate_values(
     state: &LegacyStepState,
     bound: LegacyBoundSlot<'_>,
     index: usize,
-) -> HashMap<String, SmtValue> {
+) -> Result<HashMap<String, SmtValue>, String> {
     bound
         .entity
         .fields
         .iter()
         .map(|field| {
             let name = legacy_intermediate_name(ctx, state, bound, field, index);
-            (
+            Ok((
                 field.name.clone(),
-                legacy_fresh_field_value(&name, &field.ty),
-            )
+                legacy_fresh_field_value(&name, &field.ty)?,
+            ))
         })
         .collect()
 }
@@ -1955,19 +1963,21 @@ fn legacy_intermediate_name(
     )
 }
 
-fn legacy_fresh_field_value(name: &str, ty: &IRType) -> SmtValue {
-    match ty {
-        IRType::Bool => smt::bool_var(name),
-        IRType::Real => smt::real_var(name),
-        IRType::Float => smt::float_var(name),
-        IRType::Map { .. } | IRType::Set { .. } => {
-            smt::array_var(name, ty).expect("internal: array sort expected for Map/Set field")
+fn legacy_fresh_field_value(name: &str, ty: &IRType) -> Result<SmtValue, String> {
+    Ok({
+        match ty {
+            IRType::Bool => smt::bool_var(name),
+            IRType::Real => smt::real_var(name),
+            IRType::Float => smt::float_var(name),
+            IRType::Map { .. } | IRType::Set { .. } => {
+                smt::array_var(name, ty).expect("internal: array sort expected for Map/Set field")
+            }
+            IRType::Seq { element } => {
+                SmtValue::Dynamic(smt::dynamic_const(name, &smt::seq_sort(element.as_ref())?))
+            }
+            _ => smt::int_var(name),
         }
-        IRType::Seq { element } => {
-            SmtValue::Dynamic(smt::dynamic_const(name, &smt::seq_sort(element.as_ref())))
-        }
-        _ => smt::int_var(name),
-    }
+    })
 }
 
 fn smt_value_eq(left: &SmtValue, right: &SmtValue) -> Option<Bool> {
@@ -2308,14 +2318,19 @@ pub(super) fn merged_branch_params(
     params
 }
 
-pub(super) fn fresh_smt_value(prefix: &str, ty: &IRType) -> SmtValue {
-    match ty {
-        IRType::Bool => smt::bool_var(prefix),
-        IRType::Real => smt::real_var(prefix),
-        IRType::Float => smt::float_var(prefix),
-        IRType::Int | IRType::Identity => smt::int_var(prefix),
-        _ => walkers::dynamic_to_smt_value(smt::dynamic_fresh(prefix, &smt::ir_type_to_sort(ty))),
-    }
+pub(super) fn fresh_smt_value(prefix: &str, ty: &IRType) -> Result<SmtValue, String> {
+    Ok({
+        match ty {
+            IRType::Bool => smt::bool_var(prefix),
+            IRType::Real => smt::real_var(prefix),
+            IRType::Float => smt::float_var(prefix),
+            IRType::Int | IRType::Identity => smt::int_var(prefix),
+            _ => walkers::dynamic_to_smt_value(smt::dynamic_fresh(
+                prefix,
+                &smt::ir_type_to_sort(ty)?,
+            )),
+        }
+    })
 }
 
 pub(crate) fn try_encode_macro_value_expr(
@@ -2327,7 +2342,7 @@ pub(crate) fn try_encode_macro_value_expr(
         IRExpr::Choose {
             var, predicate, ty, ..
         } => {
-            let fresh = fresh_smt_value(&format!("choose_{var}_t{step}"), ty);
+            let fresh = fresh_smt_value(&format!("choose_{var}_t{step}"), ty)?;
             let mut constraints = Vec::new();
             if let Some(pred) = predicate {
                 let mut pred_params = ctx.params.clone();

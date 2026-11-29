@@ -16,7 +16,7 @@ where
     let IRType::Set { element } = ty else {
         return Err(format!("SetLit with non-Set type: {ty:?}"));
     };
-    let elem_sort = smt::ir_type_to_sort(element);
+    let elem_sort = smt::ir_type_to_sort(element)?;
     let false_val = smt::bool_val(false).to_dynamic();
     let true_val = smt::bool_val(true).to_dynamic();
     let mut arr = smt::const_array(&elem_sort, &false_val);
@@ -42,7 +42,7 @@ where
         .iter()
         .map(&mut encode_expr)
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(smt::seq_literal(element, &encoded))
+    smt::seq_literal(element, &encoded)
 }
 
 pub(super) fn encode_map_literal<F>(
@@ -56,15 +56,15 @@ where
     let IRType::Map { key, value } = ty else {
         return Err(format!("MapLit with non-Map type: {ty:?}"));
     };
-    let key_sort = smt::ir_type_to_sort(key);
-    let default_val = smt::map_none_dynamic(value);
+    let key_sort = smt::ir_type_to_sort(key)?;
+    let default_val = smt::map_none_dynamic(value)?;
     let mut arr = smt::const_array(&key_sort, &default_val);
     for (key_expr, value_expr) in entries {
         let key_val = encode_expr(key_expr)?;
         let value_val = encode_expr(value_expr)?;
         arr = arr.store(
             &key_val.to_dynamic(),
-            &smt::map_some_dynamic(value, &value_val),
+            &smt::map_some_dynamic(value, &value_val)?,
         );
     }
     Ok(SmtValue::Array(arr))
@@ -203,11 +203,13 @@ mod tests {
         let ty = IRType::Seq {
             element: Box::new(IRType::Int),
         };
-        let original = smt::seq_literal(&IRType::Int, &[smt::int_val(4), smt::int_val(5)]);
+        let original = smt::seq_literal(&IRType::Int, &[smt::int_val(4), smt::int_val(5)])
+            .expect("valid test encoding");
         let updated =
             encode_collection_update(&original, &smt::int_val(1), &smt::int_val(9), Some(&ty))
                 .unwrap();
-        let expected = smt::seq_literal(&IRType::Int, &[smt::int_val(4), smt::int_val(9)]);
+        let expected = smt::seq_literal(&IRType::Int, &[smt::int_val(4), smt::int_val(9)])
+            .expect("valid test encoding");
         let solver = AbideSolver::new();
         solver.assert(smt::bool_not(&smt::smt_eq(&updated, &expected).unwrap()));
         assert_eq!(solver.check(), SatResult::Unsat);

@@ -117,12 +117,12 @@ fn register_enum_type(
     variants: &mut VariantMap,
     enum_ranges: &mut HashMap<String, (i64, i64)>,
     adt_sorts: &mut HashMap<String, Rc<DatatypeSort>>,
-) {
+) -> Result<(), String> {
     let IRType::Enum { name, variants: vs } = ty else {
-        return;
+        return Ok(());
     };
     if enum_ranges.contains_key(name) {
-        return;
+        return Ok(());
     }
 
     let ctor_names: Vec<String> = vs.iter().map(|v| v.name.clone()).collect();
@@ -130,8 +130,9 @@ fn register_enum_type(
     enum_ranges.insert(name.clone(), (min, max));
 
     if vs.iter().any(|v| !v.fields.is_empty()) {
-        adt_sorts.insert(name.clone(), smt::enum_sort(name, vs));
+        adt_sorts.insert(name.clone(), smt::enum_sort(name, vs)?);
     }
+    Ok(())
 }
 
 fn collect_program_enum_types<'a>(ir: &'a IRProgram, out: &mut Vec<&'a IRType>) {
@@ -649,7 +650,11 @@ pub struct VerifyContext {
 
 impl VerifyContext {
     /// Build a `VerifyContext` from an IR program.
+    #[cfg(test)]
     pub fn from_ir(ir: &IRProgram) -> Self {
+        Self::try_from_ir(ir).expect("valid verification context in test")
+    }
+    pub fn try_from_ir(ir: &IRProgram) -> Result<Self, String> {
         let mut variants = VariantMap::new();
         let mut enum_ranges = HashMap::new();
         let mut entities = HashMap::new();
@@ -663,7 +668,7 @@ impl VerifyContext {
         let mut enum_types = Vec::new();
         collect_program_enum_types(ir, &mut enum_types);
         for ty in enum_types {
-            register_enum_type(ty, &mut variants, &mut enum_ranges, &mut adt_sorts);
+            register_enum_type(ty, &mut variants, &mut enum_ranges, &mut adt_sorts)?;
         }
 
         // Register all entities
@@ -726,7 +731,7 @@ impl VerifyContext {
             }
         }
 
-        Self {
+        Ok(Self {
             variants,
             enum_ranges,
             entities,
@@ -745,7 +750,7 @@ impl VerifyContext {
                 .collect(),
             system_queries,
             defs: DefEnv::from_ir(ir),
-        }
+        })
     }
 }
 

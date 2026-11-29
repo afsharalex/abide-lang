@@ -82,7 +82,7 @@ pub(super) fn make_z3_bound_var_ctx(
             .and_then(|ctx| ctx.adt_sorts.get(enum_name))
             .map_or_else(smt::sort_int, |dt| dt.sort()),
         IRType::Refinement { base, .. } => return make_z3_bound_var_ctx(name, base, vctx),
-        _ => smt::ir_type_to_sort(ty),
+        _ => smt::ir_type_to_sort(ty)?,
     };
     Ok(dynamic_to_smt_value(smt::dynamic_bound_var(name, &sort)))
 }
@@ -94,7 +94,12 @@ pub(super) fn make_z3_var_ctx(
 ) -> Result<SmtValue, String> {
     use crate::ir::types::IRType;
     match ty {
-        IRType::Int | IRType::Identity | IRType::String => Ok(smt::int_var(name)),
+        IRType::Int | IRType::Identity | IRType::String => {
+            super::solver::checked(super::solver::active_solver_family(), "term", || {
+                Ok(smt::int_var(name))
+            })
+            .map_err(String::from)
+        }
         IRType::Bool => Ok(smt::bool_var(name)),
         IRType::Real => Ok(smt::real_var(name)),
         IRType::Float => Ok(smt::float_var(name)),
@@ -115,18 +120,18 @@ pub(super) fn make_z3_var_ctx(
         IRType::Set { .. } | IRType::Map { .. } => smt::array_var(name, ty),
         IRType::Seq { element } => Ok(SmtValue::Dynamic(smt::dynamic_const(
             name,
-            &smt::seq_sort(element),
+            &smt::seq_sort(element)?,
         ))),
         IRType::Record {
             name: record_name,
             fields,
         } => Ok(SmtValue::Dynamic(smt::dynamic_const(
             name,
-            &smt::record_sort(record_name, fields).sort(),
+            &smt::record_sort(record_name, fields)?.sort(),
         ))),
         IRType::Tuple { elements } => Ok(SmtValue::Dynamic(smt::dynamic_const(
             name,
-            &smt::tuple_sort(elements).sort(),
+            &smt::tuple_sort(elements)?.sort(),
         ))),
         _ => Err(format!(
             "unsupported parameter type for fn contract verification: {ty:?}"
@@ -624,7 +629,7 @@ pub(super) fn encode_pure_expr_inner(
             // or postcondition obligation. Out-of-bounds nth remains arbitrary.
             if let Some(IRType::Seq { element }) = expr_type(map) {
                 let mut domains = Vec::new();
-                super::harness::append_value_enum_domains(vctx, element, &selected, &mut domains);
+                super::harness::append_value_enum_domains(vctx, element, &selected, &mut domains)?;
                 if !domains.is_empty() {
                     let length = smt::seq_length(&map_val, element)?;
                     let in_bounds = smt::bool_and(&[
@@ -637,7 +642,7 @@ pub(super) fn encode_pure_expr_inner(
             }
             if let Some(IRType::Map { value, .. }) = expr_type(map) {
                 let mut domains = Vec::new();
-                super::harness::append_value_enum_domains(vctx, value, &selected, &mut domains);
+                super::harness::append_value_enum_domains(vctx, value, &selected, &mut domains)?;
                 if !domains.is_empty() {
                     let present = smt::map_has(&map_val, &key_val, value)?.to_bool()?;
                     let refs: Vec<_> = domains.iter().collect();
@@ -2223,7 +2228,7 @@ mod tests {
             let vctx = VerifyContext::from_ir(&ir);
             let value = make_z3_var_ctx("payload", &ty, Some(&vctx)).unwrap();
             assert_eq!(
-                smt::sort_name(&smt::ir_type_to_sort(&ty)),
+                smt::sort_name(&smt::ir_type_to_sort(&ty).expect("valid test encoding")),
                 smt::sort_name(&smt::dynamic_sort(&value.to_dynamic()))
             );
         }

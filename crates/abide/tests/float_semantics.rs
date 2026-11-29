@@ -302,7 +302,7 @@ fn public_chc_float_state_reports_unsupported() {
     let lowered = abide::driver::lower_files(&[path]).unwrap();
     assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
     let ir = lowered.ir_program;
-    let vctx = VerifyContext::from_ir(&ir);
+    let vctx = VerifyContext::try_from_ir(&ir).expect("valid test context");
     let property = IRExpr::BinOp {
         op: "OpEq".to_owned(),
         left: Box::new(IRExpr::Var {

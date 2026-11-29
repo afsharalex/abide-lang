@@ -139,7 +139,8 @@ fn intrinsic_identity_is_unique_stable_and_separate_from_references() {
         &[user, other],
         &HashMap::from([("User".to_owned(), 2), ("Session".to_owned(), 1)]),
         2,
-    );
+    )
+    .expect("valid test encoding");
     let a = pool.field_at("User", 0, "id", 0).unwrap();
     for (entity, slot) in [("User", 1), ("Session", 0)] {
         let b = pool.field_at(entity, slot, "id", 0).unwrap();
@@ -377,7 +378,8 @@ fn slot_expr_family_helpers_cover_representative_dispatch() {
         std::slice::from_ref(&entity),
         &HashMap::from([(entity.name.clone(), 1_usize)]),
         2,
-    );
+    )
+    .expect("valid test encoding");
     let entity_param_types = HashMap::new();
     let store_param_types = HashMap::new();
     let ctx = SlotEncodeCtx {
@@ -676,7 +678,8 @@ fn slot_expr_field_respects_system_struct_context() {
         &HashMap::from([(entity.name.clone(), 1_usize)]),
         0,
         std::slice::from_ref(&system),
-    );
+    )
+    .expect("valid test encoding");
     let entity_param_types = HashMap::new();
     let store_param_types = HashMap::new();
     let ctx = SlotEncodeCtx {
@@ -715,7 +718,8 @@ fn slot_expr_field_respects_system_struct_context() {
         &HashMap::from([(entity.name.clone(), 1_usize)]),
         0,
         std::slice::from_ref(&system),
-    );
+    )
+    .expect("valid test encoding");
     pool_with_unregistered_system_field
         .system_field_vars
         .insert(
@@ -767,7 +771,8 @@ fn slot_expr_field_ignores_system_fields_without_system_context() {
         std::slice::from_ref(&entity),
         &HashMap::from([(entity.name.clone(), 1_usize)]),
         0,
-    );
+    )
+    .expect("valid test encoding");
     pool.system_field_vars.insert(
         ("".to_owned(), "ghost.total".to_owned()),
         vec![smt::int_val(999)],
@@ -841,7 +846,8 @@ fn fire_tracking_keeps_underscore_command_and_clause_identities_distinct() {
         })
         .collect();
     let vctx = make_vctx();
-    let pool = create_slot_pool_with_systems(&[], &HashMap::new(), 1, &systems);
+    let pool = create_slot_pool_with_systems(&[], &HashMap::new(), 1, &systems)
+        .expect("valid test encoding");
     let tracking = transition_constraints_with_fire(
         &pool,
         &vctx,
@@ -922,7 +928,8 @@ fn fire_tracking_aggregates_multi_clause_commands_per_step() {
             let_bindings: vec![],
             procs: vec![],
         }],
-    );
+    )
+    .expect("valid test encoding");
 
     let fire_tracking = transition_constraints_with_fire(
         &pool,
@@ -995,7 +1002,8 @@ fn fire_tracking_aggregates_multi_clause_commands_per_step() {
 fn fire_tracking_frames_unmodified_system_fields() {
     let vctx = make_vctx();
     let system = make_system_with_int_fields();
-    let pool = create_slot_pool_with_systems(&[], &HashMap::new(), 1, &[system.clone()]);
+    let pool = create_slot_pool_with_systems(&[], &HashMap::new(), 1, &[system.clone()])
+        .expect("valid test encoding");
 
     let fire_tracking = transition_constraints_with_fire(
         &pool,
@@ -1042,7 +1050,8 @@ fn fire_tracking_frames_unmodified_system_fields() {
 fn fire_tracking_enforces_system_field_fsm_transitions() {
     let vctx = make_vctx();
     let system = make_system_with_fsm_field();
-    let pool = create_slot_pool_with_systems(&[], &HashMap::new(), 1, &[system.clone()]);
+    let pool = create_slot_pool_with_systems(&[], &HashMap::new(), 1, &[system.clone()])
+        .expect("valid test encoding");
 
     let fire_tracking = transition_constraints_with_fire(
         &pool,
@@ -1087,7 +1096,8 @@ fn fire_tracking_enforces_system_field_fsm_transitions() {
 #[test]
 fn lasso_loopback_includes_system_fields() {
     let system = make_system_with_int_fields();
-    let pool = create_slot_pool_with_systems(&[], &HashMap::new(), 1, &[system.clone()]);
+    let pool = create_slot_pool_with_systems(&[], &HashMap::new(), 1, &[system.clone()])
+        .expect("valid test encoding");
     let lasso = lasso_loopback(&pool, &[], &[system]);
 
     let solver = AbideSolver::new();
@@ -1113,7 +1123,7 @@ fn slot_pool_creation() {
     let mut scopes = HashMap::new();
     scopes.insert("Order".to_owned(), 3);
 
-    let pool = create_slot_pool(&[entity], &scopes, 2);
+    let pool = create_slot_pool(&[entity], &scopes, 2).expect("valid test encoding");
 
     // 3 slots × 3 fields = 9 field var sets
     assert_eq!(pool.slots_for("Order"), 3);
@@ -1131,7 +1141,7 @@ fn initial_state_all_inactive() {
     let entity = make_order_entity();
     let mut scopes = HashMap::new();
     scopes.insert("Order".to_owned(), 3);
-    let pool = create_slot_pool(&[entity], &scopes, 2);
+    let pool = create_slot_pool(&[entity], &scopes, 2).expect("valid test encoding");
 
     let constraints = initial_state_constraints(&pool, &HashSet::new());
     // 3 slots should produce 3 "not active at step 0" constraints
@@ -1143,7 +1153,7 @@ fn initial_state_activates_only_explicit_slots() {
     let entity = make_order_entity();
     let mut scopes = HashMap::new();
     scopes.insert("Order".to_owned(), 3);
-    let pool = create_slot_pool(&[entity], &scopes, 0);
+    let pool = create_slot_pool(&[entity], &scopes, 0).expect("valid test encoding");
     let active_slots = HashSet::from([("Order".to_owned(), 1usize)]);
 
     let constraints = initial_state_constraints(&pool, &active_slots);
@@ -1191,7 +1201,7 @@ fn entity_field_initial_constraints_apply_defaults_to_explicit_active_slots() {
     let vctx = make_vctx();
     let mut scopes = HashMap::new();
     scopes.insert("Order".to_owned(), 2);
-    let pool = create_slot_pool(&[entity.clone()], &scopes, 0);
+    let pool = create_slot_pool(&[entity.clone()], &scopes, 0).expect("valid test encoding");
     let active_slots = HashSet::from([("Order".to_owned(), 0usize)]);
 
     let constraints = try_entity_field_initial_constraints(&pool, &vctx, &[entity], &active_slots)
@@ -1252,7 +1262,8 @@ fn system_initial_predicates_restrict_only_the_initial_value() {
         let mut system = make_system_with_int_fields();
         system.fields[0].initial_constraint = Some(initial_zero_constraint(binding));
         let vctx = make_vctx();
-        let pool = create_slot_pool_with_systems(&[], &HashMap::new(), 1, &[system.clone()]);
+        let pool = create_slot_pool_with_systems(&[], &HashMap::new(), 1, &[system.clone()])
+            .expect("valid test encoding");
         let constraints = try_system_field_initial_constraints(&pool, &vctx, &system)
             .expect("encode system initialization");
         for (initial, expected) in [(-1, SatResult::Unsat), (0, SatResult::Sat)] {
@@ -1293,7 +1304,8 @@ fn entity_initial_predicates_restrict_only_active_initial_slots() {
             &[entity.clone()],
             &HashMap::from([("Order".to_owned(), 1)]),
             1,
-        );
+        )
+        .expect("valid test encoding");
         for (explicit, active, initial, expected) in [
             (true, true, -1, SatResult::Unsat),
             (false, true, -1, SatResult::Unsat),
@@ -1347,7 +1359,7 @@ fn store_active_cardinality_constraints_allow_empty_capacity() {
     let entity = make_order_entity();
     let mut scopes = HashMap::new();
     scopes.insert("Order".to_owned(), 2);
-    let pool = create_slot_pool(&[entity], &scopes, 0);
+    let pool = create_slot_pool(&[entity], &scopes, 0).expect("valid test encoding");
     let mut ranges = HashMap::new();
     ranges.insert(
         "orders".to_owned(),
@@ -1391,9 +1403,9 @@ fn domain_constraints_for_enum() {
     let vctx = make_vctx();
     let mut scopes = HashMap::new();
     scopes.insert("Order".to_owned(), 2);
-    let pool = create_slot_pool(&[entity.clone()], &scopes, 1);
+    let pool = create_slot_pool(&[entity.clone()], &scopes, 1).expect("valid test encoding");
 
-    let constraints = domain_constraints(&pool, &vctx, &[entity]);
+    let constraints = domain_constraints(&pool, &vctx, &[entity]).expect("valid test encoding");
     // 2 slots × 1 enum field × 2 steps × 2 constraints (min,max) = 8
     assert_eq!(constraints.len(), 8);
 }
@@ -1404,7 +1416,7 @@ fn encode_action_produces_formula() {
     let vctx = make_vctx();
     let mut scopes = HashMap::new();
     scopes.insert("Order".to_owned(), 2);
-    let pool = create_slot_pool(&[entity.clone()], &scopes, 2);
+    let pool = create_slot_pool(&[entity.clone()], &scopes, 2).expect("valid test encoding");
 
     let action = &entity.transitions[0]; // confirm
     let no_params = HashMap::new();
@@ -1419,7 +1431,7 @@ fn encode_action_sat_check() {
     let vctx = make_vctx();
     let mut scopes = HashMap::new();
     scopes.insert("Order".to_owned(), 1);
-    let pool = create_slot_pool(&[entity.clone()], &scopes, 1);
+    let pool = create_slot_pool(&[entity.clone()], &scopes, 1).expect("valid test encoding");
 
     let action = &entity.transitions[0]; // confirm: requires status == Pending
 
@@ -1471,7 +1483,7 @@ fn stutter_preserves_state() {
     let entity = make_order_entity();
     let mut scopes = HashMap::new();
     scopes.insert("Order".to_owned(), 1);
-    let pool = create_slot_pool(&[entity.clone()], &scopes, 1);
+    let pool = create_slot_pool(&[entity.clone()], &scopes, 1).expect("valid test encoding");
 
     let stutter = stutter_constraint(&pool, &[entity], 0);
 
@@ -1596,7 +1608,7 @@ fn test_apply_with_params() {
     let vctx = make_account_vctx();
     let mut scopes = HashMap::new();
     scopes.insert("Account".to_owned(), 1);
-    let pool = create_slot_pool(&[entity.clone()], &scopes, 1);
+    let pool = create_slot_pool(&[entity.clone()], &scopes, 1).expect("valid test encoding");
 
     let action = &entity.transitions[0]; // deposit
 
@@ -1660,7 +1672,7 @@ fn test_forall_inactive_slot_framed() {
     let vctx = make_account_vctx();
     let mut scopes = HashMap::new();
     scopes.insert("Account".to_owned(), 2);
-    let pool = create_slot_pool(&[entity.clone()], &scopes, 1);
+    let pool = create_slot_pool(&[entity.clone()], &scopes, 1).expect("valid test encoding");
 
     // Build a ForAll event with deposit action
     let event = IRSystemAction {
@@ -1753,7 +1765,7 @@ fn test_create_non_selected_slot_stable() {
     let vctx = make_account_vctx();
     let mut scopes = HashMap::new();
     scopes.insert("Account".to_owned(), 2);
-    let pool = create_slot_pool(&[entity.clone()], &scopes, 1);
+    let pool = create_slot_pool(&[entity.clone()], &scopes, 1).expect("valid test encoding");
 
     let solver = AbideSolver::new();
     // Both slots inactive at step 0
@@ -1893,7 +1905,7 @@ fn apply_on_entity_param_ties_param_to_slot() {
     let vctx = make_account_vctx();
     let mut scopes = HashMap::new();
     scopes.insert("Job".to_owned(), 2);
-    let pool = create_slot_pool(&[job.clone()], &scopes, 1);
+    let pool = create_slot_pool(&[job.clone()], &scopes, 1).expect("valid test encoding");
 
     // Two active Job slots, both initially triggered=false
     let solver = AbideSolver::new();
@@ -2053,7 +2065,7 @@ fn enabled_for_apply_on_param_checks_action_guard() {
     let vctx = make_account_vctx();
     let mut scopes = HashMap::new();
     scopes.insert("Job".to_owned(), 2);
-    let pool = create_slot_pool(&[job.clone()], &scopes, 1);
+    let pool = create_slot_pool(&[job.clone()], &scopes, 1).expect("valid test encoding");
 
     // Slot 0 active and already triggered (so toggle's guard `not triggered` fails);
     // slot 1 active and not triggered (so toggle's guard succeeds).
@@ -2139,7 +2151,7 @@ fn enabled_and_step_both_reject_out_of_domain_enum_params() {
 
     let vctx = make_vctx();
     let scopes = HashMap::new();
-    let pool = create_slot_pool(&[], &scopes, 1);
+    let pool = create_slot_pool(&[], &scopes, 1).expect("valid test encoding");
     let params = HashMap::from([("mode".to_owned(), smt::int_val(999))]);
 
     let (step_formula, _) = try_encode_step_inner(
@@ -2290,7 +2302,8 @@ fn enabled_for_apply_resolves_param_target_when_transition_name_is_shared() {
     let mut scopes = HashMap::new();
     scopes.insert("Job".to_owned(), 1);
     scopes.insert("Worker".to_owned(), 1);
-    let pool = create_slot_pool(&[job.clone(), worker.clone()], &scopes, 1);
+    let pool =
+        create_slot_pool(&[job.clone(), worker.clone()], &scopes, 1).expect("valid test encoding");
 
     // Job slot 0 is active and ALREADY triggered (so toggle's guard fails).
     // Worker slot 0 is active and not busy (so Worker::toggle's guard would
@@ -2442,7 +2455,8 @@ fn try_build_apply_params_resolves_refs_from_params_and_pool_fields() {
     let entity = make_order_entity();
     let vctx = make_vctx();
     let scopes = HashMap::from([(entity.name.clone(), 1_usize)]);
-    let pool = create_slot_pool(std::slice::from_ref(&entity), &scopes, 1);
+    let pool =
+        create_slot_pool(std::slice::from_ref(&entity), &scopes, 1).expect("valid test encoding");
     let entity_param_types = HashMap::new();
     let store_param_types = HashMap::new();
     let ctx = SlotEncodeCtx {
@@ -2513,7 +2527,8 @@ fn fairness_tuple_enumeration_covers_entity_params_and_rejects_non_entity() {
         std::slice::from_ref(&entity),
         &HashMap::from([(entity.name.clone(), 2_usize)]),
         1,
-    );
+    )
+    .expect("valid test encoding");
     let event = IRSystemAction {
         name: "tick".to_owned(),
         params: vec![
@@ -2560,7 +2575,8 @@ fn fairness_constraints_expand_per_tuple_entity_events() {
         std::slice::from_ref(&entity),
         &HashMap::from([(entity.name.clone(), 2_usize)]),
         2,
-    );
+    )
+    .expect("valid test encoding");
     let system = IRSystem {
         name: "Shop".to_owned(),
         store_params: vec![],
@@ -2639,7 +2655,8 @@ fn guard_store_membership_and_store_quant_inference_cover_recursive_paths() {
         std::slice::from_ref(&entity),
         &HashMap::from([(entity.name.clone(), 2_usize)]),
         1,
-    );
+    )
+    .expect("valid test encoding");
     let membership = super::guard::encode_store_membership(&pool, "Order", &smt::int_val(0), 0);
     let solver = AbideSolver::new();
     if let Some(SmtValue::Bool(active)) = pool.active_at("Order", 0, 0) {
@@ -2732,7 +2749,8 @@ fn try_encode_create_applies_defaults_and_initial_constraints() {
         std::slice::from_ref(&entity),
         &HashMap::from([(entity.name.clone(), 1_usize)]),
         1,
-    );
+    )
+    .expect("valid test encoding");
     let create = super::action::try_encode_create(
         &pool,
         &vctx,
@@ -2764,7 +2782,8 @@ fn try_encode_create_applies_defaults_and_initial_constraints() {
 fn try_encode_guard_expr_for_system_reads_system_fields_and_empty_quantifiers() {
     let system = make_system_with_int_fields();
     let pool =
-        create_slot_pool_with_systems(&[], &HashMap::new(), 1, std::slice::from_ref(&system));
+        create_slot_pool_with_systems(&[], &HashMap::new(), 1, std::slice::from_ref(&system))
+            .expect("valid test encoding");
     let vctx = make_vctx();
     let guard = IRExpr::BinOp {
         op: "OpEq".to_owned(),
@@ -2807,7 +2826,8 @@ fn try_encode_guard_expr_for_system_reads_system_fields_and_empty_quantifiers() 
         std::slice::from_ref(&entity),
         &HashMap::from([(entity.name.clone(), 0_usize)]),
         1,
-    );
+    )
+    .expect("valid test encoding");
     let exists = super::guard::try_encode_guard_expr(
         &empty_pool,
         &vctx,
@@ -2866,7 +2886,8 @@ fn try_encode_slot_expr_supports_collections_bindings_and_store_quantifiers() {
         &HashMap::from([(entity.name.clone(), 2_usize)]),
         1,
         std::slice::from_ref(&system),
-    );
+    )
+    .expect("valid test encoding");
     let entity_param_types = HashMap::new();
     let store_param_types = HashMap::from([("orders".to_owned(), "Order".to_owned())]);
     let ctx = SlotEncodeCtx {
@@ -3352,7 +3373,8 @@ fn guard_helpers_cover_wrappers_unary_values_and_non_empty_forall() {
         &HashMap::from([(entity.name.clone(), 1_usize)]),
         1,
         std::slice::from_ref(&system),
-    );
+    )
+    .expect("valid test encoding");
     let store_param_types = HashMap::from([("orders".to_owned(), "Order".to_owned())]);
 
     let membership_expr = IRExpr::UnOp {
@@ -3498,7 +3520,8 @@ fn try_encode_action_and_with_vars_enforce_fsm_tables() {
         std::slice::from_ref(&entity),
         &HashMap::from([(entity.name.clone(), 1_usize)]),
         1,
-    );
+    )
+    .expect("valid test encoding");
     let legal = super::action::try_encode_action(
         &pool,
         &vctx,
@@ -3613,7 +3636,8 @@ fn transition_constraints_choose_apply_can_confirm_existing_entity() {
         &HashMap::from([(entity.name.clone(), 1_usize)]),
         1,
         std::slice::from_ref(&system),
-    );
+    )
+    .expect("valid test encoding");
     let transition = super::temporal::try_transition_constraints(
         &pool,
         &vctx,
@@ -3645,7 +3669,7 @@ fn transition_constraints_choose_apply_can_confirm_existing_entity() {
 fn try_eval_expr_with_vars_supports_field_fallback_and_map_ops() {
     let entity = make_order_entity();
     let vctx = make_vctx();
-    let int_sort = smt::ir_type_to_sort(&IRType::Int);
+    let int_sort = smt::ir_type_to_sort(&IRType::Int).expect("valid test encoding");
     let base = smt::const_array(&int_sort, &smt::int_val(0).to_dynamic());
     let vars = HashMap::from([
         ("total".to_owned(), smt::int_val(9)),
@@ -3766,7 +3790,8 @@ fn try_encode_guard_expr_for_system_supports_entity_param_prime_and_logic() {
         std::slice::from_ref(&entity),
         &HashMap::from([(entity.name.clone(), 1_usize)]),
         1,
-    );
+    )
+    .expect("valid test encoding");
     let params = HashMap::from([("order".to_owned(), smt::int_val(0))]);
     let entity_param_types = HashMap::from([("order".to_owned(), "Order".to_owned())]);
     let guard = IRExpr::BinOp {
@@ -3878,7 +3903,8 @@ fn try_encode_slot_expr_supports_seq_map_ops_and_reports_type_errors() {
         std::slice::from_ref(&entity),
         &HashMap::from([(entity.name.clone(), 1_usize)]),
         1,
-    );
+    )
+    .expect("valid test encoding");
     let entity_param_types = HashMap::new();
     let store_param_types = HashMap::new();
     let ctx = SlotEncodeCtx {
@@ -4280,7 +4306,8 @@ fn try_encode_slot_expr_and_guard_support_query_apps() {
     let (program, system) = make_billing_query_program();
     let vctx = VerifyContext::from_ir(&program);
     let pool =
-        create_slot_pool_with_systems(&[], &HashMap::new(), 1, std::slice::from_ref(&system));
+        create_slot_pool_with_systems(&[], &HashMap::new(), 1, std::slice::from_ref(&system))
+            .expect("valid test encoding");
     let entity_param_types = HashMap::new();
     let store_param_types = HashMap::new();
     let ctx = SlotEncodeCtx {
@@ -4345,7 +4372,8 @@ fn float_state_slots_use_binary64_sorts_at_every_step() {
         &HashMap::from([("Order".to_owned(), 2)]),
         2,
         &[system],
-    );
+    )
+    .expect("valid test encoding");
     for values in pool
         .field_vars
         .values()
@@ -4379,7 +4407,8 @@ fn float_system_assignment_can_store_nan() {
         "module M system S { x: float = 0.0f command set() { x' = 0.0f / 0.0f } }",
     );
     let vctx = VerifyContext::from_ir(&ir);
-    let pool = create_slot_pool_with_systems(&[], &HashMap::new(), 1, &ir.systems);
+    let pool = create_slot_pool_with_systems(&[], &HashMap::new(), 1, &ir.systems)
+        .expect("valid test encoding");
     let formula =
         try_encode_step(&pool, &vctx, &[], &ir.systems, &ir.systems[0].actions[0], 0).unwrap();
     let solver = AbideSolver::new();
@@ -4406,7 +4435,8 @@ fn slot_conditional_values_preserve_selected_scalar_and_sequence_branches() {
         std::slice::from_ref(&entity),
         &HashMap::from([(entity.name.clone(), 1_usize)]),
         0,
-    );
+    )
+    .expect("valid test encoding");
     let entity_param_types = HashMap::new();
     let store_param_types = HashMap::new();
     let lit = |value| IRExpr::Lit {
@@ -4468,7 +4498,8 @@ fn slot_record_product_preserves_named_projection() {
         std::slice::from_ref(&entity),
         &HashMap::from([(entity.name.clone(), 1_usize)]),
         0,
-    );
+    )
+    .expect("valid test encoding");
     let entity_param_types = HashMap::new();
     let store_param_types = HashMap::new();
     let ctx = SlotEncodeCtx {
@@ -4520,12 +4551,16 @@ fn uniform_record_update_entity_fields_retain_record_sorts() {
         &ir.entities,
         &HashMap::from([("Register".to_owned(), 1)]),
         1,
-    );
+    )
+    .expect("valid test encoding");
     for step in 0..=1 {
         let value = pool.field_at("Register", 0, "entry", step).unwrap();
         assert_eq!(
             format!("{:?}", smt::dynamic_sort(&value.to_dynamic())),
-            format!("{:?}", smt::ir_type_to_sort(&ir.entities[0].fields[0].ty))
+            format!(
+                "{:?}",
+                smt::ir_type_to_sort(&ir.entities[0].fields[0].ty).expect("valid test encoding")
+            )
         );
     }
 }
@@ -4534,9 +4569,10 @@ fn uniform_record_update_entity_fields_retain_record_sorts() {
 fn record_state_enum_domains_exclude_nonmembers() {
     let ir = crate::verify::tests::lower_source_file("record_domain.ab", "enum Status = Open | Closed struct Cell { status: Status, value: int } entity E { cell: Cell }");
     let vctx = VerifyContext::from_ir(&ir);
-    let pool = create_slot_pool(&ir.entities, &HashMap::from([("E".to_owned(), 1)]), 1);
+    let pool = create_slot_pool(&ir.entities, &HashMap::from([("E".to_owned(), 1)]), 1)
+        .expect("valid test encoding");
     let solver = AbideSolver::new();
-    for constraint in domain_constraints(&pool, &vctx, &ir.entities) {
+    for constraint in domain_constraints(&pool, &vctx, &ir.entities).expect("valid test encoding") {
         solver.assert(constraint);
     }
     let value = pool.field_at("E", 0, "cell", 1).unwrap();

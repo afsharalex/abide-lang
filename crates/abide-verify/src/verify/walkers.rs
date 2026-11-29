@@ -2566,7 +2566,8 @@ mod tests {
                 if reverse {
                     entities.reverse();
                 }
-                let pool = super::super::harness::create_slot_pool(&entities, &scopes, 1);
+                let pool = super::super::harness::create_slot_pool(&entities, &scopes, 1)
+                    .expect("valid test encoding");
                 let param = &vctx.command_params[&("Gateway".to_owned(), "notify".to_owned())][0];
                 let identity = pool.field_at("Ticket", 1, "key", 0).unwrap();
                 let solver = AbideSolver::new();
@@ -2627,7 +2628,8 @@ mod tests {
         let vctx = VerifyContext::from_ir(&ir);
         for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
             set_active_solver_family(family).unwrap();
-            let pool = super::super::harness::create_slot_pool(&ir.entities, &HashMap::new(), 0);
+            let pool = super::super::harness::create_slot_pool(&ir.entities, &HashMap::new(), 0)
+                .expect("valid test encoding");
             let solver = AbideSolver::new();
             assert_eq!(solver.check(), smt::SatResult::Sat);
             let model = solver.get_model().unwrap();
@@ -2701,7 +2703,8 @@ mod tests {
         for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
             set_active_solver_family(family).unwrap();
             let capacities = HashMap::from([("Cell".to_owned(), 2), ("Other".to_owned(), 1)]);
-            let pool = super::super::harness::create_slot_pool(&ir.entities, &capacities, 0);
+            let pool = super::super::harness::create_slot_pool(&ir.entities, &capacities, 0)
+                .expect("valid test encoding");
             let solver = AbideSolver::new();
             assert_eq!(solver.check(), smt::SatResult::Sat);
             let model = solver.get_model().unwrap();
@@ -2781,7 +2784,8 @@ mod tests {
                 &solver.get_model().unwrap(),
                 &tracking,
                 &vctx,
-                &super::super::harness::create_slot_pool(&[], &HashMap::new(), 1),
+                &super::super::harness::create_slot_pool(&[], &HashMap::new(), 1)
+                    .expect("valid test encoding"),
                 &systems,
                 0,
             )
@@ -2977,7 +2981,11 @@ mod tests {
                 .into_iter()
                 .map(|n| smt::product_value(&cell, vec![smt::int_val(n)]).unwrap())
                 .collect::<Vec<_>>();
-            let value = smt::product_value(&bag, vec![smt::seq_literal(&cell, &cells)]).unwrap();
+            let value = smt::product_value(
+                &bag,
+                vec![smt::seq_literal(&cell, &cells).expect("valid test encoding")],
+            )
+            .unwrap();
             let solver = AbideSolver::new();
             assert_eq!(solver.check(), smt::SatResult::Sat);
             let model = solver.get_model().unwrap();
