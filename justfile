@@ -33,6 +33,14 @@ test:
 test-lib:
   {{runner}} --timeout-secs {{cargo_timeout}} --label "abide lib tests" -- cargo test -p abide --lib
 
+# Fast regression subset with mandatory-control discovery checks.
+test-fast:
+  bash tools/ci_quality.sh --fast
+
+# Full workspace, exhaustive VM comparisons and example acceptance checks.
+check-milestone:
+  bash tools/ci_quality.sh --milestone
+
 test-integration:
   {{runner}} --timeout-secs {{cargo_timeout}} --label "abide integration tests" -- cargo test -p abide --test integration
 

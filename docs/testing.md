@@ -1,0 +1,101 @@
+# Testing and verification gates
+
+Use two levels of checks to keep the edit loop short without removing the
+independent reference comparisons. Keep Outside-In BDD/TDD for repairs: reproduce
+the problem with an outer acceptance test, observe a semantic failure, add any
+necessary inner regressions, then obtain inner and outer success. A parser or
+setup error is not evidence that the intended semantic defect was reproduced.
+
+## Fast iteration
+
+From the language repository:
+
+```sh
+just test-fast
+# Equivalent:
+bash tools/ci_quality.sh --fast
+```
+
+The gate runs library tests with `--workspace --lib --locked`, preserving Cargo
+workspace feature unification. It includes the facade, core, syntax, semantic
+analysis, IR, QA, witness and finite-engine libraries, plus selected verifier
+tests for contracts, loops, collections, recursion, scenes, temporal checks,
+solver errors, unsupported encodings, counterexample replay and mutations.
+It retains a small independent exhaustive comparison over 512 Boolean transition
+models. It does not enumerate the complete VM comparison input families.
+
+[The selection manifest](../tools/iteration-tests.json) records the filter and
+mandatory controls with their purposes. Before running, the gate reads nextest's
+actual inventory. Missing, renamed, ignored or filtered mandatory tests fail the
+gate, even if other tests would pass. Discovery and execution use the same filter
+and ignore configured default filters. Broad selections include new tests in the
+selected areas automatically. Review a manifest edit as a coverage change;
+renaming a mandatory test requires updating its entry, not deleting the control.
+The gate explicitly selects non-ignored tests and disables retries so an initial
+failure cannot be hidden by a later successful retry.
+
+The selected tests retain their existing verdict assertions. A required proof
+must prove; a required counterexample must be a counterexample, and the replay
+controls require validated traces or rejection of corrupted traces. Unknown,
+unsupported, timeout and admission do not substitute for these expected results.
+Both native solver families are exercised by the failure controls; this is not a
+claim that every test runs through both backends.
+
+The gate writes `iteration-gate.json` in `CARGO_TARGET_DIR` (or `target`). It records
+the selected test identities, manifest hash, commands, worker limits, exit status
+and elapsed times. A previous success is replaced before discovery. Override the
+receipt location with `--fast --report path/to/receipt.json`.
+
+The `build-and-discover` time includes compilation and discovery. The `test-run`
+time includes the warm build check, discovery and execution; it is not pure solver
+time. The nextest summary reports test execution separately. On one development
+machine the initial selection ran 1,496 tests in about 18 seconds of execution
+with a warm cache and one worker. Cold builds can take substantially longer.
+
+Defaults are two Cargo build jobs and one fast test worker. Existing `CARGO_HOME`
+and `CARGO_TARGET_DIR` settings are preserved. Set positive `CARGO_BUILD_JOBS` and
+`ABIDE_TEST_THREADS` values to adjust concurrency to available CPU and RAM. The
+macOS native debug-tool setup is retained.
+
+Fast success means this subset passed. It does not cover every integration,
+LSP/CLI/process-isolation, numerical, proof-engine or large-example path. Add the
+affected integration tests when working on those areas; use workspace-unified
+nextest filters rather than changing the package feature graph. Changes to the
+gate itself also require `python3 -m unittest discover -s tools -p 'test_*.py'`.
+On macOS, prepend `$PWD/tools/macos` to `PATH` for that standalone tooling
+command, as the milestone script already does.
+
+## Milestones
+
+```sh
+just check-milestone
+# Equivalent; no arguments also select this mode:
+bash tools/ci_quality.sh --milestone
+```
+
+Run this gate before integration or release, and when completing a batch that
+changes solver bindings, encoders, proof composition, transitions, execution,
+numbers or collections. Run it when changing the exhaustive reference checks
+themselves. Do not defer an affected soundness check merely because the fast
+subset is green.
+
+The milestone route preserves formatting, workspace compilation, strict Clippy,
+Python tooling tests, all default workspace tests, doctests, ignored-test
+inventory, static fallback audit and strict induction smoke tests. The full test
+selection has no iteration filter: it includes general VM proofs, semantic
+mutation controls, all 585 TLA-family programs and all 22,300 Alloy-scope inputs.
+It then builds a fresh CLI, runs the 22-fixture VM acceptance checker, and runs
+the scheduler and process example checks. The default test worker limit is two;
+the strict proof smokes remain serial. Scheduled CI proof campaigns remain
+additional checks with their existing budgets.
+
+These VM comparison tests execute Rust independent-reference comparisons;
+they do not launch Alloy. Agda is not invoked by this language quality script.
+Keep existing external proof and oracle artifacts. If a semantic change affects
+their correspondence, update that evidence or explicitly mark it stale rather
+than claiming that an earlier result covers the new language behavior.
+
+The fast route changes the frequency of checks, not the meaning of verification
+results or the bounds, fairness assumptions, expected verdicts and mutation
+controls in the full gate. No finite set of regression tests proves the entire
+implementation sound.

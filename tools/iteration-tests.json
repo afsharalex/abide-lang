@@ -1,0 +1,211 @@
+{
+  "version": 1,
+  "filter": "package(abide-core) | package(abide-syntax) | package(abide-sema) | package(abide-ir) | package(sequent-core) | test(verify::solver::) | test(verify::finite_bmc::engine::tests::) | test(verify::call_domains::tests::) | test(verify::collections::tests::) | test(backend_failures::) | test(revalidate_backend_failures) | test(shared_unsupported_ir_corpus) | test(verify::tests::fn_contract_) | test(verify::tests::verify_all_explicit_state_) | test(verify::smt::tests::) | test(verify::property::tests::) | test(verify::harness::tests::) | test(verify::recursive::tests::) | test(verify::scene::tests::) | package(abide) | package(abide-qa) | package(abide-witness) | test(verify::fn_verify::fn_contract_residual_mutation_tests::) | test(verify::tests::witness_replay::)",
+  "required": [
+    {
+      "binary": "abide-core",
+      "name": "arith::tests::division_and_modulo_by_zero_are_distinct_errors",
+      "purpose": "Undefined arithmetic remains an error"
+    },
+    {
+      "binary": "abide-syntax",
+      "name": "lex::tests::assume_block_tokens",
+      "purpose": "Syntax coverage"
+    },
+    {
+      "binary": "abide-sema",
+      "name": "elab::check::tests::fn_contract_checker_accepts_valid_contracts_and_reports_invalid_ones",
+      "purpose": "Contract typing positive and negative controls"
+    },
+    {
+      "binary": "abide-ir",
+      "name": "ir::lower::qualify::tests::qualify_action_query_vars_respects_choose_and_forall_binders",
+      "purpose": "Binder-preserving lowering"
+    },
+    {
+      "binary": "abide",
+      "name": "artifact::tests::deadlock_artifacts_attach_blocked_guard_diagnostics_to_final_frame",
+      "purpose": "Complete abide library selection anchor"
+    },
+    {
+      "binary": "abide-qa",
+      "name": "qa::artifacts::tests::countermodel_and_proof_ref_artifacts_render_summaries_and_reject_views",
+      "purpose": "Complete abide-qa library selection anchor"
+    },
+    {
+      "binary": "abide-witness",
+      "name": "op::tests::rejects_missing_transition_for_state_pair",
+      "purpose": "Reject malformed operational evidence"
+    },
+    {
+      "binary": "sequent-core",
+      "name": "tests::every_bounded_status_remains_non_proving_after_conversion",
+      "purpose": "Bounded statuses cannot become proofs"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::fn_contract_with_requires_and_multiple_ensures",
+      "purpose": "Valid contract must prove"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::fn_contract_ensures_fails",
+      "purpose": "False contract must fail"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::fn_contract_guarded_division_is_still_proved",
+      "purpose": "Guarded arithmetic still proves"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::fn_contract_division_by_zero_is_not_proved",
+      "purpose": "Undefined arithmetic cannot prove"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::fn_contract_loop_rejects_bad_decreases",
+      "purpose": "Reject invalid termination argument"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::fn_contract_loop_proves_counter_with_block_and_decl_assignments",
+      "purpose": "Valid imperative loop still proves"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::backend_failures::backend_lifecycle_failures_never_become_proofs_or_counterexamples",
+      "purpose": "Both solver backends fail closed on API errors"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::backend_failures::backend_failed_assertion_never_certifies_a_function_or_its_dependent",
+      "purpose": "Failed prerequisite cannot certify dependents"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::solver::failure_tests::backend_failed_pop_invalidates_reuse_and_timeout_metadata_is_transactional",
+      "purpose": "Session and deadline setup failure controls"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::sygus::tests::revalidate_backend_failures_never_certify_a_candidate",
+      "purpose": "Failed synthesis revalidation cannot certify"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::collections::tests::uniform_sequence_update_replaces_one_element_without_changing_length",
+      "purpose": "Sequence update semantics"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::call_domains::tests::failed_invariant_candidates_preserve_other_domain_checks",
+      "purpose": "Failed candidate does not weaken domains"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::finite_bmc::engine::tests::z3_finite_matches_all_512_boolean_transition_models",
+      "purpose": "Small independent exhaustive finite-model comparison"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::recursive::tests::generated_fold_induction_is_checked_before_reuse",
+      "purpose": "Generated induction helper must be checked"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::fn_verify::fn_contract_residual_mutation_tests::recursive_step_mutation_retains_a_real_counterexample",
+      "purpose": "Recursive mutation must retain a real counterexample"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::scene::tests::scene_solver_result_distinguishes_sat_unsat_and_unknown",
+      "purpose": "Unknown is neither a witness nor impossibility evidence"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::scene::tests::scene_unknown_has_distinct_timeout_and_solver_unknown_categories",
+      "purpose": "Timeout and unknown remain explicit"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::verify_all_explicit_state_proves_finite_bool_param_system_safety",
+      "purpose": "Positive system safety"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::verify_all_explicit_state_finds_counterexample_with_operational_witness",
+      "purpose": "Negative system safety with witness"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::verify_all_explicit_state_finds_liveness_violation_with_operational_witness",
+      "purpose": "Liveness violation with witness"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::verify_all_explicit_state_distinguishes_weak_from_strong_fairness",
+      "purpose": "Fairness assumptions retain their meaning"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::witness_replay::bmc_counterexample_replay_metadata_accepts_valid_operational_trace",
+      "purpose": "Accept valid replay"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::witness_replay::bmc_counterexample_replay_rejects_corrupted_operational_trace",
+      "purpose": "Reject corrupted replay"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::witness_replay::exact_real_replay_property_execution_error_is_not_success",
+      "purpose": "Partial exact execution cannot fabricate replay success"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::encode::tests::pure_encoder_rejects_shared_unsupported_ir_corpus",
+      "purpose": "Unsupported syntax cannot silently become a proof through this encoder"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::tests::explicit_state_eval_rejects_shared_unsupported_ir_corpus",
+      "purpose": "Unsupported syntax cannot silently become a proof through this encoder"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::harness::expr::tests::slot_encoder_rejects_shared_unsupported_ir_corpus",
+      "purpose": "Unsupported syntax cannot silently become a proof through this encoder"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::ic3::tests::ic3_encoders_reject_shared_unsupported_ir_corpus",
+      "purpose": "Unsupported syntax cannot silently become a proof through this encoder"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::property::tests::property_encoder_rejects_shared_unsupported_ir_corpus",
+      "purpose": "Unsupported syntax cannot silently become a proof through this encoder"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::scene::tests::check_scene_block_rejects_shared_unsupported_ir_corpus",
+      "purpose": "Unsupported syntax cannot silently become a proof through this encoder"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::theorem::tests::theorem_and_lemma_reject_shared_unsupported_ir_corpus",
+      "purpose": "Unsupported syntax cannot silently become a proof through this encoder"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::walkers::tests::action_precheck_rejects_shared_unsupported_ir_corpus",
+      "purpose": "Unsupported syntax cannot silently become a proof through this encoder"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::walkers::tests::scene_precheck_rejects_shared_unsupported_ir_corpus",
+      "purpose": "Unsupported syntax cannot silently become a proof through this encoder"
+    }
+  ]
+}

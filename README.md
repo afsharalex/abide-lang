@@ -219,7 +219,16 @@ and pull request. Its required job runs formatting, compilation, strict Clippy,
 all default workspace tests and doctests, the ignored-test inventory, the static fallback
 audit, strict induction smoke tests, and the 22-fixture VM acceptance gate.
 The default tests include exact example and VM semantic mutation controls.
-Run the same gate locally with `bash tools/ci_quality.sh`.
+Run the same full milestone gate locally with `just check-milestone` or
+`bash tools/ci_quality.sh --milestone` (also the script's default). It builds
+a fresh CLI before VM acceptance and runs the scheduler and process examples.
+
+During development, use `just test-fast` or `bash tools/ci_quality.sh --fast`.
+This runs a workspace-unified library subset after checking that every mandatory
+control is present, selected and not ignored. It does **not** replace the full
+milestone gate or certify the exhaustive VM comparison scope. See
+[Testing and verification gates](docs/testing.md) for coverage, receipts and
+when to run the full checks.
 
 Scheduled and manually dispatched runs additionally execute the opt-in native
 proof tests, full fallback soundness gate, and VM/example/worker controls.
