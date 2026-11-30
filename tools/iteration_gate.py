@@ -86,7 +86,9 @@ def main():
             env["PATH"] = str(ROOT / "tools/macos") + os.pathsep + env.get("PATH", "")
         receipt.update(manifest_sha256=hashlib.sha256(manifest_bytes).hexdigest(),
                        build_jobs=int(env["CARGO_BUILD_JOBS"]), test_threads=int(threads))
-        common = ["--workspace", "--lib", "--locked", "--ignore-default-filter",
+        # Keep the complete workspace library feature graph, and include the
+        # small process-isolated native lifecycle acceptance binary as well.
+        common = ["--workspace", "--lib", "--test", "cvc5_migration", "--locked", "--ignore-default-filter",
                   "--run-ignored", "default", "-E", manifest["filter"]]
 
         def run(label, command, capture=False):

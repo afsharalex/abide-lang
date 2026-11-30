@@ -37,6 +37,14 @@ thread_local! {
     static SELF_CALL_REACH: RefCell<Vec<Bool>> = const { RefCell::new(Vec::new()) };
 }
 
+pub(super) fn clear_native_thread_state() {
+    let _ = RECURSIVE_CALL_CONSTRAINTS.try_with(|items| items.borrow_mut().clear());
+    let _ = FN_TYPE_DOMAINS.try_with(|items| items.borrow_mut().clear());
+    let _ = PARTIAL_LOOP_REACH.try_with(|items| items.borrow_mut().clear());
+    let _ = SELF_CALL_REACH.try_with(|items| items.borrow_mut().clear());
+    let _ = LAMBDA_AXIOMS.try_with(|items| items.borrow_mut().clear());
+}
+
 /// Try the larger SMT domain first: UNSAT there is also a proof over source
 /// values. Only a non-proof needs the full typed domain (which may quantify
 /// over sequence indices). Never publish an unconstrained SAT countermodel.

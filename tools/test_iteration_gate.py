@@ -135,6 +135,14 @@ class IterationGateAcceptance(unittest.TestCase):
                 self.assertNotIn("nextest run", calls)
                 self.assertFalse(report["passed"])
 
+    def test_native_lifecycle_acceptance_is_discovered_and_run(self):
+        result, _, report = self.run_gate(self.complete_inventory())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for step in report["steps"]:
+            command = step["command"]
+            self.assertIn("--test", command)
+            self.assertEqual(command[command.index("--test") + 1], "cvc5_migration")
+
     def test_discovery_and_execution_failures_replace_stale_success(self):
         for fail in ["nextest list", "nextest run"]:
             with self.subTest(fail=fail):

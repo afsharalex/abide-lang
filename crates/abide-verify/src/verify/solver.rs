@@ -1418,13 +1418,34 @@ thread_local! {
 
 static CVC5_FRESH_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+extern "C" fn clear_cvc5_thread_state() {
+    // CVC5's C API resets a native TLS error string even in handle destructors.
+    // Release all Abide-owned native TLS values before that string dies. Rust
+    // TLS slots may already have been destroyed on some platforms; try_with
+    // then reports there is no remaining cache to drain. No proof is active
+    // during thread teardown, and in-run cache/symbol identity is unchanged.
+    super::call_domains::clear_native_thread_state();
+    super::fn_verify::clear_native_thread_state();
+    super::property::clear_native_thread_state();
+    super::recursive::clear_native_thread_state();
+    super::smt::clear_native_thread_state();
+    let _ = CVC5_CONTEXT.try_with(|cell| cell.borrow_mut().take());
+}
+
 fn cvc5_context() -> Cvc5Context {
     CVC5_CONTEXT.with(|cell| {
         cell.borrow_mut()
-            .get_or_insert_with(|| Cvc5Context {
-                tm: Cvc5TermManager::new(),
-                named_constants: Rc::default(),
-                array_definitions: Rc::default(),
+            .get_or_insert_with(|| {
+                // The native constructor initializes CVC5's TLS error state.
+                // Register afterward, while this Rust TLS slot is still live,
+                // so the C++ guard runs before native error-state destruction.
+                let tm = Cvc5TermManager::new();
+                abide_native_lifecycle::register_once(clear_cvc5_thread_state);
+                Cvc5Context {
+                    tm,
+                    named_constants: Rc::default(),
+                    array_definitions: Rc::default(),
+                }
             })
             .clone()
     })
@@ -5576,6 +5597,91 @@ mod tests {
         let y = Cvc5Backend::int_var(&b, "y");
         let sum = Cvc5Backend::int_add(&a, &[&x, &y]);
         assert!(sum.expect("integer sum").sort().is_integer());
+    }
+
+    #[test]
+    fn cvc5_thread_cleanup_releases_context_and_datatype_caches() {
+        set_active_solver_family(SolverFamily::Cvc5).unwrap();
+        let first = Cvc5Backend::context_new();
+        let cached_names = Rc::downgrade(&first.named_constants);
+        let second = Cvc5Backend::context_new();
+        assert!(Rc::ptr_eq(&first.named_constants, &second.named_constants));
+        let map = super::super::smt::map_option_sort(&crate::ir::types::IRType::Int).unwrap();
+        let cached_map = Rc::downgrade(&map);
+        let tuple = super::super::smt::tuple_sort(&[crate::ir::types::IRType::Int]).unwrap();
+        let cached_tuple = Rc::downgrade(&tuple);
+        let enumeration = super::super::smt::enum_sort(
+            "TeardownEnum",
+            &[crate::ir::types::IRVariant::simple("Ready")],
+        )
+        .unwrap();
+        let cached_enum = Rc::downgrade(&enumeration);
+        let record = super::super::smt::record_sort(
+            "TeardownRecord",
+            &[crate::ir::types::IRRecordField {
+                name: "value".into(),
+                ty: crate::ir::types::IRType::Int,
+            }],
+        )
+        .unwrap();
+        let cached_record = Rc::downgrade(&record);
+        drop(first);
+        assert!(
+            cached_names.upgrade().is_some(),
+            "live caller lost its state"
+        );
+        drop(second);
+        drop(map);
+        drop(tuple);
+        drop(enumeration);
+        drop(record);
+        clear_cvc5_thread_state();
+        assert!(
+            cached_names.upgrade().is_none(),
+            "native context outlives the native teardown callback"
+        );
+        assert!(
+            cached_map.upgrade().is_none(),
+            "native map cache survived teardown"
+        );
+        assert!(
+            cached_tuple.upgrade().is_none(),
+            "native tuple cache survived teardown"
+        );
+        assert!(
+            cached_enum.upgrade().is_none(),
+            "native enum cache survived teardown"
+        );
+        assert!(
+            cached_record.upgrade().is_none(),
+            "native record cache survived teardown"
+        );
+        set_active_solver_family(SolverFamily::Z3).unwrap();
+    }
+
+    #[test]
+    fn cvc5_models_keep_native_state_alive_when_thread_caches_are_drained() {
+        let ctx = Cvc5Backend::context_new();
+        let names = Rc::downgrade(&ctx.named_constants);
+        let x = Cvc5Backend::int_var(&ctx, "retained_model_value");
+        let solver = AbideSolver::<Cvc5Backend>::new();
+        solver.assert(Cvc5Backend::int_eq(
+            &ctx,
+            &x,
+            &Cvc5Backend::int_lit(&ctx, 7),
+        ));
+        assert_eq!(solver.check(), SatResult::Sat);
+        let model = solver.get_model().expect("checked SAT model");
+        drop(solver);
+        drop(ctx);
+        clear_cvc5_thread_state();
+        assert!(names.upgrade().is_some(), "model lost its native owner");
+        assert_eq!(Cvc5Backend::model_eval_int(&model, &x).unwrap(), Some(7));
+        drop(model);
+        assert!(
+            names.upgrade().is_none(),
+            "released model leaked its context"
+        );
     }
 
     #[test]

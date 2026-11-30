@@ -47,6 +47,13 @@ thread_local! {
 
 static PROP_CHOOSE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+pub(super) fn clear_native_thread_state() {
+    let _ = PROP_PRECOND_OBLIGATIONS.try_with(|items| items.borrow_mut().clear());
+    let _ = PROP_PATH_GUARD.try_with(|items| items.borrow_mut().clear());
+    let _ = PROP_DIV_OBLIGATIONS.try_with(|items| items.borrow_mut().clear());
+    let _ = HARNESS_DIV_GUARD.try_with(|items| items.borrow_mut().clear());
+}
+
 /// Record a precondition obligation during property encoding.
 /// `obligation` is `path_guard → precondition` (already guarded).
 pub(super) fn record_prop_precondition_obligation(obligation: Bool, fn_name: String) {

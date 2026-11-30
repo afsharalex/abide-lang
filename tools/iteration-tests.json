@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "filter": "package(abide-core) | package(abide-syntax) | package(abide-sema) | package(abide-ir) | package(sequent-core) | test(verify::solver::) | test(verify::finite_bmc::engine::tests::) | test(verify::call_domains::tests::) | test(verify::collections::tests::) | test(backend_failures::) | test(revalidate_backend_failures) | test(shared_unsupported_ir_corpus) | test(verify::tests::fn_contract_) | test(verify::tests::verify_all_explicit_state_) | test(verify::smt::tests::) | test(verify::property::tests::) | test(verify::harness::tests::) | test(verify::recursive::tests::) | test(verify::scene::tests::) | package(abide) | package(abide-qa) | package(abide-witness) | test(verify::fn_verify::fn_contract_residual_mutation_tests::) | test(verify::tests::witness_replay::) | test(finite_route_rejects_process_and_caller_contract_ir_instead_of_proving_it) | test(relational_scene_cannot_accept_process_or_caller_contract_ir_as_atomic) | test(verify::fn_verify::exact_helper_tests::)",
+  "filter": "package(abide-core) | package(abide-syntax) | package(abide-sema) | package(abide-ir) | package(sequent-core) | test(verify::solver::) | test(verify::finite_bmc::engine::tests::) | test(verify::call_domains::tests::) | test(verify::collections::tests::) | test(backend_failures::) | test(revalidate_backend_failures) | test(shared_unsupported_ir_corpus) | test(verify::tests::fn_contract_) | test(verify::tests::verify_all_explicit_state_) | test(verify::smt::tests::) | test(verify::property::tests::) | test(verify::harness::tests::) | test(verify::recursive::tests::) | test(verify::scene::tests::) | package(abide) | package(abide-qa) | package(abide-witness) | test(verify::fn_verify::fn_contract_residual_mutation_tests::) | test(verify::tests::witness_replay::) | test(finite_route_rejects_process_and_caller_contract_ir_instead_of_proving_it) | test(relational_scene_cannot_accept_process_or_caller_contract_ir_as_atomic) | test(verify::fn_verify::exact_helper_tests::) | package(abide-native-lifecycle)",
   "required": [
     {
       "binary": "abide-core",
@@ -261,6 +261,26 @@
       "binary": "abide-sema",
       "name": "elab::collect::system::tests::bodyless_command_annotations_are_checked_before_signature_merging",
       "purpose": "Repeated signatures cannot discard unsupported caller contracts before capability checking"
+    },
+    {
+      "binary": "abide::cvc5_migration",
+      "name": "malformed_cvc5_operations_return_errors_without_terminating_the_caller",
+      "purpose": "Native errors and cached values survive real thread teardown, with guarded heap checks on macOS"
+    },
+    {
+      "binary": "abide-native-lifecycle",
+      "name": "tests::native_callback_runs_once_before_earlier_rust_tls_is_destroyed",
+      "purpose": "Cross-language teardown callback runs once while earlier Rust TLS is available"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::solver::tests::cvc5_thread_cleanup_releases_context_and_datatype_caches",
+      "purpose": "Native teardown drains all context and datatype caches before native TLS destruction"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::solver::tests::cvc5_models_keep_native_state_alive_when_thread_caches_are_drained",
+      "purpose": "Explicit model owners retain valid native values after cache release"
     }
   ]
 }

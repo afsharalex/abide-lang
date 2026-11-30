@@ -12,6 +12,10 @@ thread_local! {
     static OBLIGATIONS: RefCell<Vec<(Bool, String)>> = const { RefCell::new(Vec::new()) };
 }
 
+pub(super) fn clear_native_thread_state() {
+    let _ = OBLIGATIONS.try_with(|items| items.borrow_mut().clear());
+}
+
 pub(super) fn take() -> Vec<(Bool, String)> {
     OBLIGATIONS.with(|items| std::mem::take(&mut *items.borrow_mut()))
 }

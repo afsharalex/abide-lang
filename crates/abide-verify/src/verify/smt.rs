@@ -77,6 +77,15 @@ fn with_backend_context<R>(f: impl FnOnce(&<AB as SolverBackend>::Context) -> R)
     })
 }
 
+/// Drain native handles while the native library's TLS is still alive.
+pub(super) fn clear_native_thread_state() {
+    let _ = MAP_OPTION_SORT_CACHE.try_with(|cache| cache.borrow_mut().clear());
+    let _ = TUPLE_SORT_CACHE.try_with(|cache| cache.borrow_mut().clear());
+    let _ = RECORD_SORT_CACHE.try_with(|cache| cache.borrow_mut().clear());
+    let _ = ENUM_SORT_CACHE.try_with(|cache| cache.borrow_mut().clear());
+    let _ = ACTIVE_BACKEND_CONTEXT.try_with(|cell| cell.borrow_mut().take());
+}
+
 macro_rules! backend {
     ($method:ident $(, $arg:expr )* $(,)?) => {
         with_backend_context(|ctx| AB::$method(ctx $(, $arg )*))

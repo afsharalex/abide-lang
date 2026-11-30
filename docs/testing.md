@@ -16,8 +16,11 @@ just test-fast
 bash tools/ci_quality.sh --fast
 ```
 
-The gate runs library tests with `--workspace --lib --locked`, preserving Cargo
-workspace feature unification. It includes the facade, core, syntax, semantic
+The gate runs library tests and the small `cvc5_migration` integration binary with
+`--workspace --lib --test cvc5_migration --locked`, preserving Cargo workspace
+feature unification. The native lifecycle regression checks child-process exit
+after malformed native calls and cache teardown; on macOS its children use
+GuardMalloc to expose invalid accesses to freed memory. It includes the facade, core, syntax, semantic
 analysis, IR, QA, witness and finite-engine libraries, plus selected verifier
 tests for contracts, loops, collections, recursion, scenes, temporal checks,
 solver errors, unsupported encodings, counterexample replay and mutations.

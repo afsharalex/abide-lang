@@ -57,6 +57,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "abide-native-lifecycle"
+version = "0.1.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "abide-qa"
 version = "0.1.0"
 dependencies = [
@@ -94,6 +101,7 @@ version = "0.1.0"
 dependencies = [
  "abide-core",
  "abide-ir",
+ "abide-native-lifecycle",
  "abide-sema",
  "abide-syntax",
  "abide-witness",

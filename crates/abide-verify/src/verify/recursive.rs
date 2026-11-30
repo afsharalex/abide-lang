@@ -40,6 +40,10 @@ pub(super) fn clear_pending_unfolds() {
     REFINED_CALLS.with(|calls| calls.borrow_mut().clear());
 }
 
+pub(super) fn clear_native_thread_state() {
+    let _ = PENDING_UNFOLDS.try_with(|pending| pending.borrow_mut().clear());
+}
+
 pub(super) struct ProofUnfoldingScope(bool);
 impl Drop for ProofUnfoldingScope {
     fn drop(&mut self) {

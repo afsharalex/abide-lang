@@ -8,6 +8,7 @@ members = [
     "crates/abide-sema",
     "crates/abide-ir",
     "crates/abide-witness",
+    "crates/abide-native-lifecycle",
     "crates/abide-verify",
     "crates/abide-qa",
     "crates/sequent-core",
