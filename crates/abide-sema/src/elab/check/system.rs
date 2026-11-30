@@ -1214,7 +1214,36 @@ fn validate_command_actions(
                     }
                 }
             }
-            EEventAction::Apply(_, _, _, _) | EEventAction::Expr(_) => {}
+            EEventAction::Expr(expr) => {
+                let mut check_value = |value: &EExpr, ty: &Ty| {
+                    errors.extend(super::functions::check_operation_value(
+                        value,
+                        ty,
+                        ctx.sys_ctx,
+                        ctx.fallback_span,
+                    ));
+                };
+                match expr {
+                    EExpr::VarDecl(name, Some(ty), init, _, _) => {
+                        check_value(init, ty);
+                        local_return_types.insert(name.clone(), ty.clone());
+                    }
+                    EExpr::Let(bindings, _, _) => {
+                        for (name, ty, value) in bindings {
+                            let ty = ty.clone().unwrap_or_else(|| value.ty());
+                            check_value(value, &ty);
+                            local_return_types.insert(name.clone(), ty);
+                        }
+                    }
+                    EExpr::Assign(_, target, value, _)
+                        if matches!(target.as_ref(), EExpr::Var(..)) =>
+                    {
+                        check_value(value, &target.ty());
+                    }
+                    _ => {}
+                }
+            }
+            EEventAction::Apply(_, _, _, _) => {}
         }
     }
 }
@@ -2698,5 +2727,25 @@ mod tests {
         );
         assert_eq!(int_errors.len(), 1);
         assert!(int_errors[0].message.contains("not an enum"));
+    }
+}
+
+#[cfg(test)]
+mod operational_local_tests {
+    #[test]
+    fn operational_binding_checks_every_returning_path() {
+        let ast = crate::parse::parse_string("system S { command run() -> int = { let n: int = if true { 3 } else { false }; return n; } }").unwrap();
+        let (_, errors) = crate::elab::elaborate(&ast);
+        assert!(!errors.is_empty(), "ill-typed branch accepted");
+    }
+
+    #[test]
+    fn operational_binding_annotation_rejects_mismatched_value() {
+        let ast = crate::parse::parse_string(
+            "system S { command run() -> int = { let n: bool = 3; return n; } }",
+        )
+        .unwrap();
+        let (_, errors) = crate::elab::elaborate(&ast);
+        assert!(!errors.is_empty(), "mismatched local annotation accepted");
     }
 }

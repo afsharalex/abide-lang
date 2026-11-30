@@ -379,7 +379,9 @@ fn collect_crosscall_targets(actions: &[IRAction], targets: &mut Vec<String>) {
             IRAction::CrossCall { system, .. } if !targets.contains(system) => {
                 targets.push(system.clone());
             }
-            IRAction::Choose { ops, .. } | IRAction::ForAll { ops, .. } => {
+            IRAction::Choose { ops, .. }
+            | IRAction::ForAll { ops, .. }
+            | IRAction::UpdateGroup { ops } => {
                 collect_crosscall_targets(ops, targets);
             }
             _ => {}

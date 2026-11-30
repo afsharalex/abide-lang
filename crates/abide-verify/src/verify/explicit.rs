@@ -3516,7 +3516,9 @@ fn expand_step_computations(actions: &mut [IRAction], defs: &defenv::DefEnv) -> 
                 expand_entity_state_expr(filter, defs)?;
                 expand_step_computations(ops, defs)?;
             }
-            IRAction::ForAll { ops, .. } => expand_step_computations(ops, defs)?,
+            IRAction::ForAll { ops, .. } | IRAction::UpdateGroup { ops } => {
+                expand_step_computations(ops, defs)?
+            }
             IRAction::Create { fields, .. } => {
                 for field in fields {
                     expand_entity_state_expr(&mut field.value, defs)?;
@@ -3797,6 +3799,89 @@ fn validate_action(
     let slot_locals = scope.slot_locals;
 
     match action {
+        IRAction::UpdateGroup { ops } => {
+            if !IRAction::valid_update_group(ops) {
+                return Err("invalid atomic update group".into());
+            }
+            validate_actions(ops, validation, scope, active_calls)
+        }
+
+        IRAction::ExprStmt {
+            expr: IRExpr::Let { bindings, body, .. },
+        } => {
+            if !matches!(body.as_ref(), IRExpr::Tuple { elements, .. } if elements.is_empty()) {
+                return Err("operational let must not discard an expression body".into());
+            }
+            let mut locals = value_locals.clone();
+            for binding in bindings {
+                if !supports_state_expr(
+                    &binding.expr,
+                    Some(current_system),
+                    system_fields,
+                    system_field_types,
+                    entity_specs,
+                    &locals,
+                    slot_locals,
+                ) {
+                    return Err("unsupported atomic let initializer".into());
+                }
+                locals.insert(binding.name.clone());
+                system_field_types.insert(binding.name.clone(), binding.ty.clone());
+            }
+            Ok(locals)
+        }
+        IRAction::ExprStmt {
+            expr:
+                IRExpr::VarDecl {
+                    name,
+                    ty,
+                    init,
+                    rest,
+                    ..
+                },
+        } => {
+            if !matches!(rest.as_ref(), IRExpr::Tuple { elements, .. } if elements.is_empty()) {
+                return Err("operational local declaration has an expression continuation".into());
+            }
+            if !supports_state_expr(
+                init,
+                Some(current_system),
+                system_fields,
+                system_field_types,
+                entity_specs,
+                value_locals,
+                slot_locals,
+            ) {
+                return Err("unsupported atomic local initializer".into());
+            }
+            let mut locals = value_locals.clone();
+            locals.insert(name.clone());
+            system_field_types.insert(name.clone(), ty.clone());
+            Ok(locals)
+        }
+        IRAction::ExprStmt {
+            expr: IRExpr::BinOp {
+                op, left, right, ..
+            },
+        } if op == "OpAssign" => {
+            let IRExpr::Var { name, .. } = left.as_ref() else {
+                return Err("atomic local assignment needs a variable".into());
+            };
+            if !value_locals.contains(name)
+                || !supports_state_expr(
+                    right,
+                    Some(current_system),
+                    system_fields,
+                    system_field_types,
+                    entity_specs,
+                    value_locals,
+                    slot_locals,
+                )
+            {
+                return Err("invalid atomic local assignment".into());
+            }
+            Ok(value_locals.clone())
+        }
         IRAction::ExprStmt { expr } => {
             let IRExpr::BinOp {
                 op, left, right, ..
@@ -4500,6 +4585,30 @@ fn execute_selected_update_group(
     Ok(Some(next))
 }
 
+fn check_operational_local_refinement(
+    ctx: ExplicitEvalCtx<'_, '_>,
+    name: &str,
+    mut ty: &IRType,
+    value: &ExplicitValue,
+) -> Result<(), String> {
+    let mut locals = ctx.value_locals.clone();
+    locals.insert("$".into(), value.clone());
+    locals.insert(name.into(), value.clone());
+    while let IRType::Refinement { base, predicate } = ty {
+        if !eval_bool_with_store_ranges(
+            ExplicitEvalCtx {
+                value_locals: &locals,
+                ..ctx
+            },
+            predicate,
+        )? {
+            return Err("local refinement is not satisfied".into());
+        }
+        ty = base;
+    }
+    Ok(())
+}
+
 fn execute_action(
     model: &ExplicitModel<'_>,
     state: ExplicitState,
@@ -4508,7 +4617,95 @@ fn execute_action(
     value_locals: &HashMap<String, ExplicitValue>,
     slot_locals: &HashMap<String, ExplicitSlotBinding>,
 ) -> Result<Vec<ExplicitActionState>, String> {
+    let local_ctx = ExplicitEvalCtx {
+        state: &state,
+        current_system: Some(current_system),
+        system_fields: &model.system_field_indices,
+        entity_specs: &model.entity_specs,
+        store_ranges: &HashMap::new(),
+        value_locals,
+        slot_locals,
+    };
     match action {
+        IRAction::UpdateGroup { ops } => {
+            if !IRAction::valid_update_group(ops) {
+                return Err("invalid atomic update group".into());
+            }
+            execute_actions(model, state, current_system, ops, value_locals, slot_locals)
+        }
+
+        IRAction::ExprStmt {
+            expr: IRExpr::Let { bindings, body, .. },
+        } => {
+            if !matches!(body.as_ref(), IRExpr::Tuple { elements, .. } if elements.is_empty()) {
+                return Err("operational let must not discard an expression body".into());
+            }
+            let mut locals = value_locals.clone();
+            for binding in bindings {
+                let value = eval_expr(
+                    &state,
+                    &binding.expr,
+                    Some(current_system),
+                    &model.system_field_indices,
+                    &model.entity_specs,
+                    &locals,
+                    slot_locals,
+                )?;
+                check_operational_local_refinement(
+                    ExplicitEvalCtx {
+                        value_locals: &locals,
+                        ..local_ctx
+                    },
+                    &binding.name,
+                    &binding.ty,
+                    &value,
+                )?;
+                locals.insert(binding.name.clone(), value);
+            }
+            Ok(vec![(state, locals, ExplicitActionEvidence::default())])
+        }
+        IRAction::ExprStmt {
+            expr: IRExpr::VarDecl { name, ty, init, .. },
+        } => {
+            let value = eval_expr(
+                &state,
+                init,
+                Some(current_system),
+                &model.system_field_indices,
+                &model.entity_specs,
+                value_locals,
+                slot_locals,
+            )?;
+            check_operational_local_refinement(local_ctx, name, ty, &value)?;
+            let mut locals = value_locals.clone();
+            locals.insert(name.clone(), value);
+            Ok(vec![(state, locals, ExplicitActionEvidence::default())])
+        }
+        IRAction::ExprStmt {
+            expr: IRExpr::BinOp {
+                op, left, right, ..
+            },
+        } if op == "OpAssign" => {
+            let IRExpr::Var { name, ty, .. } = left.as_ref() else {
+                return Err("atomic local assignment needs a variable".into());
+            };
+            if !value_locals.contains_key(name) {
+                return Err("unprimed assignment is not an atomic local".into());
+            }
+            let value = eval_expr(
+                &state,
+                right,
+                Some(current_system),
+                &model.system_field_indices,
+                &model.entity_specs,
+                value_locals,
+                slot_locals,
+            )?;
+            check_operational_local_refinement(local_ctx, name, ty, &value)?;
+            let mut locals = value_locals.clone();
+            locals.insert(name.clone(), value);
+            Ok(vec![(state, locals, ExplicitActionEvidence::default())])
+        }
         IRAction::ExprStmt { expr } => {
             let mut next = state;
             apply_assignment(

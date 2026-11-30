@@ -168,16 +168,41 @@ without a fabricated postcondition. Their successful check is not a new user
 postcondition theorem. System checks still verify the actual resulting relation.
 Failed or skipped body checking cannot enable exact-body proof reuse.
 
-This route currently excludes FSM-bearing bodies, reference parameters,
-field-shadowing locals/parameters, nondeterministic choices, repeated writes in
-one group, and mixed local computation with receiver selection, creation or
-stateful calls. Computed system bodies with return expressions are also rejected.
-Existing flat atomic calls, return handling and FSM checks retain their separate
-supported routes. Immutable statement `let` and arbitrary nested effect forms
-are not added by this route. Value-level `let ... in ...` remains available in
-expressions. Bare Boolean relations are rejected as body statements; they are
-not discarded or reinterpreted as assertions.
-Unsupported combinations do not become partial transitions.
+System atomic bodies also retain operational locals across receiver selection,
+creation, iteration, constructor matches and stateful calls. Immutable `let`
+and mutable `var` bindings have lexical scope; captures and final returns read
+the appropriate private state. Contiguous primed writes to one receiver form a
+simultaneous group, separated by local computations or calls. These groups are
+explicit in serialized operational IR. System FSM edges are checked at each
+private group, so a legal `A → B → C` computation does not require a direct
+`A → C` edge. Local type annotations check every value-returning branch, and
+refinement predicates are reached obligations at initialization and mutation;
+a later disabled guard cannot hide a violation.
+
+Scenes can contain system state without entity stores. Final assertions resolve
+explicit scene aliases such as `s.total`; bare system field names are accepted
+only when unambiguous among the in-scope systems. Scene frames preserve untouched
+system fields on ordinary, optional and idle steps. Same-step groups support
+disjoint stateful systems; overlapping stateful-system footprints are explicitly
+unsupported.
+
+[Operational acceptance controls](../crates/abide/tests/atomic_computation.rs)
+check exact outcomes, frames, constructor alternatives, negative mutations and
+counterexample replay on both solvers. Value expressions cannot hide mutations
+or unchecked loop/proof statements; use a checked pure helper for those
+imperative computations.
+
+The field-only entity computation route still excludes FSM-bearing bodies,
+reference parameters, field-shadowing locals/parameters, nondeterministic
+value choices and repeated writes in one computed group. The staged system
+route does not add arbitrary imperative loops or nested effect forms: supported
+pure computation can be supplied by the same checked helper used in proofs.
+The field-only computation route rejects bare Boolean expression statements.
+Process execution
+and operation caller contracts remain separate capability limits. The legacy
+`simulate` path rejects explicit operational groups; exact verification/replay
+uses the operational executor. Unsupported combinations do not become partial
+transitions.
 
 Ordinary function bodies support sequential variables, conditionals and loops;
 [the exact VM run proof](../crates/abide/tests/fixtures/vm/full_run.ab) connects

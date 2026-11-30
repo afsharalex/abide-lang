@@ -508,7 +508,9 @@ impl StepEncodingOptions {
 pub(super) fn contains_macro_actions(actions: &[IRAction]) -> bool {
     actions.iter().any(|action| match action {
         IRAction::LetCrossCall { .. } | IRAction::Match { .. } => true,
-        IRAction::Choose { ops, .. } | IRAction::ForAll { ops, .. } => contains_macro_actions(ops),
+        IRAction::Choose { ops, .. }
+        | IRAction::ForAll { ops, .. }
+        | IRAction::UpdateGroup { ops } => contains_macro_actions(ops),
         _ => false,
     })
 }
@@ -764,6 +766,9 @@ fn encode_legacy_action(
     action: &IRAction,
 ) -> Result<(), String> {
     match action {
+        IRAction::UpdateGroup { .. } => {
+            Err("explicit update groups require the staged encoder".into())
+        }
         IRAction::Choose {
             var,
             entity,
@@ -1010,6 +1015,7 @@ fn collect_modified_entities(
 ) {
     for op in ops {
         match op {
+            IRAction::UpdateGroup { ops } => collect_modified_entities(ops, entities, scope, out),
             IRAction::Create { entity, .. } => {
                 out.insert(entity.clone());
             }
@@ -2642,6 +2648,9 @@ pub(super) fn try_apply_macro_action(
     for branch in branches {
         let params = merged_branch_params(step_params, &branch.locals);
         match action {
+            IRAction::UpdateGroup { .. } => {
+                return Err("explicit update groups require the staged encoder".into())
+            }
             IRAction::Choose {
                 var,
                 entity,

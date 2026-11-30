@@ -39,6 +39,433 @@ fn assert_kind(report: &Value, name: &str, expected: &str) {
 }
 
 #[test]
+fn atomic_scene_same_step_staged_systems_keep_independent_frames() {
+    let source = r"
+        system A { total: int = 0; command run() -> int = { var n = 2; total' = n; return n; } }
+        system B { total: int = 0; command run() = { total' = 7; } }
+        scene together {
+            given { let a = A {}; let b = B {}; }
+            when { let x = a.run(); let y = b.run(); assume x & y; }
+            then { assert a.total == 2 and b.total == 7; }
+        }
+    ";
+    for solver in ["z3", "cvc5"] {
+        assert_kind(&verify(source, solver), "together", "scene_pass");
+        assert_kind(
+            &verify(&source.replace("a.total == 2", "a.total == 7"), solver),
+            "together",
+            "scene_fail",
+        );
+    }
+}
+
+#[test]
+fn atomic_scene_system_frames_cover_groups_optional_events_and_stutter() {
+    let prefix = "system A { total: int = 0; frame: int = 41; command run() = { total' = 2; } } system B { total: int = 0; command run() = { total' = 7; } }";
+    for (when, assertion) in [
+        ("", "a.total == 0 and b.total == 0 and a.frame == 41"),
+        (
+            "a.run(){lone};",
+            "a.total == 0 and b.total == 0 and a.frame == 41",
+        ),
+        (
+            "let x = a.run(); let y = b.run(); assume x & y;",
+            "a.total == 2 and b.total == 7 and a.frame == 41",
+        ),
+        (
+            "let x = a.run(); let y = b.run(){lone}; assume x & y;",
+            "a.total == 2 and b.total == 0 and a.frame == 41",
+        ),
+    ] {
+        let source = format!("{prefix} scene framed {{ given {{ let a = A {{}}; let b = B {{}}; }} when {{ {when} }} then {{ assert {assertion}; }} }}");
+        for solver in ["z3", "cvc5"] {
+            assert_kind(&verify(&source, solver), "framed", "scene_pass");
+            assert_kind(
+                &verify(&source.replace("a.frame == 41", "a.frame == 99"), solver),
+                "framed",
+                "scene_fail",
+            );
+        }
+    }
+}
+
+#[test]
+fn atomic_scene_system_aliases_select_the_correct_fields() {
+    let source = r"
+        system A { total: int = 0; command run() = { total' = 2; } }
+        system B { total: int = 0; command run() = { total' = 7; } }
+        scene distinct {
+            given { let a = A {}; let b = B {}; }
+            when { a.run(); b.run(); }
+            then { assert a.total == 2 and b.total == 7; }
+        }
+    ";
+    for solver in ["z3", "cvc5"] {
+        assert_kind(&verify(source, solver), "distinct", "scene_pass");
+        assert_kind(
+            &verify(&source.replace("a.total == 2", "a.total == 7"), solver),
+            "distinct",
+            "scene_fail",
+        );
+        assert_kind(
+            &verify(&source.replace("a.total == 2", "total == 2"), solver),
+            "distinct",
+            "verification_error",
+        );
+    }
+}
+
+#[test]
+fn atomic_operational_iteration_threads_outer_locals() {
+    let source = r"
+        entity Cell { value: int = 1; frame: int = 41; }
+        system S(cells: Store<Cell>) {
+            total: int = 0;
+            command count_values() when total == 0 = {
+                var accumulated = 0;
+                for c: Cell { accumulated = accumulated + c.value; }
+                total' = accumulated;
+            }
+        }
+        verify exact [depth: 2] {
+            assume { store cells: Cell[2]; let s = S { cells: cells }; stutter; }
+            assert always (total == 0 or total == 2);
+            assert always all c: Cell in cells | c.value == 1 and c.frame == 41;
+        }
+        scene completed {
+            given { store cells: Cell[2]; let s = S { cells: cells }; }
+            when { s.count_values(); }
+            then { assert total == 2; }
+        }
+    ";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        assert_kind(&report, "exact", "checked");
+        assert_kind(&report, "completed", "scene_pass");
+        let report = verify(&source.replace("total == 2", "total == 3"), solver);
+        assert_kind(&report, "exact", "counterexample");
+        assert_kind(&report, "completed", "scene_fail");
+    }
+}
+
+#[test]
+fn atomic_local_refinement_captures_shadowing_locals() {
+    let source = include_str!("fixtures/atomic_prefix_fault.ab")
+        .replace("1 / value", "value")
+        .replace("command run()", "limit: int = 0; command run()")
+        .replace(
+            "c.bad(); c.blocked();",
+            "var limit = 3; let n: int { $ > limit } = 2; c.blocked();",
+        );
+    for solver in ["z3", "cvc5"] {
+        let report = verify(&source, solver);
+        assert_kind(&report, "safe", "unprovable");
+        assert_kind(&report, "attempt", "verification_error");
+        assert_kind(
+            &verify(&source.replace("} = 2;", "} = 4;"), solver),
+            "safe",
+            "checked",
+        );
+    }
+}
+
+#[test]
+fn atomic_operational_values_cannot_hide_mutations() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hidden.ab");
+    for body in [
+        "let n: int = if true { x = 9; 3 } else { 3 }; return n;",
+        "var n = 2; let saved: int = if true { n = 9; 3 } else { 3 }; return n;",
+        "var n = 2; return if true { x = 9; n } else { n };",
+    ] {
+        std::fs::write(
+            &path,
+            format!("system S {{ x: int = 0; command run() -> int = {{ {body} }} }}"),
+        )
+        .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+            .arg("elaborate")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success(),
+            "hidden mutation accepted: {body} {output:?}"
+        );
+    }
+}
+
+#[test]
+fn atomic_operational_fsm_without_return_uses_the_same_groups() {
+    let source = include_str!("fixtures/atomic_operational_fsm.ab")
+        .replace(" -> int", "")
+        .replace("return n;", "");
+    for solver in ["z3", "cvc5"] {
+        let report = verify(&source, solver);
+        assert_kind(&report, "exact", "checked");
+        assert_kind(&report, "completed", "scene_pass");
+    }
+    // The field-only form has the same local/group semantics.
+    let field_only = source
+        .replace("choose m: Marker where true { m.set(n); }", "")
+        .replace("assert m.value == 3;", "assert m.value == 0;");
+    for solver in ["z3", "cvc5"] {
+        let report = verify(&field_only, solver);
+        assert_kind(&report, "exact", "checked");
+        assert_kind(&report, "completed", "scene_pass");
+    }
+}
+
+#[test]
+fn atomic_local_refinements_are_reached_obligations() {
+    let original = include_str!("fixtures/atomic_prefix_fault.ab").replace("1 / value", "value");
+    for solver in ["z3", "cvc5"] {
+        for binding in [
+            "let n: int { $ > 0 } = 0;",
+            "var n: int { $ > 0 } = 1; n = 0;",
+        ] {
+            let source =
+                original.replace("c.bad(); c.blocked();", &format!("{binding} c.blocked();"));
+            let report = verify(&source, solver);
+            assert_kind(&report, "safe", "unprovable");
+            assert_kind(&report, "attempt", "verification_error");
+            let safe = source.replace("= 0; c.blocked();", "= 1; c.blocked();");
+            assert_kind(&verify(&safe, solver), "safe", "checked");
+            let unreachable =
+                original.replace("c.bad(); c.blocked();", &format!("c.blocked(); {binding}"));
+            assert_kind(&verify(&unreachable, solver), "safe", "checked");
+        }
+    }
+}
+
+#[test]
+fn atomic_locals_retain_prefix_faults_before_disabled_calls() {
+    let original = include_str!("fixtures/atomic_prefix_fault.ab");
+    let source = original.replace(
+        "c.bad(); c.blocked();",
+        "let captured: int = 1 / c.value; c.blocked();",
+    );
+    for solver in ["z3", "cvc5"] {
+        let report = verify(&source, solver);
+        assert_kind(&report, "safe", "unprovable");
+        assert_kind(&report, "attempt", "verification_error");
+        for safe in [
+            source.replace(
+                "let captured: int = 1 / c.value; c.blocked();",
+                "c.blocked(); let captured: int = 1 / c.value;",
+            ),
+            source.replace("1 / c.value", "1 / (c.value + 1)"),
+        ] {
+            let report = verify(&safe, solver);
+            assert_kind(&report, "safe", "checked");
+            assert_kind(&report, "attempt", "scene_fail");
+        }
+    }
+}
+
+#[test]
+fn atomic_locals_compose_with_creation_choice_and_match() {
+    let source = r"
+        enum Outcome = Good | Bad;
+        type Positive = int { $ > 0 };
+        entity Cell { value: int = 0; frame: int = 41; action set(n: int) = { value' = n; } }
+        system S(cells: Store<Cell>) {
+            command run() = {
+                let saved: Positive = 3;
+                create Cell in cells { value = saved; }
+                choose c: Cell where c.value == saved {
+                    var n = c.value;
+                    let outcome: Outcome = @Bad;
+                    match outcome {
+                        Good => { c.set(99); }
+                        Bad => { n = n + 2; c.set(n); }
+                    }
+                }
+            }
+        }
+        verify exact [depth: 2] {
+            assume { store cells: Cell[0..2]; let s = S { cells: cells }; stutter; }
+            assert always all c: Cell in cells | c.value == 5 and c.frame == 41;
+        }
+        scene allocated {
+            given { store cells: Cell[0..2]; let s = S { cells: cells }; }
+            when { s.run(); }
+            then { assert some c: Cell in cells | c.value == 5 and c.frame == 41; }
+        }
+    ";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        assert_kind(&report, "exact", "checked");
+        assert_kind(&report, "allocated", "scene_pass");
+        let report = verify(&source.replace("c.value == 5", "c.value == 6"), solver);
+        assert_kind(&report, "exact", "counterexample");
+        assert_kind(&report, "allocated", "scene_fail");
+        assert!(
+            report["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["name"] == "exact" && r["replay"]["checked"] == true),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn atomic_operational_fsm_checks_each_private_group() {
+    let source = include_str!("fixtures/atomic_operational_fsm.ab");
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        assert_kind(&report, "exact", "checked");
+        assert_kind(&report, "completed", "scene_pass");
+        // A valid endpoint cannot repair an illegal intermediate edge.
+        let invalid = source.replace("phase' = @B", "phase' = @C");
+        assert_kind(&verify(&invalid, solver), "completed", "scene_fail");
+        assert_kind(
+            &verify(&source.replace("m.value == 3", "m.value == 4"), solver),
+            "completed",
+            "scene_fail",
+        );
+    }
+}
+
+#[test]
+fn atomic_operational_local_annotations_are_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("types.ab");
+    for binding in [
+        "let n: bool = 3;",
+        "var n: bool = 3;",
+        "var n: int = 3; n = true;",
+        "let n: int = if true { 3 } else { false };",
+    ] {
+        std::fs::write(
+            &path,
+            format!("system S {{ command run() -> int = {{ {binding} return n; }} }}"),
+        )
+        .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+            .arg("elaborate")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success(),
+            "ill-typed local accepted: {binding} {output:?}"
+        );
+    }
+}
+
+#[test]
+fn atomic_immutable_local_assignment_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("immutable.ab");
+    std::fs::write(
+        &path,
+        "system S { command run() -> int = { let saved: int = 3; saved = 4; return saved; } }",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("elaborate")
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(
+        !output.status.success(),
+        "immutable reassignment accepted: {output:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("immutable"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn atomic_immutable_local_binding_reaches_its_call() {
+    let source = r"
+        entity Cell { value: int = 0; action set(n: int) = { value' = n; } }
+        system S(cells: Store<Cell>) {
+            command run() = { let saved: int = 3; choose c: Cell where true { c.set(saved); } }
+        }
+        scene saved_value {
+            given { store cells: Cell[1]; let s = S { cells: cells }; let c = one Cell in cells; }
+            when { s.run(); }
+            then { assert c.value == 3; }
+        }
+    ";
+    for solver in ["z3", "cvc5"] {
+        assert_kind(&verify(source, solver), "saved_value", "scene_pass");
+        assert_kind(
+            &verify(&source.replace("c.value == 3", "c.value == 4"), solver),
+            "saved_value",
+            "scene_fail",
+        );
+    }
+}
+
+#[test]
+fn atomic_operational_shadowing_keeps_outer_captures() {
+    let source = r"
+        entity Cell { value: int = 0; returned: int = 0;
+            action set(n: int) = { value' = n; }
+            action remember(n: int) = { returned' = n; }
+        }
+        system Runner(cells: Store<Cell>) {
+            value: int = 1;
+            command run() = {
+                var n = 2;
+                var value = 7;
+                value' = value;
+                choose c: Cell where true { var n = 5; c.set(n); }
+                choose c: Cell where true { c.remember(n); }
+            }
+        }
+        scene scoped {
+            given { store cells: Cell[1]; let s = Runner { cells: cells }; let c = one Cell in cells; }
+            when { s.run(); }
+            then { assert c.value == 5 and c.returned == 2; }
+        }
+        verify fields [depth: 2] {
+            assume { store cells: Cell[1]; let s = Runner { cells: cells }; stutter; }
+            assert always (value == 1 or value == 7);
+        }
+    ";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        assert_kind(&report, "scoped", "scene_pass");
+        assert_kind(&report, "fields", "checked");
+        let report = verify(
+            &source.replace("c.returned == 2", "c.returned == 5"),
+            solver,
+        );
+        assert_kind(&report, "scoped", "scene_fail");
+    }
+}
+
+#[test]
+fn atomic_locals_cross_calls_selection_and_returns_exactly() {
+    let source = include_str!("fixtures/atomic_operational_locals.ab");
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        assert_kind(&report, "exact", "checked");
+        assert_kind(&report, "completed", "scene_pass");
+        let report = verify(
+            &source.replace("c.returned == 8", "c.returned == 9"),
+            solver,
+        );
+        assert_kind(&report, "exact", "counterexample");
+        assert_kind(&report, "completed", "scene_fail");
+        let result = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "exact")
+            .unwrap();
+        assert_eq!(result["replay"]["checked"], true, "{report}");
+    }
+}
+
+#[test]
 fn direct_atomic_system_branch_has_one_exact_transition() {
     let source = r"
         entity Marker { untouched: int = 41; }

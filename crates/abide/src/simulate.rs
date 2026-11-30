@@ -1147,6 +1147,11 @@ impl<'a> Runtime<'a> {
         effects: &mut ActionEffects<'_>,
     ) -> Result<(), ExecutionError> {
         match action {
+            IRAction::UpdateGroup { .. } => {
+                Err("explicit update groups require exact operational execution"
+                    .to_owned()
+                    .into())
+            }
             IRAction::Choose { .. } => self.execute_choose_action(action, ctx, locals, effects),
             IRAction::ForAll { .. } => self.execute_forall_action(action, ctx, locals, effects),
             IRAction::Create { entity, fields, .. } => {
@@ -2788,7 +2793,9 @@ fn collect_action_crosscalls<'a>(
     out: &mut BTreeMap<String, &'a IRSystem>,
 ) -> Result<(), String> {
     match action {
-        IRAction::Choose { ops, .. } | IRAction::ForAll { ops, .. } => {
+        IRAction::Choose { ops, .. }
+        | IRAction::ForAll { ops, .. }
+        | IRAction::UpdateGroup { ops } => {
             for op in ops {
                 collect_action_crosscalls(program, op, out)?;
             }

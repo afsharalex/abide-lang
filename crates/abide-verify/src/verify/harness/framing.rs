@@ -247,7 +247,7 @@ pub(super) fn system_field_name_sets(systems: &[IRSystem]) -> HashMap<String, Ha
         .collect()
 }
 
-pub(super) fn system_field_frame_conjuncts(
+pub(crate) fn system_field_frame_conjuncts(
     pool: &SlotPool,
     vctx: &VerifyContext,
     entities: &[IREntity],

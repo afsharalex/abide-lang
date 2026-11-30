@@ -1374,6 +1374,9 @@ pub struct IRSystemAction {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "tag")]
 pub enum IRAction {
+    /// One simultaneous private-state update group. All RHS values read its
+    /// entry snapshot; the entire group is framed and FSM-checked together.
+    UpdateGroup { ops: Vec<IRAction> },
     /// `choose x: Entity where filter` — bind a nondeterministically
     /// chosen entity instance.
     Choose {
@@ -1441,6 +1444,17 @@ pub enum IRAtomicUpdateReceiver<'a> {
 }
 
 impl IRAction {
+    /// Serialized groups cannot smuggle calls, local mutations, or mixed
+    /// receivers into a simultaneous relational update.
+    pub fn valid_update_group(ops: &[Self]) -> bool {
+        ops.first()
+            .and_then(Self::atomic_update_receiver)
+            .is_some_and(|receiver| {
+                ops.iter()
+                    .all(|op| op.atomic_update_receiver() == Some(receiver))
+            })
+    }
+
     /// Classify a relational write without interpreting its right-hand side.
     /// The same classification is used by symbolic execution and exact replay.
     pub fn atomic_update_receiver(&self) -> Option<IRAtomicUpdateReceiver<'_>> {
@@ -1771,6 +1785,9 @@ pub struct IRLemma {
 /// firing the `events` under `ordering`, and matching the `assertions`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRScene {
+    /// Explicit scene instance aliases mapped to canonical system names.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub system_aliases: std::collections::BTreeMap<std::string::String, std::string::String>,
     pub name: std::string::String,
     pub systems: Vec<std::string::String>,
     /// Per-store bounds from scene given blocks. Mirrors `IRVerify::stores`.

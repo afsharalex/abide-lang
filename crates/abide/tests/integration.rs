@@ -20214,7 +20214,8 @@ program Shop(orders: Store<Order>) {
                 transition: name, ..
             } => name == transition,
             abide::ir::types::IRAction::Choose { ops, .. }
-            | abide::ir::types::IRAction::ForAll { ops, .. } => {
+            | abide::ir::types::IRAction::ForAll { ops, .. }
+            | abide::ir::types::IRAction::UpdateGroup { ops } => {
                 has_apply_transition(ops, transition)
             }
             abide::ir::types::IRAction::Match { arms, .. } => arms

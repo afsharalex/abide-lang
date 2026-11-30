@@ -5225,3 +5225,8 @@ fn statement_conditionals_discard_both_branch_values_but_value_tails_do_not() {
     assert!(!unit_tail(then_body));
     assert!(!unit_tail(else_body.as_ref().unwrap()));
 }
+#[test]
+fn operational_let_accepts_a_typed_pure_initializer() {
+    let source = "system S { command run() = { let saved: int = 2 + 3; } }";
+    assert!(super::parse_string(source).is_ok());
+}

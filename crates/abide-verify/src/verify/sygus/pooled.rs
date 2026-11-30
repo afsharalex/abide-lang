@@ -467,7 +467,9 @@ fn ensure_pooled_sygus_action_supported(action: &IRAction, context: &str) -> Res
             ensure_pooled_sygus_expr_supported(filter, context)?;
             ensure_pooled_sygus_actions_supported(ops, context)
         }
-        IRAction::ForAll { ops, .. } => ensure_pooled_sygus_actions_supported(ops, context),
+        IRAction::ForAll { ops, .. } | IRAction::UpdateGroup { ops } => {
+            ensure_pooled_sygus_actions_supported(ops, context)
+        }
         IRAction::Create { fields, .. } => fields
             .iter()
             .try_for_each(|field| ensure_pooled_sygus_expr_supported(&field.value, context)),
@@ -1598,7 +1600,9 @@ fn actions_use_entity_param(actions: &[IRAction], param: &str) -> bool {
         IRAction::Choose { filter, ops, .. } => {
             expr_uses_entity_param(filter, param) || actions_use_entity_param(ops, param)
         }
-        IRAction::ForAll { ops, .. } => actions_use_entity_param(ops, param),
+        IRAction::ForAll { ops, .. } | IRAction::UpdateGroup { ops } => {
+            actions_use_entity_param(ops, param)
+        }
         IRAction::CrossCall { args, .. } | IRAction::LetCrossCall { args, .. } => {
             args.iter().any(|arg| expr_uses_entity_param(arg, param))
         }

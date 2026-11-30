@@ -6191,6 +6191,7 @@ mod tests {
                 span: None,
             };
             let scene = IRScene {
+                system_aliases: Default::default(),
                 name: "xor".to_owned(),
                 systems: vec![],
                 stores: vec![],
@@ -6466,6 +6467,7 @@ mod tests {
         let store_slots = HashMap::from([("Order".to_owned(), 1)]);
         let entities_by_name = HashMap::from([("Order".to_owned(), &order)]);
         let scene = IRScene {
+            system_aliases: Default::default(),
             name: "active_floor".to_owned(),
             systems: vec!["Commerce".to_owned()],
             stores: vec![IRStoreDecl {

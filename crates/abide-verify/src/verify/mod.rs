@@ -7271,6 +7271,11 @@ fn find_unsupported_in_actions_inner(
         None => find_unsupported_scene_expr(expr),
     };
     for action in actions {
+        if let IRAction::UpdateGroup { ops } = action {
+            if !IRAction::valid_update_group(ops) {
+                return Some("invalid atomic update group");
+            }
+        }
         match action {
             IRAction::Choose { filter, ops, .. } => {
                 if let Some(kind) = check(filter) {
@@ -7280,7 +7285,7 @@ fn find_unsupported_in_actions_inner(
                     return Some(kind);
                 }
             }
-            IRAction::ForAll { ops, .. } => {
+            IRAction::ForAll { ops, .. } | IRAction::UpdateGroup { ops } => {
                 if let Some(kind) = find_unsupported_in_actions_inner(ops, defs) {
                     return Some(kind);
                 }
@@ -7290,6 +7295,37 @@ fn find_unsupported_in_actions_inner(
                     if let Some(kind) = check(&f.value) {
                         return Some(kind);
                     }
+                }
+            }
+            IRAction::ExprStmt {
+                expr: IRExpr::VarDecl { init, rest, .. },
+            } => {
+                if !matches!(rest.as_ref(), IRExpr::Tuple { elements, .. } if elements.is_empty()) {
+                    return Some("operational local declaration has an expression continuation");
+                }
+                if let Some(kind) = check(init) {
+                    return Some(kind);
+                }
+            }
+            IRAction::ExprStmt {
+                expr: IRExpr::Let { bindings, body, .. },
+            } => {
+                if !matches!(body.as_ref(), IRExpr::Tuple { elements, .. } if elements.is_empty()) {
+                    return Some("operational let must not discard an expression body");
+                }
+                for binding in bindings {
+                    if let Some(kind) = check(&binding.expr) {
+                        return Some(kind);
+                    }
+                }
+            }
+            IRAction::ExprStmt {
+                expr: IRExpr::BinOp {
+                    op, left, right, ..
+                },
+            } if op == "OpAssign" && matches!(left.as_ref(), IRExpr::Var { .. }) => {
+                if let Some(kind) = check(right) {
+                    return Some(kind);
                 }
             }
             IRAction::ExprStmt { expr } => {

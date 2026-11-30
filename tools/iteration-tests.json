@@ -456,6 +456,101 @@
       "binary": "abide-syntax",
       "name": "parse::tests::direct_atomic_system_control_terminators_are_strict",
       "purpose": "Complete if/while statements require no trailing semicolon and reject redundant ones"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "atomic_locals_cross_calls_selection_and_returns_exactly",
+      "purpose": "Captured locals compose with selected receivers and cross-system returns"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "atomic_operational_shadowing_keeps_outer_captures",
+      "purpose": "Nested locals and field shadowing preserve lexical storage"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "atomic_immutable_local_assignment_is_rejected",
+      "purpose": "Immutable operational bindings cannot be reassigned"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "atomic_operational_local_annotations_are_checked",
+      "purpose": "All initializer paths respect declared local types"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "atomic_operational_fsm_checks_each_private_group",
+      "purpose": "FSM edges are checked at private group boundaries"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "atomic_operational_fsm_without_return_uses_the_same_groups",
+      "purpose": "FSM grouping does not depend on a return expression"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "atomic_locals_compose_with_creation_choice_and_match",
+      "purpose": "Allocation and constructor matches preserve exact outcomes and replay"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "atomic_local_refinements_are_reached_obligations",
+      "purpose": "Refined locals are checked before later disabled guards"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "atomic_local_refinement_captures_shadowing_locals",
+      "purpose": "Local refinement predicates use lexical captures"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "atomic_operational_values_cannot_hide_mutations",
+      "purpose": "Value expressions cannot discard hidden state mutations"
+    },
+    {
+      "binary": "abide-ir",
+      "name": "ir::lower::tests::operational_update_groups_are_explicit_in_serialized_ir",
+      "purpose": "Private group boundaries survive serialization"
+    },
+    {
+      "binary": "abide-ir",
+      "name": "ir::lower::tests::operational_nested_groups_inherit_local_scope",
+      "purpose": "Explicit groups extend through nested operational scopes"
+    },
+    {
+      "binary": "abide-ir",
+      "name": "ir::lower::tests::operational_local_match_preserves_constructor_patterns",
+      "purpose": "Local constructor patterns cannot become catch-all branches"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "atomic_operational_iteration_threads_outer_locals",
+      "purpose": "Private accumulation survives universal receiver iteration with exact frames"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "atomic_scene_system_aliases_select_the_correct_fields",
+      "purpose": "Scene system aliases preserve exact receiver state and reject ambiguous fields"
+    },
+    {
+      "binary": "abide-ir",
+      "name": "ir::lower::tests::scene_system_aliases_survive_lowering",
+      "purpose": "Scene aliases survive IR transport"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "atomic_scene_system_frames_cover_groups_optional_events_and_stutter",
+      "purpose": "System frames prevent false witnesses in idle, optional and simultaneous scenes"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "atomic_scene_same_step_staged_systems_keep_independent_frames",
+      "purpose": "Independent staged systems can publish one simultaneous scene edge"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::scene::tests::scene_prepared_commands_keep_distinct_receivers",
+      "purpose": "Prepared command copies retain their explicit declaring receiver"
     }
   ]
 }

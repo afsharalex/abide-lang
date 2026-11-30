@@ -2220,7 +2220,7 @@ fn resolve_event_actions(
     actions
         .iter()
         .map(|action| {
-            let resolved = resolve_event_action(ctx, bound, action);
+            let mut resolved = resolve_event_action(ctx, bound, action);
             if let EEventAction::LetCrossCall(name, system, event, _) = &resolved {
                 let owner = match bound.get(system) {
                     Some(Ty::Named(owner)) => owner.as_str(),
@@ -2234,6 +2234,24 @@ fn resolve_event_actions(
                     .cloned()
                     .unwrap_or(Ty::Error);
                 bound.insert(name.clone(), ty);
+            }
+            if let EEventAction::Expr(EExpr::VarDecl(name, Some(ty), ..)) = &mut resolved {
+                *ty = resolve_binding_ty(ctx, name, ty, bound);
+                bound.insert(name.clone(), ty.clone());
+            }
+            if let EEventAction::Expr(EExpr::Let(bindings, body, _)) = &mut resolved {
+                if matches!(body.as_ref(), EExpr::TupleLit(_, values, _) if values.is_empty()) {
+                    for (name, ty, value) in bindings {
+                        let resolved_ty = resolve_binding_ty(
+                            ctx,
+                            name,
+                            &ty.clone().unwrap_or_else(|| value.ty()),
+                            bound,
+                        );
+                        *ty = Some(resolved_ty.clone());
+                        bound.insert(name.clone(), resolved_ty);
+                    }
+                }
             }
             resolved
         })
@@ -2614,6 +2632,22 @@ fn unwrap_parameter_alias(ty: &Ty) -> &Ty {
     }
 }
 
+fn resolve_binding_ty(ctx: &Ctx, name: &str, ty: &Ty, bound: &HashMap<String, Ty>) -> Ty {
+    let resolved_ty = ctx.resolve_ty(ty);
+    // Unwrap Alias wrappers so alias-based refinements like `x: Positive`
+    // (where `type Positive = int { $ > 0 }`) are resolved correctly.
+    match unwrap_parameter_alias(&resolved_ty) {
+        Ty::Refinement(base, pred) => {
+            let mut pred_bound = bound.clone();
+            pred_bound.insert("$".to_owned(), (**base).clone());
+            pred_bound.insert(name.to_owned(), (**base).clone());
+            let resolved_pred = resolve_expr(ctx, &pred_bound, pred);
+            Ty::Refinement(base.clone(), Box::new(resolved_pred))
+        }
+        _ => resolved_ty.clone(),
+    }
+}
+
 fn resolve_params_lr(
     ctx: &Ctx,
     params: &[(String, Ty)],
@@ -2622,19 +2656,7 @@ fn resolve_params_lr(
     let mut bound = initial_bound;
     let mut resolved_params = Vec::new();
     for (name, ty) in params {
-        let resolved_ty = ctx.resolve_ty(ty);
-        // Unwrap Alias wrappers so alias-based refinements like `x: Positive`
-        // (where `type Positive = int { $ > 0 }`) are resolved correctly.
-        let final_ty = match unwrap_parameter_alias(&resolved_ty) {
-            Ty::Refinement(base, pred) => {
-                let mut pred_bound = bound.clone();
-                pred_bound.insert("$".to_owned(), (**base).clone());
-                pred_bound.insert(name.clone(), (**base).clone());
-                let resolved_pred = resolve_expr(ctx, &pred_bound, pred);
-                Ty::Refinement(base.clone(), Box::new(resolved_pred))
-            }
-            _ => resolved_ty.clone(),
-        };
+        let final_ty = resolve_binding_ty(ctx, name, ty, &bound);
         let base_ty = match unwrap_parameter_alias(&final_ty) {
             Ty::Refinement(base, _) => (**base).clone(),
             t => t.clone(),

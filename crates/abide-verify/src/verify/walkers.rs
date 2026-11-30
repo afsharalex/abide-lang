@@ -1055,7 +1055,9 @@ pub(super) fn collect_event_created_entities(
     for action in actions {
         match action {
             IRAction::Create { entity, .. } => entities.push(entity.clone()),
-            IRAction::Choose { ops, .. } | IRAction::ForAll { ops, .. } => {
+            IRAction::Choose { ops, .. }
+            | IRAction::ForAll { ops, .. }
+            | IRAction::UpdateGroup { ops } => {
                 entities.extend(collect_event_created_entities(ops));
             }
             _ => {}
@@ -1179,7 +1181,9 @@ pub(super) fn scan_event_creates(
                     creates.push(entity.clone());
                 }
             }
-            IRAction::Choose { ops, .. } | IRAction::ForAll { ops, .. } => {
+            IRAction::Choose { ops, .. }
+            | IRAction::ForAll { ops, .. }
+            | IRAction::UpdateGroup { ops } => {
                 pending.extend(ops.iter().rev());
             }
             IRAction::CrossCall {
@@ -1246,6 +1250,9 @@ pub(super) fn collect_event_body_entities(
 ) {
     for action in actions {
         match action {
+            IRAction::UpdateGroup { ops } => {
+                collect_event_body_entities(ops, systems, entities, visited)
+            }
             IRAction::Choose { entity, ops, .. } | IRAction::ForAll { entity, ops, .. } => {
                 entities.insert(entity.clone());
                 collect_event_body_entities(ops, systems, entities, visited);

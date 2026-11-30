@@ -497,7 +497,7 @@ impl Parser {
         })
     }
 
-    fn let_bind(&mut self) -> Result<LetBind, ParseError> {
+    pub(super) fn let_bind(&mut self) -> Result<LetBind, ParseError> {
         let (name, start) = self.expect_name()?;
         let ty = if self.eat(&Token::Colon).is_some() {
             Some(self.type_ref()?)

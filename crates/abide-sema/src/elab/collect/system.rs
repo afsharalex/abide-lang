@@ -261,6 +261,7 @@ pub(super) fn collect_system(env: &mut Env, sd: &ast::SystemDecl) {
                 span,
             ));
         }
+        env.errors.extend(super::atomic_locals::resolve(action));
     }
 
     let fsm_decls = collect_fsms(env, name, &fields, &raw_fsms, sd.span);
@@ -432,6 +433,12 @@ fn check_system_action_fsm_violations(
             .collect();
 
         for action in actions {
+            // A local computation boundary starts a new private update group.
+            // Its source is no longer the command entry guard. The staged
+            // symbolic executor and exact replay enforce each group's FSM edge.
+            if super::atomic_locals::has_local(&action.body) {
+                continue;
+            }
             let assignments = collect_system_prime_assignments(&action.body, &fsm.field);
             for (target_atom, span) in assignments {
                 let sources =
@@ -759,7 +766,15 @@ pub(super) fn collect_event_item(item: &ast::EventItem) -> EEventAction {
             collect_match_scrutinee(&mb.scrutinee),
             mb.arms.iter().map(collect_match_arm).collect(),
         ),
-        ast::EventItem::Expr(e) => classify_expr(&collect_expr(e)),
+        ast::EventItem::Expr(e) => {
+            let mut expr = collect_expr(e);
+            if let EExpr::VarDecl(_, _, _, rest, _) = &mut expr {
+                // Operational sequencing belongs to the action list. A local
+                // declaration has no expression continuation or admission.
+                **rest = EExpr::TupleLit(Ty::Tuple(Vec::new()), Vec::new(), Some(e.span));
+            }
+            classify_expr(&expr)
+        }
         ast::EventItem::Error(_) => EEventAction::Expr(EExpr::Todo(None)),
     }
 }

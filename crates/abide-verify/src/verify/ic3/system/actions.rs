@@ -144,6 +144,12 @@ fn encode_step_chc_scoped(
     let mut local_terms = local_terms.clone();
     for (ai, action) in actions.iter().enumerate() {
         match action {
+            IRAction::UpdateGroup { .. } => {
+                return Err(
+                    "explicit update groups require combined CHC rules; use bounded verification"
+                        .into(),
+                )
+            }
             IRAction::Choose {
                 var,
                 entity: ent_name,
@@ -427,6 +433,12 @@ fn encode_ops_chc_scoped(
 
     for (oi, op) in ops.iter().enumerate() {
         match op {
+            IRAction::UpdateGroup { .. } => {
+                return Err(
+                    "explicit update groups require combined CHC rules; use bounded verification"
+                        .into(),
+                )
+            }
             IRAction::Apply {
                 target,
                 transition: trans_name,

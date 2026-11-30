@@ -352,7 +352,9 @@ fn collect_system_field_transitions(
                     });
                 }
             }
-            IRAction::Choose { ops, .. } | IRAction::ForAll { ops, .. } => {
+            IRAction::Choose { ops, .. }
+            | IRAction::ForAll { ops, .. }
+            | IRAction::UpdateGroup { ops } => {
                 collect_system_field_transitions(ops, guard, field, action_name, out);
             }
             IRAction::Match { arms, .. } => {
@@ -596,7 +598,9 @@ fn collect_event_actions(
                     collect_event_actions(&arm.body, cross_calls, applies);
                 }
             }
-            IRAction::Choose { ops, .. } | IRAction::ForAll { ops, .. } => {
+            IRAction::Choose { ops, .. }
+            | IRAction::ForAll { ops, .. }
+            | IRAction::UpdateGroup { ops } => {
                 collect_event_actions(ops, cross_calls, applies);
             }
             IRAction::Create { .. } | IRAction::ExprStmt { .. } => {}

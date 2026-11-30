@@ -352,8 +352,8 @@ fn compile_body(
 }
 
 /// Compile the field-only system route; existing selection/call/match routes
-/// remain untouched. Mixing local state with those effects needs explicit
-/// operational locals and is rejected until that representation is available.
+/// remain operational. Mixed locals and effects use the staged action executor
+/// so captures and private update boundaries remain explicit.
 pub(super) fn compile_system(
     env: &mut Env,
     system: &ast::SystemDecl,
@@ -377,17 +377,25 @@ pub(super) fn compile_system(
     if !is_computation || action.body_kind != abide_core::operation::OperationBodyKind::Atomic {
         return Ok(false);
     }
-    if action.return_expr.is_some() || !action.preconditions.is_empty() {
-        return Err(
-            "computed system bodies with returns or operation contracts are not yet supported",
-        );
+    if !action.preconditions.is_empty() {
+        return Err("computed system bodies with operation contracts are not yet supported");
+    }
+    // Operational locals need the staged action executor: values captured
+    // around calls and the final return cannot be replaced by field projections.
+    if action.return_expr.is_some()
+        || items
+            .iter()
+            .any(|item| !matches!(item, ast::EventItem::Expr(_)))
+    {
+        return Ok(false);
     }
     if system
         .items
         .iter()
         .any(|item| matches!(item, ast::SystemItem::Fsm(_)))
     {
-        return Err("computed system bodies with FSMs require per-group FSM checking and are not yet supported");
+        // Keep each FSM-checked group visible to the staged executor.
+        return Ok(false);
     }
     let mut expressions = Vec::new();
     for item in items {

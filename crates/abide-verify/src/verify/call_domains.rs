@@ -15,6 +15,30 @@ pub(super) fn needs_prefix_check(ir: &crate::ir::types::IRProgram) -> bool {
         .iter()
         .any(|f| !f.requires.is_empty() || super::contains_integer_div(&f.body))
         || super::transitions_contain_integer_div(&ir.entities, &ir.systems)
+        || ir
+            .systems
+            .iter()
+            .flat_map(|s| &s.actions)
+            .any(|a| locals_need_refinement_checks(&a.body))
+}
+
+fn locals_need_refinement_checks(actions: &[crate::ir::types::IRAction]) -> bool {
+    use crate::ir::types::{IRAction, IRType};
+    actions.iter().any(|action| match action {
+        IRAction::ExprStmt {
+            expr: IRExpr::VarDecl { ty, .. },
+        } => matches!(ty, IRType::Refinement { .. }),
+        IRAction::ExprStmt {
+            expr: IRExpr::Let { bindings, .. },
+        } => bindings
+            .iter()
+            .any(|b| matches!(b.ty, IRType::Refinement { .. })),
+        IRAction::Choose { ops, .. }
+        | IRAction::ForAll { ops, .. }
+        | IRAction::UpdateGroup { ops } => locals_need_refinement_checks(ops),
+        IRAction::Match { arms, .. } => arms.iter().any(|a| locals_need_refinement_checks(&a.body)),
+        _ => false,
+    })
 }
 
 thread_local! {
@@ -451,6 +475,28 @@ fn invariant_predicate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn operational_local_refinement_requires_prefix_check() {
+        let source = include_str!("../../../abide/tests/fixtures/atomic_prefix_fault.ab")
+            .replace("1 / value", "value")
+            .replace(
+                "c.bad(); c.blocked();",
+                "let n: int { $ > 0 } = 0; c.blocked();",
+            );
+        let ir = crate::verify::tests::lower_source_file("refined_local.ab", &source);
+        assert!(
+            needs_prefix_check(&ir),
+            "local refinement must not be erased"
+        );
+        let vctx = super::super::context::VerifyContext::from_ir(&ir);
+        let system =
+            TransitionSystemSpec::for_verify(&ir, &vctx, &ir.verifies[0], &vctx.defs).unwrap();
+        assert!(
+            check_system(&system, &VerifyConfig::default()).is_err(),
+            "reached invalid local"
+        );
+    }
 
     #[test]
     fn unsupported_atomic_shape_is_rejected_before_prefix_claims() {

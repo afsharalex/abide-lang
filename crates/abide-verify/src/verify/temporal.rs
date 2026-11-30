@@ -1147,7 +1147,9 @@ fn action_contains_integer_div(action: &IRAction) -> bool {
         IRAction::Choose { filter, ops, .. } => {
             contains_integer_div(filter) || ops.iter().any(action_contains_integer_div)
         }
-        IRAction::ForAll { ops, .. } => ops.iter().any(action_contains_integer_div),
+        IRAction::ForAll { ops, .. } | IRAction::UpdateGroup { ops } => {
+            ops.iter().any(action_contains_integer_div)
+        }
         IRAction::Create { fields, .. } => fields.iter().any(|f| contains_integer_div(&f.value)),
         IRAction::Apply { args, .. }
         | IRAction::CrossCall { args, .. }

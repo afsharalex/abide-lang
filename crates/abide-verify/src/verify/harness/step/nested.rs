@@ -59,6 +59,9 @@ pub(in crate::verify::harness::step) fn try_encode_nested_op(
     let empty_ept: HashMap<String, String> = HashMap::new();
 
     match op {
+        IRAction::UpdateGroup { .. } => {
+            return Err("explicit update groups require the staged encoder".into())
+        }
         IRAction::Create {
             entity: create_ent,
             fields,

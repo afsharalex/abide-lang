@@ -749,16 +749,6 @@ impl Parser {
         }))
     }
 
-    fn system_call_parts(&mut self) -> Result<(String, String, Vec<Expr>, Span), ParseError> {
-        let (system, start) = self.expect_name()?;
-        self.expect(&Token::ColonColon)?;
-        let (command, _) = self.expect_name()?;
-        self.expect(&Token::LParen)?;
-        let args = self.comma_sep(&Token::RParen, Parser::expr)?;
-        let end = self.expect(&Token::RParen)?;
-        Ok((system, command, args, start.merge(end)))
-    }
-
     fn system_action_decl(&mut self) -> Result<SystemActionDecl, ParseError> {
         let start = self.expect(&Token::Action)?;
         let (name, _) = self.expect_name()?;
@@ -934,7 +924,7 @@ impl Parser {
             Some(Token::Choose) => Ok(EventItem::Choose(self.choose_block()?)),
             Some(Token::For) => Ok(EventItem::For(self.for_block()?)),
             Some(Token::Create) => Ok(EventItem::Create(self.create_block()?)),
-            Some(Token::Let) => Ok(EventItem::LetCall(self.event_let_call()?)),
+            Some(Token::Let) => self.event_let_binding(),
             Some(Token::Match) => Ok(EventItem::Match(self.event_match_block()?)),
             // Detect wrong-context keywords with helpful suggestions
             Some(Token::Given | Token::Then) => Err(ParseError::expected_with_help(
@@ -953,18 +943,41 @@ impl Parser {
         }
     }
 
-    fn event_let_call(&mut self) -> Result<EventLetCall, ParseError> {
+    fn event_let_binding(&mut self) -> Result<EventItem, ParseError> {
         let start = self.expect(&Token::Let)?;
-        let (name, _) = self.expect_name()?;
-        self.expect(&Token::Eq)?;
-        let (system, command, args, span) = self.system_call_parts()?;
-        Ok(EventLetCall {
-            name,
-            system,
-            command,
-            args,
-            span: start.merge(span),
-        })
+        let binding = self.let_bind()?;
+        let span = start.merge(binding.span);
+        if binding.ty.is_none() {
+            if let ExprKind::Call(callee, args) = &binding.value.kind {
+                let target = match &callee.kind {
+                    ExprKind::Qual2(system, command) => Some((system, command)),
+                    ExprKind::Field(receiver, command) => match &receiver.kind {
+                        ExprKind::Var(system) => Some((system, command)),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some((system, command)) = target {
+                    return Ok(EventItem::LetCall(EventLetCall {
+                        name: binding.name.clone(),
+                        system: system.clone(),
+                        command: command.clone(),
+                        args: args.clone(),
+                        span,
+                    }));
+                }
+            }
+        }
+        Ok(EventItem::Expr(Expr {
+            kind: ExprKind::Let(
+                vec![binding],
+                Box::new(Expr {
+                    kind: ExprKind::TupleLit(vec![]),
+                    span,
+                }),
+            ),
+            span,
+        }))
     }
 
     fn event_match_scrutinee(&mut self) -> Result<EventMatchScrutinee, ParseError> {

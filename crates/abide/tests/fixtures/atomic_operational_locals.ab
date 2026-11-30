@@ -1,0 +1,39 @@
+entity Cell {
+  value: int = 0;
+  returned: int = 0;
+  untouched: int = 41;
+  action add(n: int) = { value' = value + n; }
+  action remember(n: int) = { returned' = n; }
+}
+system Calculator {
+  x: int = 1;
+  command compute() -> int = {
+    var n = x + 1;
+    x' = n;
+    n = n + x;
+    return n;
+  }
+}
+system Runner(cells: Store<Cell>) {
+  command run() = {
+    var base = 2;
+    choose c: Cell where c.value == 0 {
+      c.add(base);
+      base = base + c.value;
+      c.add(base);
+    }
+    let r = Calculator::compute();
+    choose c: Cell where c.value == 6 { c.remember(r + base); }
+  }
+}
+verify exact [depth: 2] {
+  assume { store cells: Cell[1]; let s = Runner { cells: cells }; stutter; }
+  assert always all c: Cell in cells |
+    ((c.value == 0 and c.returned == 0) or (c.value == 6 and c.returned == 8))
+    and c.untouched == 41;
+}
+scene completed {
+  given { store cells: Cell[1]; let s = Runner { cells: cells }; let c = one Cell in cells; }
+  when { s.run(); }
+  then { assert c.value == 6 and c.returned == 8 and c.untouched == 41; }
+}

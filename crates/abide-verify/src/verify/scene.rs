@@ -109,6 +109,7 @@ struct SceneScheduleCtx<'a> {
     relevant_systems: &'a [IRSystem],
 }
 
+#[derive(Clone, Copy)]
 struct SceneTransitionCtx<'a> {
     scene: &'a IRScene,
     pool: &'a harness::SlotPool,
@@ -1117,7 +1118,12 @@ fn build_scene_scope(ir: &IRProgram, scene: &IRScene) -> SceneCheckResult<SceneS
     let mut scope = initial_scene_scope(scene);
     let mut system_names = scene_system_names(scene);
     expand_scene_system_scope(ir, scene, bound, &mut scope, &mut system_names);
-    if scope.is_empty() {
+    if scope.is_empty()
+        && !ir
+            .systems
+            .iter()
+            .any(|system| system_names.contains(&system.name))
+    {
         return Err(scene_encoding_error(
             scene,
             crate::messages::SCENE_EMPTY_SCOPE.to_owned(),
@@ -2387,14 +2393,22 @@ fn check_scene_prefixes(
                             step,
                             &mut params,
                         )?;
-                        obligations.extend(harness::collect_step_prefix_obligations(
-                            ctx.pool,
-                            ctx.vctx,
-                            ctx.relevant_entities,
-                            ctx.relevant_systems,
+                        obligations.extend(routing::with_command_owner(
+                            ctx,
+                            event.scene_event,
+                            action,
                             &prepared,
-                            step,
-                            Some(params),
+                            |systems, owned| {
+                                harness::collect_step_prefix_obligations(
+                                    ctx.pool,
+                                    ctx.vctx,
+                                    ctx.relevant_entities,
+                                    systems,
+                                    owned,
+                                    step,
+                                    Some(params),
+                                )
+                            },
                         )?);
                     }
                     Ok(())
@@ -2442,12 +2456,77 @@ fn scene_single_instance_branch(
     let formula = super::call_domains::with_guard(guard, || scene_event_formula(ctx, event, step))?;
     if let Some(fires) = &inst.fires_var {
         let fires_branch = smt::bool_and(&[step_guard, fires, &formula]);
-        let stutter = harness::stutter_constraint(ctx.pool, ctx.relevant_entities, step);
+        let stutter = scene_stutter(ctx, step);
         let skip_branch = smt::bool_and(&[step_guard, &smt::bool_not(fires), &stutter]);
         Ok(smt::bool_or(&[&fires_branch, &skip_branch]))
     } else {
         Ok(smt::bool_and(&[step_guard, &formula]))
     }
+}
+
+// A skipped event or an idle scene step preserves both entity and system state.
+fn scene_stutter(ctx: &SceneTransitionCtx<'_>, step: usize) -> Bool {
+    let mut parts = vec![harness::stutter_constraint(
+        ctx.pool,
+        ctx.relevant_entities,
+        step,
+    )];
+    for system in ctx.relevant_systems {
+        parts.extend(harness::frame_system_fields(
+            ctx.pool,
+            system,
+            &HashSet::new(),
+            step,
+        ));
+    }
+    bool_and_values(parts)
+}
+
+fn scene_system_frames(
+    ctx: &SceneTransitionCtx<'_>,
+    event: &ResolvedSceneEvent<'_>,
+    action: &IRSystemAction,
+    step: usize,
+) -> Result<Vec<Bool>, String> {
+    let owner = ctx
+        .relevant_systems
+        .iter()
+        .find(|system| system.name == event.scene_event.system)
+        .ok_or_else(|| format!("scene system not found: {}", event.scene_event.system))?;
+    Ok(harness::system_field_frame_conjuncts(
+        ctx.pool,
+        ctx.vctx,
+        ctx.relevant_entities,
+        ctx.relevant_systems,
+        owner,
+        &action.body,
+        step,
+    ))
+}
+
+// Conservative state ownership for same-step composition, including callees.
+// Overlapping stateful systems require a finer write-footprint analysis.
+fn scene_event_systems(event: &ResolvedSceneEvent<'_>, systems: &[IRSystem]) -> HashSet<String> {
+    let mut pending = vec![event.scene_event.system.clone()];
+    for action in &event.steps {
+        super::scope::collect_crosscall_systems(&action.body, &mut pending);
+    }
+    let mut visited = HashSet::new();
+    let mut stateful = HashSet::new();
+    while let Some(name) = pending.pop() {
+        if !visited.insert(name.clone()) {
+            continue;
+        }
+        if let Some(system) = systems.iter().find(|system| system.name == name) {
+            if !system.fields.is_empty() {
+                stateful.insert(name);
+            }
+            for action in &system.actions {
+                super::scope::collect_crosscall_systems(&action.body, &mut pending);
+            }
+        }
+    }
+    stateful
 }
 
 fn scene_event_formula(
@@ -2468,6 +2547,9 @@ fn scene_event_formula(
                 step,
                 override_params.clone(),
             )?;
+            let mut parts = vec![formula];
+            parts.extend(scene_system_frames(ctx, event, step_ir, step)?);
+            let formula = bool_and_values(parts);
             super::call_domains::guard_since(mark, &formula);
             Ok::<_, String>(harness::apply_global_frame(
                 ctx.pool,
@@ -2518,26 +2600,59 @@ fn scene_same_step_group_branch(
 ) -> SceneCheckResult<Bool> {
     let mut group_formulas = Vec::new();
     let mut combined_touched = HashSet::new();
+    let mut combined_systems = HashSet::new();
+    let mut member_systems = Vec::new();
     for index in members {
+        let event = &plan.resolved_events[plan.instances[*index].event_idx];
+        let owned = scene_event_systems(event, ctx.relevant_systems);
+        if let Some(overlap) = owned.intersection(&combined_systems).next() {
+            return Err(scene_encoding_error(ctx.scene, format!("same-step scene events share stateful system `{overlap}`; overlapping system write footprints are unsupported"), None));
+        }
+        combined_systems.extend(owned.iter().cloned());
+        member_systems.push(owned);
+    }
+    for (index, owned) in members.iter().zip(&member_systems) {
         let inst = &plan.instances[*index];
         let event = &plan.resolved_events[inst.event_idx];
         let guard = inst.fires_var.as_ref().map_or_else(
             || step_guard.clone(),
             |fires| smt::bool_and(&[&step_guard, fires]),
         );
+        // Each atomic member reads the common pre-state. Its frame equations
+        // for other members' systems use a private unchanged endpoint; only
+        // its own systems publish into the group's shared successor.
+        let mut local_pool = ctx.pool.clone();
+        for ((system, _), values) in &mut local_pool.system_field_vars {
+            if !owned.contains(system) {
+                values[step + 1] = values[step].clone();
+            }
+        }
+        let local_ctx = SceneTransitionCtx {
+            pool: &local_pool,
+            ..*ctx
+        };
         let (formula, touched) = super::call_domains::with_guard(guard, || {
-            scene_framed_event_formula(ctx, event, step)
+            scene_framed_event_formula(&local_ctx, event, step)
         })?;
         if let Some(fires) = &inst.fires_var {
             group_formulas.push(smt::bool_implies(fires, &formula));
             // Group validation excludes overlapping entity types, so no other
             // member may update these slots when this member is skipped.
-            let frame = bool_and_values(harness::frame_specific_slots(
-                ctx.pool,
-                ctx.relevant_entities,
-                &touched,
-                step,
-            ));
+            let mut frames =
+                harness::frame_specific_slots(ctx.pool, ctx.relevant_entities, &touched, step);
+            for system in ctx
+                .relevant_systems
+                .iter()
+                .filter(|system| owned.contains(&system.name))
+            {
+                frames.extend(harness::frame_system_fields(
+                    ctx.pool,
+                    system,
+                    &HashSet::new(),
+                    step,
+                ));
+            }
+            let frame = bool_and_values(frames);
             group_formulas.push(smt::bool_implies(&smt::bool_not(fires), &frame));
         } else {
             group_formulas.push(formula);
@@ -2546,6 +2661,18 @@ fn scene_same_step_group_branch(
     }
     let mut parts = vec![step_guard];
     parts.extend(group_formulas);
+    for system in ctx
+        .relevant_systems
+        .iter()
+        .filter(|system| !combined_systems.contains(&system.name))
+    {
+        parts.extend(harness::frame_system_fields(
+            ctx.pool,
+            system,
+            &HashSet::new(),
+            step,
+        ));
+    }
     let combined = bool_and_values(parts);
     Ok(harness::apply_global_frame(
         ctx.pool,
@@ -2579,8 +2706,14 @@ fn scene_framed_event_formula(
                 None,
             )
         })?;
-        super::call_domains::guard_since(mark, &encoded.0);
-        branch_results.push(encoded);
+        let mut parts = vec![encoded.0];
+        parts.extend(
+            scene_system_frames(ctx, event, step_ir, step)
+                .map_err(|reason| scene_encoding_error(ctx.scene, reason, None))?,
+        );
+        let formula = bool_and_values(parts);
+        super::call_domains::guard_since(mark, &formula);
+        branch_results.push((formula, encoded.1));
     }
     let touched = branch_results
         .iter()
@@ -2632,7 +2765,7 @@ fn scene_stutter_branch(
         })
         .collect();
     let no_instance = bool_and_values(no_instance_parts);
-    let stutter = harness::stutter_constraint(ctx.pool, ctx.relevant_entities, step);
+    let stutter = scene_stutter(ctx, step);
     smt::bool_and(&[&no_instance, &stutter])
 }
 
@@ -2694,7 +2827,9 @@ fn assert_scene_first_instance_activation(
 
 fn assert_scene_then_assertions(ctx: &SceneTransitionCtx<'_>) -> SceneCheckResult<PropertyCtx> {
     let final_step = ctx.bound;
-    let then_ctx = scene_then_ctx(ctx.store_ranges, ctx.given_bindings);
+    let mut then_ctx = scene_then_ctx(ctx.store_ranges, ctx.given_bindings)
+        .with_system_fields(ctx.relevant_systems);
+    then_ctx.system_aliases = ctx.scene.system_aliases.clone();
     let mut assertions = Vec::new();
     for assertion in &ctx.scene.assertions {
         let prop = encode_prop_expr_with_ctx(
@@ -2754,6 +2889,60 @@ fn bool_and_values(values: Vec<Bool>) -> Bool {
 mod tests {
     use super::*;
     use crate::verify::unsupported_corpus;
+
+    #[test]
+    fn scene_prepared_commands_keep_distinct_receivers() {
+        let ir = crate::verify::tests::lower_source_file("scene_owners.ab", "system A { total: int = 0; command run() = { total' = 2; } } system B { total: int = 0; command run() = { total' = 7; } } scene exact { given { let a = A {}; let b = B {}; } when { a.run(); b.run(); } then { assert a.total == 2 and b.total == 7; } }");
+        let vctx = VerifyContext::from_ir(&ir);
+        let result = check_scene_block(
+            &ir,
+            &vctx,
+            &vctx.defs,
+            &ir.scenes[0],
+            &VerifyConfig::default(),
+            None,
+        );
+        assert!(
+            matches!(result, VerificationResult::ScenePass { .. }),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn scene_transitions_cannot_mutate_unrelated_system_fields() {
+        let ir = crate::verify::tests::lower_source_file("scene_frame.ab", "system A { total: int = 0; command run() = { total' = 2; } } system B { total: int = 0; command run() = { total' = 7; } } scene impossible { given { let a = A {}; let b = B {}; } when { a.run(); b.run(); } then { assert a.total == 7 and b.total == 7; } }");
+        let vctx = VerifyContext::from_ir(&ir);
+        let result = check_scene_block(
+            &ir,
+            &vctx,
+            &vctx.defs,
+            &ir.scenes[0],
+            &VerifyConfig::default(),
+            None,
+        );
+        assert!(
+            matches!(result, VerificationResult::SceneFail { .. }),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn scene_system_fields_are_read_at_the_final_state() {
+        let ir = crate::verify::tests::lower_source_file("scene_system_field.ab", "system S { total: int = 0; command run() = { total' = 2; } } scene completed { given { let s = S {}; } when { s.run(); } then { assert total == 2; } }");
+        let vctx = VerifyContext::from_ir(&ir);
+        let result = check_scene_block(
+            &ir,
+            &vctx,
+            &vctx.defs,
+            &ir.scenes[0],
+            &VerifyConfig::default(),
+            None,
+        );
+        assert!(
+            matches!(result, VerificationResult::ScenePass { .. }),
+            "{result:?}"
+        );
+    }
 
     #[test]
     fn scene_prefixes_use_referenced_system_initial_fields() {
@@ -2838,6 +3027,7 @@ mod tests {
 
     pub(super) fn empty_scene() -> IRScene {
         IRScene {
+            system_aliases: Default::default(),
             name: "empty_scene".to_owned(),
             systems: vec![],
             stores: vec![],
@@ -3067,6 +3257,7 @@ mod tests {
 
     fn scene_with_unsupported_given() -> IRScene {
         IRScene {
+            system_aliases: Default::default(),
             name: "unsupported_given".to_owned(),
             systems: vec![],
             stores: vec![],
@@ -3113,6 +3304,7 @@ mod tests {
         activations: Vec<crate::ir::types::IRActivation>,
     ) -> IRScene {
         IRScene {
+            system_aliases: Default::default(),
             name: name.to_owned(),
             systems: vec![],
             stores,
@@ -3543,6 +3735,7 @@ entity Item { present: bool = true; }",
             procs: vec![],
         });
         let scene = IRScene {
+            system_aliases: Default::default(),
             name: "reject_state_assume".to_owned(),
             systems: vec![],
             stores: vec![],

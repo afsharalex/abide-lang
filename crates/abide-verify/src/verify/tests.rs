@@ -11104,6 +11104,7 @@ fn scene_accepts_let_in_given_constraint() {
         axioms: vec![],
         lemmas: vec![],
         scenes: vec![IRScene {
+            system_aliases: Default::default(),
             name: "let_scene".to_owned(),
             systems: vec![],
             stores: vec![],
@@ -11165,6 +11166,7 @@ fn scene_still_rejects_lambda_in_given_constraint() {
         axioms: vec![],
         lemmas: vec![],
         scenes: vec![IRScene {
+            system_aliases: Default::default(),
             name: "lam_scene".to_owned(),
             systems: vec![],
             stores: vec![],
@@ -11299,6 +11301,7 @@ fn scene_reports_crosscall_arity_mismatch() {
         axioms: vec![],
         lemmas: vec![],
         scenes: vec![IRScene {
+            system_aliases: Default::default(),
             name: "crosscall_arity".to_owned(),
             systems: vec!["Caller".to_owned()],
             stores: vec![],
@@ -11494,6 +11497,7 @@ fn make_scene_test_ir(scene: IRScene) -> IRProgram {
 fn scene_happy_path_passes() {
     // Scene: given an Active account, lock it, then assert it's Locked.
     let scene = IRScene {
+        system_aliases: Default::default(),
         name: "lock_test".to_owned(),
         systems: vec!["Auth".to_owned()],
         stores: vec![],
@@ -11605,6 +11609,7 @@ fn scene_impossible_assertion_fails() {
     // Scene: given an Active account, lock it, then assert it's STILL Active.
     // This is impossible — lock changes Active → Locked.
     let scene = IRScene {
+        system_aliases: Default::default(),
         name: "impossible_test".to_owned(),
         systems: vec!["Auth".to_owned()],
         stores: vec![],
@@ -18540,6 +18545,7 @@ fn multi_apply_scene_checks_final_state() {
 
     // Scene: given f with status==0, when pack_and_ship, then f.status==2
     let scene = IRScene {
+        system_aliases: Default::default(),
         name: "pack_then_ship".to_owned(),
         systems: vec!["S".to_owned()],
         stores: vec![],
@@ -19763,6 +19769,7 @@ fn multi_apply_second_apply_args_depend_on_first_update() {
     // To distinguish: use a scene to verify the event CAN fire and produces status==2.
     use crate::ir::types::{Cardinality, IRScene, IRSceneEvent, IRSceneGiven};
     let scene = IRScene {
+        system_aliases: Default::default(),
         name: "prep_finalize_fires".to_owned(),
         systems: vec!["S".to_owned()],
         stores: vec![],
@@ -20105,6 +20112,7 @@ fn multi_apply_forall_scene_checks_final_state() {
     };
 
     let scene = IRScene {
+        system_aliases: Default::default(),
         name: "forall_multi_apply".to_owned(),
         systems: vec!["S".to_owned()],
         stores: vec![],
@@ -27005,7 +27013,9 @@ system Consumer {
         for action in actions {
             match action {
                 IRAction::Match { arms, .. } => return Some(arms),
-                IRAction::Choose { ops, .. } | IRAction::ForAll { ops, .. } => {
+                IRAction::Choose { ops, .. }
+                | IRAction::ForAll { ops, .. }
+                | IRAction::UpdateGroup { ops } => {
                     if let Some(found) = find_match(ops) {
                         return Some(found);
                     }
@@ -27077,7 +27087,9 @@ system Consumer {
         for action in actions {
             match action {
                 IRAction::Match { arms, .. } => return Some(arms),
-                IRAction::Choose { ops, .. } | IRAction::ForAll { ops, .. } => {
+                IRAction::Choose { ops, .. }
+                | IRAction::ForAll { ops, .. }
+                | IRAction::UpdateGroup { ops } => {
                     if let Some(found) = find_match(ops) {
                         return Some(found);
                     }
@@ -27161,7 +27173,9 @@ system Consumer {
         for action in actions {
             match action {
                 IRAction::Match { arms, .. } => out.push(arms),
-                IRAction::Choose { ops, .. } | IRAction::ForAll { ops, .. } => {
+                IRAction::Choose { ops, .. }
+                | IRAction::ForAll { ops, .. }
+                | IRAction::UpdateGroup { ops } => {
                     collect_matches(ops, out);
                 }
                 _ => {}

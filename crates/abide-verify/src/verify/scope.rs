@@ -801,7 +801,9 @@ pub(super) fn validate_crosscall_arities(
     }
     for action in actions {
         match action {
-            IRAction::Choose { ops, .. } | IRAction::ForAll { ops, .. } => {
+            IRAction::Choose { ops, .. }
+            | IRAction::ForAll { ops, .. }
+            | IRAction::UpdateGroup { ops } => {
                 validate_crosscall_arities(ops, all_systems, depth + 1)?;
             }
             IRAction::CrossCall {
@@ -887,7 +889,9 @@ pub(super) fn collect_crosscall_systems(actions: &[IRAction], targets: &mut Vec<
                     targets.push(target.clone());
                 }
             }
-            IRAction::Choose { ops, .. } | IRAction::ForAll { ops, .. } => {
+            IRAction::Choose { ops, .. }
+            | IRAction::ForAll { ops, .. }
+            | IRAction::UpdateGroup { ops } => {
                 collect_crosscall_systems(ops, targets);
             }
             IRAction::Match { scrutinee, arms } => {

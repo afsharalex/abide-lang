@@ -84,6 +84,13 @@ pub(in crate::verify::harness) fn required(
             }
         }
         body.iter().any(|op| match op {
+            IRAction::UpdateGroup { .. } => true,
+            IRAction::ExprStmt {
+                expr: IRExpr::VarDecl { .. } | IRExpr::Let { .. },
+            } => true,
+            IRAction::ExprStmt {
+                expr: IRExpr::BinOp { op, .. },
+            } if op == "OpAssign" => true,
             IRAction::Choose { ops, .. } | IRAction::ForAll { ops, .. } => {
                 scan(ops, systems, entities, seen)
             }
@@ -344,8 +351,11 @@ pub(super) fn enabled(
     // Arithmetic in an enabledness query is hypothetical. Keep its definedness
     // conditions inside the existential relation rather than leaking private
     // state variables into the executed-trace obligation collector.
+    let saved_calls = crate::verify::call_domains::take();
     let saved = crate::verify::property::take_prop_div_obligations();
     let encoded = encode_with_symbols(&query, event, params, Some(&symbols));
+    let calls = crate::verify::call_domains::take();
+    crate::verify::call_domains::restore(saved_calls);
     let obligations = crate::verify::property::take_prop_div_obligations();
     for (guard, divisor) in saved {
         crate::verify::property::record_prop_div_obligation(guard, divisor);
@@ -355,6 +365,7 @@ pub(super) fn enabled(
         .map(|branch| branch.formula)
         .collect::<Vec<_>>();
     let mut parts = vec![smt::bool_or(&formulas.iter().collect::<Vec<_>>())];
+    parts.extend(calls.into_iter().map(|(condition, _)| condition));
     for (guard, divisor) in obligations {
         let zero = crate::verify::property::divisor_zero_condition(&divisor)
             .ok_or("unsupported enabledness divisor sort")?;
@@ -433,6 +444,25 @@ impl Execution<'_> {
         Ok(states)
     }
 
+    fn local_refinement(
+        &self,
+        state: &State,
+        bindings: &Bindings,
+        name: &str,
+        mut ty: &crate::ir::types::IRType,
+        value: &SmtValue,
+    ) -> Result<(), String> {
+        let mut ctx = self.slot_ctx(&state.pool, &state.branch, bindings);
+        ctx.params.insert("$".into(), value.clone());
+        ctx.params.insert(name.into(), value.clone());
+        while let crate::ir::types::IRType::Refinement { base, predicate } = ty {
+            let condition = try_encode_slot_expr(&ctx, predicate, self.ctx.step)?.to_bool()?;
+            crate::verify::call_domains::record(condition, "local refinement".into());
+            ty = base;
+        }
+        Ok(())
+    }
+
     fn operation(
         &self,
         ops: &[IRAction],
@@ -440,6 +470,60 @@ impl Execution<'_> {
         bindings: &Bindings,
     ) -> Result<Vec<State>, String> {
         match &ops[0] {
+            IRAction::UpdateGroup { ops } => {
+                if !IRAction::valid_update_group(ops) {
+                    return Err("invalid atomic update group".into());
+                }
+                self.leaf(ops, state, bindings)
+            }
+            IRAction::ExprStmt {
+                expr:
+                    IRExpr::Let {
+                        bindings: values,
+                        body,
+                        ..
+                    },
+            } => {
+                if !matches!(body.as_ref(), IRExpr::Tuple { elements, .. } if elements.is_empty()) {
+                    return Err("operational let must not discard an expression body".into());
+                }
+                let mut state = state;
+                for binding in values {
+                    let slot_ctx = self.slot_ctx(&state.pool, &state.branch, bindings);
+                    let value = try_encode_slot_expr(&slot_ctx, &binding.expr, self.ctx.step)?;
+                    self.local_refinement(&state, bindings, &binding.name, &binding.ty, &value)?;
+                    state.branch.locals.insert(binding.name.clone(), value);
+                }
+                Ok(vec![state])
+            }
+            IRAction::ExprStmt {
+                expr: IRExpr::VarDecl { name, ty, init, .. },
+            } => {
+                let slot_ctx = self.slot_ctx(&state.pool, &state.branch, bindings);
+                let value = try_encode_slot_expr(&slot_ctx, init, self.ctx.step)?;
+                self.local_refinement(&state, bindings, name, ty, &value)?;
+                let mut state = state;
+                state.branch.locals.insert(name.clone(), value);
+                Ok(vec![state])
+            }
+            IRAction::ExprStmt {
+                expr: IRExpr::BinOp {
+                    op, left, right, ..
+                },
+            } if op == "OpAssign" => {
+                let IRExpr::Var { name, ty, .. } = left.as_ref() else {
+                    return Err("atomic local assignment needs a local variable".into());
+                };
+                if !state.branch.locals.contains_key(name) {
+                    return Err("unprimed assignment is not an atomic local".into());
+                }
+                let slot_ctx = self.slot_ctx(&state.pool, &state.branch, bindings);
+                let value = try_encode_slot_expr(&slot_ctx, right, self.ctx.step)?;
+                self.local_refinement(&state, bindings, name, ty, &value)?;
+                let mut state = state;
+                state.branch.locals.insert(name.clone(), value);
+                Ok(vec![state])
+            }
             IRAction::Choose {
                 var,
                 entity,

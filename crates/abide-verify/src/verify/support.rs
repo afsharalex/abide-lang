@@ -129,7 +129,8 @@ pub(super) fn classify_action_support(
     use SupportClassification::{Contextual, Unsupported};
 
     match action {
-        IRAction::Choose { .. }
+        IRAction::UpdateGroup { .. }
+        | IRAction::Choose { .. }
         | IRAction::ForAll { .. }
         | IRAction::Create { .. }
         | IRAction::LetCrossCall { .. }

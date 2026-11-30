@@ -283,6 +283,39 @@ pub(in crate::verify) fn needs_smt_activation_routing(ir: &IRProgram, scene: &IR
 /// Share prepared command encoding between ordinary and same-step scene events.
 /// Repeated creates and mixed bodies need one joint selection/frame formula.
 /// The legacy encoder is retained for other existing paths.
+/// Prepared scene actions are clones with materialized queries. Keep them in
+/// their explicit declaring system so pointer-based owner lookup remains valid
+/// even when multiple systems declare the same command name.
+pub(super) fn with_command_owner<T>(
+    ctx: &super::SceneTransitionCtx<'_>,
+    event: &super::IRSceneEvent,
+    original: &super::IRSystemAction,
+    prepared: &super::IRSystemAction,
+    encode: impl FnOnce(&[super::IRSystem], &super::IRSystemAction) -> Result<T, String>,
+) -> Result<T, String> {
+    let system_index = ctx
+        .relevant_systems
+        .iter()
+        .position(|system| system.name == event.system)
+        .ok_or_else(|| format!("scene system not found: {}", event.system))?;
+    let action_index = ctx.relevant_systems[system_index]
+        .actions
+        .iter()
+        .position(|action| std::ptr::eq(action, original))
+        .ok_or_else(|| {
+            format!(
+                "scene command has no declaring identity: {}::{}",
+                event.system, event.event
+            )
+        })?;
+    if prepared == original {
+        return encode(ctx.relevant_systems, original);
+    }
+    let mut systems = ctx.relevant_systems.to_vec();
+    systems[system_index].actions[action_index] = prepared.clone();
+    encode(&systems, &systems[system_index].actions[action_index])
+}
+
 pub(super) fn encode_command(
     ctx: &super::SceneTransitionCtx<'_>,
     event: &super::IRSceneEvent,
@@ -309,15 +342,18 @@ pub(super) fn encode_command(
     } else {
         Vec::new()
     };
-    let (formula, mut touched) = super::harness::try_encode_step_inner(
-        ctx.pool,
-        ctx.vctx,
-        ctx.relevant_entities,
-        ctx.relevant_systems,
-        &prepared,
-        step,
-        super::harness::StepEncodingOptions::with_override(0, params.clone()),
-    )?;
+    let (formula, mut touched) =
+        with_command_owner(ctx, event, action, &prepared, |systems, owned| {
+            super::harness::try_encode_step_inner(
+                ctx.pool,
+                ctx.vctx,
+                ctx.relevant_entities,
+                systems,
+                owned,
+                step,
+                super::harness::StepEncodingOptions::with_override(0, params.clone()),
+            )
+        })?;
     if joint {
         let targets = targets.expect("joint scene body has resolved targets");
         crate::verify::property::push_harness_div_guard(formula.clone());

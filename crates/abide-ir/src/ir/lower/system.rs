@@ -1119,7 +1119,7 @@ pub(super) fn lower_event_action<'a>(
     ea: &E::EEventAction,
     aliases: &HashMap<String, String>,
     ctx: &LowerCtx<'a>,
-    local_returns: &mut HashMap<String, &'a E::Ty>,
+    local_returns: &mut HashMap<String, E::Ty>,
 ) -> IRAction {
     match ea {
         E::EEventAction::Choose(v, ty, guard, body) => IRAction::Choose {
@@ -1150,7 +1150,7 @@ pub(super) fn lower_event_action<'a>(
             // Record the result type so a later `match` over this binding can be
             // lowered type-directed.
             if let Some(ty) = command_return_ty(ctx, aliases, sys, ev) {
-                local_returns.insert(name.clone(), ty);
+                local_returns.insert(name.clone(), ty.clone());
             }
             IRAction::LetCrossCall {
                 name: name.clone(),
@@ -1168,7 +1168,7 @@ pub(super) fn lower_event_action<'a>(
             // Resolve the scrutinee's command-result type so nested constructor
             // patterns lower to `PCtor` rather than a match-anything `PVar`.
             let scrutinee_ty: Option<&E::Ty> = match scrutinee {
-                E::EMatchScrutinee::Var(name) => local_returns.get(name).copied(),
+                E::EMatchScrutinee::Var(name) => local_returns.get(name),
                 E::EMatchScrutinee::CrossCall(system, command, _) => {
                     command_return_ty(ctx, aliases, system, command)
                 }
@@ -1210,9 +1210,23 @@ pub(super) fn lower_event_action<'a>(
             refs: refs.iter().map(extract_target_name).collect(),
             args: args.iter().map(|a| lower_expr(a, ctx)).collect(),
         },
-        E::EEventAction::Expr(e) => IRAction::ExprStmt {
-            expr: lower_expr(e, ctx),
-        },
+        E::EEventAction::Expr(e) => {
+            match e {
+                E::EExpr::VarDecl(name, Some(ty), ..) => {
+                    local_returns.insert(name.clone(), ty.clone());
+                }
+                E::EExpr::Let(bindings, ..) => {
+                    for (name, ty, value) in bindings {
+                        local_returns
+                            .insert(name.clone(), ty.clone().unwrap_or_else(|| value.ty()));
+                    }
+                }
+                _ => {}
+            }
+            IRAction::ExprStmt {
+                expr: lower_expr(e, ctx),
+            }
+        }
     }
 }
 
@@ -1223,13 +1237,64 @@ fn lower_event_action_seq<'a>(
     body: &[E::EEventAction],
     aliases: &HashMap<String, String>,
     ctx: &LowerCtx<'a>,
-    local_returns: &mut HashMap<String, &'a E::Ty>,
+    local_returns: &mut HashMap<String, E::Ty>,
 ) -> Vec<IRAction> {
     let mut out = Vec::with_capacity(body.len());
     for action in body {
         out.push(lower_event_action(action, aliases, ctx, local_returns));
     }
-    out
+    if actions_have_locals(&out) {
+        explicit_update_groups(out)
+    } else {
+        out
+    }
+}
+
+fn actions_have_locals(actions: &[IRAction]) -> bool {
+    actions.iter().any(|action| match action {
+        IRAction::ExprStmt {
+            expr: IRExpr::VarDecl { .. } | IRExpr::Let { .. },
+        } => true,
+        IRAction::Choose { ops, .. }
+        | IRAction::ForAll { ops, .. }
+        | IRAction::UpdateGroup { ops } => actions_have_locals(ops),
+        IRAction::Match { arms, .. } => arms.iter().any(|arm| actions_have_locals(&arm.body)),
+        _ => false,
+    })
+}
+
+fn explicit_update_groups(mut actions: Vec<IRAction>) -> Vec<IRAction> {
+    for action in &mut actions {
+        match action {
+            IRAction::Choose { ops, .. } | IRAction::ForAll { ops, .. } => {
+                *ops = explicit_update_groups(std::mem::take(ops));
+            }
+            IRAction::Match { arms, .. } => {
+                for arm in arms {
+                    arm.body = explicit_update_groups(std::mem::take(&mut arm.body));
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut grouped = Vec::new();
+    let mut remaining = actions.as_slice();
+    while let Some(first) = remaining.first() {
+        if let Some(receiver) = first.atomic_update_receiver() {
+            let count = remaining
+                .iter()
+                .take_while(|a| a.atomic_update_receiver() == Some(receiver))
+                .count();
+            grouped.push(IRAction::UpdateGroup {
+                ops: remaining[..count].to_vec(),
+            });
+            remaining = &remaining[count..];
+        } else {
+            grouped.push(first.clone());
+            remaining = &remaining[1..];
+        }
+    }
+    grouped
 }
 
 /// The declared result type of `system::command`, resolving the (possibly

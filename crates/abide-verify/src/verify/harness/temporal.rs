@@ -479,9 +479,9 @@ struct EnabledMacroCtx<'a> {
 fn enabled_body_contains_macro(actions: &[IRAction]) -> bool {
     actions.iter().any(|action| match action {
         IRAction::LetCrossCall { .. } | IRAction::Match { .. } => true,
-        IRAction::Choose { ops, .. } | IRAction::ForAll { ops, .. } => {
-            enabled_body_contains_macro(ops)
-        }
+        IRAction::Choose { ops, .. }
+        | IRAction::ForAll { ops, .. }
+        | IRAction::UpdateGroup { ops } => enabled_body_contains_macro(ops),
         _ => false,
     })
 }
@@ -968,6 +968,9 @@ fn try_encode_step_enabled_inner(
 
     for action in &event.body {
         match action {
+            IRAction::UpdateGroup { .. } => {
+                return Err("explicit update groups require staged enabledness".into())
+            }
             IRAction::Choose {
                 entity: ent_name,
                 filter,

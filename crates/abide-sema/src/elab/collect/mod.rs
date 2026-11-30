@@ -4,6 +4,7 @@
 //! pred, prop, verify, scene, theorem, axiom, lemma, const, and fn declaration.
 
 mod atomic_body;
+mod atomic_locals;
 mod entity;
 mod expr;
 mod system;
@@ -1185,6 +1186,95 @@ mod tests {
         let mut parser = Parser::new(tokens);
         let prog = parser.parse_program().expect("parse error");
         collect(&prog)
+    }
+
+    #[test]
+    fn operational_refinement_predicates_capture_lexical_names() {
+        let env = collect_src("system S { limit: int = 0; command run() -> int = { var limit = 3; let n: int { $ > limit } = 4; return n; } }");
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        let body = &env.systems["S"].actions[0].body;
+        let EEventAction::Expr(EExpr::VarDecl(name, ..)) = &body[0] else {
+            panic!("missing local")
+        };
+        let EEventAction::Expr(EExpr::Let(bindings, ..)) = &body[1] else {
+            panic!("missing let")
+        };
+        let Some(Ty::Refinement(_, pred)) = &bindings[0].1 else {
+            panic!("missing refinement")
+        };
+        let EExpr::BinOp(_, _, _, rhs, _) = pred.as_ref() else {
+            panic!("missing predicate")
+        };
+        assert!(
+            matches!(rhs.as_ref(), EExpr::Var(_, capture, _) if capture == name),
+            "{pred:?}"
+        );
+    }
+
+    #[test]
+    fn operational_initializer_cannot_mutate_captured_state() {
+        let env = collect_src("system S { x: int = 0; command run() -> int = { let n: int = if true { x = 9; 3 } else { 3 }; return n; } }");
+        assert!(!env.errors.is_empty(), "hidden shared mutation accepted");
+    }
+
+    #[test]
+    fn operational_fsm_without_return_keeps_private_groups() {
+        let env = collect_src("enum Phase = A | B | C; system S { phase: Phase = @A; fsm phase { @A -> @B; @B -> @C; @C ->; } command run() when phase == @A = { var n = 2; phase' = @B; n = n + 1; phase' = @C; } }");
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+    }
+
+    #[test]
+    fn operational_fsm_uses_private_group_sources() {
+        let env = collect_src("enum Phase = A | B | C; system S { phase: Phase = @A; fsm phase { @A -> @B; @B -> @C; @C ->; } command run() -> int when phase == @A = { var n = 2; phase' = @B; n = n + 1; phase' = @C; return n; } }");
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+    }
+
+    #[test]
+    fn operational_immutable_binding_cannot_be_assigned() {
+        let env = collect_src(
+            "system S { command run() -> int = { let saved: int = 3; saved = 4; return saved; } }",
+        );
+        assert!(
+            env.errors.iter().any(|e| e.message.contains("immutable")),
+            "{:?}",
+            env.errors
+        );
+    }
+
+    #[test]
+    fn operational_local_binders_have_lexical_identity() {
+        let env = collect_src("entity Cell { x: int = 0; } system S(cells: Store<Cell>) { command run() -> int = { var n = 2; choose c: Cell where true { var n = 3; } return n; } }");
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        let action = &env.systems["S"].actions[0];
+        let EEventAction::Expr(EExpr::VarDecl(outer, ..)) = &action.body[0] else {
+            panic!("missing outer local")
+        };
+        let EEventAction::Choose(_, _, _, body) = &action.body[1] else {
+            panic!("missing choose")
+        };
+        let EEventAction::Expr(EExpr::VarDecl(inner, ..)) = &body[0] else {
+            panic!("missing nested local")
+        };
+        assert_ne!(
+            outer, inner,
+            "lexically distinct locals must not share execution storage"
+        );
+        assert!(matches!(&action.return_expr, Some(EExpr::Var(_, name, _)) if name == outer));
+    }
+
+    #[test]
+    fn atomic_operational_locals_remain_in_order_with_returns() {
+        let env = collect_src("system Counter { x: int = 1; command next() -> int = { var n = x + 1; x' = n; n = n + x; return n; } }");
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        let action = &env.systems["Counter"].actions[0];
+        assert!(matches!(
+            &action.body[0],
+            EEventAction::Expr(EExpr::VarDecl(..))
+        ));
+        let EEventAction::Expr(EExpr::VarDecl(local, ..)) = &action.body[0] else {
+            unreachable!()
+        };
+        assert!(matches!(&action.return_expr, Some(EExpr::Var(_, name, _)) if name == local));
     }
 
     #[test]

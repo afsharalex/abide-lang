@@ -577,7 +577,7 @@ fn collect_enum_types_from_action<'a>(action: &'a IRAction, out: &mut Vec<&'a IR
                 collect_enum_types_from_action(op, out);
             }
         }
-        IRAction::ForAll { ops, .. } => {
+        IRAction::ForAll { ops, .. } | IRAction::UpdateGroup { ops } => {
             for op in ops {
                 collect_enum_types_from_action(op, out);
             }

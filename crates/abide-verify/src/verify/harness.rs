@@ -36,6 +36,7 @@ pub(crate) use self::action::{try_build_apply_params, try_encode_create_at_slot}
 use self::expr::*;
 pub use self::expr::{encode_slot_expr, try_encode_slot_expr};
 pub use self::fairness::{fairness_constraints, try_fairness_constraints};
+pub(crate) use self::framing::system_field_frame_conjuncts;
 use self::framing::*;
 pub use self::framing::{
     extract_primed_system_fields, frame_specific_slots, frame_system_fields, stutter_constraint,

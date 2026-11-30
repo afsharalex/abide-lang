@@ -224,7 +224,9 @@ fn action_uses_float(action: &IRAction) -> bool {
         IRAction::Choose { filter, ops, .. } => {
             expr_uses_float(filter) || ops.iter().any(action_uses_float)
         }
-        IRAction::ForAll { ops, .. } => ops.iter().any(action_uses_float),
+        IRAction::ForAll { ops, .. } | IRAction::UpdateGroup { ops } => {
+            ops.iter().any(action_uses_float)
+        }
         IRAction::Create { fields, .. } => fields.iter().any(|f| expr_uses_float(&f.value)),
         IRAction::LetCrossCall { args, .. }
         | IRAction::Apply { args, .. }
@@ -467,6 +469,7 @@ mod tests {
 
         let mut program = empty_program();
         program.scenes.push(IRScene {
+            system_aliases: Default::default(),
             name: "scene".to_owned(),
             systems: vec!["System".to_owned()],
             stores: Vec::new(),

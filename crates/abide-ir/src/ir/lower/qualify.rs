@@ -519,6 +519,12 @@ pub(super) fn qualify_action_query_vars(
     bound: &HashSet<String>,
 ) -> IRAction {
     match action {
+        IRAction::UpdateGroup { ops } => IRAction::UpdateGroup {
+            ops: ops
+                .iter()
+                .map(|op| qualify_action_query_vars(op, renames, bound))
+                .collect(),
+        },
         IRAction::Choose {
             var,
             entity,

@@ -52,6 +52,7 @@ impl Validator<'_> {
         let mut seen = Calls::new();
         for action in actions {
             let calls = match action {
+                IRAction::UpdateGroup { ops } => self.sequence(ops)?,
                 IRAction::CrossCall {
                     system, command, ..
                 }

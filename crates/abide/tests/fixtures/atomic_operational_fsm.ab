@@ -1,0 +1,20 @@
+enum Phase = A | B | C;
+entity Marker { value: int = 0; action set(n: int) = { value' = n; } }
+system S(markers: Store<Marker>) {
+ phase: Phase = @A;
+ fsm phase { @A -> @B; @B -> @C; @C ->; }
+ command run() -> int when phase == @A = {
+  var n = 2; phase' = @B; n = n + 1; phase' = @C;
+  choose m: Marker where true { m.set(n); }
+  return n;
+ }
+}
+verify exact [depth: 2] {
+ assume { store markers: Marker[1]; let s = S { markers: markers }; stutter; }
+ assert always (phase == @A or phase == @C);
+}
+scene completed {
+ given { store markers: Marker[1]; let s = S { markers: markers }; let m = one Marker in markers; }
+ when { s.run(); }
+ then { assert m.value == 3; }
+}

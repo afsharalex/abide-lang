@@ -5,6 +5,73 @@ use crate::ir::types::{IRAction, IRPattern};
 use crate::span::Span;
 
 #[test]
+fn scene_system_aliases_survive_lowering() {
+    let ast = abide_syntax::parse::parse_string("system S { total: int = 0; } scene read { given { let s = S {}; } when {} then { assert s.total == 0; } }").unwrap();
+    let (typed, errors) = abide_sema::elab::elaborate(&ast);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, errors) = super::lower(&typed);
+    assert!(!errors.has_errors(), "{errors:?}");
+    let scene = serde_json::to_value(&ir.scenes[0]).unwrap();
+    assert_eq!(scene["system_aliases"]["s"], "S", "{scene}");
+}
+
+#[test]
+fn operational_local_match_preserves_constructor_patterns() {
+    let ast = abide_syntax::parse::parse_string("enum Outcome = Good | Bad; system S { command run() = { let outcome: Outcome = @Bad; match outcome { Good => {} Bad => {} } } }").unwrap();
+    let (typed, errors) = abide_sema::elab::elaborate(&ast);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, errors) = super::lower(&typed);
+    assert!(!errors.has_errors(), "{errors:?}");
+    let IRAction::Match { arms, .. } = &ir.systems[0].actions[0].body[1] else {
+        panic!("missing match")
+    };
+    assert!(
+        matches!(&arms[0].pattern, IRPattern::PCtor { .. }),
+        "{:?}",
+        arms[0].pattern
+    );
+}
+
+#[test]
+fn operational_nested_groups_inherit_local_scope() {
+    let ast = abide_syntax::parse::parse_string("entity C { x: int = 0; y: int = 0; } system S(cs: Store<C>) { command run() = { var n = 2; choose c: C where true { c.x' = n; c.y' = c.x; } } }").unwrap();
+    let (typed, errors) = abide_sema::elab::elaborate(&ast);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, errors) = super::lower(&typed);
+    assert!(!errors.has_errors(), "{errors:?}");
+    let IRAction::Choose { ops, .. } = &ir.systems[0].actions[0].body[1] else {
+        panic!("missing choose")
+    };
+    assert!(
+        matches!(&ops[..], [IRAction::UpdateGroup { ops }] if ops.len() == 2),
+        "{ops:?}"
+    );
+}
+
+#[test]
+fn operational_update_groups_are_explicit_in_serialized_ir() {
+    let ast = abide_syntax::parse::parse_string("system S { x: int = 1; y: int = 0; command run() -> int = { var n = 2; x' = n; y' = x; n = n + 1; x' = n; return n; } }").unwrap();
+    let (typed, errors) = abide_sema::elab::elaborate(&ast);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, errors) = super::lower(&typed);
+    assert!(!errors.has_errors(), "{errors:?}");
+    let body = serde_json::to_value(&ir.systems[0].actions[0].body).unwrap();
+    let groups: Vec<_> = body
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["tag"] == "UpdateGroup")
+        .collect();
+    assert_eq!(
+        groups.len(),
+        2,
+        "source group boundaries must be serialized: {body}"
+    );
+    assert_eq!(groups[0]["ops"].as_array().unwrap().len(), 2);
+    assert_eq!(groups[1]["ops"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn lower_field_preserves_intrinsic_identity_role() {
     let variants = VariantInfo::new();
     let ctx = LowerCtx::new(&variants, std::collections::HashSet::new());

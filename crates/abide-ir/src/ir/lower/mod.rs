@@ -1443,6 +1443,16 @@ fn lower_scene(
         .collect();
 
     IRScene {
+        system_aliases: es
+            .let_bindings
+            .iter()
+            .map(|lb| {
+                (
+                    lb.name.clone(),
+                    canonical(aliases, &lb.system_type).to_owned(),
+                )
+            })
+            .collect(),
         name: es.name.clone(),
         systems,
         stores: es

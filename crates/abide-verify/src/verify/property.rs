@@ -393,6 +393,8 @@ pub(super) fn check_prop_precondition_obligations() -> Option<String> {
 /// the context accumulates bindings for each enclosing quantifier so that
 /// field references from ANY bound entity can be resolved correctly.
 pub(super) struct PropertyCtx {
+    /// Explicit scene system aliases; never inferred from an unknown receiver.
+    pub(super) system_aliases: std::collections::BTreeMap<String, String>,
     /// Quantifier-bound variables: `var_name` → (`entity_name`, `slot_index`)
     pub(super) bindings: HashMap<String, (String, usize)>,
     /// Non-entity quantifier variables: `var_name` → `SmtValue`
@@ -421,6 +423,7 @@ fn property_ctx_with_locals(ctx: &PropertyCtx, locals: HashMap<String, SmtValue>
         store_ranges: ctx.store_ranges.clone(),
         system_fields: ctx.system_fields.clone(),
         system_struct_bases: ctx.system_struct_bases.clone(),
+        system_aliases: ctx.system_aliases.clone(),
     }
 }
 
@@ -468,6 +471,7 @@ impl PropertyCtx {
             store_ranges: HashMap::new(),
             system_fields: HashMap::new(),
             system_struct_bases: HashMap::new(),
+            system_aliases: Default::default(),
         }
     }
 
@@ -490,6 +494,7 @@ impl PropertyCtx {
             store_ranges: self.store_ranges.clone(),
             system_fields: self.system_fields.clone(),
             system_struct_bases: self.system_struct_bases.clone(),
+            system_aliases: self.system_aliases.clone(),
         }
     }
 
@@ -506,6 +511,7 @@ impl PropertyCtx {
             store_ranges: self.store_ranges.clone(),
             system_fields: self.system_fields.clone(),
             system_struct_bases: self.system_struct_bases.clone(),
+            system_aliases: self.system_aliases.clone(),
         }
     }
 
@@ -519,6 +525,7 @@ impl PropertyCtx {
             store_ranges: self.store_ranges.clone(),
             system_fields: self.system_fields.clone(),
             system_struct_bases: self.system_struct_bases.clone(),
+            system_aliases: self.system_aliases.clone(),
         }
     }
 
@@ -3058,6 +3065,20 @@ fn encode_prop_field_value(
                 "field not found: {entity}.{field} (var={name}, slot={slot}, step={step})",
                 step = enc.step,
             ));
+        }
+        if !enc.property.locals.contains_key(name) {
+            if let Some(system) = enc.property.system_aliases.get(name) {
+                return enc
+                    .pool
+                    .system_field_at(system, field, enc.step)
+                    .cloned()
+                    .ok_or_else(|| {
+                        format!(
+                            "system field not found: {system}.{field} (alias={name}, step={})",
+                            enc.step
+                        )
+                    });
+            }
         }
         if let Some(sys_name) = enc.property.system_struct_bases.get(name.as_str()) {
             if sys_name.is_empty() {
