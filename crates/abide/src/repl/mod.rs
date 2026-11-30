@@ -1352,7 +1352,15 @@ mod tests {
     }
 
     fn simple_spec() -> &'static str {
-        "module Test\n\nenum Status = Pending | Done\n\nentity Order {\n  id: identity\n  status: Status = @Pending\n}\n"
+        r"module Test;
+
+enum Status = Pending | Done;
+
+entity Order {
+  id: identity;
+  status: Status = @Pending;
+}
+"
     }
 
     #[test]

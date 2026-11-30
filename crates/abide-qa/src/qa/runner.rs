@@ -488,15 +488,16 @@ mod tests {
     fn write_basic_runner_spec(dir: &Path) {
         fs::write(
             dir.join("model.ab"),
-            "module QARunner\n\
-             enum TicketStatus = Open | Closed\n\
-             entity Ticket {\n\
-               identity id\n\
-               status: TicketStatus = @Open\n\
-             }\n\
-             system Commerce(tickets: Store<Ticket>) {\n\
-               command tick() {}\n\
-             }\n",
+            r"module QARunner;
+enum TicketStatus = Open | Closed;
+entity Ticket {
+identity id;
+status: TicketStatus = @Open;
+}
+system Commerce(tickets: Store<Ticket>) {
+command tick() = {}
+}
+",
         )
         .expect("write model");
     }
@@ -514,20 +515,20 @@ mod tests {
         let script_path = dir.join("script.qa");
         fs::write(
             &spec_path,
-            r#"
-enum OrderStatus = Pending | Shipped
+            r"
+enum OrderStatus = Pending | Shipped;
 
 entity Order {
-  identity id
-  status: OrderStatus = @Pending
+  identity id;
+  status: OrderStatus = @Pending;
 }
 
 system Commerce(orders: Store<Order>) {
-  command ship(order: Order) requires order.status == @Pending {
-    order.status' = @Shipped
+  command ship(order: Order) when order.status == @Pending = {
+    order.status' = @Shipped;
   }
 }
-"#,
+",
         )
         .expect("write spec");
         fs::write(
@@ -567,20 +568,20 @@ artifacts
         let script_path = dir.join("script.qa");
         fs::write(
             &spec_path,
-            r#"
-enum OrderStatus = Pending | Shipped
+            r"
+enum OrderStatus = Pending | Shipped;
 
 entity Order {
-  identity id
-  status: OrderStatus = @Pending
+  identity id;
+  status: OrderStatus = @Pending;
 }
 
 system Commerce(orders: Store<Order>) {
-  command ship(order: Order) requires order.status == @Pending {
-    order.status' = @Shipped
+  command ship(order: Order) when order.status == @Pending = {
+    order.status' = @Shipped;
   }
 }
-"#,
+",
         )
         .expect("write spec");
         fs::write(
@@ -621,20 +622,20 @@ ask always on Commerce true
         let script_path = dir.join("script.qa");
         fs::write(
             &spec_path,
-            r#"
-enum OrderStatus = Pending | Confirmed
+            r"
+enum OrderStatus = Pending | Confirmed;
 
 entity Order {
-  identity id
-  status: OrderStatus = @Pending
+  identity id;
+  status: OrderStatus = @Pending;
 }
 
 system Commerce(orders: Store<Order>) {
-  command submit(order: Order) requires order.status == @Pending {
-    order.status' = @Confirmed
+  command submit(order: Order) when order.status == @Pending = {
+    order.status' = @Confirmed;
   }
 }
-"#,
+",
         )
         .expect("write spec");
         fs::write(
@@ -686,15 +687,15 @@ draw artifact state-space:state_space_commerce
         let script_path = dir.join("script.qa");
         fs::write(
             &spec_path,
-            r#"
+            r"
 entity Order {
-  identity id
+  identity id;
 }
 
 system Commerce(orders: Store<Order>) {
-  command tick() {}
+  command tick() = {}
 }
-"#,
+",
         )
         .expect("write spec");
         fs::write(
@@ -726,11 +727,12 @@ explore --system Commerce --scope Missing=1
         fs::create_dir_all(&dir).expect("create temp dir");
         fs::write(
             dir.join("model.ab"),
-            "module QASource\n\
-             enum TicketStatus = Open | Closed\n\
-             entity Ticket {\n\
-               status: TicketStatus = @Open\n\
-             }\n",
+            r"module QASource;
+enum TicketStatus = Open | Closed;
+entity Ticket {
+status: TicketStatus = @Open;
+}
+",
         )
         .expect("write model");
 
@@ -763,11 +765,12 @@ explore --system Commerce --scope Missing=1
         let mut hooks = StubSimulationHooks;
         let result = run_qa_source_with_hooks(
             &script_path,
-            "load \"model.ab\"\n\
-             abide { entity Customer { identity id } }\n\
-             simulate --system Commerce --steps 1\n\
-             abide { entity Invoice { identity id } }\n\
-             artifacts\n",
+            r#"load "model.ab"
+abide { entity Customer { identity id; } }
+simulate --system Commerce --steps 1
+abide { entity Invoice { identity id; } }
+artifacts
+"#,
             None,
             false,
             &mut hooks,
@@ -808,8 +811,9 @@ explore --system Commerce --scope Missing=1
         let script_path = dir.join("query.qa");
         let parse_error = run_qa_source(
             &script_path,
-            "load \"model.ab\"\n\
-             abide { entity Broken { status: } }\n",
+            r#"load "model.ab"
+abide { entity Broken { status: } }
+"#,
             None,
             false,
         );
@@ -822,8 +826,9 @@ explore --system Commerce --scope Missing=1
 
         let rebuild_error = run_qa_source(
             &script_path,
-            "load \"model.ab\"\n\
-             abide { entity Broken { status: MissingType } }\n",
+            r#"load "model.ab"
+abide { entity Broken { status: MissingType; } }
+"#,
             None,
             false,
         );
@@ -850,8 +855,9 @@ explore --system Commerce --scope Missing=1
         let script_path = dir.join("query.qa");
         let result = run_qa_source(
             &script_path,
-            "load \"model.ab\"\n\
-             abide { entity Broken { status: int = \" } }\n",
+            r#"load "model.ab"
+abide { entity Broken { status: int = " } }
+"#,
             None,
             false,
         );
@@ -879,9 +885,10 @@ explore --system Commerce --scope Missing=1
         let script_path = dir.join("query.qa");
         let result = run_qa_source(
             &script_path,
-            "load \"model.ab\"\n\
-             abide { entity Broken { status: MissingType } }\n\
-             verify\n",
+            r#"load "model.ab"
+abide { entity Broken { status: MissingType; } }
+verify
+"#,
             None,
             false,
         );
@@ -910,7 +917,9 @@ explore --system Commerce --scope Missing=1
         let mut hooks = FailingRunnerHooks;
         let hook_error = run_qa_source_with_hooks(
             &script_path,
-            "load \"model.ab\"\nsimulate --system Commerce --steps 1\n",
+            r#"load "model.ab"
+simulate --system Commerce --steps 1
+"#,
             None,
             false,
             &mut hooks,
@@ -925,9 +934,10 @@ explore --system Commerce --scope Missing=1
         let mut hooks = StubSimulationHooks;
         let rebuild_error = run_qa_source_with_hooks(
             &script_path,
-            "load \"model.ab\"\n\
-             abide { entity Broken { status: MissingType } }\n\
-             simulate --system Commerce --steps 1\n",
+            r#"load "model.ab"
+abide { entity Broken { status: MissingType; } }
+simulate --system Commerce --steps 1
+"#,
             None,
             false,
             &mut hooks,
@@ -952,7 +962,9 @@ explore --system Commerce --scope Missing=1
         let mut hooks = FailingRunnerHooks;
         let result = run_qa_source_with_hooks(
             &script_path,
-            "load \"model.ab\"\nexplore --system Commerce --depth 1 --slots 1\n",
+            r#"load "model.ab"
+explore --system Commerce --depth 1 --slots 1
+"#,
             None,
             false,
             &mut hooks,
@@ -982,9 +994,10 @@ explore --system Commerce --scope Missing=1
         let mut hooks = FailingRunnerHooks;
         let result = run_qa_source_with_hooks(
             &script_path,
-            "load \"model.ab\"\n\
-             abide { entity Broken { status: MissingType } }\n\
-             explore --system Commerce --depth 1 --slots 1\n",
+            r#"load "model.ab"
+abide { entity Broken { status: MissingType; } }
+explore --system Commerce --depth 1 --slots 1
+"#,
             None,
             false,
             &mut hooks,
@@ -1116,20 +1129,20 @@ explore --system Commerce --scope Missing=1
         fs::create_dir_all(&dir).expect("create temp dir");
         fs::write(
             dir.join("spec.ab"),
-            r#"
-enum OrderStatus = Pending | Shipped
+            r"
+enum OrderStatus = Pending | Shipped;
 
 entity Order {
-  identity id
-  status: OrderStatus = @Pending
+  identity id;
+  status: OrderStatus = @Pending;
 }
 
 system Commerce(orders: Store<Order>) {
-  command ship(order: Order) requires order.status == @Pending {
-    order.status' = @Shipped
+  command ship(order: Order) when order.status == @Pending = {
+    order.status' = @Shipped;
   }
 }
-"#,
+",
         )
         .expect("write spec");
 
@@ -1166,20 +1179,20 @@ system Commerce(orders: Store<Order>) {
         fs::create_dir_all(&dir).expect("create temp dir");
         fs::write(
             dir.join("spec.ab"),
-            r#"
-enum OrderStatus = Pending | Shipped
+            r"
+enum OrderStatus = Pending | Shipped;
 
 entity Order {
-  identity id
-  status: OrderStatus = @Pending
+  identity id;
+  status: OrderStatus = @Pending;
 }
 
 system Commerce(orders: Store<Order>) {
-  command ship(order: Order) requires order.status == @Pending {
-    order.status' = @Shipped
+  command ship(order: Order) when order.status == @Pending = {
+    order.status' = @Shipped;
   }
 }
-"#,
+",
         )
         .expect("write spec");
 

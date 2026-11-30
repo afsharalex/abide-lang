@@ -1080,13 +1080,13 @@ mod tests {
         let ir = super::super::tests::lower_source_file(
             "depth_unit.ab",
             r"
-            module T
-            entity Cell { ok: bool = true }
+            module T;
+            entity Cell { ok: bool = true; }
             system Registry(cells: Store<Cell>) {}
             verify bounded [depth: 0] {
-              assume { store cells: Cell[4]
-                let sys = Registry { cells: cells } stutter }
-              assert always true
+              assume { store cells: Cell[4];
+                let sys = Registry { cells: cells }; stutter; }
+              assert always true;
             }
             ",
         );
@@ -1123,17 +1123,17 @@ mod tests {
         for (left, right) in [(0, 0), (0, 1), (2, 3)] {
             let source = format!(
                 r"
-                module T
-                entity Cell {{ ok: bool = true }}
+                module T;
+                entity Cell {{ ok: bool = true; }}
                 system Registry(left: Store<Cell>, right: Store<Cell>) {{}}
                 verify bounded [depth: 7] {{
                   assume {{
-                    store left: Cell[0..{left}]
-                    store right: Cell[0..{right}]
-                    let sys = Registry {{ left: left, right: right }}
-                    stutter
+                    store left: Cell[0..{left}];
+                    store right: Cell[0..{right}];
+                    let sys = Registry {{ left: left, right: right }};
+                    stutter;
                   }}
-                  assert always true
+                  assert always true;
                 }}
             "
             );
@@ -1194,6 +1194,8 @@ mod tests {
 
     fn step(name: &str, body: Vec<IRAction>) -> crate::ir::types::IRSystemAction {
         crate::ir::types::IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: name.to_owned(),
             params: vec![],
             guard: bool_lit(true),
@@ -1466,6 +1468,8 @@ mod tests {
     #[test]
     fn validate_crosscall_arities_reports_missing_targets_and_nested_mismatch() {
         let target = crate::ir::types::IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "record".to_owned(),
             params: vec![IRTransParam {
                 name: "id".to_owned(),

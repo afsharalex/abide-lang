@@ -1,6 +1,6 @@
-module InitialBool
-system Switch { enabled: bool }
+module InitialBool;
+system Switch { enabled: bool; }
 verify initial [depth: 0] {
-  assume { let switch = Switch {} stutter }
-  assert always not enabled
+  assume { let switch = Switch {}; stutter; }
+  assert always not enabled;
 }

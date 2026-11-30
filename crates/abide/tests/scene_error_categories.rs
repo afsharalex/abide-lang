@@ -4,40 +4,40 @@ use std::process::Command;
 #[test]
 fn cli_scene_encoding_failures_are_distinct_from_unsat_and_preserve_other_results() {
     let source = r"
-module SceneErrors
+module SceneErrors;
 fn imperative_increment(x: int): int {
-  var value = x
-  value = value + 1
+  var value = x;
+  value = value + 1;
   value
 }
 entity Counter {
-  value: int = 0
-  action tick() { value' = value + 1 }
+  value: int = 0;
+  action tick() = { value' = value + 1; }
 }
 entity ImperativeCounter {
-  value: int = 0
-  action tick() { value' = imperative_increment(value) }
+  value: int = 0;
+  action tick() = { value' = imperative_increment(value); }
 }
 system Good(counters: Store<Counter>) {
-  command tick() { choose c: Counter where true { c.tick() } }
+  command tick() = { choose c: Counter where true { c.tick(); } }
 }
 system Unsupported(counters: Store<ImperativeCounter>) {
-  command tick() { choose c: ImperativeCounter where true { c.tick() } }
+  command tick() = { choose c: ImperativeCounter where true { c.tick(); } }
 }
 scene possible {
-  given { store counters: Counter[1] let runner = Good { counters: counters } let c = one Counter in counters }
-  when { runner.tick() }
-  then { assert c.value == 1 }
+  given { store counters: Counter[1]; let runner = Good { counters: counters }; let c = one Counter in counters; }
+  when { runner.tick(); }
+  then { assert c.value == 1; }
 }
 scene impossible {
-  given { store counters: Counter[1] let runner = Good { counters: counters } let c = one Counter in counters }
-  when { runner.tick() }
-  then { assert c.value == 2 }
+  given { store counters: Counter[1]; let runner = Good { counters: counters }; let c = one Counter in counters; }
+  when { runner.tick(); }
+  then { assert c.value == 2; }
 }
 scene unsupported {
-  given { store counters: ImperativeCounter[1] let runner = Unsupported { counters: counters } let c = one ImperativeCounter in counters }
-  when { runner.tick() }
-  then { assert c.value == 1 }
+  given { store counters: ImperativeCounter[1]; let runner = Unsupported { counters: counters }; let c = one ImperativeCounter in counters; }
+  when { runner.tick(); }
+  then { assert c.value == 1; }
 }
 ";
     for solver in ["z3", "cvc5"] {

@@ -205,7 +205,11 @@ impl Parser {
         // are allowed to exceed this adversarial structural-nesting limit.
         let mut folds = 0usize;
         loop {
-            if self.at_end() {
+            if self.at_end()
+                || (self.operation_header
+                    && self.peek() == Some(&Token::Eq)
+                    && self.peek_at(1) == Some(&Token::LBrace))
+            {
                 break;
             }
             // Postfix operators (level 13, bp 27)

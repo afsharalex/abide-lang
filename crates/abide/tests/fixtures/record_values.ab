@@ -19,8 +19,8 @@ fn package(s: Frame): RunResult
 { RunResult { ok: true, state: s } }
 
 system Counter {
-  value: int = 0
-  command step() {
-    value' = package(advance(Frame { code: Seq(7), pc: value, stack: Seq() })).state.pc
+  value: int = 0;
+  command step() = {
+    value' = package(advance(Frame { code: Seq(7), pc: value, stack: Seq() })).state.pc;
   }
 }

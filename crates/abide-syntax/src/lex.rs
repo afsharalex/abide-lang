@@ -904,8 +904,8 @@ mod tests {
     #[test]
     fn entity_snippet() {
         let src = r"entity Order {
-  id: identity
-  status: OrderStatus = @Pending
+  id: identity;
+  status: OrderStatus = @Pending;
 }";
         let tokens = lex_ok(src);
         assert_eq!(tokens[0], Token::Entity);

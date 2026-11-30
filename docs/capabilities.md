@@ -68,7 +68,7 @@ state-space exploration. Other replay restrictions still apply; inspect
 
 [QA reporting regressions](../crates/abide/tests/qa_reporting.rs) require valid
 JSON for quoted contracts and distinguish declared entity/system invariants from
-action preconditions. `ask invariants` lists declarations; it does not prove them.
+action enabledness guards. `ask invariants` lists declarations; it does not prove them.
 An owner with no invariants yields an empty list; an unknown owner yields an error.
 
 ## Numeric and collection boundaries
@@ -141,12 +141,16 @@ acceptance uses complete explicit-state graphs instead.
 
 ## Atomic actions and imperative functions
 
-Entity actions describe one atomic next-state relation. Put primed assignments at
+Entity actions written with `= { ... }` describe one atomic next-state relation.
+Plain `{ ... }` operation bodies are parsed as interleavable processes but are
+currently rejected by execution/verification. `when` is an enabledness guard;
+operation `requires` clauses are retained separately and rejected until caller
+obligations can be checked. Function `requires`/`ensures` remain supported. Put primed assignments at
 the action's top level, and put conditional computation on their right-hand side:
 
 ```abide
-action advance() {
-  pc' = if stopped { pc } else { pc + 1 }
+action advance() = {
+  pc' = if stopped { pc } else { pc + 1 };
 }
 ```
 

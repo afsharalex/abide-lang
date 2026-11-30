@@ -1,4 +1,4 @@
-module IntentionalTimeout
+module IntentionalTimeout;
 
 // Timeout demonstration. This file is intentionally not part of the green
 // corpus because timeout behavior depends on the machine and solver budget.
@@ -12,23 +12,23 @@ module IntentionalTimeout
 // by the deliberately hostile command budget.
 
 entity Node {
-  id: identity
-  value: int = 0
+  id: identity;
+  value: int = 0;
 }
 
 system Graph(nodes: Store<Node>) {
-  command bump_all() {
+  command bump_all() = {
     for n: Node {
-      n.value' = n.value + 1
+      n.value' = n.value + 1;
     }
   }
 }
 
 verify large_scope_search {
   assume {
-    store nodes: Node[0..32]
-    let graph = Graph { nodes: nodes }
+    store nodes: Node[0..32];
+    let graph = Graph { nodes: nodes };
   }
   assert always all a: Node | all b: Node | all c: Node |
-    a.value + b.value + c.value >= -1000000
+    a.value + b.value + c.value >= -1000000;
 }

@@ -1,4 +1,4 @@
-module Quantifiers
+module Quantifiers;
 
 // Quantifier verification tests
 
@@ -45,7 +45,7 @@ fn order_preserving(x: int): int
 
 // --- enum domain quantifiers ---
 
-enum Color = Red | Green | Blue
+enum Color = Red | Green | Blue;
 
 fn enum_forall_exhaustive(x: int): bool
   ensures all c: Color | c == @Color::Red or c == @Color::Green or c == @Color::Blue
@@ -61,7 +61,7 @@ fn enum_exists(x: int): bool
 
 // --- refinement domain quantifiers ---
 
-type Positive = int { $ > 0 }
+type Positive = int { $ > 0 };
 
 fn refinement_forall(x: int): bool
   ensures all y: Positive | y > 0

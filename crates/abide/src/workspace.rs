@@ -578,7 +578,7 @@ mod tests {
     #[test]
     fn parse_query_reuses_cache_until_source_changes() {
         let mut workspace = CompilerWorkspace::with_root_dir("/tmp");
-        let file_id = workspace.set_file_source("spec.ab", "entity Order { status: int }");
+        let file_id = workspace.set_file_source("spec.ab", "entity Order { status: int; }");
 
         let first = workspace.parse(file_id).expect("parse first");
         let second = workspace.parse(file_id).expect("parse second");
@@ -588,7 +588,7 @@ mod tests {
         );
 
         workspace
-            .update_file_source(file_id, "entity Order { status: bool }")
+            .update_file_source(file_id, "entity Order { status: bool; }")
             .expect("update source");
         let third = workspace.parse(file_id).expect("parse after edit");
         assert!(
@@ -600,10 +600,11 @@ mod tests {
     #[test]
     fn elaborate_query_tracks_in_memory_include_dependency_changes() {
         let mut workspace = CompilerWorkspace::with_root_dir("/tmp");
-        let child_id = workspace.set_file_source("defs.ab", "enum Status = Pending | Done");
+        let child_id = workspace.set_file_source("defs.ab", "enum Status = Pending | Done;");
         let root_id = workspace.set_file_source(
             "root.ab",
-            "include \"defs.ab\"\nentity Order { status: Status = @Pending }",
+            r#"include "defs.ab";
+entity Order { status: Status = @Pending; }"#,
         );
 
         let first = workspace.elaborate(root_id).expect("first elaborate");
@@ -616,7 +617,8 @@ mod tests {
         workspace
             .update_file_source(
                 child_id,
-                "enum Status = Pending | Done\nstruct Broken { x: }",
+                r"enum Status = Pending | Done
+struct Broken { x: }",
             )
             .expect("update child");
         let second = workspace.elaborate(root_id).expect("second elaborate");
@@ -636,7 +638,8 @@ mod tests {
         let mut workspace = CompilerWorkspace::with_root_dir("/tmp");
         let root_id = workspace.set_file_source(
             "simple.ab",
-            "entity Order { status: int = 0 }\nverify ok for Order[0..1] { assert true }",
+            r"entity Order { status: int = 0 }
+verify ok for Order[0..1] { assert true }",
         );
 
         let config = VerifyConfig::default();
@@ -676,7 +679,7 @@ mod tests {
     #[test]
     fn diagnostics_query_returns_shared_diagnostics_for_missing_include() {
         let mut workspace = CompilerWorkspace::with_root_dir("/tmp");
-        let root_id = workspace.set_file_source("root.ab", "include \"missing.ab\"");
+        let root_id = workspace.set_file_source("root.ab", "include \"missing.ab\";");
 
         let diagnostics = workspace.diagnostics(root_id).expect("diagnostics query");
         assert!(

@@ -1,105 +1,105 @@
-module Healthcare
+module Healthcare;
 
 // Healthcare — multiple store-backed systems sharing entities.
 
-enum PatientStatus = Registered | Admitted | Discharged
-enum InsuranceStatus = Active | Inactive
-enum PrescriptionStatus = Draft | Prescribed | Dispensed
+enum PatientStatus = Registered | Admitted | Discharged;
+enum InsuranceStatus = Active | Inactive;
+enum PrescriptionStatus = Draft | Prescribed | Dispensed;
 
 entity Patient {
-  id: identity
-  status: PatientStatus = @Registered
-  insurance: InsuranceStatus = @Active
-  room: int = 0
+  id: identity;
+  status: PatientStatus = @Registered;
+  insurance: InsuranceStatus = @Active;
+  room: int = 0;
 
   action admit(room: int)
-    requires status == @Registered
-    requires insurance == @Active
-    requires room > 0 {
-    status' = @Admitted
-    room' = room
+    when status == @Registered
+    when insurance == @Active
+    when room > 0 = {
+    status' = @Admitted;
+    room' = room;
   }
 
   action discharge()
-    requires status == @Admitted {
-    status' = @Discharged
+    when status == @Admitted = {
+    status' = @Discharged;
   }
 }
 
 entity Prescription {
-  id: identity
-  patient_id: identity
-  status: PrescriptionStatus = @Draft
+  id: identity;
+  patient_id: identity;
+  status: PrescriptionStatus = @Draft;
 
   action prescribe()
-    requires status == @Draft {
-    status' = @Prescribed
+    when status == @Draft = {
+    status' = @Prescribed;
   }
 
   action dispense()
-    requires status == @Prescribed {
-    status' = @Dispensed
+    when status == @Prescribed = {
+    status' = @Dispensed;
   }
 }
 
-pred is_admitted(p: Patient) = p.status == @Admitted
+pred is_admitted(p: Patient) = p.status == @Admitted;
 
 system Registration(patients: Store<Patient>) {
-  command register_patient() {
+  command register_patient() = {
     create Patient {}
   }
 
   command admit_patient(patient_id: identity, room: int)
-    requires room > 0 {
+    when room > 0 = {
     choose p: Patient where p.id == patient_id {
-      p.admit(room)
+      p.admit(room);
     }
   }
 
-  command discharge_patient(patient_id: identity) {
+  command discharge_patient(patient_id: identity) = {
     choose p: Patient where p.id == patient_id {
-      p.discharge()
+      p.discharge();
     }
   }
 }
 
 system Pharmacy(patients: Store<Patient>, prescriptions: Store<Prescription>) {
   command issue_prescription(patient_id: identity)
-    requires exists p: Patient in patients | is_admitted(p) and p.id == patient_id {
+    when exists p: Patient in patients | is_admitted(p) and p.id == patient_id = {
     create Prescription {
-      patient_id = patient_id
+      patient_id = patient_id;
     }
   }
 
-  command prescribe(rx_id: identity) {
+  command prescribe(rx_id: identity) = {
     choose rx: Prescription where rx.id == rx_id {
-      rx.prescribe()
+      rx.prescribe();
     }
   }
 
-  command dispense(rx_id: identity) {
+  command dispense(rx_id: identity) = {
     choose rx: Prescription where rx.id == rx_id {
-      rx.dispense()
+      rx.dispense();
     }
   }
 }
 
 verify admitted_patients_have_rooms {
   assume {
-    store patients: Patient[0..5]
-    store prescriptions: Prescription[0..5]
-    let registration = Registration { patients: patients }
-    let pharmacy = Pharmacy { patients: patients, prescriptions: prescriptions }
+    store patients: Patient[0..5];
+    store prescriptions: Prescription[0..5];
+    let registration = Registration { patients: patients };
+    let pharmacy = Pharmacy { patients: patients, prescriptions: prescriptions };
   }
-  assert always all p: Patient | p.status == @Admitted implies p.room > 0
+  assert always all p: Patient | p.status == @Admitted implies p.room > 0;
 }
 
 scene patient_can_be_admitted {
   given {
-    store patients: Patient[1]
-    let registration = Registration { patients: patients }
-    let p = one Patient in patients
+    store patients: Patient[1];
+    let registration = Registration { patients: patients };
+    let p = one Patient in patients;
   }
-  when { registration.admit_patient(p.id, 12) }
-  then { assert p.status == @Admitted and p.room == 12 }
+  when { registration.admit_patient(p.id, 12); }
+  then { assert p.status == @Admitted and p.room == 12; }
 }

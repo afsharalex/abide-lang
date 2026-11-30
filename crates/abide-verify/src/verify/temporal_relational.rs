@@ -1542,6 +1542,8 @@ mod tests {
             name: "Order".to_owned(),
             fields: vec![bool_field("paid")],
             transitions: vec![IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "pay".to_owned(),
                 refs: Vec::new(),
                 params: Vec::new(),
@@ -1567,6 +1569,8 @@ mod tests {
             commands: Vec::new(),
             actions: vec![
                 IRSystemAction {
+                    body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                    preconditions: Vec::new(),
                     name: "open".to_owned(),
                     params: Vec::new(),
                     guard: bool_expr(true),
@@ -1581,6 +1585,8 @@ mod tests {
                     return_expr: None,
                 },
                 IRSystemAction {
+                    body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                    preconditions: Vec::new(),
                     name: "pay".to_owned(),
                     params: Vec::new(),
                     guard: bool_expr(true),
@@ -2042,6 +2048,8 @@ mod tests {
             name: "Payment".to_owned(),
             fields: vec![bool_field("captured")],
             transitions: vec![IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "capture".to_owned(),
                 refs: Vec::new(),
                 params: Vec::new(),
@@ -2076,6 +2084,8 @@ mod tests {
             entities: vec!["Order".to_owned(), "Payment".to_owned()],
             commands: Vec::new(),
             actions: vec![IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "settle".to_owned(),
                 params: Vec::new(),
                 guard: bool_expr(true),

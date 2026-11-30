@@ -45,7 +45,7 @@ fn loop_index_assignment_is_rejected_without_losing_supported_updates() {
         "{result}"
     );
 
-    let supported = SOURCE.replace("    mm[0] = 5\n", "");
+    let supported = SOURCE.replace("    mm[0] = 5;\n", "");
     let (result, success) = verify(&supported);
     assert!(
         success,

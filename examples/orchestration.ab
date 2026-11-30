@@ -1,79 +1,79 @@
-module Orchestration
+module Orchestration;
 
 // Proc/program orchestration over public commands.
 
-enum DocumentStatus = Draft | Submitted | Approved | Published
+enum DocumentStatus = Draft | Submitted | Approved | Published;
 
 entity Document {
-  id: identity
-  status: DocumentStatus = @Draft
+  id: identity;
+  status: DocumentStatus = @Draft;
 
   action submit()
-    requires status == @Draft {
-    status' = @Submitted
+    when status == @Draft = {
+    status' = @Submitted;
   }
 
   action approve()
-    requires status == @Submitted {
-    status' = @Approved
+    when status == @Submitted = {
+    status' = @Approved;
   }
 
   action publish()
-    requires status == @Approved {
-    status' = @Published
+    when status == @Approved = {
+    status' = @Published;
   }
 }
 
 system Editorial(documents: Store<Document>) {
-  command submit_pending() {
+  command submit_pending() = {
     choose d: Document where d.status == @Draft {
-      d.submit()
+      d.submit();
     }
   }
 
-  command approve_pending() {
+  command approve_pending() = {
     choose d: Document where d.status == @Submitted {
-      d.approve()
+      d.approve();
     }
   }
 
-  command publish_pending() {
+  command publish_pending() = {
     choose d: Document where d.status == @Approved {
-      d.publish()
+      d.publish();
     }
   }
 }
 
 proc release(editorial: Editorial) {
-  submit = editorial.submit_pending()
-  approve = editorial.approve_pending()
-  publish = editorial.publish_pending()
+  submit = editorial.submit_pending();
+  approve = editorial.approve_pending();
+  publish = editorial.publish_pending();
 
-  approve needs submit
-  publish needs approve
+  approve needs submit;
+  publish needs approve;
 }
 
 program Publishing(documents: Store<Document>[..4]) {
-  let editorial = Editorial { documents: documents }
-  use release(editorial)
+  let editorial = Editorial { documents: documents };
+  use release(editorial);
 }
 
 verify published_documents_leave_draft {
   assume {
-    store documents: Document[1..4]
-    let editorial = Editorial { documents: documents }
+    store documents: Document[1..4];
+    let editorial = Editorial { documents: documents };
   }
-  assert always all d: Document | d.status == @Published implies once (d.status == @Approved)
+  assert always all d: Document | d.status == @Published implies once (d.status == @Approved);
 }
 
 /// Publishing is reachable after review with a nonempty document store.
 scene document_can_publish {
-  given { store documents: Document[1] let editorial = Editorial { documents: documents } let document = one Document in documents }
+  given { store documents: Document[1]; let editorial = Editorial { documents: documents }; let document = one Document in documents; }
   when {
-    let submit = editorial.submit_pending()
-    let approve = editorial.approve_pending()
-    let publish = editorial.publish_pending()
-    assume submit -> approve -> publish
+    let submit = editorial.submit_pending();
+    let approve = editorial.approve_pending();
+    let publish = editorial.publish_pending();
+    assume submit -> approve -> publish;
   }
-  then { assert document.status == @Published }
+  then { assert document.status == @Published; }
 }

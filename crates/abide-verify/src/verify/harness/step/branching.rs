@@ -11,7 +11,7 @@ mod extern_parameter_tests {
 
     #[test]
     fn mixed_command_return_belongs_to_its_own_declaration() {
-        let ir = crate::verify::tests::lower_source_file("returns.ab", "system Oracle { command value() -> int { return 3 } } system Forward { command value() -> int { Oracle::value() } }");
+        let ir = crate::verify::tests::lower_source_file("returns.ab", "system Oracle { command value() -> int = { return 3; } } system Forward { command value() -> int = { Oracle::value(); } }");
         let vctx = VerifyContext::from_ir(&ir);
         let pool = create_slot_pool_with_systems(&ir.entities, &HashMap::new(), 1, &ir.systems)
             .expect("valid test encoding");
@@ -36,10 +36,10 @@ mod extern_parameter_tests {
     fn mixed_enabledness_checks_all_stages_at_the_requested_state() {
         let base = include_str!("../../../../tests/fixtures/adversarial/mixed_entity_updates.ab");
         let source = base[..base.find("program Root").unwrap()]
-            .replace("i.advance()", "for j: Item { j.advance() }");
+            .replace("i.advance();", "for j: Item { j.advance(); }");
         for blocked in [true, false] {
             let source = if blocked {
-                source.replace("requires x == 2 and y == 1", "requires x == 1")
+                source.replace("when x == 2 and y == 1", "when x == 1")
             } else {
                 source.clone()
             };
@@ -89,7 +89,7 @@ mod extern_parameter_tests {
 
     #[test]
     fn mixed_commands_keep_their_declaring_system_scope() {
-        let ir = crate::verify::tests::lower_source_file("owners.ab", "system First { x: int = 0 command finish() { x' = 1 } } system Second { y: int = 0 command finish() { y' = 2 } }");
+        let ir = crate::verify::tests::lower_source_file("owners.ab", "system First { x: int = 0; command finish() = { x' = 1; } } system Second { y: int = 0; command finish() = { y' = 2; } }");
         for system in &ir.systems {
             assert_eq!(
                 step_scope_metadata(&ir.systems, &system.actions[0]).owning_system_name,
@@ -100,11 +100,11 @@ mod extern_parameter_tests {
 
     #[test]
     fn inactive_foreign_iteration_cannot_invent_update() {
-        let source = r"module EmptyIteration
-entity Outer { id: identity }
-entity Item { id: identity done: bool = false action finish() { done' = true } }
+        let source = r"module EmptyIteration;
+entity Outer { id: identity; }
+entity Item { id: identity; done: bool = false; action finish() = { done' = true; } }
 system Child(outer: Store<Outer>, items: Store<Item>) {
- command finish() { for o: Outer { choose i: Item where true { i.finish() } } }
+ command finish() = { for o: Outer { choose i: Item where true { i.finish(); } } }
 }";
         let ir = crate::verify::tests::lower_source_file("empty.ab", source);
         let vctx = VerifyContext::from_ir(&ir);
@@ -144,11 +144,11 @@ system Child(outer: Store<Outer>, items: Store<Item>) {
     fn direct_updates_participate_in_foreign_write_analysis() {
         let ir = crate::verify::tests::lower_source_file(
             "writes.ab",
-            r"module Writes
-entity Outer { id: identity }
-entity Item { id: identity done: bool = false }
+            r"module Writes;
+entity Outer { id: identity; }
+entity Item { id: identity; done: bool = false; }
 system Child(outer: Store<Outer>, items: Store<Item>) {
- command finish() { for o: Outer { choose i: Item where true { i.done' = true } } }
+ command finish() = { for o: Outer { choose i: Item where true { i.done' = true; } } }
 }",
         );
         let mut modified = HashSet::new();
@@ -170,11 +170,11 @@ system Child(outer: Store<Outer>, items: Store<Item>) {
         let ir = crate::verify::tests::lower_source_file(
             "receiver.ab",
             r"
-module T
-entity Item { value: int = 0 }
-entity Marker { done: bool = false action mark() { done' = true } }
+module T;
+entity Item { value: int = 0; }
+entity Marker { done: bool = false; action mark() = { done' = true; } }
 system Items(target: Store<Item>) {
- command add(Item: Marker) { Item.mark() create Item in target {} }
+ command add(Item: Marker) = { Item.mark(); create Item in target {} }
 }
 ",
         );
@@ -213,11 +213,11 @@ system Items(target: Store<Item>) {
         let ir = crate::verify::tests::lower_source_file(
             "macro_receiver.ab",
             r"
-module T
-entity Item { done: bool = false action mark() { done' = true } }
-entity Marker { done: bool = false action mark() { done' = true } }
+module T;
+entity Item { done: bool = false; action mark() = { done' = true; } }
+entity Marker { done: bool = false; action mark() = { done' = true; } }
 system Items(items: Store<Item>, markers: Store<Marker>) {
- command mark(Item: Marker) { Item.mark() }
+ command mark(Item: Marker) = { Item.mark(); }
 }
 ",
         );
@@ -260,11 +260,11 @@ system Items(items: Store<Item>, markers: Store<Marker>) {
         let ir = crate::verify::tests::lower_source_file(
             "macro_frame.ab",
             r"
-module T
-entity Marker { done: bool = false action mark() { done' = true } }
+module T;
+entity Marker { done: bool = false; action mark() = { done' = true; } }
 system Items(markers: Store<Marker>) {
- command allow() -> bool { return true }
- command mark(m: Marker) { let allowed = Items::allow() m.mark() }
+ command allow() -> bool = { return true; }
+ command mark(m: Marker) = { let allowed = Items::allow(); m.mark(); }
 }
 ",
         );
@@ -325,9 +325,9 @@ system Items(markers: Store<Marker>) {
         let ir = crate::verify::tests::lower_source_file(
             "receiver_fallback.ab",
             r"
-module T
-entity Item { action shared() {} action only_item() {} }
-entity Marker { action shared() {} }
+module T;
+entity Item { action shared() = {} action only_item() = {} }
+entity Marker { action shared() = {} }
 ",
         );
         let empty = HashMap::new();
@@ -522,6 +522,9 @@ pub(crate) fn try_encode_step_inner(
     step: usize,
     options: StepEncodingOptions,
 ) -> Result<(Bool, HashSet<(String, usize)>), String> {
+    event
+        .body_kind
+        .require_atomic(!event.preconditions.is_empty())?;
     let ctx = StepEncodingCtx {
         pool,
         vctx,
@@ -561,6 +564,9 @@ pub(crate) fn try_encode_step_inner_legacy(
     event: &IRSystemAction,
     override_params: Option<HashMap<String, SmtValue>>,
 ) -> Result<(Bool, HashSet<(String, usize)>), String> {
+    event
+        .body_kind
+        .require_atomic(!event.preconditions.is_empty())?;
     validate_legacy_step_context(ctx)?;
     let scope = step_scope_metadata(ctx.all_systems, event);
     let mut state = LegacyStepState::new(event, override_params, ctx.step, &scope);
@@ -677,6 +683,25 @@ struct LegacyBoundApply<'a> {
 }
 
 fn validate_legacy_step_context(ctx: &StepEncodingCtx<'_>) -> Result<(), String> {
+    for entity in ctx.entities {
+        for action in &entity.transitions {
+            action
+                .body_kind
+                .require_atomic(!action.preconditions.is_empty())?;
+        }
+    }
+    for system in ctx.all_systems {
+        for action in &system.actions {
+            action
+                .body_kind
+                .require_atomic(!action.preconditions.is_empty())?;
+        }
+        for command in &system.commands {
+            command
+                .body_kind
+                .require_atomic(!command.preconditions.is_empty())?;
+        }
+    }
     if ctx.depth > 10 {
         return Err(format!(
             "CrossCall recursion depth exceeded (depth {}) — possible cyclic cross-system calls",
@@ -2038,6 +2063,9 @@ pub(super) fn try_encode_step_inner_branching(
     event: &IRSystemAction,
     override_params: Option<HashMap<String, SmtValue>>,
 ) -> Result<(Bool, HashSet<(String, usize)>), String> {
+    event
+        .body_kind
+        .require_atomic(!event.preconditions.is_empty())?;
     let branches = try_encode_step_branches_dispatch(ctx, event, override_params)?;
     let all_touched: HashSet<(String, usize)> = branches
         .iter()
@@ -2076,6 +2104,10 @@ pub(super) fn try_encode_step_branches_dispatch(
     event: &IRSystemAction,
     override_params: Option<HashMap<String, SmtValue>>,
 ) -> Result<Vec<MacroBranch>, String> {
+    event
+        .body_kind
+        .require_atomic(!event.preconditions.is_empty())?;
+    validate_legacy_step_context(ctx)?;
     if ctx.depth == 0 {
         super::extern_calls::validate_extern_calls(
             &event.body,

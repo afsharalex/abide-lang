@@ -1,26 +1,26 @@
-module SchedulerProofs
-include "../src/project.ab"
-use SchedulerDomain::*
-use SchedulerServices::*
+module SchedulerProofs;
+include "../src/project.ab";
+use SchedulerDomain::*;
+use SchedulerServices::*;
 
 // Current theorem route reports UNPROVABLE on the imported runnable predicate.
 // This file records an attempted stronger claim, not an established guarantee.
 // The named proposition below only obtains bounded fallback today.
 prop credit_is_conserved for Admission, Scheduler, Control =
-  always all j: Job | balanced(j)
+  always all j: Job | balanced(j);
 
 under {
-  stutter
+  stutter;
   // The explicit instance scope matters even if induction succeeds: this is
   // temporal proof over this instance, not a theorem for arbitrary populations.
   theorem credit_conservation for Admission, Scheduler, Control {
     assume {
-      store jobs: Job[1]
-      store workers: Worker[1]
-      let admission = Admission { jobs: jobs }
-      let scheduler = Scheduler { jobs: jobs, workers: workers }
-      let control = Control { jobs: jobs }
+      store jobs: Job[1];
+      store workers: Worker[1];
+      let admission = Admission { jobs: jobs };
+      let scheduler = Scheduler { jobs: jobs, workers: workers };
+      let control = Control { jobs: jobs };
     }
-    show always all j: Job | balanced(j)
+    show always all j: Job | balanced(j);
   }
 }

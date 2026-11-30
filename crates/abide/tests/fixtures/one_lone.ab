@@ -1,9 +1,9 @@
-module OneLone
+module OneLone;
 
 // Quantifier cardinality tests
 // Tests that `one` means "exactly one" and `lone` means "at most one".
 
-enum Color = Red | Green | Blue
+enum Color = Red | Green | Blue;
 
 // --- one: exactly one (should PROVE) ---
 
@@ -87,7 +87,7 @@ fn one_in_requires(x: int): int
 
 // --- ADT-domain (field-bearing enum) quantifiers ---
 
-enum Shape = Circle { r: int } | Square { s: int }
+enum Shape = Circle { r: int } | Square { s: int };
 
 // lone with match destructuring on ADT — exactly one Circle{r:1} satisfies
 fn lone_adt_match(): bool

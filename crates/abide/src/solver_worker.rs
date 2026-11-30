@@ -524,9 +524,9 @@ mod tests {
             &path,
             r"
 entity Numbers {
-  exact: int = 18446744073709551616
-  rational: real = 0.1234567890123456789
-  empty: Seq<int> = Seq()
+  exact: int = 18446744073709551616;
+  rational: real = 0.1234567890123456789;
+  empty: Seq<int> = Seq();
 }
 fn identity_value(x: int): int ensures result == x { x }
 ",

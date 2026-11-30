@@ -1,4 +1,4 @@
-module Contracts
+module Contracts;
 
 // Function contract examples (non-recursive, for diff testing)
 
@@ -33,6 +33,6 @@ fn clamp(x: int, lo: int, hi: int): int
   }
 }
 
-fn double(x: int): int = x + x
+fn double(x: int): int = x + x;
 
-fn is_positive(x: int): bool = x > 0
+fn is_positive(x: int): bool = x > 0;

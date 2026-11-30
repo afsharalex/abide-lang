@@ -5,13 +5,20 @@ fn verify(library: &str, main: &str, solver: &str) -> (Value, bool) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("library.ab"),
-        format!("module Library\n{library}"),
+        format!(
+            r"module Library;
+{library}"
+        ),
     )
     .unwrap();
     let path = dir.path().join("main.ab");
     std::fs::write(
         &path,
-        format!("module Application\ninclude \"library.ab\"\n{main}"),
+        format!(
+            r#"module Application;
+include "library.ab";
+{main}"#
+        ),
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_abide"))
@@ -48,8 +55,15 @@ fn imported_predicate_keeps_private_helper_scope() {
             ("result", "fn_contract_failed"),
         ] {
             let (report, success) = verify(
-                "fn limit(unused: int): int = 1\npred allowed(value: int) = value <= limit(0)",
-                &format!("use Library::allowed\nfn limit(unused: int): int = 2\nfn check_scope(): bool ensures {claim} {{ allowed(2) }}"), solver);
+                r"fn limit(unused: int): int = 1;
+pred allowed(value: int) = value <= limit(0);",
+                &format!(
+                    r"use Library::allowed;
+fn limit(unused: int): int = 2;
+fn check_scope(): bool ensures {claim} {{ allowed(2) }}"
+                ),
+                solver,
+            );
             assert_result(&report, "check_scope", expected);
             assert_eq!(success, expected == "fn_contract_proved", "{report}");
         }
@@ -61,8 +75,16 @@ fn imported_entity_action_keeps_private_helper_scope() {
     for solver in ["z3", "cvc5"] {
         for (bound, expected) in [(1, "checked"), (0, "counterexample")] {
             let (report, success) = verify(
-                "fn limit(unused: int): int = 1\nentity Cell { value: int = 0 action set() { value' = limit(0) } }",
-                &format!("use Library::Cell\nfn limit(unused: int): int = 2\nsystem Runner(cells: Store<Cell>) {{ command set() {{ choose c: Cell where true {{ c.set() }} }} }}\nverify module_scope [depth: 1] {{ assume {{ store cells: Cell[1] let runner = Runner {{ cells: cells }} stutter }} assert always all c: Cell in cells | c.value <= {bound} }}"), solver);
+                r"fn limit(unused: int): int = 1;
+entity Cell { value: int = 0; action set() = { value' = limit(0); } }",
+                &format!(
+                    r"use Library::Cell;
+fn limit(unused: int): int = 2;
+system Runner(cells: Store<Cell>) {{ command set() = {{ choose c: Cell where true {{ c.set(); }} }} }}
+verify module_scope [depth: 1] {{ assume {{ store cells: Cell[1]; let runner = Runner {{ cells: cells }}; stutter; }} assert always all c: Cell in cells | c.value <= {bound}; }}"
+                ),
+                solver,
+            );
             assert_result(&report, "module_scope", expected);
             assert_eq!(success, expected == "checked", "{report}");
         }
@@ -74,8 +96,17 @@ fn imported_system_query_keeps_private_helper_scope() {
     for solver in ["z3", "cvc5"] {
         for (bound, expected) in [(1, "checked"), (0, "counterexample")] {
             let (report, success) = verify(
-                "fn limit(unused: int): int = 1\nentity Cell { value: int = 0 action set() { value' = 1 } }\nsystem Runner(cells: Store<Cell>) { query allowed(unused: int) = limit(0) == 1 command set() requires allowed(0) { choose c: Cell where true { c.set() } } }",
-                &format!("use Library::Cell\nuse Library::Runner\nfn limit(unused: int): int = 2\nverify module_scope [depth: 1] {{ assume {{ store cells: Cell[1] let runner = Runner {{ cells: cells }} stutter }} assert always all c: Cell in cells | c.value <= {bound} }}"), solver);
+                r"fn limit(unused: int): int = 1;
+entity Cell { value: int = 0; action set() = { value' = 1; } }
+system Runner(cells: Store<Cell>) { query allowed(unused: int) = limit(0) == 1; command set() when allowed(0) = { choose c: Cell where true { c.set(); } } }",
+                &format!(
+                    r"use Library::Cell;
+use Library::Runner;
+fn limit(unused: int): int = 2;
+verify module_scope [depth: 1] {{ assume {{ store cells: Cell[1]; let runner = Runner {{ cells: cells }}; stutter; }} assert always all c: Cell in cells | c.value <= {bound}; }}"
+                ),
+                solver,
+            );
             assert_result(&report, "module_scope", expected);
             assert_eq!(success, expected == "checked", "{report}");
         }
@@ -91,12 +122,20 @@ fn imported_nominal_types_keep_their_module_identity() {
                 "Foreign { value: 1 }",
                 "Token { value: 1 }",
             ),
-            ("type Token(int)", "Foreign(1)", "Token(1)"),
-            ("enum Token = Good | Bad", "@Foreign::Good", "@Token::Good"),
+            ("type Token(int);", "Foreign(1)", "Token(1)"),
+            ("enum Token = Good | Bad;", "@Foreign::Good", "@Token::Good"),
         ] {
             for (value, valid) in [(foreign_value, true), (local_value, false)] {
-                let (report, success) = verify(definition,
-                    &format!("use Library::Token as Foreign\n{definition}\nfn accept(value: Foreign): bool = true\nfn check_identity(): bool ensures result {{ accept({value}) }}"), solver);
+                let (report, success) = verify(
+                    definition,
+                    &format!(
+                        r"use Library::Token as Foreign;
+{definition}
+fn accept(value: Foreign): bool = true;
+fn check_identity(): bool ensures result {{ accept({value}) }}"
+                    ),
+                    solver,
+                );
                 if valid {
                     assert_result(&report, "check_identity", "fn_contract_proved");
                     assert!(success, "{report}");
@@ -119,8 +158,16 @@ fn imported_entity_types_keep_their_module_identity() {
     // contract proofs over entity parameters are a separate unsupported route.
     // This test checks type admission/rejection, never treats admission as proof.
     for (parameter, valid) in [("Foreign", true), ("Token", false)] {
-        let (report, success) = verify("entity Token { value: int = 0 }",
-            &format!("use Library::Token as Foreign\nentity Token {{ value: int = 0 }}\nfn accept(value: Foreign): bool = true\nfn check_identity(value: {parameter}): bool {{ accept(value) }}"), "z3");
+        let (report, success) = verify(
+            "entity Token { value: int = 0; }",
+            &format!(
+                r"use Library::Token as Foreign;
+entity Token {{ value: int = 0; }}
+fn accept(value: Foreign): bool = true;
+fn check_identity(value: {parameter}): bool {{ accept(value) }}"
+            ),
+            "z3",
+        );
         assert_eq!(success, valid, "{report}");
         assert!(report["results"].as_array().unwrap().is_empty(), "{report}");
         if valid {
@@ -140,8 +187,16 @@ fn imported_system_alias_selects_the_defining_system() {
         for (system, expected_value) in [("Foreign", 1), ("Counter", 2)] {
             for value in [1, 2] {
                 let (report, success) = verify(
-                    "entity Cell { value: int = 0 action set(value: int) { value' = value } }\nsystem Counter(cells: Store<Cell>) { command set() { choose c: Cell where true { c.set(1) } } }",
-                    &format!("use Library::Cell\nuse Library::Counter as Foreign\nsystem Counter(cells: Store<Cell>) {{ command set() {{ choose c: Cell where true {{ c.set(2) }} }} }}\nscene identity {{ given {{ store cells: Cell[1] let counter = {system} {{ cells: cells }} let c = one Cell in cells }} when {{ counter.set() }} then {{ assert c.value == {value} }} }}"), solver);
+                    r"entity Cell { value: int = 0; action set(value: int) = { value' = value; } }
+system Counter(cells: Store<Cell>) { command set() = { choose c: Cell where true { c.set(1); } } }",
+                    &format!(
+                        r"use Library::Cell;
+use Library::Counter as Foreign;
+system Counter(cells: Store<Cell>) {{ command set() = {{ choose c: Cell where true {{ c.set(2); }} }} }}
+scene identity {{ given {{ store cells: Cell[1]; let counter = {system} {{ cells: cells }}; let c = one Cell in cells; }} when {{ counter.set(); }} then {{ assert c.value == {value}; }} }}"
+                    ),
+                    solver,
+                );
                 assert_result(
                     &report,
                     "identity",
@@ -164,8 +219,16 @@ fn imported_property_keeps_its_private_helper_scope() {
             ("result", "fn_contract_proved"),
             ("not result", "fn_contract_failed"),
         ] {
-            let (report, _) = verify("fn limit(x: int): int = 1\nprop correct = limit(0) == 1",
-                &format!("use Library::correct\nfn limit(x: int): int = 2\nfn check_scope(): bool ensures {claim} {{ correct }}"), solver);
+            let (report, _) = verify(
+                r"fn limit(x: int): int = 1;
+prop correct = limit(0) == 1;",
+                &format!(
+                    r"use Library::correct;
+fn limit(x: int): int = 2;
+fn check_scope(): bool ensures {claim} {{ correct }}"
+                ),
+                solver,
+            );
             assert_result(&report, "check_scope", expected);
         }
     }
@@ -176,8 +239,19 @@ fn imported_external_and_interface_keep_identity_and_all_outcomes() {
     for solver in ["z3", "cvc5"] {
         for value in [1, 2, 3] {
             let (report, success) = verify(
-                "interface Provider { command pick() -> int }\nextern Gateway implements Provider { command pick() -> int may pick { return 1 return 2 } }",
-                &format!("use Library::Provider as ForeignProvider\nuse Library::Gateway as Foreign\ninterface Provider {{ command pick() -> bool }}\nextern Gateway {{ command pick() -> int may pick {{ return 3 }} }}\nentity Cell {{ value: int = 0 action set(x: int) {{ value' = x }} }}\nsystem Runner(cells: Store<Cell>) {{ dep Foreign command pick() {{ let result = Foreign::pick() choose c: Cell where true {{ c.set(result) }} }} }}\nscene identity {{ given {{ store cells: Cell[1] let runner = Runner {{ cells: cells }} let c = one Cell in cells }} when {{ runner.pick() }} then {{ assert c.value == {value} assert saw Foreign::pick() }} }}"), solver);
+                r"interface Provider { command pick() -> int; }
+extern Gateway implements Provider { command pick() -> int; may pick { return 1; return 2; } }",
+                &format!(
+                    r"use Library::Provider as ForeignProvider;
+use Library::Gateway as Foreign;
+interface Provider {{ command pick() -> bool; }}
+extern Gateway {{ command pick() -> int; may pick {{ return 3; }} }}
+entity Cell {{ value: int = 0; action set(x: int) = {{ value' = x; }} }}
+system Runner(cells: Store<Cell>) {{ dep Foreign; command pick() = {{ let result = Foreign::pick(); choose c: Cell where true {{ c.set(result); }} }} }}
+scene identity {{ given {{ store cells: Cell[1]; let runner = Runner {{ cells: cells }}; let c = one Cell in cells; }} when {{ runner.pick(); }} then {{ assert c.value == {value}; assert saw Foreign::pick(); }} }}"
+                ),
+                solver,
+            );
             assert_result(
                 &report,
                 "identity",
@@ -196,8 +270,16 @@ fn imported_external_and_interface_keep_identity_and_all_outcomes() {
 fn imported_generic_payloads_keep_identity_and_field_sorts() {
     for solver in ["z3", "cvc5"] {
         for (parameter, valid) in [("Foreign<int>", true), ("Token<int>", false)] {
-            let (report, success) = verify("enum Token<T> = Value { payload: T }",
-                &format!("use Library::Token as Foreign\nenum Token<T> = Value {{ payload: T }}\nfn take(value: Foreign<int>): int = match value {{ Value {{ payload: n }} => n }}\nfn check_identity(value: {parameter}): int ensures result == 1 {{ take(value) }}"), solver);
+            let (report, success) = verify(
+                "enum Token<T> = Value { payload: T };",
+                &format!(
+                    r"use Library::Token as Foreign;
+enum Token<T> = Value {{ payload: T }};
+fn take(value: Foreign<int>): int = match value {{ Value {{ payload: n }} => n }};
+fn check_identity(value: {parameter}): int ensures result == 1 {{ take(value) }}"
+                ),
+                solver,
+            );
             if valid {
                 // The payload is arbitrary, so claiming it is always one must fail.
                 assert_result(&report, "check_identity", "fn_contract_failed");
@@ -217,8 +299,13 @@ fn imported_generic_payloads_keep_identity_and_field_sorts() {
 #[test]
 fn enum_comparison_cannot_coerce_a_different_module_identity() {
     for solver in ["z3", "cvc5"] {
-        let (report, success) = verify("enum Token = Good | Bad",
-            "use Library::Token as Foreign\nenum Token = Good | Bad\nfn invalid_compare(): bool ensures result { @Foreign::Good == @Token::Good }", solver);
+        let (report, success) = verify(
+            "enum Token = Good | Bad;",
+            r"use Library::Token as Foreign;
+enum Token = Good | Bad;
+fn invalid_compare(): bool ensures result { @Foreign::Good == @Token::Good }",
+            solver,
+        );
         assert!(!success, "{report}");
         assert!(
             report["diagnostics"].to_string().contains("type mismatch"),
@@ -235,8 +322,16 @@ fn generic_aliases_of_the_same_type_are_interchangeable() {
             ("result", "fn_contract_proved"),
             ("not result", "fn_contract_failed"),
         ] {
-            let (report, _) = verify("enum Token<T> = Value { payload: T }",
-                &format!("use Library::Token as First\nuse Library::Token as Second\nfn take(value: First<int>): bool = true\nfn check_identity(value: Second<int>): bool ensures {claim} {{ take(value) }}"), solver);
+            let (report, _) = verify(
+                "enum Token<T> = Value { payload: T };",
+                &format!(
+                    r"use Library::Token as First;
+use Library::Token as Second;
+fn take(value: First<int>): bool = true;
+fn check_identity(value: Second<int>): bool ensures {claim} {{ take(value) }}"
+                ),
+                solver,
+            );
             assert_result(&report, "check_identity", expected);
         }
     }
@@ -246,8 +341,15 @@ fn generic_aliases_of_the_same_type_are_interchangeable() {
 fn aliases_of_one_payload_enum_do_not_make_its_constructor_ambiguous() {
     for solver in ["z3", "cvc5"] {
         for expected in [1, 2] {
-            let (report, success) = verify("enum Token = Value { payload: int }",
-                &format!("use Library::Token as First\nuse Library::Token as Second\nfn check_alias(): int ensures result == {expected} {{ let value = @Value {{ payload: 1 }} in match value {{ Value {{ payload: n }} => n }} }}"), solver);
+            let (report, success) = verify(
+                "enum Token = Value { payload: int };",
+                &format!(
+                    r"use Library::Token as First;
+use Library::Token as Second;
+fn check_alias(): int ensures result == {expected} {{ let value = @Value {{ payload: 1 }} in match value {{ Value {{ payload: n }} => n }} }}"
+                ),
+                solver,
+            );
             assert_result(
                 &report,
                 "check_alias",
@@ -265,14 +367,29 @@ fn aliases_of_one_payload_enum_do_not_make_its_constructor_ambiguous() {
 #[test]
 fn imported_fsm_preserves_legal_transitions_and_counterexamples() {
     for solver in ["z3", "cvc5"] {
-        let library = "enum State = Open | Done\nentity Cell { status: State = @Open fsm status { @Open -> @Done\n @Done -> } action finish() { status' = @Done } }\nsystem Machine { status: State = @Open fsm status { @Open -> @Done\n @Done -> } command finish() { status' = @Done } }";
-        let (report, success) = verify(library,
-            "use Library::*\nverify moves [depth: 1] { assume { let machine = Machine {} stutter } assert always status == @Open }", solver);
+        let library = r"enum State = Open | Done;
+entity Cell { status: State = @Open; fsm status { @Open -> @Done;
+ @Done ->; } action finish() = { status' = @Done; } }
+system Machine { status: State = @Open; fsm status { @Open -> @Done;
+ @Done ->; } command finish() = { status' = @Done; } }";
+        let (report, success) = verify(
+            library,
+            r"use Library::*;
+verify moves [depth: 1] { assume { let machine = Machine {}; stutter; } assert always status == @Open; }",
+            solver,
+        );
         assert_result(&report, "moves", "counterexample");
         assert!(!success, "{report}");
         for expected in ["Done", "Open"] {
-            let (report, success) = verify(library,
-                &format!("use Library::*\nsystem Runner(cells: Store<Cell>) {{ command finish() {{ choose c: Cell where true {{ c.finish() }} }} }}\nscene moves {{ given {{ store cells: Cell[1] let runner = Runner {{ cells: cells }} let c = one Cell in cells }} when {{ runner.finish() }} then {{ assert c.status == @{expected} }} }}"), solver);
+            let (report, success) = verify(
+                library,
+                &format!(
+                    r"use Library::*;
+system Runner(cells: Store<Cell>) {{ command finish() = {{ choose c: Cell where true {{ c.finish(); }} }} }}
+scene moves {{ given {{ store cells: Cell[1]; let runner = Runner {{ cells: cells }}; let c = one Cell in cells; }} when {{ runner.finish(); }} then {{ assert c.status == @{expected}; }} }}"
+                ),
+                solver,
+            );
             assert_result(
                 &report,
                 "moves",
@@ -291,8 +408,16 @@ fn imported_fsm_preserves_legal_transitions_and_counterexamples() {
 fn imported_record_state_constructors_preserve_exact_scene_outcomes() {
     for solver in ["z3", "cvc5"] {
         for expected in [1, 2] {
-            let (report, success) = verify("struct Reservation { units: int }",
-                &format!("use Library::*\nentity Job {{ reservation: Reservation = Reservation {{ units: 1 }} action keep() {{ reservation' = reservation }} }}\nsystem Runner(jobs: Store<Job>) {{ command keep() {{ choose j: Job where true {{ j.keep() }} }} }}\nscene record_state {{ given {{ store jobs: Job[1] let runner = Runner {{ jobs: jobs }} let j = one Job in jobs }} when {{ runner.keep() }} then {{ assert j.reservation.units == {expected} }} }}"), solver);
+            let (report, success) = verify(
+                "struct Reservation { units: int }",
+                &format!(
+                    r"use Library::*;
+entity Job {{ reservation: Reservation = Reservation {{ units: 1 }}; action keep() = {{ reservation' = reservation; }} }}
+system Runner(jobs: Store<Job>) {{ command keep() = {{ choose j: Job where true {{ j.keep(); }} }} }}
+scene record_state {{ given {{ store jobs: Job[1]; let runner = Runner {{ jobs: jobs }}; let j = one Job in jobs; }} when {{ runner.keep(); }} then {{ assert j.reservation.units == {expected}; }} }}"
+                ),
+                solver,
+            );
             assert_result(
                 &report,
                 "record_state",
@@ -311,7 +436,8 @@ fn imported_record_state_constructors_preserve_exact_scene_outcomes() {
 fn invalid_record_construction_reports_diagnostics_before_lowering() {
     let (report, success) = verify(
         "struct Record { value: int }",
-        "use Library::Record\nentity Cell { value: Missing = Missing { value: 1 } }",
+        r"use Library::Record;
+entity Cell { value: Missing = Missing { value: 1 }; }",
         "z3",
     );
     assert!(!success, "{report}");
@@ -330,12 +456,24 @@ fn imported_property_retains_target_system_identity_and_field_scope() {
         for (bound, expected) in [(1, "checked"), (0, "counterexample")] {
             let (baseline, baseline_success) = verify(
                 "",
-                &format!("system Counter {{ value: int = 0 command up() {{ value' = 1 }} }}\nprop state_bound for Counter = always value <= {bound}"), solver);
+                &format!(
+                    r"system Counter {{ value: int = 0; command up() = {{ value' = 1; }} }}
+prop state_bound for Counter = always value <= {bound};"
+                ),
+                solver,
+            );
             assert_result(&baseline, "prop_state_bound", expected);
             assert_eq!(baseline_success, bound == 1, "{baseline}");
             let (report, success) = verify(
-                &format!("system Counter {{ value: int = 0 command up() {{ value' = 1 }} }}\nprop state_bound for Counter = always value <= {bound}"),
-                "use Library::Counter as Foreign\nuse Library::state_bound\nsystem Counter { value: int = 0 command idle() { value' = 0 } }", solver);
+                &format!(
+                    r"system Counter {{ value: int = 0; command up() = {{ value' = 1; }} }}
+prop state_bound for Counter = always value <= {bound};"
+                ),
+                r"use Library::Counter as Foreign;
+use Library::state_bound;
+system Counter { value: int = 0; command idle() = { value' = 0; } }",
+                solver,
+            );
             assert_result(&report, "prop_Library::state_bound", expected);
             assert_eq!(success, bound == 1, "{report}");
         }
@@ -347,7 +485,9 @@ fn multi_module_qa_keeps_colliding_entities_distinct() {
     let dir = tempfile::tempdir().unwrap();
     for (module, state) in [("Alpha", "Open"), ("Beta", "Closed")] {
         std::fs::write(dir.path().join(format!("{module}.ab")), format!(
-            "module {module}\nenum Status = Open | Closed\nentity Cell {{ status: Status = @{state} action keep_open() requires status == @Open {{ status' = @Open }} action keep_closed() requires status == @Closed {{ status' = @Closed }} }}"
+            r"module {module};
+enum Status = Open | Closed;
+entity Cell {{ status: Status = @{state}; action keep_open() when status == @Open = {{ status' = @Open; }} action keep_closed() when status == @Closed = {{ status' = @Closed; }} }}"
         )).unwrap();
     }
     let script = dir.path().join("check.qa");
@@ -382,11 +522,19 @@ fn multi_module_qa_keeps_colliding_entities_distinct() {
 
 #[test]
 fn imported_command_results_remain_local_in_nested_actions() {
-    let library = "extern Gateway { command get() -> int may get { return 1 return 2 } }\nentity Cell { value: int = 0 action set(value: int) { value' = value } }\nsystem Client(cells: Store<Cell>) { dep Gateway command set() { let outcome = Gateway::get() choose c: Cell where true { c.set(outcome) } } }";
+    let library = r"extern Gateway { command get() -> int; may get { return 1; return 2; } }
+entity Cell { value: int = 0; action set(value: int) = { value' = value; } }
+system Client(cells: Store<Cell>) { dep Gateway; command set() = { let outcome = Gateway::get(); choose c: Cell where true { c.set(outcome); } } }";
     for solver in ["z3", "cvc5"] {
         for expected in [1, 2, 3] {
-            let (report, success) = verify(library,
-                &format!("use Library::*\nscene result_scope {{ given {{ store cells: Cell[1] let client = Client {{ cells: cells }} let c = one Cell in cells }} when {{ client.set() }} then {{ assert c.value == {expected} }} }}"), solver);
+            let (report, success) = verify(
+                library,
+                &format!(
+                    r"use Library::*;
+scene result_scope {{ given {{ store cells: Cell[1]; let client = Client {{ cells: cells }}; let c = one Cell in cells; }} when {{ client.set(); }} then {{ assert c.value == {expected}; }} }}"
+                ),
+                solver,
+            );
             assert_result(
                 &report,
                 "result_scope",
@@ -398,5 +546,27 @@ fn imported_command_results_remain_local_in_nested_actions() {
             );
             assert_eq!(success, expected <= 2, "{report}");
         }
+    }
+}
+
+#[test]
+fn imported_operation_categories_and_caller_contracts_cannot_become_atomic_guards() {
+    let main = "use Library::*; system App { command run() = { Worker::step(); } }";
+    let (report, success) = verify(
+        "system Worker { command step() when true = {} }",
+        main,
+        "z3",
+    );
+    assert!(success, "{report}");
+    assert_eq!(report["diagnostics"], serde_json::json!([]));
+    for (definition, reason) in [
+        ("system Worker { command step() { Worker::step(); } }", "process"),
+        ("system Worker { command step() requires false = {} }", "caller contracts"),
+        ("entity Cell { value: int = 0; action advance() { value' = value + 1; } } system Worker(cells: Store<Cell>) { command step() = { choose c: Cell where true { c.advance(); } } }", "process"),
+    ] {
+        let (report, success) = verify(definition, main, "z3");
+        assert!(!success, "unsupported imported operation accepted: {report}");
+        assert!(report["diagnostics"].to_string().contains(reason), "{report}");
+        assert!(report["results"].as_array().unwrap().is_empty(), "{report}");
     }
 }

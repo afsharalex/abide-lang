@@ -662,11 +662,12 @@ mod tests {
         let root = temp_root("mixed-loads");
         std::fs::write(
             root.join("model.ab"),
-            "module QAValidateMixed\n\
-             enum TicketStatus = Open | Closed\n\
-             entity Ticket {\n\
-               status: TicketStatus = @Open\n\
-             }\n",
+            r"module QAValidateMixed;
+enum TicketStatus = Open | Closed;
+entity Ticket {
+status: TicketStatus = @Open;
+}
+",
         )
         .expect("write model");
 
@@ -689,11 +690,12 @@ mod tests {
         std::fs::create_dir_all(&root).expect("create temp root");
         std::fs::write(
             root.join("model.ab"),
-            "module QAValidate\n\
-             enum TicketStatus = Open | Closed\n\
-             entity Ticket {\n\
-               status: TicketStatus = @Open\n\
-             }\n",
+            r"module QAValidate;
+enum TicketStatus = Open | Closed;
+entity Ticket {
+status: TicketStatus = @Open;
+}
+",
         )
         .expect("write model");
 
@@ -727,11 +729,12 @@ mod tests {
         let root = temp_root("loaded-base-env");
         std::fs::write(
             root.join("model.ab"),
-            "module QAValidateLoaded\n\
-             enum TicketStatus = Open | Closed\n\
-             entity Ticket {\n\
-               status: TicketStatus = @Open\n\
-             }\n",
+            r"module QAValidateLoaded;
+enum TicketStatus = Open | Closed;
+entity Ticket {
+status: TicketStatus = @Open;
+}
+",
         )
         .expect("write model");
         let script_path = root.join("query.qa");
@@ -747,7 +750,12 @@ mod tests {
         let script_path = Path::new("/tmp/qa_validate_embedded_parse.qa");
         let diagnostics = validate_embedded_abide_blocks(
             script_path,
-            "abide {\nentity Ticket {\n  status:\n}\n}\n",
+            r"abide {
+entity Ticket {
+  status:
+}
+}
+",
         );
 
         assert!(!diagnostics.is_empty(), "{diagnostics:#?}");
@@ -761,7 +769,12 @@ mod tests {
         let script_path = Path::new("/tmp/qa_validate_embedded_semantic.qa");
         let diagnostics = validate_embedded_abide_blocks(
             script_path,
-            "abide {\nentity Ticket {\n  status: MissingStatus = @Open\n}\n}\n",
+            r"abide {
+entity Ticket {
+  status: MissingStatus = @Open;
+}
+}
+",
         );
 
         assert!(
@@ -800,10 +813,11 @@ mod tests {
         let model = root.join("model.ab");
         std::fs::write(
             &model,
-            "module QAValidateInvalid\n\
-             entity Ticket {\n\
-               status: MissingStatus = @Open\n\
-             }\n",
+            r"module QAValidateInvalid;
+entity Ticket {
+status: MissingStatus = @Open;
+}
+",
         )
         .expect("write invalid model");
 
@@ -818,16 +832,18 @@ mod tests {
         let entities = root.join("entities.ab");
         std::fs::write(
             &types,
-            "module QAValidateMulti\n\
-             enum TicketStatus = Open | Closed\n",
+            r"module QAValidateMulti;
+enum TicketStatus = Open | Closed;
+",
         )
         .expect("write types");
         std::fs::write(
             &entities,
-            "module QAValidateMulti\n\
-             entity Ticket {\n\
-               status: TicketStatus = @Open\n\
-             }\n",
+            r"module QAValidateMulti;
+entity Ticket {
+status: TicketStatus = @Open;
+}
+",
         )
         .expect("write entities");
 
@@ -848,20 +864,22 @@ mod tests {
         let support = root.join("support.ab");
         std::fs::write(
             &catalog,
-            "module Catalog\n\
-             enum ProductStatus = Draft | Active\n\
-             entity Product {\n\
-               status: ProductStatus = @Draft\n\
-             }\n",
+            r"module Catalog;
+enum ProductStatus = Draft | Active;
+entity Product {
+status: ProductStatus = @Draft;
+}
+",
         )
         .expect("write catalog");
         std::fs::write(
             &support,
-            "module Support\n\
-             enum TicketStatus = Open | Closed\n\
-             entity Ticket {\n\
-               status: TicketStatus = @Open\n\
-             }\n",
+            r"module Support;
+enum TicketStatus = Open | Closed;
+entity Ticket {
+status: TicketStatus = @Open;
+}
+",
         )
         .expect("write support");
 

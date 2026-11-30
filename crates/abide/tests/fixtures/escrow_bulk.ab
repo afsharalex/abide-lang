@@ -1,14 +1,14 @@
-enum Phase = Fresh | Held | Sold | Voided
-enum Op = Reserve | Commit | Cancel
+enum Phase = Fresh | Held | Sold | Voided;
+enum Op = Reserve | Commit | Cancel;
 struct Cell { phase: Phase, qty: int }
 struct Ledger { stock: int, cells: Seq<Cell> }
 struct Change { stock: int, cell: Cell }
-fn valid_cell(c: Cell): bool = if c.phase == @Fresh { c.qty == 0 } else { c.qty > 0 }
-fn charge(c: Cell): int = if c.phase == @Held or c.phase == @Sold { c.qty } else { 0 }
+fn valid_cell(c: Cell): bool = if c.phase == @Fresh { c.qty == 0 } else { c.qty > 0 };
+fn charge(c: Cell): int = if c.phase == @Held or c.phase == @Sold { c.qty } else { 0 };
 fn charges(cs: Seq<Cell>): int
   decreases #cs
 { if #cs == 0 { 0 } else { charge(cs[0]) + charges(Seq::tail(cs)) } }
-fn total(s: Ledger): int = s.stock + charges(s.cells)
+fn total(s: Ledger): int = s.stock + charges(s.cells);
 fn edit(stock: int, c: Cell, op: Op, a: int): Change
   requires stock >= 0 and valid_cell(c)
   ensures result.stock >= 0 and valid_cell(result.cell)
@@ -32,7 +32,7 @@ fn valid_cells(cs: Seq<Cell>): bool
 fn no_held(cs: Seq<Cell>): bool
   decreases #cs
 { if #cs == 0 { true } else { cs[0].phase != @Held and no_held(Seq::tail(cs)) } }
-fn void_cell(c: Cell): Cell = if c.phase == @Held { Cell {phase: @Voided, qty: c.qty} } else {c}
+fn void_cell(c: Cell): Cell = if c.phase == @Held { Cell {phase: @Voided, qty: c.qty} } else {c};
 fn refund(cs: Seq<Cell>): int
   decreases #cs
 { if #cs == 0 {0} else { (if cs[0].phase == @Held {cs[0].qty} else {0}) + refund(Seq::tail(cs)) } }
@@ -53,8 +53,8 @@ fn cancel_all(s: Ledger): Ledger
   decreases #s.cells
 {
   if #s.cells == 0 { s } else {
-    var r = edit(s.stock,s.cells[0],@Cancel,0)
-    var tail = cancel_all(Ledger {stock:r.stock,cells:Seq::tail(s.cells)})
+    var r = edit(s.stock,s.cells[0],@Cancel,0);
+    var tail = cancel_all(Ledger {stock:r.stock,cells:Seq::tail(s.cells)});
     Ledger {stock:tail.stock,cells:Seq::concat(Seq(r.cell),tail.cells)}
   }
 }
@@ -63,7 +63,7 @@ fn void_twice(cs: Seq<Cell>): bool
   decreases #cs
 {
   if #cs == 0 { true } else {
-    var ih = void_twice(Seq::tail(cs))
+    var ih = void_twice(Seq::tail(cs));
     true
   }
 }
@@ -72,7 +72,7 @@ fn refund_void(cs: Seq<Cell>): bool
   decreases #cs
 {
   if #cs == 0 { true } else {
-    var ih = refund_void(Seq::tail(cs))
+    var ih = refund_void(Seq::tail(cs));
     true
   }
 }
@@ -80,8 +80,8 @@ fn cancel_retry(s: Ledger): Ledger
   requires s.stock >= 0 and valid_cells(s.cells)
   ensures result == cancel_all(s)
 {
-  var shape_proof = void_twice(s.cells)
-  var refund_proof = refund_void(s.cells)
-  var first_pass = cancel_all(s)
+  var shape_proof = void_twice(s.cells);
+  var refund_proof = refund_void(s.cells);
+  var first_pass = cancel_all(s);
   cancel_all(first_pass)
 }

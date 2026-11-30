@@ -29,10 +29,10 @@ fn verify(source: &str, finite: bool) -> Value {
 #[test]
 fn finite_route_checks_the_initial_state_before_any_transition() {
     let source = r"
-system S { bad: bool = true command idle() { bad' = bad } }
+system S { bad: bool = true; command idle() = { bad' = bad; } }
 verify initial_bug [depth: 0] {
-  assume { let s = S {} stutter }
-  assert not bad
+  assume { let s = S {}; stutter; }
+  assert not bad;
 }";
     assert_eq!(verify(source, false)["kind"], "counterexample");
     let result = verify(source, true);
@@ -54,7 +54,7 @@ fn finite_payment_has_exact_positive_and_mutated_negative_controls() {
             && a["store"] == "orders"
             && a["capacity"] == 1
             && a["min_active"] == 1));
-    let mutant = source.replace("action pay() requires approved", "action pay()");
+    let mutant = source.replace("action pay() when approved", "action pay()");
     for finite in [false, true] {
         let result = verify(&mutant, finite);
         assert_eq!(result["kind"], "counterexample", "{result}");
@@ -92,13 +92,13 @@ fn finite_payment_has_exact_positive_and_mutated_negative_controls() {
 #[test]
 fn finite_depth_frames_and_sequential_system_updates_are_preserved() {
     let source = r"
-system S { first: bool = false second: bool = false
- command update() { first' = true second' = first }
+system S { first: bool = false; second: bool = false;
+ command update() = { first' = true; second' = first; }
 }
-verify v [depth: 2] { assume { let s = S {} stutter } assert first == second }
+verify v [depth: 2] { assume { let s = S {}; stutter; } assert first == second; }
 ";
     assert_eq!(verify(source, true)["kind"], "checked");
-    let frame = source.replace(" second' = first", "");
+    let frame = source.replace(" second' = first;", "");
     assert_eq!(
         verify(&frame.replace("depth: 2", "depth: 0"), true)["kind"],
         "checked"
@@ -111,8 +111,8 @@ verify v [depth: 2] { assume { let s = S {} stutter } assert first == second }
 #[test]
 fn finite_deadlock_and_stutter_remain_distinct() {
     let source = r"
-system S { done: bool = false command finish() requires not done { done' = true } }
-verify v [depth: 2] { assume { let s = S {} no stutter } assert true }
+system S { done: bool = false; command finish() when not done = { done' = true; } }
+verify v [depth: 2] { assume { let s = S {}; no stutter; } assert true; }
 ";
     for finite in [false, true] {
         let result = verify(source, finite);
@@ -131,20 +131,20 @@ verify v [depth: 2] { assume { let s = S {} no stutter } assert true }
 
 #[test]
 fn explicit_finite_selection_rejects_unsupported_inputs_without_fallback() {
-    let source = r"system S { bad: bool = false command flip() { bad' = not bad } }
-verify v [depth: 2] { assume { let s = S {} stutter } assert true }";
+    let source = r"system S { bad: bool = false; command flip() = { bad' = not bad; } }
+verify v [depth: 2] { assume { let s = S {}; stutter; } assert true; }";
     for unsupported in [
         source
             .replace("bad: bool = false", "bad: int = 0")
             .replace("not bad", "bad + 1"),
         source.replace("assert true", "assert eventually bad"),
-        source.replace("stutter }", "stutter fair S::flip }"),
+        source.replace("stutter; }", "stutter; fair S::flip; }"),
     ] {
         let result = verify(&unsupported, true);
         assert_eq!(result["kind"], "verification_error", "{result}");
         assert_eq!(result["category"], "unsupported", "{result}");
     }
-    let inconsistent = source.replace("stutter }", "stutter false }");
+    let inconsistent = source.replace("stutter; }", "stutter; false; }");
     let result = verify(&inconsistent, true);
     assert_eq!(result["kind"], "verification_error", "{result}");
     assert_eq!(result["category"], "invalid_input", "{result}");

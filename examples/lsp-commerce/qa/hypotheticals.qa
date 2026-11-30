@@ -3,25 +3,25 @@
 load "../src/project.ab"
 
 abide {
-  module CommercePayment
+  module CommercePayment;
 
   entity PaymentIntent {
     action reopen_after_refund()
-      requires status == @Refunded
-    {
-      status' = @Open
+      when status == @Refunded
+    = {
+      status' = @Open;
     }
   }
 }
 
 abide {
-  module CommerceShipment
+  module CommerceShipment;
 
   entity Shipment {
     action mark_returned()
-      requires status == @Delivered
-    {
-      status' = @Returned
+      when status == @Delivered
+    = {
+      status' = @Returned;
     }
   }
 }

@@ -1,12 +1,12 @@
-module SchedulerExternalProofBoundary
-include "../src/project.ab"
-use SchedulerDomain::*
+module SchedulerExternalProofBoundary;
+include "../src/project.ab";
+use SchedulerDomain::*;
 // Deliberately isolated from runnable requirements. `by` registers a trusted
 // claim: it does NOT invoke a Lean/Rocq/Agda checker or validate the file.
 // These paths are placeholders, not shipped proof artifacts.
 axiom reservation_algebra =
   all a: real | all h: real | all c: real | (a - c) + (h + c) == a + h
-  by "not-supplied/reservation.lean"
+  by "not-supplied/reservation.lean";
 theorem external_credit_review =
-  always all j: Job | balanced(j) by "not-supplied/scheduler.agda"
+  always all j: Job | balanced(j) by "not-supplied/scheduler.agda";
 // ADMITTED establishes neither a checked artifact nor a deployment proof.

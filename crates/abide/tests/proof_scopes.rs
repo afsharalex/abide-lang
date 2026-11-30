@@ -5,18 +5,18 @@ use std::process::Command;
 fn cli_verify_preserves_explicit_capacities_with_unequal_stores() {
     let (report, _) = verify_report(
         r"
-module ExactScopes
-entity Cell { ok: bool = true }
-entity Tag { ok: bool = true }
+module ExactScopes;
+entity Cell { ok: bool = true; }
+entity Tag { ok: bool = true; }
 system Registry(cells: Store<Cell>, tags: Store<Tag>) {}
 verify stable [depth: 5] {
   assume {
-    store cells: Cell[1]
-    store tags: Tag[3]
-    let registry = Registry { cells: cells, tags: tags }
-    stutter
+    store cells: Cell[1];
+    store tags: Tag[3];
+    let registry = Registry { cells: cells, tags: tags };
+    stutter;
   }
-  assert always all c: Cell | all d: Cell | c.ok and d.ok
+  assert always all c: Cell | all d: Cell | c.ok and d.ok;
 }
 ",
         &["--unbounded-only"],
@@ -74,11 +74,11 @@ fn verify_report(source: &str, flags: &[&str]) -> (Value, String) {
 fn cli_theorem_reports_exact_finite_entity_scopes() {
     let (report, rendered) = verify_report(
         r"
-module ScopedProof
-entity Cell { ok: bool = true }
-entity Tag { ok: bool = true }
+module ScopedProof;
+entity Cell { ok: bool = true; }
+entity Tag { ok: bool = true; }
 system Registry(cells: Store<Cell>[1], tags: Store<Tag>[3]) {}
-theorem stable for Registry { show always all c: Cell | c.ok }
+theorem stable for Registry { show always all c: Cell | c.ok; }
 ",
         &[],
     );
@@ -113,12 +113,12 @@ theorem stable for Registry { show always all c: Cell | c.ok }
 fn cli_exhaustive_proof_discloses_its_finite_model() {
     let (report, _) = verify_report(
         r"
-module ScopedProof
-entity Cell { ok: bool = true }
+module ScopedProof;
+entity Cell { ok: bool = true; }
 system Registry(cells: Store<Cell>[1]) {}
 verify stable [depth: 1] {
-  assume { store cells: Cell[1] let registry = Registry { cells: cells } stutter }
-  assert always all c: Cell | c.ok
+  assume { store cells: Cell[1]; let registry = Registry { cells: cells }; stutter; }
+  assert always all c: Cell | c.ok;
 }
 ",
         &["--unbounded-only"],
@@ -146,18 +146,18 @@ fn cli_explicit_transition_depth_is_not_widened_by_store_capacity() {
     for depth in [0, 1] {
         let source = format!(
             r"
-module DepthBound
+module DepthBound;
 entity Counter {{
-  value: int = 0
-  action increment() {{ value' = value + 1 }}
+  value: int = 0;
+  action increment() = {{ value' = value + 1; }}
 }}
 system Counters(counters: Store<Counter>) {{
-  command increment() {{ choose c: Counter where true {{ c.increment() }} }}
+  command increment() = {{ choose c: Counter where true {{ c.increment(); }} }}
 }}
 verify shallow [depth: {depth}] {{
-  assume {{ store counters: Counter[4]
-    let sys = Counters {{ counters: counters }} stutter }}
-  assert always all c: Counter | c.value < 2
+  assume {{ store counters: Counter[4];
+    let sys = Counters {{ counters: counters }}; stutter; }}
+  assert always all c: Counter | c.value < 2;
 }}
 "
         );
@@ -176,12 +176,12 @@ fn cli_zero_depth_checks_initial_state_without_requiring_a_successor() {
     for flags in [vec![], vec!["--bounded-only"]] {
         let (report, _) = verify_report(
             r"
-module InitialOnly
-entity Cell { ok: bool = true }
+module InitialOnly;
+entity Cell { ok: bool = true; }
 system Cells(cells: Store<Cell>) {}
 verify initial [depth: 0] {
-  assume { store cells: Cell[4] let sys = Cells { cells: cells } no stutter }
-  assert always all c: Cell | c.ok
+  assume { store cells: Cell[4]; let sys = Cells { cells: cells }; no stutter; }
+  assert always all c: Cell | c.ok;
 }
 ",
             &flags,
@@ -196,20 +196,20 @@ fn cli_ordinary_finite_search_respects_explicit_depth() {
     for depth in [0, 1] {
         let source = format!(
             r"
-module FiniteDepth
-enum Phase = Ready | Armed | Bad
+module FiniteDepth;
+enum Phase = Ready | Armed | Bad;
 entity Cell {{
-  phase: Phase = @Ready
-  action arm() requires phase == @Ready {{ phase' = @Armed }}
-  action fail() requires phase == @Armed {{ phase' = @Bad }}
+  phase: Phase = @Ready;
+  action arm() when phase == @Ready = {{ phase' = @Armed; }}
+  action fail() when phase == @Armed = {{ phase' = @Bad; }}
 }}
 system Cells(cells: Store<Cell>) {{
-  command arm() {{ choose c: Cell where c.phase == @Ready {{ c.arm() }} }}
-  command fail() {{ choose c: Cell where c.phase == @Armed {{ c.fail() }} }}
+  command arm() = {{ choose c: Cell where c.phase == @Ready {{ c.arm(); }} }}
+  command fail() = {{ choose c: Cell where c.phase == @Armed {{ c.fail(); }} }}
 }}
 verify shallow [depth: {depth}] {{
-  assume {{ store cells: Cell[1] let sys = Cells {{ cells: cells }} stutter }}
-  assert always all c: Cell | c.phase != @Bad
+  assume {{ store cells: Cell[1]; let sys = Cells {{ cells: cells }}; stutter; }}
+  assert always all c: Cell | c.phase != @Bad;
 }}
 "
         );

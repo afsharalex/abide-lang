@@ -1,37 +1,37 @@
-module TaskSchedulerProject
-include "domain/job.ab"
-include "domain/worker.ab"
-include "systems/admission.ab"
-include "systems/scheduler.ab"
-include "planning.ab"
-use SchedulerPlanning::*
-use SchedulerDomain::*
-use SchedulerServices::*
+module TaskSchedulerProject;
+include "domain/job.ab";
+include "domain/worker.ab";
+include "systems/admission.ab";
+include "systems/scheduler.ab";
+include "planning.ab";
+use SchedulerPlanning::*;
+use SchedulerDomain::*;
+use SchedulerServices::*;
 
 // A process is orchestration structure, not an assumption that these commands
 // succeed or that other systems cannot interleave. Checks bind systems explicitly.
 proc execute_job(admission: Admission, scheduler: Scheduler, job: Job, worker: Worker) {
-  approve = admission.request(job)
-  reserve = scheduler.dispatch(job, worker)
-  finish = scheduler.complete(job, worker)
-  approve -> reserve -> finish
+  approve = admission.request(job);
+  reserve = scheduler.dispatch(job, worker);
+  finish = scheduler.complete(job, worker);
+  approve -> reserve -> finish;
 }
 
 program TaskScheduler(jobs: Store<Job>[..8], workers: Store<Worker>[..4], policies: Store<QueuePolicy>[..2]) {
-  let admission = Admission { jobs: jobs }
-  let scheduler = Scheduler { jobs: jobs, workers: workers }
-  let planning = Planning { policies: policies }
-  let control = Control { jobs: jobs }
-  use execute_job(admission, scheduler)
+  let admission = Admission { jobs: jobs };
+  let scheduler = Scheduler { jobs: jobs, workers: workers };
+  let planning = Planning { policies: policies };
+  let control = Control { jobs: jobs };
+  use execute_job(admission, scheduler);
   proc retry_job(job: Job, worker: Worker) {
-    fail = scheduler.retry(job, worker)
-    queue = control.requeue(job)
-    approve = admission.request(job)
-    reserve = scheduler.dispatch(job, worker)
-    finish = scheduler.complete(job, worker)
-    queue needs fail.done
-    approve needs queue.done
-    reserve needs approve.done
-    finish needs reserve.done
+    fail = scheduler.retry(job, worker);
+    queue = control.requeue(job);
+    approve = admission.request(job);
+    reserve = scheduler.dispatch(job, worker);
+    finish = scheduler.complete(job, worker);
+    queue needs fail.done;
+    approve needs queue.done;
+    reserve needs approve.done;
+    finish needs reserve.done;
   }
 }

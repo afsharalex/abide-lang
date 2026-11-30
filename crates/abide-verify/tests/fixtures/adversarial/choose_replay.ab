@@ -1,34 +1,34 @@
-module ChooseReplay
+module ChooseReplay;
 
-enum Priority = Low | High
-enum Status = Open | Closed
+enum Priority = Low | High;
+enum Status = Open | Closed;
 
-entity Task { priority: Priority in {@Low, @High} }
+entity Task { priority: Priority in {@Low, @High}; }
 entity Ticket {
-  status: Status = @Open
-  weight: int where $ > 0 and $ < 100
-  action close() requires status == @Open { status' = @Closed }
+  status: Status = @Open;
+  weight: int where $ > 0 and $ < 100;
+  action close() when status == @Open = { status' = @Closed; }
 }
 
 system Tasks(tasks: Store<Task>, tickets: Store<Ticket>) {
-  command create_ticket() { create Ticket {} }
-  command close_ticket() {
-    choose ticket: Ticket where ticket.status == @Open { ticket.close() }
+  command create_ticket() = { create Ticket {} }
+  command close_ticket() = {
+    choose ticket: Ticket where ticket.status == @Open { ticket.close(); }
   }
-  command create_task() requires exists ticket: Ticket | ticket.status == @Closed {
+  command create_task() when exists ticket: Ticket | ticket.status == @Closed = {
     create Task {}
   }
 }
 
 verify close_before_creation [depth: 3] {
   assume {
-    store tasks: Task[0..3]
-    store tickets: Ticket[0..3]
-    let manager = Tasks { tasks: tasks, tickets: tickets }
-    stutter
-    fair Tasks::create_ticket
-    fair Tasks::close_ticket
-    fair Tasks::create_task
+    store tasks: Task[0..3];
+    store tickets: Ticket[0..3];
+    let manager = Tasks { tasks: tasks, tickets: tickets };
+    stutter;
+    fair Tasks::create_ticket;
+    fair Tasks::close_ticket;
+    fair Tasks::create_task;
   }
-  assert always all task: Task | task.priority == @Low
+  assert always all task: Task | task.priority == @Low;
 }

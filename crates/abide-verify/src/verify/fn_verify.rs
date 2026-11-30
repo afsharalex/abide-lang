@@ -2624,11 +2624,12 @@ mod fn_contract_residual_mutation_tests {
     fn function_entry_preserves_nested_enum_domains_without_excluding_variants() {
         let ir = super::super::tests::lower_source_file(
             "enum_domain.ab",
-            "enum Earlier = X | Y\nenum Page = A | B | C\n\
-             struct Cell { page: Page }\n\
-             fn valid(xs: Seq<Cell>): bool requires #xs > 0 ensures result\n\
-             { xs[0].page == @A or xs[0].page == @B or xs[0].page == @C }\n\
-             fn invalid(p: Page): bool requires p == @C ensures result { p == @A }",
+            r"enum Earlier = X | Y;
+enum Page = A | B | C;
+struct Cell { page: Page }
+fn valid(xs: Seq<Cell>): bool requires #xs > 0 ensures result
+{ xs[0].page == @A or xs[0].page == @B or xs[0].page == @C }
+fn invalid(p: Page): bool requires p == @C ensures result { p == @A }",
         );
         let vctx = VerifyContext::from_ir(&ir);
         let defs = defenv::DefEnv::from_ir(&ir);
@@ -2645,10 +2646,10 @@ mod fn_contract_residual_mutation_tests {
     fn modular_countermodels_do_not_claim_concrete_contract_violations() {
         let ir = super::super::tests::lower_source_file(
             "modular_countermodel.ab",
-            "fn countup(n: int): int requires n >= 0 ensures result >= 0 decreases n\n\
-             { if n == 0 { 0 } else { countup(n - 1) + 1 } }\n\
-             fn two(): int ensures result == 2 { countup(2) }\n\
-             fn bad(): int ensures result < 0 { countup(2) }",
+            r"fn countup(n: int): int requires n >= 0 ensures result >= 0 decreases n
+{ if n == 0 { 0 } else { countup(n - 1) + 1 } }
+fn two(): int ensures result == 2 { countup(2) }
+fn bad(): int ensures result < 0 { countup(2) }",
         );
         let vctx = VerifyContext::from_ir(&ir);
         let defs = defenv::DefEnv::from_ir(&ir);
@@ -2677,8 +2678,9 @@ mod fn_contract_residual_mutation_tests {
     fn partial_loop_exit_is_not_a_concrete_counterexample() {
         let ir = super::super::tests::lower_source_file(
             "partial_loop.ab",
-            "fn spins(): int ensures result == 0 { var n = 0\n\
-             while n == 0 invariant n >= 0 { n = n }\n n }",
+            r"fn spins(): int ensures result == 0 { var n = 0;
+while n == 0 invariant n >= 0 { n = n; }
+ n }",
         );
         let vctx = VerifyContext::from_ir(&ir);
         let defs = defenv::DefEnv::from_ir(&ir);
@@ -2692,10 +2694,10 @@ mod fn_contract_residual_mutation_tests {
     fn nested_update_call_preconditions_keep_the_calling_context() {
         let ir = super::super::tests::lower_source_file(
             "nested_updates.ab",
-            "fn put(xs: Seq<int>, i: int, v: int): Seq<int> requires i >= 0 and i < #xs\n\
-             ensures #result == #xs { xs[i := v] }\n\
-             fn retry(xs: Seq<int>, i: int, v: int): Seq<int> requires i >= 0 and i < #xs\n\
-             ensures #result == #xs and result[i] == v { put(put(xs, i, v), i, v) }",
+            r"fn put(xs: Seq<int>, i: int, v: int): Seq<int> requires i >= 0 and i < #xs
+ensures #result == #xs { xs[i := v] }
+fn retry(xs: Seq<int>, i: int, v: int): Seq<int> requires i >= 0 and i < #xs
+ensures #result == #xs and result[i] == v { put(put(xs, i, v), i, v) }",
         );
         let vctx = VerifyContext::from_ir(&ir);
         let defs = defenv::DefEnv::from_ir(&ir);
@@ -2707,9 +2709,9 @@ mod fn_contract_residual_mutation_tests {
     fn map_parameter_enum_domain_excludes_impossible_payloads() {
         let ir = super::super::tests::lower_source_file(
             "map_domain.ab",
-            "enum Page = A | B | C\n\
-             fn valid(m: Map<int, Page>): bool requires Map::has(m, 0) ensures result\n\
-             { m[0] == @A or m[0] == @B or m[0] == @C }",
+            r"enum Page = A | B | C;
+fn valid(m: Map<int, Page>): bool requires Map::has(m, 0) ensures result
+{ m[0] == @A or m[0] == @B or m[0] == @C }",
         );
         let vctx = VerifyContext::from_ir(&ir);
         let defs = defenv::DefEnv::from_ir(&ir);
@@ -2788,9 +2790,9 @@ mod fn_contract_residual_mutation_tests {
     fn unused_actual_argument_retains_its_call_preconditions() {
         let ir = super::super::tests::lower_source_file(
             "unused_argument.ab",
-            "fn put(xs: Seq<int>, i: int): Seq<int> requires i >= 0 and i < #xs { xs[i := 1] }\n\
-             fn ignore(xs: Seq<int>): int { 0 }\n\
-             fn bad(xs: Seq<int>): int ensures result == 0 { ignore(put(xs, #xs)) }",
+            r"fn put(xs: Seq<int>, i: int): Seq<int> requires i >= 0 and i < #xs { xs[i := 1] }
+fn ignore(xs: Seq<int>): int { 0 }
+fn bad(xs: Seq<int>): int ensures result == 0 { ignore(put(xs, #xs)) }",
         );
         let vctx = VerifyContext::from_ir(&ir);
         let defs = defenv::DefEnv::from_ir(&ir);
@@ -2806,8 +2808,8 @@ mod fn_contract_residual_mutation_tests {
     fn eager_argument_is_checked_before_the_callee_branch() {
         let ir = super::super::tests::lower_source_file(
             "branch_argument.ab",
-            "fn select_value(n: int, flag: bool): int { if flag { n } else { 0 } }\n\
-             fn bad(d: int): int requires d == 0 ensures result == 0 { select_value(1 / d, false) }",
+            r"fn select_value(n: int, flag: bool): int { if flag { n } else { 0 } }
+fn bad(d: int): int requires d == 0 ensures result == 0 { select_value(1 / d, false) }",
         );
         let vctx = VerifyContext::from_ir(&ir);
         let defs = defenv::DefEnv::from_ir(&ir);
@@ -3277,9 +3279,9 @@ mod fn_contract_residual_mutation_tests {
     fn recursive_call_sites_keep_lexical_scope_and_current_assignment_values() {
         for body in [
             "if n == 0 { let n = 0 in 0 } else { f(n) }",
-            "if n == 0 { var n = 0\n0 } else { f(n) }",
-            "var k = n - 1\nk = n\nf(k)",
-            "var k = n - 1\nif n > 0 { k = n } else { k = n }\nf(k)",
+            "if n == 0 { var n = 0;\n0 } else { f(n) }",
+            "var k = n - 1;\nk = n;\nf(k)",
+            "var k = n - 1;\nif n > 0 { k = n; } else { k = n; }\nf(k)",
         ] {
             let ir = crate::verify::tests::lower_source_file(
                 "scope.ab",
@@ -3312,7 +3314,12 @@ mod fn_contract_residual_mutation_tests {
 
     #[test]
     fn recursive_call_collection_rejects_unmodeled_loop_effects() {
-        let ir = crate::verify::tests::lower_source_file("loop.ab", "fn f(n: int): int decreases n { var k = n\nwhile k < n invariant k >= 0 decreases n - k { k = k + 1 }\nf(k) }");
+        let ir = crate::verify::tests::lower_source_file(
+            "loop.ab",
+            r"fn f(n: int): int decreases n { var k = n;
+while k < n invariant k >= 0 decreases n - k { k = k + 1; }
+f(k) }",
+        );
         let vctx = VerifyContext::from_ir(&ir);
         let defs = defenv::DefEnv::from_ir(&ir);
         let entry = defs.get("f").unwrap();
@@ -3400,11 +3407,14 @@ mod exact_helper_tests {
     fn proved_imperative_helper_expands_to_exact_value_in_both_environments() {
         let ir = super::super::tests::lower_source_file(
             "exact_helper.ab",
-            "fn increment(n: int): int requires n >= 0 ensures result == n + 1 {\n\
-             var answer = n\n var i = 0\n\
-             while i < 1 invariant i >= 0 and i <= 1 invariant answer == n + i\n\
-             decreases 1 - i { answer = answer + 1\n i = i + 1 }\n answer }\n\
-             fn call(): int { increment(7) }",
+            r"fn increment(n: int): int requires n >= 0 ensures result == n + 1 {
+var answer = n;
+ var i = 0;
+while i < 1 invariant i >= 0 and i <= 1 invariant answer == n + i
+decreases 1 - i { answer = answer + 1;
+ i = i + 1; }
+ answer }
+fn call(): int { increment(7) }",
         );
         let vctx = VerifyContext::from_ir(&ir);
         let defs = defenv::DefEnv::from_ir(&ir);
@@ -3439,22 +3449,40 @@ mod exact_helper_tests {
     fn imperative_helper_expansion_requires_an_exact_total_unconditional_proof() {
         for source in [
             // A bound is not an exact result relation.
-            "fn increment(n: int): int ensures result > n { var answer = n + 1\n answer }",
+            r"fn increment(n: int): int ensures result > n { var answer = n + 1;
+ answer }",
             // The postcondition only holds inside the declared domain.
-            "fn increment(n: int): int requires n >= 0 ensures result == n + 1 { var answer = if n >= 0 { n + 1 } else { 99 }\n answer }",
+            r"fn increment(n: int): int requires n >= 0 ensures result == n + 1 { var answer = if n >= 0 { n + 1 } else { 99 };
+ answer }",
             // Postconditions currently refer to the post-body parameter environment.
-            "fn increment(n: int): int ensures result == n + 1 { n = n + 1\n n + 1 }",
+            r"fn increment(n: int): int ensures result == n + 1 { n = n + 1;
+ n + 1 }",
             // Partial correctness does not establish that this loop returns.
-            "fn increment(n: int): int ensures result == n + 1 { var answer = n\n while true invariant answer == n { answer = answer }\n answer }",
+            r"fn increment(n: int): int ensures result == n + 1 { var answer = n;
+ while true invariant answer == n { answer = answer; }
+ answer }",
             // Admissions are not proof evidence, even with an exact equality.
-            "fn increment(n: int): int ensures result == n + 1 { assume false\n var answer = 99\n answer }",
+            r"fn increment(n: int): int ensures result == n + 1 { assume false;
+ var answer = 99;
+ answer }",
         ] {
             let ir = super::super::tests::lower_source_file(
-                "unsafe_helper.ab", &format!("{source}\nfn call(): int {{ increment(7) }}"),
+                "unsafe_helper.ab",
+                &format!(
+                    r"{source}
+fn call(): int {{ increment(7) }}"
+                ),
             );
             let vctx = VerifyContext::from_ir(&ir);
             let defs = defenv::DefEnv::from_ir(&ir);
-            verify_fn_contracts(&ir, &vctx, &defs, &VerifyConfig::default(), None, &mut |_| {});
+            verify_fn_contracts(
+                &ir,
+                &vctx,
+                &defs,
+                &VerifyConfig::default(),
+                None,
+                &mut |_| {},
+            );
             let original = defenv::DefEnv::from_ir(&ir);
             let call = &defs.get("call").unwrap().body;
             for env in [&defs, &vctx.defs] {

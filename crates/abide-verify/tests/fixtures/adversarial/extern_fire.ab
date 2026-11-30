@@ -1,37 +1,37 @@
-module ExternFire
+module ExternFire;
 
 extern Gateway_mail {
-  command send()
+  command send();
   may send {}
 }
 
 extern Gateway {
-  command mail_send()
+  command mail_send();
   may mail_send {}
 }
 
 system Client {
-  dep Gateway_mail
-  dep Gateway
-  x: int = 0
-  command work() {
-    Gateway_mail::send()
-    x' = 1
+  dep Gateway_mail;
+  dep Gateway;
+  x: int = 0;
+  command work() = {
+    Gateway_mail::send();
+    x' = 1;
   }
-  command blocked() requires false {
-    Gateway::mail_send()
+  command blocked() when false = {
+    Gateway::mail_send();
   }
 }
 
 verify effect_is_reachable [depth: 1] {
-  assume { let client = Client {} stutter }
-  assert always (x == 0)
+  assume { let client = Client {}; stutter; }
+  assert always (x == 0);
 }
 
 verify arguments_are_observed [depth: 1] {
-  assume { let client = Client {} stutter }
+  assume { let client = Client {}; stutter; }
   assert always (
     (x == 1 implies saw Gateway_mail::send())
     and (x == 0 implies not (saw Gateway_mail::send()))
-    and not (saw Gateway::mail_send()))
+    and not (saw Gateway::mail_send()));
 }

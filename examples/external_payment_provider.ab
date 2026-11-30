@@ -1,4 +1,4 @@
-module ExternalPaymentProvider
+module ExternalPaymentProvider;
 
 // Interface + extern boundary example: both authorization outcomes remain possible.
 // Payment is permitted only by the actual returned approval.
@@ -6,65 +6,65 @@ module ExternalPaymentProvider
 //   abide verify examples/external_payment_provider.ab --ic3
 
 interface PaymentProcessor {
-  command authorize(order_id: identity, amount: int) -> string
+  command authorize(order_id: identity, amount: int) -> string;
 }
 
 extern StripeGateway implements PaymentProcessor {
-  command authorize(order_id: identity, amount: int) -> string
+  command authorize(order_id: identity, amount: int) -> string;
 
   may authorize {
-    return "approved"
-    return "declined"
+    return "approved";
+    return "declined";
   }
 }
 
 entity Order {
-  identity id
-  total: int = 10
-  paid: bool = false
-  authorization: string = "none"
+  identity id;
+  total: int = 10;
+  paid: bool = false;
+  authorization: string = "none";
 
   action record_authorization(outcome: string)
-    requires total > 0 {
-    authorization' = outcome
-    paid' = outcome == "approved"
+    when total > 0 = {
+    authorization' = outcome;
+    paid' = outcome == "approved";
   }
 }
 
 system Checkout(orders: Store<Order>) {
-  dep StripeGateway
+  dep StripeGateway;
 
-  command checkout(order: Order) requires order.total > 0 {
-    let outcome = StripeGateway::authorize(order.id, order.total)
-    order.record_authorization(outcome)
+  command checkout(order: Order) when order.total > 0 = {
+    let outcome = StripeGateway::authorize(order.id, order.total);
+    order.record_authorization(outcome);
   }
 }
 
 scene checkout_observes_payment_boundary {
   given {
-    store orders: Order[1]
-    let checkout = Checkout { orders: orders }
-    let order = one Order in orders where order.total > 0
+    store orders: Order[1];
+    let checkout = Checkout { orders: orders };
+    let order = one Order in orders where order.total > 0;
   }
   when {
-    let run = checkout.checkout(order)
+    let run = checkout.checkout(order);
   }
   then {
-    assert saw StripeGateway::authorize(order.id, order.total)
+    assert saw StripeGateway::authorize(order.id, order.total);
   }
 }
 
 verify paid_requires_approval [depth: 2] {
-  assume { store orders: Order[1] let checkout = Checkout { orders: orders } }
-  assert always all o: Order | o.paid implies o.authorization == "approved"
+  assume { store orders: Order[1]; let checkout = Checkout { orders: orders }; }
+  assert always all o: Order | o.paid implies o.authorization == "approved";
 }
 scene approved_payment {
-  given { store orders: Order[1] let checkout = Checkout { orders: orders } let order = one Order in orders }
-  when { checkout.checkout(order) }
-  then { assert order.paid and order.authorization == "approved" }
+  given { store orders: Order[1]; let checkout = Checkout { orders: orders }; let order = one Order in orders; }
+  when { checkout.checkout(order); }
+  then { assert order.paid and order.authorization == "approved"; }
 }
 scene declined_payment {
-  given { store orders: Order[1] let checkout = Checkout { orders: orders } let order = one Order in orders }
-  when { checkout.checkout(order) }
-  then { assert not order.paid and order.authorization == "declined" }
+  given { store orders: Order[1]; let checkout = Checkout { orders: orders }; let order = one Order in orders; }
+  when { checkout.checkout(order); }
+  then { assert not order.paid and order.authorization == "declined"; }
 }

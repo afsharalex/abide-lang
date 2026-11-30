@@ -1,51 +1,51 @@
-module ImperativeCalls
+module ImperativeCalls;
 
 fn positive(n: int): int requires n > 0 ensures result == n { n }
 
 fn after_loop(): int ensures result > 0 {
-  var n = 0
+  var n = 0;
   while n < 1
     invariant n >= 0 and n <= 1
     decreases 1 - n
-  { n = n + 1 }
+  { n = n + 1; }
   positive(n)
 }
 
 fn invalid_initializer(): int ensures result == 0 {
-  var n = positive(0)
+  var n = positive(0);
   n
 }
 
 fn invalid_assignment(): int ensures result == 0 {
-  var n = 1
-  n = positive(0)
+  var n = 1;
+  n = positive(0);
   n
 }
 
 fn invalid_loop_call(): int ensures result == 1 {
-  var n = 0
+  var n = 0;
   while n < 1 invariant n >= 0 and n <= 1 decreases 1 - n {
-    positive(0)
-    n = n + 1
+    positive(0);
+    n = n + 1;
   }
   n
 }
 
 fn mutated_parameter(n: int): int requires n > 0 ensures result == 0 {
-  n = 0
+  n = 0;
   positive(n)
 }
 
 fn guarded_branch(flag: bool): int ensures result > 0 {
-  var n = 0
-  if flag { n = 1 } else { n = 2 }
+  var n = 0;
+  if flag { n = 1; } else { n = 2; }
   positive(n)
 }
 
 fn stopped(n: int): bool requires n > 0 ensures not result { false }
 
 fn invalid_loop_condition(): int ensures result == 0 {
-  var n = 0
-  while stopped(0) invariant n == 0 decreases 1 { n = 0 }
+  var n = 0;
+  while stopped(0) invariant n == 0 decreases 1 { n = 0; }
   n
 }

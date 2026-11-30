@@ -1335,7 +1335,7 @@ mod tests {
     #[test]
     fn cursor_context_classifies_representative_abide_positions() {
         assert_eq!(
-            classify_abide_cursor("module Commerce", "module Commerce".len()),
+            classify_abide_cursor("module Commerce;", "module Commerce;".len()),
             AbideCursorContext::ModuleDecl
         );
         assert_eq!(
@@ -1366,7 +1366,9 @@ mod tests {
 
     #[test]
     fn cursor_context_classifies_multiline_blocks_contracts_and_bodies() {
-        let entity = "entity Order {\n  status: int\n  ";
+        let entity = r"entity Order {
+  status: int
+  ";
         assert_eq!(
             classify_abide_cursor(entity, entity.len()),
             AbideCursorContext::EntityBody {
@@ -1374,7 +1376,8 @@ mod tests {
             }
         );
 
-        let system = "system Storefront {\n  command ";
+        let system = r"system Storefront {
+  command ";
         assert_eq!(
             classify_abide_cursor(system, system.len()),
             AbideCursorContext::SystemBody {
@@ -1382,7 +1385,8 @@ mod tests {
             }
         );
 
-        let interface = "interface PaymentProcessor {\n  command ";
+        let interface = r"interface PaymentProcessor {
+  command ";
         assert_eq!(
             classify_abide_cursor(interface, interface.len()),
             AbideCursorContext::InterfaceBody {
@@ -1390,7 +1394,8 @@ mod tests {
             }
         );
 
-        let program = "program Publishing {\n  proc ";
+        let program = r"program Publishing {
+  proc ";
         assert_eq!(
             classify_abide_cursor(program, program.len()),
             AbideCursorContext::ProgramBody {
@@ -1398,13 +1403,15 @@ mod tests {
             }
         );
 
-        let fn_contract = "fn total(x: int): int\n  req";
+        let fn_contract = r"fn total(x: int): int
+  req";
         assert_eq!(
             classify_abide_cursor(fn_contract, fn_contract.len()),
             AbideCursorContext::FunctionContract
         );
 
-        let fn_body = "fn total(x: int): int {\n  x";
+        let fn_body = r"fn total(x: int): int {
+  x";
         assert_eq!(
             classify_abide_cursor(fn_body, fn_body.len()),
             AbideCursorContext::FunctionBody {
@@ -1412,13 +1419,17 @@ mod tests {
             }
         );
 
-        let action_contract = "entity Order {\n  action submit()\n    req";
+        let action_contract = r"entity Order {
+  action submit()
+    req";
         assert_eq!(
             classify_abide_cursor(action_contract, action_contract.len()),
             AbideCursorContext::ActionContract
         );
 
-        let action_body = "entity Order {\n  action submit() {\n    status'";
+        let action_body = r"entity Order {
+  action submit() {
+    status'";
         assert_eq!(
             classify_abide_cursor(action_body, action_body.len()),
             AbideCursorContext::ActionBody {
@@ -1426,13 +1437,17 @@ mod tests {
             }
         );
 
-        let command_contract = "system Storefront {\n  command checkout()\n    req";
+        let command_contract = r"system Storefront {
+  command checkout()
+    req";
         assert_eq!(
             classify_abide_cursor(command_contract, command_contract.len()),
             AbideCursorContext::CommandContract
         );
 
-        let command_body = "system Storefront {\n  command checkout() {\n    true";
+        let command_body = r"system Storefront {
+  command checkout() {
+    true";
         assert_eq!(
             classify_abide_cursor(command_body, command_body.len()),
             AbideCursorContext::CommandBody {
@@ -1440,13 +1455,17 @@ mod tests {
             }
         );
 
-        let proc_contract = "program Publishing {\n  proc release()\n    req";
+        let proc_contract = r"program Publishing {
+  proc release()
+    req";
         assert_eq!(
             classify_abide_cursor(proc_contract, proc_contract.len()),
             AbideCursorContext::ProcContract
         );
 
-        let proc_body = "program Publishing {\n  proc release() {\n    submit";
+        let proc_body = r"program Publishing {
+  proc release() {
+    submit";
         assert_eq!(
             classify_abide_cursor(proc_body, proc_body.len()),
             AbideCursorContext::ProcBody {
@@ -1478,7 +1497,13 @@ mod tests {
             QaCursorContext::None
         );
 
-        let qa_source = "ask entities\nabide {\n  entity Ticket {\n    status: int\n  }\n}\n";
+        let qa_source = r"ask entities
+abide {
+  entity Ticket {
+    status: int;
+  }
+}
+";
         assert_eq!(classify_qa_cursor(qa_source, 0), QaCursorContext::Command);
         assert_eq!(
             classify_qa_cursor(qa_source, qa_source.len()),
@@ -1500,7 +1525,7 @@ mod tests {
         assert!(!is_word_boundary('_'));
         assert!(!is_word_boundary('a'));
         assert!(is_word_boundary(' '));
-        assert!(starts_with_keyword("module Commerce", "module"));
+        assert!(starts_with_keyword("module Commerce;", "module"));
         assert!(!starts_with_keyword("module_name Commerce", "module"));
         assert!(!starts_with_keyword("moduleName Commerce", "module"));
 
@@ -1509,29 +1534,36 @@ mod tests {
         assert_eq!(block_depth(opening, opening_brace), 0);
         assert_eq!(block_depth(opening, opening.len()), 1);
 
-        let string_brace = "entity Order {\n  note: string = \"{\"";
+        let string_brace = r#"entity Order {
+  note: string = "{""#;
         assert_eq!(block_depth(string_brace, string_brace.len()), 1);
 
-        let escaped_quote_and_brace =
-            "entity Order {\n  note: string = \"\\\" brace { still string\"\n}";
+        let escaped_quote_and_brace = r#"entity Order {
+  note: string = "\" brace { still string"
+}"#;
         assert_eq!(
             block_depth(escaped_quote_and_brace, escaped_quote_and_brace.len()),
             0
         );
 
-        let non_decl_nested = "entity Order {\n  if ready {";
+        let non_decl_nested = r"entity Order {
+  if ready {";
         assert_eq!(
             classify_abide_cursor(non_decl_nested, non_decl_nested.len()),
             AbideCursorContext::General
         );
 
-        let non_decl_after_close = "entity Order {\n  action submit() { true }\n  if ready {";
+        let non_decl_after_close = r"entity Order {
+  action submit() { true }
+  if ready {";
         assert_eq!(
             classify_abide_cursor(non_decl_after_close, non_decl_after_close.len()),
             AbideCursorContext::General
         );
 
-        let closed_nested = "entity Order {\n  action submit() { true }\n  status";
+        let closed_nested = r"entity Order {
+  action submit() { true }
+  status";
         assert_eq!(
             classify_abide_cursor(closed_nested, closed_nested.len()),
             AbideCursorContext::EntityBody {
@@ -1545,7 +1577,9 @@ mod tests {
         let mut workspace = CompilerWorkspace::with_root_dir("/tmp");
         let root_id = workspace.set_file_source(
             "spec.ab",
-            "enum Status = Pending | Done\nentity Order { status: Status action submit() { true } }\nsystem Billing { command charge() query ready() = true }",
+            r"enum Status = Pending | Done;
+entity Order { status: Status; action submit() = { true; } }
+system Billing { command charge(); query ready() = true; }",
         );
 
         let index = build_workspace_index(&mut workspace).expect("index");
@@ -1587,18 +1621,19 @@ mod tests {
         let mut workspace = CompilerWorkspace::with_root_dir("/tmp");
         workspace.set_file_source(
             "spec.ab",
-            "include \"shared.ab\"\n\
-             interface PaymentProcessor {\n\
-               command authorize(order_id: identity, amount: int) -> string\n\
-             }\n\
-             proc release(editorial: Editorial) {\n\
-               submit = editorial.submit_pending()\n\
-             }\n\
-             program Publishing {\n\
-               proc fulfill(billing: Billing) {\n\
-                 charge = billing.charge()\n\
-               }\n\
-             }\n",
+            r#"include "shared.ab";
+interface PaymentProcessor {
+command authorize(order_id: identity, amount: int) -> string;
+}
+proc release(editorial: Editorial) {
+submit = editorial.submit_pending();
+}
+program Publishing {
+proc fulfill(billing: Billing) {
+charge = billing.charge();
+}
+}
+"#,
         );
 
         let index = build_workspace_index(&mut workspace).expect("index");
@@ -1674,17 +1709,19 @@ mod tests {
         let mut workspace = CompilerWorkspace::with_root_dir("/tmp");
         workspace.set_file_source(
             "inventory.ab",
-            "module Inventory\n\
-             enum StockStatus = InStock | Backorder\n\
-             entity StockItem { sku: int action reserve() { true } }\n\
-             fn internal_discount(): int { 0 }\n",
+            r"module Inventory;
+enum StockStatus = InStock | Backorder;
+entity StockItem { sku: int; action reserve() = { true; } }
+fn internal_discount(): int { 0 }
+",
         );
         let storefront_id = workspace.set_file_source(
             "storefront.ab",
-            "module Storefront\n\
-             use Inventory::*\n\
-             use Inventory::StockItem as Item\n\
-             entity Cart { item: Item }\n",
+            r"module Storefront;
+use Inventory::*;
+use Inventory::StockItem as Item;
+entity Cart { item: Item; }
+",
         );
 
         let index = build_workspace_index(&mut workspace).expect("index");
@@ -2075,7 +2112,9 @@ mod tests {
 
     #[test]
     fn name_span_and_symbol_detail_are_scoped_to_decl_span() {
-        let source = "fn first(): int { 0 }\nfn second(): int { 1 }\n";
+        let source = r"fn first(): int { 0 }
+fn second(): int { 1 }
+";
         let tokens = driver::lex_source(source).expect("tokens");
         let second_decl_start = source.find("fn second").expect("second declaration");
         let second_start = source.find("second").expect("second fn");
@@ -2095,8 +2134,10 @@ mod tests {
             "fn second(): int { 1 }"
         );
 
-        let interface_source =
-            "interface PaymentProcessor {\n  command authorize(order_id: identity) -> string\n}\n";
+        let interface_source = r"interface PaymentProcessor {
+  command authorize(order_id: identity) -> string;
+}
+";
         let interface_tokens = driver::lex_source(interface_source).expect("tokens");
         let command_start = interface_source
             .find("command authorize")
@@ -2126,14 +2167,16 @@ mod tests {
         let mut workspace = CompilerWorkspace::with_root_dir("/tmp");
         workspace.set_file_source(
             "inventory.ab",
-            "module Inventory\n\
-             entity StockItem { sku: int }\n",
+            r"module Inventory;
+entity StockItem { sku: int; }
+",
         );
         workspace.set_file_source(
             "storefront.ab",
-            "module Storefront\n\
-             use Inventory::StockItem\n\
-             entity Cart { item: StockItem }\n",
+            r"module Storefront;
+use Inventory::StockItem;
+entity Cart { item: StockItem; }
+",
         );
 
         let index = build_workspace_index(&mut workspace).expect("index");

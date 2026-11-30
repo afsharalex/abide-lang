@@ -1,0 +1,26 @@
+//! Operation categories shared by syntax, checked interfaces and IR.
+use serde::{Deserialize, Serialize};
+
+/// An atomic relation or a resumable process, never inferred from punctuation
+/// inside the body. Pure functions and queries do not have this category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OperationBodyKind {
+    Atomic,
+    Process,
+}
+
+impl OperationBodyKind {
+    /// Admission for consumers that implement atomic relations only and do not
+    /// yet check operation caller contracts. Never treat a contract as a guard.
+    pub fn require_atomic(self, has_caller_contracts: bool) -> Result<(), String> {
+        if self == Self::Process {
+            return Err(
+                "interleavable process bodies are not supported by this atomic route".to_owned(),
+            );
+        }
+        if has_caller_contracts {
+            return Err("operation caller contracts are not supported by this route".to_owned());
+        }
+        Ok(())
+    }
+}

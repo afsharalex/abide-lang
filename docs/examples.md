@@ -73,11 +73,11 @@ Highlights:
 ```abide
 system Orders(orders: Store<Order>) {
   query payable(order: Order) =
-    order.status == @Pending and order.total > 0
+    order.status == @Pending and order.total > 0;
 
-  command confirm_order(order_id: identity) {
+  command confirm_order(order_id: identity) = {
     choose order: Order where order.id == order_id and order.status == @Pending and order.total > 0 {
-      order.confirm()
+      order.confirm();
     }
   }
 }
@@ -96,9 +96,9 @@ Highlights:
 ```abide
 system Banking(accounts: Store<Account>) {
   command deposit(account_id: identity, amount: real)
-    requires amount > 0 {
+    when amount > 0 = {
     choose a: Account where a.id == account_id {
-      a.deposit(amount)
+      a.deposit(amount);
     }
   }
 }
@@ -115,10 +115,10 @@ Highlights:
 
 ```abide
 system Billing(orders: Store<Order>, intents: Store<PaymentIntent>) {
-  command process_payment(intent_id: identity) {
+  command process_payment(intent_id: identity) = {
     choose p: PaymentIntent where p.id == intent_id {
-      p.capture()
-      Commerce::confirm_payment(p.order_id)
+      p.capture();
+      Commerce::confirm_payment(p.order_id);
     }
   }
 }
@@ -149,17 +149,17 @@ Highlights:
 
 ```abide
 proc release(editorial: Editorial) {
-  submit = editorial.submit_pending()
-  approve = editorial.approve_pending()
-  publish = editorial.publish_pending()
+  submit = editorial.submit_pending();
+  approve = editorial.approve_pending();
+  publish = editorial.publish_pending();
 
-  approve needs submit
-  publish needs approve
+  approve needs submit;
+  publish needs approve;
 }
 
 program Publishing(documents: Store<Document>[..4]) {
-  let editorial = Editorial { documents: documents }
-  use release(editorial)
+  let editorial = Editorial { documents: documents };
+  use release(editorial);
 }
 ```
 
@@ -174,10 +174,10 @@ Highlights:
 - explicit binder type annotations when desired
 
 ```abide
-assert { x * 2 | x in Set(1, 2, 3) where x > 1 } == Set(4, 6)
+assert { x * 2 | x in Set(1, 2, 3) where x > 1 } == Set(4, 6);
 
 assert { amount | amount in Seq(10.0, 25.0, 50.0) where amount >= 25.0 }
-  == Set(25.0, 50.0)
+  == Set(25.0, 50.0);
 ```
 
 The finite comprehension examples (`collections.ab`, `map_comprehensions.ab`)
@@ -257,15 +257,15 @@ Highlights:
 
 ```abide
 interface PaymentProcessor {
-  command authorize(order_id: identity, amount: int) -> string
+  command authorize(order_id: identity, amount: int) -> string;
 }
 
 extern StripeGateway implements PaymentProcessor {
-  command authorize(order_id: identity, amount: int) -> string
+  command authorize(order_id: identity, amount: int) -> string;
 
   may authorize {
-    return "approved"
-    return "declined"
+    return "approved";
+    return "declined";
   }
 }
 ```

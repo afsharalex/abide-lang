@@ -43,22 +43,17 @@ fn growing_counter(entity: bool, constrained: bool, property_holds: bool) -> IRP
     let (declarations, population, property) = if entity {
         (
             format!(
-                "entity Counter {{ value: int {initialization} }}
-                 system Inc(counters: Store<Counter>) {{
-                   command inc(c: Counter) {{ c.value' = c.value + 1 }}
-                 }}"
+                "entity Counter {{ value: int {initialization}; }}\n                 system Inc(counters: Store<Counter>) {{\n                   command inc(c: Counter) = {{ c.value' = c.value + 1; }}\n                 }}"
             ),
-            "store counters: Counter[1..1] let inc = Inc { counters: counters }",
+            "store counters: Counter[1..1]; let inc = Inc { counters: counters };",
             "all c: Counter | c.value >= 0",
         )
     } else {
         (
             format!(
-                "system Inc {{ value: int {initialization}
-                   command inc() {{ value' = value + 1 }}
-                 }}"
+                "system Inc {{ value: int {initialization};\n                   command inc() = {{ value' = value + 1; }}\n                 }}"
             ),
-            "let inc = Inc {}",
+            "let inc = Inc {};",
             "value >= 0",
         )
     };
@@ -70,11 +65,7 @@ fn growing_counter(entity: bool, constrained: bool, property_holds: bool) -> IRP
     lower_source_file(
         "growing_counter.ab",
         &format!(
-            "module T\n{declarations}\n
-             verify nonnegative [depth: 3] {{
-               assume {{ {population} stutter }}
-               assert always ({property})
-             }}"
+            "module T;\n{declarations}\n\n             verify nonnegative [depth: 3] {{\n               assume {{ {population} stutter; }}\n               assert always ({property});\n             }}"
         ),
     )
 }

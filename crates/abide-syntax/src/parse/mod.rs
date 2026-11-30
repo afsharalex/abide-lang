@@ -285,6 +285,7 @@ pub struct Parser {
     /// Current expression recursion depth, used to bound structural nesting
     /// (see [`MAX_EXPR_DEPTH`]).
     expr_depth: usize,
+    operation_header: bool,
 }
 
 impl Parser {
@@ -297,10 +298,71 @@ impl Parser {
             recovering: false,
             no_in: false,
             expr_depth: 0,
+            operation_header: false,
         }
     }
 
     // ── Helpers ──────────────────────────────────────────────────────
+
+    /// Required terminator; anchor a missing token at the insertion point.
+    fn terminator(&mut self) -> Result<Span, ParseError> {
+        if let Some(span) = self.eat(&Token::Semi) {
+            return Ok(span);
+        }
+        let end = self.prev_span().end;
+        let span = Span { start: end, end };
+        let error = ParseError::expected_with_help(
+            "`;`",
+            &self
+                .peek()
+                .map_or("end of input".to_owned(), |t| format!("`{t}`")),
+            span,
+            "terminate this statement with `;`; complete blocks and value tails are the exceptions",
+        );
+        if self.recovering {
+            // The statement was already consumed. Retain it and report the
+            // missing delimiter without swallowing the next statement/token.
+            self.push_recovery_error(error);
+            Ok(span)
+        } else {
+            Err(error)
+        }
+    }
+
+    fn operation_contracts(&mut self) -> Result<(Vec<Expr>, Vec<Contract>), ParseError> {
+        let previous = self.operation_header;
+        self.operation_header = true;
+        let result = (|| {
+            let mut guards = Vec::new();
+            let mut contracts = Vec::new();
+            loop {
+                if self.eat(&Token::When).is_some() {
+                    guards.push(self.expr()?);
+                } else {
+                    let clauses = self.contracts()?;
+                    if clauses.is_empty() {
+                        break;
+                    }
+                    contracts.extend(clauses);
+                }
+            }
+            Ok((guards, contracts))
+        })();
+        self.operation_header = previous;
+        result
+    }
+
+    fn operation_body_start(
+        &mut self,
+    ) -> Result<(crate::ast::OperationBodyKind, Span), ParseError> {
+        let kind = if self.eat(&Token::Eq).is_some() {
+            crate::ast::OperationBodyKind::Atomic
+        } else {
+            crate::ast::OperationBodyKind::Process
+        };
+        let span = self.expect(&Token::LBrace)?;
+        Ok((kind, span))
+    }
 
     fn peek(&self) -> Option<&Token> {
         self.tokens.get(self.pos).map(|(t, _)| t)
@@ -689,9 +751,15 @@ impl Parser {
     // ── Module / Include / Use ──────────────────────────────────────
 
     fn module_decl(&mut self) -> Result<ModuleDecl, ParseError> {
+        let item = self.module_decl_contents()?;
+        self.terminator()?;
+        Ok(item)
+    }
+
+    fn module_decl_contents(&mut self) -> Result<ModuleDecl, ParseError> {
         let start = self.expect(&Token::Module)?;
         let (name, end) = self.expect_name()?;
-        let end = self.eat(&Token::Semi).unwrap_or(end);
+
         Ok(ModuleDecl {
             name,
             span: start.merge(end),
@@ -699,6 +767,12 @@ impl Parser {
     }
 
     fn include_decl(&mut self) -> Result<IncludeDecl, ParseError> {
+        let item = self.include_decl_contents()?;
+        self.terminator()?;
+        Ok(item)
+    }
+
+    fn include_decl_contents(&mut self) -> Result<IncludeDecl, ParseError> {
         let start = self.expect(&Token::Include)?;
         let (path, end) = self.expect_string()?;
         Ok(IncludeDecl {
@@ -708,6 +782,12 @@ impl Parser {
     }
 
     fn use_decl(&mut self) -> Result<UseDecl, ParseError> {
+        let item = self.use_decl_contents()?;
+        self.terminator()?;
+        Ok(item)
+    }
+
+    fn use_decl_contents(&mut self) -> Result<UseDecl, ParseError> {
         let start = self.expect(&Token::Use)?;
         let (module, _) = self.expect_name()?;
         self.expect(&Token::ColonColon)?;
@@ -764,6 +844,12 @@ impl Parser {
     // ── Constants and Functions ───────────────────────────────────────
 
     fn const_decl(&mut self) -> Result<ConstDecl, ParseError> {
+        let item = self.const_decl_contents()?;
+        self.terminator()?;
+        Ok(item)
+    }
+
+    fn const_decl_contents(&mut self) -> Result<ConstDecl, ParseError> {
         let start = self.expect(&Token::Const)?;
         let (name, _) = self.expect_name()?;
         self.expect(&Token::Eq)?;
@@ -790,10 +876,12 @@ impl Parser {
         // = expr (pure, no contracts or contracts allowed)
         // { body } (imperative form with blocks, consistent with action/event)
         let body = if matches!(self.peek(), Some(Token::LBrace)) {
-            self.parse_block()?
+            self.parse_value_block(true)?
         } else {
             self.expect(&Token::Eq)?;
-            self.expr()?
+            let expr = self.expr()?;
+            self.terminator()?;
+            expr
         };
         Ok(FnDecl {
             span: start.merge(body.span),
@@ -853,6 +941,7 @@ impl Parser {
                 let start = self.cur_span();
                 self.advance();
                 let (name, end) = self.expect_name()?;
+                self.terminator()?;
                 Ok(EntityItem::Field(FieldDecl {
                     is_identity: true,
                     name,
@@ -928,6 +1017,12 @@ impl Parser {
     /// and block form (`derived x = { let t = a; t + b }`) for free.
     /// `` permits both.
     fn derived_decl(&mut self) -> Result<DerivedDecl, ParseError> {
+        let item = self.derived_decl_contents()?;
+        self.terminator()?;
+        Ok(item)
+    }
+
+    fn derived_decl_contents(&mut self) -> Result<DerivedDecl, ParseError> {
         let start = self.expect(&Token::Derived)?;
         let (name, _) = self.expect_name()?;
         self.expect(&Token::Eq)?;
@@ -980,6 +1075,7 @@ impl Parser {
                     row_end = next_span;
                 }
             }
+            self.terminator()?;
             rows.push(FsmRow {
                 from,
                 targets,
@@ -995,6 +1091,12 @@ impl Parser {
     }
 
     fn field_decl(&mut self) -> Result<FieldDecl, ParseError> {
+        let item = self.field_decl_contents()?;
+        self.terminator()?;
+        Ok(item)
+    }
+
+    fn field_decl_contents(&mut self) -> Result<FieldDecl, ParseError> {
         let start = self.cur_span();
         let (name, _) = self.expect_name()?;
         self.expect(&Token::Colon)?;
@@ -1052,20 +1154,34 @@ impl Parser {
         let params = self.comma_sep(&Token::RParen, Parser::param)?;
         self.expect(&Token::RParen)?;
 
-        let contracts = self.contracts()?;
+        let (guards, contracts) = self.operation_contracts()?;
+        for contract in &contracts {
+            if let Contract::Decreases { span, .. } | Contract::Invariant { span, .. } = contract {
+                return Err(ParseError::general(
+                    "this entity action contract clause is not yet supported",
+                    *span,
+                ));
+            }
+        }
 
-        self.expect(&Token::LBrace)?;
+        let (body_kind, body_span) = self.operation_body_start()?;
         let mut body = Vec::new();
         while !matches!(self.peek(), Some(Token::RBrace)) {
-            while self.eat(&Token::Semi).is_some() {}
-            if matches!(self.peek(), Some(Token::RBrace)) {
-                break;
+            let expr = self.expr()?;
+            if !matches!(
+                expr.kind,
+                ExprKind::IfElse { .. } | ExprKind::Match(..) | ExprKind::While { .. }
+            ) {
+                self.terminator()?;
             }
-            body.push(self.expr()?);
+            body.push(expr);
         }
         let end = self.expect(&Token::RBrace)?;
 
         Ok(EntityAction {
+            body_kind,
+            body_span,
+            guards,
             name,
             ref_params,
             params,
@@ -1151,11 +1267,29 @@ impl Parser {
     // ── Imperative blocks (fn body) ─────────────────────────────────
 
     fn parse_block(&mut self) -> Result<Expr, ParseError> {
+        self.parse_value_block(false)
+    }
+
+    fn parse_value_block(&mut self, terminal_return: bool) -> Result<Expr, ParseError> {
         let start = self.expect(&Token::LBrace)?;
         let mut items = Vec::new();
+        let mut discarded = false;
         while !matches!(self.peek(), Some(Token::RBrace) | None) {
-            match self.block_item() {
-                Ok(item) => items.push(item),
+            if self.peek() == Some(&Token::Return) {
+                if !terminal_return {
+                    return Err(ParseError::general(
+                        "early or nested function returns are not yet supported",
+                        self.cur_span(),
+                    ));
+                }
+                self.advance();
+                items.push(self.expr()?);
+                self.terminator()?;
+                discarded = false;
+                break;
+            }
+            let mut item = match self.block_item() {
+                Ok(item) => item,
                 Err(err) if self.recovering => {
                     self.push_recovery_error(err);
                     let node = self.recover_to_block_item();
@@ -1163,18 +1297,53 @@ impl Parser {
                         span: node.span,
                         kind: ExprKind::Error(node),
                     });
+                    continue;
                 }
                 Err(err) => return Err(err),
+            };
+            let complete_block = matches!(
+                item.kind,
+                ExprKind::While { .. } | ExprKind::IfElse { .. } | ExprKind::Match(..)
+            );
+            let needs_terminator = matches!(item.kind, ExprKind::VarDecl { .. })
+                || matches!(&item.kind, ExprKind::Assign(..));
+            discarded = false;
+            if complete_block {
+                // Complete controls used as statements discard their results.
+                // A final exhaustive conditional/match may still produce a value.
+                if !matches!(self.peek(), Some(Token::RBrace))
+                    || matches!(
+                        item.kind,
+                        ExprKind::While { .. }
+                            | ExprKind::IfElse {
+                                else_body: None,
+                                ..
+                            }
+                    )
+                {
+                    Self::discard_block_value(&mut item);
+                }
+            } else if self.eat(&Token::Semi).is_some() {
+                discarded = true;
+            } else if needs_terminator || !matches!(self.peek(), Some(Token::RBrace)) {
+                self.terminator()?;
+                discarded = true;
             }
-            while self.eat(&Token::Semi).is_some() {}
+            items.push(item);
         }
         let end = self.expect(&Token::RBrace)?;
         let span = start.merge(end);
-        // Single-expression block: unwrap to avoid unnecessary Block wrapper
+        if discarded || items.is_empty() {
+            // Unit is the empty tuple, not an admitted/sorry value. Keeping it
+            // explicit prevents the discarded expression becoming the result.
+            items.push(Expr {
+                kind: ExprKind::TupleLit(Vec::new()),
+                span: end,
+            });
+        }
         if items.len() == 1 && !matches!(items[0].kind, ExprKind::VarDecl { .. }) {
-            let item = items.into_iter().next().unwrap();
             return Ok(Expr {
-                kind: item.kind,
+                kind: items.remove(0).kind,
                 span,
             });
         }
@@ -1182,6 +1351,47 @@ impl Parser {
             kind: ExprKind::Block(items),
             span,
         })
+    }
+
+    /// Make an unused control/block result explicit without dropping any
+    /// expression, side effect, definedness check, or contract obligation.
+    fn discard_block_value(expr: &mut Expr) {
+        let unit = || Expr {
+            kind: ExprKind::TupleLit(Vec::new()),
+            span: expr.span,
+        };
+        match &mut expr.kind {
+            ExprKind::IfElse {
+                then_body,
+                else_body,
+                ..
+            } => {
+                Self::discard_block_value(then_body);
+                if let Some(body) = else_body {
+                    Self::discard_block_value(body);
+                } else {
+                    *else_body = Some(Box::new(unit()));
+                }
+            }
+            ExprKind::Match(_, arms) => {
+                for arm in arms {
+                    Self::discard_block_value(&mut arm.body);
+                }
+            }
+            ExprKind::Block(items) => {
+                if let Some(last) = items.last_mut() {
+                    Self::discard_block_value(last);
+                } else {
+                    items.push(unit());
+                }
+            }
+            ExprKind::TupleLit(items) if items.is_empty() => {}
+            _ => {
+                let unit = unit();
+                let value = std::mem::replace(expr, unit.clone());
+                expr.kind = ExprKind::Block(vec![value, unit]);
+            }
+        }
     }
 
     fn block_item(&mut self) -> Result<Expr, ParseError> {
@@ -1217,7 +1427,8 @@ impl Parser {
         let start = self.expect(&Token::While)?;
         let cond = self.expr()?;
         let contracts = self.contracts()?;
-        let body = self.parse_block()?;
+        let mut body = self.parse_block()?;
+        Self::discard_block_value(&mut body);
         let end = body.span;
         Ok(Expr {
             kind: ExprKind::While {
@@ -1257,6 +1468,12 @@ impl Parser {
     // ── Predicates and Properties ────────────────────────────────────
 
     fn pred_decl(&mut self) -> Result<PredDecl, ParseError> {
+        let item = self.pred_decl_contents()?;
+        self.terminator()?;
+        Ok(item)
+    }
+
+    fn pred_decl_contents(&mut self) -> Result<PredDecl, ParseError> {
         let start = self.expect(&Token::Pred)?;
         let (name, _) = self.expect_name()?;
         self.expect(&Token::LParen)?;
@@ -1274,6 +1491,12 @@ impl Parser {
     }
 
     fn prop_decl(&mut self) -> Result<PropDecl, ParseError> {
+        let item = self.prop_decl_contents()?;
+        self.terminator()?;
+        Ok(item)
+    }
+
+    fn prop_decl_contents(&mut self) -> Result<PropDecl, ParseError> {
         let start = self.expect(&Token::Prop)?;
         let (name, _) = self.expect_name()?;
 
@@ -1335,7 +1558,6 @@ impl Parser {
         let mut saw_no_stutter = false;
         while !matches!(self.peek(), Some(Token::RBrace)) {
             // Skip optional `;` separators between items.
-            while self.eat(&Token::Semi).is_some() {}
             if matches!(self.peek(), Some(Token::RBrace)) {
                 break;
             }
@@ -1384,9 +1606,9 @@ impl Parser {
                 }
                 None => return Err(ParseError::eof(self.cur_span())),
             };
+            self.terminator()?;
             items.push(item);
             // Allow `;` after each item.
-            while self.eat(&Token::Semi).is_some() {}
         }
         if saw_stutter && saw_no_stutter {
             return Err(ParseError::expected_with_help(
@@ -1600,6 +1822,7 @@ impl Parser {
                 Some(Token::Assert) => {
                     self.advance();
                     asserts.push(self.expr()?);
+                    self.terminator()?;
                 }
                 Some(tok) => {
                     return Err(ParseError::expected_with_help(
@@ -1635,7 +1858,7 @@ impl Parser {
             } else {
                 None
             };
-            let end = body_expr.span;
+            let end = self.terminator()?;
             return Ok(TheoremDecl {
                 name,
                 systems: vec![],
@@ -1679,6 +1902,7 @@ impl Parser {
                 Some(Token::Show) => {
                     self.advance();
                     shows.push(self.expr()?);
+                    self.terminator()?;
                 }
                 Some(Token::By) => {
                     // `by L1, Mod::L2,...` lemma
@@ -1691,6 +1915,7 @@ impl Parser {
                     while self.eat(&Token::Comma).is_some() {
                         by_lemmas.push(self.by_lemma_ref()?);
                     }
+                    self.terminator()?;
                 }
                 Some(Token::Assert) => {
                     return Err(ParseError::expected_with_help(
@@ -1725,6 +1950,12 @@ impl Parser {
     }
 
     fn axiom_decl(&mut self) -> Result<AxiomDecl, ParseError> {
+        let item = self.axiom_decl_contents()?;
+        self.terminator()?;
+        Ok(item)
+    }
+
+    fn axiom_decl_contents(&mut self) -> Result<AxiomDecl, ParseError> {
         let start = self.expect(&Token::Axiom)?;
         let (name, _) = self.expect_name()?;
         self.expect(&Token::Eq)?;
@@ -1757,6 +1988,7 @@ impl Parser {
         let mut body = Vec::new();
         while !matches!(self.peek(), Some(Token::RBrace)) {
             body.push(self.expr()?);
+            self.terminator()?;
         }
         let end = self.expect(&Token::RBrace)?;
         Ok(LemmaDecl {
@@ -1786,7 +2018,6 @@ impl Parser {
         let mut lemmas: Vec<LemmaDecl> = Vec::new();
         loop {
             // Skip optional `;` separators between any items.
-            while self.eat(&Token::Semi).is_some() {}
             match self.peek() {
                 Some(Token::RBrace) => break,
                 None => return Err(ParseError::eof(self.cur_span())),
@@ -1935,6 +2166,7 @@ impl Parser {
                     // when assume expr
                     self.expect(&Token::Assume)?;
                     let expr = self.expr()?;
+                    self.terminator()?;
                     Ok(SceneItem::WhenAssume {
                         span: start.merge(expr.span),
                         expr,
@@ -1971,6 +2203,7 @@ impl Parser {
                 } else {
                     self.expect(&Token::Assert)?;
                     let expr = self.expr()?;
+                    self.terminator()?;
                     Ok(SceneItem::ThenAssert {
                         span: start.merge(expr.span),
                         expr,
@@ -1994,6 +2227,12 @@ impl Parser {
     /// - `activate {instances} in store`
     /// - expression (constraint)
     fn given_item(&mut self) -> Result<GivenItem, ParseError> {
+        let item = self.given_item_contents()?;
+        self.terminator()?;
+        Ok(item)
+    }
+
+    fn given_item_contents(&mut self) -> Result<GivenItem, ParseError> {
         match self.peek() {
             Some(Token::Store) => Ok(GivenItem::Store(self.store_decl()?)),
             Some(Token::Activate) => Ok(GivenItem::Activate(self.activate_decl()?)),
@@ -2138,6 +2377,12 @@ impl Parser {
     /// when items use instance-qualified calls.
     /// `instance.command(args)`, `let x = instance.command(args)`, or `assume expr`.
     fn when_item(&mut self) -> Result<WhenItem, ParseError> {
+        let item = self.when_item_contents()?;
+        self.terminator()?;
+        Ok(item)
+    }
+
+    fn when_item_contents(&mut self) -> Result<WhenItem, ParseError> {
         match self.peek() {
             Some(Token::Assume) => {
                 let start = self.advance().1;
@@ -2251,6 +2496,12 @@ impl Parser {
     }
 
     fn then_item(&mut self) -> Result<ThenItem, ParseError> {
+        let item = self.then_item_contents()?;
+        self.terminator()?;
+        Ok(item)
+    }
+
+    fn then_item_contents(&mut self) -> Result<ThenItem, ParseError> {
         let start = self.expect(&Token::Assert)?;
         let expr = self.expr()?;
         Ok(ThenItem {

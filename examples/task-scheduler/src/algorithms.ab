@@ -1,15 +1,15 @@
-module SchedulerPlanning
+module SchedulerPlanning;
 
 // This module verifies reusable mathematical algorithms separately from the
 // state machine. These contracts do not assert an automatic implementation
 // correspondence with Scheduler commands.
-type Natural = int { $ >= 0 }
-type PositiveUnits = int { $ > 0 }
-type ByteValue = int { $ >= 0 and $ <= 255 }
-enum Attempt<T> = Value { value: T } | Missing
-enum DispatchError = Capacity | Rejected | RetryBudget
+type Natural = int { $ >= 0 };
+type PositiveUnits = int { $ > 0 };
+type ByteValue = int { $ >= 0 and $ <= 255 };
+enum Attempt<T> = Value { value: T } | Missing;
+enum DispatchError = Capacity | Rejected | RetryBudget;
 // A genuine type-parameterized ADT; the functions below instantiate it.
-enum Outcome<T, E> = Success { value: T } | Failure { error: E }
+enum Outcome<T, E> = Success { value: T } | Failure { error: E };
 struct Reservation { units: int, credit: real }
 
 fn remaining(capacity: Natural, used: Natural): int
@@ -73,16 +73,16 @@ fn increment_byte(n: ByteValue): int
 fn total_backoff(n: Natural): int
   ensures result == n * (n + 1) / 2
 {
-  var total = 0
-  var i = 0
+  var total = 0;
+  var i = 0;
   while i <= n
     invariant total >= 0
     invariant i >= 0
     invariant i <= n + 1
     invariant 2 * total == i * (i - 1)
     decreases n - i {
-    total = total + i
-    i = i + 1
+    total = total + i;
+    i = i + 1;
   }
   total
 }
@@ -96,20 +96,20 @@ fn retry_delay(attempt: Natural): int
 
 lemma reservation_preserves_credit {
   all available: real | all held: real | all price: real |
-    (available - price) + (held + price) == available + held
+    (available - price) + (held + price) == available + held;
 }
 
 // Shared proof context: these are mathematical statements, independent of
 // scheduling fairness. No admission is used to establish either lemma.
 under {
-  stutter
+  stutter;
   lemma refund_preserves_credit {
     all available: real | all held: real |
-      (available + held) + 0.0 == available + held
+      (available + held) + 0.0 == available + held;
   }
   lemma nonnegative_budget_partition {
     all available: real | all held: real | all spent: real |
       available >= 0.0 and held >= 0.0 and spent >= 0.0
-        implies available + held + spent >= 0.0
+        implies available + held + spent >= 0.0;
   }
 }

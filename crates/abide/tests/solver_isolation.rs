@@ -6,7 +6,7 @@ fn cli_collection_repair_completes_isolated_and_dual_solver_runs() {
     // Former native-failure reproducer. Native-exit transport coverage remains
     // in solver_worker::tests::supervisor_preserves_results_before_native_exit.
     let source = r"
-module NativeFailure
+module NativeFailure;
 fn baseline(x: int): int ensures result == x { x }
 fn union_member(s: Set<int>, t: Set<int>, x: int): bool
   ensures result == ((x in s) or (x in t))

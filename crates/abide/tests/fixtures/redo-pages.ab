@@ -1,5 +1,5 @@
-module PageLog
-enum Page = A | B | C
+module PageLog;
+enum Page = A | B | C;
 struct Pages { a: int, b: int, c: int }
 struct Write { page: Page, value: int }
 
@@ -25,12 +25,12 @@ fn replay(p: Pages, log: Seq<Write>): Pages
 fn replay_loop(p: Pages, log: Seq<Write>): Pages
   ensures result == replay(p, log)
 {
-  var disk = p
-  var pending = log
+  var disk = p;
+  var pending = log;
   while #pending > 0
     invariant replay(disk, pending) == replay(p, log)
     decreases #pending
-  { disk = apply_write(disk, pending[0]) pending = Seq::tail(pending) }
+  { disk = apply_write(disk, pending[0]); pending = Seq::tail(pending); }
   disk
 }
 fn retry_write(p: Pages, e: Write): Pages

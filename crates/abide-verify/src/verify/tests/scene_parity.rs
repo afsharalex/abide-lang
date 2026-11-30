@@ -43,20 +43,20 @@ pub(super) fn assert_backends(source: &str, expected_pass: bool) {
 
 fn xor_scene(card: &str, assertion: &str) -> String {
     format!(
-        r#"
-module Parity
-entity Item {{ identity id present: bool = true }}
-system Items(items: Store<Item>) {{ command add() {{ create Item {{}} }} }}
+        r"
+module Parity;
+entity Item {{ identity id; present: bool = true; }}
+system Items(items: Store<Item>) {{ command add() = {{ create Item {{}} }} }}
 scene choice {{
-  given {{ store items: Item[0..2] let sys = Items {{ items: items }} }}
+  given {{ store items: Item[0..2]; let sys = Items {{ items: items }}; }}
   when {{
-    let left = sys.add(){{{card}}}
-    let right = sys.add(){{{card}}}
-    assume left ^| right
+    let left = sys.add(){{{card}}};
+    let right = sys.add(){{{card}}};
+    assume left ^| right;
   }}
-  then {{ assert {assertion} }}
+  then {{ assert {assertion}; }}
 }}
-"#
+"
     )
 }
 
@@ -81,38 +81,38 @@ fn scene_parity_xor_requires_exactly_one_optional_event() {
 
 fn same_step_scene(card: &str, logged: bool) -> String {
     format!(
-        r#"
-module Parity
+        r"
+module Parity;
 entity Item {{
-  identity id
-  done: bool = false
-  action finish() {{ done' = true }}
+  identity id;
+  done: bool = false;
+  action finish() = {{ done' = true; }}
 }}
 entity Log {{
-  identity id
-  written: bool = false
-  action write() {{ written' = true }}
+  identity id;
+  written: bool = false;
+  action write() = {{ written' = true; }}
 }}
 system Work(items: Store<Item>, logs: Store<Log>) {{
-  command finish() {{ choose i: Item where true {{ i.finish() }} }}
-  command write() {{ choose l: Log where true {{ l.write() }} }}
+  command finish() = {{ choose i: Item where true {{ i.finish(); }} }}
+  command write() = {{ choose l: Log where true {{ l.write(); }} }}
 }}
 scene optional_log {{
   given {{
-    store items: Item[0..1]
-    store logs: Log[0..1]
-    let sys = Work {{ items: items, logs: logs }}
-    let i = one Item in items where i.done == false
-    let l = one Log in logs where l.written == false
+    store items: Item[0..1];
+    store logs: Log[0..1];
+    let sys = Work {{ items: items, logs: logs }};
+    let i = one Item in items where i.done == false;
+    let l = one Log in logs where l.written == false;
   }}
   when {{
-    let finish = sys.finish()
-    let log = sys.write(){{{card}}}
-    assume finish & log
+    let finish = sys.finish();
+    let log = sys.write(){{{card}}};
+    assume finish & log;
   }}
-  then {{ assert i.done == true assert l.written == {logged} }}
+  then {{ assert i.done == true; assert l.written == {logged}; }}
 }}
-"#
+"
     )
 }
 
@@ -127,8 +127,8 @@ fn scene_parity_same_step_allows_zero_occurrences_without_effects() {
 #[test]
 fn scene_parity_same_step_skipped_optional_event_preserves_state() {
     for logged in [false, true] {
-        let source = same_step_scene("lone", logged)
-            .replace("action write()", "action write() requires false");
+        let source =
+            same_step_scene("lone", logged).replace("action write()", "action write() when false");
         assert_backends(&source, !logged);
     }
 }
@@ -147,7 +147,55 @@ fn scene_parity_is_unchanged_by_event_renaming_and_unused_declarations() {
         let source = xor_scene(card, "exists i: Item | i.present == true")
             .replace("left", "first")
             .replace("right", "second")
-            .replace("module Parity", "module Parity\nenum Unused = A | B");
+            .replace(
+                "module Parity;",
+                r"module Parity;
+enum Unused = A | B;",
+            );
         assert_backends(&source, expected);
+    }
+}
+
+#[test]
+fn relational_scene_cannot_accept_process_or_caller_contract_ir_as_atomic() {
+    let original = lower_source_file("operation_route.ab", &same_step_scene("one", true));
+    assert!(matches!(
+        relational::try_check_scene_block_relational(&original, &original.scenes[0]),
+        Some(VerificationResult::ScenePass { .. })
+    ));
+    for caller_contract in [false, true] {
+        let mut ir = original.clone();
+        let action = &mut ir.entities[0].transitions[0];
+        if caller_contract {
+            action.preconditions.push(action.guard.clone());
+        } else {
+            action.body_kind = abide_core::operation::OperationBodyKind::Process;
+        }
+        let result = relational::try_check_scene_block_relational(&ir, &ir.scenes[0]);
+        assert!(
+            result.is_none(),
+            "unsupported operation received a relational verdict: {result:?}"
+        );
+        assert!(relational::supports_scene_fragment(&ir, &ir.scenes[0]).is_err());
+        let vctx = context::VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let result = scene::check_scene_block(
+            &ir,
+            &vctx,
+            &defs,
+            &ir.scenes[0],
+            &short_solver_regression_config(),
+            None,
+        );
+        assert!(
+            matches!(
+                result,
+                VerificationResult::VerificationError {
+                    category: VerificationErrorCategory::Unsupported,
+                    ..
+                }
+            ),
+            "{result:?}"
+        );
     }
 }

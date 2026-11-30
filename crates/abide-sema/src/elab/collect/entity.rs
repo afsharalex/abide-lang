@@ -741,7 +741,7 @@ pub(super) fn check_fsm_action_violations(
         for action in actions {
             let assignments = collect_prime_assignments(&action.body, &fsm.field);
             for (target_atom, span) in assignments {
-                let sources = literal_sources_from_requires(&action.requires, &fsm.field);
+                let sources = literal_sources_from_requires(&action.guards, &fsm.field);
                 if sources.is_empty() {
                     continue; // unconstrained source — defer to verifier
                 }
@@ -1317,7 +1317,7 @@ pub(super) fn collect_action(a: &ast::EntityAction) -> EAction {
         .iter()
         .map(|p| (p.name.clone(), resolve_param_ty(p)))
         .collect();
-    let requires: Vec<EExpr> = a
+    let preconditions: Vec<EExpr> = a
         .contracts
         .iter()
         // abide-audit: allow-silent-fallback -- iterator intentionally projects supported variants and drops nonmatching shapes
@@ -1337,10 +1337,12 @@ pub(super) fn collect_action(a: &ast::EntityAction) -> EAction {
         .collect();
     let body: Vec<EExpr> = a.body.iter().map(collect_expr).collect();
     EAction {
+        body_kind: a.body_kind,
+        preconditions,
         name: a.name.clone(),
         refs,
         params,
-        requires,
+        guards: a.guards.iter().map(collect_expr).collect(),
         ensures,
         body,
         span: Some(a.span),

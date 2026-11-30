@@ -152,13 +152,13 @@ mod tests {
         let ir = crate::verify::tests::lower_source_file(
             "result.ab",
             r"
-module T
-entity Item { identity id present: bool = true }
-system Items(target: Store<Item>) { command add() { create Item in target {} } }
+module T;
+entity Item { identity id; present: bool = true; }
+system Items(target: Store<Item>) { command add() = { create Item in target {} } }
 scene selected {
- given { store left: Item[1] store right: Item[0..2] let sys = Items { target: right } }
- when { let made = sys.add() }
- then { assert made.present == true }
+ given { store left: Item[1]; store right: Item[0..2]; let sys = Items { target: right }; }
+ when { let made = sys.add(); }
+ then { assert made.present == true; }
 }
 ",
         );
@@ -173,7 +173,7 @@ scene selected {
     fn scene_result_must_be_newly_active_not_an_existing_member() {
         let ir = crate::verify::tests::lower_source_file(
             "activation.ab",
-            "module T entity Item { present: bool = true }",
+            "module T; entity Item { present: bool = true; }",
         );
         let pool = create_slot_pool_with_systems(
             &ir.entities,

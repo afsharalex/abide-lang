@@ -1,4 +1,4 @@
-module AssertAssume
+module AssertAssume;
 
 // Assert/Assume verification tests
 
@@ -7,7 +7,7 @@ module AssertAssume
 fn assert_true_trivial(x: int): int
   ensures result == x
 {
-  assert true
+  assert true;
   x
 }
 
@@ -17,7 +17,7 @@ fn assert_with_requires(x: int): int
   requires x > 0
   ensures result > 0
 {
-  assert x > 0
+  assert x > 0;
   x
 }
 
@@ -28,9 +28,9 @@ fn assert_chain(x: int, y: int): int
   requires y > 0
   ensures result > 1
 {
-  assert x > 0
-  assert y > 0
-  assert x + y > 1
+  assert x > 0;
+  assert y > 0;
+  assert x + y > 1;
   x + y
 }
 
@@ -40,16 +40,16 @@ fn assert_in_loop(n: int): int
   requires n >= 0
   ensures result >= 0
 {
-  var total = 0
-  var i = 0
+  var total = 0;
+  var i = 0;
   while i <= n
     invariant total >= 0
     invariant i >= 0
     decreases n - i
   {
-    assert i >= 0
-    total = total + i
-    i = i + 1
+    assert i >= 0;
+    total = total + i;
+    i = i + 1;
   }
   total
 }
@@ -60,17 +60,17 @@ fn assert_after_loop(n: int): int
   requires n >= 0
   ensures result >= 0
 {
-  var total = 0
-  var i = 0
+  var total = 0;
+  var i = 0;
   while i <= n
     invariant total >= 0
     invariant i >= 0
     decreases n - i
   {
-    total = total + i
-    i = i + 1
+    total = total + i;
+    i = i + 1;
   }
-  assert total >= 0
+  assert total >= 0;
   total
 }
 
@@ -79,7 +79,7 @@ fn assert_after_loop(n: int): int
 fn assume_then_use(x: int): int
   ensures result > 0
 {
-  assume x > 0
+  assume x > 0;
   x
 }
 
@@ -91,7 +91,7 @@ fn assume_in_branch(x: int): int
   if x > 0 {
     x
   } else {
-    assume x == 0
+    assume x == 0;
     0
   }
 }
@@ -101,6 +101,6 @@ fn assume_in_branch(x: int): int
 fn checked_divide(a: int, b: int): int
   requires b != 0
 {
-  assert b != 0
+  assert b != 0;
   a / b
 }

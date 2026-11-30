@@ -151,10 +151,10 @@ mod tests {
         let ir = crate::verify::tests::lower_source_file(
             "repeated_batch.ab",
             r"
-module T
-entity Item { value: int = 0 action add(n: int) { value' = (value + n) } }
+module T;
+entity Item { value: int = 0; action add(n: int) = { value' = (value + n); } }
 system Items(target: Store<Item>) {
- command add(a: Item, b: Item) { a.add(1) create Item in target { value = 7 } b.add(2) }
+ command add(a: Item, b: Item) = { a.add(1); create Item in target { value = 7; } b.add(2); }
 }
 ",
         );
@@ -233,10 +233,10 @@ system Items(target: Store<Item>) {
             "batch.ab",
             &format!(
                 r"
-module T
-entity Item {{ value: int = 0 }}
+module T;
+entity Item {{ value: int = 0; }}
 system Items(target: Store<Item>) {{
- command add() {{ create Item in target {{ value = 7 }} create Item in target {{ value = {second} }} }}
+ command add() = {{ create Item in target {{ value = 7; }} create Item in target {{ value = {second}; }} }}
 }}
 "
             ),

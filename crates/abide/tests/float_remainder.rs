@@ -56,7 +56,7 @@ fn verify(source: &str, bounded: bool, expected: &str) {
 fn cli_float_remainder_execution_rounds_exact_result_once() {
     let cases = cases();
     let fields = (0..cases.len())
-        .map(|i| format!("r{i}: float = 0.0f"))
+        .map(|i| format!("r{i}: float = 0.0f;"))
         .collect::<Vec<_>>()
         .join("\n");
     let assignments = cases
@@ -64,14 +64,14 @@ fn cli_float_remainder_execution_rounds_exact_result_once() {
         .enumerate()
         .map(|(i, case)| {
             format!(
-                "r{i}' = ({}) % ({})",
+                "r{i}' = ({}) % ({});",
                 case["a"].as_str().unwrap(),
                 case["b"].as_str().unwrap()
             )
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let source = format!("system Numbers {{ {fields}\ncommand set() {{ {assignments} }} }}");
+    let source = format!("system Numbers {{ {fields}\ncommand set() = {{ {assignments} }} }}");
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("remainder.ab");
     std::fs::write(&path, source).unwrap();
@@ -130,7 +130,7 @@ fn cli_float_remainder_system_checks_retain_rounded_endpoint() {
         let b = case["b"].as_str().unwrap();
         let expected = case["expected"].as_str().unwrap();
         for (comparison, kind) in [("==", "checked"), ("!=", "counterexample")] {
-            let source = format!("system Numbers {{ x: float = {a}\nready: bool = false\ncommand set() {{ x' = x % ({b}) ready' = true }} }}\nverify remainder [depth: 1] {{ assume {{ let numbers = Numbers {{}} stutter }} assert always (ready implies x {comparison} ({expected})) }}");
+            let source = format!("system Numbers {{ x: float = {a};\nready: bool = false;\ncommand set() = {{ x' = x % ({b}); ready' = true; }} }}\nverify remainder [depth: 1] {{ assume {{ let numbers = Numbers {{}}; stutter; }} assert always (ready implies x {comparison} ({expected})); }}");
             verify(&source, true, kind);
         }
     }

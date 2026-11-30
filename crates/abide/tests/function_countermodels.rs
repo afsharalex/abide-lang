@@ -30,9 +30,9 @@ fn two(): int ensures result == 2 { countup(2) }
 fn four(): int ensures result == 4 { countup(4) }
 fn bad(): int ensures result < 0 { countup(2) }
 fn spins(): int ensures result == 0
-{ var n = 0 while n == 0 invariant n >= 0 { n = n } n }
+{ var n = 0; while n == 0 invariant n >= 0 { n = n; } n }
 fn skipped(): int ensures result == 0
-{ var n = 0 while n < 0 invariant n == 0 { n = n } 1 }
+{ var n = 0; while n < 0 invariant n == 0 { n = n; } 1 }
 fn literal_bad(): int ensures result == 3 { 2 }
 ";
     for solver in ["z3", "cvc5"] {

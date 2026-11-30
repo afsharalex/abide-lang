@@ -10,15 +10,15 @@ fn cli_symbolic_sequence_liveness_preserves_saved_state_sorts() {
     // A real-valued field keeps this regression on the symbolic temporal path.
     let source = base.replace(
         "pending: Seq<int>",
-        "marker: real = 0.0\n  pending: Seq<int>",
+        "marker: real = 0.0;\n  pending: Seq<int>",
     ) + r"
 verify fair_snapshot {
-  assume { store queues: Queue[1] let drain = Drain { queues: queues } fair Drain::tick }
-  assert all q: Queue | eventually q.done
+  assume { store queues: Queue[1]; let drain = Drain { queues: queues }; fair Drain::tick; }
+  assert all q: Queue | eventually q.done;
 }
 verify unfair {
-  assume { store queues: Queue[1] let drain = Drain { queues: queues } }
-  assert all q: Queue | eventually q.done
+  assume { store queues: Queue[1]; let drain = Drain { queues: queues }; }
+  assert all q: Queue | eventually q.done;
 }
 ";
     for solver in ["z3", "cvc5"] {

@@ -15,6 +15,8 @@
 //! Each section's grouping enum carries its own doc comment; individual
 //! `*Decl` structs mirror their named surface form.
 
+pub use abide_core::operation::OperationBodyKind;
+
 use crate::span::Span;
 
 // ── Program ──────────────────────────────────────────────────────────
@@ -391,6 +393,9 @@ pub struct FieldDecl {
 /// `requires` / `ensures`.
 #[derive(Debug, Clone)]
 pub struct EntityAction {
+    pub body_kind: OperationBodyKind,
+    pub body_span: Span,
+    pub guards: Vec<Expr>,
     pub name: String,
     pub ref_params: Vec<Param>,
     pub params: Vec<Param>,
@@ -713,6 +718,8 @@ pub struct DepDecl {
 /// Commands are what `saw` references and what procs/scenes invoke.
 #[derive(Debug, Clone)]
 pub struct CommandDecl {
+    pub guards: Vec<Expr>,
+    pub contracts: Vec<Contract>,
     pub name: String,
     pub params: Vec<Param>,
     /// Optional return/outcome type: `command charge(o: Order) -> ChargeOutcome`
@@ -725,7 +732,8 @@ pub struct CommandDecl {
 
 #[derive(Debug, Clone)]
 pub struct CommandBodyDecl {
-    pub contracts: Vec<Contract>,
+    pub body_kind: OperationBodyKind,
+    pub body_span: Span,
     pub items: Vec<EventItem>,
     /// Optional return expression: `return @ok(...)`
     pub return_expr: Option<Expr>,
@@ -737,6 +745,9 @@ pub struct CommandBodyDecl {
 /// surface and are not cross-system callable.
 #[derive(Debug, Clone)]
 pub struct SystemActionDecl {
+    pub body_kind: OperationBodyKind,
+    pub body_span: Span,
+    pub guards: Vec<Expr>,
     pub name: String,
     pub params: Vec<Param>,
     pub contracts: Vec<Contract>,

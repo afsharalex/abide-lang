@@ -12,6 +12,12 @@ use crate::span::Span;
 impl Parser {
     /// Parse `enum Name =...` or `enum Name<T, E> =...`
     pub(super) fn enum_decl(&mut self) -> Result<TopDecl, ParseError> {
+        let item = self.enum_decl_contents()?;
+        self.terminator()?;
+        Ok(item)
+    }
+
+    fn enum_decl_contents(&mut self) -> Result<TopDecl, ParseError> {
         let start = self.expect(&Token::Enum)?;
         let (name, _) = self.expect_name()?;
         // Optional type parameters: <T> or <T, E>
@@ -72,6 +78,12 @@ impl Parser {
     /// Parse `type Name = TypeRef` — always a type alias.
     /// Enums use `enum`, structs use `struct`.
     pub(super) fn alias_decl(&mut self) -> Result<TopDecl, ParseError> {
+        let item = self.alias_decl_contents()?;
+        self.terminator()?;
+        Ok(item)
+    }
+
+    fn alias_decl_contents(&mut self) -> Result<TopDecl, ParseError> {
         let start = self.expect(&Token::Type)?;
         let (name, _) = self.expect_name()?;
         // Newtype syntax: `type UserId(string)`

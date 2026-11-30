@@ -1,30 +1,30 @@
-module Until
+module Until;
 
 // Until temporal operator tests
 
-enum Light = Red | Yellow | Green
+enum Light = Red | Yellow | Green;
 
 entity Signal {
-  color: Light = @Red
-  action go_green() requires color == @Red { color' = @Green }
-  action go_yellow() requires color == @Red { color' = @Yellow }
+  color: Light = @Red;
+  action go_green() when color == @Red = { color' = @Green; }
+  action go_yellow() when color == @Red = { color' = @Yellow; }
 }
 
 system Direct(signals: Store<Signal>) {
 
-  command make_signal() { create Signal {} }
+  command make_signal() = { create Signal {} }
 
-  command toggle() {
-    choose s: Signal where s.color == @Red { s.go_green() }
+  command toggle() = {
+    choose s: Signal where s.color == @Red { s.go_green(); }
   }
 }
 
 system Indirect(signals: Store<Signal>) {
 
-  command make_signal() { create Signal {} }
+  command make_signal() = { create Signal {} }
 
-  command step_yellow() {
-    choose s: Signal where s.color == @Red { s.go_yellow() }
+  command step_yellow() = {
+    choose s: Signal where s.color == @Red { s.go_yellow(); }
   }
 }
 
@@ -32,26 +32,26 @@ system Indirect(signals: Store<Signal>) {
 // the execution may stutter forever before `toggle` fires.
 verify direct_until {
   assume {
-    store signals: Signal[0..5]
-    let direct = Direct { signals: signals }
+    store signals: Signal[0..5];
+    let direct = Direct { signals: signals };
   }
   assert all s: Signal |
-    s.color == @Red until s.color == @Green
+    s.color == @Red until s.color == @Green;
 }
 
 // Red until Green fails because Red can become Yellow first.
 verify indirect_fails {
   assume {
-    store signals: Signal[0..5]
-    let indirect = Indirect { signals: signals }
+    store signals: Signal[0..5];
+    let indirect = Indirect { signals: signals };
   }
   assert all s: Signal |
-    s.color == @Red until s.color == @Green
+    s.color == @Red until s.color == @Green;
 }
 
 system StuckRed(signals: Store<Signal>) {
 
-  command make_signal() { create Signal {} }
+  command make_signal() = { create Signal {} }
   // No action changes color — signals stay Red forever
 }
 
@@ -59,31 +59,31 @@ system StuckRed(signals: Store<Signal>) {
 // an active Red signal in the lasso forever.
 verify never_green {
   assume {
-    store signals: Signal[0..5]
-    let stuckRed = StuckRed { signals: signals }
+    store signals: Signal[0..5];
+    let stuckRed = StuckRed { signals: signals };
   }
   assert all s: Signal |
-    s.color == @Red until s.color == @Green
+    s.color == @Red until s.color == @Green;
 }
 
 // Until via prop (def expansion path)
-prop stuck_prop = all s: Signal | s.color == @Red until s.color == @Green
+prop stuck_prop = all s: Signal | s.color == @Red until s.color == @Green;
 
 verify via_prop {
   assume {
-    store signals: Signal[0..5]
-    let stuckRed = StuckRed { signals: signals }
+    store signals: Signal[0..5];
+    let stuckRed = StuckRed { signals: signals };
   }
-  assert stuck_prop
+  assert stuck_prop;
 }
 
 // Until via pred (def expansion path)
-pred stuck_pred(s: Signal) = s.color == @Red until s.color == @Green
+pred stuck_pred(s: Signal) = s.color == @Red until s.color == @Green;
 
 verify via_pred {
   assume {
-    store signals: Signal[0..5]
-    let stuckRed = StuckRed { signals: signals }
+    store signals: Signal[0..5];
+    let stuckRed = StuckRed { signals: signals };
   }
-  assert all s: Signal | stuck_pred(s)
+  assert all s: Signal | stuck_pred(s);
 }

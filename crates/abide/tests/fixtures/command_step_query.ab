@@ -1,31 +1,31 @@
-module CommandStepQuery
+module CommandStepQuery;
 
 entity Order {
-  id: int = 0
-  status: int = 0
-  total: int = 0
+  id: int = 0;
+  status: int = 0;
+  total: int = 0;
 
-  action mark_paid() {
-    status' = 1
+  action mark_paid() = {
+    status' = 1;
   }
 }
 
 system Billing(orders: Store<Order>) {
 
   query payable(order: Order) =
-    order.status == 0
+    order.status == 0;
 
   command charge(order: Order)
-    requires payable(order)
-  {
-    order.mark_paid()
+    when payable(order)
+  = {
+    order.mark_paid();
   }
 }
 
 verify billing_safety {
   assume {
-    store orders: Order[0..2]
-    let billing = Billing { orders: orders }
+    store orders: Order[0..2];
+    let billing = Billing { orders: orders };
   }
-  assert always (all o: Order | o.status == 1 implies o.total >= 0)
+  assert always (all o: Order | o.status == 1 implies o.total >= 0);
 }

@@ -443,6 +443,7 @@ impl<'a> ExplicitModel<'a> {
         initial_witness: Option<&op::State>,
     ) -> Result<Option<(Self, Vec<ExplicitState>)>, String> {
         let system = obligation.system();
+        system.ir.require_atomic_operations()?;
         let defs = defenv::DefEnv::from_ir(system.ir);
 
         let mut system_fields = Vec::new();
@@ -8509,17 +8510,17 @@ mod tests {
         let ir = crate::verify::tests::lower_source_file(
             "fairwalk.ab",
             r"
-        enum Place = Hub | Left | Right
+        enum Place = Hub | Left | Right;
         system Walk {
-            place: Place = @Hub
-            command left() requires place == @Hub { place' = @Left }
-            command right() requires place == @Hub { place' = @Right }
-            command back_left() requires place == @Left { place' = @Hub }
-            command back_right() requires place == @Right { place' = @Hub }
+            place: Place = @Hub;
+            command left() when place == @Hub = { place' = @Left; }
+            command right() when place == @Hub = { place' = @Right; }
+            command back_left() when place == @Left = { place' = @Hub; }
+            command back_right() when place == @Right = { place' = @Hub; }
         }
         verify v {
-            assume { let walk = Walk {} strong fair Walk::left strong fair Walk::right fair Walk::back_left fair Walk::back_right }
-            assert eventually false
+            assume { let walk = Walk {}; strong fair Walk::left; strong fair Walk::right; fair Walk::back_left; fair Walk::back_right; }
+            assert eventually false;
         }",
         );
         let vctx = VerifyContext::from_ir(&ir);
@@ -8585,8 +8586,11 @@ mod tests {
 
     #[test]
     fn persistence_monitor_accepts_a_fair_cycle_with_intermittent_false_states() {
-        let ir = crate::verify::tests::lower_source_file("persistence.ab",
-            "system Signal { ready: bool = true command flip() { ready' = not ready } }\nverify v { assume { let signal = Signal {} fair Signal::flip } assert eventually always ready }");
+        let ir = crate::verify::tests::lower_source_file(
+            "persistence.ab",
+            r"system Signal { ready: bool = true; command flip() = { ready' = not ready; } }
+verify v { assume { let signal = Signal {}; fair Signal::flip; } assert eventually always ready; }",
+        );
         let vctx = VerifyContext::from_ir(&ir);
         let defs = defenv::DefEnv::from_ir(&ir);
         let obligation =
@@ -8647,24 +8651,24 @@ mod tests {
         let ir = crate::verify::tests::lower_source_file(
             "helpers.ab",
             r"
-module Helpers
-fn enabled(n: int): bool = n < 2
-fn increment(n: int): int = n + 1
-fn twice(n: int): int = increment(increment(n))
+module Helpers;
+fn enabled(n: int): bool = n < 2;
+fn increment(n: int): int = n + 1;
+fn twice(n: int): int = increment(increment(n));
 entity Counter {
-  value: int = 0
-  previous: int = 0
-  action tick() requires enabled(value) {
-    value' = twice(value)
-    previous' = increment(value)
+  value: int = 0;
+  previous: int = 0;
+  action tick() when enabled(value) = {
+    value' = twice(value);
+    previous' = increment(value);
   }
 }
 system Counting(counters: Store<Counter>) {
-  command tick() { choose c: Counter where true { c.tick() } }
+  command tick() = { choose c: Counter where true { c.tick(); } }
 }
 verify safety {
-  assume { store counters: Counter[1] let counting = Counting { counters: counters } }
-  assert always all c: Counter | c.value <= 2
+  assume { store counters: Counter[1]; let counting = Counting { counters: counters }; }
+  assert always all c: Counter | c.value <= 2;
 }
 ",
         );
@@ -8698,18 +8702,18 @@ verify safety {
         for body in ["sorry", "todo", "increment(n)"] {
             let source = format!(
                 r"
-module UnsafeHelpers
+module UnsafeHelpers;
 fn increment(n: int): int decreases * {{ {body} }}
 entity Counter {{
-  value: int = 0
-  action tick() {{ value' = increment(value) }}
+  value: int = 0;
+  action tick() = {{ value' = increment(value); }}
 }}
 system Counting(counters: Store<Counter>) {{
-  command tick() {{ choose c: Counter where true {{ c.tick() }} }}
+  command tick() = {{ choose c: Counter where true {{ c.tick(); }} }}
 }}
 verify safety {{
-  assume {{ store counters: Counter[1] let counting = Counting {{ counters: counters }} }}
-  assert always all c: Counter | c.value == 0
+  assume {{ store counters: Counter[1]; let counting = Counting {{ counters: counters }}; }}
+  assert always all c: Counter | c.value == 0;
 }}
 "
             );
@@ -8731,18 +8735,18 @@ verify safety {{
         let ir = crate::verify::tests::lower_source_file(
             "invariant.ab",
             r"
-module Invariant
+module Invariant;
 entity Queue {
-  values: Seq<int> = Seq(1)
+  values: Seq<int> = Seq(1);
   invariant size { #values == 1 }
-  action grow() { values' = Seq(1, 2) }
+  action grow() = { values' = Seq(1, 2); }
 }
 system Queuing(queues: Store<Queue>) {
-  command grow() { choose q: Queue where true { q.grow() } }
+  command grow() = { choose q: Queue where true { q.grow(); } }
 }
 verify safety {
-  assume { store queues: Queue[1] let queuing = Queuing { queues: queues } }
-  assert true
+  assume { store queues: Queue[1]; let queuing = Queuing { queues: queues }; }
+  assert true;
 }
 ",
         );
@@ -8766,18 +8770,18 @@ verify safety {
                 "live.ab",
                 &format!(
                     r"
-module Live
+module Live;
 entity Job {{
-  done: bool = false
+  done: bool = false;
   invariant safety {{ {invariant} }}
-  action finish() requires not done {{ done' = true }}
+  action finish() when not done = {{ done' = true; }}
 }}
 system Jobs(jobs: Store<Job>) {{
-  command finish() {{ choose j: Job where true {{ j.finish() }} }}
+  command finish() = {{ choose j: Job where true {{ j.finish(); }} }}
 }}
 verify completion {{
-  assume {{ store jobs: Job[1] let runner = Jobs {{ jobs: jobs }} fair Jobs::finish }}
-  assert all j: Job | eventually j.done
+  assume {{ store jobs: Job[1]; let runner = Jobs {{ jobs: jobs }}; fair Jobs::finish; }}
+  assert all j: Job | eventually j.done;
 }}
 "
                 ),
@@ -8829,7 +8833,8 @@ verify completion {{
     fn explicit_sequence_default_is_an_ordered_concrete_value() {
         let ir = crate::verify::tests::lower_source_file(
             "sequence.ab",
-            "module Sequences\nentity Queue { values: Seq<int> = Seq(2, 1, 2) }",
+            r"module Sequences;
+entity Queue { values: Seq<int> = Seq(2, 1, 2); }",
         );
         let value =
             finite_default_value(&ir.entities[0].fields[0]).expect("concrete sequence default");
@@ -8883,17 +8888,17 @@ verify completion {{
         let ir = crate::verify::tests::lower_source_file(
             "growing.ab",
             r"
-module Growing
+module Growing;
 entity Counter {
-  values: Seq<int> = Seq(0)
-  action tick() { values' = Seq(values[0] + 1) }
+  values: Seq<int> = Seq(0);
+  action tick() = { values' = Seq(values[0] + 1); }
 }
 system Counting(counters: Store<Counter>) {
-  command tick() { choose c: Counter where true { c.tick() } }
+  command tick() = { choose c: Counter where true { c.tick(); } }
 }
 verify growing {
-  assume { store counters: Counter[1] let counting = Counting { counters: counters } }
-  assert always all c: Counter | #c.values == 1
+  assume { store counters: Counter[1]; let counting = Counting { counters: counters }; }
+  assert always all c: Counter | #c.values == 1;
 }
 ",
         );
@@ -8938,12 +8943,12 @@ verify growing {
         let source = format!(
             r"
 system Counter {{
-  value: int = 0
-  command tick() requires {guard} {{ value' = value + 1 }}
+  value: int = 0;
+  command tick() when {guard} = {{ value' = value + 1; }}
 }}
 verify safe {{
-  assume {{ let counter = Counter {{}} stutter }}
-  assert always value >= 0
+  assume {{ let counter = Counter {{}}; stutter; }}
+  assert always value >= 0;
 }}
 "
         );
@@ -8980,17 +8985,17 @@ verify safe {{
     fn frontier_source(stutter: &str) -> String {
         format!(
             r"
-        module Frontier
+        module Frontier;
         entity Cell {{
-          done: bool = false
-          action finish() requires not done {{ done' = true }}
+          done: bool = false;
+          action finish() when not done = {{ done' = true; }}
         }}
         system Cells(cells: Store<Cell>) {{
-          command finish() {{ choose c: Cell where not c.done {{ c.finish() }} }}
+          command finish() = {{ choose c: Cell where not c.done {{ c.finish(); }} }}
         }}
         verify frontier [depth: 1] {{
-          assume {{ store cells: Cell[1] let sys = Cells {{ cells: cells }} {stutter} }}
-          assert always true
+          assume {{ store cells: Cell[1]; let sys = Cells {{ cells: cells }}; {stutter}; }}
+          assert always true;
         }}
         "
         )
@@ -9041,22 +9046,22 @@ verify safe {{
     #[test]
     fn explicit_deadlock_depth_is_independent_of_bfs_node_index() {
         let source = r"
-module BranchingDeadlock
-enum Phase = Start | Live | Dead
+module BranchingDeadlock;
+enum Phase = Start | Live | Dead;
 system Branching {
-  phase: Phase = @Start
-  command live() requires phase == @Start { phase' = @Live }
-  command stop() requires phase == @Start { phase' = @Dead }
-  command loop() requires phase == @Live { phase' = @Live }
+  phase: Phase = @Start;
+  command live() when phase == @Start = { phase' = @Live; }
+  command stop() when phase == @Start = { phase' = @Dead; }
+  command loop() when phase == @Live = { phase' = @Live; }
 }
 verify safety [depth: 3] {
-  assume { let sys = Branching {} no stutter }
-  assert always true
+  assume { let sys = Branching {}; no stutter; }
+  assert always true;
 }
 ";
         let reordered = source.replace(
-            "  command live() requires phase == @Start { phase' = @Live }\n  command stop() requires phase == @Start { phase' = @Dead }",
-            "  command stop() requires phase == @Start { phase' = @Dead }\n  command live() requires phase == @Start { phase' = @Live }",
+            "  command live() when phase == @Start = { phase' = @Live; }\n  command stop() when phase == @Start = { phase' = @Dead; }",
+            "  command stop() when phase == @Start = { phase' = @Dead; }\n  command live() when phase == @Start = { phase' = @Live; }",
         );
         for source in [source, reordered.as_str()] {
             for initial in ["Start", "Dead"] {
@@ -9437,6 +9442,8 @@ verify safety [depth: 3] {
 
     fn leaked_step(name: &str, params: Vec<IRTransParam>) -> &'static IRSystemAction {
         Box::leak(Box::new(IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: name.to_owned(),
             params,
             guard: bool_lit(true),
@@ -10291,6 +10298,8 @@ verify safety [depth: 3] {
     #[test]
     fn explicit_state_bare_entity_apply_targets_active_slots() {
         let close: &'static IRTransition = Box::leak(Box::new(IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "close".to_owned(),
             refs: vec![],
             params: vec![],
@@ -10556,6 +10565,8 @@ verify safety [depth: 3] {
             fsm_decls: Vec::new(),
         };
         let record_step = Box::leak(Box::new(IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "record".to_owned(),
             params: vec![IRTransParam {
                 name: "flag".to_owned(),
@@ -10696,6 +10707,8 @@ verify safety [depth: 3] {
             initial_constraint: None,
         };
         let close: &'static IRTransition = Box::leak(Box::new(IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "close".to_owned(),
             refs: vec![],
             params: vec![],
@@ -10812,6 +10825,8 @@ verify safety [depth: 3] {
             initial_constraint: None,
         };
         let mirror: &'static IRTransition = Box::leak(Box::new(IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "mirror".to_owned(),
             refs: vec![IRTransRef {
                 name: "other".to_owned(),
@@ -10959,6 +10974,8 @@ verify safety [depth: 3] {
             initial_constraint: None,
         };
         let close: &'static IRTransition = Box::leak(Box::new(IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "close".to_owned(),
             refs: vec![],
             params: vec![],
@@ -10978,6 +10995,8 @@ verify safety [depth: 3] {
             fsm_decls: Vec::new(),
         }];
         let pick_open: &'static IRSystemAction = Box::leak(Box::new(IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "pick_open".to_owned(),
             params: vec![],
             guard: bool_lit(true),

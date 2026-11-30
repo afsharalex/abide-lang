@@ -600,17 +600,17 @@ mod tests {
         let ir = crate::verify::tests::lower_source_file(
             "choose_prepare.ab",
             r"
-module T
-entity Item { value: int = 0 }
+module T;
+entity Item { value: int = 0; }
 system Items(source: Store<Item>, target: Store<Item>) {
- command add() { choose selected: Item where selected in source and selected.value == 0 {
-  create Item in target { value = 7 }
+ command add() = { choose selected: Item where selected in source and selected.value == 0 {
+  create Item in target { value = 7; }
  } }
 }
 scene selected {
- given { store archive: Item[0..1] store inbox: Item[0..1]
-  let sys = Items { source: archive, target: inbox } }
- when { sys.add() } then { assert true }
+ given { store archive: Item[0..1]; store inbox: Item[0..1];
+  let sys = Items { source: archive, target: inbox }; }
+ when { sys.add(); } then { assert true; }
 }
 ",
         );
@@ -713,10 +713,10 @@ scene selected {
         let ir = crate::verify::tests::lower_source_file(
             "query.ab",
             r"
-module T
-entity Item { present: bool = true }
+module T;
+entity Item { present: bool = true; }
 system Items(target: Store<Item>) {
- command add() requires (not (exists i: Item in target | true)) { create Item in target {} }
+ command add() when (not (exists i: Item in target | true)) = { create Item in target {} }
 }
 ",
         );
@@ -788,14 +788,14 @@ system Items(target: Store<Item>) {
         let mut ir = crate::verify::tests::lower_source_file(
             "ranges.ab",
             r"
-module T
-entity Item { present: bool = true }
-system Items(target: Store<Item>) { command add() { create Item in target {} } }
+module T;
+entity Item { present: bool = true; }
+system Items(target: Store<Item>) { command add() = { create Item in target {} } }
 scene selected {
- given { store left: Item[1] store right: Item[0..2]
-   let first = Items { target: left } let second = Items { target: right } }
- when { second.add() first.add() }
- then { assert true }
+ given { store left: Item[1]; store right: Item[0..2];
+   let first = Items { target: left }; let second = Items { target: right }; }
+ when { second.add(); first.add(); }
+ then { assert true; }
 }
 ",
         );
@@ -831,7 +831,7 @@ scene selected {
         use super::super::{smt, AbideSolver, SatResult, SmtValue};
         let ir = crate::verify::tests::lower_source_file(
             "range.ab",
-            "module T entity Item { present: bool = true }",
+            "module T; entity Item { present: bool = true; }",
         );
         let pool = crate::verify::harness::create_slot_pool_with_systems(
             &ir.entities,
@@ -872,14 +872,14 @@ scene selected {
         let ir = crate::verify::tests::lower_source_file(
             "wiring.ab",
             r"
-module T
-entity Item { present: bool = true }
-system Items(target: Store<Item>) { command add() { create Item in target {} } }
+module T;
+entity Item { present: bool = true; }
+system Items(target: Store<Item>) { command add() = { create Item in target {} } }
 scene selected {
- given { store left: Item[0..1] store right: Item[0..1]
-   let first = Items { target: left } let second = Items { target: right } }
- when { second.add() let result = first.add() }
- then { assert true }
+ given { store left: Item[0..1]; store right: Item[0..1];
+   let first = Items { target: left }; let second = Items { target: right }; }
+ when { second.add(); let result = first.add(); }
+ then { assert true; }
 }
 ",
         );
@@ -899,17 +899,17 @@ scene selected {
         let ir = crate::verify::tests::lower_source_file(
             "routing.ab",
             r"
-module T
-entity Item { present: bool = true }
+module T;
+entity Item { present: bool = true; }
 system Items(left: Store<Item>, right: Store<Item>) {
-  command noop() {} command make() { create Item in left {} Items::noop() }
-  command add() { Items::make() }
+  command noop() = {} command make() = { create Item in left {} Items::noop(); }
+  command add() = { Items::make(); }
 }
 scene blocked {
-  given { store left: Item[0] store right: Item[0..1]
-    let sys = Items { left: left, right: right } }
-  when { sys.add() }
-  then { assert true }
+  given { store left: Item[0]; store right: Item[0..1];
+    let sys = Items { left: left, right: right }; }
+  when { sys.add(); }
+  then { assert true; }
 }
 ",
         );
@@ -926,13 +926,13 @@ scene blocked {
         let ir = crate::verify::tests::lower_source_file(
             "optional.ab",
             r"
-module T
-entity Item { present: bool = true }
-system Items(target: Store<Item>) { command add() { create Item in target {} } }
+module T;
+entity Item { present: bool = true; }
+system Items(target: Store<Item>) { command add() = { create Item in target {} } }
 scene selected {
- given { store items: Item[0..1] let sys = Items { target: items } }
- when { let made = sys.add() {lone} }
- then { assert made.present }
+ given { store items: Item[0..1]; let sys = Items { target: items }; }
+ when { let made = sys.add() {lone}; }
+ then { assert made.present; }
 }
 ",
         );
@@ -946,18 +946,18 @@ scene selected {
         let ir = crate::verify::tests::lower_source_file(
             "compound.ab",
             r"
-module T
-entity Item { present: bool = true }
-entity Audit { recorded: bool = true }
+module T;
+entity Item { present: bool = true; }
+entity Audit { recorded: bool = true; }
 system Items(items: Store<Item>, audits: Store<Audit>) {
- command add() { create Item in items {} create Audit in audits {} }
+ command add() = { create Item in items {} create Audit in audits {} }
 }
 scene selected {
- given { store archive: Item[2] store inbox: Item[0..1]
-   store history: Audit[3] store log: Audit[0..2]
-   let sys = Items { items: inbox, audits: log } }
- when { sys.add() }
- then { assert true }
+ given { store archive: Item[2]; store inbox: Item[0..1];
+   store history: Audit[3]; store log: Audit[0..2];
+   let sys = Items { items: inbox, audits: log }; }
+ when { sys.add(); }
+ then { assert true; }
 }
 ",
         );
@@ -981,13 +981,13 @@ scene selected {
         let ir = crate::verify::tests::lower_source_file(
             "compound_queries.ab",
             r"
-module T
-entity Item { present: bool = true }
-entity Audit { recorded: bool = true }
+module T;
+entity Item { present: bool = true; }
+entity Audit { recorded: bool = true; }
 system Items(items: Store<Item>, audits: Store<Audit>) {
- command add() {
-   create Item in items { present = (not (exists a: Audit in audits | true)) }
-   create Audit in audits { recorded = (not (exists i: Item in items | true)) }
+ command add() = {
+   create Item in items { present = (not (exists a: Audit in audits | true)); }
+   create Audit in audits { recorded = (not (exists i: Item in items | true)); }
  }
 }
 ",
@@ -1071,17 +1071,17 @@ system Items(items: Store<Item>, audits: Store<Audit>) {
         let ir = crate::verify::tests::lower_source_file(
             "mixed_targets.ab",
             r"
-module T
-entity Item { value: int = 0 }
-entity Marker { done: bool = false action mark() { done' = true } }
+module T;
+entity Item { value: int = 0; }
+entity Marker { done: bool = false; action mark() = { done' = true; } }
 system Items(target: Store<Item>) {
- command add(m: Marker) { m.mark() create Item in target {} }
+ command add(m: Marker) = { m.mark(); create Item in target {} }
 }
 scene selected {
- given { store archive: Item[2] store inbox: Item[0..1] store markers: Marker[1]
-   let marker = one Marker in markers where true let sys = Items { target: inbox } }
- when { sys.add(marker) }
- then { assert true }
+ given { store archive: Item[2]; store inbox: Item[0..1]; store markers: Marker[1];
+   let marker = one Marker in markers where true; let sys = Items { target: inbox }; }
+ when { sys.add(marker); }
+ then { assert true; }
 }
 ",
         );
@@ -1104,17 +1104,17 @@ scene selected {
         let ir = crate::verify::tests::lower_source_file(
             "mixed_batch.ab",
             r"
-module T
-entity Item { value: int = 0 }
-entity Marker { done: bool = false action mark() requires not done { done' = true } }
+module T;
+entity Item { value: int = 0; }
+entity Marker { done: bool = false; action mark() when not done = { done' = true; } }
 system Items(target: Store<Item>) {
- command add(m: Marker) { create Item in target {} m.mark() create Item in target {} }
+ command add(m: Marker) = { create Item in target {} m.mark(); create Item in target {} }
 }
 scene selected {
- given { store inbox: Item[0..2] store markers: Marker[1]
-   let marker = one Marker in markers where true let sys = Items { target: inbox } }
- when { sys.add(marker) }
- then { assert true }
+ given { store inbox: Item[0..2]; store markers: Marker[1];
+   let marker = one Marker in markers where true; let sys = Items { target: inbox }; }
+ when { sys.add(marker); }
+ then { assert true; }
 }
 ",
         );
@@ -1195,16 +1195,16 @@ scene selected {
         let ir = crate::verify::tests::lower_source_file(
             "same_type_batch.ab",
             r"
-module T
-entity Item { value: int = 0 action mark(n: int) requires value == 0 { value' = n } }
+module T;
+entity Item { value: int = 0; action mark(n: int) when value == 0 = { value' = n; } }
 system Items(target: Store<Item>) {
- command add(old: Item, n: int) { old.mark(n) create Item in target { value = 7 } }
+ command add(old: Item, n: int) = { old.mark(n); create Item in target { value = 7; } }
 }
 scene selected {
- given { store archive: Item[0..2] store inbox: Item[0..2]
-   let old = one Item in archive where old.value == 0 let sys = Items { target: inbox } }
- when { sys.add(old, 1) }
- then { assert true }
+ given { store archive: Item[0..2]; store inbox: Item[0..2];
+   let old = one Item in archive where old.value == 0; let sys = Items { target: inbox }; }
+ when { sys.add(old, 1); }
+ then { assert true; }
 }
 ",
         );

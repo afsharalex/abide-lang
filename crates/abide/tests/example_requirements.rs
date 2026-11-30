@@ -46,8 +46,8 @@ fn state_modeling_requirement_detects_a_lifecycle_bypass() {
     let source = include_str!("../../../examples/state_modeling.ab");
     let mutant = source.replace("Order[0..3]", "Order[1..3]")
         .replace("@Cart -> @Placed", "@Cart -> @Placed | @Delivered")
-        .replace("  action place()", "  action skip_place() requires status == @Cart { status' = @Delivered sequence' = 2 }\n  action place()")
-        .replace("  command place_one()", "  command skip_one() { choose o: Order where o.status == @Cart { o.skip_place() } }\n  command place_one()");
+        .replace("  action place()", "  action skip_place() when status == @Cart = { status' = @Delivered; sequence' = 2; }\n  action place()")
+        .replace("  command place_one()", "  command skip_one() = { choose o: Order where o.status == @Cart { o.skip_place(); } }\n  command place_one()");
     for solver in ["z3", "cvc5"] {
         assert_eq!(
             verify_on(&mutant, "state_modeling_smoke", false, solver)["kind"],
@@ -93,8 +93,8 @@ fn temporal_example_detects_a_fair_but_nonprogressing_workflow() {
             verify_on(&bypass, "until_and_history", false, solver)["kind"],
             "counterexample"
         );
-        let restart = source.replace("  action advance()", "  action restart() requires phase == @Done { phase' = @Start }\n  action advance()")
-            .replace("  command advance_one()", "  command restart_one() { choose j: Job where j.phase == @Done { j.restart() } }\n  command advance_one()");
+        let restart = source.replace("  action advance()", "  action restart() when phase == @Done = { phase' = @Start; }\n  action advance()")
+            .replace("  command advance_one()", "  command restart_one() = { choose j: Job where j.phase == @Done { j.restart(); } }\n  command advance_one()");
         assert_eq!(
             verify_on(&restart, "until_and_history", false, solver)["kind"],
             "counterexample"
@@ -105,8 +105,9 @@ fn temporal_example_detects_a_fair_but_nonprogressing_workflow() {
 #[test]
 fn ticket_requirement_detects_reopening() {
     let source = include_str!("../../../examples/proofs_and_boundaries.ab");
-    let mutant = source.replace("entity Ticket {", "entity Ticket {\n  action reopen() requires status == @Closed { status' = @Open }")
-        .replace("  command close_any_open_ticket()", "  command reopen_closed_ticket() { choose t: Ticket where t.status == @Closed { t.reopen() } }\n  command close_any_open_ticket()");
+    let mutant = source.replace("entity Ticket {", r"entity Ticket {
+  action reopen() when status == @Closed = { status' = @Open; }")
+        .replace("  command close_any_open_ticket()", "  command reopen_closed_ticket() = { choose t: Ticket where t.status == @Closed { t.reopen(); } }\n  command close_any_open_ticket()");
     let result = verify(&mutant, "closed_tickets_stay_closed");
     assert_eq!(
         result["kind"], "counterexample",
@@ -129,7 +130,7 @@ fn ticket_requirement_detects_reopening() {
 fn publishing_requirement_detects_approval_bypass() {
     let source = include_str!("../../../examples/orchestration.ab");
     let mutant = source
-        .replace("requires status == @Approved", "requires status == @Draft")
+        .replace("when status == @Approved", "when status == @Draft")
         .replace(
             "choose d: Document where d.status == @Approved",
             "choose d: Document where d.status == @Draft",
@@ -190,8 +191,8 @@ fn payment_simulation_preserves_both_authorization_outcomes() {
     use abide::simulate::SimulationResult;
     use abide::witness::WitnessValue;
     let source = include_str!("../../../examples/external_payment_provider.ab").replace(
-        "  dep StripeGateway",
-        "  dep StripeGateway\n  command open_order() { create Order {} }",
+        "  dep StripeGateway;",
+        "  dep StripeGateway;\n  command open_order() = { create Order {} }",
     );
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("payment.ab");
@@ -431,7 +432,7 @@ fn healthcare_and_order_claims_have_witnesses_and_counterexamples() {
                 "shipped_orders_have_positive_totals",
                 "order_can_be_shipped",
                 "status' = @Shipped",
-                "status' = @Shipped\n    total' = 0",
+                "status' = @Shipped;\n    total' = 0",
             ),
         ] {
             assert_eq!(verify_on(source, name, false, solver)["kind"], "checked");
@@ -513,7 +514,7 @@ fn banking_and_commerce_safety_claims_reject_value_corruption() {
             "scene_pass"
         );
         let commerce = include_str!("../../../examples/commerce.ab");
-        let lost_total = commerce.replace("status' = @Paid", "status' = @Paid\n    total' = 0");
+        let lost_total = commerce.replace("status' = @Paid", "status' = @Paid;\n    total' = 0");
         assert_eq!(
             verify_on(
                 &lost_total,

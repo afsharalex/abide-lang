@@ -539,10 +539,10 @@ pub(super) fn resolve_by_lemmas_subset_containment(env: &mut Env) {
                     ElabError::with_span(
                         ErrorKind::InvalidScope,
                         format!(
-                            "{}: theorem `{}` cannot use lemma `{display}`\n\
-                             \tLemma assumes: {{ {lemma_str} }}\n\
-                             \tTheorem provides: {{ {theorem_str} }}\n\
-                             \tMissing: {missing}",
+                            r"{}: theorem `{}` cannot use lemma `{display}`
+	Lemma assumes: {{ {lemma_str} }}
+	Theorem provides: {{ {theorem_str} }}
+	Missing: {missing}",
                             crate::messages::LEMMA_ASSUMPTION_NOT_SUBSET,
                             theorem.name,
                         ),
@@ -744,20 +744,24 @@ mod tests {
             commands: vec![],
             actions: vec![
                 ESystemAction {
+                    body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                    preconditions: Vec::new(),
                     name: "tick".to_owned(),
                     params: vec![],
-                    requires: vec![],
+                    guards: vec![],
                     body: vec![],
                     return_expr: None,
                     span: None,
                 },
                 ESystemAction {
+                    body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                    preconditions: Vec::new(),
                     name: "param_tick".to_owned(),
                     params: vec![(
                         "n".to_owned(),
                         Ty::Builtin(crate::elab::types::BuiltinTy::Int),
                     )],
-                    requires: vec![],
+                    guards: vec![],
                     body: vec![],
                     return_expr: None,
                     span: None,

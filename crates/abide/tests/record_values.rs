@@ -5,7 +5,9 @@ const SOURCE: &str = include_str!("fixtures/record_values.ab");
 
 #[test]
 fn cli_keeps_disjoint_branch_records_local() {
-    let source = "struct A { x: int }\nstruct B { y: int }\nfn branch(flag: bool): int ensures result == 1 { if flag { var r = A { x: 1 } r.x } else { var r = B { y: 1 } r.y } }";
+    let source = r"struct A { x: int }
+struct B { y: int }
+fn branch(flag: bool): int ensures result == 1 { if flag { var r = A { x: 1 }; r.x } else { var r = B { y: 1 }; r.y } }";
     for solver in ["z3", "cvc5"] {
         for mutant in [false, true] {
             let dir = tempfile::tempdir().unwrap();
@@ -47,7 +49,11 @@ fn cli_keeps_disjoint_branch_records_local() {
 
 #[test]
 fn cli_proves_lexical_let_records_and_rejects_changed_projection() {
-    let source = "struct Cell { qty: int }\nfn projection(c: Cell): int\n ensures result == c.qty\n{ let d = c in d.qty }\n";
+    let source = r"struct Cell { qty: int }
+fn projection(c: Cell): int
+ ensures result == c.qty
+{ let d = c in d.qty }
+";
     for solver in ["z3", "cvc5"] {
         for mutant in [false, true] {
             let dir = tempfile::tempdir().unwrap();
@@ -152,11 +158,11 @@ fn cli_checks_record_helpers_in_state_updates() {
     for solver in ["z3", "cvc5"] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("records.ab");
-        let source = SOURCE.replace("command step() {", "command step() requires value < 2 {")
+        let source = SOURCE.replace("command step() = {", "command step() when value < 2 = {")
             + r"
 verify record_steps [depth: 3] {
-  assume { let c = Counter {} stutter }
-  assert always value <= 2
+  assume { let c = Counter {}; stutter; }
+  assert always value <= 2;
 }
 ";
         std::fs::write(&path, source).unwrap();
@@ -201,7 +207,13 @@ fn cli_rejects_malformed_record_values_before_lowering() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("invalid.ab");
-        let source = format!("struct Point {{ x: int }}\nstruct Other {{ x: int }}\nstruct Box {{ p: Point }}\npred bad() = {value} == {value}\n");
+        let source = format!(
+            r"struct Point {{ x: int }}
+struct Other {{ x: int }}
+struct Box {{ p: Point }}
+pred bad() = {value} == {value};
+"
+        );
         std::fs::write(&path, source).unwrap();
         let output = Command::new(env!("CARGO_BIN_EXE_abide"))
             .arg("elaborate")
@@ -218,7 +230,7 @@ fn cli_rejects_malformed_record_values_before_lowering() {
 #[test]
 fn cli_proves_records_with_enum_payload_fields() {
     let source = r"
-enum Value = Empty | Data { value: int }
+enum Value = Empty | Data { value: int };
 struct Packet { payload: Value }
 fn wrap(v: Value): Packet
   ensures result.payload == v

@@ -1608,13 +1608,13 @@ mod tests {
         for capacity in [0, 1, 2] {
             let source = format!(
                 r"
-                module T
-                entity Cell {{ ok: bool = true }}
+                module T;
+                entity Cell {{ ok: bool = true; }}
                 system Registry(cells: Store<Cell>) {{}}
                 verify bounded [depth: 1] {{
-                  assume {{ store cells: Cell[{capacity}]
-                    let sys = Registry {{ cells: cells }} stutter }}
-                  assert always all a: Cell | all b: Cell | all c: Cell | a.ok and b.ok and c.ok
+                  assume {{ store cells: Cell[{capacity}];
+                    let sys = Registry {{ cells: cells }}; stutter; }}
+                  assert always all a: Cell | all b: Cell | all c: Cell | a.ok and b.ok and c.ok;
                 }}
             "
             );
@@ -1645,8 +1645,8 @@ mod tests {
             ("all i: bool | always (i == p)", true),
         ] {
             let source = format!(
-                "system Signal {{ p: bool = true q: bool = true }}\n\
-                 verify check {{ assume {{ let s = Signal {{}} stutter }} assert {claim} }}"
+                r"system Signal {{ p: bool = true; q: bool = true; }}
+verify check {{ assume {{ let s = Signal {{}}; stutter; }} assert {claim}; }}"
             );
             let ir = super::super::tests::lower_source_file("global_safety.ab", &source);
             let vctx = VerifyContext::from_ir(&ir);
@@ -1684,6 +1684,8 @@ mod tests {
                 initial_constraint: None,
             }],
             transitions: vec![IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "inc".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -1755,6 +1757,8 @@ mod tests {
                 initial_constraint: None,
             }],
             transitions: vec![IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "inc".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -1973,6 +1977,8 @@ mod tests {
                 initial_constraint: None,
             }],
             transitions: vec![IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "noop".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -2257,6 +2263,8 @@ mod tests {
                 initial_constraint: None,
             }],
             transitions: vec![IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "noop".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -2379,18 +2387,18 @@ mod tests {
 
     #[test]
     fn proc_scheduling_distinguishes_roots_from_callable_systems() {
-        let source = r"module Scheduling
-entity Item { id: identity done: bool = false action finish() { done' = true } }
+        let source = r"module Scheduling;
+entity Item { id: identity; done: bool = false; action finish() = { done' = true; } }
 system Child(items: Store<Item>) {
-  command finish() { choose i: Item where true { i.finish() } }
+  command finish() = { choose i: Item where true { i.finish(); } }
 }
 program Root(items: Store<Item>) {
-  let child = Child { items: items }
-  proc run() requires false { finish = child.finish() }
+  let child = Child { items: items };
+  proc run() when false { finish = child.finish(); }
 }
 verify root_only [depth: 2] {
-  assume { store items: Item[1] let root = Root { items: items } proc root.run[0..1] }
-  assert always all i: Item | not i.done
+  assume { store items: Item[1]; let root = Root { items: items }; proc root.run[0..1]; }
+  assert always all i: Item | not i.done;
 }
 ";
         for (root_enabled, child_selected, direct_update, expected) in [
@@ -2400,17 +2408,17 @@ verify root_only [depth: 2] {
             (true, false, true, SatResult::Sat),
         ] {
             let source = source.replace(
-                "requires false",
+                "when false",
                 if root_enabled {
-                    "requires true"
+                    "when true"
                 } else {
-                    "requires false"
+                    "when false"
                 },
             );
             let source = if child_selected {
                 source.replace(
                     "let root = Root { items: items }",
-                    "let root = Root { items: items } let direct = Child { items: items }",
+                    "let root = Root { items: items }; let direct = Child { items: items }",
                 )
             } else {
                 source

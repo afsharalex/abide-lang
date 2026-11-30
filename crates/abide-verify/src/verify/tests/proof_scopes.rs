@@ -1,15 +1,15 @@
 use super::*;
 
 const SOURCE: &str = r"
-module ScopedProof
-entity Cell { ok: bool = true }
-entity Tag { ok: bool = true }
+module ScopedProof;
+entity Cell { ok: bool = true; }
+entity Tag { ok: bool = true; }
 system Registry(cells: Store<Cell>[1], tags: Store<Tag>[3]) {}
-theorem stable for Registry { show always all c: Cell | c.ok }
+theorem stable for Registry { show always all c: Cell | c.ok; }
 verify stable_verify [depth: 1] {
-  assume { store cells: Cell[1] store tags: Tag[3]
-           let registry = Registry { cells: cells, tags: tags } stutter }
-  assert always all c: Cell | c.ok
+  assume { store cells: Cell[1]; store tags: Tag[3];
+           let registry = Registry { cells: cells, tags: tags }; stutter; }
+  assert always all c: Cell | c.ok;
 }
 ";
 
@@ -73,7 +73,10 @@ fn theorem_scope_discloses_inferred_and_zero_capacities() {
 fn pool_free_proofs_and_trusted_admissions_do_not_claim_allocated_scopes() {
     let ir = lower_source_file(
         "no_pool.ab",
-        "module T\nsystem Plain {}\ntheorem truth for Plain { show always true }\nlemma pure_truth { true }",
+        r"module T;
+system Plain {}
+theorem truth for Plain { show always true; }
+lemma pure_truth { true; }",
     );
     let vctx = VerifyContext::from_ir(&ir);
     let defs = defenv::DefEnv::from_ir(&ir);
@@ -177,13 +180,13 @@ fn explicit_capacities_preserve_bounded_positive_and_negative_twins() {
         for initial_ok in [false, true] {
             let source = format!(
                 r"
-                module ExactScopes
-                entity Cell {{ ok: bool = {initial_ok} }}
+                module ExactScopes;
+                entity Cell {{ ok: bool = {initial_ok}; }}
                 system Registry(cells: Store<Cell>) {{}}
                 verify stable [depth: 3] {{
-                  assume {{ store cells: Cell[{capacity}]
-                    let registry = Registry {{ cells: cells }} stutter }}
-                  assert always all c: Cell | c.ok
+                  assume {{ store cells: Cell[{capacity}];
+                    let registry = Registry {{ cells: cells }}; stutter; }}
+                  assert always all c: Cell | c.ok;
                 }}
             "
             );

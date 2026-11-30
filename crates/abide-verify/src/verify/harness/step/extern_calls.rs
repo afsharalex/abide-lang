@@ -188,6 +188,8 @@ mod tests {
     #[test]
     fn ordinary_command_alternatives_count_once_but_two_invocations_repeat() {
         let outcome = IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "forward".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {

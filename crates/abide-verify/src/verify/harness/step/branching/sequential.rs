@@ -154,6 +154,9 @@ pub(super) fn encode(
     event: &IRSystemAction,
     params: HashMap<String, SmtValue>,
 ) -> Result<Vec<MacroBranch>, String> {
+    event
+        .body_kind
+        .require_atomic(!event.preconditions.is_empty())?;
     encode_with_symbols(ctx, event, params, None)
 }
 
@@ -163,6 +166,9 @@ fn encode_with_symbols(
     params: HashMap<String, SmtValue>,
     symbols: Option<&RefCell<Vec<smt::Dynamic>>>,
 ) -> Result<Vec<MacroBranch>, String> {
+    event
+        .body_kind
+        .require_atomic(!event.preconditions.is_empty())?;
     validate_legacy_step_context(ctx)?;
     let execution = Execution {
         ctx: *ctx,

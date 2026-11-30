@@ -1,62 +1,62 @@
-module SchedulerProcessExamples
+module SchedulerProcessExamples;
 
 // Staging a job package before dispatch. This small subsystem isolates process
 // guarantees from the scheduler's own command guards: publish deliberately does
 // not check built/scanned, so removing a dependency can falsify the requirement.
-enum Decision = Approved | Declined
-enum FirstCheck = Neither | Build | Scan
+enum Decision = Approved | Declined;
+enum FirstCheck = Neither | Build | Scan;
 entity Package {
-  identity id
-  enabled: bool = true
-  approved: bool = false
-  declined: bool = false
-  built: bool = false
-  scanned: bool = false
-  published: bool = false
-  rejected: bool = false
-  audited: bool = false
-  first: FirstCheck = @Neither
-  action approve() { approved' = true }
-  action decline() { declined' = true }
-  action build() {
-    built' = true
-    first' = if first == @Neither { @Build } else { first }
+  identity id;
+  enabled: bool = true;
+  approved: bool = false;
+  declined: bool = false;
+  built: bool = false;
+  scanned: bool = false;
+  published: bool = false;
+  rejected: bool = false;
+  audited: bool = false;
+  first: FirstCheck = @Neither;
+  action approve() = { approved' = true; }
+  action decline() = { declined' = true; }
+  action build() = {
+    built' = true;
+    first' = if first == @Neither { @Build } else { first };
   }
-  action scan() {
-    scanned' = true
-    first' = if first == @Neither { @Scan } else { first }
+  action scan() = {
+    scanned' = true;
+    first' = if first == @Neither { @Scan } else { first };
   }
-  action publish() { published' = true }
-  action reject() { rejected' = true }
-  action audit() { audited' = true }
+  action publish() = { published' = true; }
+  action reject() = { rejected' = true; }
+  action audit() = { audited' = true; }
 
 }
 // One package is checked in each workflow example; each stage selects it.
 system Staging(packages: Store<Package>) {
-  command decide() -> Decision {
-    choose p: Package where true { p.approve() }
-    return @Approved
+  command decide() -> Decision = {
+    choose p: Package where true { p.approve(); }
+    return @Approved;
   }
-  command decide() -> Decision {
-    choose p: Package where true { p.decline() }
-    return @Declined
+  command decide() -> Decision = {
+    choose p: Package where true { p.decline(); }
+    return @Declined;
   }
-  command build() {
+  command build() = {
     choose p: Package where true {
-      p.build()
+      p.build();
     }
   }
-  command scan() {
+  command scan() = {
     choose p: Package where true {
-      p.scan()
+      p.scan();
     }
   }
-  command publish() { choose p: Package where true { p.publish() } }
-  command reject() { choose p: Package where true { p.reject() } }
-  command audit() { choose p: Package where true { p.audit() } }
+  command publish() = { choose p: Package where true { p.publish(); } }
+  command reject() = { choose p: Package where true { p.reject(); } }
+  command audit() = { choose p: Package where true { p.audit(); } }
 }
 
-entity AuditStamp { identity id written: bool = false action write() { written' = true } }
+entity AuditStamp { identity id; written: bool = false; action write() = { written' = true; } }
 system Journal(stamps: Store<AuditStamp>) {
-  command write() { choose s: AuditStamp where true { s.write() } }
+  command write() = { choose s: AuditStamp where true { s.write(); } }
 }

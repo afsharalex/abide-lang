@@ -488,6 +488,8 @@ fn try_encode_enabled_nonmacro_action(
 ) -> Result<Bool, String> {
     let encoding = ctx.encoding;
     let temp_event = IRSystemAction {
+        body_kind: encoding.event.body_kind,
+        preconditions: encoding.event.preconditions.clone(),
         name: encoding.event.name.clone(),
         params: encoding.event.params.clone(),
         guard: IRExpr::Lit {

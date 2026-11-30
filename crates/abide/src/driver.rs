@@ -264,7 +264,7 @@ mod tests {
         let path = dir.path().join("invalid.ab");
         std::fs::write(
             &path,
-            "entity Cell { value: Missing = Missing { value: 1 } }",
+            "entity Cell { value: Missing = Missing { value: 1 }; }",
         )
         .unwrap();
         let diagnostics = lower_files(&[path])
@@ -303,7 +303,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path().join("root.ab");
         let mut file = std::fs::File::create(&root).expect("create file");
-        writeln!(file, "include \"missing.ab\"").expect("write file");
+        writeln!(file, "include \"missing.ab\";").expect("write file");
 
         let elaborated =
             load_and_elaborate(std::slice::from_ref(&root)).expect("include errors are nonfatal");
@@ -326,26 +326,26 @@ mod tests {
         let path = dir.path().join("bad_assumption.ab");
         let mut file = std::fs::File::create(&path).expect("create file");
         file.write_all(
-            r"module T
+            r"module T;
 
-enum Flag = Ready | Done
+enum Flag = Ready | Done;
 
 entity E {
-  flag: Flag = @Ready
-  action finish() requires flag == @Ready { flag' = @Done }
+  flag: Flag = @Ready;
+  action finish() when flag == @Ready = { flag' = @Done; }
 }
 
 system Sys(es: Store<E>) {
-  command tick() { choose e: E where e.flag == @Ready { e.finish() } }
+  command tick() = { choose e: E where e.flag == @Ready { e.finish(); } }
 }
 
 verify bad_assumption {
   assume {
-    store es: E[1..1]
-    let sys = Sys { es: es }
-    fair Sys::missing
+    store es: E[1..1];
+    let sys = Sys { es: es };
+    fair Sys::missing;
   }
-  assert always true
+  assert always true;
 }
 "
             .as_bytes(),
@@ -378,9 +378,9 @@ verify bad_assumption {
         let mut file = std::fs::File::create(&path).expect("create file");
         writeln!(
             file,
-            "verify liveness {{\n\
-               assert always (false implies eventually true)\n\
-             }}"
+            r"verify liveness {{
+assert always (false implies eventually true);
+}}"
         )
         .expect("write file");
 

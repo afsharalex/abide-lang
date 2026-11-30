@@ -1,7 +1,7 @@
-module SchedulerStaticSetBoundary
+module SchedulerStaticSetBoundary;
 // Current Z3 static path reports UNPROVABLE (incomplete theory array).
 // This is NOT a failed requirement or a counterexample. The same selection
 // is exercised in a stateful queue policy check; see checks/planning.ab.
 verify static_set_selection {
-  assert { x * 2 | x in Set(1, 2, 3) where x > 1 } == Set(4, 6)
+  assert { x * 2 | x in Set(1, 2, 3) where x > 1 } == Set(4, 6);
 }

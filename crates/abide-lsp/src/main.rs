@@ -2590,9 +2590,24 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp project");
         let root = dir.path();
         std::fs::create_dir_all(root.join("src/nested")).expect("create dirs");
-        std::fs::write(root.join("src/model.ab"), "module Commerce\n").expect("write ab");
-        std::fs::write(root.join("src/body.abi"), "module Commerce\n").expect("write abi");
-        std::fs::write(root.join("src/proof.abp"), "module Commerce\n").expect("write abp");
+        std::fs::write(
+            root.join("src/model.ab"),
+            r"module Commerce;
+",
+        )
+        .expect("write ab");
+        std::fs::write(
+            root.join("src/body.abi"),
+            r"module Commerce;
+",
+        )
+        .expect("write abi");
+        std::fs::write(
+            root.join("src/proof.abp"),
+            r"module Commerce;
+",
+        )
+        .expect("write abp");
         std::fs::write(root.join("src/checks.qa"), "ask entities\n").expect("write qa");
         std::fs::write(root.join("src/nested/readme.md"), "# ignore\n").expect("write md");
 
@@ -2656,7 +2671,12 @@ mod tests {
     fn lsp_state_discovers_project_files_but_keeps_qa_out_of_abide_indexing() {
         let dir = tempfile::tempdir().expect("temp project");
         let root = dir.path();
-        std::fs::write(root.join("model.ab"), "entity Ticket { }\n").expect("write model");
+        std::fs::write(
+            root.join("model.ab"),
+            r"entity Ticket { }
+",
+        )
+        .expect("write model");
         std::fs::write(root.join("queries.qa"), "load \"model.ab\"\nask entities\n")
             .expect("write qa");
 
@@ -2718,7 +2738,12 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp project");
         let root = dir.path();
         let path = root.join("model.ab");
-        std::fs::write(&path, "entity Ticket { }\n").expect("write model");
+        std::fs::write(
+            &path,
+            r"entity Ticket { }
+",
+        )
+        .expect("write model");
         let uri = Url::from_file_path(&path).expect("file uri");
         let mut snapshot = ProjectSnapshot::discover(root).expect("snapshot");
         let file_id = snapshot.file_id(&path).expect("file id");
@@ -2730,7 +2755,13 @@ mod tests {
             "unchanged parse queries should reuse the snapshot cache"
         );
 
-        snapshot.upsert_open_document(&uri, 1, "entity Invoice { }\n".to_owned());
+        snapshot.upsert_open_document(
+            &uri,
+            1,
+            r"entity Invoice { }
+"
+            .to_owned(),
+        );
         let third = snapshot.parse(file_id).expect("updated parse");
 
         assert!(
@@ -2745,7 +2776,14 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp project");
         let root = dir.path();
         let path = root.join("broken.ab");
-        std::fs::write(&path, "entity Broken {\n  status:\n}\n").expect("write broken source");
+        std::fs::write(
+            &path,
+            r"entity Broken {
+  status:
+}
+",
+        )
+        .expect("write broken source");
         let uri = Url::from_file_path(&path).expect("file uri");
         let mut snapshot = ProjectSnapshot::discover(root).expect("snapshot");
         let file_id = snapshot.file_id(&path).expect("file id");
@@ -2761,7 +2799,13 @@ mod tests {
             "broken source should produce diagnostics before the edit"
         );
 
-        snapshot.upsert_open_document(&uri, 1, "entity Fixed { }\n".to_owned());
+        snapshot.upsert_open_document(
+            &uri,
+            1,
+            r"entity Fixed { }
+"
+            .to_owned(),
+        );
         let third = snapshot.diagnostics(file_id).expect("updated diagnostics");
 
         assert!(
@@ -2777,7 +2821,11 @@ mod tests {
     #[test]
     fn diagnostic_scheduler_marks_superseded_generations_stale() {
         let mut workspace = CompilerWorkspace::with_root_dir(PathBuf::from("/tmp"));
-        let root = workspace.set_file_source("/tmp/model.ab", "system S { }\n");
+        let root = workspace.set_file_source(
+            "/tmp/model.ab",
+            r"system S { }
+",
+        );
         let mut scheduler = DiagnosticScheduler::default();
 
         let first = scheduler.schedule(root);
@@ -2803,9 +2851,20 @@ mod tests {
         let root = dir.path();
         let main_path = root.join("main.ab");
         let shared_path = root.join("shared.ab");
-        std::fs::write(&main_path, "include \"shared.ab\"\n").expect("write main");
-        std::fs::write(&shared_path, "entity Broken {\n  status: MissingType\n}\n")
-            .expect("write shared");
+        std::fs::write(
+            &main_path,
+            r#"include "shared.ab";
+"#,
+        )
+        .expect("write main");
+        std::fs::write(
+            &shared_path,
+            r"entity Broken {
+  status: MissingType;
+}
+",
+        )
+        .expect("write shared");
         let shared_uri = Url::from_file_path(&shared_path).expect("shared uri");
         let mut snapshot = ProjectSnapshot::discover(root).expect("snapshot");
         let main_file_id = snapshot.file_id(&main_path).expect("main file id");
@@ -2827,7 +2886,11 @@ mod tests {
         snapshot.upsert_open_document(
             &shared_uri,
             1,
-            "entity Fixed {\n  ready: bool = false\n}\n".to_owned(),
+            r"entity Fixed {
+  ready: bool = false;
+}
+"
+            .to_owned(),
         );
         let after = snapshot
             .diagnostics(main_file_id)
@@ -2846,9 +2909,24 @@ mod tests {
         let main_path = root.join("main.ab");
         let mid_path = root.join("mid.ab");
         let shared_path = root.join("shared.ab");
-        std::fs::write(&main_path, "include \"mid.ab\"\n").expect("write main");
-        std::fs::write(&mid_path, "include \"shared.ab\"\n").expect("write mid");
-        std::fs::write(&shared_path, "entity Shared { }\n").expect("write shared");
+        std::fs::write(
+            &main_path,
+            r#"include "mid.ab";
+"#,
+        )
+        .expect("write main");
+        std::fs::write(
+            &mid_path,
+            r#"include "shared.ab";
+"#,
+        )
+        .expect("write mid");
+        std::fs::write(
+            &shared_path,
+            r"entity Shared { }
+",
+        )
+        .expect("write shared");
         let mut snapshot = ProjectSnapshot::discover(root).expect("snapshot");
         let main_file_id = snapshot.file_id(&main_path).expect("main file id");
         let mid_file_id = snapshot.file_id(&mid_path).expect("mid file id");
@@ -2866,7 +2944,13 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp project");
         let root = dir.path();
         let qa_path = root.join("query.qa");
-        let source = "ask entities\nabide {\n  entity Broken {\n    status: MissingType\n  }\n}\n";
+        let source = r"ask entities
+abide {
+  entity Broken {
+    status: MissingType;
+  }
+}
+";
         let mut snapshot = ProjectSnapshot::empty(root);
         let file_id = snapshot.set_file_source(&qa_path, source);
 
@@ -2886,7 +2970,13 @@ mod tests {
         let root = dir.path();
         let model_path = root.join("model.ab");
         let qa_path = root.join("query.qa");
-        std::fs::write(&model_path, "module Model\nentity Ticket { }\n").expect("write model");
+        std::fs::write(
+            &model_path,
+            r"module Model;
+entity Ticket { }
+",
+        )
+        .expect("write model");
         let qa_source = "load \"model.ab\"\nask terminal Ticket.status\n";
         std::fs::write(&qa_path, qa_source).expect("write qa");
         let model_uri = Url::from_file_path(&model_path).expect("model uri");
@@ -2906,10 +2996,11 @@ mod tests {
         snapshot.upsert_open_document(
             &model_uri,
             1,
-            "module Model\n\
-             enum TicketStatus = Open | Closed\n\
-             entity Ticket { status: TicketStatus = @Open }\n"
-                .to_owned(),
+            r"module Model;
+enum TicketStatus = Open | Closed;
+entity Ticket { status: TicketStatus = @Open; }
+"
+            .to_owned(),
         );
         let after = snapshot
             .diagnostics(qa_file_id)
@@ -2926,7 +3017,12 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp project");
         let root = dir.path();
         let path = root.join("model.ab");
-        std::fs::write(&path, "entity Ticket { }\n").expect("write model");
+        std::fs::write(
+            &path,
+            r"entity Ticket { }
+",
+        )
+        .expect("write model");
         let uri = Url::from_file_path(&path).expect("file uri");
         let mut snapshot = ProjectSnapshot::discover(root).expect("snapshot");
 
@@ -2941,7 +3037,13 @@ mod tests {
             .iter()
             .any(|symbol| symbol.kind == IdeSymbolKind::Entity));
 
-        snapshot.upsert_open_document(&uri, 1, "entity Invoice { }\n".to_owned());
+        snapshot.upsert_open_document(
+            &uri,
+            1,
+            r"entity Invoice { }
+"
+            .to_owned(),
+        );
         let third = snapshot.workspace_index().expect("updated index");
 
         assert!(
@@ -3103,7 +3205,11 @@ mod tests {
     fn definition_locations_map_symbols_to_file_uris_and_ranges() {
         let mut workspace = CompilerWorkspace::with_root_dir(PathBuf::from("/tmp"));
         let path = "/tmp/definitions.ab";
-        let file_id = workspace.set_file_source(path, "entity Account { }\n");
+        let file_id = workspace.set_file_source(
+            path,
+            r"entity Account { }
+",
+        );
         let index = build_workspace_index(&mut workspace).expect("workspace index");
 
         let locations = definition_locations(&workspace, &index, "Account");
@@ -3130,17 +3236,20 @@ mod tests {
         let storefront_path = "/tmp/storefront_nav.ab";
         state.snapshot.set_file_source(
             inventory_path,
-            "module Inventory\n\
-             entity StockItem { sku: int }\n",
+            r"module Inventory;
+entity StockItem { sku: int; }
+",
         );
         state.snapshot.set_file_source(
             billing_path,
-            "module Billing\n\
-             entity StockItem { invoice_id: int }\n",
+            r"module Billing;
+entity StockItem { invoice_id: int; }
+",
         );
-        let storefront_source = "module Storefront\n\
-             use Inventory::StockItem\n\
-             entity Cart { item: StockItem }\n";
+        let storefront_source = r"module Storefront;
+use Inventory::StockItem;
+entity Cart { item: StockItem; }
+";
         let storefront_id = state
             .snapshot
             .set_file_source(storefront_path, storefront_source);
@@ -3331,7 +3440,10 @@ mod tests {
     fn lsp_code_actions_close_unclosed_qa_abide_blocks() {
         let mut state = empty_lsp_state();
         let uri = Url::parse("file:///tmp/unclosed_block_action.qa").expect("uri");
-        let source = "ask entities\nabide {\n  entity Ticket {\n";
+        let source = r"ask entities
+abide {
+  entity Ticket {
+";
         let file_id = state
             .snapshot
             .set_file_source("/tmp/unclosed_block_action.qa", source);
@@ -3370,7 +3482,8 @@ mod tests {
     fn lsp_code_actions_remove_removed_field_keyword_in_abide_sources() {
         let mut state = empty_lsp_state();
         let uri = Url::parse("file:///tmp/field_keyword_action.ab").expect("uri");
-        let source = "entity Ticket { field status: int }\n";
+        let source = r"entity Ticket { field status: int }
+";
         let file_id = state
             .snapshot
             .set_file_source("/tmp/field_keyword_action.ab", source);
@@ -3505,7 +3618,8 @@ mod tests {
 
     #[test]
     fn keyword_completions_rank_requires_first_in_contract_context() {
-        let source = "fn bounded(x: int): int\n  req";
+        let source = r"fn bounded(x: int): int
+  req";
         let context = keyword_completion_context(source, source.len());
         let items = keyword_completions(CompletionContext::General, context);
         let requires = items
@@ -3515,7 +3629,7 @@ mod tests {
         let module = items
             .iter()
             .find(|item| item.label == "module")
-            .expect("module completion");
+            .expect("module completion;");
 
         assert_eq!(context, KeywordCompletionContext::Contract);
         assert!(requires.sort_text < module.sort_text);
@@ -3545,7 +3659,7 @@ mod tests {
         let module = items
             .iter()
             .find(|item| item.label == "module")
-            .expect("module completion");
+            .expect("module completion;");
 
         assert_eq!(context, KeywordCompletionContext::General);
         assert!(requires.sort_text > module.sort_text);
@@ -3557,7 +3671,8 @@ mod tests {
 
     #[test]
     fn keyword_completion_context_does_not_promote_inside_body() {
-        let source = "fn bounded(x: int): int {\n  req";
+        let source = r"fn bounded(x: int): int {
+  req";
 
         assert_eq!(
             keyword_completion_context(source, source.len()),
@@ -3640,8 +3755,13 @@ mod tests {
     fn lsp_qa_completion_suggests_project_load_paths() {
         let dir = tempfile::tempdir().expect("temp project");
         let root = dir.path();
-        std::fs::write(root.join("model.ab"), "module Model\nentity Ticket { }\n")
-            .expect("write model");
+        std::fs::write(
+            root.join("model.ab"),
+            r"module Model;
+entity Ticket { }
+",
+        )
+        .expect("write model");
         std::fs::write(root.join("other.qa"), "ask entities\n").expect("write qa");
 
         let mut state = LspState::new(root);
@@ -3674,10 +3794,11 @@ mod tests {
         let root = dir.path();
         std::fs::write(
             root.join("model.ab"),
-            "module Commerce\n\
-             enum TicketStatus = Open | Closed\n\
-             entity Ticket { status: TicketStatus = @Open total: int }\n\
-             system Support { }\n",
+            r"module Commerce;
+enum TicketStatus = Open | Closed;
+entity Ticket { status: TicketStatus = @Open; total: int; }
+system Support { }
+",
         )
         .expect("write model");
 
@@ -3729,21 +3850,27 @@ mod tests {
         let root = dir.path();
         std::fs::write(
             root.join("loaded.ab"),
-            "module Loaded\n\
-             enum LoadedStatus = Ready | Done\n",
+            r"module Loaded;
+enum LoadedStatus = Ready | Done;
+",
         )
         .expect("write loaded");
         std::fs::write(
             root.join("unloaded.ab"),
-            "module Unloaded\n\
-             enum UnloadedStatus = Hidden\n",
+            r"module Unloaded;
+enum UnloadedStatus = Hidden;
+",
         )
         .expect("write unloaded");
 
         let mut state = LspState::new(root);
         let qa_path = root.join("query.qa");
         let uri = Url::from_file_path(&qa_path).expect("file uri");
-        let source = "load \"loaded.ab\"\nabide {\n  entity Local { status: \n}\n";
+        let source = r#"load "loaded.ab"
+abide {
+  entity Local { status:
+}
+"#;
         let file_id = state.snapshot.set_file_source(&qa_path, source);
         state.documents.insert(
             uri.clone(),
@@ -3796,7 +3923,12 @@ mod tests {
 
     #[test]
     fn embedded_abide_block_lookup_respects_body_boundaries() {
-        let source = "ask entities\nabide {\n  entity Account { }\n}\nask systems\n";
+        let source = r"ask entities
+abide {
+  entity Account { }
+}
+ask systems
+";
         let inside_offset = source.find("entity").expect("entity offset");
         let block = embedded_abide_block_at(source, inside_offset).expect("embedded block");
 
@@ -3810,12 +3942,16 @@ mod tests {
     fn lsp_completion_offers_interface_names_from_workspace_index() {
         let mut state = empty_lsp_state();
         let uri = Url::parse("file:///tmp/interface_completion.ab").expect("uri");
-        let source = "module InterfaceCompletion\n\n\
-             interface PaymentProcessor {\n\
-               command authorize(amount: int) -> string\n\
-             }\n\n\
-             system LocalGateway implements PaymentProcessor {\n\
-             }\n\n";
+        let source = r"module InterfaceCompletion;
+
+interface PaymentProcessor {
+command authorize(amount: int) -> string;
+}
+
+system LocalGateway implements PaymentProcessor {
+}
+
+";
         let file_id = state
             .snapshot
             .set_file_source("/tmp/interface_completion.ab", source);
@@ -3858,15 +3994,16 @@ mod tests {
         let mut state = empty_lsp_state();
         state.snapshot.set_file_source(
             "/tmp/inventory.ab",
-            "module Inventory\n\
-             enum StockStatus = InStock | Backorder\n\
-             entity StockItem { sku: int }\n",
+            r"module Inventory;
+enum StockStatus = InStock | Backorder;
+entity StockItem { sku: int; }
+",
         );
         let uri = Url::parse("file:///tmp/storefront.ab").expect("uri");
-        let source = "module Storefront\n\
-             use Inventory::StockItem\n\
-             entity Cart { item: StockItem }\n\
-             ";
+        let source = r"module Storefront;
+use Inventory::StockItem;
+entity Cart { item: StockItem; }
+";
         let file_id = state.snapshot.set_file_source("/tmp/storefront.ab", source);
         state.documents.insert(
             uri.clone(),
@@ -3898,12 +4035,13 @@ mod tests {
     fn lsp_completion_filters_members_after_dot() {
         let mut state = empty_lsp_state();
         let uri = Url::parse("file:///tmp/member_completion.ab").expect("uri");
-        let source = "module MemberCompletion\n\
-             entity Order { status: int action submit() { true } }\n\
-             entity Customer { name: int }\n\
-             verify member_probe {\n\
-               assert Order.\n\
-             }\n";
+        let source = r"module MemberCompletion;
+entity Order { status: int action submit() { true } }
+entity Customer { name: int }
+verify member_probe {
+assert Order.
+}
+";
         let file_id = state
             .snapshot
             .set_file_source("/tmp/member_completion.ab", source);
@@ -3931,12 +4069,13 @@ mod tests {
     fn lsp_completion_filters_variants_after_at() {
         let mut state = empty_lsp_state();
         let uri = Url::parse("file:///tmp/variant_completion.ab").expect("uri");
-        let source = "module VariantCompletion\n\
-             enum OrderStatus = Pending | Paid\n\
-             entity Order { status: OrderStatus }\n\
-             verify variant_probe {\n\
-               assert @\n\
-             }\n";
+        let source = r"module VariantCompletion;
+enum OrderStatus = Pending | Paid
+entity Order { status: OrderStatus }
+verify variant_probe {
+assert @
+}
+";
         let file_id = state
             .snapshot
             .set_file_source("/tmp/variant_completion.ab", source);
@@ -3965,15 +4104,17 @@ mod tests {
         let mut state = empty_lsp_state();
         state.snapshot.set_file_source(
             "/tmp/inventory_scope.ab",
-            "module Inventory\n\
-             enum StockStatus = InStock | Backorder\n\
-             entity StockItem { sku: int }\n",
+            r"module Inventory;
+enum StockStatus = InStock | Backorder;
+entity StockItem { sku: int; }
+",
         );
         let uri = Url::parse("file:///tmp/scope_completion.ab").expect("uri");
-        let source = "module Storefront\n\
-             verify scope_probe {\n\
-               assert Inventory::\n\
-             }\n";
+        let source = r"module Storefront;
+verify scope_probe {
+assert Inventory::
+}
+";
         let file_id = state
             .snapshot
             .set_file_source("/tmp/scope_completion.ab", source);
@@ -4003,11 +4144,12 @@ mod tests {
         std::fs::create_dir_all(&root).expect("create temp root");
         std::fs::write(
             root.join("model.ab"),
-            "module QALspRun\n\
-             enum TicketStatus = Open | Closed\n\
-             entity Ticket {\n\
-               status: TicketStatus = @Open\n\
-             }\n",
+            r"module QALspRun;
+enum TicketStatus = Open | Closed;
+entity Ticket {
+status: TicketStatus = @Open;
+}
+",
         )
         .expect("write model");
 
@@ -4046,10 +4188,26 @@ mod tests {
         let mut state = empty_lsp_state();
         let file_id = state.snapshot.set_file_source(
             "/tmp/fn_lsp.ab",
-            "module FnLsp\n\n\
-             fn bad_ensures(x: int): int\n  ensures result > x\n{\n  x\n}\n\n\
-             fn positive(x: int): int\n  requires x > 0\n{\n  x\n}\n\n\
-             fn caller_bad(x: int): int\n  ensures result == positive(x)\n{\n  positive(x)\n}\n",
+            r"module FnLsp;
+
+fn bad_ensures(x: int): int
+  ensures result > x
+{
+  x
+}
+
+fn positive(x: int): int
+  requires x > 0
+{
+  x
+}
+
+fn caller_bad(x: int): int
+  ensures result == positive(x)
+{
+  positive(x)
+}
+",
         );
 
         let (diagnostics, _stale, _versions, log_error) =
@@ -4165,7 +4323,10 @@ mod tests {
         let mut state = empty_lsp_state();
         let file_id = state.snapshot.set_file_source(
             "/tmp/overflow.ab",
-            "module Overflow\n\nconst huge = 9223372036854775808\n",
+            r"module Overflow;
+
+const huge = 9223372036854775808;
+",
         );
 
         let (diagnostics, _stale, _versions, log_error) =
@@ -4185,7 +4346,13 @@ mod tests {
     #[test]
     fn lsp_diagnostics_map_embedded_qa_abide_blocks_to_qa_source() {
         let mut state = empty_lsp_state();
-        let source = "ask entities\nabide {\n  entity Broken {\n    status: MissingType\n  }\n}\n";
+        let source = r"ask entities
+abide {
+  entity Broken {
+    status: MissingType;
+  }
+}
+";
         let file_id = state
             .snapshot
             .set_file_source("/tmp/embedded_diagnostic.qa", source);
@@ -4212,7 +4379,13 @@ mod tests {
     #[test]
     fn lsp_diagnostics_map_embedded_qa_abide_parse_spans_to_qa_source() {
         let mut state = empty_lsp_state();
-        let source = "ask entities\nabide {\n  entity Broken {\n    status:\n  }\n}\n";
+        let source = r"ask entities
+abide {
+  entity Broken {
+    status:
+  }
+}
+";
         let file_id = state
             .snapshot
             .set_file_source("/tmp/embedded_parse_diagnostic.qa", source);
@@ -4242,11 +4415,12 @@ mod tests {
         let spec_path = root.join("model.ab");
         std::fs::write(
             &spec_path,
-            "module QALsp\n\
-             enum TicketStatus = Open | Closed\n\
-             entity Ticket {\n\
-               status: TicketStatus = @Open\n\
-             }\n",
+            r"module QALsp;
+enum TicketStatus = Open | Closed;
+entity Ticket {
+status: TicketStatus = @Open;
+}
+",
         )
         .expect("write spec");
 
@@ -4314,5 +4488,25 @@ mod tests {
             }),
             "embedded block should see the loaded base spec context: {all:#?}"
         );
+    }
+    #[test]
+    fn lsp_operation_syntax_reports_capabilities_and_missing_terminators() {
+        for (source, expected) in [
+            ("system S { value: int = 0; command tick() when value < 2 = { value' = value + 1; } }", None),
+            ("system S { command tick() {} }", Some("process")),
+            ("system S { command tick() requires false = {} }", Some("caller contracts")),
+            ("system S { value: int = 0 command tick() = {} }", Some("`;`")),
+            ("fn answer(): int { 7; }", Some("type")),
+        ] {
+            let mut state = empty_lsp_state();
+            let file = state.snapshot.set_file_source("/tmp/operation_syntax.ab", source);
+            let (diagnostics, _, _, error) = collect_diagnostics_for_root(&mut state, file);
+            assert!(error.is_none(), "{error:?}");
+            let messages: Vec<_> = diagnostics.values().flatten().map(|d| d.message.as_str()).collect();
+            match expected {
+                Some(expected) => assert!(messages.iter().any(|m| m.to_lowercase().contains(expected)), "{source}: {messages:?}"),
+                None => assert!(messages.is_empty(), "{source}: {messages:?}"),
+            }
+        }
     }
 }

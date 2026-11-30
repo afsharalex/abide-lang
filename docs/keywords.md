@@ -65,7 +65,7 @@ verification option. The table covers the specification language; the
 | `activate` | Activate named initial instances in a store: `activate {a, b} in items`. Accepted in initial scope declarations. |
 | `scene` | Named existential scenario with `given`, `when`, and `then` sections. |
 | `given` | Scene initial scope, bindings, and constraints. |
-| `when` | Scene command occurrences and constraints on their composition. |
+| `when` | Operation/workflow availability guard; scene command occurrences and composition constraints. |
 | `then` | Scene result assertions; also the consequent of an `if` expression. |
 | `saw` | Observation expression for command execution and its result. |
 
@@ -81,7 +81,7 @@ A successful scene establishes a witness, not a universal property.
 | `var` | Mutable local in an imperative function body. |
 | `mut` | Mutable parameter modifier in a parameter declaration. |
 | `return` | Final result of a system command, or a listed external outcome inside `may`. Function expression bodies use their final expression. |
-| `requires` | Preconditions on functions, actions, commands, or procedures where the enclosing declaration accepts contracts. |
+| `requires` | Caller precondition. Checked on functions; operation caller contracts are parsed separately from `when` and rejected until their checking is supported. |
 | `ensures` | Postcondition in a function/action/command contract. |
 | `decreases` | Termination measure in a function contract or imperative loop. |
 | `while` | Imperative loop in a function body. |

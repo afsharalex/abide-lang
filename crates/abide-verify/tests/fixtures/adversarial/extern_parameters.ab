@@ -1,30 +1,30 @@
-module ExternParameters
+module ExternParameters;
 
 extern Gateway {
-  command first(code: int)
-  command second(code: int)
+  command first(code: int);
+  command second(code: int);
   may first {}
   may second {}
 }
 
 system Client {
-  dep Gateway
-  x: int = 0
-  command work() {
-    Gateway::first(1)
-    Gateway::second(2)
-    x' = 1
+  dep Gateway;
+  x: int = 0;
+  command work() = {
+    Gateway::first(1);
+    Gateway::second(2);
+    x' = 1;
   }
 }
 
 verify effect_is_reachable [depth: 1] {
-  assume { let client = Client {} stutter }
-  assert always (x == 0)
+  assume { let client = Client {}; stutter; }
+  assert always (x == 0);
 }
 
 verify arguments_are_observed [depth: 1] {
-  assume { let client = Client {} stutter }
+  assume { let client = Client {}; stutter; }
   assert always (x == 1 implies
     ((saw Gateway::first(1)) and (saw Gateway::second(2))
-     and not (saw Gateway::first(2)) and not (saw Gateway::second(1))))
+     and not (saw Gateway::first(2)) and not (saw Gateway::second(1))));
 }

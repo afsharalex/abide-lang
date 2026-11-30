@@ -3,25 +3,25 @@ use super::*;
 
 fn single_slot_scene() -> &'static str {
     r"
-module Bindings
+module Bindings;
 entity Item {
-  identity id
-  ready: bool = true
-  action finish() { ready' = false }
+  identity id;
+  ready: bool = true;
+  action finish() = { ready' = false; }
 }
 
 system Items(items: Store<Item>) {
-  command finish() { choose i: Item where true { i.finish() } }
+  command finish() = { choose i: Item where true { i.finish(); } }
 }
 scene aliases {
   given {
-    store items: Item[1]
-    let sys = Items { items: items }
-    let a = one Item in items where a.ready == true
-    let b = one Item in items where b.ready == true
+    store items: Item[1];
+    let sys = Items { items: items };
+    let a = one Item in items where a.ready == true;
+    let b = one Item in items where b.ready == true;
   }
-  when { sys.finish() }
-  then { assert a.ready == false assert b.ready == false }
+  when { sys.finish(); }
+  then { assert a.ready == false; assert b.ready == false; }
 }
 "
 }
@@ -40,10 +40,10 @@ fn check_smt(source: &str) -> VerificationResult {
 
 fn activated_single_slot_scene() -> String {
     single_slot_scene()
-        .replace("let sys =", "activate {original} in items let sys =")
+        .replace("let sys =", "activate {original} in items; let sys =")
         .replace(
             "then {",
-            "then { assert a.id == original.id assert original.ready == false",
+            "then { assert a.id == original.id; assert original.ready == false;",
         )
 }
 
@@ -60,7 +60,7 @@ fn activated_reference_scene() -> String {
     activated_single_slot_scene()
         .replace(
             "store items: Item[1]",
-            "store other: Item[1] activate {outsider} in other store items: Item[1]",
+            "store other: Item[1]; activate {outsider} in other; store items: Item[1]",
         )
         .replace(
             "where a.ready == true",
@@ -80,8 +80,8 @@ fn scene_single_slot_lookup_predicate_can_reference_the_activation_name() {
 #[test]
 fn scene_activation_lookup_references_survive_renaming_and_store_order() {
     let reordered = activated_reference_scene().replace(
-        "store other: Item[1] activate {outsider} in other store items: Item[1]",
-        "store items: Item[1] store other: Item[1] activate {outsider} in other",
+        "store other: Item[1]; activate {outsider} in other; store items: Item[1]",
+        "store items: Item[1]; store other: Item[1]; activate {outsider} in other",
     );
     for source in [
         reordered,
@@ -106,7 +106,7 @@ fn scene_activation_lookups_preserve_joint_constraints_and_distinct_identities()
     for source in [
         activated_reference_scene().replace("a.id != outsider.id", "a.id == outsider.id"),
         activated_single_slot_scene()
-            .replace("let sys =", "assume original.ready == false let sys ="),
+            .replace("let sys =", "assume original.ready == false; let sys ="),
         activated_single_slot_scene().replace("sys.finish()", "sys.finish(){no}"),
     ] {
         let result = check_smt(&source);
@@ -159,12 +159,12 @@ fn scene_single_slot_bindings_preserve_each_initial_predicate() {
     let separate_fields = single_slot_scene()
         .replace(
             "ready: bool = true",
-            "ready: bool = true checked: bool = false",
+            "ready: bool = true; checked: bool = false",
         )
         .replace("where b.ready == true", "where b.checked == true")
         .replace(
             "assert b.ready == false",
-            "assert b.ready == false assert a.checked == true",
+            "assert b.ready == false; assert a.checked == true",
         );
     assert_backends(&separate_fields, true);
     assert_backends(
@@ -189,8 +189,8 @@ fn scene_single_slot_bindings_allow_optional_population_and_unfiltered_lookups()
 #[test]
 fn scene_single_slot_bindings_are_independent_of_names_and_declaration_order() {
     let reversed = single_slot_scene().replace(
-        "let a = one Item in items where a.ready == true\n    let b = one Item in items where b.ready == true",
-        "let second = one Item in items where second.ready == true\n    let first = one Item in items where first.ready == true",
+        "let a = one Item in items where a.ready == true;\n    let b = one Item in items where b.ready == true",
+        "let second = one Item in items where second.ready == true;\n    let first = one Item in items where first.ready == true",
     ).replace("assert a.ready", "assert first.ready").replace("assert b.ready", "assert second.ready");
     assert_backends(&reversed, true);
 }
@@ -199,7 +199,7 @@ fn scene_single_slot_bindings_are_independent_of_names_and_declaration_order() {
 fn scene_single_slot_bindings_have_equal_intrinsic_identity() {
     for (comparison, expected_pass) in [("==", true), ("!=", false)] {
         let source = single_slot_scene()
-            .replace("then {", &format!("then {{ assert a.id {comparison} b.id"));
+            .replace("then {", &format!("then {{ assert a.id {comparison} b.id;"));
         let result = check_smt(&source);
         if expected_pass {
             assert!(
@@ -235,7 +235,7 @@ fn scene_larger_store_lookup_search_can_choose_distinct_members() {
     // [0, 0] is impossible; the search must continue to a distinct assignment.
     let source = larger_store_scene().replace("where b.ready == true", "where b.ready == false");
     assert_backends(&source, true);
-    let result = check_smt(&source.replace("then {", "then { assert a.id != b.id"));
+    let result = check_smt(&source.replace("then {", "then { assert a.id != b.id;"));
     assert!(
         matches!(result, VerificationResult::ScenePass { .. }),
         "{result:?}"
@@ -245,9 +245,9 @@ fn scene_larger_store_lookup_search_can_choose_distinct_members() {
 #[test]
 fn scene_larger_store_lookup_aliases_obey_identity_and_joint_constraints() {
     for source in [
-        larger_store_scene().replace("then {", "then { assert a.id != b.id"),
-        larger_store_scene().replace("then {", "then { assert a.ready != b.ready"),
-        larger_store_scene().replace("let sys =", "assume a.ready != b.ready let sys ="),
+        larger_store_scene().replace("then {", "then { assert a.id != b.id;"),
+        larger_store_scene().replace("then {", "then { assert a.ready != b.ready;"),
+        larger_store_scene().replace("let sys =", "assume a.ready != b.ready; let sys ="),
     ] {
         let result = check_smt(&source);
         assert!(
@@ -261,10 +261,10 @@ fn scene_larger_store_lookup_aliases_obey_identity_and_joint_constraints() {
 #[test]
 fn scene_larger_store_lookup_reuses_the_second_activation_with_store_offsets() {
     let source = larger_store_scene()
-        .replace("store items: Item[2]", "store other: Item[1] activate {outsider} in other store items: Item[2] activate {first, second} in items")
+        .replace("store items: Item[2]", "store other: Item[1]; activate {outsider} in other; store items: Item[2]; activate {first, second} in items")
         .replace("where a.ready == true", "where a.id == second.id and a.id != outsider.id")
         .replace("where b.ready == true", "where b.id == a.id")
-        .replace("then {", "then { assert a.id == second.id assert b.id != first.id");
+        .replace("then {", "then { assert a.id == second.id; assert b.id != first.id;");
     for source in [
         source.clone(),
         source
@@ -307,8 +307,8 @@ fn scene_larger_store_lookups_preserve_exact_match_cardinality() {
 #[test]
 fn scene_larger_store_lookup_aliases_survive_renaming_and_order() {
     let source = larger_store_scene().replace(
-        "let a = one Item in items where a.ready == true\n    let b = one Item in items where b.ready == true",
-        "let second = one Item in items where second.ready == true\n    let first = one Item in items where first.ready == true",
+        "let a = one Item in items where a.ready == true;\n    let b = one Item in items where b.ready == true",
+        "let second = one Item in items where second.ready == true;\n    let first = one Item in items where first.ready == true",
     ).replace("assert a.ready", "assert first.ready").replace("assert b.ready", "assert second.ready");
     assert_backends(&source, true);
 }

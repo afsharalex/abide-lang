@@ -24,9 +24,9 @@ fn verify(source: &str, solver: &str) -> Value {
 #[test]
 fn cli_function_parameters_preserve_enum_domains_and_real_counterexamples() {
     let source = r"
-enum Earlier = X | Y
-enum Page = A | B | C
-enum Choice = None | Selected { page: Page }
+enum Earlier = X | Y;
+enum Page = A | B | C;
+enum Choice = None | Selected { page: Page };
 struct Write { page: Page, value: int }
 fn direct(p: Page): bool ensures result { p == @A or p == @B or p == @C }
 fn nested(e: Write): bool ensures result { e.page == @A or e.page == @B or e.page == @C }

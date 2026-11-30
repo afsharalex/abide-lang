@@ -1,84 +1,84 @@
-module SchedulerDomain
+module SchedulerDomain;
 
-enum JobStatus = Queued | Running | Retryable | Succeeded | Failed | Cancelled
+enum JobStatus = Queued | Running | Retryable | Succeeded | Failed | Cancelled;
 // These are bounded mathematical integers, NOT wrapping machine integers.
-type Units = int { $ > 0 and $ <= 2 }
-type RetryLimit = int { $ >= 0 and $ <= 2 }
-type Credit = real { $ >= 0.0 }
+type Units = int { $ > 0 and $ <= 2 };
+type RetryLimit = int { $ >= 0 and $ <= 2 };
+type Credit = real { $ >= 0.0 };
 
 entity Job {
   // Owning identity, distinct from the reference fields below.
-  identity id
-  status: JobStatus = @Queued
-  worker: identity
-  units: int = 1
-  attempts: int = 0
-  authorization: string = "none"
-  budget: real = 1.0
-  cost: real = 0.25
-  available: real = 1.0
-  held: real = 0.0
-  spent: real = 0.0
+  identity id;
+  status: JobStatus = @Queued;
+  worker: identity;
+  units: int = 1;
+  attempts: int = 0;
+  authorization: string = "none";
+  budget: real = 1.0;
+  cost: real = 0.25;
+  available: real = 1.0;
+  held: real = 0.0;
+  spent: real = 0.0;
 
-  derived terminal = status == @Succeeded or status == @Failed or status == @Cancelled
+  derived terminal = status == @Succeeded or status == @Failed or status == @Cancelled;
   invariant conserved_credit { available + held + spent == budget }
   invariant bounded_attempts { attempts >= 0 and attempts <= 2 }
 
   fsm status {
-    @Queued -> @Running | @Cancelled
-    @Running -> @Succeeded | @Retryable | @Failed | @Cancelled
-    @Retryable -> @Queued | @Cancelled
-    @Succeeded ->
-    @Failed ->
-    @Cancelled ->
+    @Queued -> @Running | @Cancelled;
+    @Running -> @Succeeded | @Retryable | @Failed | @Cancelled;
+    @Retryable -> @Queued | @Cancelled;
+    @Succeeded ->;
+    @Failed ->;
+    @Cancelled ->;
   }
 
   action resize(units_needed: int)
-    requires status == @Queued and attempts == 0 and units_needed > 0 and units_needed <= 3 {
-    units' = units_needed
-    authorization' = "none"
+    when status == @Queued and attempts == 0 and units_needed > 0 and units_needed <= 3 = {
+    units' = units_needed;
+    authorization' = "none";
   }
-  action authorize(outcome: string) requires status == @Queued {
-    authorization' = outcome
+  action authorize(outcome: string) when status == @Queued = {
+    authorization' = outcome;
   }
   action start(worker_id: identity)
-    requires status == @Queued and authorization == "approved"
-      and attempts < 2 and available >= cost {
-    worker' = worker_id
-    status' = @Running
-    attempts' = attempts + 1
-    available' = available - cost
-    held' = held + cost
+    when status == @Queued and authorization == "approved"
+      and attempts < 2 and available >= cost = {
+    worker' = worker_id;
+    status' = @Running;
+    attempts' = attempts + 1;
+    available' = available - cost;
+    held' = held + cost;
   }
-  action succeed() requires status == @Running {
-    status' = @Succeeded
-    held' = held - cost
-    spent' = spent + cost
+  action succeed() when status == @Running = {
+    status' = @Succeeded;
+    held' = held - cost;
+    spent' = spent + cost;
   }
-  action retry_later() requires status == @Running and attempts < 2 {
-    status' = @Retryable
-    available' = available + held
-    held' = 0.0
+  action retry_later() when status == @Running and attempts < 2 = {
+    status' = @Retryable;
+    available' = available + held;
+    held' = 0.0;
   }
-  action fail_permanently() requires status == @Running and attempts == 2 {
-    status' = @Failed
-    available' = available + held
-    held' = 0.0
+  action fail_permanently() when status == @Running and attempts == 2 = {
+    status' = @Failed;
+    available' = available + held;
+    held' = 0.0;
   }
-  action requeue() requires status == @Retryable and attempts < 2 {
-    status' = @Queued
-    authorization' = "none"
+  action requeue() when status == @Retryable and attempts < 2 = {
+    status' = @Queued;
+    authorization' = "none";
   }
-  action cancel_waiting() requires status == @Queued or status == @Retryable {
-    status' = @Cancelled
+  action cancel_waiting() when status == @Queued or status == @Retryable = {
+    status' = @Cancelled;
   }
-  action cancel_running() requires status == @Running {
-    status' = @Cancelled
-    available' = available + held
-    held' = 0.0
+  action cancel_running() when status == @Running = {
+    status' = @Cancelled;
+    available' = available + held;
+    held' = 0.0;
   }
 }
 
-pred balanced(j: Job) = j.available + j.held + j.spent == j.budget
+pred balanced(j: Job) = j.available + j.held + j.spent == j.budget;
 pred runnable(j: Job) = j.status == @Queued and j.authorization == "approved"
-  and j.attempts < 2 and j.available >= j.cost
+  and j.attempts < 2 and j.available >= j.cost;

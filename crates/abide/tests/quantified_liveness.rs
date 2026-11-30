@@ -70,7 +70,7 @@ fn quantified_shipping_counterexamples_have_real_active_triggers() {
         );
     }
     assert_eq!(result["kind"], "checked", "fair bounded shipping: {result}");
-    let unfair = verify(&source.replace("    fair Commerce::ship_order\n", ""));
+    let unfair = verify(&source.replace("    fair Commerce::ship_order;\n", ""));
     assert_eq!(unfair["kind"], "liveness_violation", "{unfair}");
     assert!(has_unanswered_active_payment(&unfair), "{unfair}");
     // Keep fairness, but let the shipping action fail to fulfill its promise.
@@ -95,22 +95,25 @@ fn unsupported_quantified_past_time_is_not_reported_as_checked() {
 
 #[test]
 fn fair_alternation_does_not_prove_eventual_permanence() {
-    let result = verify("system Signal { ready: bool = true command flip() { ready' = not ready } }\nverify v { assume { let signal = Signal {} fair Signal::flip } assert eventually always ready }");
+    let result = verify(
+        r"system Signal { ready: bool = true; command flip() = { ready' = not ready; } }
+verify v { assume { let signal = Signal {}; fair Signal::flip; } assert eventually always ready; }",
+    );
     assert_eq!(result["kind"], "liveness_violation", "{result}");
 }
 
 const FAIR_FIGURE_EIGHT: &str = r"
-enum Place = Hub | Left | Right
+enum Place = Hub | Left | Right;
 system Walk {
-    place: Place = @Hub
-    command left() requires place == @Hub { place' = @Left }
-    command right() requires place == @Hub { place' = @Right }
-    command back_left() requires place == @Left { place' = @Hub }
-    command back_right() requires place == @Right { place' = @Hub }
+    place: Place = @Hub;
+    command left() when place == @Hub = { place' = @Left; }
+    command right() when place == @Hub = { place' = @Right; }
+    command back_left() when place == @Left = { place' = @Hub; }
+    command back_right() when place == @Right = { place' = @Hub; }
 }
 verify v {
-    assume { let walk = Walk {} strong fair Walk::left strong fair Walk::right fair Walk::back_left fair Walk::back_right }
-    assert eventually false
+    assume { let walk = Walk {}; strong fair Walk::left; strong fair Walk::right; fair Walk::back_left; fair Walk::back_right; }
+    assert eventually false;
 }
 ";
 
@@ -164,6 +167,9 @@ fn strong_fairness_forces_branch_visits_but_weak_fairness_does_not() {
 
 #[test]
 fn fair_stabilization_proves_persistence() {
-    let result = verify("system Signal { ready: bool = false command set() { ready' = true } }\nverify v { assume { let signal = Signal {} fair Signal::set } assert eventually always ready }");
+    let result = verify(
+        r"system Signal { ready: bool = false; command set() = { ready' = true; } }
+verify v { assume { let signal = Signal {}; fair Signal::set; } assert eventually always ready; }",
+    );
     assert_eq!(result["kind"], "proved", "{result}");
 }

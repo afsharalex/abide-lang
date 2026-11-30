@@ -65,7 +65,7 @@ fn nonnegative(n: int): int
 fn twice(n: int): int
  requires n >= 0
  ensures result >= 0
-{ var first_pass = nonnegative(n)
+{ var first_pass = nonnegative(n);
   nonnegative(first_pass) }
 ";
     for solver in ["z3", "cvc5"] {
@@ -168,7 +168,7 @@ fn unrelated(n: int): int ensures result != n { n }
 #[test]
 fn cli_rejects_nondecreasing_recursion_after_sibling_local_binding() {
     for solver in ["z3", "cvc5"] {
-        for binding in ["let n = 0 in 0", "var n = 0\n0"] {
+        for binding in ["let n = 0 in 0", "var n = 0;\n0"] {
             for decreasing in [false, true] {
                 let argument = if decreasing { "n - 1" } else { "n" };
                 let source = format!("fn recurse(n: int): int requires n >= 0 ensures result == 0 decreases n {{ if n == 0 {{ {binding} }} else {{ recurse({argument}) }} }}");
@@ -199,8 +199,12 @@ fn cli_rejects_nondecreasing_recursion_after_sibling_local_binding() {
 #[test]
 fn cli_checks_actual_mutated_arguments_for_recursive_termination() {
     for solver in ["z3", "cvc5"] {
-        for assignment in ["k = n", "if n > 0 { k = n } else { k = 0 }"] {
-            let source = format!("fn recurse(n: int): int requires n >= 0 ensures result == 0 decreases n {{ if n == 0 {{ 0 }} else {{ var k = n - 1\n{assignment}\nrecurse(k) }} }}");
+        for assignment in ["k = n;", "if n > 0 { k = n; } else { k = 0; }"] {
+            let source = format!(
+                r"fn recurse(n: int): int requires n >= 0 ensures result == 0 decreases n {{ if n == 0 {{ 0 }} else {{ var k = n - 1;
+{assignment}
+recurse(k) }} }}"
+            );
             let report = verify(&source, solver, &[]);
             assert_eq!(report["results"][0]["kind"], "unprovable", "{report}");
             assert!(
@@ -221,8 +225,8 @@ fn cli_does_not_prove_recursion_using_pre_loop_argument_values() {
     let source = r"fn recurse(n: int): int
  requires n >= 0 ensures result == 0 decreases n
 { if n == 0 { 0 } else {
- var k = n - 1
- while k < n invariant k >= 0 and k <= n decreases n - k { k = k + 1 }
+ var k = n - 1;
+ while k < n invariant k >= 0 and k <= n decreases n - k { k = k + 1; }
  recurse(k)
 } }";
     for solver in ["z3", "cvc5"] {

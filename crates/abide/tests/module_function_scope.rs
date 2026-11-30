@@ -8,13 +8,21 @@ fn imported_function_keeps_its_defining_module_scope() {
             let dir = tempfile::tempdir().unwrap();
             std::fs::write(
                 dir.path().join("library.ab"),
-                "module Library\nfn hidden(): int = 1\nfn answer(): int = hidden()",
+                r"module Library;
+fn hidden(): int = 1;
+fn answer(): int = hidden();",
             )
             .unwrap();
             let path = dir.path().join("main.ab");
             std::fs::write(
                 &path,
-                format!("module Application\ninclude \"library.ab\"\nuse Library::answer\nfn hidden(): int = 2\nfn check_scope(): int ensures result == {expected} {{ answer() }}"),
+                format!(
+                    r#"module Application;
+include "library.ab";
+use Library::answer;
+fn hidden(): int = 2;
+fn check_scope(): int ensures result == {expected} {{ answer() }}"#
+                ),
             )
             .unwrap();
             let output = Command::new(env!("CARGO_BIN_EXE_abide"))
@@ -53,44 +61,54 @@ fn imported_function_keeps_its_defining_module_scope() {
 fn imported_function_dependencies_and_aliases_keep_identity() {
     for (library, imports, local, expression, value) in [
         (
-            "const limit = 1\nfn answer(): int = limit",
-            "use Library::answer",
-            "const limit = 2",
+            r"const limit = 1;
+fn answer(): int = limit;",
+            "use Library::answer;",
+            "const limit = 2;",
             "answer()",
             1,
         ),
         (
-            "fn hidden(): int = 1\nfn answer(x: int{$ >= hidden()}): int = x",
-            "use Library::answer",
-            "fn hidden(): int = 2",
+            r"fn hidden(): int = 1;
+fn answer(x: int{$ >= hidden()}): int = x;",
+            "use Library::answer;",
+            "fn hidden(): int = 2;",
             "answer(1)",
             1,
         ),
         (
-            "fn hidden(): int = 1\nfn answer(): int = hidden()",
-            "use Library::answer as first\nuse Other::answer as second",
-            "fn hidden(): int = 9",
+            r"fn hidden(): int = 1;
+fn answer(): int = hidden();",
+            r"use Library::answer as first;
+use Other::answer as second;",
+            "fn hidden(): int = 9;",
             "first() * 10 + second()",
             12,
         ),
         (
-            "use Other::answer as secret\nfn answer(): int = secret()",
-            "use Library::answer",
-            "fn secret(): int = 9",
+            r"use Other::answer as secret;
+fn answer(): int = secret();",
+            "use Library::answer;",
+            "fn secret(): int = 9;",
             "answer()",
             2,
         ),
         (
-            "fn hidden(): int = 1\nfn answer(): int ensures result == hidden() { hidden() }",
-            "use Library::answer",
-            "fn hidden(): int = 2",
+            r"fn hidden(): int = 1;
+fn answer(): int ensures result == hidden() { hidden() }",
+            "use Library::answer;",
+            "fn hidden(): int = 2;",
             "answer()",
             1,
         ),
     ] {
         for solver in ["z3", "cvc5"] {
             for expected in [value, value + 100] {
-                let source = format!("{imports}\n{local}\nfn check_scope(): int ensures result == {expected} {{ {expression} }}");
+                let source = format!(
+                    r"{imports}
+{local}
+fn check_scope(): int ensures result == {expected} {{ {expression} }}"
+                );
                 let (report, status) = verify_fixture(library, &source, solver);
                 assert_eq!(
                     report["diagnostics"],
@@ -119,7 +137,7 @@ fn imported_function_dependencies_and_aliases_keep_identity() {
 }
 
 fn verify_fixture(library: &str, main: &str, solver: &str) -> (Value, std::process::ExitStatus) {
-    verify_fixture_in_root(library, main, solver, "module Application")
+    verify_fixture_in_root(library, main, solver, "module Application;")
 }
 
 fn verify_fixture_in_root(
@@ -131,18 +149,28 @@ fn verify_fixture_in_root(
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("library.ab"),
-        format!("module Library\n{library}"),
+        format!(
+            r"module Library;
+{library}"
+        ),
     )
     .unwrap();
     std::fs::write(
         dir.path().join("other.ab"),
-        "module Other\nfn hidden(): int = 2\nfn answer(): int = hidden()",
+        r"module Other;
+fn hidden(): int = 2;
+fn answer(): int = hidden();",
     )
     .unwrap();
     let path = dir.path().join("main.ab");
     std::fs::write(
         &path,
-        format!("{root}\ninclude \"library.ab\"\ninclude \"other.ab\"\n{main}"),
+        format!(
+            r#"{root}
+include "library.ab";
+include "other.ab";
+{main}"#
+        ),
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_abide"))
@@ -163,8 +191,11 @@ fn verify_fixture_in_root(
 fn imported_preconditions_cannot_be_weakened_by_importer_helpers() {
     for solver in ["z3", "cvc5"] {
         let (report, status) = verify_fixture(
-            "fn hidden(): int = 1\nfn answer(x: int{$ >= hidden()}): int = x",
-            "use Library::answer\nfn hidden(): int = 0\nfn check_scope(): int ensures result == 0 { answer(0) }",
+            r"fn hidden(): int = 1;
+fn answer(x: int{$ >= hidden()}): int = x;",
+            r"use Library::answer;
+fn hidden(): int = 0;
+fn check_scope(): int ensures result == 0 { answer(0) }",
             solver,
         );
         assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
@@ -200,7 +231,11 @@ fn helper_constant_cannot_capture_a_callers_parameter() {
             ("result == 1", "fn_contract_proved"),
             ("result == limit", "fn_contract_failed"),
         ] {
-            let main = format!("const limit = 1\nfn read_limit(): int = limit\nfn check_scope(limit: int): int ensures {postcondition} {{ read_limit() }}");
+            let main = format!(
+                r"const limit = 1;
+fn read_limit(): int = limit;
+fn check_scope(limit: int): int ensures {postcondition} {{ read_limit() }}"
+            );
             let (report, status) = verify_fixture("", &main, solver);
             assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
             let result = report["results"]
@@ -219,21 +254,28 @@ fn helper_constant_cannot_capture_a_callers_parameter() {
 fn unnamed_root_cannot_capture_imported_helpers() {
     for (library, local) in [
         (
-            "fn hidden(): int = 1\nfn answer(): int = hidden()",
-            "fn hidden(): int = 2",
+            r"fn hidden(): int = 1;
+fn answer(): int = hidden();",
+            "fn hidden(): int = 2;",
         ),
         (
-            "const hidden = 1\nfn answer(): int = hidden",
-            "const hidden = 2",
+            r"const hidden = 1;
+fn answer(): int = hidden;",
+            "const hidden = 2;",
         ),
         (
-            "fn hidden(): int = 1\nfn answer(): int ensures result == hidden() { hidden() }",
-            "fn hidden(): int = 2",
+            r"fn hidden(): int = 1;
+fn answer(): int ensures result == hidden() { hidden() }",
+            "fn hidden(): int = 2;",
         ),
     ] {
         for solver in ["z3", "cvc5"] {
             for expected in [1, 2] {
-                let source = format!("use Library::answer\n{local}\nfn check_scope(): int ensures result == {expected} {{ answer() }}");
+                let source = format!(
+                    r"use Library::answer;
+{local}
+fn check_scope(): int ensures result == {expected} {{ answer() }}"
+                );
                 let (report, status) = verify_fixture_in_root(library, &source, solver, "");
                 assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
                 let result = report["results"]
@@ -261,9 +303,13 @@ fn unnamed_root_cannot_capture_imported_helpers() {
 fn unnamed_root_cannot_weaken_imported_preconditions() {
     for solver in ["z3", "cvc5"] {
         let (report, status) = verify_fixture_in_root(
-            "fn hidden(): int = 1\nfn answer(x: int{$ >= hidden()}): int = x",
-            "use Library::answer\nfn hidden(): int = 0\nfn check_scope(): int ensures result == 0 { answer(0) }",
-            solver, "",
+            r"fn hidden(): int = 1;
+fn answer(x: int{$ >= hidden()}): int = x;",
+            r"use Library::answer;
+fn hidden(): int = 0;
+fn check_scope(): int ensures result == 0 { answer(0) }",
+            solver,
+            "",
         );
         assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
         let result = report["results"]

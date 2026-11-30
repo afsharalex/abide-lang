@@ -1,68 +1,68 @@
-module Orders
+module Orders;
 
 // Order lifecycle — a compact single-system example using the public command/query surface.
 
-enum OrderStatus = Pending | Confirmed | Shipped
+enum OrderStatus = Pending | Confirmed | Shipped;
 
 entity Order {
-  id: identity
-  status: OrderStatus = @Pending
-  total: real = 0
+  id: identity;
+  status: OrderStatus = @Pending;
+  total: real = 0;
 
   action confirm()
-    requires status == @Pending
-    requires total > 0 {
-    status' = @Confirmed
+    when status == @Pending
+    when total > 0 = {
+    status' = @Confirmed;
   }
 
   action ship()
-    requires status == @Confirmed {
-    status' = @Shipped
+    when status == @Confirmed = {
+    status' = @Shipped;
   }
 }
 
 system Orders(orders: Store<Order>) {
   command create_order(total: real)
-    requires total > 0 {
+    when total > 0 = {
     create Order {
-      total = total
+      total = total;
     }
   }
 
   query payable(order: Order) =
-    order.status == @Pending and order.total > 0
+    order.status == @Pending and order.total > 0;
 
-  command confirm_order(order_id: identity) {
+  command confirm_order(order_id: identity) = {
     choose order: Order where order.id == order_id and order.status == @Pending and order.total > 0 {
-      order.confirm()
+      order.confirm();
     }
   }
 
-  command ship_order(order_id: identity) {
+  command ship_order(order_id: identity) = {
     choose order: Order where order.id == order_id and order.status == @Confirmed {
-      order.ship()
+      order.ship();
     }
   }
 }
 
 verify shipped_orders_have_positive_totals {
   assume {
-    store orders: Order[0..4]
-    let orders_sys = Orders { orders: orders }
+    store orders: Order[0..4];
+    let orders_sys = Orders { orders: orders };
   }
-  assert always all o: Order | o.status == @Shipped implies o.total > 0
+  assert always all o: Order | o.status == @Shipped implies o.total > 0;
 }
 
 scene order_can_be_shipped {
   given {
-    store orders: Order[1]
-    let orders_sys = Orders { orders: orders }
-    let o = one Order in orders where o.total == 50
+    store orders: Order[1];
+    let orders_sys = Orders { orders: orders };
+    let o = one Order in orders where o.total == 50;
   }
   when {
-    let confirm = orders_sys.confirm_order(o.id)
-    let ship = orders_sys.ship_order(o.id)
-    assume confirm -> ship
+    let confirm = orders_sys.confirm_order(o.id);
+    let ship = orders_sys.ship_order(o.id);
+    assume confirm -> ship;
   }
-  then { assert o.status == @Shipped and o.total == 50 }
+  then { assert o.status == @Shipped and o.total == 50; }
 }

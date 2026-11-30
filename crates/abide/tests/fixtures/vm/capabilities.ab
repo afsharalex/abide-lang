@@ -1,6 +1,6 @@
-module Capabilities
+module Capabilities;
 
-type Natural = int { $ >= 0 }
+type Natural = int { $ >= 0 };
 
 fn countdown(n: Natural): int
   ensures result == 0
@@ -10,31 +10,31 @@ fn countdown(n: Natural): int
 fn count_to(n: Natural): int
   ensures result == n
 {
-  var i = 0
+  var i = 0;
   while i < n
     invariant i >= 0 and i <= n
     decreases n - i
-  { i = i + 1 }
+  { i = i + 1; }
   i
 }
 
-lemma addition_identity { all x: int | x + 0 == x }
+lemma addition_identity { all x: int | x + 0 == x; }
 
 entity Counter {
-  id: identity
-  value: int = 0
-  action increment() requires value < 3 { value' = value + 1 }
+  id: identity;
+  value: int = 0;
+  action increment() when value < 3 = { value' = value + 1; }
 }
 system Counting(counters: Store<Counter>) {
-  command increment() {
-    choose c: Counter where c.value < 3 { c.increment() }
+  command increment() = {
+    choose c: Counter where c.value < 3 { c.increment(); }
   }
 }
 verify bounded_safety {
   assume {
-    store counters: Counter[1]
-    let counting = Counting { counters: counters }
-    stutter
+    store counters: Counter[1];
+    let counting = Counting { counters: counters };
+    stutter;
   }
-  assert always all c: Counter | c.value >= 0 and c.value <= 3
+  assert always all c: Counter | c.value >= 0 and c.value <= 3;
 }

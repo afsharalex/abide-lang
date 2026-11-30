@@ -30,6 +30,9 @@ pub fn try_encode_action(
     step: usize,
     params: &HashMap<String, SmtValue>,
 ) -> Result<Bool, String> {
+    action
+        .body_kind
+        .require_atomic(!action.preconditions.is_empty())?;
     assert!(
         step < pool.bound,
         "step {step} out of bounds for bound {}",
@@ -201,6 +204,9 @@ pub fn try_encode_action_with_vars(
     vctx: &VerifyContext,
     params: &HashMap<String, SmtValue>,
 ) -> Result<Bool, String> {
+    action
+        .body_kind
+        .require_atomic(!action.preconditions.is_empty())?;
     // Build a context that resolves field names from read_vars
     let mut conjuncts = Vec::new();
 

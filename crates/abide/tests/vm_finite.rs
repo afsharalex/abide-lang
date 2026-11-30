@@ -176,9 +176,9 @@ fn source(code: &[Instruction], initial: &Snapshot, interactive: bool) -> String
     source.push_str(
         r"
 system InteractiveRunner(machines: Store<Machine>) {
-  command tick() { choose vm: Machine where not vm.stopped { vm.tick() } }
-  command reset() { choose vm: Machine where true { vm.reset() } }
-  command resume() { choose vm: Machine where vm.stopped { vm.resume() } }
+  command tick() = { choose vm: Machine where not vm.stopped { vm.tick(); } }
+  command reset() = { choose vm: Machine where true { vm.reset(); } }
+  command resume() = { choose vm: Machine where vm.stopped { vm.resume(); } }
 }
 ",
     );
@@ -191,8 +191,8 @@ system InteractiveRunner(machines: Store<Machine>) {
         source,
         r"
 verify safety {{
-  assume {{ store machines: Machine[1] let runner = {system} {{ machines: machines }} }}
-  assert always all vm: Machine | vm.pc >= 0
+  assume {{ store machines: Machine[1]; let runner = {system} {{ machines: machines }}; }}
+  assert always all vm: Machine | vm.pc >= 0;
 }}
 "
     )
@@ -201,8 +201,8 @@ verify safety {{
         source.push_str(
             r"
 verify fair_termination {
-  assume { store machines: Machine[1] let runner = Runner { machines: machines } fair Runner::tick }
-  assert all vm: Machine | eventually vm.stopped
+  assume { store machines: Machine[1]; let runner = Runner { machines: machines }; fair Runner::tick; }
+  assert all vm: Machine | eventually vm.stopped;
 }
 ",
         );
@@ -475,12 +475,12 @@ fn vm_termination_needs_fairness_and_excludes_arbitrary_resets() {
         if interactive {
             input.push_str(r"
 verify fair_termination {
-  assume { store machines: Machine[1] let runner = InteractiveRunner { machines: machines } fair InteractiveRunner::tick }
-  assert all vm: Machine | eventually vm.stopped
+  assume { store machines: Machine[1]; let runner = InteractiveRunner { machines: machines }; fair InteractiveRunner::tick; }
+  assert all vm: Machine | eventually vm.stopped;
 }
 ");
         } else {
-            input = input.replace("fair Runner::tick", "");
+            input = input.replace("fair Runner::tick;", "");
         }
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("negative.ab");

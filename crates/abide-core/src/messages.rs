@@ -35,7 +35,7 @@ pub const FOR_SYSTEM_REMOVED: &str =
 
 /// Hint when `assert` appears inside an executable command/action body.
 pub const HINT_ASSERT_IN_EVENT: &str =
-    "'assert' belongs in verify blocks, not command/action bodies. Did you mean 'requires'?";
+    "'assert' belongs in verify blocks, not command/action bodies. Use 'when' for an availability guard.";
 
 /// Hint for valid executable command/action body contents.
 pub const HINT_EVENT_BODY: &str =
@@ -184,6 +184,9 @@ pub const HELP_PRIME_FIELDS_ONLY: &str = "only entity fields can be primed";
 
 /// Help for requires clause type.
 pub const MSG_REQUIRES_SHOULD_BE_BOOL: &str = "requires expression should be bool";
+
+/// Operation/workflow availability guard type diagnostic.
+pub const MSG_WHEN_SHOULD_BE_BOOL: &str = "when expression should be bool";
 
 /// Error when an imperative or higher-order expression appears in a verifier
 /// property position (`verify`, `theorem`, `scene`).
@@ -799,10 +802,9 @@ pub fn saw_arity_mismatch(sys: &str, evt: &str, expected: usize, got: usize) -> 
 
 // ── command / action / query ───────────────────────────────
 
-/// `ensures` is not valid on executable command/action declarations.
-pub const ACTION_ENSURES_NOT_ALLOWED: &str = "`ensures` is not valid on executable \
-     command or action declarations — the body is the postcondition; use `requires` \
-     for guards";
+/// System operation postconditions need a dedicated checking route.
+pub const ACTION_ENSURES_NOT_ALLOWED: &str = "`ensures` is not yet supported on system \
+     command or action declarations; use `when` for enabledness guards";
 
 // ── Generic enum diagnostics ──────────────────────────────
 

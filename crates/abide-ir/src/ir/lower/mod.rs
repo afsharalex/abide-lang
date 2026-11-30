@@ -83,9 +83,16 @@ pub fn lower(er: &E::ElabResult) -> (IRProgram, LowerDiagnostics) {
         .systems
         .iter()
         .map(|s| (&s.name, &s.commands))
-        .chain(er.externs.iter().map(|e| (&e.name, &e.commands)));
+        .chain(er.externs.iter().map(|e| (&e.name, &e.commands)))
+        .chain(er.interfaces.iter().map(|i| (&i.name, &i.commands)));
     for (target, commands) in command_signatures {
         for command in commands {
+            check_operation_capability(
+                command.body_kind,
+                !command.preconditions.is_empty(),
+                command.span,
+                &ctx,
+            );
             if let Some(ty) = &command.return_type {
                 ctx.command_returns
                     .insert((target.clone(), command.name.clone()), ty);
@@ -185,6 +192,13 @@ fn lower_interface(
             .commands
             .iter()
             .map(|command| IRInterfaceCommand {
+                body_kind: command.body_kind,
+                guards: command.guards.iter().map(|e| lower_expr(e, ctx)).collect(),
+                preconditions: command
+                    .preconditions
+                    .iter()
+                    .map(|e| lower_expr(e, ctx))
+                    .collect(),
                 name: command.name.clone(),
                 params: lower_params(&command.params, ctx),
                 return_type: command.return_type.as_ref().map(|ty| lower_ty(ty, ctx)),
@@ -732,11 +746,18 @@ fn lower_field(ef: &E::EField, ctx: &LowerCtx<'_>) -> IRField {
 }
 
 fn lower_action(ea: &E::EAction, ctx: &LowerCtx<'_>) -> IRTransition {
+    check_operation_capability(ea.body_kind, !ea.preconditions.is_empty(), ea.span, ctx);
     // Extract refinement predicates from params and add to guard
     let refinement_reqs = extract_param_refinements(&ea.params);
     let mut all_requires: Vec<&E::EExpr> = refinement_reqs.iter().collect();
-    all_requires.extend(ea.requires.iter());
+    all_requires.extend(ea.guards.iter());
     IRTransition {
+        body_kind: ea.body_kind,
+        preconditions: ea
+            .preconditions
+            .iter()
+            .map(|e| lower_expr(e, ctx))
+            .collect(),
         name: ea.name.clone(),
         refs: ea
             .refs
@@ -1532,3 +1553,17 @@ fn lower_scene_action(
 
 #[cfg(test)]
 mod tests;
+
+fn check_operation_capability(
+    kind: abide_core::operation::OperationBodyKind,
+    has_preconditions: bool,
+    span: Option<crate::span::Span>,
+    ctx: &LowerCtx<'_>,
+) {
+    if kind == abide_core::operation::OperationBodyKind::Process {
+        ctx.push_error("interleavable process bodies are not yet supported; use `= { ... }` only if the operation is intended to be atomic".to_owned(), span);
+    }
+    if has_preconditions {
+        ctx.push_error("operation caller contracts (`requires`) are not yet supported; an availability guard must use `when`".to_owned(), span);
+    }
+}

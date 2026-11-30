@@ -42,8 +42,8 @@ State transitions. In an action body:
 - `balance'` = the next (post-state) value
 
 ```abide
-action deposit(amount: real) {
-  balance' = balance + amount    // next balance = current balance + amount
+action deposit(amount: real) = {
+  balance' = balance + amount;   // next balance = current balance + amount
 }
 ```
 
@@ -54,13 +54,13 @@ Fields not mentioned in the action body are unchanged (inertia). This is the sam
 State and constructor atoms. `@Pending`, `@Active`, `@USD` are named values in an enum's state space. `@OrderStatus::Paid` is a qualified atom with scope resolution.
 
 ```abide
-enum Status = Active | Frozen | Closed
+enum Status = Active | Frozen | Closed;
 
 entity Account {
-  status: Status = @Active       // default value is the Active atom
+  status: Status = @Active;       // default value is the Active atom
 
-  action freeze() requires status == @Active {
-    status' = @Frozen            // transition to the Frozen atom
+  action freeze() when status == @Active = {
+    status' = @Frozen;            // transition to the Frozen atom
   }
 }
 ```
@@ -110,14 +110,14 @@ Use `always` with `no` or negation in a `verify` block:
 ```abide
 verify safety {
   assume {
-    store accounts: Account[0..8]
-    let banking = Banking { accounts: accounts }
+    store accounts: Account[0..8];
+    let banking = Banking { accounts: accounts };
   }
   assert always (no a: Account |
-    a.status == @Frozen and a.status == @Closed)
+    a.status == @Frozen and a.status == @Closed);
 
   assert always (all a: Account |
-    a.status == @Frozen implies a.balance' == a.balance)
+    a.status == @Frozen implies a.balance' == a.balance);
 }
 ```
 
@@ -129,26 +129,26 @@ Use `eventually` in a `verify` block or construct a `scene`:
 // Property: every pending order eventually gets paid or cancelled
 verify liveness {
   assume {
-    store orders: Order[0..8]
-    let commerce = Commerce { orders: orders }
+    store orders: Order[0..8];
+    let commerce = Commerce { orders: orders };
   }
   assert all o: Order |
     o.status == @Pending implies
-      eventually (o.status == @Paid or o.status == @Cancelled)
+      eventually (o.status == @Paid or o.status == @Cancelled);
 }
 
 // Witness: show a specific path to payment
 scene order_gets_paid {
   given {
-    store orders: Order[1]
-    let commerce = Commerce { orders: orders }
-    let o = one Order in orders where o.status == @Pending and o.total == 50
+    store orders: Order[1];
+    let commerce = Commerce { orders: orders };
+    let o = one Order in orders where o.status == @Pending and o.total == 50;
   }
   when {
-    commerce.pay(o)
+    commerce.pay(o);
   }
   then {
-    assert o.status == @Paid
+    assert o.status == @Paid;
   }
 }
 ```

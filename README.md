@@ -9,53 +9,53 @@ Abide lets you model system behavior formally — then simulate it, check it aga
 ## A Taste of Abide
 
 ```abide
-module Commerce
+module Commerce;
 
-enum OrderStatus = Pending | Paid | Shipped
+enum OrderStatus = Pending | Paid | Shipped;
 
 entity Order {
-  id: identity
-  status: OrderStatus = @Pending
-  total: real = 0
+  id: identity;
+  status: OrderStatus = @Pending;
+  total: real = 0;
 
   action pay()
-    requires status == @Pending
-    requires total > 0 {
-    status' = @Paid
+    when status == @Pending
+    when total > 0 = {
+    status' = @Paid;
   }
 
   action ship()
-    requires status == @Paid {
-    status' = @Shipped
+    when status == @Paid = {
+    status' = @Shipped;
   }
 }
 
 system Commerce(orders: Store<Order>) {
   command create_order(total: real)
-    requires total > 0 {
+    when total > 0 = {
     create Order {
-      total = total
+      total = total;
     }
   }
 
   command pay_order(order: Order)
-    requires order.status == @Pending
-    requires order.total > 0 {
-    order.pay()
+    when order.status == @Pending
+    when order.total > 0 = {
+    order.pay();
   }
 
   command ship_order(order: Order)
-    requires order.status == @Paid {
-    order.ship()
+    when order.status == @Paid = {
+    order.ship();
   }
 }
 
 verify paid_orders_can_ship {
   assume {
-    store orders: Order[0..4]
-    let commerce = Commerce { orders: orders }
+    store orders: Order[0..4];
+    let commerce = Commerce { orders: orders };
   }
-  assert always all o: Order | o.status == @Paid implies eventually (o.status == @Shipped)
+  assert always all o: Order | o.status == @Paid implies eventually (o.status == @Shipped);
 }
 ```
 
@@ -69,16 +69,16 @@ For a small finite example where weak fairness establishes progress:
 
 ```abide
 system Delivery {
-  shipped: bool = false
-  command ship() requires not shipped { shipped' = true }
+  shipped: bool = false;
+  command ship() when not shipped = { shipped' = true; }
 }
 
 verify delivery_eventually_ships {
   assume {
-    let delivery = Delivery {}
-    fair Delivery::ship
+    let delivery = Delivery {};
+    fair Delivery::ship;
   }
-  assert eventually shipped
+  assert eventually shipped;
 }
 ```
 

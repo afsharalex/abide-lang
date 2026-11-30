@@ -7,17 +7,17 @@ This guide is about how to structure Abide models with the syntax and verificati
 Types define vocabulary. Entities define persistent state and private transitions.
 
 ```abide
-enum OrderStatus = Pending | Confirmed | Shipped
+enum OrderStatus = Pending | Confirmed | Shipped;
 
 entity Order {
-  identity id
-  status: OrderStatus = @Pending
-  total: real = 0
+  identity id;
+  status: OrderStatus = @Pending;
+  total: real = 0;
 
   action confirm()
-    requires status == @Pending
-    requires total > 0 {
-    status' = @Confirmed
+    when status == @Pending
+    when total > 0 = {
+    status' = @Confirmed;
   }
 }
 ```
@@ -34,9 +34,9 @@ Current Abide systems take explicit store pools:
 
 ```abide
 system Commerce(orders: Store<Order>) {
-  command confirm_order(order_id: identity) {
+  command confirm_order(order_id: identity) = {
     choose o: Order where o.id == order_id {
-      o.confirm()
+      o.confirm();
     }
   }
 }
@@ -57,11 +57,11 @@ Use the system surface deliberately:
 ```abide
 system Billing(orders: Store<Order>) {
   query payable(order: Order) =
-    order.status == @Pending and order.total > 0
+    order.status == @Pending and order.total > 0;
 
-  command charge(order_id: identity) {
+  command charge(order_id: identity) = {
     choose order: Order where order.id == order_id and order.status == @Pending and order.total > 0 {
-      order.mark_paid()
+      order.mark_paid();
     }
   }
 }
@@ -78,9 +78,9 @@ always hold, `prop` when a named system fact should be auto-verified, and
 For public application APIs, identity-based command params are usually clearer than exposing unrestricted entity picks:
 
 ```abide
-command ship_order(order_id: identity) {
+command ship_order(order_id: identity) = {
   choose order: Order where order.id == order_id {
-    order.ship()
+    order.ship();
   }
 }
 ```
@@ -95,10 +95,10 @@ Current verify blocks do not use `for System[0..N]`. They use an `assume` block 
 ```abide
 verify shipped_orders_have_value {
   assume {
-    store orders: Order[0..6]
-    let commerce = Commerce { orders: orders }
+    store orders: Order[0..6];
+    let commerce = Commerce { orders: orders };
   }
-  assert always all o: Order | o.status == @Shipped implies o.total > 0
+  assert always all o: Order | o.status == @Shipped implies o.total > 0;
 }
 ```
 
@@ -107,12 +107,12 @@ That assumption block is also where fairness and stutter settings live:
 ```abide
 verify fair_progress {
   assume {
-    store orders: Order[0..6]
-    let commerce = Commerce { orders: orders }
-    fair Commerce::confirm_order
-    strong fair Commerce::ship_order
+    store orders: Order[0..6];
+    let commerce = Commerce { orders: orders };
+    fair Commerce::confirm_order;
+    strong fair Commerce::ship_order;
   }
-  assert always all o: Order | o.status == @Confirmed implies eventually o.status == @Shipped
+  assert always all o: Order | o.status == @Confirmed implies eventually o.status == @Shipped;
 }
 ```
 
@@ -123,15 +123,15 @@ Use scenes to demonstrate reachability or successful command flows:
 ```abide
 scene paid_order_can_ship {
   given {
-    store orders: Order[1]
-    let commerce = Commerce { orders: orders }
-    let o = one Order in orders where o.status == @Confirmed
+    store orders: Order[1];
+    let commerce = Commerce { orders: orders };
+    let o = one Order in orders where o.status == @Confirmed;
   }
   when {
-    commerce.ship_order(o.id)
+    commerce.ship_order(o.id);
   }
   then {
-    assert o.status == @Shipped
+    assert o.status == @Shipped;
   }
 }
 ```
@@ -140,17 +140,17 @@ scene paid_order_can_ship {
 
 ```abide
 proc release(editorial: Editorial) {
-  submit = editorial.submit_pending()
-  approve = editorial.approve_pending()
-  publish = editorial.publish_pending()
+  submit = editorial.submit_pending();
+  approve = editorial.approve_pending();
+  publish = editorial.publish_pending();
 
-  approve needs submit
-  publish needs approve
+  approve needs submit;
+  publish needs approve;
 }
 
 program Publishing(documents: Store<Document>[..4]) {
-  let editorial = Editorial { documents: documents }
-  use release(editorial)
+  let editorial = Editorial { documents: documents };
+  use release(editorial);
 }
 ```
 
@@ -161,10 +161,10 @@ Use `proc` when you want dependency-structured command execution, branching on o
 System commands can call other systems directly:
 
 ```abide
-command process_payment(intent_id: identity) {
+command process_payment(intent_id: identity) = {
   choose p: PaymentIntent where p.id == intent_id {
-    p.capture()
-    Commerce::confirm_payment(p.order_id)
+    p.capture();
+    Commerce::confirm_payment(p.order_id);
   }
 }
 ```
@@ -191,14 +191,14 @@ Use imperative function bodies when they make the logic clearer:
 fn sum_to(n: int): int
   requires n >= 0
 {
-  var total = 0
-  var i = 0
+  var total = 0;
+  var i = 0;
   while i <= n
     invariant total >= 0
     decreases n - i
   {
-    total = total + i
-    i = i + 1
+    total = total + i;
+    i = i + 1;
   }
   total
 }

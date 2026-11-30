@@ -40,7 +40,7 @@ fn readme_examples_pin_unfair_violation_and_finite_fair_proof() {
     verdict(snippets[0], "liveness_violation");
     verdict(snippets[1], "proved");
     verdict(
-        &snippets[1].replace("    fair Delivery::ship\n", ""),
+        &snippets[1].replace("    fair Delivery::ship;\n", ""),
         "liveness_violation",
     );
 }

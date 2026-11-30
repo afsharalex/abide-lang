@@ -1,4 +1,4 @@
-module StrongFairness
+module StrongFairness;
 
 // Strong fairness (TLA+ SF) tests.
 //
@@ -14,26 +14,26 @@ module StrongFairness
 // POST-SWEEP: fairness lives in `assume { }` blocks on the verification site,
 // not as event-declaration modifiers.
 
-enum S = A | B | C
+enum S = A | B | C;
 
 entity E {
-  state: S = @A
-  action to_b() requires state == @A { state' = @B }
-  action to_a() requires state == @B { state' = @A }
-  action to_c() requires state == @A { state' = @C }
+  state: S = @A;
+  action to_b() when state == @A = { state' = @B; }
+  action to_a() when state == @B = { state' = @A; }
+  action to_c() when state == @A = { state' = @C; }
 }
 
 // One system shared between strong and weak fairness theorems —
 // fairness is now a property of the verification site, not the system.
 system Sys(es: Store<E>) {
 
-  command spawn() { create E {} }
+  command spawn() = { create E {} }
 
-  command go_b() { choose e: E where e.state == @A { e.to_b() } }
+  command go_b() = { choose e: E where e.state == @A { e.to_b(); } }
 
-  command go_a() { choose e: E where e.state == @B { e.to_a() } }
+  command go_a() = { choose e: E where e.state == @B { e.to_a(); } }
 
-  command go_c() { choose e: E where e.state == @A { e.to_c() } }
+  command go_c() = { choose e: E where e.state == @A { e.to_c(); } }
 }
 
 // ── Test 1: Strong fairness prevents A↔B starvation (theorem) ──────
@@ -42,12 +42,12 @@ system Sys(es: Store<E>) {
 // encode strong fairness → UNPROVABLE.
 theorem strong_liveness for Sys {
   assume {
-    fair Sys::spawn
-    fair Sys::go_b
-    fair Sys::go_a
-    strong fair Sys::go_c
+    fair Sys::spawn;
+    fair Sys::go_b;
+    fair Sys::go_a;
+    strong fair Sys::go_c;
   }
-  show all e: E | eventually e.state == @C
+  show all e: E | eventually e.state == @C;
 }
 
 // ── Test 2: Weak fairness allows A↔B starvation (theorem) ──────────
@@ -55,20 +55,20 @@ theorem strong_liveness for Sys {
 // intermittently enabled but never continuously → WF vacuously satisfied.
 theorem weak_liveness for Sys {
   assume {
-    fair Sys::spawn
-    fair Sys::go_b
-    fair Sys::go_a
-    fair Sys::go_c
+    fair Sys::spawn;
+    fair Sys::go_b;
+    fair Sys::go_a;
+    fair Sys::go_c;
   }
-  show all e: E | eventually e.state == @C
+  show all e: E | eventually e.state == @C;
 }
 
 // ── Test 3: Safety property unaffected ──────────────────────────────
 verify safety_check {
   assume {
-    store es: E[0..3]
-    let sys = Sys { es: es }
+    store es: E[0..3];
+    let sys = Sys { es: es };
   }
   assert always all e: E |
-    e.state == @C implies e.state == @C
+    e.state == @C implies e.state == @C;
 }

@@ -65,6 +65,7 @@ fn eq(a: Expr, b: Expr) -> Expr {
 }
 
 pub(super) fn lower(ir: &IRProgram, block: &IRVerify) -> Result<Item<Provenance>, RunError> {
+    ir.require_atomic_operations().map_err(unsupported)?;
     if block.systems.len() != 1 {
         return Err(unsupported("finite BMC requires one concrete system"));
     }
@@ -717,8 +718,8 @@ mod tests {
         let ir = crate::verify::tests::lower_source_file(
             "finite.ab",
             r"
-system S { bad: bool = true command reset() requires bad { bad' = false } }
-verify v [depth: 1] { assume { let s = S {} stutter } assert not bad }
+system S { bad: bool = true; command reset() when bad = { bad' = false; } }
+verify v [depth: 1] { assume { let s = S {}; stutter; } assert not bad; }
 ",
         );
         let item = lower(&ir, &ir.verifies[0]).unwrap();
@@ -733,5 +734,44 @@ verify v [depth: 1] { assume { let s = S {} stutter } assert not bad }
             sequent_core::finite::Expr::And(vec![])
         );
         assert_eq!(item.specification().transitions[0].updates.len(), 1);
+    }
+    #[test]
+    fn finite_route_rejects_process_and_caller_contract_ir_instead_of_proving_it() {
+        let ir = crate::verify::tests::lower_source_file(
+            "operation.ab",
+            r"
+            system S { value: bool = false; command flip() = { value' = not value; } }
+            verify safe [depth: 1] { assume { let s = S {}; stutter; } assert always (value or not value); }
+        ",
+        );
+        assert!(lower(&ir, &ir.verifies[0]).is_ok());
+        for process in [true, false] {
+            let mut mutant = ir.clone();
+            let action = &mut mutant.systems[0].actions[0];
+            if process {
+                action.body_kind = OperationBodyKind::Process;
+            } else {
+                action.preconditions.push(IRExpr::Lit {
+                    ty: IRType::Bool,
+                    value: LitVal::Bool { value: false },
+                    span: None,
+                });
+            }
+            let result = super::super::check(
+                &mutant,
+                &mutant.verifies[0],
+                &crate::verify::VerifyConfig::default(),
+            );
+            assert!(
+                matches!(
+                    result,
+                    crate::verify::VerificationResult::VerificationError {
+                        category: crate::verify::VerificationErrorCategory::Unsupported,
+                        ..
+                    }
+                ),
+                "unsupported operation was treated atomically: {result:?}"
+            );
+        }
     }
 }

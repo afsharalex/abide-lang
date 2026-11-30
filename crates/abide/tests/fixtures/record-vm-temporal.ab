@@ -1,6 +1,6 @@
-module NaturalVM
+module NaturalVM;
 
-enum Instruction = Push { value: int } | Add | Sub | Pop | PrintTop | Halt
+enum Instruction = Push { value: int } | Add | Sub | Pop | PrintTop | Halt;
 struct State { code: Seq<Instruction>, pc: int, stack: Seq<int>, output: Seq<int>, stopped: bool, ok: bool }
 
 fn rank(s: State): int
@@ -68,31 +68,31 @@ fn run(s: State): State
   ensures result == execute(resume(s))
   ensures result.stopped and result.code == s.code
 {
-  var initial = resume(s)
-  var answer = initial
+  var initial = resume(s);
+  var answer = initial;
   while not answer.stopped
     invariant answer.pc >= 0
     invariant answer.code == s.code
     invariant execute(answer) == execute(initial)
     decreases rank(answer)
-  { answer = tick(answer) }
+  { answer = tick(answer); }
   answer
 }
 
 entity Machine {
- identity id
- state: State = State { code: Seq(@Push { value: 10 }, @Push { value: 2 }, @Push { value: 3 }, @Push { value: 2 }, @Sub, @PrintTop, @Pop, @Add, @PrintTop, @Halt), pc: 0, stack: Seq(), output: Seq(), stopped: false, ok: true }
- action tick_once() requires not state.stopped { state' = tick(state) }
- action reset_once() { state' = reset(state) }
- action resume_once() { state' = resume(state) }
+ identity id;
+ state: State = State { code: Seq(@Push { value: 10 }, @Push { value: 2 }, @Push { value: 3 }, @Push { value: 2 }, @Sub, @PrintTop, @Pop, @Add, @PrintTop, @Halt), pc: 0, stack: Seq(), output: Seq(), stopped: false, ok: true };
+ action tick_once() when not state.stopped = { state' = tick(state); }
+ action reset_once() = { state' = reset(state); }
+ action resume_once() = { state' = resume(state); }
 }
-system Runner(machines: Store<Machine>) { command tick() { choose m: Machine where not m.state.stopped { m.tick_once() } } }
+system Runner(machines: Store<Machine>) { command tick() = { choose m: Machine where not m.state.stopped { m.tick_once(); } } }
 system Client(machines: Store<Machine>) {
- command reset() { choose m: Machine where true { m.reset_once() } }
- command resume() { choose m: Machine where true { m.resume_once() } }
+ command reset() = { choose m: Machine where true { m.reset_once(); } }
+ command resume() = { choose m: Machine where true { m.resume_once(); } }
 }
 
 verify termination [depth: 12] {
- assume { store machines: Machine[1] let runner = Runner { machines: machines } fair Runner::tick }
- assert eventually all m: Machine | m.state.stopped
+ assume { store machines: Machine[1]; let runner = Runner { machines: machines }; fair Runner::tick; }
+ assert eventually all m: Machine | m.state.stopped;
 }

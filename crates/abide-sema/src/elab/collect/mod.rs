@@ -1207,11 +1207,11 @@ mod tests {
     #[test]
     fn collect_entity_single_value_in_default_becomes_value_default() {
         let env = collect_src(
-            r#"
+            r"
 entity Counter {
-  x: int in { 1 }
+  x: int in { 1 };
 }
-"#,
+",
         );
 
         let entity = env.entities.get("Counter").expect("Counter entity");
@@ -1229,14 +1229,14 @@ entity Counter {
     #[test]
     fn collect_entity_rejects_field_action_name_conflicts() {
         let env = collect_src(
-            r#"
+            r"
 entity Counter {
-  x: int = 0
-  action x() {
-    x' = 1
+  x: int = 0;
+  action x() = {
+    x' = 1;
   }
 }
-"#,
+",
         );
 
         assert!(
@@ -1254,16 +1254,16 @@ entity Counter {
     #[test]
     fn collect_entity_action_preserves_requires_and_ensures_contracts() {
         let env = collect_src(
-            r#"
+            r"
 entity Counter {
-  x: int = 0
+  x: int = 0;
   action set(v: int)
-    requires v > 0
-    ensures x >= 0 {
-    x' = v
+    when v > 0
+    ensures x >= 0 = {
+    x' = v;
   }
 }
-"#,
+",
         );
 
         let entity = env.entities.get("Counter").expect("Counter entity");
@@ -1273,7 +1273,7 @@ entity Counter {
             .find(|action| action.name == "set")
             .expect("set action");
         assert_eq!(
-            action.requires.len(),
+            action.guards.len(),
             1,
             "requires contract must be collected"
         );
@@ -1283,9 +1283,9 @@ entity Counter {
             "ensures contract must be collected"
         );
         assert!(
-            matches!(action.requires[0], EExpr::BinOp(_, BinOp::Gt, _, _, _)),
+            matches!(action.guards[0], EExpr::BinOp(_, BinOp::Gt, _, _, _)),
             "requires should preserve the comparison expression, got {:?}",
-            action.requires[0]
+            action.guards[0]
         );
         assert!(
             matches!(action.ensures[0], EExpr::BinOp(_, BinOp::Ge, _, _, _)),
@@ -1297,23 +1297,23 @@ entity Counter {
     #[test]
     fn collect_system_command_body_requires_and_fsm_prime_assignments_are_checked() {
         let env = collect_src(
-            r#"
-enum State = Open | Closed
+            r"
+enum State = Open | Closed;
 
 system Door {
-  state: State = @Open
+  state: State = @Open;
 
   fsm state {
-    @Open -> @Closed
-    @Closed ->
+    @Open -> @Closed;
+    @Closed ->;
   }
 
   command reopen()
-    requires state == @Closed {
-    state' = @Open
+    when state == @Closed = {
+    state' = @Open;
   }
 }
-"#,
+",
         );
 
         let system = env.systems.get("Door").expect("Door system");
@@ -1323,7 +1323,7 @@ system Door {
             .find(|action| action.name == "reopen")
             .expect("command body should be collected as an action");
         assert_eq!(
-            action.requires.len(),
+            action.guards.len(),
             1,
             "command body requires contract must be collected"
         );
@@ -1351,15 +1351,15 @@ system Door {
     #[test]
     fn collect_extern_preserves_implements_clause() {
         let env = collect_src(
-            r#"
+            r"
 interface PaymentProcessor {
-  command authorize(amount: int) -> string
+  command authorize(amount: int) -> string;
 }
 
 extern StripeGateway implements PaymentProcessor {
-  command authorize(amount: int) -> string
+  command authorize(amount: int) -> string;
 }
-"#,
+",
         );
 
         let ext = env
@@ -1989,13 +1989,16 @@ extern StripeGateway implements PaymentProcessor {
 
     #[test]
     fn module_name_tracked() {
-        let env = collect_src("module Commerce");
+        let env = collect_src("module Commerce;");
         assert_eq!(env.module_name.as_deref(), Some("Commerce"));
     }
 
     #[test]
     fn duplicate_module_errors_and_keeps_first() {
-        let env = collect_src("module Commerce\nmodule Billing");
+        let env = collect_src(
+            r"module Commerce;
+module Billing;",
+        );
         // First module name wins — not overwritten on conflict
         assert_eq!(env.module_name.as_deref(), Some("Commerce"));
         assert!(
@@ -2009,7 +2012,10 @@ extern StripeGateway implements PaymentProcessor {
 
     #[test]
     fn same_module_twice_no_error() {
-        let env = collect_src("module Commerce\nmodule Commerce");
+        let env = collect_src(
+            r"module Commerce;
+module Commerce;",
+        );
         assert_eq!(env.module_name.as_deref(), Some("Commerce"));
         assert!(
             env.errors.is_empty(),
@@ -2019,28 +2025,36 @@ extern StripeGateway implements PaymentProcessor {
 
     #[test]
     fn include_paths_tracked() {
-        let env = collect_src(r#"include "billing.ab""#);
+        let env = collect_src(r#"include "billing.ab";"#);
         assert_eq!(env.includes, vec!["billing.ab"]);
     }
 
     #[test]
     fn include_preserves_order() {
         let env = collect_src(
-            r#"include "first.ab"
-include "second.ab""#,
+            r#"include "first.ab";
+include "second.ab";"#,
         );
         assert_eq!(env.includes, vec!["first.ab", "second.ab"]);
     }
 
     #[test]
     fn use_decls_tracked() {
-        let env = collect_src("use Commerce::Order\nuse Billing::*\nuse Fulfillment::Ship as S");
+        let env = collect_src(
+            r"use Commerce::Order;
+use Billing::*;
+use Fulfillment::Ship as S;",
+        );
         assert_eq!(env.use_decls.len(), 3);
     }
 
     #[test]
     fn use_decls_preserve_order() {
-        let env = collect_src("use A::X\nuse B::Y\nuse C::Z");
+        let env = collect_src(
+            r"use A::X;
+use B::Y;
+use C::Z;",
+        );
         assert_eq!(env.use_decls.len(), 3);
         // First should be A::X
         if let ast::UseDecl::Single { module, name, .. } = &env.use_decls[0].decl {
@@ -2060,28 +2074,28 @@ include "second.ab""#,
 
     #[test]
     fn type_visibility_private_by_default() {
-        let env = collect_src("enum Status = Active | Inactive");
+        let env = collect_src("enum Status = Active | Inactive;");
         let info = env.decls.get("Status").expect("Status decl");
         assert_eq!(info.visibility, Visibility::Private);
     }
 
     #[test]
     fn type_visibility_without_modifier() {
-        let env = collect_src("enum Status = Active | Inactive");
+        let env = collect_src("enum Status = Active | Inactive;");
         let info = env.decls.get("Status").expect("Status decl");
         assert_eq!(info.visibility, Visibility::Private);
     }
 
     #[test]
     fn entity_visibility_private_by_default() {
-        let env = collect_src("entity Order { id: identity }");
+        let env = collect_src("entity Order { id: identity; }");
         let info = env.decls.get("Order").expect("Order decl");
         assert_eq!(info.visibility, Visibility::Private);
     }
 
     #[test]
     fn intrinsic_identity_is_distinct_from_reference_fields() {
-        let env = collect_src("entity User { identity key user_id: identity }");
+        let env = collect_src("entity User { identity key; user_id: identity; }");
         let entity = &env.entities["User"];
         assert!(entity.fields[0].is_identity);
         assert!(!entity.fields[1].is_identity);
@@ -2092,7 +2106,10 @@ include "second.ab""#,
     /// elaborated and types inferred from the body expression.
     #[test]
     fn entity_derived_field_collected() {
-        let env = collect_src("entity Order { id: identity\nderived total = 0 }");
+        let env = collect_src(
+            r"entity Order { id: identity;
+derived total = 0; }",
+        );
         let ee = env.entities.get("Order").expect("Order entity");
         assert_eq!(ee.derived_fields.len(), 1, "expected one derived field");
         assert_eq!(ee.derived_fields[0].name, "total");
@@ -2102,7 +2119,7 @@ include "second.ab""#,
     /// collected into `ESystem::derived_fields`.
     #[test]
     fn system_derived_field_collected() {
-        let env = collect_src("system Shop(orders: Store<Order>) { derived total = 0 }");
+        let env = collect_src("system Shop(orders: Store<Order>) { derived total = 0; }");
         let es = env.systems.get("Shop").expect("Shop system");
         assert_eq!(es.derived_fields.len(), 1);
         assert_eq!(es.derived_fields[0].name, "total");
@@ -2113,7 +2130,7 @@ include "second.ab""#,
     /// (`derived_cycle` helper from messages.rs).
     #[test]
     fn entity_derived_field_self_reference_rejected() {
-        let env = collect_src("entity X { derived a = a }");
+        let env = collect_src("entity X { derived a = a; }");
         assert!(
             env.errors
                 .iter()
@@ -2128,7 +2145,10 @@ include "second.ab""#,
     /// a two-derived cycle (`a -> b -> a`) is rejected.
     #[test]
     fn entity_derived_field_two_cycle_rejected() {
-        let env = collect_src("entity X { derived a = b\nderived b = a }");
+        let env = collect_src(
+            r"entity X { derived a = b;
+derived b = a; }",
+        );
         assert!(
             env.errors
                 .iter()
@@ -2142,7 +2162,11 @@ include "second.ab""#,
     /// a non-cyclic chain (`a -> b -> c`) is accepted.
     #[test]
     fn entity_derived_field_chain_no_cycle() {
-        let env = collect_src("entity X { derived a = b\nderived b = c\nderived c = 1 }");
+        let env = collect_src(
+            r"entity X { derived a = b;
+derived b = c;
+derived c = 1; }",
+        );
         assert!(
             !env.errors
                 .iter()
@@ -2158,7 +2182,10 @@ include "second.ab""#,
     /// reference to the outer derived field `a`.
     #[test]
     fn entity_derived_field_quant_binder_does_not_self_cycle() {
-        let env = collect_src("entity X { id: int\nderived a = all a: int | a > 0 }");
+        let env = collect_src(
+            r"entity X { id: int;
+derived a = all a: int | a > 0; }",
+        );
         assert!(
             !env.errors
                 .iter()
@@ -2174,7 +2201,10 @@ include "second.ab""#,
     /// self-cycle.
     #[test]
     fn entity_derived_field_let_binder_does_not_self_cycle() {
-        let env = collect_src("entity X { id: int\nderived a = let a = 0 in a }");
+        let env = collect_src(
+            r"entity X { id: int;
+derived a = let a = 0 in a; }",
+        );
         assert!(
             !env.errors
                 .iter()
@@ -2190,7 +2220,10 @@ include "second.ab""#,
     /// diagnostic, not silently collapse.
     #[test]
     fn entity_derived_field_duplicate_name_rejected() {
-        let env = collect_src("entity X { derived a = 0\nderived a = 1 }");
+        let env = collect_src(
+            r"entity X { derived a = 0;
+derived a = 1; }",
+        );
         assert!(
             env.errors.iter().any(|e| e.kind == ErrorKind::DuplicateDecl
                 && e.message.contains("derived")
@@ -2205,7 +2238,10 @@ include "second.ab""#,
     /// are unique across fields, derived fields, and actions.
     #[test]
     fn entity_derived_field_collides_with_regular_field() {
-        let env = collect_src("entity X { id: int\nderived id = 0 }");
+        let env = collect_src(
+            r"entity X { id: int;
+derived id = 0; }",
+        );
         assert!(
             env.errors.iter().any(|e| e.kind == ErrorKind::DuplicateDecl
                 && e.message.contains("derived")
@@ -2220,7 +2256,10 @@ include "second.ab""#,
     /// system-level derived fields.
     #[test]
     fn system_derived_field_duplicate_name_rejected() {
-        let env = collect_src("system Shop(orders: Store<Order>) { derived a = 0\nderived a = 1 }");
+        let env = collect_src(
+            r"system Shop(orders: Store<Order>) { derived a = 0;
+derived a = 1; }",
+        );
         assert!(
             env.errors.iter().any(|e| e.kind == ErrorKind::DuplicateDecl
                 && e.message.contains("derived")
@@ -2236,7 +2275,8 @@ include "second.ab""#,
     #[test]
     fn entity_invariant_collected() {
         let env = collect_src(
-            "entity Account { balance: int = 0\ninvariant non_negative { balance >= 0 } }",
+            r"entity Account { balance: int = 0;
+invariant non_negative { balance >= 0 } }",
         );
         let ee = env.entities.get("Account").expect("Account entity");
         assert_eq!(ee.invariants.len(), 1);
@@ -2260,9 +2300,10 @@ include "second.ab""#,
     #[test]
     fn entity_multiple_invariants_collected() {
         let env = collect_src(
-            "entity Account { balance: int = 0\nis_frozen: bool = false\n\
-             invariant non_negative { balance >= 0 }\n\
-             invariant frozen_zero { is_frozen implies balance == 0 } }",
+            r"entity Account { balance: int = 0;
+is_frozen: bool = false;
+invariant non_negative { balance >= 0 }
+invariant frozen_zero { is_frozen implies balance == 0 } }",
         );
         let ee = env.entities.get("Account").expect("Account entity");
         assert_eq!(ee.invariants.len(), 2);
@@ -2273,9 +2314,9 @@ include "second.ab""#,
     #[test]
     fn entity_duplicate_invariant_name_rejected() {
         let env = collect_src(
-            "entity X { balance: int = 0\n\
-             invariant a { balance >= 0 }\n\
-             invariant a { balance >= 1 } }",
+            r"entity X { balance: int = 0;
+invariant a { balance >= 0 }
+invariant a { balance >= 1 } }",
         );
         assert!(
             env.errors.iter().any(|e| e.kind == ErrorKind::DuplicateDecl
@@ -2291,8 +2332,8 @@ include "second.ab""#,
     #[test]
     fn entity_invariant_name_collides_with_field() {
         let env = collect_src(
-            "entity X { balance: int = 0\n\
-             invariant balance { balance >= 0 } }",
+            r"entity X { balance: int = 0;
+invariant balance { balance >= 0 } }",
         );
         assert!(
             env.errors.iter().any(|e| e.kind == ErrorKind::DuplicateDecl
@@ -2309,9 +2350,8 @@ include "second.ab""#,
     #[test]
     fn system_duplicate_invariant_name_rejected() {
         let env = collect_src(
-            "system S(accounts: Store<Account>) {\
-             invariant a { all x: Account | x.balance >= 0 }\n\
-             invariant a { all x: Account | x.balance >= 1 } }",
+            r"system S(accounts: Store<Account>) {invariant a { all x: Account | x.balance >= 0 }
+invariant a { all x: Account | x.balance >= 1 } }",
         );
         assert!(
             env.errors.iter().any(|e| e.kind == ErrorKind::DuplicateDecl
@@ -2325,7 +2365,7 @@ include "second.ab""#,
 
     #[test]
     fn entity_visibility_without_modifier() {
-        let env = collect_src("entity Order { id: identity }");
+        let env = collect_src("entity Order { id: identity; }");
         let info = env.decls.get("Order").expect("Order decl");
         assert_eq!(info.visibility, Visibility::Private);
     }
@@ -2339,21 +2379,27 @@ include "second.ab""#,
 
     #[test]
     fn fn_visibility_without_modifier() {
-        let env = collect_src("fn total(x: int): int = x");
+        let env = collect_src("fn total(x: int): int = x;");
         let info = env.decls.get("total").expect("total");
         assert_eq!(info.visibility, Visibility::Private);
     }
 
     #[test]
     fn const_visibility() {
-        let env = collect_src("const A = 1\nconst B = 2");
+        let env = collect_src(
+            r"const A = 1;
+const B = 2;",
+        );
         assert_eq!(env.decls.get("A").unwrap().visibility, Visibility::Private);
         assert_eq!(env.decls.get("B").unwrap().visibility, Visibility::Private);
     }
 
     #[test]
     fn decl_module_tagged() {
-        let env = collect_src("module Commerce\nenum Status = Active | Inactive");
+        let env = collect_src(
+            r"module Commerce;
+enum Status = Active | Inactive;",
+        );
         let info = env
             .lookup_decl_qualified("Commerce", "Status")
             .expect("Commerce::Status decl");
@@ -2362,7 +2408,7 @@ include "second.ab""#,
 
     #[test]
     fn decl_module_none_without_module_decl() {
-        let env = collect_src("enum Status = Active | Inactive");
+        let env = collect_src("enum Status = Active | Inactive;");
         let info = env.lookup_decl("Status").expect("Status decl");
         assert_eq!(info.module, None);
     }
@@ -2371,12 +2417,20 @@ include "second.ab""#,
     fn multi_file_collect_into() {
         let mut env = Env::new();
         let prog1 = {
-            let tokens = lex::lex("module Commerce\nenum Status = Active").unwrap();
+            let tokens = lex::lex(
+                r"module Commerce;
+enum Status = Active;",
+            )
+            .unwrap();
             let mut p = Parser::new(tokens);
             p.parse_program().unwrap()
         };
         let prog2 = {
-            let tokens = lex::lex("module Commerce\nenum Payment = Pending | Done").unwrap();
+            let tokens = lex::lex(
+                r"module Commerce;
+enum Payment = Pending | Done;",
+            )
+            .unwrap();
             let mut p = Parser::new(tokens);
             p.parse_program().unwrap()
         };
@@ -2397,7 +2451,11 @@ include "second.ab""#,
     fn visibility_error_on_private_import() {
         // Simulate: module A defines private type, module B imports it.
         // In a single file, we test the resolve pass catches it.
-        let env = collect_src("module TestMod\nenum Secret = X | Y\nuse TestMod::Secret");
+        let env = collect_src(
+            r"module TestMod;
+enum Secret = X | Y;
+use TestMod::Secret;",
+        );
         // Collector doesn't enforce visibility — that's resolve's job.
         // But we can verify the declaration is tagged private.
         let info = env
@@ -2411,7 +2469,7 @@ include "second.ab""#,
 
     #[test]
     fn alias_to_builtin() {
-        let env = collect_src("type Money = real");
+        let env = collect_src("type Money = real;");
         let ty = env.types.get("Money").expect("Money type");
         assert!(
             matches!(ty, Ty::Alias(n, inner) if n == "Money" && matches!(inner.as_ref(), Ty::Builtin(BuiltinTy::Real))),
@@ -2421,7 +2479,7 @@ include "second.ab""#,
 
     #[test]
     fn alias_to_tuple() {
-        let env = collect_src("type Coord = (int, int)");
+        let env = collect_src("type Coord = (int, int);");
         let ty = env.types.get("Coord").expect("Coord type");
         assert!(
             matches!(ty, Ty::Alias(n, inner) if n == "Coord" && matches!(inner.as_ref(), Ty::Tuple(_))),
@@ -2436,7 +2494,7 @@ include "second.ab""#,
 
     #[test]
     fn alias_to_collection() {
-        let env = collect_src("type Users = Set<identity>");
+        let env = collect_src("type Users = Set<identity>;");
         let ty = env.types.get("Users").expect("Users type");
         assert!(
             matches!(ty, Ty::Alias(n, inner) if n == "Users" && matches!(inner.as_ref(), Ty::Set(_))),
@@ -2446,7 +2504,7 @@ include "second.ab""#,
 
     #[test]
     fn alias_to_map() {
-        let env = collect_src("type Ledger = Map<identity, real>");
+        let env = collect_src("type Ledger = Map<identity, real>;");
         let ty = env.types.get("Ledger").expect("Ledger type");
         assert!(
             matches!(ty, Ty::Alias(n, inner) if n == "Ledger" && matches!(inner.as_ref(), Ty::Map(_, _))),
@@ -2456,7 +2514,7 @@ include "second.ab""#,
 
     #[test]
     fn alias_to_function_type() {
-        let env = collect_src("type Handler = int -> bool");
+        let env = collect_src("type Handler = int -> bool;");
         let ty = env.types.get("Handler").expect("Handler type");
         assert!(
             matches!(ty, Ty::Alias(n, inner) if n == "Handler" && matches!(inner.as_ref(), Ty::Fn(_, _))),
@@ -2467,7 +2525,7 @@ include "second.ab""#,
     #[test]
     fn enum_single_variant() {
         // `enum Status = Pending` → single-variant enum
-        let env = collect_src("enum Status = Pending");
+        let env = collect_src("enum Status = Pending;");
         let ty = env.types.get("Status").expect("Status type");
         assert!(
             matches!(ty, Ty::Enum(n, ctors) if n == "Status" && ctors == &["Pending"]),
@@ -2477,7 +2535,7 @@ include "second.ab""#,
 
     #[test]
     fn enum_via_enum_keyword() {
-        let env = collect_src("enum Color = Red | Green | Blue");
+        let env = collect_src("enum Color = Red | Green | Blue;");
         let ty = env.types.get("Color").expect("Color type");
         assert!(
             matches!(ty, Ty::Enum(n, ctors) if n == "Color" && ctors.len() == 3),

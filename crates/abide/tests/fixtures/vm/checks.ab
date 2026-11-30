@@ -1,32 +1,32 @@
-module VM
+module VM;
 
 // The default Machine has an empty program. The checker also generates the
 // other shared fixtures by specializing field defaults in vm.ab.
 verify empty_run {
   assume {
-    store machines: Machine[1]
-    let runner = Runner { machines: machines }
-    stutter
+    store machines: Machine[1];
+    let runner = Runner { machines: machines };
+    stutter;
   }
   assert always all m: Machine | m.stopped implies
-    (m.ok and m.pc == 0 and m.stack == Seq() and m.output == Seq())
+    (m.ok and m.pc == 0 and m.stack == Seq() and m.output == Seq());
 }
 
 verify empty_termination {
   assume {
-    store machines: Machine[1]
-    let runner = Runner { machines: machines }
-    fair Runner::tick
+    store machines: Machine[1];
+    let runner = Runner { machines: machines };
+    fair Runner::tick;
   }
-  assert eventually all m: Machine | m.stopped
+  assert eventually all m: Machine | m.stopped;
 }
 
 scene empty_execution {
   given {
-    store machines: Machine[1]
-    let runner = Runner { machines: machines }
-    let m = one Machine in machines
+    store machines: Machine[1];
+    let runner = Runner { machines: machines };
+    let m = one Machine in machines;
   }
-  when { runner.tick() }
-  then { assert m.stopped and m.ok and m.pc == 0 }
+  when { runner.tick(); }
+  then { assert m.stopped and m.ok and m.pc == 0; }
 }

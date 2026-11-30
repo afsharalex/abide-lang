@@ -6,7 +6,11 @@ fn fixed_lasso(
     paid: [bool; 3],
     shipped: [bool; 3],
 ) -> smt::SatResult {
-    let source = format!("entity Order {{ paid: bool = false shipped: bool = false }}\nsystem Shop(orders: Store<Order>) {{ command idle() {{}} }}\nverify v {{ assume {{ store orders: Order[0..1] let shop = Shop {{ orders: orders }} }} assert {property} }}");
+    let source = format!(
+        r"entity Order {{ paid: bool = false; shipped: bool = false; }}
+system Shop(orders: Store<Order>) {{ command idle() = {{}} }}
+verify v {{ assume {{ store orders: Order[0..1]; let shop = Shop {{ orders: orders }}; }} assert {property}; }}"
+    );
     let ir = lower_source_file("fixed_lasso.ab", &source);
     let vctx = VerifyContext::from_ir(&ir);
     let defs = defenv::DefEnv::from_ir(&ir);
@@ -150,7 +154,12 @@ fn quantified_lasso_matches_independent_two_state_truth_table_on_both_solvers() 
 
 #[test]
 fn lasso_verify_assertions_include_later_active_members() {
-    let ir = lower_source_file("global_lasso.ab", "entity Job { done: bool = false }\nsystem Queue(jobs: Store<Job>) { command spawn() { create Job {} } }\nverify v [depth: 2] { assume { store jobs: Job[0..1] let queue = Queue { jobs: jobs } } assert all j: Job | eventually j.done }");
+    let ir = lower_source_file(
+        "global_lasso.ab",
+        r"entity Job { done: bool = false; }
+system Queue(jobs: Store<Job>) { command spawn() = { create Job {} } }
+verify v [depth: 2] { assume { store jobs: Job[0..1]; let queue = Queue { jobs: jobs }; } assert all j: Job | eventually j.done; }",
+    );
     let vctx = VerifyContext::from_ir(&ir);
     let defs = defenv::DefEnv::from_ir(&ir);
     let config = VerifyConfig {

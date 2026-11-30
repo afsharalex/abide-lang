@@ -1,23 +1,23 @@
-module SchedulerProcessExamples
+module SchedulerProcessExamples;
 // Bounded workflow demonstration: read processes/README.md for guarantees and limits.
-include "model.ab"
-use SchedulerProcessExamples::*
+include "model.ab";
+use SchedulerProcessExamples::*;
 
 // Bare node and .done both mean completion; outcome names come from Decision.
 program PackageWorkflow(packages: Store<Package>) {
-  let staging = Staging { packages: packages }
+  let staging = Staging { packages: packages };
   proc release() {
-    decide = staging.decide()
-    build = staging.build()
-    scan = staging.scan()
-    publish = staging.publish()
-    reject = staging.reject()
-    audit = staging.audit()
-    build needs decide.Approved
-    scan needs build
-    publish needs scan.done
-    reject needs decide.Declined
-    audit needs decide.done
+    decide = staging.decide();
+    build = staging.build();
+    scan = staging.scan();
+    publish = staging.publish();
+    reject = staging.reject();
+    audit = staging.audit();
+    build needs decide.Approved;
+    scan needs build;
+    publish needs scan.done;
+    reject needs decide.Declined;
+    audit needs decide.done;
   }
 }
 
@@ -26,29 +26,29 @@ program PackageWorkflow(packages: Store<Package>) {
 // One invocation instance, six transitions; no fairness or implicit success.
 verify workflow_safety [depth: 6] {
   assume {
-    store packages: Package[1]
-    let workflow = PackageWorkflow { packages: packages }
-    proc workflow.release[0..1]
+    store packages: Package[1];
+    let workflow = PackageWorkflow { packages: packages };
+    proc workflow.release[0..1];
   }
-  assert always all p: Package | p.published implies p.approved and p.built and p.scanned
-  assert always all p: Package | p.rejected implies p.declined
-  assert always all p: Package | p.audited implies p.approved or p.declined
+  assert always all p: Package | p.published implies p.approved and p.built and p.scanned;
+  assert always all p: Package | p.rejected implies p.declined;
+  assert always all p: Package | p.audited implies p.approved or p.declined;
 }
 // Deliberately false universal claims produce existence witnesses. These are
 // positive reachability controls, NOT requirements the implementation violates.
 verify publication_witness [depth: 6] {
   assume {
-    store packages: Package[1]
-    let workflow = PackageWorkflow { packages: packages }
-    proc workflow.release[0..1]
+    store packages: Package[1];
+    let workflow = PackageWorkflow { packages: packages };
+    proc workflow.release[0..1];
   }
-  assert always all p: Package | not p.published
+  assert always all p: Package | not p.published;
 }
 verify rejection_witness [depth: 6] {
   assume {
-    store packages: Package[1]
-    let workflow = PackageWorkflow { packages: packages }
-    proc workflow.release[0..1]
+    store packages: Package[1];
+    let workflow = PackageWorkflow { packages: packages };
+    proc workflow.release[0..1];
   }
-  assert always all p: Package | not p.rejected
+  assert always all p: Package | not p.rejected;
 }

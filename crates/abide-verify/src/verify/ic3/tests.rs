@@ -78,7 +78,7 @@ const UNBOUNDED_PROOF_TEST_ENV: &str = "ABIDE_RUN_UNBOUNDED_PROOF_TESTS";
 fn intrinsic_identity_chc_declines_until_allocation_is_encoded() {
     let ir = crate::verify::tests::lower_source_file(
         "owned_identity.ab",
-        "entity User { identity key }",
+        "entity User { identity key; }",
     );
     let result = check_chc_support(&[&ir.entities[0]], &[], &[]);
     assert!(
@@ -181,6 +181,8 @@ fn make_simple_entity() -> (IREntity, Vec<IRTypeEntry>) {
         ],
         transitions: vec![
             IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "confirm".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -214,6 +216,8 @@ fn make_simple_entity() -> (IREntity, Vec<IRTypeEntry>) {
                 postcondition: None,
             },
             IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "ship".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -1646,6 +1650,8 @@ fn ic3_returns_unknown_for_nonlinear_nonconstructive_int_choose() {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "bump".to_owned(),
             refs: vec![],
             params: vec![],
@@ -3593,6 +3599,8 @@ fn ic3_system_proves_multi_entity_safety() {
             },
         ],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "confirm".to_owned(),
             refs: vec![],
             params: vec![],
@@ -4454,6 +4462,8 @@ fn build_system_chc_supports_payload_field_projection_in_transition_updates() {
             },
         ],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "copy_code".to_owned(),
             refs: vec![],
             params: vec![],
@@ -4485,6 +4495,8 @@ fn build_system_chc_supports_payload_field_projection_in_transition_updates() {
         entities: vec!["Order".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "sync".to_owned(),
             params: vec![],
             guard: ic3_bool_lit(true),
@@ -4551,6 +4563,8 @@ fn build_system_chc_supports_payload_field_projection_in_transition_updates() {
 fn build_system_chc_supports_div_mod_in_transition_updates() {
     let (mut entity, tys) = make_simple_entity();
     entity.transitions.push(IRTransition {
+        body_kind: abide_core::operation::OperationBodyKind::Atomic,
+        preconditions: Vec::new(),
         name: "rebalance".to_owned(),
         refs: vec![],
         params: vec![],
@@ -4603,6 +4617,8 @@ fn build_system_chc_supports_div_mod_in_transition_updates() {
         entities: vec!["Order".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "tick".to_owned(),
             params: vec![],
             guard: ic3_bool_lit(true),
@@ -4764,6 +4780,8 @@ fn build_multi_slot_chc_supports_payload_field_projection_in_transition_updates(
             },
         ],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "copy_code".to_owned(),
             refs: vec![],
             params: vec![],
@@ -4817,6 +4835,8 @@ fn build_system_chc_supports_direct_choose_in_event_guards() {
         entities: vec!["Order".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "process".to_owned(),
             params: vec![],
             guard: IRExpr::Let {
@@ -5401,6 +5421,8 @@ fn make_system_program() -> (IRProgram, IRExpr) {
         ],
         transitions: vec![
             IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "confirm".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -5434,6 +5456,8 @@ fn make_system_program() -> (IRProgram, IRExpr) {
                 postcondition: None,
             },
             IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "ship".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -5480,6 +5504,8 @@ fn make_system_program() -> (IRProgram, IRExpr) {
         entities: vec!["Order".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "process_order".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -5698,6 +5724,8 @@ fn ic3_system_missing_transition_returns_unknown() {
         entities: vec!["Order".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "do_thing".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -5797,6 +5825,8 @@ fn ic3_system_missing_crosscall_target_returns_unknown() {
         entities: vec!["Order".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "trigger".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -5887,6 +5917,8 @@ fn ic3_system_crosscall_create_via_recursion() {
         entities: vec!["Item".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "add_item".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -5927,6 +5959,8 @@ fn ic3_system_crosscall_create_via_recursion() {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "place_order".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -6040,6 +6074,8 @@ fn ic3_system_forall_with_apply() {
         entities: vec!["Order".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "confirm_all".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -6146,6 +6182,8 @@ fn ic3_system_forall_with_create() {
         entities: vec!["Order".to_owned(), "Item".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "create_items".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -6264,6 +6302,8 @@ fn ic3_system_event_guard_propagation() {
         entities: vec!["Order".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "never_fires".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -6491,6 +6531,8 @@ fn ic3_system_cyclic_crosscall_returns_unknown() {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "go".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -6522,6 +6564,8 @@ fn ic3_system_cyclic_crosscall_returns_unknown() {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "bounce".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -6592,6 +6636,8 @@ fn ic3_system_apply_target_mismatch_returns_unknown() {
         entities: vec!["Order".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "bad_event".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -6942,11 +6988,13 @@ fn build_system_chc_keeps_entity_rules_when_system_scope_is_nonempty() {
 
     assert!(
         multi.contains("trans_confirm_s0") && multi.contains("create_s0"),
-        "multi-slot baseline should include entity transition/create rules:\n{multi}"
+        r"multi-slot baseline should include entity transition/create rules:
+{multi}"
     );
     assert!(
         system_chc.contains("trans_Order_confirm_0") && system_chc.contains("create_Order_0"),
-        "system CHC must keep entity rules even with a selected system:\n{system_chc}"
+        r"system CHC must keep entity rules even with a selected system:
+{system_chc}"
     );
 }
 
@@ -7016,11 +7064,13 @@ fn no_stutter_chc_encodings_remove_self_loop_and_report_deadlock_error() {
         build_chc_string_with_semantics(&entity, &vctx, &property, semantics).expect("single chc");
     assert!(
         !single.contains(" stutter)"),
-        "no-stutter single-entity CHC must not emit a stutter rule:\n{single}"
+        r"no-stutter single-entity CHC must not emit a stutter rule:
+{single}"
     );
     assert!(
         single.contains("deadlock_no_stutter"),
-        "no-stutter single-entity CHC must encode deadlock as Error:\n{single}"
+        r"no-stutter single-entity CHC must encode deadlock as Error:
+{single}"
     );
 
     let multi = build_multi_slot_chc_with_semantics(&entity, &vctx, &property, 2, semantics)
@@ -7045,11 +7095,13 @@ fn no_stutter_chc_encodings_remove_self_loop_and_report_deadlock_error() {
     .expect("pure entity system chc");
     assert!(
         !system_chc.contains(" stutter)"),
-        "no-stutter pure-entity system CHC must not emit a stutter rule:\n{system_chc}"
+        r"no-stutter pure-entity system CHC must not emit a stutter rule:
+{system_chc}"
     );
     assert!(
         system_chc.contains("deadlock_no_stutter"),
-        "no-stutter pure-entity system CHC must encode deadlock as Error:\n{system_chc}"
+        r"no-stutter pure-entity system CHC must encode deadlock as Error:
+{system_chc}"
     );
 }
 
@@ -7302,6 +7354,8 @@ fn build_liveness_chc_supports_choose_and_crosscall_event_paths() {
         entities: vec!["Order".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -7336,6 +7390,8 @@ fn build_liveness_chc_supports_choose_and_crosscall_event_paths() {
         entities: vec!["Order".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "tick".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -7468,7 +7524,8 @@ fn build_liveness_chc_supports_choose_and_crosscall_event_paths() {
     );
     assert!(
         chc.contains("Shop_tick_create_0"),
-        "liveness event encoding should include create action rules, got:\n{chc}"
+        r"liveness event encoding should include create action rules, got:
+{chc}"
     );
     assert!(
         !chc.contains("Order_-1_active"),
@@ -7492,6 +7549,8 @@ fn try_ic3_liveness_expands_crosscall_reachable_systems_before_encoding() {
         entities: vec!["Order".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -7517,6 +7576,8 @@ fn try_ic3_liveness_expands_crosscall_reachable_systems_before_encoding() {
         entities: vec!["Order".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "tick".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -7648,6 +7709,8 @@ fn one_action_system(
         entities: vec!["Order".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: action_name.to_owned(),
             params: vec![],
             guard,
@@ -7889,14 +7952,16 @@ fn system_action_encoder_routes_nested_choose_and_forall_entities() {
         .expect("nested choose over the scoped entity should encode");
     assert!(
         choose_chc.contains("Shop_choose_tick_choose_0_s0_choose_0_s0_confirm"),
-        "nested choose should route to the inner entity action, got:\n{choose_chc}"
+        r"nested choose should route to the inner entity action, got:
+{choose_chc}"
     );
 
     let forall_chc = build_system_chc_for_test(&entity, types, vec![nested_forall])
         .expect("nested forall over the scoped entity should encode");
     assert!(
         forall_chc.contains("Shop_forall_tick_choose_0_s0_forall_0_s0_confirm"),
-        "nested forall should route to the inner entity action, got:\n{forall_chc}"
+        r"nested forall should route to the inner entity action, got:
+{forall_chc}"
     );
 }
 
@@ -7959,6 +8024,8 @@ fn build_system_chc_supports_macro_step_let_match_routing() {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -7990,6 +8057,8 @@ fn build_system_chc_supports_macro_step_let_match_routing() {
         entities: vec!["Order".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "tick".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -8123,6 +8192,8 @@ fn system_action_encoder_supports_nested_macro_step_let_match_routing() {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -9665,7 +9736,8 @@ fn chc_float_guard_covers_nested_types_parameters_and_boolean_properties() {
 
     let system_ir = crate::verify::tests::lower_source_file(
         "float_system.ab",
-        "module T\nsystem Numbers { command take(amount: float) {} }",
+        r"module T;
+system Numbers { command take(amount: float) = {} }",
     );
     let system_vctx = VerifyContext::from_ir(&system_ir);
     assert!(build_system_chc(

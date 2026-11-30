@@ -1,4 +1,4 @@
-module Imperative
+module Imperative;
 
 // Imperative function body examples
 // Demonstrates: var, while, if/else, assert, assume,
@@ -10,8 +10,8 @@ fn sum_to(n: int): int
   requires n >= 0
   ensures result == n * (n + 1) / 2
 {
-  var total = 0
-  var i = 0
+  var total = 0;
+  var i = 0;
   while i <= n
     invariant total >= 0
     invariant i >= 0
@@ -19,8 +19,8 @@ fn sum_to(n: int): int
     invariant 2 * total == i * (i - 1)
     decreases n - i
   {
-    total = total + i
-    i = i + 1
+    total = total + i;
+    i = i + 1;
   }
   total
 }
@@ -67,16 +67,16 @@ fn gcd_imperative(a: int, b: int): int
   requires b >= 0
   ensures result > 0
 {
-  var x = a
-  var y = b
+  var x = a;
+  var y = b;
   while y != 0
     invariant x > 0
     invariant y >= 0
     decreases y
   {
-    var temp = y
-    y = x % y
-    x = temp
+    var temp = y;
+    y = x % y;
+    x = temp;
   }
   x
 }
@@ -86,14 +86,14 @@ fn gcd_imperative(a: int, b: int): int
 fn checked_divide(a: int, b: int): int
   requires b != 0
 {
-  assert b != 0
+  assert b != 0;
   a / b
 }
 
 fn with_assertion(x: int): int
   requires x > 0
 {
-  assert x > 0
+  assert x > 0;
   x + 1
 }
 
@@ -111,19 +111,19 @@ fn fibonacci(n: int): int
   requires n >= 0
   ensures result == fib_value(n)
 {
-  var a: int = 0
-  var b: int = 1
-  var i: int = 0
+  var a: int = 0;
+  var b: int = 1;
+  var i: int = 0;
   while i < n
     invariant i >= 0 and i <= n
     invariant a == fib_value(i)
     invariant b == fib_value(i + 1)
     decreases n - i
   {
-    var temp: int = b
-    b = a + b
-    a = temp
-    i = i + 1
+    var temp: int = b;
+    b = a + b;
+    a = temp;
+    i = i + 1;
   }
   a
 }
@@ -131,13 +131,13 @@ fn fibonacci(n: int): int
 // --- simple block ---
 
 fn compute(x: int): int {
-  var doubled = x + x
-  var incremented = doubled + 1
+  var doubled = x + x;
+  var incremented = doubled + 1;
   incremented
 }
 
 // --- no contracts (pure = form still works) ---
 
-fn double(x: int): int = x + x
+fn double(x: int): int = x + x;
 
-fn is_positive(n: int): bool = n > 0
+fn is_positive(n: int): bool = n > 0;

@@ -67,8 +67,8 @@ cases = json.loads((HERE / 'cases.json').read_text())
 template = (HERE / 'vm.ab').read_text() + '''
 // Scenes invoke system commands; this adapter exposes the entity client actions.
 system Client(machines: Store<Machine>) {
-  command reset() { choose m: Machine where true { m.reset() } }
-  command resume() { choose m: Machine where true { m.resume() } }
+  command reset() = { choose m: Machine where true { m.reset(); } }
+  command resume() = { choose m: Machine where true { m.resume(); } }
 }
 '''
 expected_scenes = 0
@@ -91,18 +91,18 @@ for c in cases['cases'] + cases['resetCases']:
         scenarios.append(('run', ['runner.tick()'] * (e['pc'] - i['pc'] + 1), expected(e)))
     for label, actions, assertion in scenarios:
         expected_scenes += 1
-        calls = '\n    '.join(f'let action_{index} = {action}' for index, action in enumerate(actions))
+        calls = '\n    '.join(f'let action_{index} = {action};' for index, action in enumerate(actions))
         if len(actions) > 1:
-            calls += '\n    assume ' + ' -> '.join(f'action_{index}' for index in range(len(actions)))
+            calls += '\n    assume ' + ' -> '.join(f'action_{index}' for index in range(len(actions))) + ';'
         source += f'''\nscene fixture_{c['name']}_{label} {{
   given {{
-    store machines: Machine[1]
-    let runner = Runner {{ machines: machines }}
-    let client = Client {{ machines: machines }}
-    let m = one Machine in machines
+    store machines: Machine[1];
+    let runner = Runner {{ machines: machines }};
+    let client = Client {{ machines: machines }};
+    let m = one Machine in machines;
   }}
   when {{ {calls} }}
-  then {{ assert {assertion} }}
+  then {{ assert {assertion}; }}
 }}
 '''
     path = BUILD / ('fixture_' + c['name'] + '.ab')

@@ -967,6 +967,8 @@ mod tests {
             },
         };
         IRTransition {
+            body_kind: abide_ir::ir::types::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: name.to_owned(),
             refs: vec![],
             params: vec![],
@@ -1101,6 +1103,8 @@ mod tests {
             entities: vec!["Order".to_owned()],
             commands: vec![],
             actions: vec![IRSystemAction {
+                body_kind: abide_ir::ir::types::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "submit_order".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -1148,6 +1152,9 @@ mod tests {
             interfaces: vec![crate::ir::types::IRInterface {
                 name: "PaymentProcessor".to_owned(),
                 commands: vec![crate::ir::types::IRInterfaceCommand {
+                    body_kind: abide_ir::ir::types::OperationBodyKind::Atomic,
+                    guards: Vec::new(),
+                    preconditions: Vec::new(),
                     name: "authorize".to_owned(),
                     params: vec![],
                     return_type: Some(IRType::String),
@@ -1209,6 +1216,8 @@ mod tests {
             name: "Ticket".to_owned(),
             fields: vec![make_bool_field("ready", false)],
             transitions: vec![IRTransition {
+                body_kind: abide_ir::ir::types::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "activate".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -1247,11 +1256,16 @@ mod tests {
             store_params: vec![],
             entities: vec![],
             commands: vec![IRCommand {
+                body_kind: abide_ir::ir::types::OperationBodyKind::Atomic,
+                guards: Vec::new(),
+                preconditions: Vec::new(),
                 name: "start".to_owned(),
                 params: vec![],
                 return_type: None,
             }],
             actions: vec![IRSystemAction {
+                body_kind: abide_ir::ir::types::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "start".to_owned(),
                 params: vec![],
                 guard: IRExpr::BinOp {
@@ -1900,6 +1914,8 @@ mod tests {
             name: "Workflow".to_owned(),
             fields: vec![make_payload_enum_field("mode", false)],
             transitions: vec![IRTransition {
+                body_kind: abide_ir::ir::types::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "arm".to_owned(),
                 refs: vec![],
                 params: vec![],

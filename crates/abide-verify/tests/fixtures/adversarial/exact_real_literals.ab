@@ -1,4 +1,4 @@
-module ExactRealLiterals
+module ExactRealLiterals;
 
 fn exact_literals(): bool
   ensures result == true

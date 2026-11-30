@@ -68,6 +68,8 @@ pub(super) fn encode_bound_updates(
         }
     }
     let action = IRTransition {
+        body_kind: abide_core::operation::OperationBodyKind::Atomic,
+        preconditions: Vec::new(),
         name: "<direct-update>".to_owned(),
         refs: vec![],
         params: vec![],

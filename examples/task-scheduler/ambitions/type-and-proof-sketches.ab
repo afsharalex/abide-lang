@@ -1,4 +1,4 @@
-module SchedulerFutureSketches
+module SchedulerFutureSketches;
 // Documentation only: no declaration or proof in this file is executed.
 // Generic enum type parameters ARE exercised by Attempt<T> and Outcome<T,E>
 // in src/algorithms.ab. Generic structs/functions and type-level value

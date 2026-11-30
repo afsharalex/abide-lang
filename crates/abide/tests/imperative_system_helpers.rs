@@ -3,27 +3,28 @@ use std::process::Command;
 
 const SYSTEM: &str = r"
 entity Counter {
-  value: int = 0
-  unchanged: int = 41
-  action tick() requires value < 2 { value' = increment(value) }
+  value: int = 0;
+  unchanged: int = 41;
+  action tick() when value < 2 = { value' = increment(value); }
 }
 system Runner(counters: Store<Counter>) {
-  command tick() { choose c: Counter where true { c.tick() } }
+  command tick() = { choose c: Counter where true { c.tick(); } }
 }
 verify bounded [depth: 3] {
-  assume { store counters: Counter[1] let runner = Runner { counters: counters } stutter }
-  assert always all c: Counter in counters | c.value <= 2
+  assume { store counters: Counter[1]; let runner = Runner { counters: counters }; stutter; }
+  assert always all c: Counter in counters | c.value <= 2;
 }
 scene one_tick {
-  given { store counters: Counter[1] let runner = Runner { counters: counters } let c = one Counter in counters }
-  when { runner.tick() }
-  then { assert c.value == 1 }
+  given { store counters: Counter[1]; let runner = Runner { counters: counters }; let c = one Counter in counters; }
+  when { runner.tick(); }
+  then { assert c.value == 1; }
 }
 ";
 
 fn source(body: &str) -> String {
     format!(
-        "fn increment(n: int): int requires n >= 0 ensures result == n + 1 {{ {body} }}\n{SYSTEM}"
+        r"fn increment(n: int): int requires n >= 0 ensures result == n + 1 {{ {body} }}
+{SYSTEM}"
     )
 }
 
@@ -180,7 +181,7 @@ fn cli_helper_call_domains_respect_guards_and_reachable_prefixes() {
             assert_kind(&report, "bounded", "unprovable");
         }
         let guarded_unbounded =
-            proof_source.replace("requires value < 2", "requires value >= 0 and value < 2");
+            proof_source.replace("when value < 2", "when value >= 0 and value < 2");
         let report =
             verify_with_options(&guarded_unbounded, solver, &["--unbounded-only", "--ic3"]);
         assert_kind(&report, "bounded", "proved");
@@ -201,15 +202,15 @@ fn cli_helper_call_domains_respect_guards_and_reachable_prefixes() {
 
         let disabled = source("n + 1")
             .replace("value: int = 0", "value: int = -1")
-            .replace("requires value < 2", "requires value >= 0 and value < 2");
+            .replace("when value < 2", "when value >= 0 and value < 2");
         let report = verify(&disabled, solver);
         assert_kind(&report, "bounded", "checked");
         assert_kind(&report, "one_tick", "scene_fail");
 
         let terminal = source("n + 1")
             .replace("value: int = 0", "value: int = -1")
-            .replace("requires value < 2", "requires value < 0")
-            .replace(" stutter }", " no stutter }");
+            .replace("when value < 2", "when value < 0")
+            .replace(" stutter; }", " no stutter; }");
         let report = verify(&terminal, solver);
         assert_kind(&report, "bounded", "unprovable");
         assert_kind(&report, "one_tick", "verification_error");
@@ -224,7 +225,11 @@ fn cli_helper_call_domains_respect_guards_and_reachable_prefixes() {
         assert_kind(&deeper, "bounded", "unprovable");
 
         let unused = source("n + 1")
-            .replace("fn increment", "fn ignore(n: int): int { 0 }\nfn increment")
+            .replace(
+                "fn increment",
+                r"fn ignore(n: int): int { 0 }
+fn increment",
+            )
             .replace(
                 "value' = increment(value)",
                 "value' = ignore(increment(-1))",
@@ -239,8 +244,8 @@ fn cli_helper_call_domains_respect_guards_and_reachable_prefixes() {
 fn cli_system_verification_uses_exact_imperative_helpers() {
     let bodies = [
         "n + 1",
-        "var answer = n\n answer = answer + 1\n answer",
-        "var answer = n\n var i = 0\n while i < 1 invariant i >= 0 and i <= 1 invariant answer == n + i decreases 1 - i { answer = answer + 1\n i = i + 1 }\n answer",
+        "var answer = n;\n answer = answer + 1;\n answer",
+        "var answer = n;\n var i = 0;\n while i < 1 invariant i >= 0 and i <= 1 invariant answer == n + i decreases 1 - i { answer = answer + 1;\n i = i + 1; }\n answer",
     ];
     for solver in ["z3", "cvc5"] {
         for body in bodies {
@@ -273,7 +278,7 @@ fn cli_system_verification_uses_exact_imperative_helpers() {
 fn cli_skipping_helper_proofs_does_not_enable_imperative_transitions() {
     for solver in ["z3", "cvc5"] {
         let report = verify_with_options(
-            &source("var answer = n + 1\n answer"),
+            &source("var answer = n + 1;\n answer"),
             solver,
             &["--no-fn-verify"],
         );
@@ -285,10 +290,10 @@ fn cli_skipping_helper_proofs_does_not_enable_imperative_transitions() {
 #[test]
 fn cli_partial_or_admitted_contracts_do_not_define_transitions() {
     let cases = [
-        source("var answer = n + 1\n answer").replace("result == n + 1", "result > n"),
-        source("var answer = if n >= 0 { n + 1 } else { 99 }\n answer"),
-        source("var answer = n\n while true invariant answer == n { answer = answer }\n answer"),
-        source("assume false\n var answer = 99\n answer"),
+        source("var answer = n + 1;\n answer").replace("result == n + 1", "result > n"),
+        source("var answer = if n >= 0 { n + 1 } else { 99 };\n answer"),
+        source("var answer = n;\n while true invariant answer == n { answer = answer; }\n answer"),
+        source("assume false;\n var answer = 99;\n answer"),
     ];
     for solver in ["z3", "cvc5"] {
         for text in &cases {
@@ -301,8 +306,7 @@ fn cli_partial_or_admitted_contracts_do_not_define_transitions() {
 
 #[test]
 fn cli_unbounded_store_qualified_invariants_match_entity_scope() {
-    let original =
-        source("n + 1").replace("requires value < 2", "requires value >= 0 and value < 2");
+    let original = source("n + 1").replace("when value < 2", "when value >= 0 and value < 2");
     for solver in ["z3", "cvc5"] {
         for text in [original.clone(), original.replace(" in counters |", " |")] {
             let report = verify_with_options(&text, solver, &["--unbounded-only", "--ic3"]);
@@ -319,19 +323,19 @@ fn cli_unbounded_store_qualified_invariants_match_entity_scope() {
 fn cli_unbounded_quantifiers_preserve_named_store_ranges() {
     let template = r"
 entity Item {
-  value: int = 0
-  action keep() { value' = value }
+  value: int = 0;
+  action keep() = { value' = value; }
 }
 system Items(left: Store<Item>, right: Store<Item>, empty: Store<Item>) {
-  command keep() { choose i: Item where true { i.keep() } }
+  command keep() = { choose i: Item where true { i.keep(); } }
 }
 verify isolated {
   assume {
-    store left: Item[2] store right: Item[1] store empty: Item[0]
-    let sys = Items { left: left, right: right, empty: empty }
-    stutter
+    store left: Item[2]; store right: Item[1]; store empty: Item[0];
+    let sys = Items { left: left, right: right, empty: empty };
+    stutter;
   }
-  assert always (CLAIM)
+  assert always (CLAIM);
 }
 ";
     for solver in ["z3", "cvc5"] {
@@ -347,7 +351,7 @@ verify isolated {
         ] {
             for text in [
                 template.to_owned(),
-                template.replace("store left: Item[2] store right: Item[1]", "store right: Item[1] store left: Item[2]"),
+                template.replace("store left: Item[2]; store right: Item[1]", "store right: Item[1]; store left: Item[2]"),
             ] {
                 let report = verify_with_options(&text.replace("CLAIM", claim), solver, &["--unbounded-only", "--ic3"]);
                 assert_eq!(report["results"][0]["kind"], kind, "{solver}: {claim}\n{text}\n{report}");
@@ -366,20 +370,20 @@ verify isolated {
 fn cli_mixed_global_safety_conjunctions_have_identical_verdicts() {
     let template = r"
 entity Item {
-  value: int = 0
-  action keep() { value' = value }
+  value: int = 0;
+  action keep() = { value' = value; }
 }
 
 system Items(left: Store<Item>, right: Store<Item>, empty: Store<Item>) {
-  command keep() { choose i: Item where true { i.keep() } }
+  command keep() = { choose i: Item where true { i.keep(); } }
 }
 verify isolated {
   assume {
-    store left: Item[2] store right: Item[1] store empty: Item[0]
-    let sys = Items { left: left, right: right, empty: empty }
-    stutter
+    store left: Item[2]; store right: Item[1]; store empty: Item[0];
+    let sys = Items { left: left, right: right, empty: empty };
+    stutter;
   }
-  assert CLAIM
+  assert CLAIM;
 }
 ";
     let p = "(all l: Item in left | exists r: Item in right | r.value == l.value)";
@@ -418,8 +422,8 @@ verify isolated {
                 // A separately proved invariant supplies the helper's domain;
                 // it adds no guard and removes no transition from the model.
                 .replace(
-                    "unchanged: int = 41",
-                    "unchanged: int = 41\n  invariant nonnegative { value >= 0 }",
+                    "unchanged: int = 41;",
+                    "unchanged: int = 41;\n  invariant nonnegative { value >= 0 }",
                 )
                 .replace("always all c: Counter in counters | c.value <= 2", claim);
             let report = verify_with_options(&text, solver, &["--unbounded-only", "--ic3"]);

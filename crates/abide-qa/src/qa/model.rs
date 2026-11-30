@@ -167,7 +167,7 @@ pub struct ActionContract {
     pub entity: String,
     /// Action/transition name.
     pub action: String,
-    /// Guard (requires) clause as a human-readable string.
+    /// Availability guard (when) clause as a human-readable string.
     pub guard: String,
     /// Postcondition (ensures) clause, if present.
     pub postcondition: Option<String>,

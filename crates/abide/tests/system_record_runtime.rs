@@ -8,12 +8,12 @@ fn cli_system_record_helpers_read_and_update_one_consistent_state() {
     let source = r"struct Cell { value: int, retained: int }
 fn changed(c: Cell): Cell ensures result.value == c.value + 1 and result.retained == c.retained { c[value := c.value + 1] }
 system Editing {
- cell: Cell = Cell { value: 0, retained: 7 }
- phase: int = 0
- observed: int = -1
- command change() requires phase == 0 { cell' = changed(cell) phase' = 1 }
- command change_leaf() requires phase == 1 { observed' = cell.value cell.value' = 5 phase' = 2 }
- command change_again() requires phase == 2 { cell' = changed(cell) phase' = 3 }
+ cell: Cell = Cell { value: 0, retained: 7 };
+ phase: int = 0;
+ observed: int = -1;
+ command change() when phase == 0 = { cell' = changed(cell); phase' = 1; }
+ command change_leaf() when phase == 1 = { observed' = cell.value; cell.value' = 5; phase' = 2; }
+ command change_again() when phase == 2 = { cell' = changed(cell); phase' = 3; }
 }
 ";
     for constructor in [false, true] {

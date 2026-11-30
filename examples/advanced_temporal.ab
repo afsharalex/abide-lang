@@ -1,88 +1,88 @@
-module AdvancedTemporal
+module AdvancedTemporal;
 
 // Temporal and shared-assumption examples.
 // This file is intended to pass under:
 //   abide verify examples/advanced_temporal.ab --bounded-only
 
-enum Phase = Start | Middle | Done
-enum Outcome = ok
+enum Phase = Start | Middle | Done;
+enum Outcome = ok;
 
 entity Job {
-  id: identity
-  phase: Phase = @Start
+  id: identity;
+  phase: Phase = @Start;
 
   action advance()
-    requires phase == @Start {
-    phase' = @Middle
+    when phase == @Start = {
+    phase' = @Middle;
   }
 
   action finish()
-    requires phase == @Middle {
-    phase' = @Done
+    when phase == @Middle = {
+    phase' = @Done;
   }
 }
 
 extern AuditLog {
-  command record(job_id: identity) -> Outcome
-  may record { return @ok }
+  command record(job_id: identity) -> Outcome;
+  may record { return @ok; }
 }
 
 system Workflow(jobs: Store<Job>) {
-  dep AuditLog
+  dep AuditLog;
 
-  command advance_one() {
+  command advance_one() = {
     choose j: Job where j.phase == @Start {
-      j.advance()
+      j.advance();
     }
   }
 
-  command finish_one() {
+  command finish_one() = {
     choose j: Job where j.phase == @Middle {
-      j.finish()
-      AuditLog::record(j.id)
+      j.finish();
+      AuditLog::record(j.id);
     }
   }
 }
 
 under {
-  fair Workflow::advance_one
-  fair Workflow::finish_one
+  fair Workflow::advance_one;
+  fair Workflow::finish_one;
 
   // Syntax-only illustration of shared assumptions, not a progress proof.
   // The behavioral requirements and mutation controls are below.
   lemma temporal_tautology {
-    true
+    true;
   }
 }
 
 verify until_and_history {
   assume {
-    store jobs: Job[1..2]
-    let workflow = Workflow { jobs: jobs }
-    fair Workflow::advance_one
-    fair Workflow::finish_one
+    store jobs: Job[1..2];
+    let workflow = Workflow { jobs: jobs };
+    fair Workflow::advance_one;
+    fair Workflow::finish_one;
   }
   // Every initially active job must finish under the stated fairness.
-  assert all j: Job | j.phase != @Done until j.phase == @Done
+  assert all j: Job | j.phase != @Done until j.phase == @Done;
   // A job cannot return to Start after completing.
-  assert always all j: Job | j.phase == @Start implies historically (j.phase != @Done)
+  assert always all j: Job | j.phase == @Start implies historically (j.phase != @Done);
   // Completion must have been preceded by Middle, and remains stable since it.
-  assert always all j: Job | j.phase == @Done implies (j.phase == @Done since j.phase == @Middle)
+  assert always all j: Job | j.phase == @Done implies (j.phase == @Done since j.phase == @Middle);
 }
 
 scene finish_records_audit {
   given {
-    store jobs: Job[1]
-    let workflow = Workflow { jobs: jobs }
-    let j = one Job in jobs where j.phase == @Start
+    store jobs: Job[1];
+    let workflow = Workflow { jobs: jobs };
+    let j = one Job in jobs where j.phase == @Start;
   }
   when {
-    let advance = workflow.advance_one()
-    let finish = workflow.finish_one()
-    assume advance -> finish
+    let advance = workflow.advance_one();
+    let finish = workflow.finish_one();
+    assume advance -> finish;
   }
   then {
-    assert saw AuditLog::record(j.id)
-    assert j.phase == @Done
+    assert saw AuditLog::record(j.id);
+    assert j.phase == @Done;
   }
 }

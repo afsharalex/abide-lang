@@ -46,7 +46,7 @@ fn same(xs: Seq<int>): bool
 #[test]
 fn cli_sequence_equality_ignores_storage_outside_its_length() {
     let source = r"
-module SequenceEquality
+module SequenceEquality;
 fn singleton_tail(xs: Seq<int>): Seq<int>
   requires #xs == 1
   ensures result == Seq()
@@ -120,29 +120,29 @@ fn cli_vm_stack_contracts_prove_and_reject_wrong_arithmetic_and_suffixes() {
 #[test]
 fn cli_sequence_fields_preserve_types_in_action_guards_and_updates() {
     let source = r"
-module SequenceState
+module SequenceState;
 entity Machine {
-  code: Seq<int> = Seq(5, 9)
-  pc: int = 0
-  consumed: int = 0
-  action tick() requires pc < #code {
-    consumed' = code[pc]
-    pc' = pc + 1
+  code: Seq<int> = Seq(5, 9);
+  pc: int = 0;
+  consumed: int = 0;
+  action tick() when pc < #code = {
+    consumed' = code[pc];
+    pc' = pc + 1;
   }
 }
 
 
 system Runner(machines: Store<Machine>) {
-  command tick() { choose m: Machine where true { m.tick() } }
+  command tick() = { choose m: Machine where true { m.tick(); } }
 }
 scene reads_code {
   given {
-    store machines: Machine[1]
-    let runner = Runner { machines: machines }
-    let m = one Machine in machines
+    store machines: Machine[1];
+    let runner = Runner { machines: machines };
+    let m = one Machine in machines;
   }
-  when { runner.tick() }
-  then { assert m.pc == 1 and m.consumed == 5 and #m.code == 2 }
+  when { runner.tick(); }
+  then { assert m.pc == 1 and m.consumed == 5 and #m.code == 2; }
 }
 ";
     let report = verify_source(source);
@@ -163,23 +163,23 @@ scene reads_code {
 #[test]
 fn cli_empty_enum_sequences_keep_their_declared_element_sort() {
     let source = r"
-module EmptySequenceState
-enum Opcode = Push | Halt
+module EmptySequenceState;
+enum Opcode = Push | Halt;
 entity Machine {
-  code: Seq<Opcode> = Seq()
-  action clear() { code' = Seq() }
+  code: Seq<Opcode> = Seq();
+  action clear() = { code' = Seq(); }
 }
 system Runner(machines: Store<Machine>) {
-  command clear() { choose m: Machine where true { m.clear() } }
+  command clear() = { choose m: Machine where true { m.clear(); } }
 }
 scene cleared {
   given {
-    store machines: Machine[1]
-    let runner = Runner { machines: machines }
-    let m = one Machine in machines
+    store machines: Machine[1];
+    let runner = Runner { machines: machines };
+    let m = one Machine in machines;
   }
-  when { runner.clear() }
-  then { assert m.code == Seq() and Seq() == m.code and #m.code == 0 }
+  when { runner.clear(); }
+  then { assert m.code == Seq() and Seq() == m.code and #m.code == 0; }
 }
 ";
     for (ty, initial, clear, nonempty) in [
@@ -220,20 +220,20 @@ fn cli_nested_conditional_helpers_compose_in_entity_transitions() {
 fn magnitude(x: int): int { if x < 0 { 0 - x } else { x } }
 fn advance(x: int): int { magnitude(x) + 1 }
 entity Counter {
-  value: int = -3
-  action tick() { value' = advance(value) }
+  value: int = -3;
+  action tick() = { value' = advance(value); }
 }
 system Runner(counters: Store<Counter>) {
-  command tick() { choose c: Counter where true { c.tick() } }
+  command tick() = { choose c: Counter where true { c.tick(); } }
 }
 scene advances {
   given {
-    store counters: Counter[1]
-    let runner = Runner { counters: counters }
-    let c = one Counter in counters
+    store counters: Counter[1];
+    let runner = Runner { counters: counters };
+    let c = one Counter in counters;
   }
-  when { runner.tick() }
-  then { assert c.value == 4 }
+  when { runner.tick(); }
+  then { assert c.value == 4; }
 }
 ";
     for (initial, expected) in [("-3", "4"), ("5", "6")] {
@@ -267,20 +267,20 @@ fn cli_bounded_checks_accept_resolved_conditional_helper_calls() {
 #[test]
 fn cli_cvc5_single_member_scene_preserves_cardinality_constraints() {
     let source = r"entity Counter {
-  value: int = 0
-  action tick() { value' = value + 1 }
+  value: int = 0;
+  action tick() = { value' = value + 1; }
 }
 system Runner(counters: Store<Counter>) {
-  command tick() { choose c: Counter where true { c.tick() } }
+  command tick() = { choose c: Counter where true { c.tick(); } }
 }
 scene advances {
   given {
-    store counters: Counter[1]
-    let runner = Runner { counters: counters }
-    let c = one Counter in counters
+    store counters: Counter[1];
+    let runner = Runner { counters: counters };
+    let c = one Counter in counters;
   }
-  when { runner.tick() }
-  then { assert c.value == 1 }
+  when { runner.tick(); }
+  then { assert c.value == 1; }
 }
 ";
     for solver in ["z3", "cvc5"] {

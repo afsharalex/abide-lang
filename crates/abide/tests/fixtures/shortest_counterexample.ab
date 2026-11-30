@@ -1,40 +1,40 @@
-module ShortestCounterexample
+module ShortestCounterexample;
 
-enum Status = Ok | Bad
+enum Status = Ok | Bad;
 
 entity Flag {
-  status: Status = @Ok
+  status: Status = @Ok;
 
-  action fail() requires status == @Ok {
-    status' = @Bad
+  action fail() when status == @Ok = {
+    status' = @Bad;
   }
 
-  action churn() requires status == @Bad {
-    status' = @Bad
+  action churn() when status == @Bad = {
+    status' = @Bad;
   }
 }
 
 system Flags(flags: Store<Flag>) {
-  command fail_one() {
+  command fail_one() = {
     choose f: Flag where f.status == @Ok {
-      f.fail()
+      f.fail();
     }
   }
 
-  command churn_bad() {
+  command churn_bad() = {
     choose f: Flag where f.status == @Bad {
-      f.churn()
+      f.churn();
     }
   }
 }
 
 verify shortest_counterexample [depth: 4] {
   assume {
-    store flags: Flag[1..1]
-    activate {f0} in flags
-    let flags_sys = Flags { flags: flags }
-    no stutter
+    store flags: Flag[1..1];
+    activate {f0} in flags;
+    let flags_sys = Flags { flags: flags };
+    no stutter;
   }
 
-  assert always all f: Flag | f.status == @Ok
+  assert always all f: Flag | f.status == @Ok;
 }

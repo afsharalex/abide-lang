@@ -15,7 +15,7 @@ fn relational_creation_declines_nondeterministic_fields() {
 #[test]
 fn relational_creation_keeps_concrete_values_and_implicit_identity() {
     let source = include_str!("../../../tests/fixtures/adversarial/concrete_creation.ab")
-        .replace("entity Task {", "entity Task { identity id");
+        .replace("entity Task {", "entity Task { identity id;");
     let ir = lower_source_file("concrete_creation.ab", &source);
     assert!(
         relational::supports_verify_fragment(&ir, &ir.verifies[0])
@@ -37,7 +37,7 @@ fn relational_creation_keeps_concrete_values_and_implicit_identity() {
 #[test]
 fn intrinsic_identity_relational_creation_does_not_allocate_reference_values() {
     let source = include_str!("../../../tests/fixtures/adversarial/concrete_creation.ab")
-        .replace("entity Task {", "entity Task { user_id: identity");
+        .replace("entity Task {", "entity Task { user_id: identity;");
     let ir = lower_source_file("reference_creation.ab", &source);
     assert!(
         !relational::supports_verify_fragment(&ir, &ir.verifies[0]).unwrap(),

@@ -31,8 +31,9 @@ choices and external observations. Entity populations have declared finite
 capacities in the current checking routes. Time-unbounded reasoning does not
 remove those population bounds.
 
-**CORE-3 — Contract: observable granularity.** An entity action describes an
-atomic next-state relation. A pure helper used to compute a next value does not
+**CORE-3 — Contract: observable granularity.** An entity action written with `= { ... }` describes an
+atomic next-state relation. Plain operation braces denote an interleavable
+process; current execution routes reject that category explicitly. A pure helper used to compute a next value does not
 add system steps. Imperative local variables and loop iterations inside a
 helper are internal to that call. The current bridge from imperative helpers to
 system checks requires a separately proved exact result and termination in its
@@ -253,3 +254,14 @@ backend convenience.
 Future proof-language work needs explicit judgments, induction principles,
 proof terms and a checked kernel/translation boundary. This draft reserves no
 new syntax for those features and makes no claim that they already exist.
+
+## Operation syntax migration (29 November 2026)
+
+The grammar now requires statement terminators and explicit `= { ... }` for
+atomic operation bodies. Availability is written `when`; function/caller
+contracts use `requires`. Plain operation braces identify a process and are
+rejected until process execution is implemented. This is one clean-break grammar,
+with no legacy syntax mode. See [the grammar](grammar.md#statement-termination-and-value-blocks)
+and [capability limits](capabilities.md#atomic-actions-and-imperative-functions).
+The separate tutorial book has not yet been migrated; its older syntax should
+not be copied into this compiler until that documentation migration is complete.

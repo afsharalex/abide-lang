@@ -346,6 +346,7 @@ pub(super) fn try_check_scene_block_relational(
     ir: &IRProgram,
     scene: &IRScene,
 ) -> Option<VerificationResult> {
+    ir.require_atomic_operations().ok()?;
     if let Some(result) = super::scene::unsupported_activation_routing(ir, scene) {
         return Some(result);
     }
@@ -1096,6 +1097,7 @@ pub(super) fn try_check_verify_block_relational(
     witness_semantics: WitnessSemantics,
     symmetry_breaking: bool,
 ) -> Option<RelationalVerifyOutcome> {
+    ir.require_atomic_operations().ok()?;
     let obligation =
         RelationalVerifyObligation::build(ir, verify, bound, symmetry_breaking).ok()??;
     let operational_smt_properties = obligation.operational_smt_properties;
@@ -1114,11 +1116,13 @@ pub(super) fn try_check_verify_block_relational(
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn supports_verify_fragment(ir: &IRProgram, verify: &IRVerify) -> Result<bool, String> {
+    ir.require_atomic_operations()?;
     Ok(relational_verify_spec(ir, verify)?.is_some())
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn supports_scene_fragment(ir: &IRProgram, scene: &IRScene) -> Result<bool, String> {
+    ir.require_atomic_operations()?;
     let defs = defenv::DefEnv::from_ir(ir);
     Ok(supports_create_only_scene_fragment(ir, scene)?
         || relational_stateful_scene_spec(ir, scene, &defs)?.is_some())
@@ -6077,16 +6081,16 @@ mod tests {
         let ir = super::super::tests::lower_source_file(
             "store_encoding.ab",
             r"
-            module T
-            entity Item { present: bool = true }
+            module T;
+            entity Item { present: bool = true; }
             system Items(left: Store<Item>, right: Store<Item>) {
-              command add() { create Item in left {} }
+              command add() = { create Item in left {} }
             }
             scene isolated {
-              given { store left: Item[1] store right: Item[0]
-                let sys = Items { left: left, right: right } }
-              when { sys.add(){no} }
-              then { assert exists i: Item in right | i.present == true }
+              given { store left: Item[1]; store right: Item[0];
+                let sys = Items { left: left, right: right }; }
+              when { sys.add(){no}; }
+              then { assert exists i: Item in right | i.present == true; }
             }
         ",
         );
@@ -6104,16 +6108,16 @@ mod tests {
         let ir = super::super::tests::lower_source_file(
             "stateful_initial.ab",
             r"
-            module T
-            entity Item { present: bool = true action mark() { present' = true } }
+            module T;
+            entity Item { present: bool = true; action mark() = { present' = true; } }
             system Items(items: Store<Item>) {
-                command mark() { choose i: Item where true { i.mark() } }
+                command mark() = { choose i: Item where true { i.mark(); } }
             }
             scene initial {
-                given { store items: Item[2] let sys = Items { items: items }
-                    let item = one Item in items where item.present == false }
-                when { sys.mark(){no} }
-                then { assert true }
+                given { store items: Item[2]; let sys = Items { items: items };
+                    let item = one Item in items where item.present == false; }
+                when { sys.mark(){no}; }
+                then { assert true; }
             }
         ",
         );
@@ -6132,16 +6136,16 @@ mod tests {
         let ir = super::super::tests::lower_source_file(
             "unique_initial.ab",
             r"
-            module T
-            entity Item { present: bool = true action mark() { present' = true } }
+            module T;
+            entity Item { present: bool = true; action mark() = { present' = true; } }
             system Items(items: Store<Item>) {
-                command mark() { choose i: Item where true { i.mark() } }
+                command mark() = { choose i: Item where true { i.mark(); } }
             }
             scene initial {
-                given { store items: Item[2] let sys = Items { items: items }
-                    let item = one Item in items where item.present == true }
-                when { sys.mark(){no} }
-                then { assert true }
+                given { store items: Item[2]; let sys = Items { items: items };
+                    let item = one Item in items where item.present == true; }
+                when { sys.mark(){no}; }
+                then { assert true; }
             }
         ",
         );

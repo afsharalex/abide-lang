@@ -4,13 +4,13 @@ use super::*;
 fn population_scene(bounds: &str, occurrences: &str, assertion: &str) -> String {
     format!(
         r"
-module Population
-entity Item {{ identity id present: bool = true }}
-system Items(items: Store<Item>) {{ command add() {{ create Item {{}} }} }}
+module Population;
+entity Item {{ identity id; present: bool = true; }}
+system Items(items: Store<Item>) {{ command add() = {{ create Item {{}} }} }}
 scene population {{
-  given {{ store items: Item[{bounds}] let sys = Items {{ items: items }} }}
-  when {{ sys.add(){{{occurrences}}} }}
-  then {{ assert {assertion} }}
+  given {{ store items: Item[{bounds}]; let sys = Items {{ items: items }}; }}
+  when {{ sys.add(){{{occurrences}}}; }}
+  then {{ assert {assertion}; }}
 }}
 "
     )
@@ -71,7 +71,7 @@ fn check_smt(source: &str) -> VerificationResult {
 fn scene_population_witness_uses_declared_capacity_without_padding() {
     let source = population_scene("1", "no", "item.present == true").replace(
         "let sys =",
-        "let item = one Item in items where item.present == true let sys =",
+        "let item = one Item in items where item.present == true; let sys =",
     );
     let result = check_smt(&source);
     assert!(
@@ -91,14 +91,14 @@ fn scene_population_witness_uses_declared_capacity_without_padding() {
 fn stateful_scene(bound: &str, given_value: bool) -> String {
     format!(
         r"
-module Population
-entity Item {{ identity id present: bool = true action keep() {{ present' = present }} }}
-system Items(items: Store<Item>) {{ command keep() {{ choose i: Item where true {{ i.keep() }} }} }}
+module Population;
+entity Item {{ identity id; present: bool = true; action keep() = {{ present' = present; }} }}
+system Items(items: Store<Item>) {{ command keep() = {{ choose i: Item where true {{ i.keep(); }} }} }}
 scene existing {{
-  given {{ store items: Item[{bound}] let sys = Items {{ items: items }}
-    let item = one Item in items where item.present == {given_value} }}
-  when {{ sys.keep(){{no}} }}
-  then {{ assert item.present == {given_value} }}
+  given {{ store items: Item[{bound}]; let sys = Items {{ items: items }};
+    let item = one Item in items where item.present == {given_value}; }}
+  when {{ sys.keep(){{no}}; }}
+  then {{ assert item.present == {given_value}; }}
 }}
 "
     )
@@ -135,10 +135,10 @@ fn scene_population_initial_predicates_and_unconstrained_fields_use_smt() {
 
 #[test]
 fn scene_population_activated_members_use_defaults_and_allow_explicit_overrides() {
-    for (constraint, expected) in [("", false), ("assume item.present == false", true)] {
+    for (constraint, expected) in [("", false), ("assume item.present == false;", true)] {
         let source = population_scene("1", "no", "item.present == false").replace(
             "let sys =",
-            &format!("activate {{item}} in items {constraint} let sys ="),
+            &format!("activate {{item}} in items; {constraint} let sys ="),
         );
         let result = check_smt(&source);
         if expected {

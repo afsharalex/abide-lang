@@ -31,7 +31,8 @@ fn cli_float_ir_export_preserves_infinity_without_losing_finite_numbers() {
     std::fs::write(
         &path,
         format!(
-            "fn huge(): float {{ {}.0f }}\nfn half(): float {{ 0.5f }}",
+            r"fn huge(): float {{ {}.0f }}
+fn half(): float {{ 0.5f }}",
             "9".repeat(400)
         ),
     )
@@ -103,14 +104,14 @@ fn cli_float_state_uses_binary64_and_requires_exact_verdicts() {
 #[test]
 fn cli_tiny_float_comparison_cannot_false_pass_through_explicit_rounding() {
     let source = r"
-module FloatComparison
+module FloatComparison;
 system Numbers {
-  correct: bool = true
-  command set() { correct' = 0.0000009f == 0.0f }
+  correct: bool = true;
+  command set() = { correct' = 0.0000009f == 0.0f; }
 }
 verify tiny_float [depth: 1] {
-  assume { let numbers = Numbers {} stutter }
-  assert always correct
+  assume { let numbers = Numbers {}; stutter; }
+  assert always correct;
 }
 ";
     let (report, status) = verify_report(source, "z3");
@@ -132,7 +133,7 @@ fn cli_float_step_parameters_preserve_binary64_values() {
     let source = SOURCE
         .replace(
             "command set()",
-            "command set(amount: float) requires amount == 0.1f",
+            "command set(amount: float) when amount == 0.1f",
         )
         .replace("x' = 0.1f + 0.2f", "x' = amount + 0.2f");
     assert_checked_and_false_twin(&source);
@@ -141,19 +142,19 @@ fn cli_float_step_parameters_preserve_binary64_values() {
 #[test]
 fn cli_float_entity_fields_and_action_parameters_preserve_binary64_values() {
     let source = r"
-module FloatEntity
+module FloatEntity;
 entity Cell {
-  x: float = 0.0f
-  action set(amount: float) { x' = amount }
+  x: float = 0.0f;
+  action set(amount: float) = { x' = amount; }
 }
 system Numbers(cells: Store<Cell>[1]) {
-  command set(amount: float) requires amount == 0.1f {
-    choose c: Cell where true { c.set(amount + 0.2f) }
+  command set(amount: float) when amount == 0.1f = {
+    choose c: Cell where true { c.set(amount + 0.2f); }
   }
 }
 verify binary64_sum [depth: 1] {
-  assume { store cells: Cell[1] let numbers = Numbers { cells: cells } stutter }
-  assert always all c: Cell | c.x == 0.0f or c.x != 0.3f
+  assume { store cells: Cell[1]; let numbers = Numbers { cells: cells }; stutter; }
+  assert always all c: Cell | c.x == 0.0f or c.x != 0.3f;
 }
 ";
     assert_checked_and_false_twin(source);
@@ -162,16 +163,16 @@ verify binary64_sum [depth: 1] {
 #[test]
 fn cli_float_extern_arguments_retain_tiny_values() {
     let source = r"
-module FloatExtern
-extern Gateway { command send(amount: float) may send {} }
+module FloatExtern;
+extern Gateway { command send(amount: float); may send {} }
 system Client {
-  dep Gateway
-  sent: bool = false
-  command work() { Gateway::send(0.0000009f) sent' = true }
+  dep Gateway;
+  sent: bool = false;
+  command work() = { Gateway::send(0.0000009f); sent' = true; }
 }
 verify arguments [depth: 1] {
-  assume { let client = Client {} stutter }
-  assert always (sent implies ((saw Gateway::send(0.0000009f)) and not (saw Gateway::send(0.0f))))
+  assume { let client = Client {}; stutter; }
+  assert always (sent implies ((saw Gateway::send(0.0000009f)) and not (saw Gateway::send(0.0f))));
 }
 ";
     let (report, status) = verify_report(source, "z3");
@@ -266,12 +267,12 @@ fn cli_float_aggregates_report_unsupported_without_panicking() {
 #[test]
 fn cli_float_entity_aggregate_reports_unsupported() {
     let source = r"
-module FloatAggregate
-entity Cell { x: float = 0.1f + 0.2f }
+module FloatAggregate;
+entity Cell { x: float = 0.1f + 0.2f; }
 system Numbers(cells: Store<Cell>[1]) {}
 verify aggregate [depth: 1] {
-  assume { store cells: Cell[1] let numbers = Numbers { cells: cells } stutter }
-  assert always ((sum c: Cell | c.x) == 0.3f)
+  assume { store cells: Cell[1]; let numbers = Numbers { cells: cells }; stutter; }
+  assert always ((sum c: Cell | c.x) == 0.3f);
 }
 ";
     let (report, status) = verify_report(source, "z3");
@@ -296,7 +297,8 @@ fn public_chc_float_state_reports_unsupported() {
     let path = dir.path().join("float_chc.ab");
     std::fs::write(
         &path,
-        "module FloatChc\nentity Cell { x: float = 0.1f + 0.2f }",
+        r"module FloatChc;
+entity Cell { x: float = 0.1f + 0.2f; }",
     )
     .unwrap();
     let lowered = abide::driver::lower_files(&[path]).unwrap();
@@ -350,10 +352,10 @@ fn public_chc_float_state_reports_unsupported() {
 #[test]
 fn cli_ieee_division_is_defined_in_assertions_and_contracts() {
     let source = r"
-system Numbers { command idle() {} }
+system Numbers { command idle() = {} }
 verify ieee_division [depth: 1] {
-  assume { let numbers = Numbers {} stutter }
-  assert always ((0.0f / 0.0f) != (0.0f / 0.0f))
+  assume { let numbers = Numbers {}; stutter; }
+  assert always ((0.0f / 0.0f) != (0.0f / 0.0f));
 }
 ";
     let (report, status) = verify_report(source, "z3");
@@ -371,10 +373,10 @@ verify ieee_division [depth: 1] {
     for (ty, zero) in [("int", "0"), ("real", "0.0")] {
         let source = format!(
             r"
-system Numbers {{ divisor: {ty} = {zero} command idle() {{}} }}
+system Numbers {{ divisor: {ty} = {zero}; command idle() = {{}} }}
 verify undefined_division [depth: 1] {{
-  assume {{ let numbers = Numbers {{}} stutter }}
-  assert always (1 / divisor == 0)
+  assume {{ let numbers = Numbers {{}}; stutter; }}
+  assert always (1 / divisor == 0);
 }}
 "
         );

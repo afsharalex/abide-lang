@@ -1,49 +1,49 @@
-module CollectionComprehensions
+module CollectionComprehensions;
 
 entity Dummy {
-  identity id
+  identity id;
 }
 
 system Fixture(dummies: Store<Dummy>) {
-  command noop() { }
+  command noop() = { }
 }
 
 verify set_source_comprehension {
   assume {
-    store dummies: Dummy[0..1]
-    let fixture = Fixture { dummies: dummies }
+    store dummies: Dummy[0..1];
+    let fixture = Fixture { dummies: dummies };
   }
 
-  assert { x * 2 | x in Set(1, 2, 3) where x > 1 } == Set(4, 6)
+  assert { x * 2 | x in Set(1, 2, 3) where x > 1 } == Set(4, 6);
 }
 
 verify typed_set_source_comprehension {
   assume {
-    store dummies: Dummy[0..1]
-    let fixture = Fixture { dummies: dummies }
+    store dummies: Dummy[0..1];
+    let fixture = Fixture { dummies: dummies };
   }
 
-  assert { x * 2 | x: int in Set(1, 2, 3) where x > 1 } == Set(4, 6)
+  assert { x * 2 | x: int in Set(1, 2, 3) where x > 1 } == Set(4, 6);
 }
 
 verify seq_source_comprehension {
   assume {
-    store dummies: Dummy[0..1]
-    let fixture = Fixture { dummies: dummies }
+    store dummies: Dummy[0..1];
+    let fixture = Fixture { dummies: dummies };
   }
 
   assert { amount | amount in Seq(10.0, 25.0, 50.0) where amount >= 25.0 }
-    == Set(25.0, 50.0)
+    == Set(25.0, 50.0);
 }
 
 verify map_source_destructuring_comprehension {
   assume {
-    store dummies: Dummy[0..1]
-    let fixture = Fixture { dummies: dummies }
+    store dummies: Dummy[0..1];
+    let fixture = Fixture { dummies: dummies };
   }
 
-  assert { k | (k, _) in Map(1, 10, 2, 20) where k > 1 } == Set(2)
-  assert { v | (_, v) in Map(1, 10, 2, 20) where v >= 20 } == Set(20)
-  assert { k + v | (k, v) in Map(1, 10, 2, 20) where v > 10 } == Set(22)
-  assert #{ entry | entry in Map(1, 10, 2, 20) where true } == 2
+  assert { k | (k, _) in Map(1, 10, 2, 20) where k > 1 } == Set(2);
+  assert { v | (_, v) in Map(1, 10, 2, 20) where v >= 20 } == Set(20);
+  assert { k + v | (k, v) in Map(1, 10, 2, 20) where v > 10 } == Set(22);
+  assert #{ entry | entry in Map(1, 10, 2, 20) where true } == 2;
 }

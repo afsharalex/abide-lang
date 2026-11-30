@@ -3,6 +3,8 @@
 //! Fully resolved, fully typed, desugared representation.
 //! Consumed by: model checker, SMT solver, Agda emitter, simulator.
 
+pub use abide_core::operation::OperationBodyKind;
+
 use serde::{Deserialize, Serialize};
 
 use crate::span::Span;
@@ -1096,6 +1098,9 @@ pub struct IRField {
 /// `ensures` clause.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRTransition {
+    pub body_kind: abide_core::operation::OperationBodyKind,
+    /// Caller obligations, never part of enabledness.
+    pub preconditions: Vec<IRExpr>,
     pub name: std::string::String,
     pub refs: Vec<IRTransRef>,
     pub params: Vec<IRTransParam>,
@@ -1161,6 +1166,9 @@ pub struct IRInterface {
 /// Command signature declared by an interface.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRInterfaceCommand {
+    pub body_kind: abide_core::operation::OperationBodyKind,
+    pub guards: Vec<IRExpr>,
+    pub preconditions: Vec<IRExpr>,
     pub name: std::string::String,
     pub params: Vec<IRTransParam>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1322,6 +1330,10 @@ pub enum IRProcDepCond {
 /// outcome ports and payload shapes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRCommand {
+    pub guards: Vec<IRExpr>,
+    pub body_kind: abide_core::operation::OperationBodyKind,
+    /// Caller obligations, never part of enabledness.
+    pub preconditions: Vec<IRExpr>,
     pub name: std::string::String,
     pub params: Vec<IRTransParam>,
     /// Optional return/outcome type.
@@ -1340,6 +1352,9 @@ pub struct IRCommand {
 /// return values.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRSystemAction {
+    pub body_kind: abide_core::operation::OperationBodyKind,
+    /// Caller obligations, never part of enabledness.
+    pub preconditions: Vec<IRExpr>,
     pub name: std::string::String,
     pub params: Vec<IRTransParam>,
     pub guard: IRExpr,
@@ -1884,4 +1899,53 @@ pub struct IRTypeEntry {
     pub name: std::string::String,
     #[serde(rename = "type")]
     pub ty: IRType,
+}
+
+impl IRProgram {
+    /// Check operation metadata before entering a route implementing only the
+    /// established atomic fragment. This also protects direct IR consumers.
+    pub fn require_atomic_operations(&self) -> Result<(), std::string::String> {
+        for entity in &self.entities {
+            for action in &entity.transitions {
+                action
+                    .body_kind
+                    .require_atomic(!action.preconditions.is_empty())?;
+            }
+        }
+        for system in &self.systems {
+            for action in &system.actions {
+                action
+                    .body_kind
+                    .require_atomic(!action.preconditions.is_empty())?;
+            }
+            for command in &system.commands {
+                command
+                    .body_kind
+                    .require_atomic(!command.preconditions.is_empty())?;
+                if !command.guards.is_empty()
+                    && !system
+                        .actions
+                        .iter()
+                        .any(|action| action.name == command.name)
+                {
+                    return Err(
+                        "guards on bodyless commands are not supported by this route".to_owned(),
+                    );
+                }
+            }
+        }
+        for interface in &self.interfaces {
+            for command in &interface.commands {
+                command
+                    .body_kind
+                    .require_atomic(!command.preconditions.is_empty())?;
+                if !command.guards.is_empty() {
+                    return Err(
+                        "guards on interface commands are not supported by this route".to_owned(),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
 }

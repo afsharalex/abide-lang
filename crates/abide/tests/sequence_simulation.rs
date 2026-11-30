@@ -10,22 +10,22 @@ fn cli_simulation_initializes_and_serializes_ordered_sequence_defaults() {
     std::fs::write(
         &source,
         r"
-enum Op = Push | Halt
+enum Op = Push | Halt;
 entity Buffer {
-  items: Seq<int> = Seq(8, -2)
-  action replace() { items' = Seq(4, 5) }
+  items: Seq<int> = Seq(8, -2);
+  action replace() = { items' = Seq(4, 5); }
 }
 system Demo(buffers: Store<Buffer>) {
-  ready: bool = false
-  code: Seq<Op> = Seq(@Push, @Halt)
-  empty: Seq<bool> = Seq()
-  nested: Seq<Seq<int>> = Seq(Seq(1), Seq())
-  command initialize() requires not ready {
+  ready: bool = false;
+  code: Seq<Op> = Seq(@Push, @Halt);
+  empty: Seq<bool> = Seq();
+  nested: Seq<Seq<int>> = Seq(Seq(1), Seq());
+  command initialize() when not ready = {
     create Buffer {}
-    ready' = true
+    ready' = true;
   }
-  command step() requires ready {
-    choose b: Buffer where true { b.replace() }
+  command step() when ready = {
+    choose b: Buffer where true { b.replace(); }
   }
 }
 ",
@@ -101,17 +101,17 @@ fn bump(xs: Seq<int>): Seq<int> {
   Seq::concat(Seq(Seq::head(xs) + 1), Seq::tail(xs))
 }
 system SequenceRun {
-  items: Seq<int> = Seq(4, 8)
-  empty_tail: Seq<int> = Seq()
-  size: int = 0
-  first: int = 0
-  empty: bool = true
-  command step() {
-    items' = bump(items)
-    empty_tail' = Seq::tail(empty_tail)
-    size' = Seq::length(items)
-    first' = Seq::head(items)
-    empty' = Seq::empty(items)
+  items: Seq<int> = Seq(4, 8);
+  empty_tail: Seq<int> = Seq();
+  size: int = 0;
+  first: int = 0;
+  empty: bool = true;
+  command step() = {
+    items' = bump(items);
+    empty_tail' = Seq::tail(empty_tail);
+    size' = Seq::length(items);
+    first' = Seq::head(items);
+    empty' = Seq::empty(items);
   }
 }
 ",
@@ -211,7 +211,7 @@ fn run_vm_scenario(
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("vm.ab");
     let reset_command = if reset {
-        "command reset() requires phase == 1 { choose m: Machine where true { m.reset() } phase' = 2 }"
+        "command reset() when phase == 1 = { choose m: Machine where true { m.reset(); } phase' = 2; }"
     } else {
         ""
     };
@@ -219,13 +219,13 @@ fn run_vm_scenario(
     std::fs::write(
         &source,
         format!(
-            "{template}
+            r"{template}
  system Harness(machines: Store<Machine>) {{
-   phase: int = 0
-   command initialize() requires phase == 0 {{ create Machine {{}} phase' = 1 }}
+   phase: int = 0;
+   command initialize() when phase == 0 = {{ create Machine {{}} phase' = 1; }}
    {reset_command}
-   command step() requires phase == {run_phase} {{
-     choose m: Machine where not m.stopped {{ m.tick() }}
+   command step() when phase == {run_phase} = {{
+     choose m: Machine where not m.stopped {{ m.tick(); }}
    }}
  }}"
         ),

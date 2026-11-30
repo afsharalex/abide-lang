@@ -49,20 +49,20 @@ fn large_negative(): int
 #[test]
 fn cli_counterexample_preserves_exact_integer_witness() {
     let source = r"entity Counter {
-  items: Seq<int> = Seq(1)
-  value: int = 18446744073709551616
-  action tick() { value' = value + 1 }
+  items: Seq<int> = Seq(1);
+  value: int = 18446744073709551616;
+  action tick() = { value' = value + 1; }
 }
 system Runner(counters: Store<Counter>) {
-  command tick() { choose c: Counter where true { c.tick() } }
+  command tick() = { choose c: Counter where true { c.tick(); } }
 }
 verify wrong {
   assume {
-    store counters: Counter[1]
-    let runner = Runner { counters: counters }
-    stutter
+    store counters: Counter[1];
+    let runner = Runner { counters: counters };
+    stutter;
   }
-  assert always all c: Counter | c.value == 0
+  assert always all c: Counter | c.value == 0;
 }
 ";
     for solver in ["z3", "cvc5"] {
@@ -104,12 +104,12 @@ verify wrong {
 fn cli_exhaustive_integer_states_cross_machine_boundary() {
     let source = r"
 system Counting {
-  value: int = 9223372036854775807
-  command tick() requires value < 9223372036854775809 { value' = value + 1 }
+  value: int = 9223372036854775807;
+  command tick() when value < 9223372036854775809 = { value' = value + 1; }
 }
 verify bounded_values {
-  assume { let counting = Counting {} stutter }
-  assert always value <= 9223372036854775809
+  assume { let counting = Counting {}; stutter; }
+  assert always value <= 9223372036854775809;
 }
 ";
     for (source, kind) in [
@@ -164,16 +164,16 @@ fn cli_scene_accepts_exact_signed_integer_arguments() {
             format!(
                 r"
 entity Cell {{
-  value: int = 0
-  action set_value(n: int) {{ value' = n }}
+  value: int = 0;
+  action set_value(n: int) = {{ value' = n; }}
 }}
 system S(cells: Store<Cell>) {{
-  command set_value(n: int) {{ choose c: Cell where true {{ c.set_value(n) }} }}
+  command set_value(n: int) = {{ choose c: Cell where true {{ c.set_value(n); }} }}
 }}
 scene exact_argument {{
-  given {{ store cells: Cell[1] let s = S {{ cells: cells }} let c = one Cell in cells }}
-  when {{ s.set_value({number}) }}
-  then {{ assert c.value == {number} }}
+  given {{ store cells: Cell[1]; let s = S {{ cells: cells }}; let c = one Cell in cells; }}
+  when {{ s.set_value({number}); }}
+  then {{ assert c.value == {number}; }}
 }}
 "
             ),

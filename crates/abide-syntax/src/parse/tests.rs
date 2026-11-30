@@ -1,6 +1,7 @@
 use super::*;
 use crate::ast::{
-    AggKind, EventItem, Pattern, SawArg, SceneItem, SystemItem, TypeRefKind, TypeVariant, WhenItem,
+    AggKind, EventItem, InterfaceItem, OperationBodyKind, Pattern, SawArg, SceneItem, SystemItem,
+    TypeRefKind, TypeVariant, WhenItem,
 };
 use crate::lex::{self, Token};
 
@@ -566,15 +567,15 @@ fn parse_extern_with_may_and_assume() {
     let program = parse_program(
         r#"
 extern Stripe {
-  command charge(customer: string, amount: int) -> Result<ChargeId, StripeError>
+  command charge(customer: string, amount: int) -> Result<ChargeId, StripeError>;
 
   may charge {
-    return @Ok(choose id: ChargeId where valid(id) and starts_with($, "ch_"))
-    return @Err(@card_declined)
+    return @Ok(choose id: ChargeId where valid(id) and starts_with($, "ch_"));
+    return @Err(@card_declined);
   }
 
   assume {
-    fair Stripe::charge
+    fair Stripe::charge;
   }
 }
 "#,
@@ -614,14 +615,14 @@ extern Stripe {
 #[test]
 fn parse_extern_assume_accepts_fair_and_strong_fair_items() {
     let program = parse_program(
-        r#"
+        r"
 extern Stripe {
   assume {
-    strong fair Stripe::charge
-    fair Stripe::refund
+    strong fair Stripe::charge;
+    fair Stripe::refund;
   }
 }
-"#,
+",
     );
 
     let ext = program
@@ -649,16 +650,16 @@ extern Stripe {
 #[test]
 fn parse_system_dep_and_implements() {
     let program = parse_program(
-        r#"
+        r"
 interface PaymentProcessor {
-  command charge(customer: string, amount: int) -> Result<ChargeId, StripeError>
+  command charge(customer: string, amount: int) -> Result<ChargeId, StripeError>;
 }
 
 system StripeAdapter implements PaymentProcessor {
-  dep Stripe
-  command charge(customer: string, amount: int) -> Result<ChargeId, StripeError>
+  dep Stripe;
+  command charge(customer: string, amount: int) -> Result<ChargeId, StripeError>;
 }
-"#,
+",
     );
 
     let system = program
@@ -678,15 +679,15 @@ system StripeAdapter implements PaymentProcessor {
 #[test]
 fn parse_extern_with_implements() {
     let program = parse_program(
-        r#"
+        r"
 interface PaymentProcessor {
-  command authorize(amount: int) -> string
+  command authorize(amount: int) -> string;
 }
 
 extern StripeGateway implements PaymentProcessor {
-  command authorize(amount: int) -> string
+  command authorize(amount: int) -> string;
 }
-"#,
+",
     );
 
     let ext = program
@@ -705,17 +706,17 @@ extern StripeGateway implements PaymentProcessor {
 #[test]
 fn parse_system_proc_item() {
     let program = parse_program(
-        r#"
+        r"
 entity Order {}
 
 system Shop {
-  command charge(order: Order) { }
+  command charge(order: Order) = { }
 
   proc fulfill(order: Order) {
-    charge = self.charge(order)
+    charge = self.charge(order);
   }
 }
-"#,
+",
     );
 
     let system = program
@@ -734,17 +735,17 @@ system Shop {
 #[test]
 fn parse_action_macro_let_call_and_match() {
     let program = parse_program(
-        r#"
+        r"
 system Billing {
-  action submit() {
-    let result = Stripe::charge(1)
+  action submit() = {
+    let result = Stripe::charge(1);
     match result {
-      ok { value: id } => { charged' = true }
-      err => { charged' = false }
+      ok { value: id } => { charged' = true; }
+      err => { charged' = false; }
     }
   }
 }
-"#,
+",
     );
 
     let system = program
@@ -777,15 +778,15 @@ system Billing {
 #[test]
 fn parse_action_macro_direct_call_match() {
     let program = parse_program(
-        r#"
+        r"
 system Billing {
-  action submit() {
+  action submit() = {
     match Stripe::charge(1) {
-      ok { value: id } => { charged' = true }
+      ok { value: id } => { charged' = true; }
     }
   }
 }
-"#,
+",
     );
 
     let system = program
@@ -817,17 +818,17 @@ system Billing {
 #[test]
 fn parse_system_command_clause_with_body() {
     let program = parse_program(
-        r#"
+        r"
 system Billing {
-  command submit() requires true {
-    let result = Provider::charge(1)
+  command submit() when true = {
+    let result = Provider::charge(1);
     match result {
-      ok { value: id } => { charged' = id == 1 }
-      err => { charged' = false }
+      ok { value: id } => { charged' = id == 1; }
+      err => { charged' = false; }
     }
   }
 }
-"#,
+",
     );
 
     let system = program
@@ -845,7 +846,8 @@ system Billing {
     };
 
     let body = command.body.as_ref().expect("expected inline command body");
-    assert_eq!(body.contracts.len(), 1);
+    assert_eq!(command.guards.len(), 1);
+    assert!(command.contracts.is_empty());
     assert!(matches!(body.items[0], crate::ast::EventItem::LetCall(_)));
     assert!(matches!(body.items[1], crate::ast::EventItem::Match(_)));
 }
@@ -853,13 +855,13 @@ system Billing {
 #[test]
 fn scene_when_instance_call_parses_cardinality() {
     let item = first_scene_when_item(
-        r#"
+        r"
 scene s {
   when {
-    auth.login_failed(u.id){5}
+    auth.login_failed(u.id){5};
   }
 }
-"#,
+",
     );
     match item {
         WhenItem::InstanceCall {
@@ -879,13 +881,13 @@ scene s {
 #[test]
 fn scene_when_instance_call_parses_named_cardinality() {
     let item = first_scene_when_item(
-        r#"
+        r"
 scene s {
   when {
-    auth.login_failed(u.id){some}
+    auth.login_failed(u.id){some};
   }
 }
-"#,
+",
     );
     match item {
         WhenItem::InstanceCall { card, .. } => {
@@ -898,13 +900,13 @@ scene s {
 #[test]
 fn scene_when_let_call_binds_name_and_cardinality() {
     let item = first_scene_when_item(
-        r#"
+        r"
 scene s {
   when {
-    let auth_login_failed = auth.login_failed(u.id){5}
+    let auth_login_failed = auth.login_failed(u.id){5};
   }
 }
-"#,
+",
     );
     match item {
         WhenItem::LetCall {
@@ -1064,7 +1066,7 @@ fn saw_arrow_forms_are_rejected_with_actionable_diagnostic() {
 
 #[test]
 fn type_ref_simple() {
-    let src = "fn id(x: int): int = x";
+    let src = "fn id(x: int): int = x;";
     let prog = parse_program(src);
     assert_eq!(prog.decls.len(), 1);
     if let TopDecl::Fn(f) = &prog.decls[0] {
@@ -1077,7 +1079,7 @@ fn type_ref_simple() {
 
 #[test]
 fn type_ref_fn() {
-    let src = "fn apply(f: int -> bool, x: int): bool = f(x)";
+    let src = "fn apply(f: int -> bool, x: int): bool = f(x);";
     let prog = parse_program(src);
     if let TopDecl::Fn(f) = &prog.decls[0] {
         assert!(matches!(f.params[0].ty.kind, TypeRefKind::Fn(_, _)));
@@ -1090,7 +1092,7 @@ fn type_ref_fn() {
 
 #[test]
 fn module_decl() {
-    let prog = parse_program("module Commerce");
+    let prog = parse_program("module Commerce;");
     assert_eq!(prog.decls.len(), 1);
     if let TopDecl::Module(m) = &prog.decls[0] {
         assert_eq!(m.name, "Commerce");
@@ -1112,7 +1114,7 @@ fn module_decl_with_semicolon() {
 
 #[test]
 fn include_decl() {
-    let prog = parse_program(r#"include "billing.ab""#);
+    let prog = parse_program(r#"include "billing.ab";"#);
     assert_eq!(prog.decls.len(), 1);
     if let TopDecl::Include(i) = &prog.decls[0] {
         assert_eq!(i.path, "billing.ab");
@@ -1123,7 +1125,7 @@ fn include_decl() {
 
 #[test]
 fn private_by_default() {
-    let prog = parse_program("enum Status = Active | Inactive");
+    let prog = parse_program("enum Status = Active | Inactive;");
     if let TopDecl::Type(t) = &prog.decls[0] {
         assert_eq!(t.visibility, Visibility::Private);
     } else {
@@ -1133,7 +1135,7 @@ fn private_by_default() {
 
 #[test]
 fn use_all() {
-    let prog = parse_program("use Billing :: *");
+    let prog = parse_program("use Billing :: *;");
     if let TopDecl::Use(UseDecl::All { module, .. }) = &prog.decls[0] {
         assert_eq!(module, "Billing");
     } else {
@@ -1143,7 +1145,7 @@ fn use_all() {
 
 #[test]
 fn use_single() {
-    let prog = parse_program("use Commerce::Order");
+    let prog = parse_program("use Commerce::Order;");
     if let TopDecl::Use(UseDecl::Single { module, name, .. }) = &prog.decls[0] {
         assert_eq!(module, "Commerce");
         assert_eq!(name, "Order");
@@ -1154,7 +1156,7 @@ fn use_single() {
 
 #[test]
 fn use_alias() {
-    let prog = parse_program("use Commerce::Order as CO");
+    let prog = parse_program("use Commerce::Order as CO;");
     if let TopDecl::Use(UseDecl::Alias {
         module,
         name,
@@ -1172,7 +1174,7 @@ fn use_alias() {
 
 #[test]
 fn use_items() {
-    let src = "use Billing::{PaymentIntent as PI, open_intent, capture_payment}";
+    let src = "use Billing::{PaymentIntent as PI, open_intent, capture_payment};";
     let prog = parse_program(src);
     if let TopDecl::Use(UseDecl::Items { module, items, .. }) = &prog.decls[0] {
         assert_eq!(module, "Billing");
@@ -1191,7 +1193,7 @@ fn use_items() {
 
 #[test]
 fn const_decl() {
-    let prog = parse_program("const MAX_ORDERS = 500");
+    let prog = parse_program("const MAX_ORDERS = 500;");
     if let TopDecl::Const(c) = &prog.decls[0] {
         assert_eq!(c.name, "MAX_ORDERS");
         assert!(matches!(c.value.kind, ExprKind::Int(500)));
@@ -1202,7 +1204,7 @@ fn const_decl() {
 
 #[test]
 fn sum_type() {
-    let prog = parse_program("enum OrderStatus = Pending | AwaitingPayment | Paid");
+    let prog = parse_program("enum OrderStatus = Pending | AwaitingPayment | Paid;");
     if let TopDecl::Type(t) = &prog.decls[0] {
         assert_eq!(t.name, "OrderStatus");
         assert_eq!(t.variants.len(), 3);
@@ -1225,12 +1227,12 @@ fn record_type() {
 #[test]
 fn entity_decl() {
     let src = r"entity Order {
-  id: identity
-  status: OrderStatus = @Pending
+  id: identity;
+  status: OrderStatus = @Pending;
 
   action submit()
-requires status == @Pending {
-status' = @AwaitingPayment
+when status == @Pending = {
+status' = @AwaitingPayment;
   }
 }";
     let prog = parse_program(src);
@@ -1244,7 +1246,7 @@ status' = @AwaitingPayment
 
 #[test]
 fn entity_intrinsic_identity_declaration() {
-    let prog = parse_program("entity User { identity key user_id: identity }");
+    let prog = parse_program("entity User { identity key; user_id: identity; }");
     let TopDecl::Entity(entity) = &prog.decls[0] else {
         panic!("expected entity");
     };
@@ -1265,8 +1267,8 @@ fn entity_intrinsic_identity_declaration() {
 #[test]
 fn entity_derived_field_single_expression() {
     let src = r"entity Order {
-  status: OrderStatus = @Pending
-  derived is_done = status == @Shipped
+  status: OrderStatus = @Pending;
+  derived is_done = status == @Shipped;
 }";
     let prog = parse_program(src);
     let TopDecl::Entity(e) = &prog.decls[0] else {
@@ -1286,8 +1288,8 @@ fn entity_derived_field_single_expression() {
 #[test]
 fn entity_derived_field_let_in_form() {
     let src = r"entity Order {
-  total: int = 0
-  derived doubled = let t = total in t + t
+  total: int = 0;
+  derived doubled = let t = total in t + t;
 }";
     let prog = parse_program(src);
     let TopDecl::Entity(e) = &prog.decls[0] else {
@@ -1303,7 +1305,7 @@ fn entity_derived_field_let_in_form() {
 #[test]
 fn system_derived_field() {
     let src = r"system Shop(orders: Store<Order>) {
-  derived order_count = 42
+  derived order_count = 42;
 }";
     let prog = parse_program(src);
     let TopDecl::System(s) = &prog.decls[0] else {
@@ -1334,7 +1336,7 @@ fn derived_at_top_level_rejected() {
 #[test]
 fn entity_invariant_decl() {
     let src = r"entity Account {
-  balance: int = 0
+  balance: int = 0;
   invariant non_negative { balance >= 0 }
 }";
     let prog = parse_program(src);
@@ -1352,8 +1354,8 @@ fn entity_invariant_decl() {
 #[test]
 fn entity_multiple_invariants() {
     let src = r"entity Account {
-  balance: int = 0
-  is_frozen: bool = false
+  balance: int = 0;
+  is_frozen: bool = false;
   invariant non_negative { balance >= 0 }
   invariant frozen_zero { is_frozen implies balance == 0 }
 }";
@@ -1407,10 +1409,10 @@ fn entity_invariant_with_params_rejected() {
 #[test]
 fn entity_fsm_basic() {
     let src = r"entity Order {
-  status: OrderStatus = @cart
+  status: OrderStatus = @cart;
   fsm status {
-@cart -> @placed
-@placed ->
+@cart -> @placed;
+@placed ->;
   }
 }";
     let prog = parse_program(src);
@@ -1432,12 +1434,12 @@ fn entity_fsm_basic() {
 #[test]
 fn entity_fsm_multiple_targets() {
     let src = r"entity Order {
-  status: OrderStatus = @cart
+  status: OrderStatus = @cart;
   fsm status {
-@cart -> @placed | @cancelled
-@placed -> @paid | @cancelled
-@paid ->
-@cancelled ->
+@cart -> @placed | @cancelled;
+@placed -> @paid | @cancelled;
+@paid ->;
+@cancelled ->;
   }
 }";
     let prog = parse_program(src);
@@ -1458,15 +1460,15 @@ fn entity_fsm_multiple_targets() {
 #[test]
 fn entity_multiple_fsms() {
     let src = r"entity Document {
-  status: DocStatus = @draft
-  review: ReviewState = @pending
+  status: DocStatus = @draft;
+  review: ReviewState = @pending;
   fsm status {
-@draft -> @published
-@published ->
+@draft -> @published;
+@published ->;
   }
   fsm review {
-@pending -> @approved
-@approved ->
+@pending -> @approved;
+@approved ->;
   }
 }";
     let prog = parse_program(src);
@@ -1485,10 +1487,10 @@ fn entity_multiple_fsms() {
 #[test]
 fn fsm_in_system_parses() {
     let src = r"system S(orders: Store<Order>) {
-  status: OrderStatus = @cart
+  status: OrderStatus = @cart;
   fsm status {
-@cart -> @placed
-@placed ->
+@cart -> @placed;
+@placed ->;
   }
 }";
     let prog = parse_program(src);
@@ -1530,9 +1532,9 @@ fn system_store_params_reject_non_store_type_constructor() {
 #[test]
 fn system_decl() {
     let src = r"system Commerce(orders: Store<Order>) {
-  command pay(order_id: identity) {
+  command pay(order_id: identity) = {
     choose o: Order where o.id == order_id {
-      o.submit()
+      o.submit();
     }
   }
 }";
@@ -1551,8 +1553,8 @@ fn system_decl() {
 #[test]
 fn interface_decl() {
     let src = r"interface NotificationBackend {
-  command send(recipient: string, body: string) -> string
-  query delivery_count() -> int
+  command send(recipient: string, body: string) -> string;
+  query delivery_count() -> int;
 }";
     let prog = parse_program(src);
     let TopDecl::Interface(i) = &prog.decls[0] else {
@@ -1567,8 +1569,8 @@ fn interface_decl() {
 #[test]
 fn system_decl_with_implements() {
     let src = r"system SlackAdapter(users: Store<User>) implements NotificationBackend {
-  command send(recipient: string, body: string) -> string
-  query delivery_count() = 0
+  command send(recipient: string, body: string) -> string;
+  query delivery_count() = 0;
 }";
     let prog = parse_program(src);
     let TopDecl::System(s) = &prog.decls[0] else {
@@ -1580,7 +1582,7 @@ fn system_decl_with_implements() {
 
 #[test]
 fn pred_decl() {
-    let src = "pred non_negative(o: Order) = o.total >= 0";
+    let src = "pred non_negative(o: Order) = o.total >= 0;";
     let prog = parse_program(src);
     if let TopDecl::Pred(p) = &prog.decls[0] {
         assert_eq!(p.name, "non_negative");
@@ -1592,7 +1594,7 @@ fn pred_decl() {
 
 #[test]
 fn prop_for() {
-    let src = "prop safe for Commerce = always true";
+    let src = "prop safe for Commerce = always true;";
     let prog = parse_program(src);
     if let TopDecl::Prop(p) = &prog.decls[0] {
         assert_eq!(p.name, "safe");
@@ -1606,10 +1608,10 @@ fn prop_for() {
 fn verify_decl() {
     let src = r"verify safety_check {
   assume {
-store orders: Order[0..500]
-let commerce = Commerce { orders: orders }
+store orders: Order[0..500];
+let commerce = Commerce { orders: orders };
   }
-  assert always true
+  assert always true;
 }";
     let prog = parse_program(src);
     if let TopDecl::Verify(v) = &prog.decls[0] {
@@ -1623,7 +1625,7 @@ let commerce = Commerce { orders: orders }
 
 #[test]
 fn verify_decl_depth_is_non_negative() {
-    let prog = parse_program("verify bounded [depth: 7] { assert true }");
+    let prog = parse_program("verify bounded [depth: 7] { assert true; }");
     if let TopDecl::Verify(v) = &prog.decls[0] {
         assert_eq!(v.depth, Some(7));
     } else {
@@ -1654,7 +1656,7 @@ fn verify_for_system_rejected() {
 fn theorem_decl() {
     let src = r"theorem order_safety for Commerce
   invariant all o: Order | o.total >= 0 {
-  show always true
+  show always true;
 }";
     let prog = parse_program(src);
     if let TopDecl::Theorem(t) = &prog.decls[0] {
@@ -1669,7 +1671,7 @@ fn theorem_decl() {
 
 #[test]
 fn theorem_expr_form() {
-    let src = r"theorem no_overdraft = always true";
+    let src = r"theorem no_overdraft = always true;";
     let prog = parse_program(src);
     if let TopDecl::Theorem(t) = &prog.decls[0] {
         assert_eq!(t.name, "no_overdraft");
@@ -1682,7 +1684,7 @@ fn theorem_expr_form() {
 
 #[test]
 fn theorem_with_by() {
-    let src = r#"theorem crypto_safe = always true by "proofs/crypto.agda""#;
+    let src = r#"theorem crypto_safe = always true by "proofs/crypto.agda";"#;
     let prog = parse_program(src);
     if let TopDecl::Theorem(t) = &prog.decls[0] {
         assert_eq!(t.name, "crypto_safe");
@@ -1694,7 +1696,7 @@ fn theorem_with_by() {
 
 #[test]
 fn axiom_decl() {
-    let src = r"axiom max_accounts = true";
+    let src = r"axiom max_accounts = true;";
     let prog = parse_program(src);
     if let TopDecl::Axiom(a) = &prog.decls[0] {
         assert_eq!(a.name, "max_accounts");
@@ -1706,7 +1708,7 @@ fn axiom_decl() {
 
 #[test]
 fn axiom_with_by() {
-    let src = r#"axiom crypto = true by "proofs/crypto.agda""#;
+    let src = r#"axiom crypto = true by "proofs/crypto.agda";"#;
     let prog = parse_program(src);
     if let TopDecl::Axiom(a) = &prog.decls[0] {
         assert_eq!(a.name, "crypto");
@@ -1719,7 +1721,7 @@ fn axiom_with_by() {
 #[test]
 fn lemma_decl() {
     let src = r"lemma foo {
-  a implies a
+  a implies a;
 }";
     let prog = parse_program(src);
     if let TopDecl::Lemma(l) = &prog.decls[0] {
@@ -1738,12 +1740,12 @@ fn lemma_decl() {
 fn verify_decl_with_assume_block_fair() {
     let src = r"verify safety_check {
   assume {
-store orders: Order[0..500]
-let commerce = Commerce { orders: orders }
-fair Commerce::mark_paid
-strong fair Commerce::ship_order
+store orders: Order[0..500];
+let commerce = Commerce { orders: orders };
+fair Commerce::mark_paid;
+strong fair Commerce::ship_order;
   }
-  assert always true
+  assert always true;
 }";
     let prog = parse_program(src);
     let v = match &prog.decls[0] {
@@ -1781,12 +1783,12 @@ strong fair Commerce::ship_order
 
 #[test]
 fn verify_assume_block_accepts_activation_declarations() {
-    let src = "verify seeded {
+    let src = r"verify seeded {
   assume {
-    store orders: Order[1]
-    activate {o1, o2} in orders
+    store orders: Order[1];
+    activate {o1, o2} in orders;
   }
-  assert always true
+  assert always true;
 }";
     let prog = parse_program(src);
     let v = match &prog.decls[0] {
@@ -1812,10 +1814,10 @@ fn verify_assume_block_accepts_activation_declarations() {
 fn verify_assume_block_accepts_bare_initial_constraints() {
     let src = r"verify initial_predicate {
   assume {
-    store counters: Counter[1]
-    all c: Counter | c.value == 5
+    store counters: Counter[1];
+    all c: Counter | c.value == 5;
   }
-  assert true
+  assert true;
 }";
     let prog = parse_program(src);
     let v = match &prog.decls[0] {
@@ -1835,11 +1837,11 @@ fn verify_assume_block_accepts_bare_initial_constraints() {
 fn store_decls_accept_exact_and_at_most_bounds() {
     let src = r"verify bounded_stores {
   assume {
-    store exact_orders: Order[3]
-    store at_most_orders: Order[..5]
-    store ranged_orders: Order[1..4]
+    store exact_orders: Order[3];
+    store at_most_orders: Order[..5];
+    store ranged_orders: Order[1..4];
   }
-  assert true
+  assert true;
 }";
     let prog = parse_program(src);
     let TopDecl::Verify(v) = &prog.decls[0] else {
@@ -1892,12 +1894,12 @@ fn store_params_accept_finite_bounds() {
 fn verify_assume_stutter_item() {
     let src = r"verify s {
   assume {
-store es: E[0..3]
-let sys = Sys { es: es }
-stutter
-fair Sys::tick
+store es: E[0..3];
+let sys = Sys { es: es };
+stutter;
+fair Sys::tick;
   }
-  assert always true
+  assert always true;
 }";
     let prog = parse_program(src);
     let v = match &prog.decls[0] {
@@ -1916,12 +1918,12 @@ fair Sys::tick
 fn verify_assume_no_stutter_item() {
     let src = r"verify s {
   assume {
-store es: E[0..3]
-let sys = Sys { es: es }
-no stutter
-fair Sys::tick
+store es: E[0..3];
+let sys = Sys { es: es };
+no stutter;
+fair Sys::tick;
   }
-  assert always true
+  assert always true;
 }";
     let prog = parse_program(src);
     let v = match &prog.decls[0] {
@@ -1936,7 +1938,7 @@ fair Sys::tick
 /// separator from ), as well as by newlines.
 #[test]
 fn verify_assume_semicolon_separator() {
-    let src = "verify s { assume { store es: E[0..3]; let sys = Sys { es: es }; fair Sys::a; fair Sys::b; no stutter } assert true }";
+    let src = "verify s { assume { store es: E[0..3]; let sys = Sys { es: es }; fair Sys::a; fair Sys::b; no stutter; } assert true; }";
     let prog = parse_program(src);
     let v = match &prog.decls[0] {
         TopDecl::Verify(v) => v,
@@ -1951,11 +1953,11 @@ fn verify_assume_semicolon_separator() {
 fn verify_assume_proc_bound_item() {
     let src = r"verify s {
   assume {
-store es: E[0..3]
-let shop = Shop { es: es }
-proc shop.fulfill[0..2]
+store es: E[0..3];
+let shop = Shop { es: es };
+proc shop.fulfill[0..2];
   }
-  assert true
+  assert true;
 }";
     let prog = parse_program(src);
     let v = match &prog.decls[0] {
@@ -1982,10 +1984,10 @@ proc shop.fulfill[0..2]
 fn verify_assume_stutter_conflict_rejected() {
     let src = r"verify s {
   assume {
-stutter
-no stutter
+stutter;
+no stutter;
   }
-  assert true
+  assert true;
 }";
     let err = parse_program_err(src);
     assert!(
@@ -1997,7 +1999,7 @@ no stutter
 /// A bare `verify` block (no `assume`) parses with `assume_block: None`.
 #[test]
 fn verify_decl_no_assume_block() {
-    let src = r"verify s { assert true }";
+    let src = r"verify s { assert true; }";
     let prog = parse_program(src);
     let v = match &prog.decls[0] {
         TopDecl::Verify(v) => v,
@@ -2010,8 +2012,8 @@ fn verify_decl_no_assume_block() {
 #[test]
 fn theorem_decl_with_assume_block() {
     let src = r"theorem t for Sys {
-  assume { fair Sys::tick }
-  show always true
+  assume { fair Sys::tick; }
+  show always true;
 }";
     let prog = parse_program(src);
     let t = match &prog.decls[0] {
@@ -2026,8 +2028,8 @@ fn theorem_decl_with_assume_block() {
 #[test]
 fn lemma_decl_with_assume_block() {
     let src = r"lemma l {
-  assume { fair Sys::tick }
-  always true
+  assume { fair Sys::tick; }
+  always true;
 }";
     let prog = parse_program(src);
     let l = match &prog.decls[0] {
@@ -2042,14 +2044,14 @@ fn lemma_decl_with_assume_block() {
 #[test]
 fn removed_surface_words_parse_as_identifiers() {
     let src = r"
-const step = 1
-const event = 2
-const workflow = 3
+const step = 1;
+const event = 2;
+const workflow = 3;
 
 system S {
-  action event() {}
-  step: int
-  workflow: int
+  action event() = {}
+  step: int;
+  workflow: int;
 }";
     let prog = parse_program(src);
     let const_names: Vec<_> = prog
@@ -2084,15 +2086,15 @@ system S {
 fn scene_with_blocks() {
     let src = r"scene payment_test {
   given {
-store orders: Order[0..2]
-let commerce = Commerce { orders: orders }
-let o = one Order in orders where o.total == 100
+store orders: Order[0..2];
+let commerce = Commerce { orders: orders };
+let o = one Order in orders where o.total == 100;
   }
   when {
-commerce.pay(o.id)
+commerce.pay(o.id);
   }
   then {
-assert o.status == @Paid
+assert o.status == @Paid;
   }
 }";
     let prog = parse_program(src);
@@ -2108,14 +2110,14 @@ assert o.status == @Paid
 fn scene_given_block_accepts_activation_declarations() {
     let src = r"scene activation_test {
   given {
-    store orders: Order[1]
-    activate {o1, o2} in orders
+    store orders: Order[1];
+    activate {o1, o2} in orders;
   }
   when {
-    assume true
+    assume true;
   }
   then {
-    assert true
+    assert true;
   }
 }";
     let prog = parse_program(src);
@@ -2140,16 +2142,18 @@ fn scene_given_block_accepts_activation_declarations() {
 fn contract_parsing() {
     let src = r"entity Order {
   action submit()
-requires status == @Pending
-requires total > 0
-ensures status == @AwaitingPayment {
-status' = @AwaitingPayment
+when status == @Pending
+when total > 0
+ensures status == @AwaitingPayment = {
+status' = @AwaitingPayment;
   }
 }";
     let prog = parse_program(src);
     if let TopDecl::Entity(e) = &prog.decls[0] {
         if let EntityItem::Action(a) = &e.items[0] {
-            assert_eq!(a.contracts.len(), 3);
+            assert_eq!(a.guards.len(), 2);
+            assert_eq!(a.contracts.len(), 1);
+            assert!(matches!(a.contracts[0], Contract::Ensures { .. }));
         } else {
             panic!("expected Action");
         }
@@ -2161,11 +2165,11 @@ status' = @AwaitingPayment
 #[test]
 fn create_block() {
     let src = r"system Billing(intents: Store<PaymentIntent>) {
-  action open_intent(order_id: identity) {
+  action open_intent(order_id: identity) = {
 create PaymentIntent {
-  order_id = order_id
-  amount = 0
-  status = @Opened
+  order_id = order_id;
+  amount = 0;
+  status = @Opened;
 }
   }
 }";
@@ -2290,7 +2294,7 @@ fn match_field_access_scrutinee() {
 
 #[test]
 fn type_ref_generic_set() {
-    let src = "fn ids(s: Set<int>): bool = true";
+    let src = "fn ids(s: Set<int>): bool = true;";
     let prog = parse_program(src);
     if let TopDecl::Fn(f) = &prog.decls[0] {
         match &f.params[0].ty.kind {
@@ -2308,7 +2312,7 @@ fn type_ref_generic_set() {
 
 #[test]
 fn type_ref_generic_map() {
-    let src = "fn lookup(m: Map<string, bool>): bool = true";
+    let src = "fn lookup(m: Map<string, bool>): bool = true;";
     let prog = parse_program(src);
     if let TopDecl::Fn(f) = &prog.decls[0] {
         match &f.params[0].ty.kind {
@@ -2327,7 +2331,7 @@ fn type_ref_generic_map() {
 
 #[test]
 fn type_ref_nested_generics() {
-    let src = "fn nested(s: Set<Set<int>>): bool = true";
+    let src = "fn nested(s: Set<Set<int>>): bool = true;";
     let prog = parse_program(src);
     if let TopDecl::Fn(f) = &prog.decls[0] {
         match &f.params[0].ty.kind {
@@ -2357,11 +2361,11 @@ fn type_ref_nested_generics() {
 #[test]
 fn action_mut_ref_param() {
     let src = r"entity Account {
-  balance: int
+  balance: int;
 
   action transfer[mut to: Account](amount: int)
-requires balance >= amount {
-balance' = balance - amount
+when balance >= amount = {
+balance' = balance - amount;
   }
 }";
     let prog = parse_program(src);
@@ -2386,10 +2390,10 @@ balance' = balance - amount
 #[test]
 fn action_non_mut_ref_param() {
     let src = r"entity Account {
-  balance: int
+  balance: int;
 
-  action check[other: Account]() requires true {
-balance' = balance
+  action check[other: Account]() when true = {
+balance' = balance;
   }
 }";
     let prog = parse_program(src);
@@ -2408,8 +2412,8 @@ balance' = balance
 #[test]
 fn field_type_generic_collection() {
     let src = r"entity Warehouse {
-  items: Set<identity>
-  prices: Map<identity, int>
+  items: Set<identity>;
+  prices: Map<identity, int>;
 }";
     let prog = parse_program(src);
     if let TopDecl::Entity(e) = &prog.decls[0] {
@@ -2753,13 +2757,13 @@ fn system_name_items_without_colon_are_not_fields() {
 fn command_body_rejects_given_and_then_keywords() {
     for keyword in ["given", "then"] {
         let src = format!(
-            r#"
+            r"
 system S {{
-  command run() {{
-    {keyword} ready
+  command run() = {{
+    {keyword}; ready;
   }}
 }}
-"#
+"
         );
         let err = parse_top_decl_err_without_recovery(&src);
         let msg = format!("{err}");
@@ -2983,12 +2987,12 @@ fn recovering_block_keeps_error_item_and_next_valid_item() {
 
 #[test]
 fn nonrecovering_scene_rejects_malformed_top_level_item() {
-    parse_top_decl_err_without_recovery("scene broken { ready given { store orders: Order[1] } }");
+    parse_top_decl_err_without_recovery("scene broken { ready given { store orders: Order[1]; } }");
 }
 
 #[test]
 fn recovering_scene_keeps_error_item_and_next_valid_item() {
-    let src = "scene broken { ready given { store orders: Order[1] } }";
+    let src = "scene broken { ready given { store orders: Order[1]; } }";
     let (program, errors) = try_parse_recovering(src);
 
     assert!(
@@ -3022,13 +3026,13 @@ fn recovering_scene_keeps_error_item_and_next_valid_item() {
 #[test]
 fn nonrecovering_scene_given_block_rejects_malformed_item() {
     parse_top_decl_err_without_recovery(
-        "scene broken { given { when true store orders: Order[1] } }",
+        "scene broken { given { when true store orders: Order[1]; } }",
     );
 }
 
 #[test]
 fn recovering_scene_given_block_keeps_error_item_and_next_valid_item() {
-    let src = "scene broken { given { when true store orders: Order[1] } }";
+    let src = "scene broken { given { when true store orders: Order[1]; } }";
     let (program, errors) = try_parse_recovering(src);
 
     assert!(
@@ -3054,13 +3058,13 @@ fn recovering_scene_given_block_keeps_error_item_and_next_valid_item() {
 #[test]
 fn nonrecovering_scene_when_block_rejects_malformed_item() {
     parse_top_decl_err_without_recovery(
-        "scene broken { when { store orders: Order[1] assume true } }",
+        "scene broken { when { store orders: Order[1] assume true; } }",
     );
 }
 
 #[test]
 fn recovering_scene_when_block_keeps_error_item_and_next_valid_item() {
-    let src = "scene broken { when { store orders: Order[1] assume true } }";
+    let src = "scene broken { when { store orders: Order[1] assume true; } }";
     let (program, errors) = try_parse_recovering(src);
 
     assert!(
@@ -3087,12 +3091,12 @@ fn recovering_scene_when_block_keeps_error_item_and_next_valid_item() {
 
 #[test]
 fn nonrecovering_scene_then_block_rejects_malformed_item() {
-    parse_top_decl_err_without_recovery("scene broken { then { ; assert true } }");
+    parse_top_decl_err_without_recovery("scene broken { then { ; assert true; } }");
 }
 
 #[test]
 fn recovering_scene_then_block_keeps_error_item_and_next_valid_item() {
-    let src = "scene broken { then { ; assert true } }";
+    let src = "scene broken { then { ; assert true; } }";
     let (program, errors) = try_parse_recovering(src);
 
     assert!(
@@ -3206,7 +3210,10 @@ fn try_parse_recovering(src: &str) -> (Program, Vec<ParseError>) {
 
 #[test]
 fn recovery_reports_multiple_errors() {
-    let src = "import x\ntype Status = A | B\nimport y\nentity Order { id: identity }";
+    let src = r"import x
+enum Status = A | B;
+import y
+entity Order { id: identity; }";
     let (program, errors) = try_parse_recovering(src);
     // Two import errors, but type and entity should parse successfully
     assert_eq!(errors.len(), 2, "should have 2 errors: {errors:?}");
@@ -3226,7 +3233,8 @@ fn recovery_reports_multiple_errors() {
 
 #[test]
 fn recovery_does_not_skip_valid_starter() {
-    let src = "import x\nenum Status = A | B";
+    let src = r"import x
+enum Status = A | B;";
     let (program, errors) = try_parse_recovering(src);
     assert_eq!(errors.len(), 1, "one import error");
     let valid_decl_count = program
@@ -3243,13 +3251,13 @@ fn recovery_does_not_skip_valid_starter() {
 
 #[test]
 fn recovery_retains_error_node_inside_system_body() {
-    let src = r#"
+    let src = r"
 system S {
-  command ping()
+  command ping();
   uses Order
-  query ready() = true
+  query ready() = true;
 }
-"#;
+";
     let tokens = lex::lex(src).expect("lex");
     let mut parser = Parser::new(tokens);
     let (prog, errors) = parser.parse_program_recovering();
@@ -3276,12 +3284,12 @@ system S {
 
 #[test]
 fn recovery_retains_error_node_inside_interface_body() {
-    let src = r#"
+    let src = r"
 interface I {
   uses Order
-  command ping()
+  command ping();
 }
-"#;
+";
     let (prog, errors) = try_parse_recovering(src);
     assert!(
         !errors.is_empty(),
@@ -3308,12 +3316,12 @@ interface I {
 
 #[test]
 fn recovery_retains_error_node_inside_extern_body() {
-    let src = r#"
+    let src = r"
 extern Gateway {
   uses Order
-  command authorize()
+  command authorize();
 }
-"#;
+";
     let (prog, errors) = try_parse_recovering(src);
     assert!(
         !errors.is_empty(),
@@ -3339,101 +3347,101 @@ extern Gateway {
 #[test]
 fn nonrecovering_parser_rejects_recoverable_body_errors() {
     for src in [
-        r#"
+        r"
 interface I {
   uses Order
-  command ping()
+  command ping();
 }
-"#,
-        r#"
+",
+        r"
 system S {
-  command ping()
+  command ping();
   uses Order
-  query ready() = true
+  query ready() = true;
 }
-"#,
-        r#"
+",
+        r"
 extern Gateway {
   uses Order
-  command authorize()
+  command authorize();
 }
-"#,
-        r#"
+",
+        r"
 program Checkout {
   let checkout =
   proc Flow() {
-    step = checkout.reserve()
+    step = checkout.reserve();
   }
 }
-"#,
-        r#"
+",
+        r"
 program Checkout {
   use Flow(
   proc Flow() {
-    step = checkout.reserve()
+    step = checkout.reserve();
   }
 }
-"#,
-        r#"
+",
+        r"
 program Checkout {
   invariant safe
   proc Flow() {
-    step = checkout.reserve()
+    step = checkout.reserve();
   }
 }
-"#,
-        r#"
+",
+        r"
 program Checkout {
   proc Flow(
   invariant safe { true }
 }
-"#,
-        r#"
+",
+        r"
 proc Flow() {
   then;
-  step = Store.reserve()
+  step = Store.reserve();
 }
-"#,
-        r#"
+",
+        r"
 system S {
-  command run() {
+  command run() = {
     given ready
-    let ok = Other::ping()
+    let ok = Other::ping();
   }
 }
-"#,
-        r#"
+",
+        r"
 system S {
-  command run() {
+  command run() = {
     match result {
       ok => {
         given;
-        let kept = Other::ping()
+        let kept = Other::ping();
       }
     }
   }
 }
-"#,
-        r#"
+",
+        r"
 system S {
-  command run() {
+  command run() = {
     choose item: Item where true {
       given;
-      let kept = Other::ping()
+      let kept = Other::ping();
     }
   }
 }
-"#,
-        r#"
+",
+        r"
 system S {
-  command run() {
+  command run() = {
     for item: Item {
       given;
-      let kept = Other::ping()
+      let kept = Other::ping();
     }
   }
 }
-"#,
+",
     ] {
         parse_top_decl_err_without_recovery(src);
     }
@@ -3444,49 +3452,49 @@ fn recovery_retains_program_after_each_malformed_program_item_kind() {
     for (case, src) in [
         (
             "let",
-            r#"
+            r"
 program Checkout {
   let checkout =
   proc Flow() {
-    step = checkout.reserve()
+    step = checkout.reserve();
   }
   invariant kept { true }
 }
-"#,
+",
         ),
         (
             "use",
-            r#"
+            r"
 program Checkout {
   use Flow(
   proc Flow() {
-    step = checkout.reserve()
+    step = checkout.reserve();
   }
   invariant kept { true }
 }
-"#,
+",
         ),
         (
             "invariant",
-            r#"
+            r"
 program Checkout {
   invariant safe
   proc Flow() {
-    step = checkout.reserve()
+    step = checkout.reserve();
   }
-  use Flow()
+  use Flow();
 }
-"#,
+",
         ),
         (
             "proc",
-            r#"
+            r"
 program Checkout {
   proc Flow(
   invariant safe { true }
-  use Flow()
+  use Flow();
 }
-"#,
+",
         ),
     ] {
         let (prog, errors) = try_parse_recovering(src);
@@ -3516,17 +3524,17 @@ program Checkout {
 
 #[test]
 fn recovery_retains_error_nodes_inside_program_body() {
-    let src = r#"
+    let src = r"
 program Checkout {
   command bad
-  let checkout = CheckoutSystem { orders: orders }
-  use Flow(checkout)
+  let checkout = CheckoutSystem { orders: orders };
+  use Flow(checkout);
   invariant safe { true }
   proc Flow(checkout: CheckoutSystem) {
-    step = checkout.reserve()
+    step = checkout.reserve();
   }
 }
-"#;
+";
     let (prog, errors) = try_parse_recovering(src);
     assert!(
         !errors.is_empty(),
@@ -3574,12 +3582,12 @@ program Checkout {
 
 #[test]
 fn recovery_retains_error_node_inside_proc_body() {
-    let src = r#"
+    let src = r"
 proc Flow() {
   then;
-  step = Store.reserve()
+  step = Store.reserve();
 }
-"#;
+";
     let (prog, errors) = try_parse_recovering(src);
     assert!(
         !errors.is_empty(),
@@ -3606,14 +3614,14 @@ proc Flow() {
 
 #[test]
 fn recovery_retains_error_node_inside_command_body() {
-    let src = r#"
+    let src = r"
 system S {
-  command run() {
+  command run() = {
     given ready
-    let ok = Other::ping()
+    let ok = Other::ping();
   }
 }
-"#;
+";
     let (prog, errors) = try_parse_recovering(src);
     assert!(
         !errors.is_empty(),
@@ -3646,26 +3654,26 @@ system S {
 
 #[test]
 fn recovery_retains_error_node_inside_nested_event_blocks() {
-    let src = r#"
+    let src = r"
 system S {
-  command run() {
+  command run() = {
     match result {
       ok => {
         given;
-        let kept = Other::ping()
+        let kept = Other::ping();
       }
     }
     choose item: Item where true {
       given;
-      let kept_choice = Other::ping()
+      let kept_choice = Other::ping();
     }
     for item: Item {
       given;
-      let kept_for = Other::ping()
+      let kept_for = Other::ping();
     }
   }
 }
-"#;
+";
     let (prog, errors) = try_parse_recovering(src);
     assert!(
         !errors.is_empty(),
@@ -3751,12 +3759,12 @@ system S {
 
 #[test]
 fn recovery_retains_error_expr_inside_block() {
-    let src = r#"
+    let src = r"
 fn f(x: int): int {
   var y = ;
   y
 }
-"#;
+";
     let tokens = lex::lex(src).expect("lex");
     let mut parser = Parser::new(tokens);
     let (prog, errors) = parser.parse_program_recovering();
@@ -3780,7 +3788,8 @@ fn f(x: int): int {
 
 #[test]
 fn parse_string_recovering_returns_partial_program_and_errors() {
-    let src = "import x\nenum Status = A | B";
+    let src = r"import x
+enum Status = A | B;";
     let output = parse_string_recovering(src).expect("lex");
     assert_eq!(
         output.errors.len(),
@@ -3876,17 +3885,14 @@ fn scene_body_contextual_help() {
 fn action_body_assert_instead_of_requires() {
     let err = try_parse("system S { action e() { assert true } }").unwrap_err();
     let help = extract_help(&err).expect("should have help");
-    assert!(
-        help.contains("requires"),
-        "help should suggest 'requires': {help}"
-    );
+    assert!(help.contains("when"), "help should suggest 'when': {help}");
 }
 
 // ──: enum / struct / type alias tests ───────────────────
 
 #[test]
 fn enum_simple() {
-    let prog = parse_program("enum Status = Active | Inactive | Suspended");
+    let prog = parse_program("enum Status = Active | Inactive | Suspended;");
     assert_eq!(prog.decls.len(), 1);
     if let TopDecl::Type(t) = &prog.decls[0] {
         assert_eq!(t.name, "Status");
@@ -3901,7 +3907,7 @@ fn enum_simple() {
 
 #[test]
 fn enum_adt_with_record_variants() {
-    let src = "enum Shape = Circle { radius: real } | Rectangle { width: real, height: real }";
+    let src = "enum Shape = Circle { radius: real } | Rectangle { width: real, height: real };";
     let prog = parse_program(src);
     assert_eq!(prog.decls.len(), 1);
     if let TopDecl::Type(t) = &prog.decls[0] {
@@ -3936,7 +3942,7 @@ fn struct_decl_test() {
 
 #[test]
 fn type_alias_to_tuple() {
-    let prog = parse_program("type Coord = (real, real)");
+    let prog = parse_program("type Coord = (real, real);");
     assert_eq!(prog.decls.len(), 1);
     if let TopDecl::Alias(a) = &prog.decls[0] {
         assert_eq!(a.name, "Coord");
@@ -3948,7 +3954,7 @@ fn type_alias_to_tuple() {
 
 #[test]
 fn type_alias_to_collection() {
-    let prog = parse_program("type Ids = Set<identity>");
+    let prog = parse_program("type Ids = Set<identity>;");
     assert_eq!(prog.decls.len(), 1);
     if let TopDecl::Alias(a) = &prog.decls[0] {
         assert_eq!(a.name, "Ids");
@@ -3962,7 +3968,7 @@ fn type_alias_to_collection() {
 
 #[test]
 fn type_alias_to_builtin() {
-    let prog = parse_program("type Amount = real");
+    let prog = parse_program("type Amount = real;");
     assert_eq!(prog.decls.len(), 1);
     if let TopDecl::Alias(a) = &prog.decls[0] {
         assert_eq!(a.name, "Amount");
@@ -3974,9 +3980,9 @@ fn type_alias_to_builtin() {
 
 #[test]
 fn enum_struct_type_default_private() {
-    let src = r"enum Color = Red | Green | Blue
+    let src = r"enum Color = Red | Green | Blue;
 struct Point { x: real, y: real }
-type Distance = real";
+type Distance = real;";
     let prog = parse_program(src);
     assert_eq!(prog.decls.len(), 3);
     if let TopDecl::Type(t) = &prog.decls[0] {
@@ -4038,7 +4044,7 @@ fn type_does_not_produce_record() {
 
 #[test]
 fn type_alias_to_map() {
-    let prog = parse_program("type Ledger = Map<identity, real>");
+    let prog = parse_program("type Ledger = Map<identity, real>;");
     assert_eq!(prog.decls.len(), 1);
     if let TopDecl::Alias(a) = &prog.decls[0] {
         assert_eq!(a.name, "Ledger");
@@ -4055,7 +4061,7 @@ fn type_alias_to_map() {
 
 #[test]
 fn type_alias_triple_tuple() {
-    let prog = parse_program("type RGB = (int, int, int)");
+    let prog = parse_program("type RGB = (int, int, int);");
     assert_eq!(prog.decls.len(), 1);
     if let TopDecl::Alias(a) = &prog.decls[0] {
         assert_eq!(a.name, "RGB");
@@ -4071,7 +4077,7 @@ fn type_alias_triple_tuple() {
 
 #[test]
 fn type_alias_function_type() {
-    let prog = parse_program("type Handler = int -> bool");
+    let prog = parse_program("type Handler = int -> bool;");
     assert_eq!(prog.decls.len(), 1);
     if let TopDecl::Alias(a) = &prog.decls[0] {
         assert_eq!(a.name, "Handler");
@@ -4089,7 +4095,7 @@ fn type_alias_function_type() {
 fn type_single_name_is_alias() {
     // type Status = Pending → alias (no backward compat for enums)
     // Use `enum Status = Pending` for single-variant enums.
-    let prog = parse_program("type Status = Pending");
+    let prog = parse_program("type Status = Pending;");
     match &prog.decls[0] {
         TopDecl::Alias(a) => {
             assert_eq!(a.name, "Status");
@@ -4123,7 +4129,7 @@ fn struct_rejects_eq_syntax() {
 fn type_alias_uppercase_function_type() {
     // type Predicate = User -> bool — User is uppercase non-builtin
     // but -> makes it a function type, so it must be an alias, not enum.
-    let prog = parse_program("type Predicate = User -> bool");
+    let prog = parse_program("type Predicate = User -> bool;");
     match &prog.decls[0] {
         TopDecl::Alias(a) => {
             assert_eq!(a.name, "Predicate");
@@ -4141,7 +4147,7 @@ fn type_alias_uppercase_function_type() {
 
 #[test]
 fn fn_no_contracts() {
-    let prog = parse_program("fn double(x: int): int = x + x");
+    let prog = parse_program("fn double(x: int): int = x + x;");
     match &prog.decls[0] {
         TopDecl::Fn(f) => {
             assert_eq!(f.name, "double");
@@ -4251,7 +4257,7 @@ fn fn_with_all_contracts() {
 #[test]
 fn fn_pure_form_no_contracts() {
     // Pure form with = body should still work
-    let prog = parse_program("fn id(x: int): int = x");
+    let prog = parse_program("fn id(x: int): int = x;");
     match &prog.decls[0] {
         TopDecl::Fn(f) => {
             assert_eq!(f.name, "id");
@@ -4265,7 +4271,10 @@ fn fn_pure_form_no_contracts() {
 
 #[test]
 fn fn_with_var_decl() {
-    let prog = parse_program("fn f(x: int): int { var y = x + 1\ny }");
+    let prog = parse_program(
+        r"fn f(x: int): int { var y = x + 1;
+y }",
+    );
     match &prog.decls[0] {
         TopDecl::Fn(f) => {
             assert_eq!(f.name, "f");
@@ -4287,11 +4296,18 @@ fn fn_with_while_loop() {
     let prog = parse_program("fn f(x: int): int { while x > 0 { x } }");
     match &prog.decls[0] {
         TopDecl::Fn(f) => {
-            // Single-item block with a while unwraps directly
-            match &f.body.kind {
+            let ExprKind::Block(items) = &f.body.kind else {
+                panic!("statement result must be unit");
+            };
+            assert!(matches!(&items[1].kind, ExprKind::TupleLit(v) if v.is_empty()));
+            match &items[0].kind {
                 ExprKind::While { cond, body, .. } => {
                     assert!(matches!(cond.kind, ExprKind::Gt(_, _)));
-                    assert!(matches!(body.kind, ExprKind::Var(_)));
+                    let ExprKind::Block(values) = &body.kind else {
+                        panic!("discarded loop body value");
+                    };
+                    assert!(matches!(values[0].kind, ExprKind::Var(_)));
+                    assert!(matches!(&values[1].kind, ExprKind::TupleLit(v) if v.is_empty()));
                 }
                 other => panic!("expected While, got {other:?}"),
             }
@@ -4306,15 +4322,18 @@ fn fn_with_while_invariant_decreases() {
         parse_program("fn f(x: int): int { while x > 0 invariant x >= 0 decreases x { x } }");
     match &prog.decls[0] {
         TopDecl::Fn(f) => match &f.body.kind {
-            ExprKind::While {
-                contracts, cond, ..
-            } => {
-                assert!(matches!(cond.kind, ExprKind::Gt(_, _)));
-                assert_eq!(contracts.len(), 2);
-                assert!(matches!(contracts[0], Contract::Invariant { .. }));
-                assert!(matches!(contracts[1], Contract::Decreases { .. }));
-            }
-            other => panic!("expected While, got {other:?}"),
+            ExprKind::Block(items) => match &items[0].kind {
+                ExprKind::While {
+                    contracts, cond, ..
+                } => {
+                    assert!(matches!(cond.kind, ExprKind::Gt(_, _)));
+                    assert_eq!(contracts.len(), 2);
+                    assert!(matches!(contracts[0], Contract::Invariant { .. }));
+                    assert!(matches!(contracts[1], Contract::Decreases { .. }));
+                }
+                other => panic!("expected While, got {other:?}"),
+            },
+            other => panic!("expected discarded While, got {other:?}"),
         },
         other => panic!("expected Fn, got {other:?}"),
     }
@@ -4347,7 +4366,9 @@ fn fn_with_if_no_else() {
     match &prog.decls[0] {
         TopDecl::Fn(f) => match &f.body.kind {
             ExprKind::IfElse { else_body, .. } => {
-                assert!(else_body.is_none());
+                assert!(
+                    matches!(&else_body.as_ref().expect("implicit no-op else").kind, ExprKind::TupleLit(v) if v.is_empty())
+                );
             }
             other => panic!("expected IfElse, got {other:?}"),
         },
@@ -4357,7 +4378,13 @@ fn fn_with_if_no_else() {
 
 #[test]
 fn fn_with_multiple_statements() {
-    let prog = parse_program("fn f(x: int): int {\n  var a = 1\n  var b = 2\n  a + b\n}");
+    let prog = parse_program(
+        r"fn f(x: int): int {
+  var a = 1;
+  var b = 2;
+  a + b
+}",
+    );
     match &prog.decls[0] {
         TopDecl::Fn(f) => match &f.body.kind {
             ExprKind::Block(items) => {
@@ -4374,7 +4401,10 @@ fn fn_with_multiple_statements() {
 
 #[test]
 fn fn_with_var_typed() {
-    let prog = parse_program("fn f(x: int): int { var y: int = 0\ny }");
+    let prog = parse_program(
+        r"fn f(x: int): int { var y: int = 0;
+y }",
+    );
     match &prog.decls[0] {
         TopDecl::Fn(f) => match &f.body.kind {
             ExprKind::Block(items) => {
@@ -4432,7 +4462,7 @@ fn fn_single_expr_body_unwraps() {
 
 #[test]
 fn refinement_type_alias() {
-    let prog = parse_program("type Positive = int { $ > 0 }");
+    let prog = parse_program("type Positive = int { $ > 0 };");
     match &prog.decls[0] {
         TopDecl::Alias(a) => match &a.target.kind {
             TypeRefKind::Refine(base, pred) => {
@@ -4447,7 +4477,7 @@ fn refinement_type_alias() {
 
 #[test]
 fn refinement_param_type() {
-    let prog = parse_program("fn f(x: int{ $ > 0 }): int = x");
+    let prog = parse_program("fn f(x: int{ $ > 0 }): int = x;");
     match &prog.decls[0] {
         TopDecl::Fn(f) => {
             assert!(matches!(f.params[0].ty.kind, TypeRefKind::Refine(_, _)));
@@ -4458,7 +4488,7 @@ fn refinement_param_type() {
 
 #[test]
 fn refinement_left_to_right() {
-    let prog = parse_program("fn clamp(lo: int, hi: int{ $ > lo }): int = hi");
+    let prog = parse_program("fn clamp(lo: int, hi: int{ $ > lo }): int = hi;");
     match &prog.decls[0] {
         TopDecl::Fn(f) => {
             assert_eq!(f.params.len(), 2);
@@ -4471,7 +4501,7 @@ fn refinement_left_to_right() {
 
 #[test]
 fn refinement_dollar_in_expr() {
-    let prog = parse_program("type Byte = int { $ >= 0 and $ <= 255 }");
+    let prog = parse_program("type Byte = int { $ >= 0 and $ <= 255 };");
     match &prog.decls[0] {
         TopDecl::Alias(a) => {
             assert!(matches!(a.target.kind, TypeRefKind::Refine(_, _)));
@@ -4495,7 +4525,7 @@ fn fn_body_not_confused_with_refinement() {
 
 #[test]
 fn refinement_param_name() {
-    let prog = parse_program("fn g(x: int{ x > 0 }, y: int{ y > x }): int = y");
+    let prog = parse_program("fn g(x: int{ x > 0 }, y: int{ y > x }): int = y;");
     match &prog.decls[0] {
         TopDecl::Fn(f) => {
             assert_eq!(f.params.len(), 2);
@@ -4511,7 +4541,7 @@ fn refinement_param_name() {
 #[test]
 fn seq_tighter_than_same_step() {
     // a -> b & c should parse as (a -> b) & c
-    let prog = parse_program("pred p(a: int, b: int, c: int) = a -> b & c");
+    let prog = parse_program("pred p(a: int, b: int, c: int) = a -> b & c;");
     match &prog.decls[0] {
         TopDecl::Pred(p) => {
             assert!(matches!(p.body.kind, ExprKind::SameStep(_, _)));
@@ -4526,7 +4556,7 @@ fn seq_tighter_than_same_step() {
 #[test]
 fn same_step_tighter_than_concurrent() {
     // a & b || c should parse as (a & b) || c
-    let prog = parse_program("pred p(a: int, b: int, c: int) = a & b || c");
+    let prog = parse_program("pred p(a: int, b: int, c: int) = a & b || c;");
     match &prog.decls[0] {
         TopDecl::Pred(p) => {
             assert!(matches!(p.body.kind, ExprKind::Conc(_, _)));
@@ -4541,7 +4571,7 @@ fn same_step_tighter_than_concurrent() {
 #[test]
 fn concurrent_tighter_than_unordered() {
     // a || b | c should parse as (a || b) | c
-    let prog = parse_program("pred p(a: int, b: int, c: int) = a || b | c");
+    let prog = parse_program("pred p(a: int, b: int, c: int) = a || b | c;");
     match &prog.decls[0] {
         TopDecl::Pred(p) => {
             assert!(matches!(p.body.kind, ExprKind::Unord(_, _)));
@@ -4556,7 +4586,7 @@ fn concurrent_tighter_than_unordered() {
 #[test]
 fn full_composition_precedence() {
     // a -> b & c | d should parse as ((a -> b) & c) | d
-    let prog = parse_program("pred p(a: int, b: int, c: int, d: int) = a -> b & c | d");
+    let prog = parse_program("pred p(a: int, b: int, c: int, d: int) = a -> b & c | d;");
     match &prog.decls[0] {
         TopDecl::Pred(p) => {
             // outermost: | (unordered)
@@ -4577,7 +4607,7 @@ fn full_composition_precedence() {
 #[test]
 fn seq_right_assoc() {
     // a -> b -> c should parse as a -> (b -> c)
-    let prog = parse_program("pred p(a: int, b: int, c: int) = a -> b -> c");
+    let prog = parse_program("pred p(a: int, b: int, c: int) = a -> b -> c;");
     match &prog.decls[0] {
         TopDecl::Pred(p) => {
             assert!(matches!(p.body.kind, ExprKind::Seq(_, _)));
@@ -4594,7 +4624,7 @@ fn seq_right_assoc() {
 #[test]
 fn system_flat_field() {
     let prog = parse_program(
-        "system S { screen: int = 0 command handle(i: int) requires screen == 0 { screen' = 1 } }",
+        "system S { screen: int = 0; command handle(i: int) when screen == 0 = { screen' = 1; } }",
     );
     match &prog.decls[0] {
         TopDecl::System(s) => {
@@ -4607,7 +4637,7 @@ fn system_flat_field() {
 
 #[test]
 fn struct_ctor_expr() {
-    let prog = parse_program("pred p() = UiState { screen: 0, mode: 1, dirty: false }");
+    let prog = parse_program("pred p() = UiState { screen: 0, mode: 1, dirty: false };");
     match &prog.decls[0] {
         TopDecl::Pred(p) => {
             assert!(matches!(&p.body.kind, ExprKind::StructCtor(name, fields)
@@ -4622,8 +4652,8 @@ fn system_struct_typed_field() {
     let src = r"
         struct UiState { screen: int, mode: int }
         system S {
-            ui: UiState = UiState { screen: 0, mode: 1 }
-            command handle(i: int) requires ui.screen == 0 { ui.screen' = 1 }
+            ui: UiState = UiState { screen: 0, mode: 1 };
+            command handle(i: int) when ui.screen == 0 = { ui.screen' = 1; }
         }
     ";
     let prog = parse_program(src);
@@ -4644,15 +4674,15 @@ fn system_struct_typed_field() {
 #[test]
 fn field_defaults_accept_core_expression_forms() {
     let src = r"
-        enum Decision = Accept { allowed: bool } | Reject
+        enum Decision = Accept { allowed: bool } | Reject;
         system S {
-            a: Decision = let accepted = true in @Accept { allowed: accepted }
-            b: Decision = if true { @Accept { allowed: true } } else { @Reject }
+            a: Decision = let accepted = true in @Accept { allowed: accepted };
+            b: Decision = if true { @Accept { allowed: true } } else { @Reject };
             c: Decision = match @Accept { allowed: true } {
               Accept { allowed: accepted } => @Accept { allowed: accepted }
               Reject => @Reject
-            }
-            command tick() {}
+            };
+            command tick() = {}
         }
     ";
     let prog = parse_program(src);
@@ -4697,8 +4727,8 @@ fn field_defaults_accept_core_expression_forms() {
 fn field_decl_without_default_leaves_next_system_item_intact() {
     let src = r"
         system S {
-            screen: int
-            command refresh() {}
+            screen: int;
+            command refresh() = {}
         }
     ";
     let prog = parse_program(src);
@@ -4726,7 +4756,7 @@ fn field_decl_without_default_leaves_next_system_item_intact() {
 fn field_decl_in_default_accepts_trailing_comma() {
     let src = r"
         system S {
-            screen: int in { 1, 2, }
+            screen: int in { 1, 2, };
         }
     ";
     let prog = parse_program(src);
@@ -4760,9 +4790,9 @@ fn parse_top_level_proc() {
     let prog = parse_program(
         r"
 proc submit(billing: Billing, orders: Orders, order: Order) {
-  charge = billing.charge(order)
-  confirm = orders.confirm(order)
-  confirm needs charge.ok
+  charge = billing.charge(order);
+  confirm = orders.confirm(order);
+  confirm needs charge.ok;
 }
 ",
     );
@@ -4784,8 +4814,8 @@ proc submit(billing: Billing, orders: Orders, order: Order) {
 fn parse_top_level_proc_with_requires() {
     let prog = parse_program(
         r"
-proc submit(order: Order) requires order.status == @Pending {
-  charge = billing.charge(order)
+proc submit(order: Order) when order.status == @Pending {
+  charge = billing.charge(order);
 }
 ",
     );
@@ -4801,9 +4831,9 @@ fn parse_program_proc_use() {
     let prog = parse_program(
         r"
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
-  let orders_sys = Orders { orders: orders }
-  use submit(billing, orders_sys)
+  let billing = Billing { orders: orders };
+  let orders_sys = Orders { orders: orders };
+  use submit(billing, orders_sys);
 }
 ",
     );
@@ -4824,11 +4854,11 @@ fn parse_proc_use_composition_item() {
     let prog = parse_program(
         r"
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
+  let billing = Billing { orders: orders };
 
   proc checkout(order: Order) {
-    use submit(billing, order) as charge_flow
-    done needs charge_flow::charge.ok
+    use submit(billing, order) as charge_flow;
+    done needs charge_flow::charge.ok;
   }
 }
 ",
@@ -4855,7 +4885,7 @@ fn parse_proc_composition_chain_desugars_to_adjacent_needs_edges() {
         r"
 program Shop(orders: Store<Order>) {
   proc checkout(order: Order) {
-    charge.ok -> ship -> notify
+    charge.ok -> ship -> notify;
   }
 }
 ",
@@ -4905,13 +4935,13 @@ fn parse_proc_match_branch_sugar_desugars_to_edges() {
     let prog = parse_program(
         r"
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
-  let shipping = Shipping { orders: orders }
+  let billing = Billing { orders: orders };
+  let shipping = Shipping { orders: orders };
 
   proc fulfill(order: Order) {
-    charge = billing.charge(order)
-    ship = shipping.ship(order)
-    retry = billing.retry(order)
+    charge = billing.charge(order);
+    ship = shipping.ship(order);
+    retry = billing.retry(order);
 
     match charge {
       @ok => ship
@@ -4941,15 +4971,15 @@ fn parse_proc_dependency_condition_precedence_and_parentheses() {
     let prog = parse_program(
         r"
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
-  let shipping = Shipping { orders: orders }
+  let billing = Billing { orders: orders };
+  let shipping = Shipping { orders: orders };
 
   proc fulfill(order: Order) {
-    charge = billing.charge(order)
-    pack = shipping.pack(order)
-    ship = shipping.ship(order)
+    charge = billing.charge(order);
+    pack = shipping.pack(order);
+    ship = shipping.ship(order);
 
-    ship needs charge.ok or not (pack.done and charge.err)
+    ship needs charge.ok or not (pack.done and charge.err);
   }
 }
 ",
@@ -5013,4 +5043,168 @@ fn invocation_integer_arguments_are_exact_expressions() {
             other => panic!("expected exact expression, got {other:?}"),
         }
     }
+}
+
+#[test]
+fn operation_process_category_is_explicit_in_ast() {
+    let ast = super::parse_string("system Runner { command tick() {} }").unwrap();
+    assert!(format!("{ast:?}").contains("Process"), "{ast:?}");
+}
+
+#[test]
+fn terminated_function_value_is_not_a_value_tail() {
+    let ast = super::parse_string("fn answer(): int { 7; }").unwrap();
+    assert!(format!("{ast:?}").contains("Block"), "{ast:?}");
+}
+
+#[test]
+fn empty_statement_is_not_an_implicit_noop() {
+    assert!(super::parse_string("fn answer(): int { 7;; }").is_err());
+}
+
+#[test]
+fn creation_fields_require_terminators() {
+    let missing = "system S { command make() = { create Item in items { value = 1 } } }";
+    assert!(
+        super::parse_string(missing).is_err(),
+        "creation fields are statements"
+    );
+    assert!(super::parse_string(&missing.replace("value = 1", "value = 1;")).is_ok());
+}
+
+#[test]
+fn complete_action_control_blocks_do_not_require_terminators() {
+    let source = "entity Item { value: int; action set() = { if true { value' = 1; } else { value' = 2; } } }";
+    assert!(super::parse_string(source).is_ok());
+    assert!(super::parse_string(&source.replace("2; } }", "2; }; }")).is_err());
+}
+
+#[test]
+fn missing_terminators_recover_without_losing_following_declarations_or_effects() {
+    let source = "system S { total: int = 0 command tick() = { total' = 1 total' = 2; } query value() = total; }";
+    let output = super::parse_string_recovering(source).unwrap();
+    assert_eq!(output.errors.len(), 2, "{:?}", output.errors);
+    let TopDecl::System(system) = &output.program.decls[0] else {
+        panic!("lost system");
+    };
+    assert_eq!(system.items.len(), 3, "{:?}", system.items);
+    let SystemItem::Command(command) = &system.items[1] else {
+        panic!("lost command");
+    };
+    assert_eq!(
+        command.body.as_ref().unwrap().items.len(),
+        2,
+        "lost an effect"
+    );
+    assert!(matches!(system.items[2], SystemItem::Query(_)));
+}
+
+#[test]
+fn operation_headers_keep_guards_and_contracts_separate_with_source_spans() {
+    for body in ["= { value' = input; }", "{ value' = input; }"] {
+        let source = format!("entity Item {{ value: int; action put(input: int) when input > 0 requires input < 10 when input != 5 requires input != 6 {body} }}");
+        let program = super::parse_string(&source).unwrap();
+        let TopDecl::Entity(entity) = &program.decls[0] else {
+            panic!("entity");
+        };
+        let EntityItem::Action(action) = &entity.items[1] else {
+            panic!("action");
+        };
+        assert_eq!(action.guards.len(), 2);
+        assert_eq!(action.contracts.len(), 2);
+        assert_eq!(
+            action.body_kind,
+            if body.starts_with('=') {
+                OperationBodyKind::Atomic
+            } else {
+                OperationBodyKind::Process
+            }
+        );
+        assert_eq!(
+            &source[action.guards[0].span.start..action.guards[0].span.end],
+            "input > 0"
+        );
+        let Contract::Requires { span, .. } = action.contracts[0] else {
+            panic!("caller contract");
+        };
+        assert_eq!(&source[span.start..span.end], "requires input < 10");
+    }
+}
+
+#[test]
+fn operation_bodyless_headers_preserve_both_annotation_roles() {
+    let source = "interface I { command go(x: int) when x > 0 requires x < 10; }";
+    let program = super::parse_string(source).unwrap();
+    let TopDecl::Interface(interface) = &program.decls[0] else {
+        panic!("interface");
+    };
+    let InterfaceItem::Command(command) = &interface.items[0] else {
+        panic!("command");
+    };
+    assert!(command.body.is_none());
+    assert_eq!(command.guards.len(), 1);
+    assert_eq!(command.contracts.len(), 1);
+}
+
+#[test]
+fn terminated_initializers_and_value_tails_have_distinct_grammar() {
+    for source in [
+        "fn f(): int { var x = if true { 1 } else { 2 }; x }",
+        "fn f(): int { var x = match decision { Yes => 1 No => 2 }; x }",
+        "fn f(): int { var x: int{$ >= 0} = 1; return x; }",
+        "fn f(): int { var x = Point { value: 1 }; x.value }",
+    ] {
+        assert!(super::parse_string(source).is_ok(), "{source}");
+        let missing = source.replacen(";", "", 1);
+        assert!(super::parse_string(&missing).is_err(), "{missing}");
+    }
+    assert!(super::parse_string("fn f(): int { return 1 }").is_err());
+    assert!(super::parse_string("fn f(): int { return 1; 2 }").is_err());
+    assert!(super::parse_string("fn f(): int requires true; { 1 }").is_err());
+}
+
+#[test]
+fn statement_conditionals_discard_both_branch_values_but_value_tails_do_not() {
+    fn unit_tail(expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::TupleLit(values) => values.is_empty(),
+            ExprKind::Block(items) => items.last().is_some_and(unit_tail),
+            _ => false,
+        }
+    }
+    let program =
+        parse_program("fn f(flag: bool): int { var x = 0; if flag { x = 1; } else { 0 } x }");
+    let TopDecl::Fn(function) = &program.decls[0] else {
+        panic!("function");
+    };
+    let ExprKind::Block(items) = &function.body.kind else {
+        panic!("block");
+    };
+    let ExprKind::IfElse {
+        then_body,
+        else_body,
+        ..
+    } = &items[1].kind
+    else {
+        panic!("conditional");
+    };
+    assert!(unit_tail(then_body));
+    assert!(
+        unit_tail(else_body.as_ref().unwrap()),
+        "statement else value was not discarded"
+    );
+    let program = parse_program("fn f(flag: bool): int { if flag { 1 } else { 0 } }");
+    let TopDecl::Fn(function) = &program.decls[0] else {
+        panic!("function");
+    };
+    let ExprKind::IfElse {
+        then_body,
+        else_body,
+        ..
+    } = &function.body.kind
+    else {
+        panic!("conditional");
+    };
+    assert!(!unit_tail(then_body));
+    assert!(!unit_tail(else_body.as_ref().unwrap()));
 }

@@ -1,13 +1,13 @@
-module VM
+module VM;
 
 // Program opcodes and Push operands are parallel sequences of equal length.
-enum Instruction = Push | Add | Sub | Pop | PrintTop | Halt
+enum Instruction = Push | Add | Sub | Pop | PrintTop | Halt;
 
 fn needed(op: Instruction): int =
-  match op { Add => 2 Sub => 2 Pop => 1 PrintTop => 1 _ => 0 }
+  match op { Add => 2 Sub => 2 Pop => 1 PrintTop => 1 _ => 0 };
 
-fn underflow(op: Instruction, size: int): bool = size < needed(op)
-fn stop(op: Instruction, size: int): bool = op == @Halt or underflow(op, size)
+fn underflow(op: Instruction, size: int): bool = size < needed(op);
+fn stop(op: Instruction, size: int): bool = op == @Halt or underflow(op, size);
 
 fn push_value(xs: Seq<int>, value: int): Seq<int>
   ensures #result == #xs + 1 and result[0] == value
@@ -71,45 +71,45 @@ fn next_output(op: Instruction, xs: Seq<int>, output: Seq<int>): Seq<int>
 // A Machine may start at any nonnegative pc, including beyond the program.
 // Defaults form an empty VM; the fixture runner specializes only these defaults.
 entity Machine {
-  identity id
-  code: Seq<Instruction> = Seq()
-  operands: Seq<int> = Seq()
-  pc: int = 0
-  stack: Seq<int> = Seq()
-  output: Seq<int> = Seq()
-  stopped: bool = false
-  ok: bool = true
+  identity id;
+  code: Seq<Instruction> = Seq();
+  operands: Seq<int> = Seq();
+  pc: int = 0;
+  stack: Seq<int> = Seq();
+  output: Seq<int> = Seq();
+  stopped: bool = false;
+  ok: bool = true;
 
   invariant well_formed { pc >= 0 and #code == #operands }
 
-  action tick() requires not stopped {
-    pc' = if pc >= #code { pc } else { next_pc(code[pc], #stack, pc) }
-    stack' = if pc >= #code { stack } else { next_stack(code[pc], operands[pc], stack) }
-    output' = if pc >= #code { output } else { next_output(code[pc], stack, output) }
-    stopped' = if pc >= #code { true } else { stop(code[pc], #stack) }
-    ok' = if pc >= #code { true } else { not underflow(code[pc], #stack) }
+  action tick() when not stopped = {
+    pc' = if pc >= #code { pc } else { next_pc(code[pc], #stack, pc) };
+    stack' = if pc >= #code { stack } else { next_stack(code[pc], operands[pc], stack) };
+    output' = if pc >= #code { output } else { next_output(code[pc], stack, output) };
+    stopped' = if pc >= #code { true } else { stop(code[pc], #stack) };
+    ok' = if pc >= #code { true } else { not underflow(code[pc], #stack) };
   }
 
   // Reset preserves code and operands by the implicit frame rule.
-  action reset() {
-    pc' = 0
-    stack' = Seq()
-    output' = Seq()
-    stopped' = false
-    ok' = true
+  action reset() = {
+    pc' = 0;
+    stack' = Seq();
+    output' = Seq();
+    stopped' = false;
+    ok' = true;
   }
 
   // A new run starts a fresh output log, retaining the cursor and stack.
-  action resume() {
-    output' = Seq()
-    stopped' = false
-    ok' = true
+  action resume() = {
+    output' = Seq();
+    stopped' = false;
+    ok' = true;
   }
 }
 
 system Runner(machines: Store<Machine>) {
-  command tick() {
-    choose vm: Machine where not vm.stopped { vm.tick() }
+  command tick() = {
+    choose vm: Machine where not vm.stopped { vm.tick(); }
   }
 }
 
@@ -117,13 +117,13 @@ system Runner(machines: Store<Machine>) {
 // initial state. Output/status use Machine's fresh-run defaults.
 system VMFactory(machines: Store<Machine>) {
   command create_vm(code: Seq<Instruction>, operands: Seq<int>, initial_pc: int, initial_stack: Seq<int>)
-    requires #code == #operands
-    requires initial_pc >= 0 {
+    when #code == #operands
+    when initial_pc >= 0 = {
     create Machine {
-      code = code
-      operands = operands
-      pc = initial_pc
-      stack = initial_stack
+      code = code;
+      operands = operands;
+      pc = initial_pc;
+      stack = initial_stack;
     }
   }
 }

@@ -12,17 +12,17 @@ fn specialized_ic3_proves_and_refutes_exact_cross_entity_integer_properties() {
         for comparison in ["==", "!="] {
             let source = format!(
                 r"
-module ExactIC3
+module ExactIC3;
 entity Cell {{
-  value: int = {literal}
-  action stay() {{ value' = value }}
+  value: int = {literal};
+  action stay() = {{ value' = value; }}
 }}
 system Cells(cells: Store<Cell>) {{
-  command stay() {{ choose c: Cell where true {{ c.stay() }} }}
+  command stay() = {{ choose c: Cell where true {{ c.stay(); }} }}
 }}
 verify exact {{
-  assume {{ store cells: Cell[2] let model = Cells {{ cells: cells }} stutter }}
-  assert always all a: Cell | all b: Cell | a.value {comparison} {literal} and b.value == {literal}
+  assume {{ store cells: Cell[2]; let model = Cells {{ cells: cells }}; stutter; }}
+  assert always all a: Cell | all b: Cell | a.value {comparison} {literal} and b.value == {literal};
 }}
 "
             );

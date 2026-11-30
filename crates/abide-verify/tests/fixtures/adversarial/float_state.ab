@@ -1,11 +1,11 @@
-module FloatState
+module FloatState;
 
 system Numbers {
-  x: float = 0.0f
-  command set() { x' = 0.1f + 0.2f }
+  x: float = 0.0f;
+  command set() = { x' = 0.1f + 0.2f; }
 }
 
 verify binary64_sum [depth: 1] {
-  assume { let numbers = Numbers {} stutter }
-  assert always (x == 0.0f or x != 0.3f)
+  assume { let numbers = Numbers {}; stutter; }
+  assert always (x == 0.0f or x != 0.3f);
 }

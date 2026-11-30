@@ -7,7 +7,11 @@ const SOURCE: &str =
 #[test]
 fn cli_exact_real_external_arguments_and_both_outcomes_replay() {
     for relation in [">=", "<="] {
-        let source = format!("extern Quote {{ command quote(value: real) -> real may quote {{ return value return -value }} }}\nsystem Client {{ dep Quote x: real = 0.0 command step(value: real) requires value == 1.0 / 3.0 {{ let answer = Quote::quote(value) x' = answer }} }}\nverify exact [depth: 1] {{ assume {{ let client = Client {{}} stutter }} assert always (x {relation} 0.0) }}");
+        let source = format!(
+            r"extern Quote {{ command quote(value: real) -> real; may quote {{ return value; return -value; }} }}
+system Client {{ dep Quote; x: real = 0.0; command step(value: real) when value == 1.0 / 3.0 = {{ let answer = Quote::quote(value); x' = answer; }} }}
+verify exact [depth: 1] {{ assume {{ let client = Client {{}}; stutter; }} assert always (x {relation} 0.0); }}"
+        );
         for solver in ["z3", "cvc5"] {
             let (report, status) = verify_report(&source, solver);
             assert!(!status.success(), "{report}");
@@ -23,8 +27,11 @@ fn cli_exact_real_external_arguments_and_both_outcomes_replay() {
 #[test]
 fn cli_exact_real_initial_witnesses_replay_without_enumeration() {
     for source in [
-        "system Numbers { x: real where $ == 1.0 / 3.0 command stay() {} }\nverify exact [depth: 1] { assume { let n = Numbers {} stutter } assert always (x == 0.0) }",
-        "entity Cell { x: real }\nsystem Numbers(cells: Store<Cell>) { command stay() {} }\nverify exact [depth: 1] { assume { store cells: Cell[1] let n = Numbers { cells: cells } assume all c: Cell | c.x == 1.0 / 3.0 stutter } assert always (all c: Cell | c.x == 0.0) }",
+        r"system Numbers { x: real where $ == 1.0 / 3.0; command stay() = {} }
+verify exact [depth: 1] { assume { let n = Numbers {}; stutter; } assert always (x == 0.0); }",
+        r"entity Cell { x: real; }
+system Numbers(cells: Store<Cell>) { command stay() = {} }
+verify exact [depth: 1] { assume { store cells: Cell[1]; let n = Numbers { cells: cells }; assume all c: Cell | c.x == 1.0 / 3.0; stutter; } assert always (all c: Cell | c.x == 0.0); }",
     ] {
         for solver in ["z3", "cvc5"] {
             let (report, status) = verify_report(source, solver);
@@ -42,8 +49,11 @@ fn cli_exact_real_initial_witnesses_replay_without_enumeration() {
 #[test]
 fn cli_exact_real_command_parameters_replay_without_enumeration() {
     for source in [
-        "system Numbers { x: real = 0.0 command set(value: real) requires value == 1.0 / 3.0 { x' = value } }\nverify exact [depth: 1] { assume { let n = Numbers {} stutter } assert always (x == 0.0) }",
-        "entity Cell { x: real = 0.0 action set(value: real) { x' = value } }\nsystem Numbers(cells: Store<Cell>) { command set(c: Cell, value: real) requires value == 1.0 / 3.0 { c.set(value) } }\nverify exact [depth: 1] { assume { store cells: Cell[1] let n = Numbers { cells: cells } stutter } assert always (all c: Cell | c.x == 0.0) }",
+        r"system Numbers { x: real = 0.0; command set(value: real) when value == 1.0 / 3.0 = { x' = value; } }
+verify exact [depth: 1] { assume { let n = Numbers {}; stutter; } assert always (x == 0.0); }",
+        r"entity Cell { x: real = 0.0; action set(value: real) = { x' = value; } }
+system Numbers(cells: Store<Cell>) { command set(c: Cell, value: real) when value == 1.0 / 3.0 = { c.set(value); } }
+verify exact [depth: 1] { assume { store cells: Cell[1]; let n = Numbers { cells: cells }; stutter; } assert always (all c: Cell | c.x == 0.0); }",
     ] {
         for solver in ["z3", "cvc5"] {
             let (report, status) = verify_report(source, solver);
@@ -61,9 +71,13 @@ fn cli_exact_real_command_parameters_replay_without_enumeration() {
 #[test]
 fn cli_exact_real_arithmetic_and_initialized_state_replay() {
     for source in [
-        "system Numbers { x: real = 1.0 command step() { x' = x - 1.0 / 3.0 } }\nverify exact [depth: 1] { assume { let n = Numbers {} stutter } assert always (x == 1.0) }",
-        "system Numbers { ok: bool = true command step() { ok' = (0.3 - 0.2 != 0.1) } }\nverify exact [depth: 1] { assume { let n = Numbers {} stutter } assert always ok }",
-        "entity Cell { amount: real = 0.5 action step() { amount' = -amount } }\nsystem Numbers(cells: Store<Cell>) { command step(c: Cell) { c.step() } }\nverify exact [depth: 1] { assume { store cells: Cell[1] let n = Numbers { cells: cells } stutter } assert always (all c: Cell | c.amount >= 0.0) }",
+        r"system Numbers { x: real = 1.0; command step() = { x' = x - 1.0 / 3.0; } }
+verify exact [depth: 1] { assume { let n = Numbers {}; stutter; } assert always (x == 1.0); }",
+        r"system Numbers { ok: bool = true; command step() = { ok' = (0.3 - 0.2 != 0.1); } }
+verify exact [depth: 1] { assume { let n = Numbers {}; stutter; } assert always ok; }",
+        r"entity Cell { amount: real = 0.5; action step() = { amount' = -amount; } }
+system Numbers(cells: Store<Cell>) { command step(c: Cell) = { c.step(); } }
+verify exact [depth: 1] { assume { store cells: Cell[1]; let n = Numbers { cells: cells }; stutter; } assert always (all c: Cell | c.amount >= 0.0); }",
     ] {
         for solver in ["z3", "cvc5"] {
             let (report, status) = verify_report(source, solver);
@@ -81,7 +95,8 @@ fn cli_exact_real_arithmetic_and_initialized_state_replay() {
 #[test]
 fn cli_real_replay_resource_failure_is_not_checked() {
     let (report, status) = verify_report(
-        "system Numbers { x: real = 100000000000000000000.0 command stay() {} }\nverify large [depth: 1] { assume { let n = Numbers {} stutter } assert always (x * x == 0.0) }",
+        r"system Numbers { x: real = 100000000000000000000.0; command stay() = {} }
+verify large [depth: 1] { assume { let n = Numbers {}; stutter; } assert always (x * x == 0.0); }",
         "z3",
     );
     assert!(!status.success(), "{report}");
@@ -141,12 +156,12 @@ fn cli_algebraic_real_transition_preserves_exact_evidence_without_claiming_repla
     let (report, exit_status) = verify_report(
         r"
 system Roots {
-  x: real = 0.0
-  command set(value: real) requires value > 0.0 and value * value == 2.0 { x' = value }
+  x: real = 0.0;
+  command set(value: real) when value > 0.0 and value * value == 2.0 = { x' = value; }
 }
 verify irrational [depth: 1] {
-  assume { let roots = Roots {} stutter }
-  assert always (x * x != 2.0)
+  assume { let roots = Roots {}; stutter; }
+  assert always (x * x != 2.0);
 }
 ",
         "z3",
@@ -191,7 +206,7 @@ fn cli_incomplete_numeric_sampling_does_not_claim_deadlock() {
         let source = dir.path().join("sample.ab");
         std::fs::write(
             &source,
-            format!("system Samples {{ command step(value: {ty}) requires {guard} {{}} }}"),
+            format!("system Samples {{ command step(value: {ty}) when {guard} = {{}} }}"),
         )
         .unwrap();
         let artifact = dir.path().join("trace.json");
@@ -225,8 +240,8 @@ fn cli_real_execution_resource_limit_is_not_a_mathematical_overflow() {
         &source,
         r"
 system Numbers {
-  x: real = 100000000000000000000.0
-  command square() { x' = x * x }
+  x: real = 100000000000000000000.0;
+  command square() = { x' = x * x; }
 }
 ",
     )
@@ -274,9 +289,9 @@ fn cli_real_simulation_reads_back_the_exact_minimum_numerator() {
         &source,
         r"
 system Numbers {
-  x: real = -85070591730234615865843651857942052864.0
-  command advance() {
-    x' = if x == -85070591730234615865843651857942052864.0 { x + x } else { 0.0 }
+  x: real = -85070591730234615865843651857942052864.0;
+  command advance() = {
+    x' = if x == -85070591730234615865843651857942052864.0 { x + x } else { 0.0 };
   }
 }
 ",
@@ -360,14 +375,14 @@ fn verify_report(source: &str, solver: &str) -> (Value, std::process::ExitStatus
 #[test]
 fn cli_real_counterexample_preserves_values_and_replays() {
     let source = r"
-module ExactRealState
+module ExactRealState;
 system Numbers {
-  correct: bool = true
-  command set() { correct' = 0.0000009 == 0.0 or 9007199254740993.25 >= 9007199254740993.5 }
+  correct: bool = true;
+  command set() = { correct' = 0.0000009 == 0.0 or 9007199254740993.25 >= 9007199254740993.5; }
 }
 verify precision [depth: 1] {
-  assume { let numbers = Numbers {} stutter fair Numbers::set }
-  assert always correct
+  assume { let numbers = Numbers {}; stutter; fair Numbers::set; }
+  assert always correct;
 }
 ";
     for solver in ["z3", "cvc5"] {
@@ -392,7 +407,7 @@ fn cli_real_literals_outside_exact_range_are_diagnosed() {
         let path = dir.path().join("out_of_range.ab");
         std::fs::write(
             &path,
-            format!("module Range fn value(): real {{ {literal} }}"),
+            format!("module Range; fn value(): real {{ {literal} }}"),
         )
         .unwrap();
         let output = Command::new(env!("CARGO_BIN_EXE_abide"))
@@ -435,14 +450,14 @@ fn cli_ir_serializes_real_literals_without_numeric_rounding() {
 #[test]
 fn cli_real_state_witness_keeps_exact_solver_rationals() {
     let source = r"
-module ExactRealWitness
+module ExactRealWitness;
 system Numbers {
-  x: real = 0.0000009
-  command set() { x' = 9007199254740993.25 }
+  x: real = 0.0000009;
+  command set() = { x' = 9007199254740993.25; }
 }
 verify precision [depth: 1] {
-  assume { let numbers = Numbers {} stutter fair Numbers::set }
-  assert always (x == 0.0000009)
+  assume { let numbers = Numbers {}; stutter; fair Numbers::set; }
+  assert always (x == 0.0000009);
 }
 ";
     for solver in ["z3", "cvc5"] {

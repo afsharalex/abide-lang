@@ -1,4 +1,4 @@
-module ProofFailures
+module ProofFailures;
 
 // Dedicated proof-failure fixture for report rendering.
 // Contains:
@@ -6,25 +6,25 @@ module ProofFailures
 // - a theorem failure over system behavior (behavioral counterexample evidence)
 
 entity Flag {
-  on: bool = false
+  on: bool = false;
 }
 
 system Switch(flags: Store<Flag>) {
-  command create_flag() {
+  command create_flag() = {
     create Flag {}
   }
 
-  command turn_on() {
+  command turn_on() = {
     choose f: Flag where not f.on {
-      f.on' = true
+      f.on' = true;
     }
   }
 }
 
 lemma impossible_lemma {
-  false
+  false;
 }
 
 theorem never_on for Switch {
-  show always all f: Flag | not f.on
+  show always all f: Flag | not f.on;
 }

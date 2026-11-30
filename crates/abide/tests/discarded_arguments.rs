@@ -29,7 +29,7 @@ fn put(xs: Seq<int>, i: int, v: int): Seq<int>
 fn ignore(xs: Seq<int>): int { 0 }
 fn ignore_num(n: int): int { 0 }
 fn select_value(n: int, flag: bool): int { if flag { n } else { 0 } }
-fn ignore_exact(n: int): int ensures result == 0 { var x = n x = 0 x }
+fn ignore_exact(n: int): int ensures result == 0 { var x = n; x = 0; x }
 fn bad(xs: Seq<int>): int ensures result == 0 { ignore(put(xs, #xs, 1)) }
 fn bad_div(d: int): int requires d == 0 ensures result == 0 { ignore_num(1 / d) }
 fn bad_branch(d: int): int requires d == 0 ensures result == 0 { select_value(1 / d, false) }

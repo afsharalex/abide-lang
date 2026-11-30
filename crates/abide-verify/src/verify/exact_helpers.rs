@@ -112,6 +112,13 @@ fn pure(expr: &IRExpr) -> bool {
 
 fn total_body(expr: &IRExpr, params: &HashSet<String>) -> bool {
     match expr {
+        // Terminated statements explicitly produce unit. This permits that
+        // inert result, not arbitrary tuple values or skipped computations:
+        // enclosing blocks still check every expression and the equivalence
+        // obligation still proves the original body's exact scalar result.
+        IRExpr::Tuple { elements, ty, .. } => {
+            elements.is_empty() && matches!(ty, IRType::Tuple { elements } if elements.is_empty())
+        }
         IRExpr::VarDecl {
             name,
             ty,

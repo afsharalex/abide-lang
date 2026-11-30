@@ -1,12 +1,12 @@
 use super::*;
 
 const INITIAL_ONLY: &str = r"
-module InitialOnly
-entity Cell { ok: bool = true }
+module InitialOnly;
+entity Cell { ok: bool = true; }
 system Cells(cells: Store<Cell>) {}
 verify initial [depth: 0] {
-  assume { store cells: Cell[4] let sys = Cells { cells: cells } no stutter }
-  assert always all c: Cell | c.ok
+  assume { store cells: Cell[4]; let sys = Cells { cells: cells }; no stutter; }
+  assert always all c: Cell | c.ok;
 }
 ";
 
@@ -43,20 +43,20 @@ fn initial_deadlock_probe_respects_zero_transition_horizon() {
 fn finite_depth_source(depth: usize, initial: &str) -> String {
     format!(
         r"
-module FiniteDepth
-enum Phase = Ready | Armed | Bad
+module FiniteDepth;
+enum Phase = Ready | Armed | Bad;
 entity Cell {{
-  phase: Phase = @{initial}
-  action arm() requires phase == @Ready {{ phase' = @Armed }}
-  action fail() requires phase == @Armed {{ phase' = @Bad }}
+  phase: Phase = @{initial};
+  action arm() when phase == @Ready = {{ phase' = @Armed; }}
+  action fail() when phase == @Armed = {{ phase' = @Bad; }}
 }}
 system Cells(cells: Store<Cell>) {{
-  command arm() {{ choose c: Cell where c.phase == @Ready {{ c.arm() }} }}
-  command fail() {{ choose c: Cell where c.phase == @Armed {{ c.fail() }} }}
+  command arm() = {{ choose c: Cell where c.phase == @Ready {{ c.arm(); }} }}
+  command fail() = {{ choose c: Cell where c.phase == @Armed {{ c.fail(); }} }}
 }}
 verify bounded [depth: {depth}] {{
-  assume {{ store cells: Cell[4] let sys = Cells {{ cells: cells }} stutter }}
-  assert always all c: Cell | c.phase != @Bad
+  assume {{ store cells: Cell[4]; let sys = Cells {{ cells: cells }}; stutter; }}
+  assert always all c: Cell | c.phase != @Bad;
 }}
 "
     )
@@ -139,14 +139,14 @@ fn smt_depth_search_never_checks_beyond_explicit_horizon() {
         for (depth, initial, safe) in [(0, 0, true), (1, 0, true), (2, 0, false), (0, 2, false)] {
             let source = format!(
                 r"
-module CounterDepth
-entity Counter {{ value: int = {initial} action increment() {{ value' = value + 1 }} }}
+module CounterDepth;
+entity Counter {{ value: int = {initial}; action increment() = {{ value' = value + 1; }} }}
 system Counters(counters: Store<Counter>) {{
-  command increment() {{ choose c: Counter where true {{ c.increment() }} }}
+  command increment() = {{ choose c: Counter where true {{ c.increment(); }} }}
 }}
 verify bounded [depth: {depth}] {{
-  assume {{ store counters: Counter[4] let sys = Counters {{ counters: counters }} stutter }}
-  assert always all c: Counter | c.value < 2
+  assume {{ store counters: Counter[4]; let sys = Counters {{ counters: counters }}; stutter; }}
+  assert always all c: Counter | c.value < 2;
 }}
 "
             );
@@ -201,18 +201,18 @@ fn smt_safety_covers_terminal_prefixes_independently_of_depth_minimization() {
         ] {
             let source = format!(
                 r"
-module TerminalPrefix
-enum Phase = Start | Live | Dead
+module TerminalPrefix;
+enum Phase = Start | Live | Dead;
 system Branching {{
-  phase: Phase{initial}
-  marker: int
-  command live() requires phase == @Start {{ phase' = @Live }}
-  command stop() requires phase == @Start {{ phase' = @Dead }}
-  command loop() requires phase == @Live {{ phase' = @Live }}
+  phase: Phase{initial};
+  marker: int;
+  command live() when phase == @Start = {{ phase' = @Live; }}
+  command stop() when phase == @Start = {{ phase' = @Dead; }}
+  command loop() when phase == @Live = {{ phase' = @Live; }}
 }}
 verify safety [depth: {bound}] {{
-  assume {{ let sys = Branching {{}} no stutter }}
-  assert always phase != @Dead
+  assume {{ let sys = Branching {{}}; no stutter; }}
+  assert always phase != @Dead;
 }}
 "
             );
@@ -254,18 +254,18 @@ fn smt_deadlock_probe_finds_a_dead_branch_with_a_live_sibling() {
     for bound in [0, 1, 2, 3] {
         let source = format!(
             r"
-module BranchingDeadlock
-enum Phase = Start | Live | Dead
+module BranchingDeadlock;
+enum Phase = Start | Live | Dead;
 system Branching {{
-  phase: Phase = @Start
-  marker: int
-  command live() requires phase == @Start {{ phase' = @Live }}
-  command stop() requires phase == @Start {{ phase' = @Dead }}
-  command loop() requires phase == @Live {{ phase' = @Live }}
+  phase: Phase = @Start;
+  marker: int;
+  command live() when phase == @Start = {{ phase' = @Live; }}
+  command stop() when phase == @Start = {{ phase' = @Dead; }}
+  command loop() when phase == @Live = {{ phase' = @Live; }}
 }}
 verify safety [depth: {bound}] {{
-  assume {{ let sys = Branching {{}} no stutter }}
-  assert always true
+  assume {{ let sys = Branching {{}}; no stutter; }}
+  assert always true;
 }}
 "
         );
@@ -327,18 +327,18 @@ fn smt_deadlock_probe_quantifies_parameters_and_preserves_initial_states() {
     ] {
         let source = format!(
             r"
-module ParameterDeadlock
-enum Phase = Start | Live | Dead
+module ParameterDeadlock;
+enum Phase = Start | Live | Dead;
 system Branching {{
-  phase: Phase{initial}
-  marker: int
-  command live(n: int) requires phase == @Start and n == marker {{ phase' = @Live }}
-  command stop() requires phase == @Start {{ phase' = @{destination} }}
-  command loop(n: int) requires phase == @Live and n == marker {{ phase' = @Live }}
+  phase: Phase{initial};
+  marker: int;
+  command live(n: int) when phase == @Start and n == marker = {{ phase' = @Live; }}
+  command stop() when phase == @Start = {{ phase' = @{destination}; }}
+  command loop(n: int) when phase == @Live and n == marker = {{ phase' = @Live; }}
 }}
 verify safety [depth: 3] {{
-  assume {{ let sys = Branching {{}} no stutter }}
-  assert always true
+  assume {{ let sys = Branching {{}}; no stutter; }}
+  assert always true;
 }}
 "
         );
@@ -380,17 +380,17 @@ fn smt_and_explicit_deadlock_agree_on_finite_branching_matrix() {
             for bound in 0..=3 {
                 let source = format!(
                     r"
-module FiniteBranching
-enum Phase = Start | Live | Dead
+module FiniteBranching;
+enum Phase = Start | Live | Dead;
 system Branching {{
-  phase: Phase = @{initial}
-  command live() requires phase == @Start {{ phase' = @Live }}
-  command stop() requires phase == @Start {{ phase' = @Dead }}
-  command loop() requires phase == @Live {{ phase' = @Live }}
+  phase: Phase = @{initial};
+  command live() when phase == @Start = {{ phase' = @Live; }}
+  command stop() when phase == @Start = {{ phase' = @Dead; }}
+  command loop() when phase == @Live = {{ phase' = @Live; }}
 }}
 verify safety [depth: {bound}] {{
-  assume {{ let sys = Branching {{}} {stutter} }}
-  assert always true
+  assume {{ let sys = Branching {{}}; {stutter}; }}
+  assert always true;
 }}
 "
                 );

@@ -2,24 +2,24 @@ use serde_json::Value;
 use std::process::Command;
 
 const SOURCE: &str = r"
-module ReceiverSelection
+module ReceiverSelection;
 entity Item {
-  identity id
-  ready: bool
+  identity id;
+  ready: bool;
 }
 system Items(items: Store<Item>) {
-  command noop() { }
+  command noop() = { }
 }
 scene selected_fields {
   given {
-    store items: Item[2]
-    activate {a, b} in items
-    assume a.ready == true
-    assume b.ready == false
-    let sys = Items { items: items }
+    store items: Item[2];
+    activate {a, b} in items;
+    assume a.ready == true;
+    assume b.ready == false;
+    let sys = Items { items: items };
   }
-  when { sys.noop() }
-  then { assert RECEIVER_COMPARISON }
+  when { sys.noop(); }
+  then { assert RECEIVER_COMPARISON; }
 }
 ";
 

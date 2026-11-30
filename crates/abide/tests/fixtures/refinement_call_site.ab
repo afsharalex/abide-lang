@@ -1,4 +1,4 @@
-module RefinementCallSite
+module RefinementCallSite;
 
 // Function with single refinement type param
 fn safe_div(a: int, b: int { $ != 0 }): int
@@ -54,8 +54,8 @@ fn call_one_bad(a: int, b: int): int
 
 // ── Alias-based refinement types ────────────────────────────────────
 
-type Positive = int { $ > 0 }
-type NonNeg = int { $ >= 0 }
+type Positive = int { $ > 0 };
+type NonNeg = int { $ >= 0 };
 
 fn double_pos(x: Positive): int
   ensures result > 0

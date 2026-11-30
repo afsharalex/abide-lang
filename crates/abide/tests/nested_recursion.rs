@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 use std::process::Command;
 
-const ACK: &str = r"module Nested
+const ACK: &str = r"module Nested;
 fn ack(m: int, n: int): int
   requires m >= 0
   requires n >= 0

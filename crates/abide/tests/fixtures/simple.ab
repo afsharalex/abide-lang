@@ -1,25 +1,25 @@
-module Simple
+module Simple;
 
 // Simple Abide example: types, entities with actions
 
-enum OrderStatus = Pending | AwaitingPayment | Paid | Shipped | Cancelled
-type Price = int
+enum OrderStatus = Pending | AwaitingPayment | Paid | Shipped | Cancelled;
+type Price = int;
 
 struct Address { street: string, city: string }
 
 entity Order {
-  id: identity
-  total: Price
-  status: OrderStatus = @Pending
+  id: identity;
+  total: Price;
+  status: OrderStatus = @Pending;
 
   action submit()
-    requires status == @Pending
-    requires total > 0 {
-    status' = @AwaitingPayment
+    when status == @Pending
+    when total > 0 = {
+    status' = @AwaitingPayment;
   }
 
   action mark_paid()
-    requires status == @AwaitingPayment {
-    status' = @Paid
+    when status == @AwaitingPayment = {
+    status' = @Paid;
   }
 }

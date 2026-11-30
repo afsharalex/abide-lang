@@ -1,4 +1,4 @@
-module Cardinality
+module Cardinality;
 
 // Cardinality verification tests
 
@@ -97,7 +97,7 @@ fn comp_in_ensures(x: int): bool
 
 // --- Domain-restricted comprehensions ---
 
-enum Color = Red | Green | Blue
+enum Color = Red | Green | Blue;
 
 fn comp_enum_membership(x: int): bool
   ensures result == true
@@ -111,7 +111,7 @@ fn comp_enum_non_membership(x: int): bool
   not (@Color::Red in { c: Color where c != @Color::Red })
 }
 
-type Positive = int { $ > 0 }
+type Positive = int { $ > 0 };
 
 fn comp_refinement_membership(x: int): bool
   ensures result == true

@@ -180,25 +180,25 @@ fn unfair_signal_lasso_violation_slot(witness: &op::LassoWitness) -> Option<op::
 
 #[test]
 fn operational_counterexample_audit_tracks_system_field_enums_and_steps() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Screen = home | compose
-enum Mode = normal | editing
+enum Screen = home | compose;
+enum Mode = normal | editing;
 
 system Ui {
-  screen: Screen = @home
-  mode: Mode = @normal
+  screen: Screen = @home;
+  mode: Mode = @normal;
 
-  command handle() requires screen == @home {
-    screen' = @compose
+  command handle() when screen == @home = {
+    screen' = @compose;
   }
 }
 
 verify v {
   assume {
-    let ui = Ui {}
+    let ui = Ui {};
   }
-  assert always screen == @home
+  assert always screen == @home;
 }
 ";
 
@@ -263,25 +263,25 @@ verify v {
 
 #[test]
 fn relational_counterexample_audit_exposes_relation_native_system_fields() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Screen = home | compose
-enum Mode = normal | editing
+enum Screen = home | compose;
+enum Mode = normal | editing;
 
 system Ui {
-  screen: Screen = @home
-  mode: Mode = @normal
+  screen: Screen = @home;
+  mode: Mode = @normal;
 
-  command handle() requires screen == @home {
-    screen' = @compose
+  command handle() when screen == @home = {
+    screen' = @compose;
   }
 }
 
 verify v {
   assume {
-    let ui = Ui {}
+    let ui = Ui {};
   }
-  assert always screen == @home
+  assert always screen == @home;
 }
 ";
 

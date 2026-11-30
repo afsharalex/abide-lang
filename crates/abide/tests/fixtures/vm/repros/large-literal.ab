@@ -1,2 +1,2 @@
-module LargeLiteral
-fn large(): int = 18446744073709551616
+module LargeLiteral;
+fn large(): int = 18446744073709551616;

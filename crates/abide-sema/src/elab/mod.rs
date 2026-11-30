@@ -111,7 +111,7 @@ mod identity_tests {
 
     #[test]
     fn intrinsic_identity_rejects_multiple_owners() {
-        let errors = errors("entity User { identity first identity second }");
+        let errors = errors("entity User { identity first; identity second; }");
         assert!(
             errors
                 .iter()
@@ -123,8 +123,8 @@ mod identity_tests {
     #[test]
     fn intrinsic_identity_member_cannot_be_shadowed_by_a_field() {
         for source in [
-            "entity User { identity key key: int }",
-            "entity User { key: int identity key }",
+            "entity User { identity key; key: int; }",
+            "entity User { key: int; identity key; }",
         ] {
             let errors = errors(source);
             assert!(
@@ -136,7 +136,7 @@ mod identity_tests {
 
     #[test]
     fn intrinsic_identity_rejects_updates_but_references_are_mutable() {
-        let source = "entity User { identity key owner: identity action retarget(value: identity) { owner' = value } }";
+        let source = "entity User { identity key; owner: identity; action retarget(value: identity) = { owner' = value; } }";
         assert!(errors(source).is_empty());
         let errors = errors(&source.replace("owner'", "key'"));
         assert!(
@@ -149,7 +149,7 @@ mod identity_tests {
 
     #[test]
     fn intrinsic_identity_rejects_create_initializers() {
-        let errors = errors("entity User { identity key } system Auth(users: Store<User>) { command add(value: identity) { create User { key = value } } }");
+        let errors = errors("entity User { identity key; } system Auth(users: Store<User>) { command add(value: identity) = { create User { key = value; } } }");
         assert!(errors.iter().any(|e| e.message.contains("intrinsic identity") && e.message.contains("assigned")), "{errors:?}");
     }
 }

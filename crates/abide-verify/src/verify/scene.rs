@@ -829,6 +829,9 @@ pub(super) fn check_scene_block(
     config: &VerifyConfig,
     deadline: Option<Instant>,
 ) -> VerificationResult {
+    if let Err(reason) = ir.require_atomic_operations() {
+        return *scene_encoding_error(scene, reason, scene.span);
+    }
     if let Some(result) = unsupported_activation_routing(ir, scene) {
         return result;
     }
@@ -2815,13 +2818,13 @@ mod tests {
     fn skipped_group_member_frames_its_touched_slots() {
         let ir = super::super::tests::lower_source_file(
             "group_frame.ab",
-            r#"
-            module T
-            entity Log { written: bool = false action write() { written' = true } }
+            r"
+            module T;
+            entity Log { written: bool = false; action write() = { written' = true; } }
             system Logs(logs: Store<Log>) {
-                command write() { choose l: Log where true { l.write() } }
+                command write() = { choose l: Log where true { l.write(); } }
             }
-        "#,
+        ",
         );
         let scene = empty_scene();
         let pool = create_slot_pool_with_systems(
@@ -3018,7 +3021,8 @@ mod tests {
     fn scene_initial_encoding_binds_lookup_to_activated_singleton() {
         let ir = super::super::tests::lower_source_file(
             "activated_lookup.ab",
-            "module T\nentity Item { ready: bool = true }",
+            r"module T;
+entity Item { ready: bool = true; }",
         );
         let scene = store_scene(
             "activated_lookup",
@@ -3064,7 +3068,8 @@ mod tests {
     fn scene_given_constraint_resolves_existing_member_names() {
         let ir = super::super::tests::lower_source_file(
             "existing_names.ab",
-            "module T\nentity Item { ready: bool = true }",
+            r"module T;
+entity Item { ready: bool = true; }",
         );
         let mut scene = empty_scene();
         scene.stores = vec![
@@ -3123,7 +3128,8 @@ mod tests {
     fn scene_initial_encoding_constrains_anonymous_and_activated_fields() {
         let ir = super::super::tests::lower_source_file(
             "initial_fields.ab",
-            "module T\nentity Item { present: bool = true }",
+            r"module T;
+entity Item { present: bool = true; }",
         );
         for activated in [false, true] {
             let mut scene = store_scene(
@@ -3182,14 +3188,14 @@ mod tests {
         let ir = super::super::tests::lower_source_file(
             "scene_scope.ab",
             r"
-            module T
-            entity Item { present: bool = true }
-            system Items(items: Store<Item>) { command add() { create Item {} } }
+            module T;
+            entity Item { present: bool = true; }
+            system Items(items: Store<Item>) { command add() = { create Item {} } }
             scene bounded {
-              given { store items: Item[1] let sys = Items { items: items }
-                let item = one Item in items where item.present == true }
-              when { sys.add(){no} }
-              then { assert true }
+              given { store items: Item[1]; let sys = Items { items: items };
+                let item = one Item in items where item.present == true; }
+              when { sys.add(){no}; }
+              then { assert true; }
             }
         ",
         );
@@ -3410,6 +3416,8 @@ mod tests {
             entities: vec!["Marker".to_owned()],
             commands: vec![],
             actions: vec![IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "tick".to_owned(),
                 params: vec![],
                 guard: bool_lit(true),
@@ -3772,6 +3780,8 @@ mod tests {
         )
         .expect("valid test encoding");
         let action = IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "checkout".to_owned(),
             params: vec![crate::ir::types::IRTransParam {
                 name: "copy".to_owned(),
@@ -3832,6 +3842,8 @@ mod tests {
         let pool = create_slot_pool_with_systems(&[], &HashMap::new(), 1, &[])
             .expect("valid test encoding");
         let action = IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "set_one".to_owned(),
             params: vec![crate::ir::types::IRTransParam {
                 name: "next".to_owned(),

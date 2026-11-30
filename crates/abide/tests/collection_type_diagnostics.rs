@@ -43,7 +43,7 @@ fn verdict(source: &str, solver: &str, bounded: bool, expected: &str) -> Value {
 #[test]
 fn invalid_map_updates_are_rejected_before_backend_execution() {
     for solver in ["z3", "cvc5"] {
-        let source = "verify update { assert Map((1, 10), (2, 20))[1 := 15][1] == 15 }";
+        let source = "verify update { assert Map((1, 10), (2, 20))[1 := 15][1] == 15; }";
         let (report, success) = report(source, solver, false);
         assert!(!success, "{report}");
         assert!(
@@ -58,7 +58,7 @@ fn invalid_map_updates_are_rejected_before_backend_execution() {
         assert!(report["results"].as_array().unwrap().is_empty(), "{report}");
         for (expected, kind) in [(15, "checked"), (16, "counterexample")] {
             verdict(
-                &format!("verify update {{ assert Map(1, 10, 2, 20)[1 := 15][1] == {expected} }}"),
+                &format!("verify update {{ assert Map(1, 10, 2, 20)[1 := 15][1] == {expected}; }}"),
                 solver,
                 false,
                 kind,
@@ -78,7 +78,7 @@ fn set_membership_updates_preserve_insertion_deletion_and_other_members() {
             ("1 in Set(1, 2, 3)[3 := false]", "checked"),
         ] {
             verdict(
-                &format!("verify membership {{ assert {claim} }}"),
+                &format!("verify membership {{ assert {claim}; }}"),
                 solver,
                 false,
                 expected,

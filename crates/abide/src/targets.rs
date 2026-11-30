@@ -188,9 +188,21 @@ mod tests {
         let first = dir.path().join("first.ab");
         let second = nested.join("second.abi");
         let third = nested.join("third.abp");
-        write_file(&third, "module Third\n");
-        write_file(&first, "module First\n");
-        write_file(&second, "module Second\n");
+        write_file(
+            &third,
+            r"module Third;
+",
+        );
+        write_file(
+            &first,
+            r"module First;
+",
+        );
+        write_file(
+            &second,
+            r"module Second;
+",
+        );
         write_file(&nested.join("ignored.qa"), "ask entities\n");
 
         let targets = resolve_source_targets(&[dir.path().to_path_buf(), second.clone()])
@@ -222,7 +234,11 @@ mod tests {
         write_file(&dir.path().join("script.qa"), "ask entities\n");
         assert!(!directory_contains_source_files(dir.path()));
 
-        write_file(&dir.path().join("spec.ab"), "module Spec\n");
+        write_file(
+            &dir.path().join("spec.ab"),
+            r"module Spec;
+",
+        );
         assert!(directory_contains_source_files(dir.path()));
     }
 
@@ -294,7 +310,11 @@ mod tests {
         let private = dir.path().join("private");
         std::fs::create_dir(&private).expect("create private dir");
         let private_file = private.join("hidden.ab");
-        write_file(&private_file, "module Hidden\n");
+        write_file(
+            &private_file,
+            r"module Hidden;
+",
+        );
 
         let original_permissions = std::fs::metadata(&private)
             .expect("private metadata")

@@ -1451,8 +1451,18 @@ mod tests {
         std::fs::create_dir(&nested).expect("create nested dir");
         let root = dir.path().join("a_root.ab");
         let nested_source = nested.join("z_nested.ab");
-        std::fs::write(&nested_source, "module Nested\n").expect("write nested source");
-        std::fs::write(&root, "module Root\n").expect("write root source");
+        std::fs::write(
+            &nested_source,
+            r"module Nested;
+",
+        )
+        .expect("write nested source");
+        std::fs::write(
+            &root,
+            r"module Root;
+",
+        )
+        .expect("write root source");
         std::fs::write(dir.path().join("ignored.qa"), "ask entities\n").expect("write qa");
 
         let resolved = resolve_whole_spec_source_targets(vec![dir.path().to_path_buf()])
@@ -1474,8 +1484,18 @@ mod tests {
         std::fs::create_dir(&nested).expect("create nested dir");
         let root = dir.path().join("a_root.ab");
         let nested_source = nested.join("z_nested.ab");
-        std::fs::write(&nested_source, "module Nested\n").expect("write nested source");
-        std::fs::write(&root, "module Root\n").expect("write root source");
+        std::fs::write(
+            &nested_source,
+            r"module Nested;
+",
+        )
+        .expect("write nested source");
+        std::fs::write(
+            &root,
+            r"module Root;
+",
+        )
+        .expect("write root source");
         std::fs::write(dir.path().join("ignored.qa"), "ask entities\n").expect("write qa");
 
         let resolved = resolve_file_by_file_source_targets(dir.path().to_path_buf())

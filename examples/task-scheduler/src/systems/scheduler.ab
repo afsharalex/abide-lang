@@ -1,59 +1,59 @@
-module SchedulerServices
-include "../domain/job.ab"
-include "../domain/worker.ab"
-use SchedulerDomain::*
+module SchedulerServices;
+include "../domain/job.ab";
+include "../domain/worker.ab";
+use SchedulerDomain::*;
 
 // Atomic commands update both ends of ownership. There is no claim that a
 // remote worker and database can implement this transaction without a protocol.
 system Scheduler(jobs: Store<Job>, workers: Store<Worker>) {
   command dispatch(job: Job, worker: Worker)
-    requires runnable(job) and worker.status == @Idle
-      and job.units > 0 and job.units <= worker.capacity {
-    job.start(worker.id)
-    worker.reserve(job.id, job.units)
+    when runnable(job) and worker.status == @Idle
+      and job.units > 0 and job.units <= worker.capacity = {
+    job.start(worker.id);
+    worker.reserve(job.id, job.units);
   }
   command complete(job: Job, worker: Worker)
-    requires owns(job, worker) {
-    job.succeed()
-    worker.release()
+    when owns(job, worker) = {
+    job.succeed();
+    worker.release();
   }
   command retry(job: Job, worker: Worker)
-    requires job.status == @Running and job.attempts < 2 and worker.status == @Busy
-      and job.worker == worker.id and worker.job == job.id {
-    job.retry_later()
-    worker.release()
+    when job.status == @Running and job.attempts < 2 and worker.status == @Busy
+      and job.worker == worker.id and worker.job == job.id = {
+    job.retry_later();
+    worker.release();
   }
   command exhaust(job: Job, worker: Worker)
-    requires job.status == @Running and job.attempts == 2 and worker.status == @Busy
-      and job.worker == worker.id and worker.job == job.id {
-    job.fail_permanently()
-    worker.release()
+    when job.status == @Running and job.attempts == 2 and worker.status == @Busy
+      and job.worker == worker.id and worker.job == job.id = {
+    job.fail_permanently();
+    worker.release();
   }
   command cancel(job: Job, worker: Worker)
-    requires job.status == @Running and worker.status == @Busy
-      and job.worker == worker.id and worker.job == job.id {
-    job.cancel_running()
-    worker.release()
+    when job.status == @Running and worker.status == @Busy
+      and job.worker == worker.id and worker.job == job.id = {
+    job.cancel_running();
+    worker.release();
   }
-  command retire(worker: Worker) requires worker.status == @Idle {
-    worker.retire()
+  command retire(worker: Worker) when worker.status == @Idle = {
+    worker.retire();
   }
   query owns(job: Job, worker: Worker) = job.status == @Running
-    and worker.status == @Busy and job.worker == worker.id and worker.job == job.id
+    and worker.status == @Busy and job.worker == worker.id and worker.job == job.id;
 }
 
 system Control(jobs: Store<Job>) {
   // Identity-based public API, selecting the owned entity within its store.
-  command resize(job_id: identity, units: int) requires units > 0 and units <= 3 {
+  command resize(job_id: identity, units: int) when units > 0 and units <= 3 = {
     choose job: Job where job.id == job_id and job.status == @Queued and job.attempts == 0 {
-      job.resize(units)
+      job.resize(units);
     }
   }
-  command requeue(job: Job) requires job.status == @Retryable and job.attempts < 2 {
-    job.requeue()
+  command requeue(job: Job) when job.status == @Retryable and job.attempts < 2 = {
+    job.requeue();
   }
-  command cancel(job: Job) requires job.status == @Queued or job.status == @Retryable {
-    job.cancel_waiting()
+  command cancel(job: Job) when job.status == @Queued or job.status == @Retryable = {
+    job.cancel_waiting();
   }
-  query finished(job: Job) = job.terminal
+  query finished(job: Job) = job.terminal;
 }

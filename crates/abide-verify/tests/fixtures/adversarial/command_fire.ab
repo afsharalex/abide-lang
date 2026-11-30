@@ -1,15 +1,15 @@
-module CommandFire
+module CommandFire;
 
 system Gateway_mail {
-  x: int = 0
-  command send() { x' = 1 }
+  x: int = 0;
+  command send() = { x' = 1; }
 }
 
 system Gateway {
-  command mail_send() requires false {}
+  command mail_send() when false = {}
 }
 
 verify effect_is_reachable [depth: 1] {
-  assume { let sender = Gateway_mail {} let other = Gateway {} stutter }
-  assert always (x == 0)
+  assume { let sender = Gateway_mail {}; let other = Gateway {}; stutter; }
+  assert always (x == 0);
 }

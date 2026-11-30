@@ -4,13 +4,13 @@
 load "hypo_base.ab"
 
 abide {
-  module HypoTest
+  module HypoTest;
 
   entity Ticket {
     action reopen()
-      requires status == @Closed
-    {
-      status' = @Open
+      when status == @Closed
+    = {
+      status' = @Open;
     }
   }
 }

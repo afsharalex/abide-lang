@@ -4,14 +4,14 @@ use std::process::Command;
 fn verify(identity: &str, property: &str, solver: &str) -> Value {
     let source = format!(
         r"
-entity Switch {{ {identity} flag: bool = false action turn_on() {{ flag' = true }} }}
+entity Switch {{ {identity} flag: bool = false; action turn_on() = {{ flag' = true; }} }}
 system Switches(switches: Store<Switch>) {{
-  command turn_on() {{ choose s: Switch where true {{ s.turn_on() }} }}
+  command turn_on() = {{ choose s: Switch where true {{ s.turn_on(); }} }}
 }}
 verify trace {{
-  assume {{ store switches: Switch[1] let sys = Switches {{ switches: switches }} }}
-  assert {property}
-  assert true until true
+  assume {{ store switches: Switch[1]; let sys = Switches {{ switches: switches }}; }}
+  assert {property};
+  assert true until true;
 }}"
     );
     verify_source(&source, solver)
@@ -47,13 +47,13 @@ fn verify_source(source: &str, solver: &str) -> Value {
 
 #[test]
 fn command_parameter_evidence_replays_the_value_used_in_the_transition() {
-    let source = "system Switch { flag: bool = false
-        command set(value: bool) { flag' = value }
+    let source = r"system Switch { flag: bool = false;
+        command set(value: bool) = { flag' = value; }
     }
     verify trace [depth: 1] {
-        assume { let sys = Switch {} }
-        assert always not flag
-        assert true until true
+        assume { let sys = Switch {}; }
+        assert always not flag;
+        assert true until true;
     }";
     for solver in ["z3", "cvc5"] {
         let result = verify_source(source, solver);
@@ -75,7 +75,7 @@ fn command_parameter_evidence_replays_the_value_used_in_the_transition() {
 #[test]
 fn identity_free_counterexamples_retain_initial_and_reachable_state_evidence() {
     for solver in ["z3", "cvc5"] {
-        for identity in ["", "identity key", "id: identity"] {
+        for identity in ["", "identity key;", "id: identity;"] {
             let good = verify(
                 identity,
                 "always all s: Switch | s.flag implies once (not s.flag)",
@@ -96,7 +96,7 @@ fn identity_free_counterexamples_retain_initial_and_reachable_state_evidence() {
                 assert!(bad.get("evidence_extraction_error").is_none(), "{bad}");
                 // Owning identities and identity-free states must both replay.
                 // Unconstrained identity references remain outside the fragment.
-                if identity == "id: identity" {
+                if identity == "id: identity;" {
                     assert_eq!(bad["replay"]["checked"], false, "{bad}");
                     assert!(bad["replay"]["error"].is_string(), "{bad}");
                 } else {

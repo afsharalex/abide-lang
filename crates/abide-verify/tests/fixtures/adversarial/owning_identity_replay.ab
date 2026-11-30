@@ -1,33 +1,33 @@
 // Padding reserves SMT identity capacity even though it owns no identity.
-entity Padding { enabled: bool = false }
+entity Padding { enabled: bool = false; }
 entity Ticket {
-  identity key
-  done: bool = false
-  action finish() { done' = true }
+  identity key;
+  done: bool = false;
+  action finish() = { done' = true; }
 }
-entity Receipt { identity key }
+entity Receipt { identity key; }
 
 system Registry(padding: Store<Padding>, tickets: Store<Ticket>, receipts: Store<Receipt>) {
-  command finish() { choose t: Ticket where not t.done { t.finish() } }
-  command issue() { create Ticket {} }
+  command finish() = { choose t: Ticket where not t.done { t.finish(); } }
+  command issue() = { create Ticket {} }
 }
 
 verify finished_ticket [depth: 1] {
   assume {
-    store padding: Padding[2]
-    store tickets: Ticket[2]
-    store receipts: Receipt[1]
-    let registry = Registry { padding: padding, tickets: tickets, receipts: receipts }
+    store padding: Padding[2];
+    store tickets: Ticket[2];
+    store receipts: Receipt[1];
+    let registry = Registry { padding: padding, tickets: tickets, receipts: receipts };
   }
-  assert always all t: Ticket | not t.done
+  assert always all t: Ticket | not t.done;
 }
 
 verify issued_ticket [depth: 1] {
   assume {
-    store padding: Padding[2]
-    store tickets: Ticket[0..2]
-    store receipts: Receipt[1]
-    let registry = Registry { padding: padding, tickets: tickets, receipts: receipts }
+    store padding: Padding[2];
+    store tickets: Ticket[0..2];
+    store receipts: Receipt[1];
+    let registry = Registry { padding: padding, tickets: tickets, receipts: receipts };
   }
-  assert always no t: Ticket | true
+  assert always no t: Ticket | true;
 }

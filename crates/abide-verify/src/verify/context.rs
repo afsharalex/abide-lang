@@ -1355,6 +1355,8 @@ mod tests {
         let mode = enum_ty("Mode", &["Off", "On"]);
         let mut system = empty_system("Switch");
         system.actions.push(IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "set_mode".to_owned(),
             params: vec![IRTransParam {
                 name: "next_mode".to_owned(),

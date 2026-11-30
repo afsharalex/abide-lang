@@ -6,14 +6,14 @@ fn check(safety: &str, solver: &str) -> Value {
     // isolates whether the separate, nontrivial safety assertion is checked.
     let source = format!(
         r"
-entity Switch {{ id: identity flag: bool = false action turn_on() {{ flag' = true }} }}
+entity Switch {{ id: identity; flag: bool = false; action turn_on() = {{ flag' = true; }} }}
 system Switches(switches: Store<Switch>) {{
-  command turn_on() {{ choose s: Switch where true {{ s.turn_on() }} }}
+  command turn_on() = {{ choose s: Switch where true {{ s.turn_on(); }} }}
 }}
 verify mixed {{
-  assume {{ store switches: Switch[1] let sys = Switches {{ switches: switches }} }}
-  assert {safety}
-  assert true until true
+  assume {{ store switches: Switch[1]; let sys = Switches {{ switches: switches }}; }}
+  assert {safety};
+  assert true until true;
 }}"
     );
     let dir = tempfile::tempdir().unwrap();

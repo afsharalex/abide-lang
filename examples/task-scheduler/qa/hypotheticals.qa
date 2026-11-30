@@ -2,9 +2,9 @@ load "../src/project.ab"
 assert not cycles QueuePolicy.status
 // Local overlay; source files and the other QA session are unchanged.
 abide {
-  module SchedulerPlanning
+  module SchedulerPlanning;
   entity QueuePolicy {
-    action reopen() requires status == @Published { status' = @Draft }
+    action reopen() when status == @Published = { status' = @Draft; }
   }
 }
 assert cycles QueuePolicy.status

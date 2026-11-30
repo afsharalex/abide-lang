@@ -22,44 +22,44 @@ The binary will be at `target/debug/abide`.
 Create `order.ab`:
 
 ```abide
-module OrderDemo
+module OrderDemo;
 
-enum OrderStatus = Pending | Paid | Shipped
+enum OrderStatus = Pending | Paid | Shipped;
 
 entity Order {
-  identity id
-  status: OrderStatus = @Pending
-  total: real = 0
+  identity id;
+  status: OrderStatus = @Pending;
+  total: real = 0;
 
   action mark_paid()
-    requires status == @Pending
-    requires total > 0 {
-    status' = @Paid
+    when status == @Pending
+    when total > 0 = {
+    status' = @Paid;
   }
 
   action ship()
-    requires status == @Paid {
-    status' = @Shipped
+    when status == @Paid = {
+    status' = @Shipped;
   }
 }
 
 system Commerce(orders: Store<Order>) {
   command create_order(total: real)
-    requires total > 0 {
+    when total > 0 = {
     create Order {
-      total = total
+      total = total;
     }
   }
 
-  command pay(order_id: identity) {
+  command pay(order_id: identity) = {
     choose order: Order where order.id == order_id and order.status == @Pending {
-      order.mark_paid()
+      order.mark_paid();
     }
   }
 
-  command ship(order_id: identity) {
+  command ship(order_id: identity) = {
     choose order: Order where order.id == order_id and order.status == @Paid {
-      order.ship()
+      order.ship();
     }
   }
 }
@@ -80,25 +80,25 @@ Append:
 ```abide
 verify shipped_orders_have_value {
   assume {
-    store orders: Order[0..4]
-    let commerce = Commerce { orders: orders }
+    store orders: Order[0..4];
+    let commerce = Commerce { orders: orders };
   }
-  assert always all o: Order | o.status == @Shipped implies o.total > 0
+  assert always all o: Order | o.status == @Shipped implies o.total > 0;
 }
 
 scene payment_then_shipping {
   given {
-    store orders: Order[1]
-    activate {o} in orders
-    let commerce = Commerce { orders: orders }
-    o.total == 25
+    store orders: Order[1];
+    activate {o} in orders;
+    let commerce = Commerce { orders: orders };
+    o.total == 25;
   }
   when {
-    commerce.pay(o.id)
-    commerce.ship(o.id)
+    commerce.pay(o.id);
+    commerce.ship(o.id);
   }
   then {
-    assert o.status == @Shipped
+    assert o.status == @Shipped;
   }
 }
 ```
@@ -118,14 +118,14 @@ Pipeline form is also supported when the operation remains fully qualified:
 `left |> Rel::join(right)`.
 
 ```abide
-enum OrderStage = Draft | Paid | Shipped
-enum FulfillmentPhase = Open | Complete
-enum HandlingLane = Manual | Automated
+enum OrderStage = Draft | Paid | Shipped;
+enum FulfillmentPhase = Open | Complete;
+enum HandlingLane = Manual | Automated;
 
 verify stage_lanes {
   assert Rel((@Draft, @Open), (@Paid, @Open), (@Shipped, @Complete))
     |> Rel::join(Rel((@Open, @Manual), (@Complete, @Automated)))
-    == Rel((@Draft, @Manual), (@Paid, @Manual), (@Shipped, @Automated))
+    == Rel((@Draft, @Manual), (@Paid, @Manual), (@Shipped, @Automated));
 }
 
 verify lifecycle_reachability {
@@ -138,7 +138,7 @@ verify lifecycle_reachability {
     (@Draft, @Paid),
     (@Paid, @Shipped),
     (@Draft, @Shipped)
-  )
+  );
 }
 ```
 
@@ -155,14 +155,14 @@ Store-backed relation comprehensions build relations from finite entity pools:
 
 ```abide
 assert always Rel((o, c) | o: Order in orders, c: Customer in customers where o.customer_id == c.id)
-  <= (Rel::field(orders, Order::customer_id) |> Rel::join(Rel::transpose(Rel::field(customers, Customer::id))))
+  <= (Rel::field(orders, Order::customer_id) |> Rel::join(Rel::transpose(Rel::field(customers, Customer::id))));
 ```
 
 They can also be composed with reachability operations:
 
 ```abide
 assert always Rel((a, c) | a: Node in nodes, c: Node in nodes where a.id == @NodeA and c.id == @NodeC)
-  <= Rel::reach(Rel((left, right) | left: Node in nodes, right: Node in nodes where left.next_id == right.id))
+  <= Rel::reach(Rel((left, right) | left: Node in nodes, right: Node in nodes where left.next_id == right.id));
 ```
 
 ## Collection comprehensions
@@ -171,23 +171,23 @@ Set comprehensions can filter and map finite collection sources:
 
 ```abide
 entity Dummy {
-  identity id
+  identity id;
 }
 
 system Fixture(dummies: Store<Dummy>) {
-  command noop() { }
+  command noop() = { }
 }
 
 verify collection_examples {
   assume {
-    store dummies: Dummy[0..1]
-    let fixture = Fixture { dummies: dummies }
+    store dummies: Dummy[0..1];
+    let fixture = Fixture { dummies: dummies };
   }
 
-  assert { x * 2 | x in Set(1, 2, 3) where x > 1 } == Set(4, 6)
+  assert { x * 2 | x in Set(1, 2, 3) where x > 1 } == Set(4, 6);
 
   assert { amount | amount in Seq(10.0, 25.0, 50.0) where amount >= 25.0 }
-    == Set(25.0, 50.0)
+    == Set(25.0, 50.0);
 }
 ```
 
@@ -214,41 +214,41 @@ Split larger specs into multiple files:
 
 ```abide
 // types.ab
-module Commerce
+module Commerce;
 
-enum OrderStatus = Pending | Paid | Shipped
+enum OrderStatus = Pending | Paid | Shipped;
 
 entity Order {
-  identity id
-  status: OrderStatus = @Pending
-  total: real = 0
+  identity id;
+  status: OrderStatus = @Pending;
+  total: real = 0;
 }
 ```
 
 ```abide
 // system.ab
-module Commerce
+module Commerce;
 
-use Commerce::Order
-use Commerce::OrderStatus
+use Commerce::Order;
+use Commerce::OrderStatus;
 
 system Commerce(orders: Store<Order>) {
-  command create_order(total: real) { create Order { total = total } }
+  command create_order(total: real) = { create Order { total = total; } }
 }
 ```
 
 ```abide
 // checks.ab
-module CommerceChecks
+module CommerceChecks;
 
-use Commerce::*
+use Commerce::*;
 
 verify positive_totals {
   assume {
-    store orders: Order[0..4]
-    let commerce = Commerce { orders: orders }
+    store orders: Order[0..4];
+    let commerce = Commerce { orders: orders };
   }
-  assert always all o: Order | o.total >= 0
+  assert always all o: Order | o.total >= 0;
 }
 ```
 

@@ -435,11 +435,11 @@ mod tests {
 
         let a_path = dir.path().join("a.ab");
         let mut a = std::fs::File::create(&a_path).unwrap();
-        writeln!(a, "include \"b.ab\"").unwrap();
+        writeln!(a, "include \"b.ab\";").unwrap();
 
         let b_path = dir.path().join("b.ab");
         let mut b = std::fs::File::create(&b_path).unwrap();
-        writeln!(b, "include \"a.ab\"").unwrap();
+        writeln!(b, "include \"a.ab\";").unwrap();
 
         let (env, load_errors, _) = load_files(&[a_path]);
         assert!(load_errors.is_empty(), "top-level should succeed");
@@ -476,7 +476,7 @@ mod tests {
 
         let path = dir.path().join("self.ab");
         let mut f = std::fs::File::create(&path).unwrap();
-        writeln!(f, "include \"self.ab\"").unwrap();
+        writeln!(f, "include \"self.ab\";").unwrap();
 
         let (env, load_errors, _) = load_files(&[path]);
         assert!(load_errors.is_empty());
@@ -556,15 +556,15 @@ mod tests {
 
         let a_path = dir.path().join("a.ab");
         let mut a = std::fs::File::create(&a_path).unwrap();
-        writeln!(a, "include \"b.ab\"").unwrap();
+        writeln!(a, "include \"b.ab\";").unwrap();
 
         let b_path = dir.path().join("b.ab");
         let mut b = std::fs::File::create(&b_path).unwrap();
-        writeln!(b, "include \"c.ab\"").unwrap();
+        writeln!(b, "include \"c.ab\";").unwrap();
 
         let c_path = dir.path().join("c.ab");
         let mut c = std::fs::File::create(&c_path).unwrap();
-        writeln!(c, "include \"a.ab\"").unwrap();
+        writeln!(c, "include \"a.ab\";").unwrap();
 
         let (env, load_errors, _) = load_files(&[a_path]);
         assert!(load_errors.is_empty());
@@ -592,20 +592,20 @@ mod tests {
 
         let d_path = dir.path().join("d.ab");
         let mut d = std::fs::File::create(&d_path).unwrap();
-        writeln!(d, "enum Shared = X | Y").unwrap();
+        writeln!(d, "enum Shared = X | Y;").unwrap();
 
         let b_path = dir.path().join("b.ab");
         let mut b = std::fs::File::create(&b_path).unwrap();
-        writeln!(b, "include \"d.ab\"").unwrap();
+        writeln!(b, "include \"d.ab\";").unwrap();
 
         let c_path = dir.path().join("c.ab");
         let mut c = std::fs::File::create(&c_path).unwrap();
-        writeln!(c, "include \"d.ab\"").unwrap();
+        writeln!(c, "include \"d.ab\";").unwrap();
 
         let a_path = dir.path().join("a.ab");
         let mut a = std::fs::File::create(&a_path).unwrap();
-        writeln!(a, "include \"b.ab\"").unwrap();
-        writeln!(a, "include \"c.ab\"").unwrap();
+        writeln!(a, "include \"b.ab\";").unwrap();
+        writeln!(a, "include \"c.ab\";").unwrap();
 
         let (env, load_errors, _) = load_files(&[a_path]);
         assert!(load_errors.is_empty());
@@ -624,16 +624,16 @@ mod tests {
 
         let a_path = dir.path().join("a.ab");
         let mut a = std::fs::File::create(&a_path).unwrap();
-        writeln!(a, "include \"b.ab\"").unwrap();
-        writeln!(a, "include \"c.ab\"").unwrap();
+        writeln!(a, "include \"b.ab\";").unwrap();
+        writeln!(a, "include \"c.ab\";").unwrap();
 
         let b_path = dir.path().join("b.ab");
         let mut b = std::fs::File::create(&b_path).unwrap();
-        writeln!(b, "include \"a.ab\"").unwrap();
+        writeln!(b, "include \"a.ab\";").unwrap();
 
         let c_path = dir.path().join("c.ab");
         let mut c = std::fs::File::create(&c_path).unwrap();
-        writeln!(c, "enum GoodType = A | B").unwrap();
+        writeln!(c, "enum GoodType = A | B;").unwrap();
 
         let (env, load_errors, _) = load_files(&[a_path]);
         assert!(load_errors.is_empty());
@@ -674,12 +674,12 @@ mod tests {
 
         let good_path = dir.path().join("good.ab");
         let mut good = std::fs::File::create(&good_path).unwrap();
-        writeln!(good, "include \"bad.ab\"").unwrap();
+        writeln!(good, "include \"bad.ab\";").unwrap();
 
         let main_path = dir.path().join("main.ab");
         let mut main_f = std::fs::File::create(&main_path).unwrap();
-        writeln!(main_f, "include \"bad.ab\"").unwrap();
-        writeln!(main_f, "include \"good.ab\"").unwrap();
+        writeln!(main_f, "include \"bad.ab\";").unwrap();
+        writeln!(main_f, "include \"good.ab\";").unwrap();
 
         let (env, load_errors, _) = load_files(&[main_path]);
         assert!(load_errors.is_empty(), "top-level should succeed");
@@ -710,13 +710,13 @@ mod tests {
 
         let good_path = dir.path().join("good.ab");
         let mut good = std::fs::File::create(&good_path).unwrap();
-        writeln!(good, "enum GoodType = A | B").unwrap();
+        writeln!(good, "enum GoodType = A | B;").unwrap();
 
         let main_path = dir.path().join("main.ab");
         let mut main_f = std::fs::File::create(&main_path).unwrap();
-        writeln!(main_f, "module Test").unwrap();
-        writeln!(main_f, "include \"bad.ab\"").unwrap();
-        writeln!(main_f, "include \"good.ab\"").unwrap();
+        writeln!(main_f, "module Test;").unwrap();
+        writeln!(main_f, "include \"bad.ab\";").unwrap();
+        writeln!(main_f, "include \"good.ab\";").unwrap();
 
         let (env, load_errors, _all_paths) = load_files(&[main_path]);
 
@@ -758,13 +758,13 @@ mod tests {
 
         let a_path = dir.path().join("a.ab");
         let mut a = std::fs::File::create(&a_path).unwrap();
-        writeln!(a, "module Alpha").unwrap();
-        writeln!(a, "enum A = One").unwrap();
+        writeln!(a, "module Alpha;").unwrap();
+        writeln!(a, "enum A = One;").unwrap();
 
         let b_path = dir.path().join("b.ab");
         let mut b = std::fs::File::create(&b_path).unwrap();
-        writeln!(b, "module Beta").unwrap();
-        writeln!(b, "enum B = Two").unwrap();
+        writeln!(b, "module Beta;").unwrap();
+        writeln!(b, "enum B = Two;").unwrap();
 
         let (env, load_errors, _) = load_files(&[a_path, b_path]);
 
@@ -786,8 +786,8 @@ mod tests {
 
         let path = dir.path().join("root.ab");
         let mut file = std::fs::File::create(&path).unwrap();
-        writeln!(file, "module Root").unwrap();
-        writeln!(file, "enum Status = Open").unwrap();
+        writeln!(file, "module Root;").unwrap();
+        writeln!(file, "enum Status = Open;").unwrap();
 
         let (env, load_errors, _) = load_files(&[path]);
 
@@ -811,7 +811,7 @@ mod tests {
         let path = dir.path().join("partial.ab");
         let mut f = std::fs::File::create(&path).unwrap();
         writeln!(f, "import broken").unwrap();
-        writeln!(f, "entity User {{ id: identity }}").unwrap();
+        writeln!(f, "entity User {{ id: identity; }}").unwrap();
 
         let (env, load_errors, _) = load_files(&[path]);
 

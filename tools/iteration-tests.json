@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "filter": "package(abide-core) | package(abide-syntax) | package(abide-sema) | package(abide-ir) | package(sequent-core) | test(verify::solver::) | test(verify::finite_bmc::engine::tests::) | test(verify::call_domains::tests::) | test(verify::collections::tests::) | test(backend_failures::) | test(revalidate_backend_failures) | test(shared_unsupported_ir_corpus) | test(verify::tests::fn_contract_) | test(verify::tests::verify_all_explicit_state_) | test(verify::smt::tests::) | test(verify::property::tests::) | test(verify::harness::tests::) | test(verify::recursive::tests::) | test(verify::scene::tests::) | package(abide) | package(abide-qa) | package(abide-witness) | test(verify::fn_verify::fn_contract_residual_mutation_tests::) | test(verify::tests::witness_replay::)",
+  "filter": "package(abide-core) | package(abide-syntax) | package(abide-sema) | package(abide-ir) | package(sequent-core) | test(verify::solver::) | test(verify::finite_bmc::engine::tests::) | test(verify::call_domains::tests::) | test(verify::collections::tests::) | test(backend_failures::) | test(revalidate_backend_failures) | test(shared_unsupported_ir_corpus) | test(verify::tests::fn_contract_) | test(verify::tests::verify_all_explicit_state_) | test(verify::smt::tests::) | test(verify::property::tests::) | test(verify::harness::tests::) | test(verify::recursive::tests::) | test(verify::scene::tests::) | package(abide) | package(abide-qa) | package(abide-witness) | test(verify::fn_verify::fn_contract_residual_mutation_tests::) | test(verify::tests::witness_replay::) | test(finite_route_rejects_process_and_caller_contract_ir_instead_of_proving_it) | test(relational_scene_cannot_accept_process_or_caller_contract_ir_as_atomic) | test(verify::fn_verify::exact_helper_tests::)",
   "required": [
     {
       "binary": "abide-core",
@@ -231,6 +231,36 @@
       "binary": "abide-verify",
       "name": "verify::solver::failure_tests::z3_native_version_matches_the_pinned_source_release",
       "purpose": "Static native Z3 provenance"
+    },
+    {
+      "binary": "abide-ir",
+      "name": "ir::lower::tests::operation_metadata_survives_elaboration_and_lowering_without_becoming_guards",
+      "purpose": "Operation categories and caller obligations cannot become availability guards"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::finite_bmc::lower::tests::finite_route_rejects_process_and_caller_contract_ir_instead_of_proving_it",
+      "purpose": "Direct IR cannot bypass unsupported operation checks"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::scene_parity::relational_scene_cannot_accept_process_or_caller_contract_ir_as_atomic",
+      "purpose": "Native relational route cannot reinterpret process bodies or caller contracts as atomic behavior"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::fn_verify::exact_helper_tests::proved_imperative_helper_expands_to_exact_value_in_both_environments",
+      "purpose": "Terminating imperative helpers with checked exact results remain usable in system verification"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::fn_verify::exact_helper_tests::imperative_helper_expansion_requires_an_exact_total_unconditional_proof",
+      "purpose": "Partial, conditional or admitted helper contracts cannot become exact transition definitions"
+    },
+    {
+      "binary": "abide-sema",
+      "name": "elab::collect::system::tests::bodyless_command_annotations_are_checked_before_signature_merging",
+      "purpose": "Repeated signatures cannot discard unsupported caller contracts before capability checking"
     }
   ]
 }

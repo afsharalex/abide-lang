@@ -158,7 +158,8 @@ fn proc_callee_selected_as_an_additional_root_remains_schedulable() {
         .unwrap()
         .replace(
             "proc workflow.release[0..1]",
-            "proc workflow.release[0..1]\n    let direct = Staging { packages: packages }",
+            r"proc workflow.release[0..1];
+    let direct = Staging { packages: packages }",
         );
     let path = dir.path().join("direct.ab");
     std::fs::write(&path, source).unwrap();
@@ -203,18 +204,18 @@ fn verify_source_report(source: &str, solver: &str) -> serde_json::Value {
     verify_report(&path, solver)
 }
 
-const PARAMETER_WORKFLOW: &str = r"module ProcParameters
-entity Item { id: identity done: bool = false action finish() { done' = true } }
+const PARAMETER_WORKFLOW: &str = r"module ProcParameters;
+entity Item { id: identity; done: bool = false; action finish() = { done' = true; } }
 system Child(items: Store<Item>) {
-  command finish() { choose i: Item where true { i.finish() } }
+  command finish() = { choose i: Item where true { i.finish(); } }
 }
 program Root(items: Store<Item>) {
-  let child = Child { items: items }
-  proc run(permit: bool) requires permit { finish = child.finish() }
+  let child = Child { items: items };
+  proc run(permit: bool) when permit { finish = child.finish(); }
 }
 verify reachable [depth: 2] {
-  assume { store items: Item[1] let root = Root { items: items } proc root.run[0..1] }
-  assert always all i: Item | not i.done
+  assume { store items: Item[1]; let root = Root { items: items }; proc root.run[0..1]; }
+  assert always all i: Item | not i.done;
 }
 ";
 
@@ -225,8 +226,7 @@ fn proc_boolean_parameter_is_resolved_and_guarded() {
             verify_source(PARAMETER_WORKFLOW, solver)["reachable"],
             "counterexample"
         );
-        let blocked =
-            PARAMETER_WORKFLOW.replace("requires permit", "requires permit and not permit");
+        let blocked = PARAMETER_WORKFLOW.replace("when permit", "when permit and not permit");
         assert_eq!(verify_source(&blocked, solver)["reachable"], "checked");
     }
 }
@@ -235,12 +235,12 @@ fn proc_boolean_parameter_is_resolved_and_guarded() {
 fn proc_entity_parameter_is_resolved_and_passed_to_command() {
     let source = PARAMETER_WORKFLOW
         .replace(
-            "command finish() { choose i: Item where true { i.finish() } }",
-            "command finish(i: Item) { i.finish() }",
+            "command finish() = { choose i: Item where true { i.finish(); } }",
+            "command finish(i: Item) = { i.finish(); }",
         )
         .replace(
-            "proc run(permit: bool) requires permit { finish = child.finish() }",
-            "proc run(i: Item) { finish = child.finish(i) }",
+            "proc run(permit: bool) when permit { finish = child.finish(); }",
+            "proc run(i: Item) { finish = child.finish(i); }",
         );
     for solver in ["z3", "cvc5"] {
         assert_eq!(
@@ -253,10 +253,10 @@ fn proc_entity_parameter_is_resolved_and_passed_to_command() {
 #[test]
 fn proc_direct_primed_entity_update_matches_action_update_and_frames_other_fields() {
     let source = PARAMETER_WORKFLOW
-        .replace("proc run(permit: bool) requires permit", "proc run()")
+        .replace("proc run(permit: bool) when permit", "proc run()")
         .replace(
             "done: bool = false",
-            "done: bool = false untouched: int = 7",
+            "done: bool = false; untouched: int = 7",
         )
         .replace("i.finish()", "i.done' = true");
     for solver in ["z3", "cvc5"] {
@@ -284,9 +284,9 @@ fn proc_mixed_direct_updates_and_calls_preserve_order_atomicity_and_frames() {
         );
         let frame = source.replace("not (i.x == 3 and i.y == 3)", "i.fixed == 7");
         assert_eq!(verify_source(&frame, solver)["reachable"], "checked");
-        let blocked = source.replace("requires x == 2 and y == 1", "requires x == 1");
+        let blocked = source.replace("when x == 2 and y == 1", "when x == 1");
         assert_eq!(verify_source(&blocked, solver)["reachable"], "checked");
-        let wrong = source.replace("i.y' = i.x\n  }", "i.y' = 0\n  }");
+        let wrong = source.replace("i.y' = i.x;\n  }", "i.y' = 0;\n  }");
         assert_ne!(wrong, source);
         assert_eq!(verify_source(&wrong, solver)["reachable"], "checked");
         let forall = source.replace("choose i: Item where i.x == 1", "for i: Item");
@@ -299,7 +299,7 @@ fn proc_mixed_direct_updates_and_calls_preserve_order_atomicity_and_frames() {
                 "choose i: Item where i.x == 1",
                 "for outer: Item { choose i: Item where i.x == 1",
             )
-            .replace("i.y' = i.x\n  }", "i.y' = i.x\n  } }");
+            .replace("i.y' = i.x;\n  }", "i.y' = i.x;\n  } }");
         assert_eq!(
             verify_source(&nested, solver)["reachable"],
             "counterexample"
@@ -328,12 +328,12 @@ fn proc_mixed_nested_and_cross_receiver_operations_replay_exactly() {
     let base =
         include_str!("../../abide-verify/tests/fixtures/adversarial/mixed_entity_updates.ab");
     for operation in [
-        "for j: Item { j.advance() }",
-        "choose j: Item where j.x == 2 { j.advance() }",
-        "choose j: Item where j.x == 2 { i.advance() }",
-        "choose j: Item where j.x == 2 { j.x' = j.x + 1 }",
+        "for j: Item { j.advance(); }",
+        "choose j: Item where j.x == 2 { j.advance(); }",
+        "choose j: Item where j.x == 2 { i.advance(); }",
+        "choose j: Item where j.x == 2 { j.x' = j.x + 1; }",
     ] {
-        let source = base.replace("i.advance()", operation);
+        let source = base.replace("i.advance();", operation);
         for solver in ["z3", "cvc5"] {
             let report = verify_source_report(&source, solver);
             assert_eq!(
@@ -353,8 +353,10 @@ fn proc_mixed_nested_and_cross_receiver_operations_replay_exactly() {
                 "checked"
             );
             assert_eq!(
-                verify_source(&source.replace("i.y' = i.x\n  }", "i.y' = 0\n  }"), solver)
-                    ["reachable"],
+                verify_source(
+                    &source.replace("i.y' = i.x;\n  }", "i.y' = 0;\n  }"),
+                    solver
+                )["reachable"],
                 "checked"
             );
         }
@@ -364,10 +366,11 @@ fn proc_mixed_nested_and_cross_receiver_operations_replay_exactly() {
 #[test]
 fn proc_mixed_updates_preserve_each_fsm_edge() {
     let source = PARAMETER_WORKFLOW
-        .replace("proc run(permit: bool) requires permit", "proc run()")
-        .replace("entity Item { id: identity done: bool = false action finish() { done' = true } }",
-            "enum Phase = New | Ready | Done\nentity Item { phase: Phase = @New fsm phase { @New -> @Ready @Ready -> @Done @Done -> } action finish() { phase' = @Done } }")
-        .replace("i.finish()", "i.phase' = @Ready i.finish()")
+        .replace("proc run(permit: bool) when permit", "proc run()")
+        .replace("entity Item { id: identity; done: bool = false; action finish() = { done' = true; } }",
+            r"enum Phase = New | Ready | Done;
+entity Item { phase: Phase = @New; fsm phase { @New -> @Ready; @Ready -> @Done; @Done ->; } action finish() = { phase' = @Done; } }")
+        .replace("i.finish()", "i.phase' = @Ready; i.finish()")
         .replace("not i.done", "i.phase != @Done");
     for solver in ["z3", "cvc5"] {
         let report = verify_source_report(&source, solver);
@@ -383,20 +386,20 @@ fn proc_mixed_updates_preserve_each_fsm_edge() {
 
 #[test]
 fn proc_nested_direct_update_survives_inactive_foreign_iteration() {
-    let source = r"module NestedUpdates
-entity Outer { id: identity }
-entity Item { id: identity done: bool = false action finish() { done' = true } }
+    let source = r"module NestedUpdates;
+entity Outer { id: identity; }
+entity Item { id: identity; done: bool = false; action finish() = { done' = true; } }
 system Child(outer: Store<Outer>, items: Store<Item>) {
- command finish() { for o: Outer { choose i: Item where true { i.done' = true } } }
+ command finish() = { for o: Outer { choose i: Item where true { i.done' = true; } } }
 }
 program Root(outer: Store<Outer>, items: Store<Item>) {
- let child = Child { outer: outer, items: items }
- proc run() { finish = child.finish() }
+ let child = Child { outer: outer, items: items };
+ proc run() { finish = child.finish(); }
 }
 verify reachable [depth: 2] {
- assume { store outer: Outer[1..2] store items: Item[1]
-   let root = Root { outer: outer, items: items } proc root.run[0..1] }
- assert always all i: Item | not i.done
+ assume { store outer: Outer[1..2]; store items: Item[1];
+   let root = Root { outer: outer, items: items }; proc root.run[0..1]; }
+ assert always all i: Item | not i.done;
 }";
     for solver in ["z3", "cvc5"] {
         let empty = source.replace("Outer[1..2]", "Outer[0..2]");
@@ -458,14 +461,14 @@ fn proc_mixed_iteration_accumulates_and_frames_inactive_members() {
         include_str!("../../abide-verify/tests/fixtures/adversarial/mixed_nested_receivers.ab");
     let start = base.find("    let answer = Worker::compute(item)").unwrap();
     let end = base[start..].find("\n  } }").unwrap() + start;
-    let source = format!("{}    for counter: Counter {{ item.x' = item.x + 1 counter.value' = item.x }}\n    item.y' = item.x{}", &base[..start], &base[end..]);
+    let source = format!("{}    for counter: Counter {{ item.x' = item.x + 1; counter.value' = item.x; }}\n    item.y' = item.x;{}", &base[..start], &base[end..]);
     for solver in ["z3", "cvc5"] {
         for (capacity, total) in [("0..2", 2), ("1..2", 3), ("2", 4)] {
             let start = source.find("  assert always not").unwrap();
             let end = source[start..].find("\n}").unwrap() + start;
             let expected = format!("item.x == {total} and item.y == {total}");
             let source = format!(
-                "{}  assert always not (exists item: Item | {expected}){}",
+                "{}  assert always not (exists item: Item | {expected});{}",
                 &source[..start],
                 &source[end..]
             )
@@ -496,7 +499,7 @@ fn proc_mixed_iteration_accumulates_and_frames_inactive_members() {
 #[test]
 fn proc_mixed_typed_receiver_updates_and_post_call_returns() {
     let source = include_str!("../../abide-verify/tests/fixtures/adversarial/mixed_nested_receivers.ab")
-        .replace("    choose counter: Counter where counter.value == 0", "    item.x' = item.x\n    item.y' = 9\n    choose counter: Counter where counter.value == 0")
+        .replace("    choose counter: Counter where counter.value == 0", "    item.x' = item.x;\n    item.y' = 9;\n    choose counter: Counter where counter.value == 0")
         .replace("return item.x + 1", "return item.y - 6");
     for solver in ["z3", "cvc5"] {
         let report = verify_source_report(&source, solver);
@@ -525,20 +528,20 @@ fn proc_mixed_calls_preserve_system_state_and_command_ownership() {
         include_str!("../../abide-verify/tests/fixtures/adversarial/mixed_nested_receivers.ab")
             .replace(
                 "  command compute(item: Item)",
-                "  visits: int = 0\n  command compute(item: Item)",
+                "  visits: int = 0;\n  command compute(item: Item)",
             )
             .replace(
                 "    choose counter: Counter where counter.value == 0",
-                "    visits' = visits + 1\n    choose counter: Counter where counter.value == 0",
+                "    visits' = visits + 1;\n    choose counter: Counter where counter.value == 0",
             )
             .replace("return item.x + 1", "return visits + 2")
             .replace(
                 "  command finish()",
-                "  completed: int = 0\n  command finish()",
+                "  completed: int = 0;\n  command finish()",
             )
             .replace(
-                "    item.y' = answer",
-                "    item.y' = answer\n    completed' = completed + 1",
+                "    item.y' = answer;",
+                "    item.y' = answer;\n    completed' = completed + 1;",
             )
             .replace("compute", "finish")
             .replace(
@@ -573,15 +576,17 @@ fn proc_mixed_calls_preserve_system_state_and_command_ownership() {
 fn proc_mixed_matches_retain_both_external_outcomes() {
     let base =
         include_str!("../../abide-verify/tests/fixtures/adversarial/mixed_nested_receivers.ab");
-    let source = format!("enum Decision = Yes | No
-extern Gateway {{ command decide(code: int) -> Decision may decide {{ return @Yes return @No }} }}\n{base}")
-        .replace("system Child(items: Store<Item>, counters: Store<Counter>) {", "system Child(items: Store<Item>, counters: Store<Counter>) {\n dep Gateway")
-        .replace("    item.y' = answer", "    let permit = Gateway::decide(item.x)\n    match permit { Yes => { item.y' = answer } No => { item.y' = 5 } }");
+    let source = format!(r"enum Decision = Yes | No;
+extern Gateway {{ command decide(code: int) -> Decision; may decide {{ return @Yes; return @No; }} }}
+{base}")
+        .replace("system Child(items: Store<Item>, counters: Store<Counter>) {", r"system Child(items: Store<Item>, counters: Store<Counter>) {
+ dep Gateway;")
+        .replace("    item.y' = answer;", "    let permit = Gateway::decide(item.x);\n    match permit { Yes => { item.y' = answer; } No => { item.y' = 5; } }");
     for solver in ["z3", "cvc5"] {
         for source in [
             source.clone(),
             source.replace(
-                "let permit = Gateway::decide(item.x)\n    match permit",
+                "let permit = Gateway::decide(item.x);\n    match permit",
                 "match Gateway::decide(item.x)",
             ),
         ] {
@@ -612,7 +617,7 @@ fn proc_mixed_iteration_captures_membership_before_allocation() {
         include_str!("../../abide-verify/tests/fixtures/adversarial/mixed_nested_receivers.ab");
     let start = base.find("    let answer = Worker::compute(item)").unwrap();
     let end = base[start..].find("\n  } }").unwrap() + start;
-    let source = format!("{}    for counter: Counter {{\n      create Counter {{ value = (counter.value + item.x) }}\n      item.x' = item.x + 1\n    }}\n    item.y' = item.x{}", &base[..start], &base[end..])
+    let source = format!("{}    for counter: Counter {{\n      create Counter {{ value = (counter.value + item.x); }}\n      item.x' = item.x + 1;\n    }}\n    item.y' = item.x;{}", &base[..start], &base[end..])
         .replace("Counter[1]", "Counter[1..2]").replace("counter.value == 4", "counter.value == 2");
     for solver in ["z3", "cvc5"] {
         let report = verify_source_report(&source, solver);
@@ -643,16 +648,22 @@ fn proc_mixed_fairness_uses_complete_operation_enabledness() {
     // System derived metadata keeps this regression on the SMT route; finite
     // explicit graph closure has an independent enabledness implementation.
     let system = base[..base.find("program Root").unwrap()]
-        .replace("i.advance()", "for j: Item { j.advance() }")
+        .replace("i.advance();", "for j: Item { j.advance(); }")
         .replace(
             "system Child(items: Store<Item>) {",
-            "system Child(items: Store<Item>) { derived marker = true",
+            "system Child(items: Store<Item>) { derived marker = true;",
         );
-    let source = format!("{system}\nverify liveness [depth: 3] {{\n assume {{ store items: Item[1] let child = Child {{ items: items }} fair Child::finish stutter }}\n assert eventually (exists i: Item | i.x == 3 and i.y == 3)\n}}");
+    let source = format!(
+        r"{system}
+verify liveness [depth: 3] {{
+ assume {{ store items: Item[1]; let child = Child {{ items: items }}; fair Child::finish; stutter; }}
+ assert eventually (exists i: Item | i.x == 3 and i.y == 3);
+}}"
+    );
     for solver in ["z3", "cvc5"] {
         for fairness in ["fair Child::finish", "strong fair Child::finish"] {
             let source = source.replace("fair Child::finish", fairness);
-            let blocked = source.replace("requires x == 2 and y == 1", "requires x == 1");
+            let blocked = source.replace("when x == 2 and y == 1", "when x == 1");
             let report = verify_source_report(&blocked, solver);
             assert_eq!(
                 verdicts(&report)["liveness"],
@@ -662,18 +673,18 @@ fn proc_mixed_fairness_uses_complete_operation_enabledness() {
             assert_eq!(verify_source(&source, solver)["liveness"], "checked");
         }
         assert_eq!(
-            verify_source(&source.replace("fair Child::finish", ""), solver)["liveness"],
+            verify_source(&source.replace("fair Child::finish;", ""), solver)["liveness"],
             "liveness_violation"
         );
         assert_eq!(
             verify_source(&source.replace("Item[1]", "Item[0]"), solver)["liveness"],
             "liveness_violation"
         );
-        let direct = source.replace("for j: Item { j.advance() }", "i.advance()");
+        let direct = source.replace("for j: Item { j.advance(); }", "i.advance();");
         assert_eq!(verify_source(&direct, solver)["liveness"], "checked");
         assert_eq!(
             verify_source(
-                &direct.replace("requires x == 2 and y == 1", "requires x == 1"),
+                &direct.replace("when x == 2 and y == 1", "when x == 1"),
                 solver
             )["liveness"],
             "liveness_violation"
@@ -685,8 +696,11 @@ fn proc_mixed_fairness_uses_complete_operation_enabledness() {
 fn proc_mixed_commands_do_not_implicitly_forward_bare_call_returns() {
     let base =
         include_str!("../../abide-verify/tests/fixtures/adversarial/mixed_nested_receivers.ab");
-    let source = format!("system Oracle {{ command value() -> int {{ return 3 }} }}\n{base}")
-        .replace("return item.x + 1", "Oracle::value()");
+    let source = format!(
+        r"system Oracle {{ command value() -> int = {{ return 3; }} }}
+{base}"
+    )
+    .replace("return item.x + 1", "Oracle::value()");
     for solver in ["z3", "cvc5"] {
         let report = verify_source_report(&source, solver);
         assert_eq!(

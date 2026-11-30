@@ -1,8 +1,8 @@
-module RecursionStress
+module RecursionStress;
 
 // ── Match with enum constructor patterns ────────────────────────────
 
-enum Op = Add | Negate
+enum Op = Add | Negate;
 
 fn eval(op: Op, n: int, acc: int): int
   requires n >= 0
@@ -78,8 +78,8 @@ fn chain_let(n: int): int
   if n == 0 {
     0
   } else {
-    var a = n
-    var b = a - 1
+    var a = n;
+    var b = a - 1;
     chain_let(b)
   }
 }

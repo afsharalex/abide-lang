@@ -4,129 +4,129 @@ module Auth;
 // Demonstrates: shared entity reuse, multiple systems operating
 // on the same entity, cross-system calls, temporal properties
 
-enum UserStatus = active | suspended | locked | deleted
-enum Role = admin | member | guest
-enum SessionStatus = valid | expired | revoked
+enum UserStatus = active | suspended | locked | deleted;
+enum Role = admin | member | guest;
+enum SessionStatus = valid | expired | revoked;
 
 entity User {
-  identity id
-  email: string
-  status: UserStatus = @active
-  role: Role = @member
-  failed_attempts: int
+  identity id;
+  email: string;
+  status: UserStatus = @active;
+  role: Role = @member;
+  failed_attempts: int;
 
   action activate()
-    requires status == @suspended {
-    status' = @active
-    failed_attempts' = 0
+    when status == @suspended = {
+    status' = @active;
+    failed_attempts' = 0;
   }
 
   action suspend()
-    requires status == @active {
-    status' = @suspended
+    when status == @active = {
+    status' = @suspended;
   }
 
   action lock()
-    requires status == @active
-    requires failed_attempts >= 5 {
-    status' = @locked
+    when status == @active
+    when failed_attempts >= 5 = {
+    status' = @locked;
   }
 
   action delete()
-    requires status == @suspended {
-    status' = @deleted
+    when status == @suspended = {
+    status' = @deleted;
   }
 
   action record_failure()
-    requires status == @active {
-    failed_attempts' = failed_attempts + 1
+    when status == @active = {
+    failed_attempts' = failed_attempts + 1;
   }
 
   action reset_failures()
-    requires status == @active {
-    failed_attempts' = 0
+    when status == @active = {
+    failed_attempts' = 0;
   }
 }
 
 entity Session {
-  identity id
-  user_id: identity
-  status: SessionStatus = @valid
+  identity id;
+  user_id: identity;
+  status: SessionStatus = @valid;
 
   action expire()
-    requires status == @valid {
-    status' = @expired
+    when status == @valid = {
+    status' = @expired;
   }
 
   action revoke()
-    requires status == @valid {
-    status' = @revoked
+    when status == @valid = {
+    status' = @revoked;
   }
 }
 
 system Auth(users: Store<User>, sessions: Store<Session>) {
 
   command login(user_id: identity)
-    requires exists u: User in users | u.id == user_id and u.status == @active {
+    when exists u: User in users | u.id == user_id and u.status == @active = {
     choose u: User where u.id == user_id {
-      u.reset_failures()
+      u.reset_failures();
     }
     create Session {
-      user_id = user_id
-      status = @valid
+      user_id = user_id;
+      status = @valid;
     }
   }
 
   command login_failed(user_id: identity)
-    requires exists u: User in users | u.id == user_id and u.status == @active {
+    when exists u: User in users | u.id == user_id and u.status == @active = {
     choose u: User where u.id == user_id {
-      u.record_failure()
+      u.record_failure();
     }
   }
 
   command auto_lock(user_id: identity)
-    requires exists u: User in users |
+    when exists u: User in users |
       u.id == user_id and
       u.status == @active and
-      u.failed_attempts >= 5 {
+      u.failed_attempts >= 5 = {
     choose u: User where u.id == user_id {
-      u.lock()
+      u.lock();
     }
     // Revoke all active sessions for locked user
     for s: Session {
-      s.revoke()
+      s.revoke();
     }
   }
 
   command logout(session_id: identity)
-    requires exists s: Session in sessions | s.id == session_id and s.status == @valid {
+    when exists s: Session in sessions | s.id == session_id and s.status == @valid = {
     choose s: Session where s.id == session_id {
-      s.expire()
+      s.expire();
     }
   }
 
   command suspend_user(user_id: identity)
-    requires exists u: User in users | u.id == user_id and u.status == @active {
+    when exists u: User in users | u.id == user_id and u.status == @active = {
     choose u: User where u.id == user_id {
-      u.suspend()
+      u.suspend();
     }
     for s: Session {
-      s.revoke()
+      s.revoke();
     }
   }
 }
 
 // Predicates
-pred user_active(u: User) = u.status == @active
-pred session_valid(s: Session) = s.status == @valid
+pred user_active(u: User) = u.status == @active;
+pred session_valid(s: Session) = s.status == @valid;
 
 // Properties
 prop no_locked_sessions for Auth =
   always all s: Session | all u: User |
-    u.status == @locked and s.user_id == u.id implies s.status != @valid
+    u.status == @locked and s.user_id == u.id implies s.status != @valid;
 
 prop deleted_is_final for Auth =
-  always all u: User | u.status == @deleted implies always u.status == @deleted
+  always all u: User | u.status == @deleted implies always u.status == @deleted;
 
 // Bounded checks
 //
@@ -135,14 +135,14 @@ prop deleted_is_final for Auth =
 // valid through the bound while the verifier checks the property.
 verify auth_safety {
   assume {
-    stutter
-    store users: User[0..10]
-    store sessions: Session[0..10]
-    let auth = Auth { users: users, sessions: sessions }
+    stutter;
+    store users: User[0..10];
+    store sessions: Session[0..10];
+    let auth = Auth { users: users, sessions: sessions };
   }
-  assert no_locked_sessions
-  assert deleted_is_final
-  assert always all u: User | u.failed_attempts >= 0
+  assert no_locked_sessions;
+  assert deleted_is_final;
+  assert always all u: User | u.failed_attempts >= 0;
 }
 
 // Unbounded proof
@@ -151,23 +151,23 @@ theorem lockout_correctness for Auth
   invariant all u: User | u.status == @locked implies u.failed_attempts >= 5 {
   show always all u: User |
     u.failed_attempts >= 5 and u.status == @active implies
-      eventually u.status == @locked
+      eventually u.status == @locked;
 }
 
 // Scenario
 scene lockout_after_5_failures {
   given {
-    store users: User[0..2]
-    store sessions: Session[0..2]
-    let auth = Auth { users: users, sessions: sessions }
-    let u = one User in users where u.status == @active and u.failed_attempts == 0
+    store users: User[0..2];
+    store sessions: Session[0..2];
+    let auth = Auth { users: users, sessions: sessions };
+    let u = one User in users where u.status == @active and u.failed_attempts == 0;
   }
   when {
-    let auth_login_failed = auth.login_failed(u.id){5}
-    let auth_auto_lock = auth.auto_lock(u.id)
-    assume auth_login_failed -> auth_auto_lock
+    let auth_login_failed = auth.login_failed(u.id){5};
+    let auth_auto_lock = auth.auto_lock(u.id);
+    assume auth_login_failed -> auth_auto_lock;
   }
   then {
-    assert u.status == @locked
+    assert u.status == @locked;
   }
 }

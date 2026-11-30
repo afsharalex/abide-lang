@@ -29,6 +29,71 @@ use crate::messages;
 pub fn check(env: &Env) -> (ElabResult, Vec<ElabError>) {
     let mut errors = Vec::new();
 
+    // These categories are represented end-to-end before their execution route
+    // is enabled. Never reinterpret a process or filter a caller obligation.
+    let mut operation = |kind, preconditions: &[EExpr], span, name: &str| {
+        let message = if kind == abide_core::operation::OperationBodyKind::Process {
+            Some("interleavable process bodies are not yet supported; use `= { ... }` only for an intentionally atomic operation")
+        } else if !preconditions.is_empty() {
+            Some("operation caller contracts (`requires`) are not yet supported; use `when` only for behavioral enabledness")
+        } else {
+            None
+        };
+        if let Some(message) = message {
+            let mut error = ElabError::new(ErrorKind::InvalidScope, message, name);
+            error.span = span;
+            errors.push(error);
+        }
+    };
+    for entity in env.entities.values() {
+        for action in &entity.actions {
+            operation(
+                action.body_kind,
+                &action.preconditions,
+                action.span,
+                &action.name,
+            );
+        }
+    }
+    for system in env.systems.values() {
+        for action in &system.actions {
+            operation(
+                action.body_kind,
+                &action.preconditions,
+                action.span,
+                &action.name,
+            );
+        }
+        for command in &system.commands {
+            operation(
+                command.body_kind,
+                &command.preconditions,
+                command.span,
+                &command.name,
+            );
+        }
+    }
+    for interface in env.interfaces.values() {
+        for command in &interface.commands {
+            operation(
+                command.body_kind,
+                &command.preconditions,
+                command.span,
+                &command.name,
+            );
+        }
+    }
+    for ext in env.externs.values() {
+        for command in &ext.commands {
+            operation(
+                command.body_kind,
+                &command.preconditions,
+                command.span,
+                &command.name,
+            );
+        }
+    }
+
     // Build comprehensive list of known names for "did you mean?" suggestions.
     // Includes type names, constructors, entity names, pred/fn/const names.
     let mut all_known_names: Vec<String> = Vec::new();

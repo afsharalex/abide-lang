@@ -1,6 +1,6 @@
 # Grammar and parser coverage
 
-**Edition 0, draft 1 — 27 November 2026.** Companion to the
+**Draft 2 — 29 November 2026.** Companion to the
 [language definition](language-definition.md). This is a checked transcription
 of the lexical classes, module/value/entity declarations, type grammar and expression
 binding powers. It is **not yet a standalone grammar for every declaration and expression**.
@@ -72,11 +72,11 @@ diagnostics; a recovered error node is not an accepted declaration.
 ## Modules and constants
 
 ```text
-ModuleDecl  = "module" Name ";"?
-IncludeDecl = "include" string-token
-UseDecl     = "use" Name "::" ("*" | "{" list(UseItem) "}" | UseItem)
+ModuleDecl  = "module" Name ";"
+IncludeDecl = "include" string-token ";"
+UseDecl     = "use" Name "::" ("*" | "{" list(UseItem) "}" | UseItem) ";"
 UseItem     = Name ("as" Name)?
-ConstDecl   = "const" Name "=" Expr
+ConstDecl   = "const" Name "=" Expr ";"
 ```
 
 Wildcard imports are supported: `use Commerce::*` imports the module names.
@@ -90,13 +90,13 @@ name; this production does not introduce nested module paths.
 ## Type declarations and references
 
 ```text
-EnumDecl    = "enum" Name ("<" list(Name) ">")? "=" Variant ("|" Variant)*
+EnumDecl    = "enum" Name ("<" list(Name) ">")? "=" Variant ("|" Variant)* ";"
 Variant     = Name ("{" list(RecField) "}"
                  | "(" list(TypeRef) ")"
                  | "<" list(TypeRef) ">")?
 StructDecl  = "struct" Name "{" list(RecField) "}"
-AliasDecl   = "type" Name "=" TypeRef
-NewtypeDecl = "type" Name "(" TypeRef ")"
+AliasDecl   = "type" Name "=" TypeRef ";"
+NewtypeDecl = "type" Name "(" TypeRef ")" ";"
 RecField    = Name ":" TypeRef
 
 TypeRef     = TypeAtom ("->" TypeRef)?
@@ -127,7 +127,7 @@ uses `ensures` to specify return-value contracts.
 
 ```text
 FnDecl    = "fn" Name "(" list(Param) ")" ":" ReturnType Contract*
-            ("=" Expr | Block)
+            ("=" Expr ";" | Block)
 Param     = Name ":" TypeRef
 Contract  = "requires" Expr | "ensures" Expr | "invariant" Expr
           | "decreases" ("*" | Expr ("," Expr)*)
@@ -143,18 +143,19 @@ semantics question; for example, a wildcard decrease is not proof of termination
 EntityDecl = "entity" Name "{" EntityItem* "}"
 EntityItem = IdentityField | FieldDecl | EntityAction
            | DerivedDecl | InvariantDecl | FsmDecl
-IdentityField = "identity" Name
-FieldDecl  = Name ":" TypeRef FieldDefault?
+IdentityField = "identity" Name ";"
+FieldDecl  = Name ":" TypeRef FieldDefault? ";"
 FieldDefault = "=" Expr | "where" Expr
              | "in" "{" Expr ("," Expr)* ","? "}"
-DerivedDecl = "derived" Name "=" Expr
+DerivedDecl = "derived" Name "=" Expr ";"
 InvariantDecl = "invariant" Name "{" Expr "}"
 EntityAction = "action" Name ("[" list(ActionParam) "]")?
-               "(" list(ActionParam) ")" Contract* "{" ActionBody "}"
+               "(" list(ActionParam) ")" OperationClause* "="? "{" ActionBody "}"
 ActionParam = "mut"? Name ":" TypeRef
-ActionBody = (";"* Expr)* ";"*
+OperationClause = "when" Expr | Contract
+ActionBody = (Expr ";" | CompleteControlBlock)*
 FsmDecl    = "fsm" Name "{" FsmRow* "}"
-FsmRow     = "@" Name "->" ("@" Name ("|" "@" Name)*)?
+FsmRow     = "@" Name "->" ("@" Name ("|" "@" Name)*)? ";"
 ```
 
 The entity-item dispatcher enters an ordinary field only on an identifier token.
@@ -177,22 +178,20 @@ FSM semantics. A structural invariant declaration takes no parameter list.
 StoreParam = Name ":" ("Store" | "store") "<" Name ">" StoreBounds?
 SystemDecl = "system" Name ("(" list(StoreParam) ")")?
              ("implements" Name)? "{" SystemItem* "}"
-SystemItem = "dep" Name | SystemCommand | SystemAction | QueryDecl
+SystemItem = "dep" Name ";" | SystemCommand | SystemAction | QueryDecl
            | PredDecl | ProcDecl | FsmDecl | DerivedDecl | InvariantDecl | FieldDecl
 CommandSig = "command" Name "(" list(ActionParam) ")" ("->" ReturnType)?
-SystemCommand = CommandSig CommandBody?
-SystemAction = "action" Name "(" list(ActionParam) ")" CommandBody
-CommandBody = SystemContract* "{" (";"* EventItem)* ";"*
-              ("return" Expr ";"*)? "}"
-SystemContract = Contract other than an "ensures" clause
-QueryDecl = "query" Name "(" list(ActionParam) ")" "=" Expr
+SystemCommand = CommandSig OperationClause* (CommandBody | ";")
+SystemAction = "action" Name "(" list(ActionParam) ")" OperationClause* CommandBody
+CommandBody = "="? "{" EventItem* ("return" Expr? ";")? "}"
+QueryDecl = "query" Name "(" list(ActionParam) ")" "=" Expr ";"
 
-InterfaceDecl = "interface" Name "{" (CommandSig | QuerySig)* "}"
-QuerySig = "query" Name "(" list(ActionParam) ")" "->" TypeRef
+InterfaceDecl = "interface" Name "{" (CommandSig OperationClause* ";" | QuerySig)* "}"
+QuerySig = "query" Name "(" list(ActionParam) ")" "->" TypeRef ";"
 ExternDecl = "extern" Name ("implements" Name)? "{" ExternItem* "}"
-ExternItem = CommandSig | MayDecl | ExternAssume
-MayDecl = "may" Name "{" (";"* "return" Expr)* ";"* "}"
-ExternAssume = "assume" "{" (";"* ExternAssumeItem)* ";"* "}"
+ExternItem = CommandSig OperationClause* ";" | MayDecl | ExternAssume
+MayDecl = "may" Name "{" ("return" Expr ";")* "}"
+ExternAssume = "assume" "{" (ExternAssumeItem ";")* "}"
 ExternAssumeItem = "fair" EventPath | "strong" "fair" EventPath | Expr
 ```
 
@@ -201,38 +200,45 @@ type parameters. The system-body dispatcher rejects `use`, `uses`, and fairness
 declarations. Ordinary system fields start with an identifier followed by `:`;
 there is no entity-style owning `identity id` branch in this dispatcher.
 
-A system command may parse as a signature without a body; this is not itself a
-specification of its operational meaning. If contracts are present a body is
-required, and `ensures` is explicitly rejected in command/action bodies. The
-shared contract parser can accept other contract forms whose semantic
-admissibility is checked later. A system action always requires a body.
-Interfaces and extern command declarations consume signatures, not bodies.
-A command body's optional return must be final.
+A bodyless command signature denotes an abstract atomic operation. Operation
+headers parse repeated `when` and `requires` clauses separately, with no clause
+terminators. `when` is availability; `requires` is a caller contract. Caller
+contract execution is not implemented yet and is diagnosed, never treated as a
+guard. Guards on bodyless declarations are likewise diagnosed until supported.
+System operation `ensures`, `invariant` and `decreases` clauses are not currently
+supported; entity actions retain their existing `ensures` support.
+
+`= { ... }` marks an atomic body. A plain `{ ... }` marks a process body, whose
+execution is currently rejected explicitly. No compatibility interpretation of
+old plain atomic bodies remains. Interface and extern declarations have no
+bodies. A command body's optional return must be final.
 
 `EventItem` dispatches `choose`, `for`, `create`, call-result `let`, and event
 `match` to dedicated productions in `system.rs`; other accepted items use `Expr`.
 It explicitly rejects `given`, `then` and `assert` at the start of an item. A
 call-result `let` in this context is not the general pure-function `let` grammar.
-These nested productions remain delegated in this edition. Likewise, extern
+Simple event expressions and call-result bindings require `;`; complete
+`choose`, `for`, `create` and event `match` blocks do not. Creation fields use
+`name = value;`. These nested productions remain delegated. Likewise, extern
 assumption prefixes take precedence over their expression alternative; this
 production does not import verify setup declarations.
 
 ## Verification and proof declarations
 
 ```text
-PredDecl = "pred" Name "(" list(ActionParam) ")" "=" Expr
-PropDecl = "prop" Name ("for" Name ("," Name)*)? "=" Expr
+PredDecl = "pred" Name "(" list(ActionParam) ")" "=" Expr ";"
+PropDecl = "prop" Name ("for" Name ("," Name)*)? "=" Expr ";"
 VerifyDecl = "verify" Name ("[" "depth" ":" integer-token "]")?
-             "{" AssumeBlock? ("assert" Expr)* "}"
-TheoremDecl = "theorem" Name "=" Expr ("by" string-token)?
+             "{" AssumeBlock? ("assert" Expr ";")* "}"
+TheoremDecl = "theorem" Name "=" Expr ("by" string-token)? ";"
             | "theorem" Name "for" Name ("," Name)*
               ("invariant" Expr)* "{" AssumeBlock? TheoremItem* "}"
-TheoremItem = "show" Expr | "by" LemmaPath ("," LemmaPath)*
+TheoremItem = ("show" Expr | "by" LemmaPath ("," LemmaPath)*) ";"
 LemmaPath  = Name ("::" Name)*
-LemmaDecl  = "lemma" Name "{" AssumeBlock? Expr* "}"
-AxiomDecl  = "axiom" Name "=" Expr ("by" string-token)?
+LemmaDecl  = "lemma" Name "{" AssumeBlock? (Expr ";")* "}"
+AxiomDecl  = "axiom" Name "=" Expr ("by" string-token)? ";"
 
-AssumeBlock = "assume" "{" (";"* AssumeItem)* ";"* "}"
+AssumeBlock = "assume" "{" (AssumeItem ";")* "}"
 AssumeItem = "fair" EventPath | "strong" "fair" EventPath
            | "stutter" | "no" "stutter"
            | StoreDecl | ProcBound | SystemBinding | ActivateDecl | Expr
@@ -264,8 +270,28 @@ Legacy `verify name for System[...]` is rejected with a migration diagnostic.
 The theorem block form uses `show`, not `assert`; file-based `by` belongs to the
 expression form, while block `by` takes lemma names. These productions do not
 require a nonempty assertion/proof body by syntax alone; meaningfulness and
-verification obligations belong to later phases. There are no implicit semicolon
-separators between verify assertions or theorem items in these productions.
+verification obligations belong to later phases. Every simple assertion, assumption, show item and lemma reference requires
+its explicit `;`. QA statements retain their separate grammar.
+
+## Statement termination and value blocks
+
+`;` is mandatory for simple declarations, entity/system fields, simple body
+statements, FSM rows, setup items, assertions, assumptions and explicit returns.
+Newlines have no terminating meaning. An empty `;` or doubled `;;` is rejected.
+Complete declarations/control blocks have no trailing `;`. Comma-separated record
+fields, constructor arguments and record literals keep their existing separators.
+Header contract/guard clauses have no terminator.
+
+An initializer still belongs to its enclosing statement: `var x = Point { x: 1 };`
+and `var x = if flag { 1 } else { 2 };` both need the final `;`.
+A final value expression in a value-producing function block may omit `;`.
+`{ 7 }` produces seven; `{ 7; }` discards seven and produces unit.
+An empty block also produces unit. A standalone conditional used before another
+statement discards both branch values while retaining their effects and checks;
+a final exhaustive conditional can produce a value. Loop bodies and conditionals
+without an `else` are statement contexts. A terminal
+function `return 7;` is also accepted; early/nested function returns remain
+unsupported. Pure function internals create no system scheduling boundaries.
 
 ## Expression binding powers
 

@@ -5,10 +5,10 @@ A quick reference to syntax accepted by the current implementation.
 ## Modules
 
 ```abide
-module Commerce
-include "billing.ab"
-use Commerce::Order
-use Commerce::*
+module Commerce;
+include "billing.ab";
+use Commerce::Order;
+use Commerce::*;
 ```
 
 The intended namespace-alias form `use Commerce::* as C` makes `C::X` refer to
@@ -18,14 +18,14 @@ imports and selected-name aliases remain supported.
 ## Types
 
 ```abide
-enum OrderStatus = Pending | Paid | Shipped
+enum OrderStatus = Pending | Paid | Shipped;
 
 struct Address {
   street: string,
   city: string
 }
 
-type Positive = int { $ > 0 }
+type Positive = int { $ > 0 };
 ```
 
 ### Immutable record values
@@ -122,14 +122,14 @@ establish complete float support for unbounded proofs or collections.
 
 ```abide
 entity Order {
-  identity id
-  status: OrderStatus = @Pending
-  total: real = 0
+  identity id;
+  status: OrderStatus = @Pending;
+  total: real = 0;
 
   action mark_paid()
-    requires status == @Pending
-    requires total > 0 {
-    status' = @Paid
+    when status == @Pending
+    when total > 0 = {
+    status' = @Paid;
   }
 }
 ```
@@ -138,17 +138,17 @@ entity Order {
 
 ```abide
 system Commerce(orders: Store<Order>) {
-  command pay(order_id: identity) {
+  command pay(order_id: identity) = {
     choose order: Order where order.id == order_id and order.status == @Pending {
-      order.mark_paid()
+      order.mark_paid();
     }
   }
 
   query payable(order: Order) =
-    order.status == @Pending and order.total > 0
+    order.status == @Pending and order.total > 0;
 
   pred non_negative(order: Order) =
-    order.total >= 0
+    order.total >= 0;
 }
 ```
 
@@ -179,11 +179,11 @@ Notes:
 ```abide
 verify order_safety {
   assume {
-    store orders: Order[0..8]
-    let commerce = Commerce { orders: orders }
-    fair Commerce::pay
+    store orders: Order[0..8];
+    let commerce = Commerce { orders: orders };
+    fair Commerce::pay;
   }
-  assert always all o: Order | o.total >= 0
+  assert always all o: Order | o.total >= 0;
 }
 ```
 
@@ -191,13 +191,13 @@ verify order_safety {
 
 ```abide
 lemma positive_totals {
-  all o: Order | o.total >= 0
+  all o: Order | o.total >= 0;
 }
 
 theorem shipped_orders_have_value =
-  always all o: Order | o.status == @Shipped implies o.total > 0
+  always all o: Order | o.status == @Shipped implies o.total > 0;
 
-axiom external_fact = true by "proofs/external.agda"
+axiom external_fact = true by "proofs/external.agda";
 ```
 
 `by "..."` is a trusted proof-artifact reference. Abide records and reports the
@@ -209,15 +209,15 @@ references.
 
 ```abide
 extern Stripe {
-  command charge(order_id: int) -> Outcome
-  may charge { return @ok }
+  command charge(order_id: int) -> Outcome;
+  may charge { return @ok; }
 }
 
 system Billing(orders: Store<Order>) {
-  dep Stripe
+  dep Stripe;
 
-  command submit(order_id: identity) {
-    Stripe::charge(order_id)
+  command submit(order_id: identity) = {
+    Stripe::charge(order_id);
   }
 }
 ```
@@ -239,24 +239,24 @@ do not themselves count as repeated calls.
 
 ```abide
 interface PaymentProcessor {
-  command authorize(order_id: identity, amount: int) -> string
+  command authorize(order_id: identity, amount: int) -> string;
 }
 
 extern StripeGateway implements PaymentProcessor {
-  command authorize(order_id: identity, amount: int) -> string
+  command authorize(order_id: identity, amount: int) -> string;
 
   may authorize {
-    return "approved"
-    return "declined"
+    return "approved";
+    return "declined";
   }
 }
 
 system Checkout(orders: Store<Order>) {
-  dep StripeGateway
+  dep StripeGateway;
 
-  command checkout(order_id: identity) {
+  command checkout(order_id: identity) = {
     choose o: Order where o.id == order_id {
-      StripeGateway::authorize(o.id, o.total)
+      StripeGateway::authorize(o.id, o.total);
     }
   }
 }
@@ -281,16 +281,16 @@ offer declared interface names.
 ```abide
 scene successful_payment {
   given {
-    store orders: Order[1]
-    activate {o} in orders
-    let commerce = Commerce { orders: orders }
-    o.total == 25
+    store orders: Order[1];
+    activate {o} in orders;
+    let commerce = Commerce { orders: orders };
+    o.total == 25;
   }
   when {
-    commerce.pay(o)
+    commerce.pay(o);
   }
   then {
-    assert o.status == @Paid
+    assert o.status == @Paid;
   }
 }
 ```
@@ -342,17 +342,17 @@ explicitly or inferred from the source collection:
 
 ```abide
 proc release(editorial: Editorial) {
-  submit = editorial.submit_pending()
-  approve = editorial.approve_pending()
-  publish = editorial.publish_pending()
+  submit = editorial.submit_pending();
+  approve = editorial.approve_pending();
+  publish = editorial.publish_pending();
 
-  approve needs submit
-  publish needs approve
+  approve needs submit;
+  publish needs approve;
 }
 
 program Publishing(documents: Store<Document>[..4]) {
-  let editorial = Editorial { documents: documents }
-  use release(editorial)
+  let editorial = Editorial { documents: documents };
+  use release(editorial);
 }
 ```
 
@@ -431,11 +431,11 @@ Static relation checks support equality, subset, and cardinality:
 verify stage_lane_join {
   assert Rel((@Draft, @Open), (@Paid, @Open), (@Shipped, @Complete))
     |> Rel::join(Rel((@Open, @Manual), (@Complete, @Automated)))
-    == Rel((@Draft, @Manual), (@Paid, @Manual), (@Shipped, @Automated))
+    == Rel((@Draft, @Manual), (@Paid, @Manual), (@Shipped, @Automated));
 }
 
 verify product_size {
-  assert #Rel::product(Rel(@Draft, @Paid), Rel(@Manual)) == 2
+  assert #Rel::product(Rel(@Draft, @Paid), Rel(@Manual)) == 2;
 }
 
 verify lifecycle_reachability {
@@ -446,7 +446,7 @@ verify lifecycle_reachability {
     (@Draft, @Paid),
     (@Paid, @Shipped),
     (@Draft, @Shipped)
-  )
+  );
 }
 ```
 
@@ -466,15 +466,15 @@ fn gcd(a: int, b: int): int
   ensures result > 0
   decreases b
 {
-  var x = a
-  var y = b
+  var x = a;
+  var y = b;
   while y != 0
     invariant x > 0
     decreases y
   {
-    var tmp = y
-    y = x % y
-    x = tmp
+    var tmp = y;
+    y = x % y;
+    x = tmp;
   }
   x
 }

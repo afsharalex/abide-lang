@@ -1,4 +1,4 @@
-module Termination
+module Termination;
 
 // Simple recursion with valid decreases: proved
 fn factorial(n: int): int
@@ -54,7 +54,7 @@ fn via_local(n: int): int
   if n == 0 {
     0
   } else {
-    var m = n - 1
+    var m = n - 1;
     via_local(m)
   }
 }

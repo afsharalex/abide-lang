@@ -247,12 +247,12 @@ mod tests {
         let ir = crate::verify::tests::lower_source_file(
             "chosen.ab",
             r"
-module T
-entity Item { value: int tag: int }
+module T;
+entity Item { value: int; tag: int; }
 system Items {
- command copy() { choose selected: Item where selected.value > 0 {
-  create Item { value = selected.value tag = selected.tag }
-  create Item { value = selected.value tag = selected.tag }
+ command copy() = { choose selected: Item where selected.value > 0 {
+  create Item { value = selected.value; tag = selected.tag; }
+  create Item { value = selected.value; tag = selected.tag; }
  } }
 }
 ",
@@ -354,12 +354,12 @@ system Items {
         crate::verify::tests::lower_source_file(
             "calls.ab",
             r"
-module T
-entity Item { present: bool = true }
+module T;
+entity Item { present: bool = true; }
 system Items(target: Store<Item>) {
- command make(a: int, b: int) requires a < b { create Item in target { present = (a == 7) } }
- command middle(a: int, b: int) { Items::make(b, a) }
- command add() { Items::middle(9, 7) }
+ command make(a: int, b: int) when a < b = { create Item in target { present = (a == 7); } }
+ command middle(a: int, b: int) = { Items::make(b, a); }
+ command add() = { Items::middle(9, 7); }
 }
 ",
         )
@@ -446,12 +446,12 @@ system Items(target: Store<Item>) {
         let ir = crate::verify::tests::lower_source_file(
             "compound_path.ab",
             r"
-module T
-entity Item { present: bool = true }
-entity Audit { recorded: bool = true }
+module T;
+entity Item { present: bool = true; }
+entity Audit { recorded: bool = true; }
 system Items(items: Store<Item>, audits: Store<Audit>) {
- command make() { create Item in items {} create Audit in audits {} }
- command add() { Items::make() }
+ command make() = { create Item in items {} create Audit in audits {} }
+ command add() = { Items::make(); }
 }
 ",
         );
@@ -470,11 +470,11 @@ system Items(items: Store<Item>, audits: Store<Audit>) {
         let mut ir = crate::verify::tests::lower_source_file(
             "mixed.ab",
             r"
-module T
-entity Item { value: int = 0 action mark() { value' = 1 } }
-entity Marker { done: bool = false action mark() { done' = true } }
+module T;
+entity Item { value: int = 0; action mark() = { value' = 1; } }
+entity Marker { done: bool = false; action mark() = { done' = true; } }
 system Items(target: Store<Item>) {
- command add(m: Marker) { m.mark() create Item in target {} }
+ command add(m: Marker) = { m.mark(); create Item in target {} }
 }
 ",
         );
@@ -507,12 +507,12 @@ system Items(target: Store<Item>) {
         let ir = crate::verify::tests::lower_source_file(
             "entity_calls.ab",
             r"
-module T
-entity Item { value: int = 0 }
-entity Marker { done: bool = false action mark() { done' = true } }
+module T;
+entity Item { value: int = 0; }
+entity Marker { done: bool = false; action mark() = { done' = true; } }
 system Items(target: Store<Item>) {
- command make(m: Marker, n: int) { m.mark() create Item in target { value = n } }
- command add(m: Marker, n: int) { Items::make(m, n) }
+ command make(m: Marker, n: int) = { m.mark(); create Item in target { value = n; } }
+ command add(m: Marker, n: int) = { Items::make(m, n); }
 }
 ",
         );

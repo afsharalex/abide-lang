@@ -1,39 +1,39 @@
 // A swap is simultaneous; calls and later receiver updates are sequential.
-entity Item { x: int = 1 y: int = 2 fixed: int = 7 }
+entity Item { x: int = 1; y: int = 2; fixed: int = 7; }
 entity Counter {
-  value: int = 0 fixed: int = 11
-  action add(amount: int) requires amount == 2 { value' = value + amount }
+  value: int = 0; fixed: int = 11;
+  action add(amount: int) when amount == 2 = { value' = value + amount; }
 }
 system Worker(items: Store<Item>, counters: Store<Counter>) {
-  command compute(item: Item) -> int {
-    choose counter: Counter where counter.value == 0 { counter.add(item.x) }
-    return item.x + 1
+  command compute(item: Item) -> int = {
+    choose counter: Counter where counter.value == 0 { counter.add(item.x); }
+    return item.x + 1;
   }
 }
 system Child(items: Store<Item>, counters: Store<Counter>) {
-  command finish() { choose item: Item where item.x == 1 {
-    item.x' = item.y
-    item.y' = item.x
-    let answer = Worker::compute(item)
-    item.y' = answer
+  command finish() = { choose item: Item where item.x == 1 {
+    item.x' = item.y;
+    item.y' = item.x;
+    let answer = Worker::compute(item);
+    item.y' = answer;
     choose counter: Counter where counter.value == 2 {
-      item.x' = counter.value + 1
-      counter.value' = item.x + 1
+      item.x' = counter.value + 1;
+      counter.value' = item.x + 1;
     }
   } }
 }
 program Root(items: Store<Item>, counters: Store<Counter>) {
-  let child = Child { items: items, counters: counters }
-  proc run() { finish = child.finish() }
+  let child = Child { items: items, counters: counters };
+  proc run() { finish = child.finish(); }
 }
 verify reachable [depth: 2] {
-  assume { store items: Item[1] store counters: Counter[1]
-    let root = Root { items: items, counters: counters } proc root.run[0..1] }
+  assume { store items: Item[1]; store counters: Counter[1];
+    let root = Root { items: items, counters: counters }; proc root.run[0..1]; }
   assert always not ((exists item: Item | item.x == 3 and item.y == 3) and
-    (exists counter: Counter | counter.value == 4))
+    (exists counter: Counter | counter.value == 4));
 }
 verify frames [depth: 2] {
-  assume { store items: Item[1] store counters: Counter[1]
-    let root = Root { items: items, counters: counters } proc root.run[0..1] }
-  assert always ((all item: Item | item.fixed == 7) and (all counter: Counter | counter.fixed == 11))
+  assume { store items: Item[1]; store counters: Counter[1];
+    let root = Root { items: items, counters: counters }; proc root.run[0..1]; }
+  assert always ((all item: Item | item.fixed == 7) and (all counter: Counter | counter.fixed == 11));
 }

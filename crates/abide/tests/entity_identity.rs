@@ -14,23 +14,23 @@ fn auth_lockout_cannot_lock_another_user_with_the_same_identity() {
 #[test]
 fn intrinsic_identity_allows_shared_references_and_duplicate_business_ids() {
     let source = r"
-type ExternalUserId = int
-entity User { identity key external_id: ExternalUserId }
-entity Session { identity session_key user_id: identity }
+type ExternalUserId = int;
+entity User { identity key; external_id: ExternalUserId; }
+entity Session { identity session_key; user_id: identity; }
 system Auth(users: Store<User>, sessions: Store<Session>) {}
 scene shared_references {
   given {
-    store users: User[2]
-    store sessions: Session[2]
-    let auth = Auth { users: users, sessions: sessions }
+    store users: User[2];
+    store sessions: Session[2];
+    let auth = Auth { users: users, sessions: sessions };
   }
   when {}
   then {
-    assert all a: User | (count b: User | b.key == a.key) == 1
-    assert all u: User | u.external_id == 7
-    assert all s: Session | exists u: User | s.user_id == u.key
-    assert all a: Session | all b: Session | a.user_id == b.user_id
-    assert all u: User | all s: Session | u.key != s.session_key
+    assert all a: User | (count b: User | b.key == a.key) == 1;
+    assert all u: User | u.external_id == 7;
+    assert all s: Session | exists u: User | s.user_id == u.key;
+    assert all a: Session | all b: Session | a.user_id == b.user_id;
+    assert all u: User | all s: Session | u.key != s.session_key;
   }
 }
 ";
@@ -48,14 +48,14 @@ scene shared_references {
 #[test]
 fn intrinsic_identity_is_allocated_for_created_entities() {
     let source = r"
-entity User { identity key }
-system Auth(users: Store<User>) { command add() { create User {} } }
+entity User { identity key; }
+system Auth(users: Store<User>) { command add() = { create User {} } }
 scene created_identities {
-  given { store users: User[0..2] let auth = Auth { users: users } }
-  when { auth.add(){2} }
+  given { store users: User[0..2]; let auth = Auth { users: users }; }
+  when { auth.add(){2}; }
   then {
-    assert (count u: User | true) == 2
-    assert all a: User | (count b: User | b.key == a.key) == 1
+    assert (count u: User | true) == 2;
+    assert all a: User | (count b: User | b.key == a.key) == 1;
   }
 }
 ";

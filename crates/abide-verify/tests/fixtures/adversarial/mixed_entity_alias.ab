@@ -1,20 +1,20 @@
 entity Item {
-  x: int = 1 y: int = 2 fixed: int = 7
-  action advance() requires x == 2 and y == 1 { x' = x + 1 }
+  x: int = 1; y: int = 2; fixed: int = 7;
+  action advance() when x == 2 and y == 1 = { x' = x + 1; }
 }
 system Child(items: Store<Item>) {
-  command finish() { for outer: Item { choose i: Item where i.x == 1 {
-    i.x' = i.y
-    i.y' = i.x
-    i.advance()
-    i.y' = outer.x
+  command finish() = { for outer: Item { choose i: Item where i.x == 1 {
+    i.x' = i.y;
+    i.y' = i.x;
+    i.advance();
+    i.y' = outer.x;
   } } }
 }
 program Root(items: Store<Item>) {
-  let child = Child { items: items }
-  proc run() { finish = child.finish() }
+  let child = Child { items: items };
+  proc run() { finish = child.finish(); }
 }
 verify reachable [depth: 2] {
-  assume { store items: Item[1] let root = Root { items: items } proc root.run[0..1] }
-  assert always all i: Item | not (i.x == 3 and i.y == 3)
+  assume { store items: Item[1]; let root = Root { items: items }; proc root.run[0..1]; }
+  assert always all i: Item | not (i.x == 3 and i.y == 3);
 }

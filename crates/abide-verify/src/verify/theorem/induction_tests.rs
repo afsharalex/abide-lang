@@ -11,7 +11,7 @@ fn induction_result(
         None => String::new(),
     };
     let assumption = if no_stutter {
-        "assume { no stutter }"
+        "assume { no stutter; }"
     } else {
         ""
     };
@@ -21,17 +21,17 @@ fn induction_result(
         &format!(
             r"
         entity Counter {{
-          x: int = 0
-          action inc() {{ x' = x + 1 }}
+          x: int = 0;
+          action inc() = {{ x' = x + 1; }}
         }}
         system Counting(counters: Store<Counter>[1]) {{
-          command tick() requires {guard} {{
-            choose c: Counter where true {{ c.inc() }}
+          command tick() when {guard} = {{
+            choose c: Counter where true {{ c.inc(); }}
           }}
         }}
         theorem obligation for Counting {invariant} {{
           {assumption}
-          show always all c: Counter | {property}
+          show always all c: Counter | {property};
         }}
     "
         ),

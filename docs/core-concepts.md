@@ -24,12 +24,12 @@ The member can have another name, such as `identity key`.
 
 ```abide
 entity Account {
-  identity id
-  balance: real = 0
+  identity id;
+  balance: real = 0;
 
   action deposit(amount: real)
-    requires amount > 0 {
-    balance' = balance + amount
+    when amount > 0 = {
+    balance' = balance + amount;
   }
 }
 ```
@@ -45,9 +45,9 @@ Systems operate over explicit entity pools:
 ```abide
 system Banking(accounts: Store<Account>) {
   command deposit(account_id: identity, amount: real)
-    requires amount > 0 {
+    when amount > 0 = {
     choose account: Account where account.id == account_id {
-      account.deposit(amount)
+      account.deposit(amount);
     }
   }
 }
@@ -84,16 +84,16 @@ their own. This type alone does not enforce that the referenced entity exists or
 has a particular entity type.
 
 ```abide
-type ExternalUserId = string
+type ExternalUserId = string;
 
 entity User {
-  identity id
-  external_id: ExternalUserId
+  identity id;
+  external_id: ExternalUserId;
 }
 
 entity Session {
-  identity id
-  user_id: identity
+  identity id;
+  user_id: identity;
 }
 ```
 
@@ -131,10 +131,10 @@ When several constructs could name a Boolean or fact, choose by audience:
 ```abide
 verify no_negative_balances {
   assume {
-    store accounts: Account[0..8]
-    let banking = Banking { accounts: accounts }
+    store accounts: Account[0..8];
+    let banking = Banking { accounts: accounts };
   }
-  assert always all a: Account | a.balance >= 0
+  assert always all a: Account | a.balance >= 0;
 }
 ```
 
@@ -203,10 +203,10 @@ For example:
 
 ```abide
 theorem shipped_orders_have_value =
-  always all o: Order | o.status == @Shipped implies o.total > 0
+  always all o: Order | o.status == @Shipped implies o.total > 0;
 
 lemma positive_amounts {
-  all o: Order | o.total >= 0
+  all o: Order | o.total >= 0;
 }
 ```
 
@@ -217,16 +217,16 @@ lemma positive_amounts {
 ```abide
 scene successful_payment {
   given {
-    store orders: Order[1]
-    activate {o} in orders
-    let commerce = Commerce { orders: orders }
-    o.total == 25
+    store orders: Order[1];
+    activate {o} in orders;
+    let commerce = Commerce { orders: orders };
+    o.total == 25;
   }
   when {
-    commerce.pay(o)
+    commerce.pay(o);
   }
   then {
-    assert o.status == @Paid
+    assert o.status == @Paid;
   }
 }
 ```
@@ -304,7 +304,7 @@ target store, even when its initializer matches another create. All targets must
 have enough capacity for every create in the event; no store grows or borrows
 another store's capacity. Members not selected for activation retain their state. All guards and initializer queries read the same
 pre-state; a create cannot observe another create from that event. The whole
-command takes one atomic step. These compound scenes use SMT checking even when
+command, declared with `= { ... }`, takes one atomic step. These compound scenes use SMT checking even when
 each entity type has only one store.
 
 A direct command or the final body of a delegation chain may combine creates
@@ -366,9 +366,9 @@ For an exclusive choice between two event calls, give each alternative `{lone}`:
 
 ```abide
 when {
-  let pay = commerce.pay(o){lone}
-  let cancel = commerce.cancel(o){lone}
-  assume pay ^| cancel
+  let pay = commerce.pay(o){lone};
+  let cancel = commerce.cancel(o){lone};
+  assume pay ^| cancel;
 }
 ```
 
@@ -409,12 +409,12 @@ Fairness is declared at the verification site, not on commands:
 ```abide
 verify fair_toggle {
   assume {
-    store signals: Signal[0..3]
-    let traffic = Traffic { signals: signals }
-    fair Traffic::toggle
-    strong fair Traffic::reset
+    store signals: Signal[0..3];
+    let traffic = Traffic { signals: signals };
+    fair Traffic::toggle;
+    strong fair Traffic::reset;
   }
-  assert always all s: Signal | s.color == @Red implies eventually s.color == @Green
+  assert always all s: Signal | s.color == @Red implies eventually s.color == @Green;
 }
 ```
 
@@ -424,17 +424,17 @@ Relations model finite links between values. `Rel<T...>` is the
 first-class collection type for finite tuple relations:
 
 ```abide
-enum OrderStage = Draft | Paid | Shipped
-enum FulfillmentPhase = Open | Complete
-enum HandlingLane = Manual | Automated
+enum OrderStage = Draft | Paid | Shipped;
+enum FulfillmentPhase = Open | Complete;
+enum HandlingLane = Manual | Automated;
 
-type StagePhaseRel = Rel<OrderStage, FulfillmentPhase>
-type StagePhaseLaneRel = Rel<(OrderStage, FulfillmentPhase, HandlingLane)>
+type StagePhaseRel = Rel<OrderStage, FulfillmentPhase>;
+type StagePhaseLaneRel = Rel<(OrderStage, FulfillmentPhase, HandlingLane)>;
 
 verify stage_lane_links {
   assert Rel((@Draft, @Open), (@Paid, @Open), (@Shipped, @Complete))
     |> Rel::join(Rel((@Open, @Manual), (@Complete, @Automated)))
-    == Rel((@Draft, @Manual), (@Paid, @Manual), (@Shipped, @Automated))
+    == Rel((@Draft, @Manual), (@Paid, @Manual), (@Shipped, @Automated));
 }
 ```
 
@@ -464,15 +464,15 @@ Examples:
 ```abide
 verify relation_examples {
   assert Rel::transpose(Rel((@Draft, @Open)))
-    == Rel((@Open, @Draft))
+    == Rel((@Open, @Draft));
 
   assert Rel::closure(Rel((@Draft, @Paid), (@Paid, @Shipped)))
-    == Rel((@Draft, @Paid), (@Paid, @Shipped), (@Draft, @Shipped))
+    == Rel((@Draft, @Paid), (@Paid, @Shipped), (@Draft, @Shipped));
 
-  assert #Rel::product(Rel(@Draft, @Paid), Rel(@Manual)) == 2
+  assert #Rel::product(Rel(@Draft, @Paid), Rel(@Manual)) == 2;
 
   assert Rel::project(Rel((@Draft, @Open, @Manual)), 0)
-    == Rel(@Draft)
+    == Rel(@Draft);
 }
 ```
 
@@ -481,14 +481,14 @@ members to their field values:
 
 ```abide
 assert always Rel::field(orders, Order::status)
-  <= Rel::field(orders', Order::status)
+  <= Rel::field(orders', Order::status);
 ```
 
 Relation comprehensions build finite relations from active store members:
 
 ```abide
 assert always Rel((o, c) | o: Order in orders, c: Customer in customers where o.customer_id == c.id)
-  <= (Rel::field(orders, Order::customer_id) |> Rel::join(Rel::transpose(Rel::field(customers, Customer::id))))
+  <= (Rel::field(orders, Order::customer_id) |> Rel::join(Rel::transpose(Rel::field(customers, Customer::id))));
 ```
 
 The same relation operations compose over store-backed comprehensions. For
@@ -522,17 +522,17 @@ For command orchestration, Abide provides `proc` and `program`:
 
 ```abide
 proc release(editorial: Editorial) {
-  submit = editorial.submit_pending()
-  approve = editorial.approve_pending()
-  publish = editorial.publish_pending()
+  submit = editorial.submit_pending();
+  approve = editorial.approve_pending();
+  publish = editorial.publish_pending();
 
-  approve needs submit
-  publish needs approve
+  approve needs submit;
+  publish needs approve;
 }
 
 program Publishing(documents: Store<Document>[..4]) {
-  let editorial = Editorial { documents: documents }
-  use release(editorial)
+  let editorial = Editorial { documents: documents };
+  use release(editorial);
 }
 ```
 

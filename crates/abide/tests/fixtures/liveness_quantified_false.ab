@@ -1,4 +1,4 @@
-module LivenessQuantifiedFalse
+module LivenessQuantifiedFalse;
 
 // Regression tests for quantified liveness soundness.
 //
@@ -15,24 +15,24 @@ module LivenessQuantifiedFalse
 //
 // POST-SWEEP: fairness lives in `assume { }` blocks on the verification site.
 
-enum Color = Red | Green | Blue
+enum Color = Red | Green | Blue;
 
 entity Ball {
-  color: Color = @Red
-  action paint_green() requires color == @Red { color' = @Green }
-  action paint_blue() requires color == @Red { color' = @Blue }
+  color: Color = @Red;
+  action paint_green() when color == @Red = { color' = @Green; }
+  action paint_blue() when color == @Red = { color' = @Blue; }
 }
 
 system Painter(balls: Store<Ball>) {
 
-  command spawn_ball() { create Ball {} }
+  command spawn_ball() = { create Ball {} }
 
-  command green_paint() {
-    choose b: Ball where b.color == @Red { b.paint_green() }
+  command green_paint() = {
+    choose b: Ball where b.color == @Red { b.paint_green(); }
   }
 
-  command blue_paint() {
-    choose b: Ball where b.color == @Red { b.paint_blue() }
+  command blue_paint() = {
+    choose b: Ball where b.color == @Red { b.paint_blue(); }
   }
 }
 
@@ -43,11 +43,11 @@ system Painter(balls: Store<Ball>) {
 // holds). Falls back to UNPROVABLE.
 theorem false_eventually_all_green for Painter {
   assume {
-    fair Painter::spawn_ball
-    fair Painter::green_paint
-    fair Painter::blue_paint
+    fair Painter::spawn_ball;
+    fair Painter::green_paint;
+    fair Painter::blue_paint;
   }
-  show eventually all b: Ball | b.color == @Green
+  show eventually all b: Ball | b.color == @Green;
 }
 
 // ── TRUE: each ball eventually gets painted (some color) ───────────
@@ -58,11 +58,11 @@ theorem false_eventually_all_green for Painter {
 // declines to use IC3. Sound proof requires k-liveness.
 theorem true_each_eventually_painted for Painter {
   assume {
-    fair Painter::spawn_ball
-    fair Painter::green_paint
-    fair Painter::blue_paint
+    fair Painter::spawn_ball;
+    fair Painter::green_paint;
+    fair Painter::blue_paint;
   }
-  show always all b: Ball | eventually b.color != @Red
+  show always all b: Ball | eventually b.color != @Red;
 }
 
 // ── Until theorem (actual until expression) ─────────────────────
@@ -73,9 +73,9 @@ theorem true_each_eventually_painted for Painter {
 // obligation. Sound proof requires k-liveness.
 theorem until_painted for Painter {
   assume {
-    fair Painter::spawn_ball
-    fair Painter::green_paint
-    fair Painter::blue_paint
+    fair Painter::spawn_ball;
+    fair Painter::green_paint;
+    fair Painter::blue_paint;
   }
-  show all b: Ball | b.color == @Red until b.color != @Red
+  show all b: Ball | b.color == @Red until b.color != @Red;
 }

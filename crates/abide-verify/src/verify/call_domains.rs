@@ -402,9 +402,9 @@ mod tests {
     fn call_requirements_supply_only_checked_inductive_candidates() {
         let source = r"
 fn increment(n: int): int requires n >= 0 { n + 1 }
-entity Counter { value: int = 0 action tick() { value' = increment(value) } }
-system Runner(counters: Store<Counter>) { command tick() { choose c: Counter where true { c.tick() } } }
-verify safe [depth: 3] { assume { store counters: Counter[1] let runner = Runner { counters: counters } stutter } assert always true }
+entity Counter { value: int = 0; action tick() = { value' = increment(value); } }
+system Runner(counters: Store<Counter>) { command tick() = { choose c: Counter where true { c.tick(); } } }
+verify safe [depth: 3] { assume { store counters: Counter[1]; let runner = Runner { counters: counters }; stutter; } assert always true; }
 ";
         for (source, expected) in [
             (source.to_owned(), true),
@@ -497,16 +497,16 @@ verify safe [depth: 3] { assume { store counters: Counter[1] let runner = Runner
             r"
 fn increment(n: int): int requires n >= 0 { n + 1 }
 entity Counter {
- value: int = 0
+ value: int = 0;
  invariant nonnegative { value >= 0 }
- action tick() requires value < 2 { value' = increment(value) }
+ action tick() when value < 2 = { value' = increment(value); }
 }
 system Runner(counters: Store<Counter>) {
- command tick() { choose c: Counter where true { c.tick() } }
+ command tick() = { choose c: Counter where true { c.tick(); } }
 }
 verify safe [depth: 3] {
- assume { store counters: Counter[1] let runner = Runner { counters: counters } stutter }
- assert always all c: Counter | c.value <= 2
+ assume { store counters: Counter[1]; let runner = Runner { counters: counters }; stutter; }
+ assert always all c: Counter | c.value <= 2;
 }
 ",
         );
@@ -534,16 +534,16 @@ verify safe [depth: 3] {
                 r"
 fn increment(n: int): int requires n >= 0 {{ n + 1 }}
 entity Counter {{
- value: int = -1
+ value: int = -1;
  invariant nonnegative {{ value >= 0 }}
- action tick() requires value < 2 {{ value' = increment({argument}) }}
+ action tick() when value < 2 = {{ value' = increment({argument}); }}
 }}
 system Runner(counters: Store<Counter>) {{
- command tick() {{ choose c: Counter where true {{ c.tick() }} }}
+ command tick() = {{ choose c: Counter where true {{ c.tick(); }} }}
 }}
 verify safe [depth: 3] {{
- assume {{ store counters: Counter[1] let runner = Runner {{ counters: counters }} stutter }}
- assert always all c: Counter | c.value <= 2
+ assume {{ store counters: Counter[1]; let runner = Runner {{ counters: counters }}; stutter; }}
+ assert always all c: Counter | c.value <= 2;
 }}
 "
             );

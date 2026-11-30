@@ -480,7 +480,7 @@ fn execute_contracts_query(model: &FlowModel, entity: &str, action: &str) -> Que
         return QueryResult::Error(format!("no action '{action}' found on entity '{entity}'"));
     };
 
-    let mut parts = vec![format!("requires {}", contract.guard)];
+    let mut parts = vec![format!("when {}", contract.guard)];
     if let Some(post) = &contract.postcondition {
         parts.push(format!("ensures {post}"));
     }
@@ -3587,13 +3587,13 @@ mod tests {
         let (_, model) = semantic_env_and_model(
             r#"
 entity Ticket {
- amount: int = 0
- authorization: string = "pending"
+ amount: int = 0;
+ authorization: string = "pending";
  invariant bounded { amount >= 0 }
- action issue() requires authorization == "approved" { amount' = amount + 1 }
+ action issue() when authorization == "approved" = { amount' = amount + 1; }
 }
-entity Empty { value: int = 0 }
-system Ledger { open: bool = true invariant usable { open } command tick() {} }
+entity Empty { value: int = 0; }
+system Ledger { open: bool = true; invariant usable { open } command tick() = {} }
 "#,
             "invariant_reporting",
         );
@@ -3630,7 +3630,7 @@ system Ledger { open: bool = true invariant usable { open } command tick() {} }
         ) else {
             panic!("contracts must stay available");
         };
-        assert_eq!(contracts[0], "requires authorization == \"approved\"");
+        assert_eq!(contracts[0], "when authorization == \"approved\"");
     }
 
     #[test]
@@ -4810,27 +4810,27 @@ system Ledger { open: bool = true invariant usable { open } command tick() {} }
     #[test]
     fn exec_temporal_owner_scoped_queries_fail_honestly() {
         let (env, model) = semantic_env_and_model(
-            r#"
-enum OrderStatus = Pending | Shipped
+            r"
+enum OrderStatus = Pending | Shipped;
 
 entity Order {
-  identity id
-  status: OrderStatus = @Pending
-  total: real = 0
+  identity id;
+  status: OrderStatus = @Pending;
+  total: real = 0;
 }
 
 system Commerce(orders: Store<Order>) {
-  revenue: real = 0
-  command ship(order: Order) requires order.status == @Pending {
-    order.status' = @Shipped
-    order.total' = order.total
-    revenue' = revenue
+  revenue: real = 0;
+  command ship(order: Order) when order.status == @Pending = {
+    order.status' = @Shipped;
+    order.total' = order.total;
+    revenue' = revenue;
   }
-  command tick() {
-    revenue' = revenue
+  command tick() = {
+    revenue' = revenue;
   }
 }
-"#,
+",
             "owner_scope_entity_inferred",
         );
 
@@ -4855,27 +4855,27 @@ system Commerce(orders: Store<Order>) {
     #[test]
     fn exec_temporal_semantic_owner_scope_supports_non_graph_system_fields() {
         let (env, model) = semantic_env_and_model(
-            r#"
-enum OrderStatus = Pending | Shipped
+            r"
+enum OrderStatus = Pending | Shipped;
 
 entity Order {
-  identity id
-  status: OrderStatus = @Pending
-  total: real = 0
+  identity id;
+  status: OrderStatus = @Pending;
+  total: real = 0;
 }
 
 system Commerce(orders: Store<Order>) {
-  revenue: real = 0
-  command ship(order: Order) requires order.status == @Pending {
-    order.status' = @Shipped
-    order.total' = order.total
-    revenue' = revenue
+  revenue: real = 0;
+  command ship(order: Order) when order.status == @Pending = {
+    order.status' = @Shipped;
+    order.total' = order.total;
+    revenue' = revenue;
   }
-  command tick() {
-    revenue' = revenue
+  command tick() = {
+    revenue' = revenue;
   }
 }
-"#,
+",
             "owner_scope_numeric_system",
         );
 
@@ -4903,24 +4903,24 @@ system Commerce(orders: Store<Order>) {
     #[test]
     fn exec_temporal_semantic_deadlock_is_visible_with_verify_defaults() {
         let (env, model) = semantic_env_and_model(
-            r#"
-enum OrderStatus = Pending | Shipped
+            r"
+enum OrderStatus = Pending | Shipped;
 
 entity Order {
-  identity id
-  status: OrderStatus = @Pending
-  total: real = 0
+  identity id;
+  status: OrderStatus = @Pending;
+  total: real = 0;
 }
 
 system Commerce(orders: Store<Order>) {
-  revenue: real = 0
-  command ship(order: Order) requires order.status == @Pending {
-    order.status' = @Shipped
-    order.total' = order.total
-    revenue' = revenue
+  revenue: real = 0;
+  command ship(order: Order) when order.status == @Pending = {
+    order.status' = @Shipped;
+    order.total' = order.total;
+    revenue' = revenue;
   }
 }
-"#,
+",
             "semantic_deadlock_visibility",
         );
 
@@ -4947,27 +4947,27 @@ system Commerce(orders: Store<Order>) {
     #[test]
     fn exec_temporal_semantic_owner_scope_supports_bare_system_field_predicates() {
         let (env, model) = semantic_env_and_model(
-            r#"
-enum OrderStatus = Pending | Shipped
+            r"
+enum OrderStatus = Pending | Shipped;
 
 entity Order {
-  identity id
-  status: OrderStatus = @Pending
-  total: real = 0
+  identity id;
+  status: OrderStatus = @Pending;
+  total: real = 0;
 }
 
 system Commerce(orders: Store<Order>) {
-  revenue: real = 0
-  command ship(order: Order) requires order.status == @Pending {
-    order.status' = @Shipped
-    order.total' = order.total
-    revenue' = revenue
+  revenue: real = 0;
+  command ship(order: Order) when order.status == @Pending = {
+    order.status' = @Shipped;
+    order.total' = order.total;
+    revenue' = revenue;
   }
-  command tick() {
-    revenue' = revenue
+  command tick() = {
+    revenue' = revenue;
   }
 }
-"#,
+",
             "owner_scope_bare_system_field",
         );
 
@@ -4995,27 +4995,27 @@ system Commerce(orders: Store<Order>) {
     #[test]
     fn exec_temporal_semantic_owner_scope_supports_owner_qualified_system_field_predicates() {
         let (env, model) = semantic_env_and_model(
-            r#"
-enum OrderStatus = Pending | Shipped
+            r"
+enum OrderStatus = Pending | Shipped;
 
 entity Order {
-  identity id
-  status: OrderStatus = @Pending
-  total: real = 0
+  identity id;
+  status: OrderStatus = @Pending;
+  total: real = 0;
 }
 
 system Commerce(orders: Store<Order>) {
-  revenue: real = 0
-  command ship(order: Order) requires order.status == @Pending {
-    order.status' = @Shipped
-    order.total' = order.total
-    revenue' = revenue
+  revenue: real = 0;
+  command ship(order: Order) when order.status == @Pending = {
+    order.status' = @Shipped;
+    order.total' = order.total;
+    revenue' = revenue;
   }
-  command tick() {
-    revenue' = revenue
+  command tick() = {
+    revenue' = revenue;
   }
 }
-"#,
+",
             "owner_scope_qualified_system_field",
         );
 
@@ -5043,27 +5043,27 @@ system Commerce(orders: Store<Order>) {
     #[test]
     fn exec_temporal_semantic_supports_non_graph_system_field_target() {
         let (env, model) = semantic_env_and_model(
-            r#"
-enum OrderStatus = Pending | Shipped
+            r"
+enum OrderStatus = Pending | Shipped;
 
 entity Order {
-  identity id
-  status: OrderStatus = @Pending
-  total: real = 0
+  identity id;
+  status: OrderStatus = @Pending;
+  total: real = 0;
 }
 
 system Commerce(orders: Store<Order>) {
-  revenue: real = 0
-  command ship(order: Order) requires order.status == @Pending {
-    order.status' = @Shipped
-    order.total' = order.total
-    revenue' = revenue
+  revenue: real = 0;
+  command ship(order: Order) when order.status == @Pending = {
+    order.status' = @Shipped;
+    order.total' = order.total;
+    revenue' = revenue;
   }
-  command tick() {
-    revenue' = revenue
+  command tick() = {
+    revenue' = revenue;
   }
 }
-"#,
+",
             "non_graph_system_field_target",
         );
 
@@ -5091,27 +5091,27 @@ system Commerce(orders: Store<Order>) {
     #[test]
     fn exec_temporal_semantic_supports_non_graph_entity_field_target() {
         let (env, model) = semantic_env_and_model(
-            r#"
-enum OrderStatus = Pending | Shipped
+            r"
+enum OrderStatus = Pending | Shipped;
 
 entity Order {
-  identity id
-  status: OrderStatus = @Pending
-  total: real = 0
+  identity id;
+  status: OrderStatus = @Pending;
+  total: real = 0;
 }
 
 system Commerce(orders: Store<Order>) {
-  revenue: real = 0
-  command ship(order: Order) requires order.status == @Pending {
-    order.status' = @Shipped
-    order.total' = order.total
-    revenue' = revenue
+  revenue: real = 0;
+  command ship(order: Order) when order.status == @Pending = {
+    order.status' = @Shipped;
+    order.total' = order.total;
+    revenue' = revenue;
   }
-  command tick() {
-    revenue' = revenue
+  command tick() = {
+    revenue' = revenue;
   }
 }
-"#,
+",
             "non_graph_entity_field_target",
         );
 
@@ -5139,27 +5139,27 @@ system Commerce(orders: Store<Order>) {
     #[test]
     fn exec_temporal_semantic_supports_whole_store_system_scope_query() {
         let (env, model) = semantic_env_and_model(
-            r#"
-enum OrderStatus = Pending | Shipped
+            r"
+enum OrderStatus = Pending | Shipped;
 
 entity Order {
-  identity id
-  status: OrderStatus = @Pending
-  total: real = 0
+  identity id;
+  status: OrderStatus = @Pending;
+  total: real = 0;
 }
 
 system Commerce(orders: Store<Order>) {
-  revenue: real = 0
-  command ship(order: Order) requires order.status == @Pending {
-    order.status' = @Shipped
-    order.total' = order.total
-    revenue' = revenue
+  revenue: real = 0;
+  command ship(order: Order) when order.status == @Pending = {
+    order.status' = @Shipped;
+    order.total' = order.total;
+    revenue' = revenue;
   }
-  command tick() {
-    revenue' = revenue
+  command tick() = {
+    revenue' = revenue;
   }
 }
-"#,
+",
             "entity_scope_counterexample",
         );
 
@@ -5187,27 +5187,27 @@ system Commerce(orders: Store<Order>) {
     #[test]
     fn exec_temporal_semantic_supports_multi_system_entity_scope() {
         let (env, model) = semantic_env_and_model(
-            r#"
-enum OrderStatus = Pending | Shipped
+            r"
+enum OrderStatus = Pending | Shipped;
 
 entity Order {
-  identity id
-  status: OrderStatus = @Pending
-  total: real = 0
+  identity id;
+  status: OrderStatus = @Pending;
+  total: real = 0;
 }
 
 system Commerce(orders: Store<Order>) {
-  command ship(order: Order) requires order.status == @Pending {
-    order.status' = @Shipped
+  command ship(order: Order) when order.status == @Pending = {
+    order.status' = @Shipped;
   }
-  command tick() {}
+  command tick() = {}
 }
 
 system Audit(orders: Store<Order>) {
-  command inspect(order: Order) requires order.status == @Pending {}
-  command tick() {}
+  command inspect(order: Order) when order.status == @Pending = {}
+  command tick() = {}
 }
-"#,
+",
             "multi_system_entity_scope",
         );
 
@@ -5235,29 +5235,29 @@ system Audit(orders: Store<Order>) {
     #[test]
     fn exec_temporal_semantic_respects_custom_slot_bounds() {
         let (env, model) = semantic_env_and_model(
-            r#"
-enum OrderStatus = Pending | Shipped
-enum PaymentStatus = Open | Captured
+            r"
+enum OrderStatus = Pending | Shipped;
+enum PaymentStatus = Open | Captured;
 
 entity Order {
-  identity id
-  status: OrderStatus = @Pending
-  total: real = 0
+  identity id;
+  status: OrderStatus = @Pending;
+  total: real = 0;
 }
 
 entity Payment {
-  identity id
-  status: PaymentStatus = @Open
-  amount: real = 0
+  identity id;
+  status: PaymentStatus = @Open;
+  amount: real = 0;
 }
 
 system Commerce(orders: Store<Order>, payments: Store<Payment>) {
-  revenue: real = 0
-  command tick() {
-    revenue' = revenue
+  revenue: real = 0;
+  command tick() = {
+    revenue' = revenue;
   }
 }
-"#,
+",
             "semantic_custom_slot_bounds",
         );
 
@@ -5288,15 +5288,15 @@ system Commerce(orders: Store<Order>, payments: Store<Payment>) {
     #[test]
     fn exec_temporal_semantic_rejects_unknown_scope_override() {
         let (env, model) = semantic_env_and_model(
-            r#"
+            r"
 entity Order {
-  identity id
+  identity id;
 }
 
 system Commerce(orders: Store<Order>) {
-  command tick() {}
+  command tick() = {}
 }
-"#,
+",
             "semantic_unknown_scope_bounds",
         );
 
@@ -5326,21 +5326,21 @@ system Commerce(orders: Store<Order>) {
     #[test]
     fn exec_temporal_bounds_force_semantic_mode_for_graph_targets() {
         let (env, model) = semantic_env_and_model(
-            r#"
-enum OrderStatus = Pending | Shipped
+            r"
+enum OrderStatus = Pending | Shipped;
 
 entity Order {
-  identity id
-  status: OrderStatus = @Pending
+  identity id;
+  status: OrderStatus = @Pending;
 }
 
 system Commerce(orders: Store<Order>) {
-  command ship(order: Order) requires order.status == @Pending {
-    order.status' = @Shipped
+  command ship(order: Order) when order.status == @Pending = {
+    order.status' = @Shipped;
   }
-  command tick() {}
+  command tick() = {}
 }
-"#,
+",
             "semantic_bounds_force_graph_target",
         );
 

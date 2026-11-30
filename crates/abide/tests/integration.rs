@@ -105,11 +105,26 @@ fn source_target_discovery_recurses_sorts_and_dedups_abide_sources() {
     let c = nested.join("c.abp");
     let ignored_qa = nested.join("ignored.qa");
     let ignored_txt = root.join("ignored.txt");
-    std::fs::write(&c, "module C\n").expect("write c");
+    std::fs::write(
+        &c,
+        r"module C;
+",
+    )
+    .expect("write c");
     std::fs::write(&ignored_txt, "not abide").expect("write txt");
-    std::fs::write(&b, "module B\n").expect("write b");
+    std::fs::write(
+        &b,
+        r"module B;
+",
+    )
+    .expect("write b");
     std::fs::write(&ignored_qa, "ask entities\n").expect("write qa");
-    std::fs::write(&a, "module A\n").expect("write a");
+    std::fs::write(
+        &a,
+        r"module A;
+",
+    )
+    .expect("write a");
 
     let targets = abide::targets::resolve_source_targets(&[root.to_path_buf(), b.clone()])
         .expect("directory source discovery should succeed");
@@ -156,8 +171,22 @@ fn write_cli_directory_fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
     std::fs::create_dir(&nested).expect("create nested dir");
     let a = dir.path().join("a.ab");
     let b = nested.join("b.ab");
-    std::fs::write(&a, "module Alpha\n\nenum Status = Open | Closed\n").expect("write a");
-    std::fs::write(&b, "module Beta\n\nentity Ticket { id: identity }\n").expect("write b");
+    std::fs::write(
+        &a,
+        r"module Alpha;
+
+enum Status = Open | Closed;
+",
+    )
+    .expect("write a");
+    std::fs::write(
+        &b,
+        r"module Beta;
+
+entity Ticket { id: identity; }
+",
+    )
+    .expect("write b");
     std::fs::write(nested.join("ignored.qa"), "ask entities\n").expect("write qa");
     (dir, a, b)
 }
@@ -237,7 +266,13 @@ fn cli_lex_directory_diagnostics_include_file_paths() {
     let binary = env!("CARGO_BIN_EXE_abide");
     let dir = tempfile::tempdir().expect("tempdir");
     let bad = dir.path().join("bad.ab");
-    std::fs::write(&bad, "module Bad\n!\n").expect("write bad source");
+    std::fs::write(
+        &bad,
+        r"module Bad;
+!
+",
+    )
+    .expect("write bad source");
     let bad = std::fs::canonicalize(bad).expect("canonicalize bad");
 
     let output = std::process::Command::new(binary)
@@ -270,7 +305,10 @@ fn cli_lex_preserves_integer_literals_beyond_machine_range() {
     let bad = dir.path().join("overflow.ab");
     std::fs::write(
         &bad,
-        "module Overflow\n\nconst huge = 9223372036854775808\n",
+        r"module Overflow;
+
+const huge = 9223372036854775808;
+",
     )
     .expect("write overflow source");
     let bad = std::fs::canonicalize(bad).expect("canonicalize bad");
@@ -294,7 +332,13 @@ fn cli_parse_directory_diagnostics_include_file_paths() {
     let binary = env!("CARGO_BIN_EXE_abide");
     let dir = tempfile::tempdir().expect("tempdir");
     let bad = dir.path().join("bad.ab");
-    std::fs::write(&bad, "module Bad\nentity Broken { id: }\n").expect("write bad source");
+    std::fs::write(
+        &bad,
+        r"module Bad;
+entity Broken { id: }
+",
+    )
+    .expect("write bad source");
     let bad = std::fs::canonicalize(bad).expect("canonicalize bad");
 
     let output = std::process::Command::new(binary)
@@ -563,7 +607,7 @@ fn collect_verification_obligations_preserves_dispatch_inputs() {
     };
 
     let ir = lower_source(
-        r"module T
+        r"module T;
 
 fn bounded(n: int): int
   ensures result >= 0
@@ -573,37 +617,37 @@ fn bounded(n: int): int
 }
 
 entity Counter {
-  value: int = 0
-  action tick() { value' = value + 1 }
+  value: int = 0;
+  action tick() = { value' = value + 1; }
 }
 
 system Sys(counters: Store<Counter>) {
-  command tick() {
-    choose c: Counter where true { c.tick() }
+  command tick() = {
+    choose c: Counter where true { c.tick(); }
   }
 }
 
-lemma helper { true }
+lemma helper { true; }
 
 verify safety {
   assume {
-    store counters: Counter[0..1]
-    let sys = Sys { counters: counters }
+    store counters: Counter[0..1];
+    let sys = Sys { counters: counters };
   }
-  assert always true
+  assert always true;
 }
 
 scene witness {
   given {
-    store counters: Counter[1..1]
-    let sys = Sys { counters: counters }
+    store counters: Counter[1..1];
+    let sys = Sys { counters: counters };
   }
-  then { assert true }
+  then { assert true; }
 }
 
-theorem stable for Sys { show always true }
+theorem stable for Sys { show always true; }
 
-prop visible for Sys = always true
+prop visible for Sys = always true;
 ",
     );
     let config = VerifyConfig::default();
@@ -671,7 +715,7 @@ fn analyze_verification_dependency_graph_classifies_scheduler_edges() {
     };
 
     let ir = lower_source(
-        r"module T
+        r"module T;
 
 fn bounded(n: int): int
   ensures result >= 0
@@ -681,29 +725,29 @@ fn bounded(n: int): int
 }
 
 entity Counter {
-  value: int = 0
-  action tick() { value' = value + 1 }
+  value: int = 0;
+  action tick() = { value' = value + 1; }
 }
 
 system Sys(counters: Store<Counter>) {
-  command tick() {
-    choose c: Counter where true { c.tick() }
+  command tick() = {
+    choose c: Counter where true { c.tick(); }
   }
 }
 
-lemma helper { always true }
+lemma helper { always true; }
 
 verify safety {
   assume {
-    store counters: Counter[0..1]
-    let sys = Sys { counters: counters }
+    store counters: Counter[0..1];
+    let sys = Sys { counters: counters };
   }
-  assert always true
+  assert always true;
 }
 
 theorem stable for Sys {
-  by helper
-  show always true
+  by helper;
+  show always true;
 }
 ",
     );
@@ -749,7 +793,7 @@ fn schedule_verification_obligations_respects_dependency_graph_order() {
     };
 
     let ir = lower_source(
-        r"module T
+        r"module T;
 
 fn bounded(n: int): int
   ensures result >= 0
@@ -759,29 +803,29 @@ fn bounded(n: int): int
 }
 
 entity Counter {
-  value: int = 0
-  action tick() { value' = value + 1 }
+  value: int = 0;
+  action tick() = { value' = value + 1; }
 }
 
 system Sys(counters: Store<Counter>) {
-  command tick() {
-    choose c: Counter where true { c.tick() }
+  command tick() = {
+    choose c: Counter where true { c.tick(); }
   }
 }
 
-lemma helper { always true }
+lemma helper { always true; }
 
 verify safety {
   assume {
-    store counters: Counter[0..1]
-    let sys = Sys { counters: counters }
+    store counters: Counter[0..1];
+    let sys = Sys { counters: counters };
   }
-  assert always true
+  assert always true;
 }
 
 theorem stable for Sys {
-  by helper
-  show always true
+  by helper;
+  show always true;
 }
 ",
     );
@@ -825,7 +869,7 @@ fn classify_verification_parallel_lanes_records_safe_serial_policy() {
     };
 
     let ir = lower_source(
-        r"module T
+        r"module T;
 
 fn bounded(n: int): int
   ensures result >= 0
@@ -841,22 +885,22 @@ fn other(n: int): int
 }
 
 entity Counter {
-  value: int = 0
-  action tick() { value' = value + 1 }
+  value: int = 0;
+  action tick() = { value' = value + 1; }
 }
 
 system Sys(counters: Store<Counter>) {
-  command tick() {
-    choose c: Counter where true { c.tick() }
+  command tick() = {
+    choose c: Counter where true { c.tick(); }
   }
 }
 
 verify safety {
   assume {
-    store counters: Counter[0..1]
-    let sys = Sys { counters: counters }
+    store counters: Counter[0..1];
+    let sys = Sys { counters: counters };
   }
-  assert always true
+  assert always true;
 }
 ",
     );
@@ -1054,7 +1098,7 @@ fn verify_files_with_events_streams_results_before_returning_final_vector() {
     let file = dir.path().join("streaming.ab");
     let mut f = std::fs::File::create(&file).expect("create");
     f.write_all(
-        br"module Streaming
+        br"module Streaming;
 
 fn zero(): int
   ensures result == 0
@@ -2071,18 +2115,18 @@ fn parse_source(src: &str) -> abide::ast::Program {
 
 #[test]
 fn assumption_set_verify_default_stutter() {
-    let src = r"module T
+    let src = r"module T;
 
-enum S = A | B
-entity E { s: S = @A
-  action go() requires s == @A { s' = @B } }
-system Sys(es: Store<E>) {command tick() { choose e: E where e.s == @A { e.go() } } }
+enum S = A | B;
+entity E { s: S = @A;
+  action go() when s == @A = { s' = @B; } }
+system Sys(es: Store<E>) {command tick() = { choose e: E where e.s == @A { e.go(); } } }
 
 verify v {
   assume {
-    store orders: Order[0..3]
-    let sys = Sys { orders: orders }
-  } assert always true }
+    store orders: Order[0..3];
+    let sys = Sys { orders: orders };
+  } assert always true; }
 ";
     let result = elaborate_source(src);
     let v = result.verifies.iter().find(|v| v.name == "v").expect("v");
@@ -2099,34 +2143,34 @@ verify v {
 #[test]
 fn reusable_proc_use_expands_into_program_procs() {
     let src = r"
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
 entity Order {
-  status: int = 0
+  status: int = 0;
 }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) -> Outcome requires order.status == 0 {
-    return @ok
+  command charge(order: Order) -> Outcome when order.status == 0 = {
+    return @ok;
   }
 }
 
 system Orders(orders: Store<Order>) {
-  command confirm(order: Order) requires order.status == 0 {
-    order.status' = 1
+  command confirm(order: Order) when order.status == 0 = {
+    order.status' = 1;
   }
 }
 
 proc submit(billing: Billing, orders_sys: Orders, order: Order) {
-  charge = billing.charge(order)
-  confirm = orders_sys.confirm(order)
-  confirm needs charge.ok
+  charge = billing.charge(order);
+  confirm = orders_sys.confirm(order);
+  confirm needs charge.ok;
 }
 
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
-  let orders_sys = Orders { orders: orders }
-  use submit(billing, orders_sys)
+  let billing = Billing { orders: orders };
+  let orders_sys = Orders { orders: orders };
+  use submit(billing, orders_sys);
 }
 ";
 
@@ -2155,20 +2199,20 @@ program Shop(orders: Store<Order>) {
 #[test]
 fn reusable_proc_use_reports_unknown_let_binding() {
     let src = r"
-enum Outcome = ok | err
-entity Order { status: int = 0 }
+enum Outcome = ok | err;
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) -> Outcome requires order.status == 0 { return @ok }
+  command charge(order: Order) -> Outcome when order.status == 0 = { return @ok; }
 }
 
 proc submit(billing: Billing, order: Order) {
-  charge = billing.charge(order)
+  charge = billing.charge(order);
 }
 
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
-  use submit(missing)
+  let billing = Billing { orders: orders };
+  use submit(missing);
 }
 ";
 
@@ -2186,34 +2230,34 @@ program Shop(orders: Store<Order>) {
 #[test]
 fn proc_composition_expands_child_nodes_with_namespace() {
     let src = r"
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) -> Outcome requires order.status == 0 { return @ok }
+  command charge(order: Order) -> Outcome when order.status == 0 = { return @ok; }
 }
 
 system Orders(orders: Store<Order>) {
-  command confirm(order: Order) requires order.status == 0 {
-    order.status' = 1
+  command confirm(order: Order) when order.status == 0 = {
+    order.status' = 1;
   }
 }
 
 proc submit(billing: Billing, orders_sys: Orders, order: Order) {
-  charge = billing.charge(order)
-  confirm = orders_sys.confirm(order)
-  confirm needs charge.ok
+  charge = billing.charge(order);
+  confirm = orders_sys.confirm(order);
+  confirm needs charge.ok;
 }
 
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
-  let orders_sys = Orders { orders: orders }
+  let billing = Billing { orders: orders };
+  let orders_sys = Orders { orders: orders };
 
   proc checkout(order: Order) {
-    use submit(billing, orders_sys, order) as submit_flow
-    done = orders_sys.confirm(order)
-    done needs submit_flow::confirm
+    use submit(billing, orders_sys, order) as submit_flow;
+    done = orders_sys.confirm(order);
+    done needs submit_flow::confirm;
   }
 }
 ";
@@ -2242,14 +2286,14 @@ program Shop(orders: Store<Order>) {
 
 #[test]
 fn assumption_set_theorem_default_stutter() {
-    let src = r"module T
+    let src = r"module T;
 
-enum S = A | B
-entity E { s: S = @A
-  action go() requires s == @A { s' = @B } }
-system Sys(es: Store<E>) {command tick() { choose e: E where e.s == @A { e.go() } } }
+enum S = A | B;
+entity E { s: S = @A;
+  action go() when s == @A = { s' = @B; } }
+system Sys(es: Store<E>) {command tick() = { choose e: E where e.s == @A { e.go(); } } }
 
-theorem t for Sys { show always true }
+theorem t for Sys { show always true; }
 ";
     let result = elaborate_source(src);
     let t = result.theorems.iter().find(|t| t.name == "t").expect("t");
@@ -2262,25 +2306,25 @@ theorem t for Sys { show always true }
 
 #[test]
 fn assumption_set_populated_from_assume_block() {
-    let src = r"module T
+    let src = r"module T;
 
-enum S = A | B
-entity E { s: S = @A
-  action go_a() requires s == @A { s' = @B }
-  action go_b() requires s == @B { s' = @A } }
-system Sys(es: Store<E>) {command a() { choose e: E where e.s == @A { e.go_a() } }
-  command b() { choose e: E where e.s == @B { e.go_b() } } }
+enum S = A | B;
+entity E { s: S = @A;
+  action go_a() when s == @A = { s' = @B; }
+  action go_b() when s == @B = { s' = @A; } }
+system Sys(es: Store<E>) {command a() = { choose e: E where e.s == @A { e.go_a(); } }
+  command b() = { choose e: E where e.s == @B { e.go_b(); } } }
 
 verify v {
   assume {
-    store orders: Order[0..3]
-    let sys = Sys { orders: orders }
+    store orders: Order[0..3];
+    let sys = Sys { orders: orders };
   
   
-    fair Sys::a
-    strong fair Sys::b
+    fair Sys::a;
+    strong fair Sys::b;
   }
-  assert always true
+  assert always true;
 }
 ";
     let result = elaborate_source(src);
@@ -2303,23 +2347,23 @@ verify v {
 fn assumption_set_strong_implies_weak_normalization() {
     // Listing the same event under both `fair` and `strong fair` should
     // collapse — normalization keeps it only in strong_fair.
-    let src = r"module T
+    let src = r"module T;
 
-enum S = A | B
-entity E { s: S = @A
-  action go() requires s == @A { s' = @B } }
-system Sys(es: Store<E>) {command tick() { choose e: E where e.s == @A { e.go() } } }
+enum S = A | B;
+entity E { s: S = @A;
+  action go() when s == @A = { s' = @B; } }
+system Sys(es: Store<E>) {command tick() = { choose e: E where e.s == @A { e.go(); } } }
 
 verify v {
   assume {
-    store orders: Order[0..3]
-    let sys = Sys { orders: orders }
+    store orders: Order[0..3];
+    let sys = Sys { orders: orders };
   
   
-    fair Sys::tick
-    strong fair Sys::tick
+    fair Sys::tick;
+    strong fair Sys::tick;
   }
-  assert always true
+  assert always true;
 }
 ";
     let result = elaborate_source(src);
@@ -2330,16 +2374,16 @@ verify v {
 
 #[test]
 fn assumption_set_no_stutter_overrides_theorem_default() {
-    let src = r"module T
+    let src = r"module T;
 
-enum S = A | B
-entity E { s: S = @A
-  action go() requires s == @A { s' = @B } }
-system Sys(es: Store<E>) {command tick() { choose e: E where e.s == @A { e.go() } } }
+enum S = A | B;
+entity E { s: S = @A;
+  action go() when s == @A = { s' = @B; } }
+system Sys(es: Store<E>) {command tick() = { choose e: E where e.s == @A { e.go(); } } }
 
 theorem t for Sys {
-  assume { no stutter }
-  show always true
+  assume { no stutter; }
+  show always true;
 }
 ";
     let result = elaborate_source(src);
@@ -2356,16 +2400,16 @@ theorem t for Sys {
 
 #[test]
 fn assumption_set_explicit_stutter_records_provenance() {
-    let src = r"module T
+    let src = r"module T;
 
-enum S = A | B
-entity E { s: S = @A
-  action go() requires s == @A { s' = @B } }
-system Sys(es: Store<E>) {command tick() { choose e: E where e.s == @A { e.go() } } }
+enum S = A | B;
+entity E { s: S = @A;
+  action go() when s == @A = { s' = @B; } }
+system Sys(es: Store<E>) {command tick() = { choose e: E where e.s == @A { e.go(); } } }
 
 verify v {
-  assume { stutter }
-  assert always true
+  assume { stutter; }
+  assert always true;
 }
 ";
     let result = elaborate_source(src);
@@ -2379,20 +2423,20 @@ verify v {
 
 #[test]
 fn assumption_set_unqualified_event_resolves_in_scope() {
-    let src = r"module T
+    let src = r"module T;
 
-enum S = A | B
-entity E { s: S = @A
-  action go() requires s == @A { s' = @B } }
-system Sys(es: Store<E>) {command tick() { choose e: E where e.s == @A { e.go() } } }
+enum S = A | B;
+entity E { s: S = @A;
+  action go() when s == @A = { s' = @B; } }
+system Sys(es: Store<E>) {command tick() = { choose e: E where e.s == @A { e.go(); } } }
 
 verify v {
   assume {
-    store orders: Order[0..3]
-    let sys = Sys { orders: orders }
+    store orders: Order[0..3];
+    let sys = Sys { orders: orders };
   
-   fair tick }
-  assert always true
+   fair tick; }
+  assert always true;
 }
 ";
     let result = elaborate_source(src);
@@ -2407,23 +2451,23 @@ fn assumption_set_qualified_path_must_be_in_scope() {
     // Verify `v for A` references `B::other` — should be rejected even
     // though B is declared elsewhere in the program. The verification
     // site's scope is `[A]`; B is out of scope.
-    let src = r"module T
+    let src = r"module T;
 
-enum S = A | B
-entity E { s: S = @A
-  action go() requires s == @A { s' = @B } }
+enum S = A | B;
+entity E { s: S = @A;
+  action go() when s == @A = { s' = @B; } }
 
-system A(es: Store<E>) {command tick() { choose e: E where e.s == @A { e.go() } } }
+system A(es: Store<E>) {command tick() = { choose e: E where e.s == @A { e.go(); } } }
 
-system B(es: Store<E>) {command other() { choose e: E where e.s == @A { e.go() } } }
+system B(es: Store<E>) {command other() = { choose e: E where e.s == @A { e.go(); } } }
 
 verify v {
   assume {
-    store es: E[0..3]
-    let a = A { es: es }
+    store es: E[0..3];
+    let a = A { es: es };
   
-   fair B::other }
-  assert always true
+   fair B::other; }
+  assert always true;
 }
 ";
     use std::io::Write;
@@ -2448,20 +2492,20 @@ verify v {
 
 #[test]
 fn assumption_set_unknown_event_diagnostic() {
-    let src = r"module T
+    let src = r"module T;
 
-enum S = A | B
-entity E { s: S = @A
-  action go() requires s == @A { s' = @B } }
-system Sys(es: Store<E>) {command tick() { choose e: E where e.s == @A { e.go() } } }
+enum S = A | B;
+entity E { s: S = @A;
+  action go() when s == @A = { s' = @B; } }
+system Sys(es: Store<E>) {command tick() = { choose e: E where e.s == @A { e.go(); } } }
 
 verify v {
   assume {
-    store es: E[0..3]
-    let sys = Sys { es: es }
+    store es: E[0..3];
+    let sys = Sys { es: es };
   
-   fair Sys::nonexistent }
-  assert always true
+   fair Sys::nonexistent; }
+  assert always true;
 }
 ";
     use std::io::Write;
@@ -2496,24 +2540,24 @@ fn assumption_set_per_tuple_for_parameterized_event() {
     // `tick(o: Order)` is parameterized — fair tick should populate the
     // per_tuple set so knows to encode per-(event, args) tuple
     // fairness rather than per-event.
-    let src = r"module T
+    let src = r"module T;
 
-enum S = A | B
-entity Order { o: S = @A
-  action go() requires o == @A { o' = @B } }
-system Sys(orders: Store<Order>) {command tick(target: Order) { target.go() }
-  command noop() { } }
+enum S = A | B;
+entity Order { o: S = @A;
+  action go() when o == @A = { o' = @B; } }
+system Sys(orders: Store<Order>) {command tick(target: Order) = { target.go(); }
+  command noop() = { } }
 
 verify v {
   assume {
-    store orders: Order[0..3]
-    let sys = Sys { orders: orders }
+    store orders: Order[0..3];
+    let sys = Sys { orders: orders };
   
   
-    fair Sys::tick
-    fair Sys::noop
+    fair Sys::tick;
+    fair Sys::noop;
   }
-  assert always true
+  assert always true;
 }
 ";
     let result = elaborate_source(src);
@@ -2541,20 +2585,20 @@ verify v {
 #[test]
 fn assumption_set_per_tuple_lowered_to_ir() {
     // The IR mirror also carries the per_tuple set.
-    let src = r"module T
+    let src = r"module T;
 
-enum S = A | B
-entity Order { o: S = @A
-  action go() requires o == @A { o' = @B } }
-system Sys(orders: Store<Order>) {command tick(target: Order) { target.go() } }
+enum S = A | B;
+entity Order { o: S = @A;
+  action go() when o == @A = { o' = @B; } }
+system Sys(orders: Store<Order>) {command tick(target: Order) = { target.go(); } }
 
 verify v {
   assume {
-    store orders: Order[0..3]
-    let sys = Sys { orders: orders }
+    store orders: Order[0..3];
+    let sys = Sys { orders: orders };
   
-   fair Sys::tick }
-  assert always true
+   fair Sys::tick; }
+  assert always true;
 }
 ";
     let result = elaborate_source(src);
@@ -2615,21 +2659,21 @@ fn verify_context_preserves_entity_field_defaults_from_source() {
     use std::io::Write;
 
     let src = r"
-module ContextDefaults
+module ContextDefaults;
 
-enum Status = Open | Closed
-enum Decision = Accept { allowed: bool } | Reject
+enum Status = Open | Closed;
+enum Decision = Accept { allowed: bool } | Reject;
 
 entity Ticket {
-  status: Status = @Open
-  active: bool = true
-  weight: int = 7
-  accepted: bool = let ok = true in ok
-  fallback: bool = if true { true } else { false }
+  status: Status = @Open;
+  active: bool = true;
+  weight: int = 7;
+  accepted: bool = let ok = true in ok;
+  fallback: bool = if true { true } else { false };
   mirrored: bool = match @Accept { allowed: true } {
     Accept { allowed: accepted } => accepted
     Reject => false
-  }
+  };
 }
 ";
     let dir = tempfile::tempdir().expect("tempdir");
@@ -2841,7 +2885,11 @@ fn public_example_verify_blocks_run_with_bounded_targets() {
 
             assert!(
                 output.status.success(),
-                "{example} {target} should verify with documented bounded target command\nstdout:\n{}\nstderr:\n{}",
+                r"{example} {target} should verify with documented bounded target command
+stdout:
+{}
+stderr:
+{}",
                 String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr)
             );
@@ -2891,7 +2939,11 @@ fn public_examples_without_verify_blocks_still_load_under_bounded_command() {
 
         assert!(
             output.status.success(),
-            "{example} should load under the bounded command when implicit proof obligations are disabled\nstdout:\n{}\nstderr:\n{}",
+            r"{example} should load under the bounded command when implicit proof obligations are disabled
+stdout:
+{}
+stderr:
+{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
@@ -3313,38 +3365,38 @@ fn verify_supports_mixed_real_int_literals_in_properties_and_scenes() {
     use std::io::Write;
 
     let src = r"
-module MixedNumeric
+module MixedNumeric;
 
 entity Item {
-  id: identity
-  price: real = 0
+  id: identity;
+  price: real = 0;
 }
 
 system Shop(items: Store<Item>) {
   command create_item(price: real)
-    requires price >= 0 {
+    when price >= 0 = {
     create Item {
-      price = price
+      price = price;
     }
   }
 }
 
 verify item_prices_non_negative {
   assume {
-    store items: Item[0..2]
-    let shop = Shop { items: items }
+    store items: Item[0..2];
+    let shop = Shop { items: items };
   }
-  assert always all i: Item | i.price >= 0
+  assert always all i: Item | i.price >= 0;
 }
 
 scene item_price_witness {
   given {
-    store items: Item[1]
-    let shop = Shop { items: items }
-    let i = one Item in items where i.price == 1
+    store items: Item[1];
+    let shop = Shop { items: items };
+    let i = one Item in items where i.price == 1;
   }
   then {
-    assert i.price == 1
+    assert i.price == 1;
   }
 }
 ";
@@ -3386,26 +3438,31 @@ fn verify_enforces_entity_field_refinements_as_implicit_invariants() {
     let file = dir.path().join("field_refinement.ab");
     std::fs::write(
         &file,
-        "module FieldRefinement\n\n\
-         entity Account {\n\
-           id: identity\n\
-           balance: int { $ >= 0 } = 0\n\n\
-           action overdraw() {\n\
-             balance' = -1\n\
-           }\n\
-         }\n\n\
-         system Bank(accounts: Store<Account>) {\n\
-           command overdraw(a: Account) {\n\
-             a.overdraw()\n\
-           }\n\
-         }\n\n\
-         verify field_refinement_preserved {\n\
-           assume {\n\
-             store accounts: Account[1]\n\
-             let bank = Bank { accounts: accounts }\n\
-           }\n\
-           assert always true\n\
-         }\n",
+        r"module FieldRefinement;
+
+entity Account {
+id: identity;
+balance: int { $ >= 0 } = 0;
+
+action overdraw() = {
+balance' = -1;
+}
+}
+
+system Bank(accounts: Store<Account>) {
+command overdraw(a: Account) = {
+a.overdraw();
+}
+}
+
+verify field_refinement_preserved {
+assume {
+store accounts: Account[1];
+let bank = Bank { accounts: accounts };
+}
+assert always true;
+}
+",
     )
     .expect("write spec");
 
@@ -3422,27 +3479,27 @@ fn verify_enforces_entity_field_refinements_as_implicit_invariants() {
 
 #[test]
 fn verify_store_lower_bound_seeds_required_slots_with_defaults() {
-    let src = r"module StoreLowerBoundDefaults
+    let src = r"module StoreLowerBoundDefaults;
 
-enum TicketStatus = Open | Closed
+enum TicketStatus = Open | Closed;
 
 entity Ticket {
-  status: TicketStatus = @Open
-  priority: int { $ >= 0 } = 1
+  status: TicketStatus = @Open;
+  priority: int { $ >= 0 } = 1;
 }
 
 system Helpdesk(tickets: Store<Ticket>) {}
 
 verify lower_bound_defaults {
   assume {
-    store tickets: Ticket[2]
-    let helpdesk = Helpdesk { tickets: tickets }
-    stutter
+    store tickets: Ticket[2];
+    let helpdesk = Helpdesk { tickets: tickets };
+    stutter;
   }
 
-  assert always (some t: Ticket in tickets | true)
-  assert always (not (lone t: Ticket in tickets | true))
-  assert always (all t: Ticket in tickets | t.status == @Open and t.priority == 1)
+  assert always (some t: Ticket in tickets | true);
+  assert always (not (lone t: Ticket in tickets | true));
+  assert always (all t: Ticket in tickets | t.status == @Open and t.priority == 1);
 }
 ";
     let results = verify_source(src);
@@ -3459,32 +3516,32 @@ verify lower_bound_defaults {
 
 #[test]
 fn auto_prop_bounded_guard_rejects_vacuous_unbounded_proof() {
-    let src = r"module AutoPropGuard
+    let src = r"module AutoPropGuard;
 
-enum SwitchStatus = Off | On
+enum SwitchStatus = Off | On;
 
 entity Switch {
-  status: SwitchStatus = @Off
+  status: SwitchStatus = @Off;
 
-  action turn_on() requires status == @Off {
-    status' = @On
+  action turn_on() when status == @Off = {
+    status' = @On;
   }
 }
 
 system Panel(switches: Store<Switch>) {
-  command create_switch() {
+  command create_switch() = {
     create Switch {}
   }
 
-  command turn_on_switch() {
+  command turn_on_switch() = {
     choose s: Switch where s.status == @Off {
-      s.turn_on()
+      s.turn_on();
     }
   }
 }
 
 prop all_switches_stay_off for Panel =
-  all s: Switch | s.status == @Off
+  all s: Switch | s.status == @Off;
 ";
     let results = verify_source(src);
     assert!(
@@ -3813,7 +3870,7 @@ fn cli_verify_stream_prints_completed_result() {
     let spec_path = tmp.path().join("stream.ab");
     std::fs::write(
         &spec_path,
-        r"module StreamingCli
+        r"module StreamingCli;
 
 fn zero(): int
   ensures result == 0
@@ -4118,7 +4175,14 @@ fn cli_verify_report_records_granular_timeout_policy() {
     let dir = tempfile::tempdir().expect("tempdir");
     let spec_path = dir.path().join("timeouts.ab");
     let report_path = dir.path().join("timeouts.report.json");
-    std::fs::write(&spec_path, "module T\n\nlemma helper { true }\n").expect("write spec");
+    std::fs::write(
+        &spec_path,
+        r"module T;
+
+lemma helper { true; }
+",
+    )
+    .expect("write spec");
 
     let output = std::process::Command::new(binary)
         .args([
@@ -4509,31 +4573,31 @@ fn cli_verify_surfaces_ic3_unknown_reason_only_in_verbose_and_report_json() {
 
 fn write_ic3_unknown_checked_spec() -> (tempfile::TempDir, std::path::PathBuf) {
     let spec = r"
-module T
+module T;
 
 entity Counter {
-  x: int = 0
-  y: int = 0
+  x: int = 0;
+  y: int = 0;
 
-  action bump() requires x < 10 {
-    x' = x + 1
-    y' = y + 1
+  action bump() when x < 10 = {
+    x' = x + 1;
+    y' = y + 1;
   }
 }
 
 system S(counters: Store<Counter>) {
-  command tick() {
-    choose c: Counter where true { c.bump() }
+  command tick() = {
+    choose c: Counter where true { c.bump(); }
   }
 }
 
 verify v {
   assume {
-    store counters: Counter[0..1]
-    let s = S { counters: counters }
-    stutter
+    store counters: Counter[0..1];
+    let s = S { counters: counters };
+    stutter;
   }
-  assert always all c: Counter | c.y <= 10
+  assert always all c: Counter | c.y <= 10;
 }
 ";
     let dir = tempfile::tempdir().expect("create tempdir");
@@ -4950,25 +5014,25 @@ fn cli_verify_report_html_renders_deadlock_failure() {
 
     std::fs::write(
         &fixture,
-        r"module DeadlockReport
+        r"module DeadlockReport;
 
 entity Sig {
-  flag: bool = false
+  flag: bool = false;
 }
 
 system S(sigs: Store<Sig>) {
-  command impossible() requires false {
+  command impossible() when false = {
     create Sig {}
   }
 }
 
 verify deadlocked {
   assume {
-    store sigs: Sig[0..1]
-    let s = S { sigs: sigs }
-    no stutter
+    store sigs: Sig[0..1];
+    let s = S { sigs: sigs };
+    no stutter;
   }
-  assert always all s: Sig | not s.flag
+  assert always all s: Sig | not s.flag;
 }
 ",
     )
@@ -5038,7 +5102,7 @@ fn cli_verify_report_is_written_even_when_diagnostics_abort_verification() {
     let report = dir.path().join("broken.report.json");
     std::fs::write(
         &file,
-        r"module Broken
+        r"module Broken;
 
 entity Order { status: int = 0 }
 
@@ -5198,37 +5262,37 @@ fn cli_verify_both_bounded_only_succeeds_when_backends_agree() {
 fn cli_verify_unbounded_with_cvc5_chc_solver_stays_honest() {
     let spec = r"
 entity Counter {
-  x: int = 0
-  y: int = 0
+  x: int = 0;
+  y: int = 0;
 
-  action bump() requires x < 10 {
-    x' = x + 1
-    y' = y + 1
+  action bump() when x < 10 = {
+    x' = x + 1;
+    y' = y + 1;
   }
 }
 
 system S(counters: Store<Counter>) {
-  command tick() {
-    choose c: Counter where true { c.bump() }
+  command tick() = {
+    choose c: Counter where true { c.bump(); }
   }
 }
 
 verify counter_verify {
   assume {
-    store counters: Counter[0..1]
-    let s = S { counters: counters }
-    stutter
+    store counters: Counter[0..1];
+    let s = S { counters: counters };
+    stutter;
   }
-  assert always all c: Counter | c.y <= 10
+  assert always all c: Counter | c.y <= 10;
 }
 
 theorem counter_theorem for S {
-  show always all c: Counter | c.y <= 10
+  show always all c: Counter | c.y <= 10;
 }
 
 theorem strengthened_counter for S
   invariant all c: Counter | c.x == c.y {
-  show always all c: Counter | c.y <= 10
+  show always all c: Counter | c.y <= 10;
 }
 ";
     let dir = tempfile::tempdir().expect("create tempdir");
@@ -5314,13 +5378,29 @@ fn multi_file_duplicate_decl_has_file_tags() {
     let dir = tempfile::tempdir().expect("create tempdir");
 
     let file_a = dir.path().join("a.ab");
-    std::fs::write(&file_a, "enum Color = Red | Blue\n").unwrap();
+    std::fs::write(
+        &file_a,
+        r"enum Color = Red | Blue;
+",
+    )
+    .unwrap();
 
     let file_b = dir.path().join("b.ab");
-    std::fs::write(&file_b, "enum Color = Green | Yellow\n").unwrap();
+    std::fs::write(
+        &file_b,
+        r"enum Color = Green | Yellow;
+",
+    )
+    .unwrap();
 
     let main_file = dir.path().join("main.ab");
-    std::fs::write(&main_file, "include \"a.ab\"\ninclude \"b.ab\"\n").unwrap();
+    std::fs::write(
+        &main_file,
+        r#"include "a.ab";
+include "b.ab";
+"#,
+    )
+    .unwrap();
 
     let paths = vec![main_file];
     let mut sources = Vec::new();
@@ -5360,12 +5440,12 @@ fn name_suggestion_includes_types_and_entities() {
     std::fs::write(
         &file,
         r"
-enum OrderStatus = Pending | Confirmed
+enum OrderStatus = Pending | Confirmed;
 
 entity Order {
-    status: OrderStatus = @Pending
-    action confirm() requires Confirmd == @Pending {
-        status' = @Confirmed
+    status: OrderStatus = @Pending;
+    action confirm() when Confirmd == @Pending = {
+        status' = @Confirmed;
     }
 }
 ",
@@ -5478,23 +5558,23 @@ fn qa_script_lists_interface_implementors() {
     let spec_path = tmp.path().join("interfaces.ab");
     std::fs::write(
         &spec_path,
-        r#"module T
+        r#"module T;
 
 interface PaymentProcessor {
-  command authorize(amount: int) -> string
+  command authorize(amount: int) -> string;
 }
 
 system LocalGateway implements PaymentProcessor {
-  command authorize(amount: int) -> string {
-    return "ok"
+  command authorize(amount: int) -> string = {
+    return "ok";
   }
 }
 
 extern StripeGateway implements PaymentProcessor {
-  command authorize(amount: int) -> string
+  command authorize(amount: int) -> string;
 
   may authorize {
-    return "ok"
+    return "ok";
   }
 }
 "#,
@@ -5573,10 +5653,20 @@ fn circular_include_produces_load_error() {
     let dir = tempfile::tempdir().expect("create tempdir");
 
     let a_path = dir.path().join("a.ab");
-    std::fs::write(&a_path, "include \"b.ab\"\nenum AType = X").unwrap();
+    std::fs::write(
+        &a_path,
+        r#"include "b.ab";
+enum AType = X;"#,
+    )
+    .unwrap();
 
     let b_path = dir.path().join("b.ab");
-    std::fs::write(&b_path, "include \"a.ab\"\nenum BType = Y").unwrap();
+    std::fs::write(
+        &b_path,
+        r#"include "a.ab";
+enum BType = Y;"#,
+    )
+    .unwrap();
 
     let (env, load_errors, _) = loader::load_files(&[a_path]);
     assert!(load_errors.is_empty(), "top-level should succeed");
@@ -5600,10 +5690,10 @@ fn circular_include_cli_exits_nonzero() {
     let dir = tempfile::tempdir().expect("create tempdir");
 
     let a_path = dir.path().join("a.ab");
-    std::fs::write(&a_path, "include \"b.ab\"").unwrap();
+    std::fs::write(&a_path, "include \"b.ab\";").unwrap();
 
     let b_path = dir.path().join("b.ab");
-    std::fs::write(&b_path, "include \"a.ab\"").unwrap();
+    std::fs::write(&b_path, "include \"a.ab\";").unwrap();
 
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_abide"))
         .arg("elaborate")
@@ -5631,12 +5721,20 @@ fn circular_include_exits_nonzero_even_with_warnings() {
     let a_path = dir.path().join("a.ab");
     std::fs::write(
         &a_path,
-        "module Test\ninclude \"b.ab\"\nuse Missing::*\nenum A = X",
+        r#"module Test;
+include "b.ab";
+use Missing::*;
+enum A = X;"#,
     )
     .unwrap();
 
     let b_path = dir.path().join("b.ab");
-    std::fs::write(&b_path, "include \"a.ab\"\nenum B = Y").unwrap();
+    std::fs::write(
+        &b_path,
+        r#"include "a.ab";
+enum B = Y;"#,
+    )
+    .unwrap();
 
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_abide"))
         .arg("elaborate")
@@ -5723,7 +5821,14 @@ fn verify_contracts_fixture() {
 /// equality and the false postcondition must be refuted.
 #[test]
 fn fn_pure_equality_body_not_proved_as_literal_true() {
-    let src = "module M\n\nfn eq(a: int, b: int): bool\n  ensures result\n{\n  a == b\n}\n";
+    let src = r"module M;
+
+fn eq(a: int, b: int): bool
+  ensures result
+{
+  a == b
+}
+";
     let results = verify_source(src);
     assert!(
         !results.iter().any(|r| matches!(
@@ -5792,7 +5897,14 @@ fn verify_contracts_failing_ensures() {
     let file = dir.path().join("bad.ab");
     std::fs::write(
         &file,
-        "module Bad\n\nfn identity(x: int): int\n  ensures result > x\n{\n  x\n}\n",
+        r"module Bad;
+
+fn identity(x: int): int
+  ensures result > x
+{
+  x
+}
+",
     )
     .unwrap();
 
@@ -5818,9 +5930,18 @@ fn failing_fn_contract_gates_verify_blocks() {
     let file = dir.path().join("fn_preflight_gate.ab");
     std::fs::write(
         &file,
-        "module FnPreflightGate\n\n\
-         fn bad(x: int): int\n  ensures result > x\n{\n  x\n}\n\n\
-         verify should_not_run {\n  assert true\n}\n",
+        r"module FnPreflightGate;
+
+fn bad(x: int): int
+  ensures result > x
+{
+  x
+}
+
+verify should_not_run {
+  assert true;
+}
+",
     )
     .unwrap();
 
@@ -5856,9 +5977,18 @@ fn cli_targeted_verify_runs_fn_preflight_before_verify_block() {
     let file = dir.path().join("fn_preflight_target.ab");
     std::fs::write(
         &file,
-        "module FnPreflightTarget\n\n\
-         fn bad(x: int): int\n  ensures result > x\n{\n  x\n}\n\n\
-         verify should_not_run {\n  assert true\n}\n",
+        r"module FnPreflightTarget;
+
+fn bad(x: int): int
+  ensures result > x
+{
+  x
+}
+
+verify should_not_run {
+  assert true;
+}
+",
     )
     .unwrap();
 
@@ -5877,7 +6007,8 @@ fn cli_targeted_verify_runs_fn_preflight_before_verify_block() {
     );
     assert!(
         !output.status.success(),
-        "CLI should fail before the selected verify block when fn preflight fails\n{combined}"
+        r"CLI should fail before the selected verify block when fn preflight fails
+{combined}"
     );
     assert!(
         combined.contains("bad"),
@@ -5885,7 +6016,8 @@ fn cli_targeted_verify_runs_fn_preflight_before_verify_block() {
     );
     assert!(
         !combined.contains("should_not_run"),
-        "selected verify block should not run after a failing function preflight\n{combined}"
+        r"selected verify block should not run after a failing function preflight
+{combined}"
     );
 }
 
@@ -5895,9 +6027,18 @@ fn admitted_fn_contract_allows_verify_blocks_with_disclosure() {
     let file = dir.path().join("fn_preflight_sorry.ab");
     std::fs::write(
         &file,
-        "module FnPreflightSorry\n\n\
-         fn admitted(x: int): int\n  ensures result > x\n{\n  sorry\n}\n\n\
-         verify still_runs {\n  assert true\n}\n",
+        r"module FnPreflightSorry;
+
+fn admitted(x: int): int
+  ensures result > x
+{
+  sorry
+}
+
+verify still_runs {
+  assert true;
+}
+",
     )
     .unwrap();
 
@@ -5939,10 +6080,24 @@ fn admitted_fn_contract_is_scoped_to_its_function() {
     let file = dir.path().join("fn_preflight_scoped_sorry.ab");
     std::fs::write(
         &file,
-        "module FnPreflightScopedSorry\n\n\
-         fn admitted(x: int): int\n  ensures result > x\n{\n  sorry\n}\n\n\
-         fn bad(x: int): int\n  ensures result > x\n{\n  x\n}\n\n\
-         verify should_not_run {\n  assert true\n}\n",
+        r"module FnPreflightScopedSorry;
+
+fn admitted(x: int): int
+  ensures result > x
+{
+  sorry
+}
+
+fn bad(x: int): int
+  ensures result > x
+{
+  x
+}
+
+verify should_not_run {
+  assert true;
+}
+",
     )
     .unwrap();
 
@@ -5986,9 +6141,18 @@ fn todo_fn_contract_allows_verify_blocks_with_disclosure() {
     let file = dir.path().join("fn_preflight_todo.ab");
     std::fs::write(
         &file,
-        "module FnPreflightTodo\n\n\
-         fn admitted(x: int): int\n  ensures result > x\n{\n  todo\n}\n\n\
-         verify still_runs {\n  assert true\n}\n",
+        r"module FnPreflightTodo;
+
+fn admitted(x: int): int
+  ensures result > x
+{
+  todo
+}
+
+verify still_runs {
+  assert true;
+}
+",
     )
     .unwrap();
 
@@ -6030,9 +6194,18 @@ fn cli_verify_discloses_todo_admission_and_runs_verify_block() {
     let file = dir.path().join("fn_preflight_cli_todo.ab");
     std::fs::write(
         &file,
-        "module FnPreflightCliTodo\n\n\
-         fn admitted(x: int): int\n  ensures result > x\n{\n  todo\n}\n\n\
-         verify still_runs {\n  assert true\n}\n",
+        r"module FnPreflightCliTodo;
+
+fn admitted(x: int): int
+  ensures result > x
+{
+  todo
+}
+
+verify still_runs {
+  assert true;
+}
+",
     )
     .unwrap();
 
@@ -6057,7 +6230,8 @@ fn cli_verify_discloses_todo_admission_and_runs_verify_block() {
     );
     assert!(
         combined.contains("still_runs"),
-        "verify block should run after admitted todo preflight\n{combined}"
+        r"verify block should run after admitted todo preflight
+{combined}"
     );
 }
 
@@ -6067,10 +6241,24 @@ fn todo_fn_contract_is_scoped_to_its_function() {
     let file = dir.path().join("fn_preflight_scoped_todo.ab");
     std::fs::write(
         &file,
-        "module FnPreflightScopedTodo\n\n\
-         fn admitted(x: int): int\n  ensures result > x\n{\n  todo\n}\n\n\
-         fn bad(x: int): int\n  ensures result > x\n{\n  x\n}\n\n\
-         verify should_not_run {\n  assert true\n}\n",
+        r"module FnPreflightScopedTodo;
+
+fn admitted(x: int): int
+  ensures result > x
+{
+  todo
+}
+
+fn bad(x: int): int
+  ensures result > x
+{
+  x
+}
+
+verify should_not_run {
+  assert true;
+}
+",
     )
     .unwrap();
 
@@ -6110,12 +6298,39 @@ fn todo_fn_contract_is_scoped_to_its_function() {
 
 #[test]
 fn function_verification_results_expose_diagnostics() {
-    let src = "module FnDiagnostics\n\n\
-        fn bad_ensures(x: int): int\n  ensures result > x\n{\n  x\n}\n\n\
-        fn positive(x: int): int\n  requires x > 0\n{\n  x\n}\n\n\
-        fn caller_bad(x: int): int\n  ensures result == positive(x)\n{\n  positive(x)\n}\n\n\
-        fn bad_decreases(n: int): int\n  ensures result >= 0\n  decreases n\n{\n  if n <= 0 { 0 } else { bad_decreases(n + 1) }\n}\n\n\
-        fn admitted(x: int): int\n  ensures result > x\n{\n  sorry\n}\n";
+    let src = r"module FnDiagnostics;
+
+fn bad_ensures(x: int): int
+  ensures result > x
+{
+  x
+}
+
+fn positive(x: int): int
+  requires x > 0
+{
+  x
+}
+
+fn caller_bad(x: int): int
+  ensures result == positive(x)
+{
+  positive(x)
+}
+
+fn bad_decreases(n: int): int
+  ensures result >= 0
+  decreases n
+{
+  if n <= 0 { 0 } else { bad_decreases(n + 1) }
+}
+
+fn admitted(x: int): int
+  ensures result > x
+{
+  sorry
+}
+";
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("fn_diagnostics.ab");
     std::fs::write(&file, src).expect("write spec");
@@ -6175,11 +6390,33 @@ fn function_verification_results_expose_diagnostics() {
 
 #[test]
 fn function_verification_diagnostics_use_obligation_spans() {
-    let src = "module FnObligationSpans\n\n\
-        fn positive(x: int): int\n  requires x > 0\n{\n  x\n}\n\n\
-        fn caller_bad(x: int): int\n  ensures result == positive(x)\n{\n  positive(x)\n}\n\n\
-        fn assert_bad(x: int): int\n{\n  assert x > 0\n  x\n}\n\n\
-        fn bad_decreases(n: int): int\n  ensures result >= 0\n  decreases n\n{\n  if n <= 0 { 0 } else { bad_decreases(n + 1) }\n}\n";
+    let src = r"module FnObligationSpans;
+
+fn positive(x: int): int
+  requires x > 0
+{
+  x
+}
+
+fn caller_bad(x: int): int
+  ensures result == positive(x)
+{
+  positive(x)
+}
+
+fn assert_bad(x: int): int
+{
+  assert x > 0;
+  x
+}
+
+fn bad_decreases(n: int): int
+  ensures result >= 0
+  decreases n
+{
+  if n <= 0 { 0 } else { bad_decreases(n + 1) }
+}
+";
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("fn_obligation_spans.ab");
     std::fs::write(&file, src).expect("write spec");
@@ -6369,7 +6606,15 @@ fn verify_assert_false_fails() {
     let file = dir.path().join("assert_false.ab");
     std::fs::write(
         &file,
-        "module TestFail\n\nfn bad(x: int): int\n  ensures result == x\n{\n  assert false\n  x\n}\n",
+        r"module TestFail;
+
+fn bad(x: int): int
+  ensures result == x
+{
+  assert false;
+  x
+}
+",
     )
     .unwrap();
 
@@ -6393,7 +6638,13 @@ fn verify_assert_false_without_ensures_fails() {
     let file = dir.path().join("assert_false_no_ensures.ab");
     std::fs::write(
         &file,
-        "module TestFail\n\nfn bad(x: int): int {\n  assert false\n  x\n}\n",
+        r"module TestFail;
+
+fn bad(x: int): int {
+  assert false;
+  x
+}
+",
     )
     .unwrap();
 
@@ -6417,7 +6668,13 @@ fn verify_assume_without_ensures_is_admitted() {
     let file = dir.path().join("assume_no_ensures.ab");
     std::fs::write(
         &file,
-        "module TestAssume\n\nfn trusted(x: int): int {\n  assume x >= 0\n  x\n}\n",
+        r"module TestAssume;
+
+fn trusted(x: int): int {
+  assume x >= 0;
+  x
+}
+",
     )
     .unwrap();
 
@@ -6440,7 +6697,10 @@ fn verify_nested_assert_in_pure_context_caught() {
     let file = dir.path().join("nested_assert.ab");
     std::fs::write(
         &file,
-        "module TestNested\n\nfn bad(x: int): int { x + (assert false) }\n",
+        r"module TestNested;
+
+fn bad(x: int): int { x + (assert false) }
+",
     )
     .unwrap();
 
@@ -6464,7 +6724,15 @@ fn verify_assume_false_vacuous() {
     let file = dir.path().join("assume_false.ab");
     std::fs::write(
         &file,
-        "module TestAssume\n\nfn vacuous(x: int): int\n  ensures result > 999\n{\n  assume false\n  x\n}\n",
+        r"module TestAssume;
+
+fn vacuous(x: int): int
+  ensures result > 999
+{
+  assume false;
+  x
+}
+",
     )
     .unwrap();
 
@@ -6488,7 +6756,14 @@ fn verify_sorry_bool_fn_admitted() {
     let file = dir.path().join("sorry_bool.ab");
     std::fs::write(
         &file,
-        "module TestSorry\n\nfn bool_sorry(x: int): bool\n  ensures result == true\n{\n  sorry\n}\n",
+        r"module TestSorry;
+
+fn bool_sorry(x: int): bool
+  ensures result == true
+{
+  sorry
+}
+",
     )
     .unwrap();
 
@@ -6511,7 +6786,14 @@ fn verify_sorry_int_fn_admitted() {
     let file = dir.path().join("sorry_int.ab");
     std::fs::write(
         &file,
-        "module TestSorry\n\nfn int_sorry(x: int): int\n  ensures result > 0\n{\n  sorry\n}\n",
+        r"module TestSorry;
+
+fn int_sorry(x: int): int
+  ensures result > 0
+{
+  sorry
+}
+",
     )
     .unwrap();
 
@@ -6535,7 +6817,12 @@ fn verify_sorry_no_ensures_admitted() {
     let file = dir.path().join("sorry_no_ensures.ab");
     std::fs::write(
         &file,
-        "module TestSorry\n\nfn no_ensures(x: int): int {\n  sorry\n}\n",
+        r"module TestSorry;
+
+fn no_ensures(x: int): int {
+  sorry
+}
+",
     )
     .unwrap();
 
@@ -6558,7 +6845,10 @@ fn verify_sorry_nested_in_binop_admitted() {
     let file = dir.path().join("sorry_nested.ab");
     std::fs::write(
         &file,
-        "module TestSorry\n\nfn f(x: int): int { x + sorry }\n",
+        r"module TestSorry;
+
+fn f(x: int): int { x + sorry }
+",
     )
     .unwrap();
 
@@ -6581,9 +6871,15 @@ fn verify_sorry_bypasses_termination() {
     let file = dir.path().join("sorry_term.ab");
     std::fs::write(
         &file,
-        "module TestSorry\n\n\
-         fn f(n: int): int\n  ensures result >= 0\n  decreases n\n\
-         {\n  if n > 0 { f(n) } else { sorry }\n}\n",
+        r"module TestSorry;
+
+fn f(n: int): int
+  ensures result >= 0
+  decreases n
+{
+  if n > 0 { f(n) } else { sorry }
+}
+",
     )
     .unwrap();
 
@@ -6640,8 +6936,16 @@ fn verify_enum_quantifier_unsound_rejected() {
     let file = dir.path().join("enum_quant.ab");
     std::fs::write(
         &file,
-        "module T\n\nenum E = A | B\n\n\
-         fn bad(x: int): bool\n  ensures exists y: E | y != @E::A and y != @E::B\n{\n  true\n}\n",
+        r"module T;
+
+enum E = A | B;
+
+fn bad(x: int): bool
+  ensures exists y: E | y != @E::A and y != @E::B
+{
+  true
+}
+",
     )
     .unwrap();
 
@@ -6663,8 +6967,16 @@ fn verify_refinement_quantifier_unsound_rejected() {
     let file = dir.path().join("ref_quant.ab");
     std::fs::write(
         &file,
-        "module T\n\ntype Positive = int { $ > 0 }\n\n\
-         fn bad(x: int): bool\n  ensures exists y: Positive | y < 0\n{\n  true\n}\n",
+        r"module T;
+
+type Positive = int { $ > 0 };
+
+fn bad(x: int): bool
+  ensures exists y: Positive | y < 0
+{
+  true
+}
+",
     )
     .unwrap();
 
@@ -6721,7 +7033,14 @@ fn verify_setcomp_false_membership_fails() {
     let file = dir.path().join("setcomp_false.ab");
     std::fs::write(
         &file,
-        "module T\n\nfn bad(x: int): bool\n  ensures 0 in { y: int where y > 0 }\n{\n  true\n}\n",
+        r"module T;
+
+fn bad(x: int): bool
+  ensures 0 in { y: int where y > 0 }
+{
+  true
+}
+",
     )
     .unwrap();
 
@@ -6746,7 +7065,14 @@ fn membership_in_map_distinguishes_key_presence() {
     // return 0 (falsy) and wrongly fail, so this distinguishes key membership
     // from the old value-lookup behavior.
     let present = lower_source(
-        "module T\n\nfn key_present(): bool\n  ensures 5 in Map(5, 0)\n{\n  true\n}\n",
+        r"module T;
+
+fn key_present(): bool
+  ensures 5 in Map(5, 0)
+{
+  true
+}
+",
     );
     let results = abide::verify::verify_all(&present, &abide::verify::VerifyConfig::default());
     assert!(
@@ -6759,8 +7085,16 @@ fn membership_in_map_distinguishes_key_presence() {
 
     // `2 in Map(5->0)` — 2 is not a key, so it is false and the postcondition
     // fails.
-    let absent =
-        lower_source("module T\n\nfn key_absent(): bool\n  ensures 2 in Map(5, 0)\n{\n  true\n}\n");
+    let absent = lower_source(
+        r"module T;
+
+fn key_absent(): bool
+  ensures 2 in Map(5, 0)
+{
+  true
+}
+",
+    );
     let results = abide::verify::verify_all(&absent, &abide::verify::VerifyConfig::default());
     assert!(
         results.iter().any(|r| matches!(
@@ -6773,8 +7107,16 @@ fn membership_in_map_distinguishes_key_presence() {
 
 #[test]
 fn membership_in_sequence_is_rejected() {
-    let program =
-        parse_source("module T\n\nfn bad(): bool\n  ensures 2 in Seq(1, 2, 3)\n{\n  true\n}\n");
+    let program = parse_source(
+        r"module T;
+
+fn bad(): bool
+  ensures 2 in Seq(1, 2, 3)
+{
+  true
+}
+",
+    );
     let (result, _errors) = elab::elaborate(&program);
     let (_ir, lower_diag) = ir::lower(&result);
     assert!(
@@ -6793,7 +7135,15 @@ fn integer_division_and_modulo_are_euclidean_in_verifier() {
     // `x` is constrained symbolically so the SMT div/mod encoding is exercised
     // rather than any constant folding.
     let proved = lower_source(
-        "module T\n\nfn euclid(x: int): bool\n  requires x == -7\n  ensures (x / 2 == -4) and (x % 2 == 1)\n{\n  true\n}\n",
+        r"module T;
+
+fn euclid(x: int): bool
+  requires x == -7
+  ensures (x / 2 == -4) and (x % 2 == 1)
+{
+  true
+}
+",
     );
     let results = abide::verify::verify_all(&proved, &abide::verify::VerifyConfig::default());
     assert!(
@@ -6806,7 +7156,15 @@ fn integer_division_and_modulo_are_euclidean_in_verifier() {
 
     // The truncated-toward-zero remainder (-7 % 2 == -1) must NOT hold.
     let failed = lower_source(
-        "module T\n\nfn trunc(x: int): bool\n  requires x == -7\n  ensures x % 2 == -1\n{\n  true\n}\n",
+        r"module T;
+
+fn trunc(x: int): bool
+  requires x == -7
+  ensures x % 2 == -1
+{
+  true
+}
+",
     );
     let results = abide::verify::verify_all(&failed, &abide::verify::VerifyConfig::default());
     assert!(
@@ -6850,8 +7208,16 @@ fn verify_ctor_missing_field_rejected() {
     let file = dir.path().join("missing_field.ab");
     std::fs::write(
         &file,
-        "module T\n\nenum S = R { w: int, h: int }\n\n\
-         fn f(): int\n  ensures true\n{\n  match @R { w: 1 } { _ => 0 }\n}\n",
+        r"module T;
+
+enum S = R { w: int, h: int };
+
+fn f(): int
+  ensures true
+{
+  match @R { w: 1 } { _ => 0 }
+}
+",
     )
     .unwrap();
 
@@ -6871,8 +7237,16 @@ fn verify_ctor_unknown_field_rejected() {
     let file = dir.path().join("unknown_field.ab");
     std::fs::write(
         &file,
-        "module T\n\nenum S = R { w: int, h: int }\n\n\
-         fn f(): int\n  ensures true\n{\n  match @R { z: 1, w: 2 } { _ => 0 }\n}\n",
+        r"module T;
+
+enum S = R { w: int, h: int };
+
+fn f(): int
+  ensures true
+{
+  match @R { z: 1, w: 2 } { _ => 0 }
+}
+",
     )
     .unwrap();
 
@@ -6894,8 +7268,16 @@ fn verify_bare_field_ctor_rejected() {
     let file = dir.path().join("bare_ctor.ab");
     std::fs::write(
         &file,
-        "module T\n\nenum Option = None | Some { value: int }\n\n\
-         fn mk(): Option\n  ensures true\n{\n  @Some\n}\n",
+        r"module T;
+
+enum Option = None | Some { value: int };
+
+fn mk(): Option
+  ensures true
+{
+  @Some
+}
+",
     )
     .unwrap();
 
@@ -6947,21 +7329,23 @@ fn verify_while_loop_missing_invariant() {
     let file = dir.path().join("weak.ab");
     std::fs::write(
         &file,
-        "module Weak\n\n\
-         fn counting(n: int): int\n\
-         \x20 requires n >= 0\n\
-         \x20 ensures result >= 0\n\
-         {\n\
-         \x20 var x = 0\n\
-         \x20 var i = 0\n\
-         \x20 while i < n\n\
-         \x20   decreases n - i\n\
-         \x20 {\n\
-         \x20   x = x + i\n\
-         \x20   i = i + 1\n\
-         \x20 }\n\
-         \x20 x\n\
-         }\n",
+        r"module Weak;
+
+fn counting(n: int): int
+  requires n >= 0
+  ensures result >= 0
+{
+  var x = 0;
+  var i = 0;
+  while i < n
+    decreases n - i
+  {
+    x = x + i;
+    i = i + 1;
+  }
+  x
+}
+",
     )
     .unwrap();
 
@@ -6989,30 +7373,32 @@ fn verify_nested_while_unsound_invariant_rejected() {
     let file = dir.path().join("nested.ab");
     std::fs::write(
         &file,
-        "module Nested\n\n\
-         fn nested_unsound(n: int): int\n\
-         \x20 requires n > 0\n\
-         \x20 ensures result == 0\n\
-         {\n\
-         \x20 var x = 0\n\
-         \x20 var i = 0\n\
-         \x20 while i < n\n\
-         \x20   invariant x == 0\n\
-         \x20   invariant i >= 0\n\
-         \x20   decreases n - i\n\
-         \x20 {\n\
-         \x20   var j = 0\n\
-         \x20   while j < 3\n\
-         \x20     invariant j >= 0\n\
-         \x20     decreases 3 - j\n\
-         \x20   {\n\
-         \x20     x = 1\n\
-         \x20     j = j + 1\n\
-         \x20   }\n\
-         \x20   i = i + 1\n\
-         \x20 }\n\
-         \x20 x\n\
-         }\n",
+        r"module Nested;
+
+fn nested_unsound(n: int): int
+  requires n > 0
+  ensures result == 0
+{
+  var x = 0;
+  var i = 0;
+  while i < n
+    invariant x == 0
+    invariant i >= 0
+    decreases n - i
+  {
+    var j = 0;
+    while j < 3
+      invariant j >= 0
+      decreases 3 - j
+    {
+      x = 1;
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  x
+}
+",
     )
     .unwrap();
 
@@ -7034,32 +7420,34 @@ fn verify_valid_nested_while_proves() {
     let file = dir.path().join("nested_valid.ab");
     std::fs::write(
         &file,
-        "module NestedValid\n\n\
-         fn matrix_sum(rows: int, cols: int): int\n\
-         \x20 requires rows >= 0\n\
-         \x20 requires cols >= 0\n\
-         \x20 ensures result >= 0\n\
-         {\n\
-         \x20 var total = 0\n\
-         \x20 var i = 0\n\
-         \x20 while i < rows\n\
-         \x20   invariant total >= 0\n\
-         \x20   invariant i >= 0\n\
-         \x20   decreases rows - i\n\
-         \x20 {\n\
-         \x20   var j = 0\n\
-         \x20   while j < cols\n\
-         \x20     invariant total >= 0\n\
-         \x20     invariant j >= 0\n\
-         \x20     decreases cols - j\n\
-         \x20   {\n\
-         \x20     total = total + 1\n\
-         \x20     j = j + 1\n\
-         \x20   }\n\
-         \x20   i = i + 1\n\
-         \x20 }\n\
-         \x20 total\n\
-         }\n",
+        r"module NestedValid;
+
+fn matrix_sum(rows: int, cols: int): int
+  requires rows >= 0
+  requires cols >= 0
+  ensures result >= 0
+{
+  var total = 0;
+  var i = 0;
+  while i < rows
+    invariant total >= 0
+    invariant i >= 0
+    decreases rows - i
+  {
+    var j = 0;
+    while j < cols
+      invariant total >= 0
+      invariant j >= 0
+      decreases cols - j
+    {
+      total = total + 1;
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  total
+}
+",
     )
     .unwrap();
 
@@ -7087,18 +7475,20 @@ fn verify_imperative_if_else_with_assignments() {
     let file = dir.path().join("if_assign.ab");
     std::fs::write(
         &file,
-        "module IfAssign\n\n\
-         fn conditional_assign(flag: bool): int\n\
-         \x20 ensures result > 0\n\
-         {\n\
-         \x20 var x = 0\n\
-         \x20 if flag {\n\
-         \x20   x = 1\n\
-         \x20 } else {\n\
-         \x20   x = 2\n\
-         \x20 }\n\
-         \x20 x\n\
-         }\n",
+        r"module IfAssign;
+
+fn conditional_assign(flag: bool): int
+  ensures result > 0
+{
+  var x = 0;
+  if flag {
+    x = 1;
+  } else {
+    x = 2;
+  }
+  x
+}
+",
     )
     .unwrap();
 
@@ -7127,22 +7517,24 @@ fn verify_branch_condition_propagated_to_loop() {
     let file = dir.path().join("branch_cond.ab");
     std::fs::write(
         &file,
-        "module BranchCond\n\n\
-         fn branch_inner(flag: bool): int\n\
-         \x20 ensures result == 0\n\
-         {\n\
-         \x20 if flag {\n\
-         \x20   var i = 0\n\
-         \x20   while i < 1\n\
-         \x20     invariant flag\n\
-         \x20     invariant i >= 0\n\
-         \x20     decreases 1 - i\n\
-         \x20   {\n\
-         \x20     i = i + 1\n\
-         \x20   }\n\
-         \x20 }\n\
-         \x20 0\n\
-         }\n",
+        r"module BranchCond;
+
+fn branch_inner(flag: bool): int
+  ensures result == 0
+{
+  if flag {
+    var i = 0;
+    while i < 1
+      invariant flag
+      invariant i >= 0
+      decreases 1 - i
+    {
+      i = i + 1;
+    }
+  }
+  0
+}
+",
     )
     .unwrap();
 
@@ -7168,17 +7560,19 @@ fn verify_branch_assert_uses_outer_requires() {
     let file = dir.path().join("branch_requires.ab");
     std::fs::write(
         &file,
-        "module BranchRequires\n\n\
-         fn branch_assert(x: int, flag: bool): int\n\
-         \x20 requires x > 0\n\
-         {\n\
-         \x20 if flag {\n\
-         \x20   assert x > 0\n\
-         \x20 } else {\n\
-         \x20   assert x > 0\n\
-         \x20 }\n\
-         \x20 x\n\
-         }\n",
+        r"module BranchRequires;
+
+fn branch_assert(x: int, flag: bool): int
+  requires x > 0
+{
+  if flag {
+    assert x > 0
+  } else {
+    assert x > 0
+  }
+  x
+}
+",
     )
     .unwrap();
 
@@ -7206,16 +7600,18 @@ fn verify_branch_assert_uses_branch_condition() {
     let file = dir.path().join("branch_condition_assert.ab");
     std::fs::write(
         &file,
-        "module BranchConditionAssert\n\n\
-         fn branch_condition(flag: bool): bool\n\
-         {\n\
-         \x20 if flag {\n\
-         \x20   assert flag\n\
-         \x20 } else {\n\
-         \x20   assert not flag\n\
-         \x20 }\n\
-         \x20 flag\n\
-         }\n",
+        r"module BranchConditionAssert;
+
+fn branch_condition(flag: bool): bool
+{
+  if flag {
+    assert flag
+  } else {
+    assert not flag
+  }
+  flag
+}
+",
     )
     .unwrap();
 
@@ -7245,27 +7641,29 @@ fn verify_nested_loop_requires_invariant() {
     let file = dir.path().join("inner_no_inv.ab");
     std::fs::write(
         &file,
-        "module InnerNoInv\n\n\
-         fn inner_no_inv(n: int): int\n\
-         \x20 requires n >= 0\n\
-         \x20 ensures result == n\n\
-         {\n\
-         \x20 var i = 0\n\
-         \x20 while i < n\n\
-         \x20   invariant i >= 0\n\
-         \x20   invariant i <= n\n\
-         \x20   decreases n - i\n\
-         \x20 {\n\
-         \x20   var j = 0\n\
-         \x20   while j < 3\n\
-         \x20     decreases 3 - j\n\
-         \x20   {\n\
-         \x20     j = j + 1\n\
-         \x20   }\n\
-         \x20   i = i + 1\n\
-         \x20 }\n\
-         \x20 i\n\
-         }\n",
+        r"module InnerNoInv;
+
+fn inner_no_inv(n: int): int
+  requires n >= 0
+  ensures result == n
+{
+  var i = 0;
+  while i < n
+    invariant i >= 0
+    invariant i <= n
+    decreases n - i
+  {
+    var j = 0;
+    while j < 3
+      decreases 3 - j
+    {
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  i
+}
+",
     )
     .unwrap();
 
@@ -7294,23 +7692,25 @@ fn verify_unreachable_branch_loop_does_not_pollute() {
     let file = dir.path().join("unreachable.ab");
     std::fs::write(
         &file,
-        "module Unreachable\n\n\
-         fn unreachable_branch_bug(flag: bool): int\n\
-         \x20 ensures result == 0\n\
-         {\n\
-         \x20 var x = 1\n\
-         \x20 if flag {\n\
-         \x20   if not flag {\n\
-         \x20     while x > 0\n\
-         \x20       invariant false\n\
-         \x20       decreases x\n\
-         \x20     {\n\
-         \x20       x = x - 1\n\
-         \x20     }\n\
-         \x20   }\n\
-         \x20 }\n\
-         \x20 x\n\
-         }\n",
+        r"module Unreachable;
+
+fn unreachable_branch_bug(flag: bool): int
+  ensures result == 0
+{
+  var x = 1;
+  if flag {
+    if not flag {
+      while x > 0
+        invariant false
+        decreases x
+      {
+        x = x - 1;
+      }
+    }
+  }
+  x
+}
+",
     )
     .unwrap();
 
@@ -7339,29 +7739,31 @@ fn verify_unreachable_branch_in_loop_body_does_not_pollute() {
     let file = dir.path().join("loop_branch.ab");
     std::fs::write(
         &file,
-        "module LoopBranch\n\n\
-         fn loop_branch_pollute(flag: bool): int\n\
-         \x20 ensures result == 0\n\
-         {\n\
-         \x20 var x = 0\n\
-         \x20 while x < 1\n\
-         \x20   invariant x == 0\n\
-         \x20   decreases 1 - x\n\
-         \x20 {\n\
-         \x20   if flag {\n\
-         \x20     if not flag {\n\
-         \x20       while x < 1\n\
-         \x20         invariant false\n\
-         \x20         decreases 1 - x\n\
-         \x20       {\n\
-         \x20         x = x + 1\n\
-         \x20       }\n\
-         \x20     }\n\
-         \x20   }\n\
-         \x20   x = 1\n\
-         \x20 }\n\
-         \x20 x\n\
-         }\n",
+        r"module LoopBranch;
+
+fn loop_branch_pollute(flag: bool): int
+  ensures result == 0
+{
+  var x = 0;
+  while x < 1
+    invariant x == 0
+    decreases 1 - x
+  {
+    if flag {
+      if not flag {
+        while x < 1
+          invariant false
+          decreases 1 - x
+        {
+          x = x + 1;
+        }
+      }
+    }
+    x = 1;
+  }
+  x
+}
+",
     )
     .unwrap();
 
@@ -7474,23 +7876,27 @@ fn verify_system_call_site_value_position() {
     let file = dir.path().join("val_call.ab");
     std::fs::write(
         &file,
-        "module ValCall\n\n\
-         fn positive(x: int): int\n\
-         \x20 requires x > 0\n\
-         {\n\
-         \x20 x\n\
-         }\n\n\
-         enum Dummy = A\n\
-         entity DummyE { status: Dummy = @A }\n\
-         system S(dummyEs: Store<DummyE>) {}\n\n\
-         verify bad_prop {
+        r"module ValCall;
+
+fn positive(x: int): int
+  requires x > 0
+{
+  x
+}
+
+enum Dummy = A;
+entity DummyE { status: Dummy = @A; }
+system S(dummyEs: Store<DummyE>) {}
+
+verify bad_prop {
   assume {
-    store dummyEs: DummyE[0..1]
-    let s = S { dummyEs: dummyEs }
-    stutter
-  }\n\
-         \x20 assert positive(0) == 0\n\
-         }\n",
+    store dummyEs: DummyE[0..1];
+    let s = S { dummyEs: dummyEs };
+    stutter;
+  }
+  assert positive(0) == 0;
+}
+",
     )
     .unwrap();
 
@@ -7518,23 +7924,27 @@ fn verify_system_call_site_under_negation() {
     let file = dir.path().join("neg_call.ab");
     std::fs::write(
         &file,
-        "module NegCall\n\n\
-         fn ok(x: int): bool\n\
-         \x20 requires x > 0\n\
-         {\n\
-         \x20 true\n\
-         }\n\n\
-         enum Dummy = A\n\
-         entity DummyE { status: Dummy = @A }\n\
-         system S(dummyEs: Store<DummyE>) {}\n\n\
-         verify neg_bad {
+        r"module NegCall;
+
+fn ok(x: int): bool
+  requires x > 0
+{
+  true
+}
+
+enum Dummy = A;
+entity DummyE { status: Dummy = @A; }
+system S(dummyEs: Store<DummyE>) {}
+
+verify neg_bad {
   assume {
-    store dummyEs: DummyE[0..1]
-    let s = S { dummyEs: dummyEs }
-    stutter
-  }\n\
-         \x20 assert not ok(0)\n\
-         }\n",
+    store dummyEs: DummyE[0..1];
+    let s = S { dummyEs: dummyEs };
+    stutter;
+  }
+  assert not ok(0);
+}
+",
     )
     .unwrap();
 
@@ -7562,23 +7972,27 @@ fn verify_system_guarded_call_not_rejected() {
     let file = dir.path().join("guarded.ab");
     std::fs::write(
         &file,
-        "module Guarded\n\n\
-         fn positive(x: int): bool\n\
-         \x20 requires x > 0\n\
-         {\n\
-         \x20 true\n\
-         }\n\n\
-         enum Dummy = A\n\
-         entity DummyE { status: Dummy = @A }\n\
-         system S(dummyEs: Store<DummyE>) {}\n\n\
-         verify guarded {\n\
-         \x20 assume {\n\
-         \x20   store dummyEs: DummyE[0..1]\n\
-         \x20   let s = S { dummyEs: dummyEs }\n\
-         \x20   stutter\n\
-         \x20 }\n\
-         \x20 assert (0 > 0) implies positive(0)\n\
-         }\n",
+        r"module Guarded;
+
+fn positive(x: int): bool
+  requires x > 0
+{
+  true
+}
+
+enum Dummy = A;
+entity DummyE { status: Dummy = @A; }
+system S(dummyEs: Store<DummyE>) {}
+
+verify guarded {
+  assume {
+    store dummyEs: DummyE[0..1];
+    let s = S { dummyEs: dummyEs };
+    stutter;
+  }
+  assert (0 > 0) implies positive(0);
+}
+",
     )
     .unwrap();
 
@@ -7601,31 +8015,36 @@ fn verify_leaked_path_guard_does_not_suppress_violation() {
     let file = dir.path().join("leaked.ab");
     std::fs::write(
         &file,
-        "module Leaked\n\n\
-         fn positive(x: int): int\n\
-         \x20 requires x > 0\n\
-         {\n\
-         \x20 x\n\
-         }\n\n\
-         enum Dummy = A\n\
-         entity DummyE { status: Dummy = @A }\n\
-         system S(dummyEs: Store<DummyE>) {}\n\n\
-         verify bad_encode {
+        r"module Leaked;
+
+fn positive(x: int): int
+  requires x > 0
+{
+  x
+}
+
+enum Dummy = A;
+entity DummyE { status: Dummy = @A; }
+system S(dummyEs: Store<DummyE>) {}
+
+verify bad_encode {
   assume {
-    store es: E[0..1]
-    let s = S { es: es }
-    stutter
-  }\n\
-         \x20 assert (0 > 0) implies (x == 0)\n\
-         }\n\n\
-         verify should_fail {
+    store es: E[0..1];
+    let s = S { es: es };
+    stutter;
+  }
+  assert (0 > 0) implies (x == 0);
+}
+
+verify should_fail {
   assume {
-    store es: E[0..1]
-    let s = S { es: es }
-    stutter
-  }\n\
-         \x20 assert positive(0) == 0\n\
-         }\n",
+    store es: E[0..1];
+    let s = S { es: es };
+    stutter;
+  }
+  assert positive(0) == 0;
+}
+",
     )
     .unwrap();
 
@@ -8014,10 +8433,18 @@ fn verify_nonentity_quantifier_in_verify_block() {
     let file = dir.path().join("enum_quant_verify.ab");
     std::fs::write(
         &file,
-        "module T\n\nenum Color = Red | Green | Blue\n\nsystem S {}\n\n\
-         verify q {
+        r"module T;
+
+enum Color = Red | Green | Blue;
+
+system S {}
+
+verify q {
   assume {
-  }\n  assert all c: Color | c == @Color::Red\n}\n",
+  }
+  assert all c: Color | c == @Color::Red;
+}
+",
     )
     .unwrap();
 
@@ -8038,13 +8465,21 @@ fn verify_nonentity_quantifier_in_verify_block() {
     let file2 = dir.path().join("lone_verify.ab");
     std::fs::write(
         &file2,
-        "module T\n\nenum Color = Red | Green | Blue\n\nsystem S {}\n\n\
-         verify q {
+        r"module T;
+
+enum Color = Red | Green | Blue;
+
+system S {}
+
+verify q {
   assume {
-    store es: E[0..1]
-    let s = S { es: es }
-  stutter
-  }\n  assert lone c: Color | c == @Color::Red\n}\n",
+    store es: E[0..1];
+    let s = S { es: es };
+  stutter;
+  }
+  assert lone c: Color | c == @Color::Red;
+}
+",
     )
     .unwrap();
 
@@ -8071,13 +8506,21 @@ fn verify_refinement_domain_in_verify_block() {
     // stutter opt-in for empty system.
     std::fs::write(
         &file,
-        "module T\n\ntype Positive = int { $ > 0 }\n\nsystem S {}\n\n\
-         verify q {
+        r"module T;
+
+type Positive = int { $ > 0 };
+
+system S {}
+
+verify q {
   assume {
-    store es: E[0..1]
-    let s = S { es: es }
-  stutter
-  }\n  assert one y: Positive | y == 0\n}\n",
+    store es: E[0..1];
+    let s = S { es: es };
+  stutter;
+  }
+  assert one y: Positive | y == 0;
+}
+",
     )
     .unwrap();
 
@@ -8104,13 +8547,21 @@ fn verify_adt_lone_in_verify_block() {
     // stutter opt-in for empty system.
     std::fs::write(
         &file,
-        "module T\n\nenum Shape = Circle { r: int } | Square { s: int }\n\nsystem S {}\n\n\
-         verify q {
+        r"module T;
+
+enum Shape = Circle { r: int } | Square { s: int };
+
+system S {}
+
+verify q {
   assume {
-    store es: E[0..1]
-    let s = S { es: es }
-  stutter
-  }\n  assert lone sh: Shape | sh == @Circle { r: 1 } or sh == @Circle { r: 2 }\n}\n",
+    store es: E[0..1];
+    let s = S { es: es };
+  stutter;
+  }
+  assert lone sh: Shape | sh == @Circle { r: 1 } or sh == @Circle { r: 2 };
+}
+",
     )
     .unwrap();
 
@@ -8171,11 +8622,17 @@ fn verify_lemma_referenced_in_theorem() {
     let file = dir.path().join("lemma_ref.ab");
     std::fs::write(
         &file,
-        "module T\n\n\
-         lemma helper { true }\n\n\
-         entity E { x: int = 0 }\n\
-         system S(es: Store<E>) {}\n\n\
-         theorem use_helper for S {\n  show helper\n}\n",
+        r"module T;
+
+lemma helper { true; }
+
+entity E { x: int = 0; }
+system S(es: Store<E>) {}
+
+theorem use_helper for S {
+  show helper;
+}
+",
     )
     .unwrap();
 
@@ -8249,20 +8706,32 @@ fn verify_liveness_prefix_trigger() {
     let file = dir.path().join("prefix.ab");
     std::fs::write(
         &file,
-        "module T\n\n\
-         enum State = Pending | Waiting | Done\n\n\
-         entity Job {\n  st: State = @Pending\n  \
-         action postpone() requires st == @Pending { st' = @Waiting }\n}\n\n\
-         system S(jobs: Store<Job>) {\n  \
-         command create_job() { create Job {} }\n  \
-         command move_to_waiting() {\n    \
-         choose j: Job where j.st == @Pending { j.postpone() }\n  }\n}\n\n\
-         verify response {
+        r"module T;
+
+enum State = Pending | Waiting | Done;
+
+entity Job {
+  st: State = @Pending;
+  action postpone() when st == @Pending = { st' = @Waiting; }
+}
+
+system S(jobs: Store<Job>) {
+  command create_job() = { create Job {} }
+  command move_to_waiting() = {
+    choose j: Job where j.st == @Pending { j.postpone(); }
+  }
+}
+
+verify response {
   assume {
-    store es: E[0..6]
-    let s = S { es: es }
-    stutter\n    fair S::move_to_waiting\n  }\n  \
-         assert all j: Job | j.st == @Pending implies eventually j.st == @Done\n}\n",
+    store es: E[0..6];
+    let s = S { es: es };
+    stutter;
+    fair S::move_to_waiting;
+  }
+  assert all j: Job | j.st == @Pending implies eventually j.st == @Done;
+}
+",
     )
     .unwrap();
 
@@ -8287,22 +8756,34 @@ fn verify_liveness_multi_assert_independent() {
     let file = dir.path().join("multi.ab");
     std::fs::write(
         &file,
-        "module T\n\n\
-         enum State = Pending | A | B\n\n\
-         entity Job {\n  st: State = @Pending\n  \
-         action go_a() requires st == @Pending { st' = @A }\n  \
-         action go_b() requires st == @Pending { st' = @B }\n}\n\n\
-         system S(jobs: Store<Job>) {\n  \
-         command create_job() { create Job {} }\n  \
-         command choose_a() { choose j: Job where j.st == @Pending { j.go_a() } }\n  \
-         command choose_b() { choose j: Job where j.st == @Pending { j.go_b() } }\n}\n\n\
-         verify responses {
+        r"module T;
+
+enum State = Pending | A | B;
+
+entity Job {
+  st: State = @Pending;
+  action go_a() when st == @Pending = { st' = @A; }
+  action go_b() when st == @Pending = { st' = @B; }
+}
+
+system S(jobs: Store<Job>) {
+  command create_job() = { create Job {} }
+  command choose_a() = { choose j: Job where j.st == @Pending { j.go_a(); } }
+  command choose_b() = { choose j: Job where j.st == @Pending { j.go_b(); } }
+}
+
+verify responses {
   assume {
-    store es: E[0..6]
-    let s = S { es: es }
-    stutter\n    fair S::choose_a\n    fair S::choose_b\n  }\n  \
-         assert all j: Job | j.st == @Pending implies eventually j.st == @A\n  \
-         assert all j: Job | j.st == @Pending implies eventually j.st == @B\n}\n",
+    store es: E[0..6];
+    let s = S { es: es };
+    stutter;
+    fair S::choose_a;
+    fair S::choose_b;
+  }
+  assert all j: Job | j.st == @Pending implies eventually j.st == @A;
+  assert all j: Job | j.st == @Pending implies eventually j.st == @B;
+}
+",
     )
     .unwrap();
 
@@ -8342,18 +8823,28 @@ fn verify_liveness_per_tuple_fairness() {
     let file = dir.path().join("per_tuple.ab");
     std::fs::write(
         &file,
-        "module T\n\n\
-         entity Job {\n  active: bool = false\n  \
-         action toggle() { active' = not active }\n}\n\n\
-         system S(jobs: Store<Job>) {\n  \
-         command create_job() { create Job {} }\n  \
-         command tick(j: Job) { j.toggle() }\n}\n\n\
-         verify per_tuple_liveness {
+        r"module T;
+
+entity Job {
+  active: bool = false;
+  action toggle() = { active' = not active; }
+}
+
+system S(jobs: Store<Job>) {
+  command create_job() = { create Job {} }
+  command tick(j: Job) = { j.toggle(); }
+}
+
+verify per_tuple_liveness {
   assume {
-    store jobs: Job[0..2]
-    let s = S { jobs: jobs }
-    fair S::create_job\n    fair S::tick\n  }\n  \
-         assert all j: Job | eventually j.active\n}\n",
+    store jobs: Job[0..2];
+    let s = S { jobs: jobs };
+    fair S::create_job;
+    fair S::tick;
+  }
+  assert all j: Job | eventually j.active;
+}
+",
     )
     .unwrap();
 
@@ -8410,18 +8901,28 @@ fn verify_liveness_entity_param_fairness_error_is_not_success() {
     let file = dir.path().join("entity_param_liveness_error.ab");
     std::fs::write(
         &file,
-        "module T\n\n\
-         entity Job {\n  active: bool = false\n  \
-         action toggle() { active' = not active }\n}\n\n\
-         system S(jobs: Store<Job>) {\n  \
-         command create_job() { create Job {} }\n  \
-         command tick(j: Job) { j.toggle() }\n}\n\n\
-         verify impossible_liveness {
+        r"module T;
+
+entity Job {
+  active: bool = false;
+  action toggle() = { active' = not active; }
+}
+
+system S(jobs: Store<Job>) {
+  command create_job() = { create Job {} }
+  command tick(j: Job) = { j.toggle(); }
+}
+
+verify impossible_liveness {
   assume {
-    store jobs: Job[0..3]
-    let s = S { jobs: jobs }
-    fair S::create_job\n    fair S::tick\n  }\n  \
-         assert all j: Job | eventually false\n}\n",
+    store jobs: Job[0..3];
+    let s = S { jobs: jobs };
+    fair S::create_job;
+    fair S::tick;
+  }
+  assert all j: Job | eventually false;
+}
+",
     )
     .unwrap();
 
@@ -8465,17 +8966,25 @@ fn verify_deadlock_when_no_events_enabled() {
     let file = dir.path().join("deadlock_no_stutter.ab");
     std::fs::write(
         &file,
-        "module T\n\n\
-         entity Sig {\n  flag: bool = false\n}\n\n\
-         system S(sigs: Store<Sig>) {\n  \
-         command impossible() requires false { create Sig {} }\n}\n\n\
-         verify deadlocked {
+        r"module T;
+
+entity Sig {
+  flag: bool = false;
+}
+
+system S(sigs: Store<Sig>) {
+  command impossible() when false = { create Sig {} }
+}
+
+verify deadlocked {
   assume {
-    store sigs: Sig[0..3]
-    let s = S { sigs: sigs }
-    no stutter
-  }\n  \
-         assert always all s: Sig | s.flag == false\n}\n",
+    store sigs: Sig[0..3];
+    let s = S { sigs: sigs };
+    no stutter;
+  }
+  assert always all s: Sig | s.flag == false;
+}
+",
     )
     .unwrap();
 
@@ -8507,13 +9016,24 @@ fn verify_no_deadlock_when_stutter_default_applies() {
     let file = dir.path().join("deadlock_with_default_stutter.ab");
     std::fs::write(
         &file,
-        "module T\n\n\
-         entity Sig {\n  flag: bool = false\n}\n\n\
-         system S(sigs: Store<Sig>) {\n  \
-         command impossible() requires false { create Sig {} }\n}\n\n\
-         verify with_default_stutter {\n  \
-         assume {\n    store sigs: Sig[0..3]\n    let s = S { sigs: sigs }\n  }\n  \
-         assert always all s: Sig | s.flag == false\n}\n",
+        r"module T;
+
+entity Sig {
+  flag: bool = false;
+}
+
+system S(sigs: Store<Sig>) {
+  command impossible() when false = { create Sig {} }
+}
+
+verify with_default_stutter {
+  assume {
+    store sigs: Sig[0..3];
+    let s = S { sigs: sigs };
+  }
+  assert always all s: Sig | s.flag == false;
+}
+",
     )
     .unwrap();
 
@@ -8545,15 +9065,32 @@ fn verify_liveness_choose_enabledness() {
     let file = dir.path().join("choose_en.ab");
     std::fs::write(
         &file,
-        "module T\n\n\
-         enum State = Pending | Waiting\n\n\
-         entity Job {\n  st: State = @Waiting\n  \
-         action poke() requires st == @Waiting { st' = @Waiting }\n}\n\n\
-         system S(jobs: Store<Job>) {\n  \
-         command create_job() { create Job {} }\n  \
-         command process() {\n    \
-         choose j: Job where j.st == @Pending { j.poke() }\n  }\n}\n\n\
-         verify test {\n  assume {\n    store jobs: Job[0..4]\n    let s = S { jobs: jobs }\n    stutter\n    fair S::process\n  }\n  assert eventually exists j: Job | j.st == @Pending\n}\n",
+        r"module T;
+
+enum State = Pending | Waiting;
+
+entity Job {
+  st: State = @Waiting;
+  action poke() when st == @Waiting = { st' = @Waiting; }
+}
+
+system S(jobs: Store<Job>) {
+  command create_job() = { create Job {} }
+  command process() = {
+    choose j: Job where j.st == @Pending { j.poke(); }
+  }
+}
+
+verify test {
+  assume {
+    store jobs: Job[0..4];
+    let s = S { jobs: jobs };
+    stutter;
+    fair S::process;
+  }
+  assert eventually exists j: Job | j.st == @Pending;
+}
+",
     )
     .unwrap();
 
@@ -8634,20 +9171,30 @@ fn verify_counterexample_event_identification() {
     let file = dir.path().join("trace.ab");
     std::fs::write(
         &file,
-        "module T\n\n\
-         enum Status = Pending | Cancelled\n\n\
-         entity Order {\n  status: Status = @Pending\n  \
-         action cancel() requires status == @Pending { status' = @Cancelled }\n}\n\n\
-         system S(orders: Store<Order>) {\n  \
-         command create_order() { create Order {} }\n  \
-         command cancel_order() {\n    \
-         choose o: Order where o.status == @Pending { o.cancel() }\n  }\n}\n\n\
-         verify no_cancel {
+        r"module T;
+
+enum Status = Pending | Cancelled;
+
+entity Order {
+  status: Status = @Pending;
+  action cancel() when status == @Pending = { status' = @Cancelled; }
+}
+
+system S(orders: Store<Order>) {
+  command create_order() = { create Order {} }
+  command cancel_order() = {
+    choose o: Order where o.status == @Pending { o.cancel(); }
+  }
+}
+
+verify no_cancel {
   assume {
-    store es: E[0..4]
-    let s = S { es: es }
-  }\n  \
-         assert always all o: Order | o.status != @Cancelled\n}\n",
+    store es: E[0..4];
+    let s = S { es: es };
+  }
+  assert always all o: Order | o.status != @Cancelled;
+}
+",
     )
     .unwrap();
 
@@ -8888,7 +9435,13 @@ fn elaborate_primed_expression_in_invariant_produces_error() {
     // Invariants are state-only (single-state); a primed `'` (next-state)
     // expression is a two-state form and must be rejected — in entity bodies…
     let entity_errors = elaborate_source_errors(
-        "module M\n\nentity E {\n  ready: bool = false\n  invariant inv { ready' }\n}\n",
+        r"module M;
+
+entity E {
+  ready: bool = false;
+  invariant inv { ready' }
+}
+",
     );
     assert!(
         entity_errors
@@ -8899,7 +9452,14 @@ fn elaborate_primed_expression_in_invariant_produces_error() {
 
     // …and in system bodies.
     let system_errors = elaborate_source_errors(
-        "module M\n\nsystem S {\n  total: int = 0\n  command noop() { }\n  invariant inv { total' >= 0 }\n}\n",
+        r"module M;
+
+system S {
+  total: int = 0;
+  command noop() = { }
+  invariant inv { total' >= 0 }
+}
+",
     );
     assert!(
         system_errors
@@ -8910,7 +9470,13 @@ fn elaborate_primed_expression_in_invariant_produces_error() {
 
     // Control: an unprimed invariant must not raise a primed-invariant error.
     let ok_errors = elaborate_source_errors(
-        "module M\n\nentity E {\n  ready: bool = false\n  invariant inv { ready }\n}\n",
+        r"module M;
+
+entity E {
+  ready: bool = false;
+  invariant inv { ready }
+}
+",
     );
     assert!(
         !ok_errors
@@ -9121,10 +9687,10 @@ fn qa_invariants_query() {
         "{:?}",
         result.output
     );
-    let has_requires = result.output.iter().any(|l| l.contains("requires"));
+    let has_when = result.output.iter().any(|l| l.contains("when"));
     assert!(
-        has_requires,
-        "contract output should contain 'requires': {:?}",
+        has_when,
+        "contract output should contain 'when': {:?}",
         result.output
     );
 }
@@ -9166,8 +9732,8 @@ fn qa_contracts_query_direct() {
     match &contract_result {
         abide::qa::exec::QueryResult::NameList(items) => {
             assert!(!items.is_empty(), "should have contract for Order.submit");
-            let has_requires = items.iter().any(|s| s.starts_with("requires"));
-            assert!(has_requires, "should include requires clause: {items:?}");
+            let has_when = items.iter().any(|s| s.starts_with("when"));
+            assert!(has_when, "should include when clause: {items:?}");
             let has_updates = items.iter().any(|s| s.starts_with("updates"));
             assert!(has_updates, "should include updates: {items:?}");
         }
@@ -9192,15 +9758,15 @@ fn qa_contracts_query_direct() {
 fn qa_contracts_ensures_and_ctor_rendering() {
     // Test that ensures is lowered and that constructor fields are rendered
     let src = r"
-module QATest
-enum Shape = Circle { radius: int } | Rectangle { width: int, height: int }
+module QATest;
+enum Shape = Circle { radius: int } | Rectangle { width: int, height: int };
 entity Canvas {
-  shape: Shape = @Circle { radius: 0 }
+  shape: Shape = @Circle { radius: 0 };
   action set_circle(r: int)
-    requires r > 0
+    when r > 0
     ensures shape' == @Circle { radius: r }
-  {
-    shape' = @Circle { radius: r }
+  = {
+    shape' = @Circle { radius: r };
   }
 }
 ";
@@ -9223,8 +9789,8 @@ entity Canvas {
     match &contract {
         abide::qa::exec::QueryResult::NameList(items) => {
             // Should have requires
-            let has_requires = items.iter().any(|s| s.starts_with("requires"));
-            assert!(has_requires, "should have requires: {items:?}");
+            let has_when = items.iter().any(|s| s.starts_with("when"));
+            assert!(has_when, "should have when: {items:?}");
 
             // Should have ensures (postcondition was lowered)
             let has_ensures = items.iter().any(|s| s.starts_with("ensures"));
@@ -9393,29 +9959,34 @@ fn scene_xor_both_impossible() {
 /// not a false PROVED from the unsound monitor.
 #[test]
 fn fair_liveness_unbounded_proof_withheld_with_diagnostic() {
-    let src = "module M\n\n\
-        enum Light = Red | Green\n\n\
-        entity Signal {\n  \
-          color: Light = @Red\n  \
-          ticks: int = 0\n  \
-          action go_green() requires color == @Red { color' = @Green }\n  \
-          action tick() { ticks' = ticks + 1 }\n\
-        }\n\n\
-        system FairSignal(signals: Store<Signal>) {\n  \
-          command create_signal() { create Signal {} }\n  \
-          command toggle() { choose s: Signal where s.color == @Red { s.go_green() } }\n  \
-          command bump() { choose s: Signal where true { s.tick() } }\n\
-        }\n\n\
-        verify eventually_done {\n  \
-          assume {\n    \
-            store signals: Signal[0..2]\n    \
-            let fairSignal = FairSignal { signals: signals }\n    \
-            fair FairSignal::create_signal\n    \
-            fair FairSignal::toggle\n    \
-            fair FairSignal::bump\n  \
-          }\n  \
-          assert always all s: Signal | s.color == @Red implies eventually s.color == @Green\n\
-        }\n";
+    let src = r"module M;
+
+enum Light = Red | Green;
+
+entity Signal {
+  color: Light = @Red;
+  ticks: int = 0;
+  action go_green() when color == @Red = { color' = @Green; }
+  action tick() = { ticks' = ticks + 1; }
+}
+
+system FairSignal(signals: Store<Signal>) {
+  command create_signal() = { create Signal {} }
+  command toggle() = { choose s: Signal where s.color == @Red { s.go_green(); } }
+  command bump() = { choose s: Signal where true { s.tick(); } }
+}
+
+verify eventually_done {
+  assume {
+    store signals: Signal[0..2];
+    let fairSignal = FairSignal { signals: signals };
+    fair FairSignal::create_signal;
+    fair FairSignal::toggle;
+    fair FairSignal::bump;
+  }
+  assert always all s: Signal | s.color == @Red implies eventually s.color == @Green;
+}
+";
     let results = verify_source(src);
     // The unsound IC3 liveness-to-safety method must never appear as PROVED.
     assert!(
@@ -10068,12 +10639,12 @@ fn collection_ops_all_proved() {
 #[test]
 fn collection_set_operator_cardinality_all_proved() {
     let src = r"
-module CollectionSetOperatorCardinality
+module CollectionSetOperatorCardinality;
 
 verify finite_set_operator_cardinality {
-  assert #(Set(1, 2) <> Set(2, 3)) == 3
-  assert #(Set(1, 2, 3) * Set(2, 3, 4)) == 2
-  assert #(Set(1, 2, 3) - Set(2)) == 2
+  assert #(Set(1, 2) <> Set(2, 3)) == 3;
+  assert #(Set(1, 2, 3) * Set(2, 3, 4)) == 2;
+  assert #(Set(1, 2, 3) - Set(2)) == 2;
 }
 ";
 
@@ -10111,9 +10682,9 @@ fn collection_comprehensions_all_proved() {
 #[test]
 fn map_source_comprehension_rejects_wrong_arity_tuple_binder() {
     let program = parse_source(
-        r"module T
+        r"module T;
 
-const bad = { k | (k, _, _) in Map(1, 10, 2, 20) where true }
+const bad = { k | (k, _, _) in Map(1, 10, 2, 20) where true };
 ",
     );
     let (_result, errors) = elab::elaborate(&program);
@@ -10131,9 +10702,9 @@ const bad = { k | (k, _, _) in Map(1, 10, 2, 20) where true }
 #[test]
 fn odd_arity_map_literal_is_rejected_without_dropping_trailing_argument() {
     let program = parse_source(
-        r"module T
+        r"module T;
 
-const bad = Map(1, 10, 2)
+const bad = Map(1, 10, 2);
 ",
     );
     let (_result, errors) = elab::elaborate(&program);
@@ -10154,7 +10725,8 @@ fn real_set_comprehension_without_finite_source_has_actionable_diagnostic() {
     let path = dir.path().join("real_set_comprehension.ab");
     std::fs::write(
         &path,
-        "const bad = { x | x: real where x >= 0.0 and x <= 1.0 }\n",
+        r"const bad = { x | x: real where x >= 0.0 and x <= 1.0 };
+",
     )
     .expect("write spec");
 
@@ -10216,38 +10788,38 @@ fn assert_verify_result_success(results: &[abide::verify::VerificationResult], n
 
 #[test]
 fn verify_distinguishes_unequal_string_literals_in_bmc_encoding() {
-    let src = r#"module T
+    let src = r#"module T;
 
 entity Item {
-  label: string = "good"
-  marker: bool = false
-  weight: real = 0.0
+  label: string = "good";
+  marker: bool = false;
+  weight: real = 0.0;
 
-  action flip() {
-    marker' = not marker
+  action flip() = {
+    marker' = not marker;
   }
 }
 
 system Inventory(items: Store<Item>) {
-  command create_item() {
+  command create_item() = {
     create Item {}
   }
 
-  command flip_one() {
+  command flip_one() = {
     choose item: Item where true {
-      item.flip()
+      item.flip();
     }
   }
 }
 
 verify labels_are_not_bad {
   assume {
-    store items: Item[0..1]
-    let inventory = Inventory { items: items }
-    no stutter
+    store items: Item[0..1];
+    let inventory = Inventory { items: items };
+    no stutter;
   }
 
-  assert always all item: Item | item.label != "bad"
+  assert always all item: Item | item.label != "bad";
 }
 "#;
 
@@ -10272,33 +10844,33 @@ verify labels_are_not_bad {
 
 #[test]
 fn verify_rejects_bounded_int_choose_transition_instead_of_fixing_lower_bound() {
-    let src = r"module T
+    let src = r"module T;
 
 entity Counter {
-  value: int = 0
-  weight: real = 0.0
+  value: int = 0;
+  weight: real = 0.0;
 
-  action pick() {
-    value' = choose n: int where n >= 0 and n <= 10
+  action pick() = {
+    value' = choose n: int where n >= 0 and n <= 10;
   }
 }
 
 system Picker(counters: Store<Counter>) {
-  command pick_one() {
+  command pick_one() = {
     choose counter: Counter where true {
-      counter.pick()
+      counter.pick();
     }
   }
 }
 
 verify choose_can_hit_seven {
   assume {
-    store counters: Counter[1..1]
-    let picker = Picker { counters: counters }
-    no stutter
+    store counters: Counter[1..1];
+    let picker = Picker { counters: counters };
+    no stutter;
   }
 
-  assert always all counter: Counter | counter.value != 7
+  assert always all counter: Counter | counter.value != 7;
 }
 ";
 
@@ -10346,14 +10918,14 @@ fn cli_growing_initially_constrained_integer_is_checked_within_requested_depth()
 
 fn assert_cli_growing_integer_is_checked(initialization: &str) {
     // An initial value is not a finite reachable domain (abide-cat8).
-    let source = r"module CounterExample
+    let source = r"module CounterExample;
 system Counter {
-  total: int = 0
-  command inc() { total' = total + 1 }
+  total: int = 0;
+  command inc() = { total' = total + 1; }
 }
 verify nonnegative [depth: 3] {
-  assume { let counter = Counter {} stutter }
-  assert always total >= 0
+  assume { let counter = Counter {}; stutter; }
+  assert always total >= 0;
 }
 ";
     let source = source.replace("int = 0", &format!("int {initialization}"));
@@ -10396,24 +10968,24 @@ verify nonnegative [depth: 3] {
 
 #[test]
 fn ordinary_verify_defaults_to_bounded_check_with_proof_mode_hint() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Counter { value: int = 0 }
+entity Counter { value: int = 0; }
 
 system Inc(counters: Store<Counter>) {
-  command inc(c: Counter) requires c.value >= 0 {
-    c.value' = c.value + 1
+  command inc(c: Counter) when c.value >= 0 = {
+    c.value' = c.value + 1;
   }
 }
 
 verify bounded_counter {
   assume {
-    store counters: Counter[1..1]
-    let inc = Inc { counters: counters }
-    stutter
+    store counters: Counter[1..1];
+    let inc = Inc { counters: counters };
+    stutter;
   }
 
-  assert always (all c: Counter | c.value >= 0)
+  assert always (all c: Counter | c.value >= 0);
 }
 ";
 
@@ -10444,24 +11016,24 @@ verify bounded_counter {
 
 #[test]
 fn explicit_ic3_mode_still_allows_verify_proofs() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Counter { value: int = 0 }
+entity Counter { value: int = 0; }
 
 system Inc(counters: Store<Counter>) {
-  command inc(c: Counter) requires c.value >= 0 {
-    c.value' = c.value + 1
+  command inc(c: Counter) when c.value >= 0 = {
+    c.value' = c.value + 1;
   }
 }
 
 verify bounded_counter {
   assume {
-    store counters: Counter[1..1]
-    let inc = Inc { counters: counters }
-    stutter
+    store counters: Counter[1..1];
+    let inc = Inc { counters: counters };
+    stutter;
   }
 
-  assert always (all c: Counter | c.value >= 0)
+  assert always (all c: Counter | c.value >= 0);
 }
 ";
 
@@ -10541,52 +11113,52 @@ fn cli_help_documents_directory_targets_for_supported_commands() {
 
 #[test]
 fn symbolic_seq_surface_ops_over_fields_prove() {
-    let src = r"module SeqSurface
+    let src = r"module SeqSurface;
 
 entity E {
-  items: Seq<int> = Seq(10, 20)
+  items: Seq<int> = Seq(10, 20);
 }
 
 system S(es: Store<E>) {
-  command init() {
+  command init() = {
     create E {}
   }
 }
 
 verify seq_concat_len {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
-    stutter
+    store es: E[0..2];
+    let s = S { es: es };
+    stutter;
   }
-  assert always (all e: E in es | Seq::length(Seq::concat(e.items, Seq(30, 40))) == 4)
+  assert always (all e: E in es | Seq::length(Seq::concat(e.items, Seq(30, 40))) == 4);
 }
 
 verify seq_concat_index {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
-    stutter
+    store es: E[0..2];
+    let s = S { es: es };
+    stutter;
   }
-  assert always (all e: E in es | Seq::concat(e.items, Seq(30, 40))[2] == 30)
+  assert always (all e: E in es | Seq::concat(e.items, Seq(30, 40))[2] == 30);
 }
 
 verify seq_tail_head {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
-    stutter
+    store es: E[0..2];
+    let s = S { es: es };
+    stutter;
   }
-  assert always (all e: E in es | Seq::head(Seq::tail(e.items)) == 20)
+  assert always (all e: E in es | Seq::head(Seq::tail(e.items)) == 20);
 }
 
 verify seq_tail_not_empty {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
-    stutter
+    store es: E[0..2];
+    let s = S { es: es };
+    stutter;
   }
-  assert always (all e: E in es | not Seq::empty(Seq::tail(e.items)))
+  assert always (all e: E in es | not Seq::empty(Seq::tail(e.items)));
 }
 ";
 
@@ -10603,61 +11175,61 @@ verify seq_tail_not_empty {
 
 #[test]
 fn symbolic_map_surface_ops_over_fields_prove() {
-    let src = r"module MapSurface
+    let src = r"module MapSurface;
 
 entity E {
-  data: Map<int, int> = Map(1, 10, 2, 20)
+  data: Map<int, int> = Map(1, 10, 2, 20);
 }
 
 system S(es: Store<E>) {
-  command init() {
+  command init() = {
     create E {}
   }
 }
 
 verify map_has_field {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
-    stutter
+    store es: E[0..2];
+    let s = S { es: es };
+    stutter;
   }
-  assert always (all e: E in es | Map::has(e.data, 1))
+  assert always (all e: E in es | Map::has(e.data, 1));
 }
 
 verify map_domain_field {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
-    stutter
+    store es: E[0..2];
+    let s = S { es: es };
+    stutter;
   }
-  assert always (all e: E in es | Map::domain(e.data) == Set(1, 2))
+  assert always (all e: E in es | Map::domain(e.data) == Set(1, 2));
 }
 
 verify map_range_field {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
-    stutter
+    store es: E[0..2];
+    let s = S { es: es };
+    stutter;
   }
-  assert always (all e: E in es | Map::range(e.data) == Set(10, 20))
+  assert always (all e: E in es | Map::range(e.data) == Set(10, 20));
 }
 
 verify map_merge_lookup {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
-    stutter
+    store es: E[0..2];
+    let s = S { es: es };
+    stutter;
   }
-  assert always (all e: E in es | Map::merge(e.data, Map(2, 99, 3, 30))[2] == 99)
+  assert always (all e: E in es | Map::merge(e.data, Map(2, 99, 3, 30))[2] == 99);
 }
 
 verify map_merge_has_new_key {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
-    stutter
+    store es: E[0..2];
+    let s = S { es: es };
+    stutter;
   }
-  assert always (all e: E in es | Map::has(Map::merge(e.data, Map(2, 99, 3, 30)), 3))
+  assert always (all e: E in es | Map::has(Map::merge(e.data, Map(2, 99, 3, 30)), 3));
 }
 ";
 
@@ -10675,46 +11247,46 @@ verify map_merge_has_new_key {
 
 #[test]
 fn verifier_supports_pure_let_ifelse_and_match_in_verify_and_theorem() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Status = A | B
+enum Status = A | B;
 
 fn branch(flag: bool): bool {
   if flag { true } else { false }
 }
 
-fn pick(s: Status): bool = match s { A => true B => false }
+fn pick(s: Status): bool = match s { A => true B => false };
 
 entity E {
-  s: Status = @A
+  s: Status = @A;
 
-  action go() requires s == @A {
-    s' = @B
+  action go() when s == @A = {
+    s' = @B;
   }
 }
 
 system Sys(es: Store<E>) {
-  command tick() {
-    choose e: E where e.s == @A { e.go() }
+  command tick() = {
+    choose e: E where e.s == @A { e.go(); }
   }
 }
 
 verify v {
   assume {
-    store es: E[0..1]
-    let sys = Sys { es: es }
-    stutter
+    store es: E[0..1];
+    let sys = Sys { es: es };
+    stutter;
   }
 
-  assert let ok = true in ok
-  assert branch(true)
-  assert pick(@A)
+  assert let ok = true in ok;
+  assert branch(true);
+  assert pick(@A);
 }
 
 theorem t for Sys {
-  show always (let ok = true in ok)
-  show always branch(true)
-  show always pick(@A)
+  show always (let ok = true in ok);
+  show always branch(true);
+  show always pick(@A);
 }
 ";
 
@@ -10742,32 +11314,32 @@ theorem t for Sys {
 
 #[test]
 fn verifier_supports_finite_domain_setcomp_values_and_projected_cardinality() {
-    let src = r"module T
+    let src = r"module T;
 
-enum State = Open | Closed
+enum State = Open | Closed;
 
 entity E {
-  x: int = 0
+  x: int = 0;
 }
 
 system Sys(es: Store<E>) {
-  command init() {
+  command init() = {
     create E {}
   }
 }
 
 verify finite_projected_setcomp {
   assume {
-    store es: E[0..1]
-    let sys = Sys { es: es }
-    stutter
+    store es: E[0..1];
+    let sys = Sys { es: es };
+    stutter;
   }
 
-  assert always (#{ true | b: bool where true } == 1)
-  assert always (#{ s == @Open | s: State where true } == 2)
-  assert always (true in { true | b: bool where true })
-  assert always (not (false in { true | b: bool where true }))
-  assert always (@Open in { s | s: State where s == @Open })
+  assert always (#{ true | b: bool where true } == 1);
+  assert always (#{ s == @Open | s: State where true } == 2);
+  assert always (true in { true | b: bool where true });
+  assert always (not (false in { true | b: bool where true }));
+  assert always (@Open in { s | s: State where s == @Open });
 }
 ";
 
@@ -10777,22 +11349,22 @@ verify finite_projected_setcomp {
 
 #[test]
 fn verifier_supports_store_sourced_projected_setcomp_values() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Dummy { id: identity }
+entity Dummy { id: identity; }
 
 system Fixture(dummies: Store<Dummy>) {
-  command noop() {}
+  command noop() = {}
 }
 
 verify store_sourced_projected_setcomp {
   assume {
-    store dummies: Dummy[0..2]
-    let fixture = Fixture { dummies: dummies }
+    store dummies: Dummy[0..2];
+    let fixture = Fixture { dummies: dummies };
   }
 
   assert always { d.id | d: Dummy in dummies where true }
-            == { d.id | d: Dummy in dummies where true }
+            == { d.id | d: Dummy in dummies where true };
 }
 ";
 
@@ -10802,38 +11374,38 @@ verify store_sourced_projected_setcomp {
 
 #[test]
 fn verifier_action_context_supports_finite_domain_setcomp_values_and_projected_cardinality() {
-    let src = r"module T
+    let src = r"module T;
 
-enum State = Open | Closed
+enum State = Open | Closed;
 
 entity E {
-  ok: bool = false
+  ok: bool = false;
 
-  action mark() requires true in { true | b: bool where true } {
+  action mark() when true in { true | b: bool where true } = {
     ok' = (#{ true | b: bool where true } == 1)
       and (#{ s == @Open | s: State where true } == 2)
-      and (@Open in { s | s: State where s == @Open })
+      and (@Open in { s | s: State where s == @Open });
   }
 }
 
 system Sys(es: Store<E>) {
-  command init() {
+  command init() = {
     create E {}
   }
 
-  command mark() {
-    choose e: E where true { e.mark() }
+  command mark() = {
+    choose e: E where true { e.mark(); }
   }
 }
 
 verify finite_action_setcomp {
   assume {
-    store es: E[0..1]
-    let sys = Sys { es: es }
-    stutter
+    store es: E[0..1];
+    let sys = Sys { es: es };
+    stutter;
   }
 
-  assert always true
+  assert always true;
 }
 ";
 
@@ -10843,29 +11415,29 @@ verify finite_action_setcomp {
 
 #[test]
 fn explicit_state_verifier_supports_match_expression_guards() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Status = Open | Closed
+enum Status = Open | Closed;
 
 entity Ticket {
-  status: Status = @Open
+  status: Status = @Open;
 
-  action close() requires status == @Open {
-    status' = @Closed
+  action close() when status == @Open = {
+    status' = @Closed;
   }
 }
 
 system Helpdesk(tickets: Store<Ticket>) {
-  command close_one() {
-    choose ticket: Ticket where ticket.status == @Open { ticket.close() }
+  command close_one() = {
+    choose ticket: Ticket where ticket.status == @Open { ticket.close(); }
   }
 }
 
 verify explicit_match_guard {
   assume {
-    store tickets: Ticket[0..1]
-    let helpdesk = Helpdesk { tickets: tickets }
-    stutter
+    store tickets: Ticket[0..1];
+    let helpdesk = Helpdesk { tickets: tickets };
+    stutter;
   }
 
   assert always all ticket: Ticket |
@@ -10873,7 +11445,7 @@ verify explicit_match_guard {
       Open if ticket.status == @Open => true
       Open => false
       Closed => true
-    }
+    };
 }
 ";
 
@@ -10899,28 +11471,28 @@ verify explicit_match_guard {
 
 #[test]
 fn explicit_state_verifier_supports_finite_quantifier_and_choose_domains() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Mode = Idle | Busy
+enum Mode = Idle | Busy;
 
 system Controller {
-  flag: bool = false
-  mode: Mode = @Idle
+  flag: bool = false;
+  mode: Mode = @Idle;
 
-  command tick() {}
+  command tick() = {}
 }
 
 verify explicit_finite_domains {
   assume {
-    let controller = Controller {}
-    stutter
+    let controller = Controller {};
+    stutter;
   }
 
-  assert always (all b: bool | b or not b)
-  assert always (some b: bool | b)
-  assert always (one m: Mode | m == @Busy)
-  assert always (lone m: Mode | m == @Busy)
-  assert always ((choose m: Mode where m == @Idle) == @Idle)
+  assert always (all b: bool | b or not b);
+  assert always (some b: bool | b);
+  assert always (one m: Mode | m == @Busy);
+  assert always (lone m: Mode | m == @Busy);
+  assert always ((choose m: Mode where m == @Idle) == @Idle);
 }
 ";
 
@@ -10946,27 +11518,27 @@ verify explicit_finite_domains {
 
 #[test]
 fn explicit_state_verifier_supports_finite_enum_payloads() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Decision = Accept { allowed: bool } | Reject
+enum Decision = Accept { allowed: bool } | Reject;
 
 system Gate {
-  decision: Decision = @Accept { allowed: true }
+  decision: Decision = @Accept { allowed: true };
 
-  command tick() {}
+  command tick() = {}
 }
 
 verify explicit_payload_enum {
   assume {
-    let gate = Gate {}
-    stutter
+    let gate = Gate {};
+    stutter;
   }
 
   assert always
     match decision {
       Accept { allowed: allowed } => allowed
       Reject => false
-    }
+    };
 }
 ";
 
@@ -10992,21 +11564,21 @@ verify explicit_payload_enum {
 
 #[test]
 fn verifier_property_supports_aggregates_over_finite_payload_enums() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Decision = Accept { allowed: bool } | Reject
+enum Decision = Accept { allowed: bool } | Reject;
 
 system Gate {
-  command tick() {}
+  command tick() = {}
 }
 
 verify finite_payload_enum_aggregate {
   assume {
-    let gate = Gate {}
-    stutter
+    let gate = Gate {};
+    stutter;
   }
 
-  assert always (count d: Decision | d == @Reject) == 1
+  assert always (count d: Decision | d == @Reject) == 1;
 }
 ";
 
@@ -11016,22 +11588,22 @@ verify finite_payload_enum_aggregate {
 
 #[test]
 fn verifier_supports_finite_payload_enum_setcomp_values_and_cardinality() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Decision = Accept { allowed: bool } | Reject
+enum Decision = Accept { allowed: bool } | Reject;
 
 system Gate {
-  command tick() {}
+  command tick() = {}
 }
 
 verify finite_payload_enum_setcomp {
   assume {
-    let gate = Gate {}
-    stutter
+    let gate = Gate {};
+    stutter;
   }
 
-  assert always (@Reject in { d | d: Decision where d == @Reject })
-  assert always (#{ d | d: Decision where d == @Reject } == 1)
+  assert always (@Reject in { d | d: Decision where d == @Reject });
+  assert always (#{ d | d: Decision where d == @Reject } == 1);
 }
 ";
 
@@ -11041,26 +11613,26 @@ verify finite_payload_enum_setcomp {
 
 #[test]
 fn verifier_property_supports_payload_constructor_field_and_choose_projection() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Decision = Accept { allowed: bool } | Reject
-enum Mode = Idle | Busy
+enum Decision = Accept { allowed: bool } | Reject;
+enum Mode = Idle | Busy;
 
 system Gate {
-  command tick() {}
+  command tick() = {}
 }
 
 verify payload_constructor_field_and_choose_projection [depth: 1] {
   assume {
-    let gate = Gate {}
-    stutter
+    let gate = Gate {};
+    stutter;
   }
 
-  assert always @Idle == @Mode::Idle
-  assert always @Accept { allowed: true } == @Decision::Accept { allowed: true }
-  assert always (@Accept { allowed: true }).allowed
-  assert always not (@Accept { allowed: false }).allowed
-  assert always ((choose d: Decision where d == @Accept { allowed: false }).allowed == false)
+  assert always @Idle == @Mode::Idle;
+  assert always @Accept { allowed: true } == @Decision::Accept { allowed: true };
+  assert always (@Accept { allowed: true }).allowed;
+  assert always not (@Accept { allowed: false }).allowed;
+  assert always ((choose d: Decision where d == @Accept { allowed: false }).allowed == false);
 }
 ";
 
@@ -11078,28 +11650,28 @@ verify payload_constructor_field_and_choose_projection [depth: 1] {
 
 #[test]
 fn ic3_supports_finite_payload_enum_quantifier_domains() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Decision = Accept { allowed: bool } | Reject
+enum Decision = Accept { allowed: bool } | Reject;
 
 entity Gate {
-  decision: Decision = @Reject
-  score: int = 0
+  decision: Decision = @Reject;
+  score: int = 0;
 }
 
 system Gates(gates: Store<Gate>) {
-  command tick() {}
+  command tick() = {}
 }
 
 verify ic3_payload_enum_quantifier {
   assume {
-    store gates: Gate[0..1]
-    let gates_sys = Gates { gates: gates }
-    stutter
+    store gates: Gate[0..1];
+    let gates_sys = Gates { gates: gates };
+    stutter;
   }
 
   assert always all gate: Gate |
-    gate.score >= 0 and exists d: Decision | d == gate.decision
+    gate.score >= 0 and exists d: Decision | d == gate.decision;
 }
 ";
 
@@ -11125,35 +11697,35 @@ verify ic3_payload_enum_quantifier {
 
 #[test]
 fn ic3_supports_finite_payload_enum_setcomp_cardinality() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Decision = Accept { allowed: bool } | Reject
+enum Decision = Accept { allowed: bool } | Reject;
 
 entity Counter {
-  x: int = 0
-  y: int = 0
+  x: int = 0;
+  y: int = 0;
 
-  action bump() requires x < 10 {
-    x' = x + 1
-    y' = y + 1
+  action bump() when x < 10 = {
+    x' = x + 1;
+    y' = y + 1;
   }
 }
 
 system S(counters: Store<Counter>) {
-  command tick() {
-    choose c: Counter where true { c.bump() }
+  command tick() = {
+    choose c: Counter where true { c.bump(); }
   }
 }
 
 verify ic3_payload_enum_cardinality {
   assume {
-    store counters: Counter[0..1]
-    let s = S { counters: counters }
-    stutter
+    store counters: Counter[0..1];
+    let s = S { counters: counters };
+    stutter;
   }
 
   assert always all c: Counter |
-    c.y <= 10 and #{ d | d: Decision where d == @Reject } == 1
+    c.y <= 10 and #{ d | d: Decision where d == @Reject } == 1;
 }
 ";
 
@@ -11179,35 +11751,35 @@ verify ic3_payload_enum_cardinality {
 
 #[test]
 fn ic3_supports_top_level_pure_finite_payload_enum_cardinality() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Decision = Accept { allowed: bool } | Reject
+enum Decision = Accept { allowed: bool } | Reject;
 
 entity Counter {
-  x: int = 0
-  y: int = 0
+  x: int = 0;
+  y: int = 0;
 
-  action bump() requires x < 10 {
-    x' = x + 1
-    y' = y + 1
+  action bump() when x < 10 = {
+    x' = x + 1;
+    y' = y + 1;
   }
 }
 
 system S(counters: Store<Counter>) {
-  command tick() {
-    choose c: Counter where true { c.bump() }
+  command tick() = {
+    choose c: Counter where true { c.bump(); }
   }
 }
 
 verify ic3_top_level_pure_cardinality {
   assume {
-    store counters: Counter[0..1]
-    let s = S { counters: counters }
-    stutter
+    store counters: Counter[0..1];
+    let s = S { counters: counters };
+    stutter;
   }
 
-  assert always all c: Counter | c.y <= 10
-  assert always #{ d | d: Decision where d == @Reject } == 1
+  assert always all c: Counter | c.y <= 10;
+  assert always #{ d | d: Decision where d == @Reject } == 1;
 }
 ";
 
@@ -11233,32 +11805,32 @@ verify ic3_top_level_pure_cardinality {
 
 #[test]
 fn ic3_supports_literal_set_cardinality_in_entity_properties() {
-    let src = r"module T
+    let src = r"module T;
 
 entity Counter {
-  x: int = 0
-  y: int = 0
+  x: int = 0;
+  y: int = 0;
 
-  action tick() requires x < 10 {
-    x' = x + 1
-    y' = y + 1
+  action tick() when x < 10 = {
+    x' = x + 1;
+    y' = y + 1;
   }
 }
 
 system S(counters: Store<Counter>) {
-  command tick() {
-    choose c: Counter where c.x < 4 { c.tick() }
+  command tick() = {
+    choose c: Counter where c.x < 4 { c.tick(); }
   }
 }
 
 verify ic3_literal_set_cardinality {
   assume {
-    store counters: Counter[0..1]
-    let s = S { counters: counters }
-    stutter
+    store counters: Counter[0..1];
+    let s = S { counters: counters };
+    stutter;
   }
 
-  assert always all c: Counter | c.y <= 10 and #(Set(1, 2)) == 2
+  assert always all c: Counter | c.y <= 10 and #(Set(1, 2)) == 2;
 }
 ";
 
@@ -11284,24 +11856,24 @@ verify ic3_literal_set_cardinality {
 
 #[test]
 fn verify_enforces_entity_field_defaults_in_initial_state() {
-    let src = r"module T
+    let src = r"module T;
 
 entity Counter {
-  value: int = 0
+  value: int = 0;
 }
 
 system Counters(counters: Store<Counter>) {
-  command tick() {}
+  command tick() = {}
 }
 
 verify entity_default_initial_state [depth: 1] {
   assume {
-    store counters: Counter[1..1]
-    let counters_sys = Counters { counters: counters }
-    stutter
+    store counters: Counter[1..1];
+    let counters_sys = Counters { counters: counters };
+    stutter;
   }
 
-  assert always all c: Counter | c.value >= 0
+  assert always all c: Counter | c.value >= 0;
 }
 ";
 
@@ -11319,22 +11891,22 @@ verify entity_default_initial_state [depth: 1] {
 
 #[test]
 fn explicit_state_verifier_supports_finite_enum_payload_domains() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Decision = Accept { allowed: bool } | Reject
+enum Decision = Accept { allowed: bool } | Reject;
 
 system Gate {
-  command tick() {}
+  command tick() = {}
 }
 
 verify explicit_payload_enum_domains {
   assume {
-    let gate = Gate {}
-    stutter
+    let gate = Gate {};
+    stutter;
   }
 
-  assert always (some d: Decision | d == @Accept { allowed: true })
-  assert always ((choose d: Decision where d == @Accept { allowed: false }).allowed == false)
+  assert always (some d: Decision | d == @Accept { allowed: true });
+  assert always ((choose d: Decision where d == @Accept { allowed: false }).allowed == false);
 }
 ";
 
@@ -11360,21 +11932,21 @@ verify explicit_payload_enum_domains {
 
 #[test]
 fn explicit_state_verifier_supports_finite_cardinality_and_numeric_ops() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Flag = Off | On
+enum Flag = Off | On;
 
 entity Marker {
-  active: bool = true
+  active: bool = true;
 }
 
 system S(markers: Store<Marker>) {}
 
 verify explicit_finite_cardinality_numeric_ops {
   assume {
-    store markers: Marker[1]
-    let s = S { markers: markers }
-    stutter
+    store markers: Marker[1];
+    let s = S { markers: markers };
+    stutter;
   }
 
   assert always (
@@ -11385,7 +11957,7 @@ verify explicit_finite_cardinality_numeric_ops {
     and (Set(true) !* Set(false))
     and (#{ f | f: Flag where f == @On } >= 1)
     and (#{ m | m: Marker where m.active } == 1)
-  )
+  );
 }
 ";
 
@@ -11411,25 +11983,25 @@ verify explicit_finite_cardinality_numeric_ops {
 
 #[test]
 fn explicit_state_verifier_supports_finite_enum_payload_step_params() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Decision = Accept { allowed: bool } | Reject { allowed: bool }
+enum Decision = Accept { allowed: bool } | Reject { allowed: bool };
 
 system Gate {
-  allowed: bool = false
+  allowed: bool = false;
 
-  command decide(decision: Decision) {
-    allowed' = decision.allowed
+  command decide(decision: Decision) = {
+    allowed' = decision.allowed;
   }
 }
 
 verify explicit_payload_enum_step_param {
   assume {
-    let gate = Gate {}
-    stutter
+    let gate = Gate {};
+    stutter;
   }
 
-  assert always (allowed or not allowed)
+  assert always (allowed or not allowed);
 }
 ";
 
@@ -11455,23 +12027,23 @@ verify explicit_payload_enum_step_param {
 
 #[test]
 fn explicit_state_verifier_supports_enum_payload_field_projection() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Decision = Accept { allowed: bool } | Reject
+enum Decision = Accept { allowed: bool } | Reject;
 
 system Gate {
-  decision: Decision = @Accept { allowed: true }
+  decision: Decision = @Accept { allowed: true };
 
-  command tick() {}
+  command tick() = {}
 }
 
 verify explicit_payload_projection {
   assume {
-    let gate = Gate {}
-    stutter
+    let gate = Gate {};
+    stutter;
   }
 
-  assert always decision.allowed
+  assert always decision.allowed;
 }
 ";
 
@@ -11497,23 +12069,23 @@ verify explicit_payload_projection {
 
 #[test]
 fn explicit_state_verifier_supports_unconstrained_payload_system_fields() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Decision = Accept { allowed: bool } | Reject { allowed: bool }
+enum Decision = Accept { allowed: bool } | Reject { allowed: bool };
 
 system Gate {
-  decision: Decision
+  decision: Decision;
 
-  command tick() {}
+  command tick() = {}
 }
 
 verify explicit_unconstrained_payload_system_field {
   assume {
-    let gate = Gate {}
-    stutter
+    let gate = Gate {};
+    stutter;
   }
 
-  assert always (decision.allowed or not decision.allowed)
+  assert always (decision.allowed or not decision.allowed);
 }
 ";
 
@@ -11539,27 +12111,27 @@ verify explicit_unconstrained_payload_system_field {
 
 #[test]
 fn explicit_state_counterexample_preserves_enum_payload_witness() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Decision = Accept { allowed: bool } | Reject
+enum Decision = Accept { allowed: bool } | Reject;
 
 system Gate {
-  decision: Decision = @Accept { allowed: false }
+  decision: Decision = @Accept { allowed: false };
 
-  command tick() {}
+  command tick() = {}
 }
 
 verify explicit_payload_enum_counterexample {
   assume {
-    let gate = Gate {}
-    stutter
+    let gate = Gate {};
+    stutter;
   }
 
   assert always
     match decision {
       Accept { allowed: allowed } => allowed
       Reject => false
-    }
+    };
 }
 ";
 
@@ -11599,23 +12171,23 @@ verify explicit_payload_enum_counterexample {
 
 #[test]
 fn explicit_state_supports_static_finite_enum_payload_default_exprs() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Decision = Accept { allowed: bool } | Reject
+enum Decision = Accept { allowed: bool } | Reject;
 
 system Gate {
-  decision: Decision = @Accept { allowed: not false }
+  decision: Decision = @Accept { allowed: not false };
 
-  command tick() {}
+  command tick() = {}
 }
 
 verify explicit_payload_enum_static_default {
   assume {
-    let gate = Gate {}
-    stutter
+    let gate = Gate {};
+    stutter;
   }
 
-  assert always decision == @Accept { allowed: true }
+  assert always decision == @Accept { allowed: true };
 }
 ";
 
@@ -11641,30 +12213,30 @@ verify explicit_payload_enum_static_default {
 
 #[test]
 fn explicit_state_supports_static_finite_enum_payload_core_expr_defaults() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Decision = Accept { allowed: bool } | Reject
+enum Decision = Accept { allowed: bool } | Reject;
 
 system Gate {
-  let_decision: Decision = let accepted = true in @Accept { allowed: accepted }
-  if_decision: Decision = if true { @Accept { allowed: true } } else { @Reject }
+  let_decision: Decision = let accepted = true in @Accept { allowed: accepted };
+  if_decision: Decision = if true { @Accept { allowed: true } } else { @Reject };
   match_decision: Decision = match @Accept { allowed: true } {
     Accept { allowed: accepted } => @Accept { allowed: accepted }
     Reject => @Reject
-  }
+  };
 
-  command tick() {}
+  command tick() = {}
 }
 
 verify explicit_payload_enum_core_expr_defaults {
   assume {
-    let gate = Gate {}
-    stutter
+    let gate = Gate {};
+    stutter;
   }
 
-  assert always let_decision.allowed
-  assert always if_decision.allowed
-  assert always match_decision.allowed
+  assert always let_decision.allowed;
+  assert always if_decision.allowed;
+  assert always match_decision.allowed;
 }
 ";
 
@@ -11690,27 +12262,27 @@ verify explicit_payload_enum_core_expr_defaults {
 
 #[test]
 fn finite_fragments_route_to_explicit_even_with_relational_witness_preference() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Decision = Accept { allowed: bool } | Reject
-enum Mode = Idle | Busy
+enum Decision = Accept { allowed: bool } | Reject;
+enum Mode = Idle | Busy;
 
 entity Coin {
-  heads: bool where $ == true
+  heads: bool where $ == true;
 }
 
 system Gate(coins: Store<Coin>) {
-  decision: Decision = @Accept { allowed: true }
-  mode: Mode = @Idle
+  decision: Decision = @Accept { allowed: true };
+  mode: Mode = @Idle;
 
-  command tick() {}
+  command tick() = {}
 }
 
 verify explicit_relational_preference_payload {
   assume {
-    store coins: Coin[1]
-    let gate = Gate { coins: coins }
-    stutter
+    store coins: Coin[1];
+    let gate = Gate { coins: coins };
+    stutter;
   }
 
   assert always
@@ -11718,10 +12290,10 @@ verify explicit_relational_preference_payload {
       Accept { allowed: allowed } if @Accept { allowed: allowed } == decision => allowed
       Accept { allowed: allowed } => allowed
       Reject => false
-    }
-  assert always (all b: bool | b or not b)
-  assert always ((choose m: Mode where m == @Idle) == @Idle)
-  assert always all coin: Coin | coin.heads
+    };
+  assert always (all b: bool | b or not b);
+  assert always ((choose m: Mode where m == @Idle) == @Idle);
+  assert always all coin: Coin | coin.heads;
 }
 ";
 
@@ -11748,34 +12320,34 @@ verify explicit_relational_preference_payload {
 
 #[test]
 fn explicit_state_verifier_supports_forall_actions() {
-    let src = r"module T
+    let src = r"module T;
 
-enum TicketStatus = Open | Closed
+enum TicketStatus = Open | Closed;
 
 entity Ticket {
-  status: TicketStatus = @Open
+  status: TicketStatus = @Open;
 
-  action close() requires status == @Open {
-    status' = @Closed
+  action close() when status == @Open = {
+    status' = @Closed;
   }
 }
 
 system Helpdesk(tickets: Store<Ticket>) {
-  command close_all() {
+  command close_all() = {
     for ticket: Ticket {
-      ticket.close()
+      ticket.close();
     }
   }
 }
 
 verify explicit_forall_action {
   assume {
-    store tickets: Ticket[2]
-    let helpdesk = Helpdesk { tickets: tickets }
-    stutter
+    store tickets: Ticket[2];
+    let helpdesk = Helpdesk { tickets: tickets };
+    stutter;
   }
 
-  assert always all left: Ticket | all right: Ticket | left.status == right.status
+  assert always all left: Ticket | all right: Ticket | left.status == right.status;
 }
 ";
 
@@ -11801,37 +12373,37 @@ verify explicit_forall_action {
 
 #[test]
 fn explicit_state_verifier_supports_entity_action_postconditions() {
-    let src = r"module T
+    let src = r"module T;
 
-enum TicketStatus = Open | Closed
+enum TicketStatus = Open | Closed;
 
 entity Ticket {
-  status: TicketStatus = @Open
+  status: TicketStatus = @Open;
 
   action close()
-    requires status == @Open
+    when status == @Open
     ensures status == @Closed
-  {
-    status' = @Closed
+  = {
+    status' = @Closed;
   }
 }
 
 system Helpdesk(tickets: Store<Ticket>) {
-  command close_all() {
+  command close_all() = {
     for ticket: Ticket {
-      ticket.close()
+      ticket.close();
     }
   }
 }
 
 verify explicit_transition_postcondition {
   assume {
-    store tickets: Ticket[2]
-    let helpdesk = Helpdesk { tickets: tickets }
-    stutter
+    store tickets: Ticket[2];
+    let helpdesk = Helpdesk { tickets: tickets };
+    stutter;
   }
 
-  assert always all ticket: Ticket | ticket.status == @Open or ticket.status == @Closed
+  assert always all ticket: Ticket | ticket.status == @Open or ticket.status == @Closed;
 }
 ";
 
@@ -11857,16 +12429,16 @@ verify explicit_transition_postcondition {
 
 #[test]
 fn explicit_state_verifier_supports_empty_choose_body() {
-    let src = r"module T
+    let src = r"module T;
 
-enum TicketStatus = Open | Closed
+enum TicketStatus = Open | Closed;
 
 entity Ticket {
-  status: TicketStatus = @Open
+  status: TicketStatus = @Open;
 }
 
 system Helpdesk(tickets: Store<Ticket>) {
-  command inspect_open() {
+  command inspect_open() = {
     choose ticket: Ticket where ticket.status == @Open {
     }
   }
@@ -11874,12 +12446,12 @@ system Helpdesk(tickets: Store<Ticket>) {
 
 verify explicit_empty_choose_body {
   assume {
-    store tickets: Ticket[2]
-    let helpdesk = Helpdesk { tickets: tickets }
-    stutter
+    store tickets: Ticket[2];
+    let helpdesk = Helpdesk { tickets: tickets };
+    stutter;
   }
 
-  assert always all ticket: Ticket | ticket.status == @Open
+  assert always all ticket: Ticket | ticket.status == @Open;
 }
 ";
 
@@ -11905,21 +12477,21 @@ verify explicit_empty_choose_body {
 
 #[test]
 fn explicit_state_verifier_supports_let_expressions() {
-    let src = r"module T
+    let src = r"module T;
 
 system Gate {
-  open: bool = true
+  open: bool = true;
 
-  command tick() {}
+  command tick() = {}
 }
 
 verify explicit_let_expression {
   assume {
-    let gate = Gate {}
-    stutter
+    let gate = Gate {};
+    stutter;
   }
 
-  assert always (let current = open in current)
+  assert always (let current = open in current);
 }
 ";
 
@@ -11945,25 +12517,25 @@ verify explicit_let_expression {
 
 #[test]
 fn explicit_state_verifier_supports_ifelse_expressions_from_defs() {
-    let src = r"module T
+    let src = r"module T;
 
 fn branch(flag: bool): bool {
   if flag { true } else { false }
 }
 
 system Gate {
-  open: bool = true
+  open: bool = true;
 
-  command tick() {}
+  command tick() = {}
 }
 
 verify explicit_ifelse_expression {
   assume {
-    let gate = Gate {}
-    stutter
+    let gate = Gate {};
+    stutter;
   }
 
-  assert always branch(open)
+  assert always branch(open);
 }
 ";
 
@@ -11989,21 +12561,21 @@ verify explicit_ifelse_expression {
 
 #[test]
 fn explicit_state_verifier_supports_action_match_guard_constructor_atoms() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Mode = Open | Closed
-enum Outcome = ok | err
+enum Mode = Open | Closed;
+enum Outcome = ok | err;
 
 system Provider {
-  command charge() -> Outcome { return @ok }
+  command charge() -> Outcome = { return @ok; }
 }
 
 system Gate {
-  mode: Mode = @Open
+  mode: Mode = @Open;
 
-  command submit() {
+  command submit() = {
     match Provider::charge() {
-      ok if mode == @Open => { mode' = @Closed }
+      ok if mode == @Open => { mode' = @Closed; }
       err => { }
     }
   }
@@ -12011,11 +12583,11 @@ system Gate {
 
 verify explicit_action_match_guard_atom {
   assume {
-    let gate = Gate {}
-    stutter
+    let gate = Gate {};
+    stutter;
   }
 
-  assert always (mode == @Open or mode == @Closed)
+  assert always (mode == @Open or mode == @Closed);
 }
 ";
 
@@ -12041,35 +12613,35 @@ verify explicit_action_match_guard_atom {
 
 #[test]
 fn explicit_state_verifier_supports_action_match_payload_guard_bindings() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok { accepted: bool } | err
+enum Outcome = ok { accepted: bool } | err;
 
 system Provider {
-  command charge(flag: bool) -> Outcome {
-    return @ok { accepted: flag }
+  command charge(flag: bool) -> Outcome = {
+    return @ok { accepted: flag };
   }
 }
 
 system Billing {
-  charged: bool = false
+  charged: bool = false;
 
-  command submit() {
+  command submit() = {
     match Provider::charge(true) {
-      ok { accepted: accepted } if accepted => { charged' = accepted }
-      ok { accepted: accepted } => { charged' = accepted }
-      err => { charged' = false }
+      ok { accepted: accepted } if accepted => { charged' = accepted; }
+      ok { accepted: accepted } => { charged' = accepted; }
+      err => { charged' = false; }
     }
   }
 }
 
 verify explicit_action_match_payload_guard {
   assume {
-    let billing = Billing {}
-    stutter
+    let billing = Billing {};
+    stutter;
   }
 
-  assert always (charged or not charged)
+  assert always (charged or not charged);
 }
 ";
 
@@ -12095,24 +12667,24 @@ verify explicit_action_match_payload_guard {
 
 #[test]
 fn explicit_state_verifier_supports_nondeterministic_initial_field_constraints() {
-    let src = r"module T
+    let src = r"module T;
 
 entity Coin {
-  heads: bool where $ == true
+  heads: bool where $ == true;
 }
 
 system Toss(coins: Store<Coin>) {
-  command tick() {}
+  command tick() = {}
 }
 
 verify explicit_initial_constraint {
   assume {
-    store coins: Coin[1]
-    let toss = Toss { coins: coins }
-    stutter
+    store coins: Coin[1];
+    let toss = Toss { coins: coins };
+    stutter;
   }
 
-  assert always all coin: Coin | coin.heads
+  assert always all coin: Coin | coin.heads;
 }
 ";
 
@@ -12138,26 +12710,26 @@ verify explicit_initial_constraint {
 
 #[test]
 fn explicit_state_verifier_supports_payload_initial_field_constraints() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Decision = Accept { allowed: bool } | Reject { allowed: bool }
+enum Decision = Accept { allowed: bool } | Reject { allowed: bool };
 
 entity Ticket {
-  decision: Decision where $.allowed == true
+  decision: Decision where $.allowed == true;
 }
 
 system Queue(tickets: Store<Ticket>) {
-  command tick() {}
+  command tick() = {}
 }
 
 verify explicit_payload_initial_constraint {
   assume {
-    store tickets: Ticket[1]
-    let queue = Queue { tickets: tickets }
-    stutter
+    store tickets: Ticket[1];
+    let queue = Queue { tickets: tickets };
+    stutter;
   }
 
-  assert always all ticket: Ticket | ticket.decision.allowed
+  assert always all ticket: Ticket | ticket.decision.allowed;
 }
 ";
 
@@ -12183,26 +12755,26 @@ verify explicit_payload_initial_constraint {
 
 #[test]
 fn explicit_state_verifier_supports_unconstrained_payload_initial_fields() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Decision = Accept { allowed: bool } | Reject { allowed: bool }
+enum Decision = Accept { allowed: bool } | Reject { allowed: bool };
 
 entity Ticket {
-  decision: Decision
+  decision: Decision;
 }
 
 system Queue(tickets: Store<Ticket>) {
-  command tick() {}
+  command tick() = {}
 }
 
 verify explicit_unconstrained_payload_initial_field {
   assume {
-    store tickets: Ticket[1]
-    let queue = Queue { tickets: tickets }
-    stutter
+    store tickets: Ticket[1];
+    let queue = Queue { tickets: tickets };
+    stutter;
   }
 
-  assert always all ticket: Ticket | ticket.decision.allowed or not ticket.decision.allowed
+  assert always all ticket: Ticket | ticket.decision.allowed or not ticket.decision.allowed;
 }
 ";
 
@@ -12228,28 +12800,28 @@ verify explicit_unconstrained_payload_initial_field {
 
 #[test]
 fn explicit_state_verifier_supports_payload_create_field_constraints() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Decision = Accept { allowed: bool } | Reject { allowed: bool }
+enum Decision = Accept { allowed: bool } | Reject { allowed: bool };
 
 entity Ticket {
-  decision: Decision where $.allowed == true
+  decision: Decision where $.allowed == true;
 }
 
 system Queue(tickets: Store<Ticket>) {
-  command open() {
+  command open() = {
     create Ticket {}
   }
 }
 
 verify explicit_payload_create_constraint {
   assume {
-    store tickets: Ticket[0..1]
-    let queue = Queue { tickets: tickets }
-    stutter
+    store tickets: Ticket[0..1];
+    let queue = Queue { tickets: tickets };
+    stutter;
   }
 
-  assert always all ticket: Ticket | ticket.decision.allowed
+  assert always all ticket: Ticket | ticket.decision.allowed;
 }
 ";
 
@@ -12275,39 +12847,39 @@ verify explicit_payload_create_constraint {
 
 #[test]
 fn explicit_state_verifier_supports_cross_call_args_from_choose_slots() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Decision = Accept { allowed: bool } | Reject { allowed: bool }
+enum Decision = Accept { allowed: bool } | Reject { allowed: bool };
 
 entity Ticket {
-  decision: Decision where $.allowed == true
+  decision: Decision where $.allowed == true;
 }
 
 system Audit {
-  recorded: bool = false
+  recorded: bool = false;
 
-  command record(flag: bool) {
-    recorded' = flag
+  command record(flag: bool) = {
+    recorded' = flag;
   }
 }
 
 system Queue(tickets: Store<Ticket>) {
-  command process() {
+  command process() = {
     choose ticket: Ticket where true {
-      Audit::record(ticket.decision.allowed)
+      Audit::record(ticket.decision.allowed);
     }
   }
 }
 
 verify explicit_cross_call_choose_slot_arg {
   assume {
-    let audit = Audit {}
-    store tickets: Ticket[1]
-    let queue = Queue { tickets: tickets }
-    stutter
+    let audit = Audit {};
+    store tickets: Ticket[1];
+    let queue = Queue { tickets: tickets };
+    stutter;
   }
 
-  assert always (recorded or not recorded)
+  assert always (recorded or not recorded);
 }
 ";
 
@@ -12333,32 +12905,32 @@ verify explicit_cross_call_choose_slot_arg {
 
 #[test]
 fn explicit_state_verifier_supports_entity_step_param_apply() {
-    let src = r"module T
+    let src = r"module T;
 
-enum TicketStatus = Open | Closed
+enum TicketStatus = Open | Closed;
 
 entity Ticket {
-  status: TicketStatus = @Open
+  status: TicketStatus = @Open;
 
-  action close() requires status == @Open {
-    status' = @Closed
+  action close() when status == @Open = {
+    status' = @Closed;
   }
 }
 
 system Queue(tickets: Store<Ticket>) {
-  command close_one(ticket: Ticket) {
-    ticket.close()
+  command close_one(ticket: Ticket) = {
+    ticket.close();
   }
 }
 
 verify explicit_entity_step_param_apply {
   assume {
-    store tickets: Ticket[1]
-    let queue = Queue { tickets: tickets }
-    stutter
+    store tickets: Ticket[1];
+    let queue = Queue { tickets: tickets };
+    stutter;
   }
 
-  assert always all ticket: Ticket | ticket.status == @Open or ticket.status == @Closed
+  assert always all ticket: Ticket | ticket.status == @Open or ticket.status == @Closed;
 }
 ";
 
@@ -12384,32 +12956,32 @@ verify explicit_entity_step_param_apply {
 
 #[test]
 fn explicit_state_verifier_supports_entity_step_param_action_refs() {
-    let src = r"module T
+    let src = r"module T;
 
-enum TicketStatus = Open | Closed
+enum TicketStatus = Open | Closed;
 
 entity Ticket {
-  status: TicketStatus = @Open
+  status: TicketStatus = @Open;
 
-  action mirror[other: Ticket]() requires other.status == @Open {
-    status' = @Closed
+  action mirror[other: Ticket]() when other.status == @Open = {
+    status' = @Closed;
   }
 }
 
 system Queue(tickets: Store<Ticket>) {
-  command mirror_one(ticket: Ticket, other: Ticket) {
-    ticket.mirror[other]()
+  command mirror_one(ticket: Ticket, other: Ticket) = {
+    ticket.mirror[other]();
   }
 }
 
 verify explicit_entity_step_param_action_refs {
   assume {
-    store tickets: Ticket[2]
-    let queue = Queue { tickets: tickets }
-    stutter
+    store tickets: Ticket[2];
+    let queue = Queue { tickets: tickets };
+    stutter;
   }
 
-  assert always all ticket: Ticket | ticket.status == @Open or ticket.status == @Closed
+  assert always all ticket: Ticket | ticket.status == @Open or ticket.status == @Closed;
 }
 ";
 
@@ -12435,40 +13007,40 @@ verify explicit_entity_step_param_action_refs {
 
 #[test]
 fn explicit_state_verifier_supports_entity_choose_cross_call_returns() {
-    let src = r"module T
+    let src = r"module T;
 
-enum TicketStatus = Open | Closed
+enum TicketStatus = Open | Closed;
 
 entity Ticket {
-  status: TicketStatus = @Open
+  status: TicketStatus = @Open;
 
-  action close() requires status == @Open {
-    status' = @Closed
+  action close() when status == @Open = {
+    status' = @Closed;
   }
 }
 
 system Picker(tickets: Store<Ticket>) {
-  command pick_open() -> Ticket {
-    return choose ticket: Ticket where ticket.status == @Open
+  command pick_open() -> Ticket = {
+    return choose ticket: Ticket where ticket.status == @Open;
   }
 }
 
 system Queue(tickets: Store<Ticket>) {
-  command close_picked() {
-    let ticket = Picker::pick_open()
-    ticket.close()
+  command close_picked() = {
+    let ticket = Picker::pick_open();
+    ticket.close();
   }
 }
 
 verify explicit_entity_choose_cross_call_return {
   assume {
-    store tickets: Ticket[1]
-    let picker = Picker { tickets: tickets }
-    let queue = Queue { tickets: tickets }
-    stutter
+    store tickets: Ticket[1];
+    let picker = Picker { tickets: tickets };
+    let queue = Queue { tickets: tickets };
+    stutter;
   }
 
-  assert always all ticket: Ticket | ticket.status == @Open or ticket.status == @Closed
+  assert always all ticket: Ticket | ticket.status == @Open or ticket.status == @Closed;
 }
 ";
 
@@ -12494,11 +13066,11 @@ verify explicit_entity_choose_cross_call_return {
 
 #[test]
 fn unit_enum_match_patterns_use_bare_constructor_syntax() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Status = A | B
+enum Status = A | B;
 
-fn bare(s: Status): bool = match s { A => true B => false }
+fn bare(s: Status): bool = match s { A => true B => false };
 ";
 
     let (_result, errors) = elab_with_errors(src);
@@ -12510,37 +13082,37 @@ fn bare(s: Status): bool = match s { A => true B => false }
 
 #[test]
 fn payload_enum_match_patterns_can_ignore_payload_with_bare_constructor() {
-    let src = r"module T
+    let src = r"module T;
 
 enum BookingResult =
   Booked { appointment_id: int }
-  | NotEligible
+  | NotEligible;
 
 fn is_booked(result: BookingResult): bool =
   match result {
     Booked => true
     NotEligible => false
-  }
+  };
 
-enum MarkerStatus = Alive
+enum MarkerStatus = Alive;
 
 entity Marker {
-  status: MarkerStatus = @Alive
+  status: MarkerStatus = @Alive;
 }
 
 system Scheduling(markers: Store<Marker>) {}
 
 verify bare_payload_constructor_pattern {
   assume {
-    stutter
-    store markers: Marker[1]
-    let scheduling = Scheduling { markers: markers }
+    stutter;
+    store markers: Marker[1];
+    let scheduling = Scheduling { markers: markers };
   }
 
   assert always all marker: Marker |
     marker.status == @Alive implies
       is_booked(@Booked { appointment_id: 7 })
-        and is_booked(@NotEligible) == false
+        and is_booked(@NotEligible) == false;
 }
 ";
 
@@ -12558,11 +13130,11 @@ verify bare_payload_constructor_pattern {
 
 #[test]
 fn unit_enum_match_patterns_reject_empty_braces() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Status = A | B
+enum Status = A | B;
 
-fn braced(s: Status): bool = match s { A {} => true B {} => false }
+fn braced(s: Status): bool = match s { A {} => true B {} => false };
 ";
 
     let (_result, errors) = elab_with_errors(src);
@@ -12576,23 +13148,23 @@ fn braced(s: Status): bool = match s { A {} => true B {} => false }
 
 #[test]
 fn verifier_supports_pure_let_and_match_in_scene() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Status = A | B
+enum Status = A | B;
 
 entity E {
-  s: Status = @A
+  s: Status = @A;
 }
 
 scene s {
   given {
-    let e = one E where let ok = true in ok
+    let e = one E where let ok = true in ok;
   }
   when {
   }
   then {
-    assert let ok = true in ok
-    assert match @A { A => true B => false }
+    assert let ok = true in ok;
+    assert match @A { A => true B => false };
   }
 }
 ";
@@ -12610,24 +13182,24 @@ scene s {
 
 #[test]
 fn scene_assert_helper_function_call_is_supported() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Status = A | B
+enum Status = A | B;
 
-fn pick(s: Status): bool = match s { A => true B => false }
+fn pick(s: Status): bool = match s { A => true B => false };
 
 entity E {
-  s: Status = @A
+  s: Status = @A;
 }
 
 scene s {
   given {
-    let e = one E where true
+    let e = one E where true;
   }
   when {
   }
   then {
-    assert pick(@A)
+    assert pick(@A);
   }
 }
 ";
@@ -12645,49 +13217,49 @@ scene s {
 
 #[test]
 fn verifier_supports_some_and_no_quantifiers() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Status = A | B
+enum Status = A | B;
 
 entity E {
-  s: Status = @A
+  s: Status = @A;
 }
 
 system Sys(es: Store<E>) {
-  command tick() {}
+  command tick() = {}
 }
 
 verify v {
   assume {
-    store es: E[0..1]
-    let sys = Sys { es: es }
-    stutter
+    store es: E[0..1];
+    let sys = Sys { es: es };
+    stutter;
   }
 
-  assert some s: Status | s == @A
-  assert no s: Status | false
+  assert some s: Status | s == @A;
+  assert no s: Status | false;
 }
 
 theorem t for Sys {
   assume {
-    store es: E[0..1]
-    let sys = Sys { es: es }
-    stutter
+    store es: E[0..1];
+    let sys = Sys { es: es };
+    stutter;
   }
 
-  show always (some s: Status | s == @A)
-  show always (no s: Status | false)
+  show always (some s: Status | s == @A);
+  show always (no s: Status | false);
 }
 
 scene s {
   given {
-    let e = one E where true
+    let e = one E where true;
   }
   when {
   }
   then {
-    assert some x: E | x.s == @A
-    assert no x: E | x.s == @B
+    assert some x: E | x.s == @A;
+    assert no x: E | x.s == @B;
   }
 }
 ";
@@ -12725,28 +13297,28 @@ scene s {
 
 #[test]
 fn named_store_quantifiers_stay_store_scoped_in_scene() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Status = pending | archived
+enum Status = pending | archived;
 
 entity Order {
-  status: Status = @pending
+  status: Status = @pending;
 }
 
 scene s {
   given {
-    store pending_orders: Order[0..1]
-    store archived_orders: Order[0..1]
-    let p = one Order in pending_orders where p.status == @pending
-    let a = one Order in archived_orders where a.status == @archived
+    store pending_orders: Order[0..1];
+    store archived_orders: Order[0..1];
+    let p = one Order in pending_orders where p.status == @pending;
+    let a = one Order in archived_orders where a.status == @archived;
   }
   when {
   }
   then {
-    assert all o: Order in pending_orders | o.status == @pending
-    assert all o: Order in archived_orders | o.status == @archived
-    assert no o: Order in pending_orders | o.status == @archived
-    assert no o: Order in archived_orders | o.status == @pending
+    assert all o: Order in pending_orders | o.status == @pending;
+    assert all o: Order in archived_orders | o.status == @archived;
+    assert no o: Order in pending_orders | o.status == @archived;
+    assert no o: Order in archived_orders | o.status == @pending;
   }
 }
 ";
@@ -12765,51 +13337,51 @@ scene s {
 
 #[test]
 fn verifier_supports_pure_choose_in_verify_theorem_lemma_and_scene() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Status = A | B
+enum Status = A | B;
 
 entity E {
-  s: Status = @A
+  s: Status = @A;
 }
 
 system Sys(es: Store<E>) {
-  command tick() {}
+  command tick() = {}
 }
 
 lemma chosen_one {
-  (choose n: int where n == 1) == 1
+  (choose n: int where n == 1) == 1;
 }
 
 verify v {
   assume {
-    store es: E[0..1]
-    let sys = Sys { es: es }
-    stutter
+    store es: E[0..1];
+    let sys = Sys { es: es };
+    stutter;
   }
 
-  assert (choose n: int where n == 1) == 1
+  assert (choose n: int where n == 1) == 1;
 }
 
 theorem t for Sys {
   assume {
-    store es: E[0..1]
-    let sys = Sys { es: es }
-    stutter
+    store es: E[0..1];
+    let sys = Sys { es: es };
+    stutter;
   }
-  by chosen_one
-  show always ((choose n: int where n == 1) == 1)
+  by chosen_one;
+  show always ((choose n: int where n == 1) == 1);
 }
 
 scene s {
   given {
-    let e = one E where true
+    let e = one E where true;
   }
   when {
   }
   then {
-    assert (choose n: int where n == 2) == 2
-    assert ((choose x: E where x.s == e.s).s) == e.s
+    assert (choose n: int where n == 2) == 2;
+    assert ((choose x: E where x.s == e.s).s) == e.s;
   }
 }
 ";
@@ -12856,25 +13428,25 @@ scene s {
 
 #[test]
 fn verify_assume_block_initial_predicate_constrains_initial_store_state() {
-    let src = r"module T
+    let src = r"module T;
 
 entity Counter {
-  value: int
+  value: int;
 }
 
 system Counters(counters: Store<Counter>) {
-  command tick() {}
+  command tick() = {}
 }
 
 verify explicit_initial_predicate [depth: 1] {
   assume {
-    store counters: Counter[1..1]
-    let counters_sys = Counters { counters: counters }
-    all c: Counter | c.value == 5
-    stutter
+    store counters: Counter[1..1];
+    let counters_sys = Counters { counters: counters };
+    all c: Counter | c.value == 5;
+    stutter;
   }
 
-  assert always all c: Counter | c.value == 5
+  assert always all c: Counter | c.value == 5;
 }
 ";
 
@@ -12899,34 +13471,34 @@ verify explicit_initial_predicate [depth: 1] {
 
 #[test]
 fn scene_raw_given_constraint_suppresses_entity_default_like_where_clause() {
-    let src = r"module T
+    let src = r"module T;
 
 entity Door {
-  locked: bool = false
+  locked: bool = false;
 }
 
 scene where_constraint_overrides_default {
   given {
-    store doors: Door[0..1]
-    let d = one Door in doors where d.locked == true
+    store doors: Door[0..1];
+    let d = one Door in doors where d.locked == true;
   }
   when {
   }
   then {
-    assert d.locked == true
+    assert d.locked == true;
   }
 }
 
 scene raw_given_constraint_overrides_default {
   given {
-    store doors: Door[0..1]
-    let d = one Door in doors
-    d.locked == true
+    store doors: Door[0..1];
+    let d = one Door in doors;
+    d.locked == true;
   }
   when {
   }
   then {
-    assert d.locked == true
+    assert d.locked == true;
   }
 }
 ";
@@ -12950,32 +13522,32 @@ scene raw_given_constraint_overrides_default {
 
 #[test]
 fn scene_one_binding_requires_unique_matching_active_store_member() {
-    let src = r"module T
+    let src = r"module T;
 
 entity Door {
-  locked: bool = true
+  locked: bool = true;
 }
 
 scene existential_constraint_allows_multiple_matches {
   given {
-    store doors: Door[2..2]
+    store doors: Door[2..2];
   }
   when {
   }
   then {
-    assert some d: Door | true
+    assert some d: Door | true;
   }
 }
 
 scene one_binding_rejects_multiple_matches {
   given {
-    store doors: Door[2..2]
-    let d1 = one Door in doors where d1.locked == true
+    store doors: Door[2..2];
+    let d1 = one Door in doors where d1.locked == true;
   }
   when {
   }
   then {
-    assert d1.locked == true
+    assert d1.locked == true;
   }
 }
 ";
@@ -13003,46 +13575,46 @@ scene one_binding_rejects_multiple_matches {
 
 #[test]
 fn scene_when_events_follow_textual_order_by_default() {
-    let src = r"module T
+    let src = r"module T;
 
 entity Door {
-  open: bool = false
+  open: bool = false;
 
-  action open_it() requires open == false {
-    open' = true
+  action open_it() when open == false = {
+    open' = true;
   }
 
-  action close_it() requires open == true {
-    open' = false
+  action close_it() when open == true = {
+    open' = false;
   }
 }
 
 system Doors(doors: Store<Door>) {
-  command open_door(id: identity) {
+  command open_door(id: identity) = {
     choose d: Door where d.id == id and d.open == false {
-      d.open_it()
+      d.open_it();
     }
   }
 
-  command close_door(id: identity) {
+  command close_door(id: identity) = {
     choose d: Door where d.id == id and d.open == true {
-      d.close_it()
+      d.close_it();
     }
   }
 }
 
 scene textual_close_then_open_is_not_solver_permuted {
   given {
-    store doors: Door[0..1]
-    let doors_sys = Doors { doors: doors }
-    let d = one Door in doors where d.open == false
+    store doors: Door[0..1];
+    let doors_sys = Doors { doors: doors };
+    let d = one Door in doors where d.open == false;
   }
   when {
-    doors_sys.close_door(d.id)
-    doors_sys.open_door(d.id)
+    doors_sys.close_door(d.id);
+    doors_sys.open_door(d.id);
   }
   then {
-    assert d.open == false
+    assert d.open == false;
   }
 }
 ";
@@ -13062,24 +13634,24 @@ scene textual_close_then_open_is_not_solver_permuted {
 
 #[test]
 fn verify_liveness_routing_avoids_single_step_temporal_fallback() {
-    let src = r"module T
+    let src = r"module T;
 
 entity Flag {
-  done: bool = false
+  done: bool = false;
 }
 
 system Flags(flags: Store<Flag>) {
-  command tick() {}
+  command tick() = {}
 }
 
 verify impossible_eventually [depth: 2] {
   assume {
-    store flags: Flag[1..1]
-    let flags_sys = Flags { flags: flags }
-    stutter
+    store flags: Flag[1..1];
+    let flags_sys = Flags { flags: flags };
+    stutter;
   }
 
-  assert eventually false
+  assert eventually false;
 }
 ";
 
@@ -13110,45 +13682,45 @@ verify impossible_eventually [depth: 2] {
 
 #[test]
 fn verify_rejects_or_finds_counterexample_for_nested_always_not_single_step_checked() {
-    let src = r"module T
+    let src = r"module T;
 
 entity Flag {
-  pulse: bool = false
-  ok: bool = true
+  pulse: bool = false;
+  ok: bool = true;
 
-  action raise() {
-    pulse' = true
-    ok' = true
+  action raise() = {
+    pulse' = true;
+    ok' = true;
   }
 
-  action break_after() {
-    pulse' = false
-    ok' = false
+  action break_after() = {
+    pulse' = false;
+    ok' = false;
   }
 }
 
 system Flags(flags: Store<Flag>) {
-  command raise_one() {
+  command raise_one() = {
     choose flag: Flag where true {
-      flag.raise()
+      flag.raise();
     }
   }
 
-  command break_one() {
+  command break_one() = {
     choose flag: Flag where true {
-      flag.break_after()
+      flag.break_after();
     }
   }
 }
 
 verify nested_always_future_obligation [depth: 2] {
   assume {
-    store flags: Flag[1..1]
-    let flags_sys = Flags { flags: flags }
-    no stutter
+    store flags: Flag[1..1];
+    let flags_sys = Flags { flags: flags };
+    no stutter;
   }
 
-  assert always all flag: Flag | flag.pulse implies always flag.ok
+  assert always all flag: Flag | flag.pulse implies always flag.ok;
 }
 ";
 
@@ -13190,29 +13762,29 @@ verify nested_always_future_obligation [depth: 2] {
 
 #[test]
 fn verifier_surface_rejects_higher_order_and_imperative_forms_during_elaboration() {
-    let src = r"module T
+    let src = r"module T;
 
 entity E {}
 
 system Sys {}
 
 verify v {
-  assert (fn(x: bool) => x)(true)
+  assert (fn(x: bool) => x)(true);
 }
 
 theorem t for Sys {
-  show true
+  show true;
 }
 
 scene s {
   given {
-    let e = one E where true
+    let e = one E where true;
   }
   when {
-    assume true
+    assume true;
   }
   then {
-    assert (fn(x: bool) => x)(true)
+    assert (fn(x: bool) => x)(true);
   }
 }
 ";
@@ -13236,45 +13808,45 @@ scene s {
 
 #[test]
 fn verifier_supports_assert_and_assume_wrappers_in_property_positions() {
-    let src = r"module T
+    let src = r"module T;
 
 entity E {}
 
 system Sys(es: Store<E>) {}
 
 lemma wrapped_truth {
-  assert (assume true)
+  assert (assume true);
 }
 
 verify v {
   assume {
-    store es: E[0..1]
-    let sys = Sys { es: es }
-    stutter
+    store es: E[0..1];
+    let sys = Sys { es: es };
+    stutter;
   }
-  assert assert true
-  assert assume true
+  assert assert true;
+  assert assume true;
 }
 
 theorem t for Sys {
   assume {
-    store es: E[0..1]
-    let sys = Sys { es: es }
-    stutter
+    store es: E[0..1];
+    let sys = Sys { es: es };
+    stutter;
   }
-  by wrapped_truth
-  show always (assert (assume true))
+  by wrapped_truth;
+  show always (assert (assume true));
 }
 
 scene s {
   given {
-    let e = one E where true
+    let e = one E where true;
   }
   when {
   }
   then {
-    assert assume true
-    assert assert true
+    assert assume true;
+    assert assert true;
   }
 }
 ";
@@ -13326,31 +13898,31 @@ scene s {
 /// validation and then fails encoding (the gate/encoder disagreement).
 #[test]
 fn assert_assume_wrappers_nested_under_operators_are_transparent() {
-    let src = r"module T
+    let src = r"module T;
 
 entity E {}
 
 system Sys(es: Store<E>) {}
 
-lemma nested_not { not (assume false) }
+lemma nested_not { not (assume false); }
 
 verify v {
   assume {
-    store es: E[0..1]
-    let sys = Sys { es: es }
-    stutter
+    store es: E[0..1];
+    let sys = Sys { es: es };
+    stutter;
   }
-  assert (assert true) and (assume true)
+  assert (assert true) and (assume true);
 }
 
 scene s {
   given {
-    let e = one E where true
+    let e = one E where true;
   }
   when {
   }
   then {
-    assert (assume true) and (assert true)
+    assert (assume true) and (assert true);
   }
 }
 ";
@@ -13387,29 +13959,29 @@ scene s {
 /// the only event sets balance to 1.
 #[test]
 fn verify_entity_invariant_preserved() {
-    let src = r"module T
+    let src = r"module T;
 
 entity Account {
-  balance: int = 0
+  balance: int = 0;
   invariant non_negative { balance >= 0 }
 
-  action set_one() requires balance == 0 { balance' = 1 }
+  action set_one() when balance == 0 = { balance' = 1; }
 }
 
-system Bank(accounts: Store<Account>) {command tick() {
+system Bank(accounts: Store<Account>) {command tick() = {
     choose a: Account where a.balance == 0 {
-      a.set_one()
+      a.set_one();
     }
   }
 }
 
 verify v {
   assume {
-    store accounts: Account[0..3]
-    let bank = Bank { accounts: accounts }
+    store accounts: Account[0..3];
+    let bank = Bank { accounts: accounts };
   
-   stutter }
-  assert always true
+   stutter; }
+  assert always true;
 }
 ";
     let results = verify_source(src);
@@ -13430,30 +14002,30 @@ verify v {
 /// an action sets its balance to -1, violating `non_negative`.
 #[test]
 fn verify_entity_invariant_violated() {
-    let src = r"module T
+    let src = r"module T;
 
 entity Account {
-  balance: int = 0
+  balance: int = 0;
   invariant non_negative { balance >= 0 }
 
-  action go_negative() requires balance == 0 { balance' = -1 }
+  action go_negative() when balance == 0 = { balance' = -1; }
 }
 
-system Bank(accounts: Store<Account>) {command open() { create Account {} }
-  command misbehave() {
+system Bank(accounts: Store<Account>) {command open() = { create Account {} }
+  command misbehave() = {
     choose a: Account where a.balance == 0 {
-      a.go_negative()
+      a.go_negative();
     }
   }
 }
 
 verify v {
   assume {
-    store accounts: Account[0..3]
-    let bank = Bank { accounts: accounts }
+    store accounts: Account[0..3];
+    let bank = Bank { accounts: accounts };
   
-   stutter }
-  assert always true
+   stutter; }
+  assert always true;
 }
 ";
     let results = verify_source(src);
@@ -13477,30 +14049,30 @@ fn verify_entity_invariant_travels_into_pooling_system() {
     // The entity is declared once with its invariant. The system that
     // pools it doesn't restate the invariant — but the verifier still
     // checks it because entity invariants travel with the type.
-    let src = r"module T
+    let src = r"module T;
 
 entity Account {
-  balance: int = 0
+  balance: int = 0;
   invariant non_negative { balance >= 0 }
 
-  action go_negative() requires balance == 0 { balance' = -1 }
+  action go_negative() when balance == 0 = { balance' = -1; }
 }
 
-system Reporting(accounts: Store<Account>) {command open() { create Account {} }
-  command report() {
+system Reporting(accounts: Store<Account>) {command open() = { create Account {} }
+  command report() = {
     choose a: Account where a.balance == 0 {
-      a.go_negative()
+      a.go_negative();
     }
   }
 }
 
 verify v {
   assume {
-    store accounts: Account[0..3]
-    let reporting = Reporting { accounts: accounts }
+    store accounts: Account[0..3];
+    let reporting = Reporting { accounts: accounts };
   
-   stutter }
-  assert always true
+   stutter; }
+  assert always true;
 }
 ";
     let results = verify_source(src);
@@ -13535,10 +14107,10 @@ fn elab_with_errors(src: &str) -> (elab::types::ElabResult, Vec<elab::error::Ela
 
 #[test]
 fn uppercase_primitive_type_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
 entity Order {
-  qty: Int = 0
+  qty: Int = 0;
 }
 ";
     let (_, errors) = elab_with_errors(src);
@@ -13555,10 +14127,10 @@ entity Order {
 
 #[test]
 fn id_builtin_type_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
 entity Order {
-  key: id = 0
+  key: id = 0;
 }
 ";
     let (_, errors) = elab_with_errors(src);
@@ -13572,10 +14144,10 @@ entity Order {
 
 #[test]
 fn lowercase_builtin_collection_type_rejected_with_canonical_hint() {
-    let src = r"module T
+    let src = r"module T;
 
 entity Users {
-  ids: set<identity>
+  ids: set<identity>;
 }
 ";
     let (_, errors) = elab_with_errors(src);
@@ -13590,17 +14162,17 @@ entity Users {
 
 #[test]
 fn interface_elaborates_and_system_records_implements() {
-    let src = r"module T
+    let src = r"module T;
 
 interface NotificationBackend {
-  command send(recipient: string, body: string) -> string
-  query delivery_count() -> int
+  command send(recipient: string, body: string) -> string;
+  query delivery_count() -> int;
 }
 
 system SlackAdapter implements NotificationBackend {
-  command send(recipient: string, body: string) -> string {
+  command send(recipient: string, body: string) -> string = {
   }
-  query delivery_count() = 0
+  query delivery_count() = 0;
 }
 ";
     let result = elaborate_source(src);
@@ -13617,17 +14189,17 @@ system SlackAdapter implements NotificationBackend {
 
 #[test]
 fn interface_elaborates_and_extern_records_implements() {
-    let src = r#"module T
+    let src = r#"module T;
 
 interface PaymentProcessor {
-  command authorize(amount: int) -> string
+  command authorize(amount: int) -> string;
 }
 
 extern StripeGateway implements PaymentProcessor {
-  command authorize(amount: int) -> string
+  command authorize(amount: int) -> string;
 
   may authorize {
-    return "ok"
+    return "ok";
   }
 }
 "#;
@@ -13642,17 +14214,17 @@ extern StripeGateway implements PaymentProcessor {
 
 #[test]
 fn interface_extern_command_conformance_succeeds() {
-    let src = r#"module T
+    let src = r#"module T;
 
 interface PaymentProcessor {
-  command authorize(amount: int) -> string
+  command authorize(amount: int) -> string;
 }
 
 extern StripeGateway implements PaymentProcessor {
-  command authorize(amount: int) -> string
+  command authorize(amount: int) -> string;
 
   may authorize {
-    return "ok"
+    return "ok";
   }
 }
 "#;
@@ -13666,20 +14238,20 @@ extern StripeGateway implements PaymentProcessor {
 
 #[test]
 fn interface_extern_enum_command_return_conformance_succeeds() {
-    let src = r"module T
+    let src = r"module T;
 
-enum PaymentDecision = Approved | Declined
+enum PaymentDecision = Approved | Declined;
 
 interface PaymentProcessor {
-  command authorize(amount: int) -> PaymentDecision
+  command authorize(amount: int) -> PaymentDecision;
 }
 
 extern StripeGateway implements PaymentProcessor {
-  command authorize(amount: int) -> PaymentDecision
+  command authorize(amount: int) -> PaymentDecision;
 
   may authorize {
-    return @Approved
-    return @Declined
+    return @Approved;
+    return @Declined;
   }
 }
 ";
@@ -13693,20 +14265,20 @@ extern StripeGateway implements PaymentProcessor {
 
 #[test]
 fn interface_extern_missing_required_command_is_rejected() {
-    let src = "module T
+    let src = r#"module T;
 
 interface PaymentProcessor {
-  command authorize(amount: int) -> string
+  command authorize(amount: int) -> string;
 }
 
 extern StripeGateway implements PaymentProcessor {
-  command capture(amount: int) -> string
+  command capture(amount: int) -> string;
 
   may capture {
-    return \"ok\"
+    return "ok";
   }
 }
-";
+"#;
     let (_, errors) = elab_with_errors(src);
     assert!(
         errors.iter().any(|e| e.message.contains(
@@ -13718,17 +14290,17 @@ extern StripeGateway implements PaymentProcessor {
 
 #[test]
 fn interface_extern_command_return_mismatch_is_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
 interface PaymentProcessor {
-  command authorize(amount: int) -> string
+  command authorize(amount: int) -> string;
 }
 
 extern StripeGateway implements PaymentProcessor {
-  command authorize(amount: int) -> int
+  command authorize(amount: int) -> int;
 
   may authorize {
-    return 1
+    return 1;
   }
 }
 ";
@@ -13743,18 +14315,18 @@ extern StripeGateway implements PaymentProcessor {
 
 #[test]
 fn interface_extern_missing_required_query_is_rejected() {
-    let src = r#"module T
+    let src = r#"module T;
 
 interface PaymentProcessor {
-  command authorize(amount: int) -> string
-  query settlement_count() -> int
+  command authorize(amount: int) -> string;
+  query settlement_count() -> int;
 }
 
 extern StripeGateway implements PaymentProcessor {
-  command authorize(amount: int) -> string
+  command authorize(amount: int) -> string;
 
   may authorize {
-    return "ok"
+    return "ok";
   }
 }
 "#;
@@ -13769,17 +14341,17 @@ extern StripeGateway implements PaymentProcessor {
 
 #[test]
 fn interface_lowers_to_ir_metadata_with_system_implementor() {
-    let src = r"module T
+    let src = r"module T;
 
 interface NotificationBackend {
-  command send(recipient: string, body: string) -> string
-  query delivery_count() -> int
+  command send(recipient: string, body: string) -> string;
+  query delivery_count() -> int;
 }
 
 system SlackAdapter implements NotificationBackend {
-  command send(recipient: string, body: string) -> string {
+  command send(recipient: string, body: string) -> string = {
   }
-  query delivery_count() = 0
+  query delivery_count() = 0;
 }
 ";
     let program = lower_source(src);
@@ -13810,23 +14382,23 @@ system SlackAdapter implements NotificationBackend {
 
 #[test]
 fn interface_lowers_to_ir_metadata_with_system_and_extern_implementors() {
-    let src = r#"module T
+    let src = r#"module T;
 
 interface PaymentProcessor {
-  command authorize(amount: int) -> string
+  command authorize(amount: int) -> string;
 }
 
 system LocalGateway implements PaymentProcessor {
-  command authorize(amount: int) -> string {
-    return "ok"
+  command authorize(amount: int) -> string = {
+    return "ok";
   }
 }
 
 extern StripeGateway implements PaymentProcessor {
-  command authorize(amount: int) -> string
+  command authorize(amount: int) -> string;
 
   may authorize {
-    return "ok"
+    return "ok";
   }
 }
 "#;
@@ -13857,14 +14429,14 @@ extern StripeGateway implements PaymentProcessor {
 
 #[test]
 fn interface_command_without_return_matches_implementation_without_return() {
-    let src = r"module T
+    let src = r"module T;
 
 interface NotificationBackend {
-  command send(recipient: string, body: string)
+  command send(recipient: string, body: string);
 }
 
 system SlackAdapter implements NotificationBackend {
-  command send(recipient: string, body: string) {
+  command send(recipient: string, body: string) = {
   }
 }
 ";
@@ -13879,14 +14451,14 @@ system SlackAdapter implements NotificationBackend {
 
 #[test]
 fn interface_command_missing_return_is_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
 interface NotificationBackend {
-  command send(recipient: string, body: string) -> string
+  command send(recipient: string, body: string) -> string;
 }
 
 system SlackAdapter implements NotificationBackend {
-  command send(recipient: string, body: string) {
+  command send(recipient: string, body: string) = {
   }
 }
 ";
@@ -13901,15 +14473,15 @@ system SlackAdapter implements NotificationBackend {
 
 #[test]
 fn interface_command_over_return_is_rejected() {
-    let src = r#"module T
+    let src = r#"module T;
 
 interface NotificationBackend {
-  command send(recipient: string, body: string)
+  command send(recipient: string, body: string);
 }
 
 system SlackAdapter implements NotificationBackend {
-  command send(recipient: string, body: string) -> string {
-    return "queued"
+  command send(recipient: string, body: string) -> string = {
+    return "queued";
   }
 }
 "#;
@@ -13924,15 +14496,15 @@ system SlackAdapter implements NotificationBackend {
 
 #[test]
 fn interface_missing_required_query_is_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
 interface NotificationBackend {
-  command send(recipient: string, body: string) -> string
-  query delivery_count() -> int
+  command send(recipient: string, body: string) -> string;
+  query delivery_count() -> int;
 }
 
 system SlackAdapter implements NotificationBackend {
-  command send(recipient: string, body: string) -> string {
+  command send(recipient: string, body: string) -> string = {
   }
 }
 ";
@@ -13947,14 +14519,14 @@ system SlackAdapter implements NotificationBackend {
 
 #[test]
 fn interface_query_type_mismatch_is_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
 interface NotificationBackend {
-  query delivery_count() -> int
+  query delivery_count() -> int;
 }
 
 system SlackAdapter implements NotificationBackend {
-  query delivery_count() = true
+  query delivery_count() = true;
 }
 ";
     let (_, errors) = elab_with_errors(src);
@@ -13970,14 +14542,14 @@ system SlackAdapter implements NotificationBackend {
 /// rejected at elab time.
 #[test]
 fn fsm_unknown_field_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-enum OrderStatus = cart | placed
+enum OrderStatus = cart | placed;
 entity Order {
-  status: OrderStatus = @cart
+  status: OrderStatus = @cart;
   fsm bogus {
-    @cart -> @placed
-    @placed ->
+    @cart -> @placed;
+    @placed ->;
   }
 }
 ";
@@ -13993,12 +14565,12 @@ entity Order {
 /// an `fsm` on a non-enum field is rejected.
 #[test]
 fn fsm_non_enum_field_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
 entity Order {
-  qty: int = 0
+  qty: int = 0;
   fsm qty {
-    @cart -> @placed
+    @cart -> @placed;
   }
 }
 ";
@@ -14013,14 +14585,14 @@ entity Order {
 /// variant of the field's enum is rejected at elab time.
 #[test]
 fn fsm_unknown_variant_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-enum OrderStatus = cart | placed
+enum OrderStatus = cart | placed;
 entity Order {
-  status: OrderStatus = @cart
+  status: OrderStatus = @cart;
   fsm status {
-    @cart -> @bogus
-    @placed ->
+    @cart -> @bogus;
+    @placed ->;
   }
 }
 ";
@@ -14037,18 +14609,18 @@ entity Order {
 /// the same field is rejected.
 #[test]
 fn fsm_duplicate_field_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-enum OrderStatus = cart | placed
+enum OrderStatus = cart | placed;
 entity Order {
-  status: OrderStatus = @cart
+  status: OrderStatus = @cart;
   fsm status {
-    @cart -> @placed
-    @placed ->
+    @cart -> @placed;
+    @placed ->;
   }
   fsm status {
-    @cart -> @placed
-    @placed ->
+    @cart -> @placed;
+    @placed ->;
   }
 }
 ";
@@ -14066,34 +14638,34 @@ entity Order {
 /// verifier — `verify v` finishes without a counterexample.
 #[test]
 fn fsm_legal_transition_verifies() {
-    let src = r"module T
+    let src = r"module T;
 
-enum OrderStatus = cart | placed | delivered
+enum OrderStatus = cart | placed | delivered;
 entity Order {
-  status: OrderStatus = @cart
+  status: OrderStatus = @cart;
   fsm status {
-    @cart -> @placed
-    @placed -> @delivered
-    @delivered ->
+    @cart -> @placed;
+    @placed -> @delivered;
+    @delivered ->;
   }
-  action place() requires status == @cart { status' = @placed }
+  action place() when status == @cart = { status' = @placed; }
 }
 
-system Shop(orders: Store<Order>) {command open() { create Order {} }
-  command place_event() {
+system Shop(orders: Store<Order>) {command open() = { create Order {} }
+  command place_event() = {
     choose o: Order where o.status == @cart {
-      o.place()
+      o.place();
     }
   }
 }
 
 verify v {
   assume {
-    store orders: Order[0..3]
-    let shop = Shop { orders: orders }
+    store orders: Order[0..3];
+    let shop = Shop { orders: orders };
   
-   stutter }
-  assert always true
+   stutter; }
+  assert always true;
 }
 ";
     let results = verify_source(src);
@@ -14133,19 +14705,19 @@ verify v {
 /// admits there (`if`/`while`/`var` are block-level only).
 #[test]
 fn fsm_nested_prime_in_match_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Mode = a | b
-enum OrderStatus = cart | placed | delivered
+enum Mode = a | b;
+enum OrderStatus = cart | placed | delivered;
 entity Order {
-  mode: Mode = @a
-  status: OrderStatus = @cart
+  mode: Mode = @a;
+  status: OrderStatus = @cart;
   fsm status {
-    @cart -> @placed
-    @placed -> @delivered
-    @delivered ->
+    @cart -> @placed;
+    @placed -> @delivered;
+    @delivered ->;
   }
-  action cheat() {
+  action cheat() = {
     match mode {
       a => status' = @delivered
       b => status' = @placed
@@ -14177,18 +14749,18 @@ entity Order {
 /// disappears from `extract_updates`, so it's rejected too.
 #[test]
 fn fsm_nested_prime_in_let_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-enum OrderStatus = cart | placed | delivered
+enum OrderStatus = cart | placed | delivered;
 entity Order {
-  status: OrderStatus = @cart
+  status: OrderStatus = @cart;
   fsm status {
-    @cart -> @placed
-    @placed -> @delivered
-    @delivered ->
+    @cart -> @placed;
+    @placed -> @delivered;
+    @delivered ->;
   }
-  action cheat() {
-    let target = @delivered in status' = target
+  action cheat() = {
+    let target = @delivered in status' = target;
   }
 }
 ";
@@ -14210,17 +14782,17 @@ entity Order {
 /// doesn't break the supported subset.
 #[test]
 fn fsm_top_level_prime_still_accepted() {
-    let src = r"module T
+    let src = r"module T;
 
-enum OrderStatus = cart | placed | delivered
+enum OrderStatus = cart | placed | delivered;
 entity Order {
-  status: OrderStatus = @cart
+  status: OrderStatus = @cart;
   fsm status {
-    @cart -> @placed
-    @placed -> @delivered
-    @delivered ->
+    @cart -> @placed;
+    @placed -> @delivered;
+    @delivered ->;
   }
-  action place() requires status == @cart { status' = @placed }
+  action place() when status == @cart = { status' = @placed; }
 }
 ";
     let (_, errors) = elab_with_errors(src);
@@ -14245,12 +14817,12 @@ entity Order {
 /// diagnostic instead.
 #[test]
 fn entity_action_unprimed_assignment_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-enum OrderStatus = cart | placed | delivered
+enum OrderStatus = cart | placed | delivered;
 entity Order {
-  status: OrderStatus = @cart
-  action place() { status = @placed }
+  status: OrderStatus = @cart;
+  action place() = { status = @placed; }
 }
 ";
     let (_, errors) = elab_with_errors(src);
@@ -14277,12 +14849,12 @@ entity Order {
 /// misleads the author into thinking it has an effect. Reject it.
 #[test]
 fn entity_action_bare_expression_statement_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-enum OrderStatus = cart | placed | delivered
+enum OrderStatus = cart | placed | delivered;
 entity Order {
-  status: OrderStatus = @cart
-  action noop() { status == @placed }
+  status: OrderStatus = @cart;
+  action noop() = { status == @placed; }
 }
 ";
     let (_, errors) = elab_with_errors(src);
@@ -14313,37 +14885,37 @@ entity Order {
 /// holds.
 #[test]
 fn fsm_chained_apply_enforces_validity() {
-    let src = r"module T
+    let src = r"module T;
 
-enum OrderStatus = cart | placed | delivered | cancelled
+enum OrderStatus = cart | placed | delivered | cancelled;
 entity Order {
-  status: OrderStatus = @cart
+  status: OrderStatus = @cart;
   fsm status {
-    @cart -> @placed | @cancelled
-    @placed -> @delivered
-    @delivered ->
-    @cancelled ->
+    @cart -> @placed | @cancelled;
+    @placed -> @delivered;
+    @delivered ->;
+    @cancelled ->;
   }
-  action place() requires status == @cart { status' = @placed }
-  action sneaky_cancel() { status' = @cancelled }
+  action place() when status == @cart = { status' = @placed; }
+  action sneaky_cancel() = { status' = @cancelled; }
 }
 
-system Shop(orders: Store<Order>) {command open() { create Order {} }
-  command chain_cheat() {
+system Shop(orders: Store<Order>) {command open() = { create Order {} }
+  command chain_cheat() = {
     choose o: Order where o.status == @cart {
-      o.place()
-      o.sneaky_cancel()
+      o.place();
+      o.sneaky_cancel();
     }
   }
 }
 
 verify v {
   assume {
-    store orders: Order[0..3]
-    let shop = Shop { orders: orders }
+    store orders: Order[0..3];
+    let shop = Shop { orders: orders };
   
-   stutter }
-  assert always (all o: Order | o.status != @cancelled)
+   stutter; }
+  assert always (all o: Order | o.status != @cancelled);
 }
 ";
     let results = verify_source(src);
@@ -14381,17 +14953,17 @@ verify v {
 /// verification runs.
 #[test]
 fn fsm_illegal_transition_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-enum OrderStatus = cart | placed | delivered
+enum OrderStatus = cart | placed | delivered;
 entity Order {
-  status: OrderStatus = @cart
+  status: OrderStatus = @cart;
   fsm status {
-    @cart -> @placed
-    @placed -> @delivered
-    @delivered ->
+    @cart -> @placed;
+    @placed -> @delivered;
+    @delivered ->;
   }
-  action skip_to_delivered() requires status == @cart { status' = @delivered }
+  action skip_to_delivered() when status == @cart = { status' = @delivered; }
 }
 ";
     let (_, errors) = elab_with_errors(src);
@@ -14422,17 +14994,17 @@ entity Order {
 /// accepted as long as the target is reachable from each source.
 #[test]
 fn fsm_disjunctive_requires_legal() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Status = a | b | c
+enum Status = a | b | c;
 entity E {
-  s: Status = @a
+  s: Status = @a;
   fsm s {
-    @a -> @c
-    @b -> @c
-    @c ->
+    @a -> @c;
+    @b -> @c;
+    @c ->;
   }
-  action go_c() requires s == @a or s == @b { s' = @c }
+  action go_c() when s == @a or s == @b = { s' = @c; }
 }
 ";
     let (_, errors) = elab_with_errors(src);
@@ -14451,17 +15023,17 @@ entity E {
 /// pinpoints the offending branch.
 #[test]
 fn fsm_disjunctive_requires_one_illegal() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Status = a | b | c
+enum Status = a | b | c;
 entity E {
-  s: Status = @a
+  s: Status = @a;
   fsm s {
-    @a -> @c
-    @b ->
-    @c ->
+    @a -> @c;
+    @b ->;
+    @c ->;
   }
-  action go_c() requires s == @a or s == @b { s' = @c }
+  action go_c() when s == @a or s == @b = { s' = @c; }
 }
 ";
     let (_, errors) = elab_with_errors(src);
@@ -14489,16 +15061,16 @@ entity E {
 /// warning at the fsm declaration site (not an error).
 #[test]
 fn fsm_unreachable_state_warns() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Status = a | b | c | d
+enum Status = a | b | c | d;
 entity E {
-  s: Status = @a
+  s: Status = @a;
   fsm s {
-    @a -> @b
-    @b ->
-    @c -> @d
-    @d ->
+    @a -> @b;
+    @b ->;
+    @c -> @d;
+    @d ->;
   }
 }
 ";
@@ -14552,15 +15124,15 @@ entity E {
 #[test]
 fn qa_fsm_terminal_includes_omitted_variants() {
     use std::io::Write;
-    let src = r"module T
+    let src = r"module T;
 
-enum OrderStatus = cart | placed | delivered | archived
+enum OrderStatus = cart | placed | delivered | archived;
 entity Order {
-  status: OrderStatus = @cart
+  status: OrderStatus = @cart;
   fsm status {
-    @cart -> @placed
-    @placed -> @delivered
-    @delivered ->
+    @cart -> @placed;
+    @placed -> @delivered;
+    @delivered ->;
   }
 }
 ";
@@ -14632,22 +15204,22 @@ fn qa_fsm_queries_end_to_end() {
 }
 
 fn lower_multi_fsm_model() -> abide::qa::model::FlowModel {
-    let src = r"module T
+    let src = r"module T;
 
-enum OrderStatus = cart | placed | delivered | cancelled
-enum Payment = unpaid | paid
+enum OrderStatus = cart | placed | delivered | cancelled;
+enum Payment = unpaid | paid;
 entity Order {
-  status: OrderStatus = @cart
-  pay: Payment = @unpaid
+  status: OrderStatus = @cart;
+  pay: Payment = @unpaid;
   fsm status {
-    @cart -> @placed | @cancelled
-    @placed -> @delivered
-    @delivered ->
-    @cancelled ->
+    @cart -> @placed | @cancelled;
+    @placed -> @delivered;
+    @delivered ->;
+    @cancelled ->;
   }
   fsm pay {
-    @unpaid -> @paid
-    @paid ->
+    @unpaid -> @paid;
+    @paid ->;
   }
 }
 ";
@@ -14764,15 +15336,15 @@ fn assert_missing_fsm_field_errors(model: &abide::qa::model::FlowModel) {
 /// so both are trap states.
 #[test]
 fn fsm_trap_state_warns() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Status = a | b | done
+enum Status = a | b | done;
 entity E {
-  s: Status = @a
+  s: Status = @a;
   fsm s {
-    @a -> @b
-    @b -> @a
-    @done ->
+    @a -> @b;
+    @b -> @a;
+    @done ->;
   }
 }
 ";
@@ -14798,15 +15370,15 @@ entity E {
 /// reachability warnings.
 #[test]
 fn fsm_fully_connected_no_warnings() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Status = a | b | c
+enum Status = a | b | c;
 entity E {
-  s: Status = @a
+  s: Status = @a;
   fsm s {
-    @a -> @b
-    @b -> @c
-    @c ->
+    @a -> @b;
+    @b -> @c;
+    @c ->;
   }
 }
 ";
@@ -14826,16 +15398,16 @@ entity E {
 /// the inferred terminal set.
 #[test]
 fn fsm_synthesizes_is_terminal_single() {
-    let src = r"module T
+    let src = r"module T;
 
-enum OrderStatus = cart | placed | delivered | cancelled
+enum OrderStatus = cart | placed | delivered | cancelled;
 entity Order {
-  status: OrderStatus = @cart
+  status: OrderStatus = @cart;
   fsm status {
-    @cart -> @placed | @cancelled
-    @placed -> @delivered
-    @delivered ->
-    @cancelled ->
+    @cart -> @placed | @cancelled;
+    @placed -> @delivered;
+    @delivered ->;
+    @cancelled ->;
   }
 }
 ";
@@ -14873,22 +15445,22 @@ entity Order {
 /// `<field>_is_terminal` per fsm so the names don't collide.
 #[test]
 fn fsm_synthesizes_is_terminal_multi() {
-    let src = r"module T
+    let src = r"module T;
 
-enum DocStatus = draft | published | archived
-enum ReviewState = pending | approved | rejected
+enum DocStatus = draft | published | archived;
+enum ReviewState = pending | approved | rejected;
 entity Document {
-  status: DocStatus = @draft
-  review: ReviewState = @pending
+  status: DocStatus = @draft;
+  review: ReviewState = @pending;
   fsm status {
-    @draft -> @published
-    @published -> @archived
-    @archived ->
+    @draft -> @published;
+    @published -> @archived;
+    @archived ->;
   }
   fsm review {
-    @pending -> @approved | @rejected
-    @approved ->
-    @rejected ->
+    @pending -> @approved | @rejected;
+    @approved ->;
+    @rejected ->;
   }
 }
 ";
@@ -14936,16 +15508,16 @@ entity Document {
 /// user's definition wins, no warning).
 #[test]
 fn fsm_user_is_terminal_wins() {
-    let src = r"module T
+    let src = r"module T;
 
-enum OrderStatus = cart | placed | delivered
+enum OrderStatus = cart | placed | delivered;
 entity Order {
-  status: OrderStatus = @cart
-  derived is_terminal = status == @cart
+  status: OrderStatus = @cart;
+  derived is_terminal = status == @cart;
   fsm status {
-    @cart -> @placed
-    @placed -> @delivered
-    @delivered ->
+    @cart -> @placed;
+    @placed -> @delivered;
+    @delivered ->;
   }
 }
 ";
@@ -14985,15 +15557,15 @@ entity Order {
 /// should carry one `EFsm` with the right field, enum, and rows.
 #[test]
 fn fsm_basic_elaborates() {
-    let src = r"module T
+    let src = r"module T;
 
-enum OrderStatus = cart | placed | delivered
+enum OrderStatus = cart | placed | delivered;
 entity Order {
-  status: OrderStatus = @cart
+  status: OrderStatus = @cart;
   fsm status {
-    @cart -> @placed
-    @placed -> @delivered
-    @delivered ->
+    @cart -> @placed;
+    @placed -> @delivered;
+    @delivered ->;
   }
 }
 ";
@@ -15025,19 +15597,19 @@ entity Order {
 /// pattern used for entities.
 #[test]
 fn system_fsm_basic_elaborates() {
-    let src = r"module T
+    let src = r"module T;
 
-enum OrderStatus = cart | placed | delivered
+enum OrderStatus = cart | placed | delivered;
 system Checkout() {
-  status: OrderStatus = @cart
+  status: OrderStatus = @cart;
   fsm status {
-    @cart -> @placed
-    @placed -> @delivered
-    @delivered ->
+    @cart -> @placed;
+    @placed -> @delivered;
+    @delivered ->;
   }
 
-  command advance() requires status == @cart {
-    status' = @placed
+  command advance() when status == @cart = {
+    status' = @placed;
   }
 }
 ";
@@ -15073,31 +15645,31 @@ system Checkout() {
 /// each enforced. Either one being violated produces a counterexample.
 #[test]
 fn verify_multiple_entity_invariants() {
-    let src = r"module T
+    let src = r"module T;
 
 entity Account {
-  balance: int = 0
+  balance: int = 0;
   invariant non_negative { balance >= 0 }
   invariant lt_hundred { balance < 100 }
 
-  action go_negative() requires balance == 0 { balance' = -1 }
+  action go_negative() when balance == 0 = { balance' = -1; }
 }
 
-system Bank(accounts: Store<Account>) {command open() { create Account {} }
-  command misbehave() {
+system Bank(accounts: Store<Account>) {command open() = { create Account {} }
+  command misbehave() = {
     choose a: Account where a.balance == 0 {
-      a.go_negative()
+      a.go_negative();
     }
   }
 }
 
 verify v {
   assume {
-    store accounts: Account[0..3]
-    let bank = Bank { accounts: accounts }
+    store accounts: Account[0..3];
+    let bank = Bank { accounts: accounts };
   
-   stutter }
-  assert always true
+   stutter; }
+  assert always true;
 }
 ";
     let results = verify_source(src);
@@ -15130,25 +15702,25 @@ verify v {
 /// `Proved`.
 #[test]
 fn theorem_liveness_does_not_drop_entity_invariants() {
-    let src = r"module T
+    let src = r"module T;
 
 entity Account {
-  balance: int = 0
+  balance: int = 0;
   invariant non_negative { balance >= 0 }
-  action go_negative() requires balance == 0 { balance' = -1 }
+  action go_negative() when balance == 0 = { balance' = -1; }
 }
 
-system Bank(accounts: Store<Account>) {command open() { create Account {} }
-  command misbehave() {
+system Bank(accounts: Store<Account>) {command open() = { create Account {} }
+  command misbehave() = {
     choose a: Account where a.balance == 0 {
-      a.go_negative()
+      a.go_negative();
     }
   }
 }
 
 theorem t for Bank {
-  assume { fair Bank::misbehave }
-  show eventually true
+  assume { fair Bank::misbehave; }
+  show eventually true;
 }
 ";
     let results = verify_source(src);
@@ -15189,31 +15761,31 @@ theorem t for Bank {
 /// Checked).
 #[test]
 fn verify_system_invariant_does_not_leak_via_crosscall() {
-    let src = r"module T
+    let src = r"module T;
 
 entity Account {
-  balance: int = 0
+  balance: int = 0;
 }
 
 system S2(accounts: Store<Account>) {invariant always_false { false }
-  command tick() {
+  command tick() = {
     choose a: Account where a.balance == 0 {
-      a.balance' = a.balance
+      a.balance' = a.balance;
     }
   }
 }
 
-system S1(accounts: Store<Account>) {command open() { create Account {} }
-  command drive() { S2::tick() }
+system S1(accounts: Store<Account>) {command open() = { create Account {} }
+  command drive() = { S2::tick(); }
 }
 
 verify v {
   assume {
-    store es: E[0..3]
-    let s1 = S1 { es: es }
+    store es: E[0..3];
+    let s1 = S1 { es: es };
   
-   stutter }
-  assert always true
+   stutter; }
+  assert always true;
 }
 ";
     let results = verify_source(src);
@@ -15248,20 +15820,20 @@ verify v {
 /// "flattened" into env.theorems and env.lemmas during collect.
 #[test]
 fn under_block_basic_parses_and_collects() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 
 under {
-  fair S::tick
+  fair S::tick;
 
   theorem t for S {
-    show always true
+    show always true;
   }
   lemma l {
-    always true
+    always true;
   }
 }
 ";
@@ -15302,14 +15874,14 @@ under {
 /// theorems and lemmas, the default is `stutter: true`.
 #[test]
 fn under_block_silent_inherits_theorem_default_stutter() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 
 under {
-  theorem t for S { show always true }
+  theorem t for S { show always true; }
 }
 ";
     let (result, errors) = elab_with_errors(src);
@@ -15332,19 +15904,19 @@ under {
 /// the assumption set with its own `assume { }` block.
 #[test]
 fn under_block_inner_assume_extends_outer() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
-  command tock() { choose e: E where e.x == 0 { e.x' = 0 } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
+  command tock() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 
 under {
-  fair S::tick
+  fair S::tick;
 
   theorem t for S {
-    assume { fair S::tock }
-    show always true
+    assume { fair S::tock; }
+    show always true;
   }
 }
 ";
@@ -15374,15 +15946,15 @@ under {
 /// toggle the enclosing under's `stutter` (silent default = stutter on).
 #[test]
 fn under_block_inner_no_stutter_against_silent_under_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } } }
 
 under {
   theorem t for S {
-    assume { no stutter }
-    show always true
+    assume { no stutter; }
+    show always true;
   }
 }
 ";
@@ -15403,17 +15975,17 @@ under {
 /// an explicit `no stutter` from the outer under.
 #[test]
 fn under_block_inner_stutter_against_explicit_no_stutter_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } } }
 
 under {
-  no stutter
+  no stutter;
 
   theorem t for S {
-    assume { stutter }
-    show always true
+    assume { stutter; }
+    show always true;
   }
 }
 ";
@@ -15434,17 +16006,17 @@ under {
 /// cannot downgrade an outer `strong fair X`.
 #[test]
 fn under_block_inner_fair_downgrades_outer_strong_fair_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } } }
 
 under {
-  strong fair S::tick
+  strong fair S::tick;
 
   theorem t for S {
-    assume { fair S::tick }
-    show always true
+    assume { fair S::tick; }
+    show always true;
   }
 }
 ";
@@ -15465,17 +16037,17 @@ under {
 /// `under` block. Reject at parse time with a clear diagnostic.
 #[test]
 fn under_block_containing_verify_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } } }
 
 under {
   verify v {
   assume {
-    store es: E[0..1]
-    let s = S { es: es }
-  } assert true }
+    store es: E[0..1];
+    let s = S { es: es };
+  } assert true; }
 }
 ";
     let tokens = lex::lex(src).expect("lex");
@@ -15497,22 +16069,22 @@ under {
 /// subset of the theorem's, so reuse is sound.
 #[test]
 fn under_block_by_lemma_subset_ok() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
-  command tock() { choose e: E where e.x == 0 { e.x' = 0 } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
+  command tock() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 
 lemma helper {
-  assume { fair S::tick }
-  always true
+  assume { fair S::tick; }
+  always true;
 }
 
 theorem t for S {
-  assume { fair S::tick; fair S::tock }
-  by helper
-  show always true
+  assume { fair S::tick; fair S::tock; }
+  by helper;
+  show always true;
 }
 ";
     let (_result, errors) = elab_with_errors(src);
@@ -15531,22 +16103,22 @@ theorem t for S {
 /// the theorem provides. Diagnostic format from.
 #[test]
 fn under_block_by_lemma_subset_violation_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
-  command tock() { choose e: E where e.x == 0 { e.x' = 0 } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
+  command tock() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 
 lemma helper {
-  assume { fair S::tick; fair S::tock }
-  always true
+  assume { fair S::tick; fair S::tock; }
+  always true;
 }
 
 theorem t for S {
-  assume { fair S::tick }
-  by helper
-  show always true
+  assume { fair S::tick; }
+  by helper;
+  show always true;
 }
 ";
     let (_result, errors) = elab_with_errors(src);
@@ -15569,20 +16141,20 @@ theorem t for S {
 /// cover the theorem's stutter-admitting trace set.
 #[test]
 fn under_block_by_lemma_stutter_subset_violation_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 
 lemma helper {
-  assume { no stutter }
-  always true
+  assume { no stutter; }
+  always true;
 }
 
 theorem t for S {
-  by helper
-  show always true
+  by helper;
+  show always true;
 }
 ";
     let (_result, errors) = elab_with_errors(src);
@@ -15602,14 +16174,14 @@ theorem t for S {
 /// produces a clean "lemma not declared" diagnostic.
 #[test]
 fn under_block_by_unknown_lemma_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } } }
 
 theorem t for S {
-  by no_such_lemma
-  show always true
+  by no_such_lemma;
+  show always true;
 }
 ";
     let (_result, errors) = elab_with_errors(src);
@@ -15633,17 +16205,17 @@ theorem t for S {
 /// string compare would silently let `fair tick` through.
 #[test]
 fn under_block_inner_unqualified_fair_downgrades_outer_qualified_strong_fair() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } } }
 
 under {
-  strong fair S::tick
+  strong fair S::tick;
 
   theorem t for S {
-    assume { fair tick }
-    show always true
+    assume { fair tick; }
+    show always true;
   }
 }
 ";
@@ -15676,17 +16248,17 @@ under {
 /// both members inherit `fair S1::tick`.
 #[test]
 fn under_block_shared_scope_consistent_for_theorem_and_lemma_siblings() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S1(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } } }
-system S2(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } } }
+entity E { x: int = 0; }
+system S1(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } } }
+system S2(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } } }
 
 under {
-  fair tick
+  fair tick;
 
-  theorem t for S1 { show always true }
-  lemma l { always true }
+  theorem t for S1 { show always true; }
+  lemma l { always true; }
 }
 ";
     let (result, errors) = elab_with_errors(src);
@@ -15731,16 +16303,16 @@ under {
 /// across cloning out of `Env`.
 #[test]
 fn under_block_stored_as_canonical_object_in_elab_result() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } } }
 
 under {
-  fair S::tick
+  fair S::tick;
 
-  theorem t for S { show always true }
-  lemma l { always true }
+  theorem t for S { show always true; }
+  lemma l { always true; }
 }
 ";
     let (result, errors) = elab_with_errors(src);
@@ -15777,17 +16349,17 @@ under {
 /// downgrade attempt.
 #[test]
 fn under_block_inner_redundant_fair_and_strong_fair_not_flagged() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } } }
 
 under {
-  strong fair S::tick
+  strong fair S::tick;
 
   theorem t for S {
-    assume { fair S::tick; strong fair S::tick }
-    show always true
+    assume { fair S::tick; strong fair S::tick; }
+    show always true;
   }
 }
 ";
@@ -15830,21 +16402,21 @@ under {
 /// qualified syntax and resolution succeeds.
 #[test]
 fn under_block_by_qualified_lemma_path_resolves() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 
 lemma helper {
-  assume { fair S::tick }
-  always true
+  assume { fair S::tick; }
+  always true;
 }
 
 theorem t for S {
-  assume { fair S::tick }
-  by T::helper
-  show always true
+  assume { fair S::tick; }
+  by T::helper;
+  show always true;
 }
 ";
     let (result, errors) = elab_with_errors(src);
@@ -15887,26 +16459,26 @@ fn under_block_filtered_by_module_in_multi_module_load() {
     let a_path = dir.path().join("a.ab");
     let b_path = dir.path().join("b.ab");
 
-    let a_src = r"module A
+    let a_src = r"module A;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } } }
 
 under {
-  fair S::tick
+  fair S::tick;
 
-  theorem t_a for S { show always true }
+  theorem t_a for S { show always true; }
 }
 ";
-    let b_src = r"module B
+    let b_src = r"module B;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tock() { choose e: E where e.x == 0 { e.x' = 0 } } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tock() = { choose e: E where e.x == 0 { e.x' = 0; } } }
 
 under {
-  fair S::tock
+  fair S::tock;
 
-  theorem t_b for S { show always true }
+  theorem t_b for S { show always true; }
 }
 ";
     std::fs::File::create(&a_path)
@@ -15983,15 +16555,15 @@ under {
 /// "no such name" or "wrong kind".
 #[test]
 fn under_block_by_non_lemma_name_rejected_with_kind_diagnostic() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Helper { x: int = 0 }
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } } }
+entity Helper { x: int = 0; }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } } }
 
 theorem t for S {
-  by Helper
-  show always true
+  by Helper;
+  show always true;
 }
 ";
     let (_result, errors) = elab_with_errors(src);
@@ -16014,42 +16586,42 @@ theorem t for S {
 /// end-to-end before exercising the BMC encoding semantics.
 #[test]
 fn past_time_operators_parse_and_elaborate() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 
 verify a {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
-  } assert always true }
+    store es: E[0..2];
+    let s = S { es: es };
+  } assert always true; }
 verify b {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
-  } assert historically true }
+    store es: E[0..2];
+    let s = S { es: es };
+  } assert historically true; }
 verify c {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
-  } assert once true }
+    store es: E[0..2];
+    let s = S { es: es };
+  } assert once true; }
 verify d {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
-  } assert always (true implies once true) }
+    store es: E[0..2];
+    let s = S { es: es };
+  } assert always (true implies once true); }
 verify e {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
-  } assert always (previously true or true) }
+    store es: E[0..2];
+    let s = S { es: es };
+  } assert always (previously true or true); }
 verify f {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
-  } assert true since true }
+    store es: E[0..2];
+    let s = S { es: es };
+  } assert true since true; }
 ";
     let (_result, errors) = elab_with_errors(src);
     let real_errors: Vec<_> = errors
@@ -16067,19 +16639,19 @@ verify f {
 /// without finding a counterexample.
 #[test]
 fn past_time_historically_true_holds() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 
 verify v {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
+    store es: E[0..2];
+    let s = S { es: es };
   
-   stutter }
-  assert historically true
+   stutter; }
+  assert historically true;
 }
 ";
     let results = verify_source(src);
@@ -16100,19 +16672,19 @@ verify v {
 /// the disjunction with `true` masks the false-at-zero case.
 #[test]
 fn past_time_previously_false_at_step_zero() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 
 verify v {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
+    store es: E[0..2];
+    let s = S { es: es };
   
-   stutter }
-  assert always ((previously true) or true)
+   stutter; }
+  assert always ((previously true) or true);
 }
 ";
     let results = verify_source(src);
@@ -16134,19 +16706,19 @@ verify v {
 /// constraint forces a violation.
 #[test]
 fn past_time_previously_at_step_zero_yields_counterexample() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 
 verify v {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
+    store es: E[0..2];
+    let s = S { es: es };
   
-   stutter }
-  assert previously true
+   stutter; }
+  assert previously true;
 }
 ";
     let results = verify_source(src);
@@ -16165,19 +16737,19 @@ verify v {
 /// vacuously holds over the empty interval (k, n] when k = n).
 #[test]
 fn past_time_since_trivially_holds() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 
 verify v {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
+    store es: E[0..2];
+    let s = S { es: es };
   
-   stutter }
-  assert always (true since true)
+   stutter; }
+  assert always (true since true);
 }
 ";
     let results = verify_source(src);
@@ -16198,19 +16770,19 @@ verify v {
 /// field that starts true and is never modified.
 #[test]
 fn past_time_once_with_initial_witness_holds() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 
 verify v {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
+    store es: E[0..2];
+    let s = S { es: es };
   
-   stutter }
-  assert always (once (all e: E | e.x == 0))
+   stutter; }
+  assert always (once (all e: E | e.x == 0));
 }
 ";
     let results = verify_source(src);
@@ -16230,10 +16802,10 @@ verify v {
 /// (trace-shape) operator.
 #[test]
 fn past_time_previously_rejected_in_entity_invariant() {
-    let src = r"module T
+    let src = r"module T;
 
 entity E {
-  x: int = 0
+  x: int = 0;
   invariant trace_shape { previously (x == 0) }
 }
 ";
@@ -16253,10 +16825,10 @@ entity E {
 /// `since` is rejected in invariant bodies.
 #[test]
 fn past_time_since_rejected_in_entity_invariant() {
-    let src = r"module T
+    let src = r"module T;
 
 entity E {
-  x: int = 0
+  x: int = 0;
   invariant trace_shape { (x == 0) since (x == 0) }
 }
 ";
@@ -16277,10 +16849,10 @@ entity E {
 /// are SAFETY past-time operators and ARE allowed in invariant bodies.
 #[test]
 fn past_time_historically_and_once_allowed_in_entity_invariant() {
-    let src = r"module T
+    let src = r"module T;
 
 entity E {
-  x: int = 0
+  x: int = 0;
   invariant safe_history { historically (x == 0) }
   invariant ever_zero { once (x == 0) }
 }
@@ -16331,9 +16903,9 @@ fn temporal_binds_tighter_than_or() {
     use abide::ast::ExprKind;
     let src = r"verify v {
   assume {
-    store es: E[0..1]
-    let s = S { es: es }
-  } assert always false or true }";
+    store es: E[0..1];
+    let s = S { es: es };
+  } assert always false or true; }";
     let tokens = lex::lex(src).expect("lex");
     let mut parser = Parser::new(tokens);
     let prog = parser.parse_program().expect("parse");
@@ -16364,19 +16936,19 @@ fn temporal_binds_tighter_than_or() {
 #[test]
 fn qa_system_fsm_queries_end_to_end() {
     use std::io::Write;
-    let src = r"module T
+    let src = r"module T;
 
-enum UiStatus = idle | ready | done
+enum UiStatus = idle | ready | done;
 system Ui() {
-  status: UiStatus = @idle
+  status: UiStatus = @idle;
   fsm status {
-    @idle -> @ready
-    @ready -> @done
-    @done ->
+    @idle -> @ready;
+    @ready -> @done;
+    @done ->;
   }
 
-  command advance() requires status == @idle {
-    status' = @ready
+  command advance() when status == @idle = {
+    status' = @ready;
   }
 }
 ";
@@ -16447,9 +17019,9 @@ fn temporal_binds_tighter_than_and() {
     use abide::ast::ExprKind;
     let src = r"verify v {
   assume {
-    store es: E[0..1]
-    let s = S { es: es }
-  } assert always true and true }";
+    store es: E[0..1];
+    let s = S { es: es };
+  } assert always true and true; }";
     let tokens = lex::lex(src).expect("lex");
     let mut parser = Parser::new(tokens);
     let prog = parser.parse_program().expect("parse");
@@ -16477,9 +17049,9 @@ fn past_time_binds_tighter_than_logical() {
     use abide::ast::ExprKind;
     let src = r"verify v {
   assume {
-    store es: E[0..1]
-    let s = S { es: es }
-  } assert previously true or true }";
+    store es: E[0..1];
+    let s = S { es: es };
+  } assert previously true or true; }";
     let tokens = lex::lex(src).expect("lex");
     let mut parser = Parser::new(tokens);
     let prog = parser.parse_program().expect("parse");
@@ -16508,9 +17080,9 @@ fn temporal_implies_grouping_preserved_per_item_21_4() {
     use abide::ast::ExprKind;
     let src = r"verify v {
   assume {
-    store es: E[0..1]
-    let s = S { es: es }
-  } assert always true implies true }";
+    store es: E[0..1];
+    let s = S { es: es };
+  } assert always true implies true; }";
     let tokens = lex::lex(src).expect("lex");
     let mut parser = Parser::new(tokens);
     let prog = parser.parse_program().expect("parse");
@@ -16532,10 +17104,10 @@ fn temporal_implies_grouping_preserved_per_item_21_4() {
 
 #[test]
 fn arrow_sequence_in_verify_assertion_points_to_implies() {
-    let src = r"module T
+    let src = r"module T;
 
 verify v {
-  assert true -> false
+  assert true -> false;
 }
 ";
     let (_, errors) = elab_with_errors(src);
@@ -16553,11 +17125,11 @@ verify v {
 
 #[test]
 fn arrow_sequence_in_prop_points_to_implies() {
-    let src = r"module T
+    let src = r"module T;
 
 system S {}
 
-prop p for S = true -> false
+prop p for S = true -> false;
 ";
     let (_, errors) = elab_with_errors(src);
     assert!(
@@ -16576,10 +17148,10 @@ prop p for S = true -> false
 /// rejected in invariant bodies.
 #[test]
 fn invariant_eventually_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
 entity E {
-  x: int = 0
+  x: int = 0;
   invariant bad { eventually (x == 0) }
 }
 ";
@@ -16600,10 +17172,10 @@ entity E {
 /// bodies.
 #[test]
 fn invariant_until_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
 entity E {
-  x: int = 0
+  x: int = 0;
   invariant bad { (x == 0) until (x == 1) }
 }
 ";
@@ -16628,14 +17200,14 @@ entity E {
 /// dedicated diagnostic that points the user at BMC.
 #[test]
 fn theorem_show_historically_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 
 theorem t for S {
-  show historically (all e: E | e.x == 0)
+  show historically (all e: E | e.x == 0);
 }
 ";
     let results = verify_source(src);
@@ -16660,14 +17232,14 @@ theorem t for S {
 /// same rejection for `once`.
 #[test]
 fn theorem_show_once_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 
 theorem t for S {
-  show once (all e: E | e.x == 0)
+  show once (all e: E | e.x == 0);
 }
 ";
     let results = verify_source(src);
@@ -16697,17 +17269,17 @@ theorem t for S {
 /// theorem path where the inductive encoding is unsound.
 #[test]
 fn theorem_with_merged_past_time_invariant_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
 entity E {
-  x: int = 0
+  x: int = 0;
   invariant has_history { historically (x >= 0) }
 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 
 theorem t for S {
-  show all e: E | e.x >= 0
+  show all e: E | e.x >= 0;
 }
 ";
     let results = verify_source(src);
@@ -16736,22 +17308,22 @@ theorem t for S {
 /// `verify` instead of `theorem`.
 #[test]
 fn verify_with_past_time_invariant_still_works() {
-    let src = r"module T
+    let src = r"module T;
 
 entity E {
-  x: int = 0
+  x: int = 0;
   invariant has_history { historically (x >= 0) }
 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 
 verify v {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
+    store es: E[0..2];
+    let s = S { es: es };
   
-   stutter }
-  assert all e: E | e.x >= 0
+   stutter; }
+  assert all e: E | e.x >= 0;
 }
 ";
     let results = verify_source(src);
@@ -16777,19 +17349,19 @@ verify v {
 /// pre/postconditions, which has no notion of trace history.
 #[test]
 fn lemma_historically_rejected_with_lemma_diagnostic() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 
 lemma helper {
-  historically (all e: E | e.x == 0)
+  historically (all e: E | e.x == 0);
 }
 
 theorem t for S {
-  by helper
-  show all e: E | e.x == 0
+  by helper;
+  show all e: E | e.x == 0;
 }
 ";
     let results = verify_source(src);
@@ -16821,14 +17393,14 @@ theorem t for S {
 /// diagnostic.
 #[test]
 fn lemma_always_rejected_with_lemma_diagnostic() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 
 lemma helper {
-  always (all e: E | e.x == 0)
+  always (all e: E | e.x == 0);
 }
 ";
     let results = verify_source(src);
@@ -16857,14 +17429,14 @@ lemma helper {
 /// same for `eventually`.
 #[test]
 fn lemma_eventually_rejected_with_lemma_diagnostic() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 
 lemma helper {
-  eventually (all e: E | e.x == 0)
+  eventually (all e: E | e.x == 0);
 }
 ";
     let results = verify_source(src);
@@ -16896,10 +17468,10 @@ lemma helper {
 /// untouched for the supported case.
 #[test]
 fn lemma_pure_state_still_proves() {
-    let src = r"module T
+    let src = r"module T;
 
 lemma trivial {
-  true
+  true;
 }
 ";
     let results = verify_source(src);
@@ -16923,14 +17495,14 @@ lemma trivial {
 /// diagnostic, not the generic "liveness reduction failed" hint.
 #[test]
 fn theorem_show_previously_rejected_with_past_time_diagnostic() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 
 theorem t for S {
-  show previously (all e: E | e.x == 0)
+  show previously (all e: E | e.x == 0);
 }
 ";
     let results = verify_source(src);
@@ -16956,11 +17528,11 @@ theorem t for S {
 /// system invariants.
 #[test]
 fn past_time_previously_rejected_in_system_invariant() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
+entity E { x: int = 0; }
 system S(es: Store<E>) {invariant bad { previously (all e: E | e.x == 0) }
-  command tick() { choose e: E where e.x == 0 { e.x' = 0 } }
+  command tick() = { choose e: E where e.x == 0 { e.x' = 0; } }
 }
 ";
     let (_result, errors) = elab_with_errors(src);
@@ -16981,31 +17553,31 @@ system S(es: Store<E>) {invariant bad { previously (all e: E | e.x == 0) }
 /// `saw Extern::command()` parses and elaborates without errors.
 #[test]
 fn saw_parse_and_elaborate() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok
+enum Outcome = ok;
 
 extern Stripe {
-  command charge(order_id: int) -> Outcome
-  may charge { return @ok }
+  command charge(order_id: int) -> Outcome;
+  may charge { return @ok; }
 }
 
-entity E { x: int = 0 }
+entity E { x: int = 0; }
 
 system Billing(es: Store<E>) {
-  dep Stripe
+  dep Stripe;
 
-  command submit() {
-    Stripe::charge(1)
+  command submit() = {
+    Stripe::charge(1);
   }
 }
 
 verify v {
   assume {
-    let billing = Billing {}
-    stutter
+    let billing = Billing {};
+    stutter;
   }
-  assert once (saw Stripe::charge(1))
+  assert once (saw Stripe::charge(1));
 }
 ";
     let (_result, errors) = elab_with_errors(src);
@@ -17021,16 +17593,16 @@ verify v {
 
 #[test]
 fn extern_fairness_multi_segment_path_is_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
 extern Stripe {
-  command charge(order_id: int)
+  command charge(order_id: int);
 
   may charge { }
 
   assume {
-    fair Stripe::charge
-    strong fair Stripe::charge
+    fair Stripe::charge;
+    strong fair Stripe::charge;
   }
 }
 ";
@@ -17050,29 +17622,29 @@ extern Stripe {
 /// `saw Extern::command()` with wildcard args.
 #[test]
 fn saw_wildcard_args_parse() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok
+enum Outcome = ok;
 
 extern Stripe {
-  command charge(order_id: int) -> Outcome
-  may charge { return @ok }
+  command charge(order_id: int) -> Outcome;
+  may charge { return @ok; }
 }
 
 system Billing {
-  dep Stripe
+  dep Stripe;
 
-  command submit() {
-    Stripe::charge(1)
+  command submit() = {
+    Stripe::charge(1);
   }
 }
 
 verify v {
   assume {
-    let billing = Billing {}
-    stutter
+    let billing = Billing {};
+    stutter;
   }
-  assert once (saw Stripe::charge(_))
+  assert once (saw Stripe::charge(_));
 }
 ";
     let (_result, errors) = elab_with_errors(src);
@@ -17091,33 +17663,33 @@ verify v {
 /// boundary observation is true in the scene `then` block.
 #[test]
 fn saw_basic_event_fires_holds() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok
+enum Outcome = ok;
 
 extern Stripe {
-  command charge(order_id: int) -> Outcome
-  may charge { return @ok }
+  command charge(order_id: int) -> Outcome;
+  may charge { return @ok; }
 }
 
 system Billing {
-  dep Stripe
+  dep Stripe;
 
-  command submit() {
-    Stripe::charge(1)
+  command submit() = {
+    Stripe::charge(1);
   }
 }
 
 scene submit_calls_extern {
   given {
-    store es: E[0..1]
-    let billing = Billing { es: es }
+    store es: E[0..1];
+    let billing = Billing { es: es };
   }
   when {
-    let submit = billing.submit()
+    let submit = billing.submit();
   }
   then {
-    assert saw Stripe::charge(1)
+    assert saw Stripe::charge(1);
   }
 }
 ";
@@ -17138,28 +17710,28 @@ scene submit_calls_extern {
 /// every future step's disjunction includes that past step.
 #[test]
 fn saw_monotone_once_true_stays_true() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok
+enum Outcome = ok;
 
 extern Stripe {
-  command charge(order_id: int) -> Outcome
-  may charge { return @ok }
+  command charge(order_id: int) -> Outcome;
+  may charge { return @ok; }
 }
 
 system Billing {
-  dep Stripe
+  dep Stripe;
 
-  command submit() {
-    Stripe::charge(1)
+  command submit() = {
+    Stripe::charge(1);
   }
 }
 
 verify v {
   assume {
-    let billing = Billing {}
+    let billing = Billing {};
   }
-  assert always ((saw Stripe::charge(1)) implies always (saw Stripe::charge(1)))
+  assert always ((saw Stripe::charge(1)) implies always (saw Stripe::charge(1)));
 }
 ";
     let results = verify_source(src);
@@ -17178,20 +17750,20 @@ verify v {
 /// at elab time with SAW_UNKNOWN_EVENT.
 #[test]
 fn saw_unknown_event_rejected_at_elab() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok
+enum Outcome = ok;
 
 extern Stripe {
-  command charge(order_id: int) -> Outcome
-  may charge { return @ok }
+  command charge(order_id: int) -> Outcome;
+  may charge { return @ok; }
 }
 
 verify v {
   assume {
-    stutter
+    stutter;
   }
-  assert eventually (saw Stripe::nonexistent())
+  assert eventually (saw Stripe::nonexistent());
 }
 ";
     let (_result, errors) = elab_with_errors(src);
@@ -17211,20 +17783,20 @@ verify v {
 /// explicit `Extern::command(...)` form.
 #[test]
 fn saw_unqualified_rejected_for_extern_only() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok
+enum Outcome = ok;
 
 extern Stripe {
-  command charge(order_id: int) -> Outcome
-  may charge { return @ok }
+  command charge(order_id: int) -> Outcome;
+  may charge { return @ok; }
 }
 
 verify v {
   assume {
-    stutter
+    stutter;
   }
-  assert always ((saw charge(1)) implies true)
+  assert always ((saw charge(1)) implies true);
 }
 ";
     let (_result, errors) = elab_with_errors(src);
@@ -17243,17 +17815,17 @@ verify v {
 /// system-qualified `saw System::command()` is rejected; `45.7` is extern-only.
 #[test]
 fn saw_system_qualified_rejected_for_extern_only() {
-    let src = r"module T
+    let src = r"module T;
 
 system S {
-  command tick() { }
+  command tick() = { }
 }
 
 verify v {
   assume {
-    let s = S {}
+    let s = S {};
   }
-  assert eventually (saw S::tick())
+  assert eventually (saw S::tick());
 }
 ";
     let (_result, errors) = elab_with_errors(src);
@@ -17272,20 +17844,20 @@ verify v {
 /// 3+ segment path `saw Mod::Stripe::charge()` is rejected.
 #[test]
 fn saw_three_segment_path_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok
+enum Outcome = ok;
 
 extern Stripe {
-  command charge(order_id: int) -> Outcome
-  may charge { return @ok }
+  command charge(order_id: int) -> Outcome;
+  may charge { return @ok; }
 }
 
 verify v {
   assume {
-    stutter
+    stutter;
   }
-  assert eventually (saw Mod::Stripe::charge(1))
+  assert eventually (saw Mod::Stripe::charge(1));
 }
 ";
     let (_result, errors) = elab_with_errors(src);
@@ -17305,20 +17877,20 @@ verify v {
 /// at elab time.
 #[test]
 fn saw_arity_mismatch_rejected_at_elab() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok
+enum Outcome = ok;
 
 extern Stripe {
-  command charge(order_id: int) -> Outcome
-  may charge { return @ok }
+  command charge(order_id: int) -> Outcome;
+  may charge { return @ok; }
 }
 
 verify v {
   assume {
-    stutter
+    stutter;
   }
-  assert eventually (saw Stripe::charge())
+  assert eventually (saw Stripe::charge());
 }
 ";
     let (_result, errors) = elab_with_errors(src);
@@ -17337,16 +17909,16 @@ verify v {
 /// `saw` is not allowed in invariant bodies.
 #[test]
 fn saw_rejected_in_entity_invariant() {
-    let src = r"module T
+    let src = r"module T;
 
 entity E {
-  x: int = 0
+  x: int = 0;
   invariant bad { saw Stripe::charge(1) }
 }
-enum Outcome = ok
+enum Outcome = ok;
 extern Stripe {
-  command charge(order_id: int) -> Outcome
-  may charge { return @ok }
+  command charge(order_id: int) -> Outcome;
+  may charge { return @ok; }
 }
 ";
     let (_result, errors) = elab_with_errors(src);
@@ -17364,8 +17936,13 @@ extern Stripe {
 #[test]
 fn saw_arrow_form_rejected() {
     for arrow in ["->", "=>"] {
-        let src =
-            format!("module T\n\nverify v {{\n  assert saw Stripe::charge(1) {arrow} @ok\n}}");
+        let src = format!(
+            r"module T;
+
+verify v {{
+  assert saw Stripe::charge(1) {arrow} @ok
+}}"
+        );
         let tokens = lex::lex(&src).unwrap_or_else(|errors| panic!("lex errors: {errors:?}"));
         let mut parser = Parser::new(tokens);
         let err = parser
@@ -17385,12 +17962,12 @@ fn saw_arrow_form_rejected() {
 /// verifier returns Unprovable with the encoding error.
 #[test]
 fn saw_in_fn_contract_uses_dedicated_diagnostic() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok
+enum Outcome = ok;
 extern Stripe {
-  command charge(order_id: int) -> Outcome
-  may charge { return @ok }
+  command charge(order_id: int) -> Outcome;
+  may charge { return @ok; }
 }
 
 fn bad(n: int): bool
@@ -17418,23 +17995,23 @@ fn bad(n: int): bool
 /// returns true for Saw.
 #[test]
 fn theorem_show_saw_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok
+enum Outcome = ok;
 extern Stripe {
-  command charge(order_id: int) -> Outcome
-  may charge { return @ok }
+  command charge(order_id: int) -> Outcome;
+  may charge { return @ok; }
 }
 
-entity E { x: int = 0 }
+entity E { x: int = 0; }
 
 system S(es: Store<E>) {
-  dep Stripe
-  command tick() { Stripe::charge(1) }
+  dep Stripe;
+  command tick() = { Stripe::charge(1); }
 }
 
 theorem t for S {
-  show saw Stripe::charge(1)
+  show saw Stripe::charge(1);
 }
 ";
     let results = verify_source(src);
@@ -17459,16 +18036,16 @@ theorem t for S {
 /// `saw` in lemma bodies is rejected (subsumed by contains_temporal).
 #[test]
 fn lemma_saw_rejected_with_lemma_diagnostic() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok
+enum Outcome = ok;
 extern Stripe {
-  command charge(order_id: int) -> Outcome
-  may charge { return @ok }
+  command charge(order_id: int) -> Outcome;
+  may charge { return @ok; }
 }
 
 lemma helper {
-  saw Stripe::charge(1)
+  saw Stripe::charge(1);
 }
 ";
     let results = verify_source(src);
@@ -17494,28 +18071,28 @@ lemma helper {
 /// `always (saw S::tick() implies true)` should hold trivially.
 #[test]
 fn saw_composition_with_always() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok
+enum Outcome = ok;
 
 extern Stripe {
-  command charge(order_id: int) -> Outcome
-  may charge { return @ok }
+  command charge(order_id: int) -> Outcome;
+  may charge { return @ok; }
 }
 
 system Billing {
-  dep Stripe
+  dep Stripe;
 
-  command submit() {
-    Stripe::charge(1)
+  command submit() = {
+    Stripe::charge(1);
   }
 }
 
 verify v {
   assume {
-    let billing = Billing {}
+    let billing = Billing {};
   }
-  assert always ((saw Stripe::charge(1)) implies true)
+  assert always ((saw Stripe::charge(1)) implies true);
 }
 ";
     let results = verify_source(src);
@@ -17535,28 +18112,28 @@ verify v {
 /// `assert saw S::tick()` yields a counterexample at step 0.
 #[test]
 fn saw_false_at_step_zero() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok
+enum Outcome = ok;
 
 extern Stripe {
-  command charge(order_id: int) -> Outcome
-  may charge { return @ok }
+  command charge(order_id: int) -> Outcome;
+  may charge { return @ok; }
 }
 
 system Billing {
-  dep Stripe
+  dep Stripe;
 
-  command submit() {
-    Stripe::charge(1)
+  command submit() = {
+    Stripe::charge(1);
   }
 }
 
 verify v {
   assume {
-    let billing = Billing {}
+    let billing = Billing {};
   }
-  assert saw Stripe::charge(1)
+  assert saw Stripe::charge(1);
 }
 ";
     let results = verify_source(src);
@@ -17575,19 +18152,19 @@ verify v {
 /// `sum x: E | x.field` parses and elaborates.
 #[test]
 fn aggregator_sum_parse_and_elaborate() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Account { balance: int = 0 }
-system Bank(accounts: Store<Account>) {command deposit() { choose a: Account where true { a.balance' = a.balance + 10 } }
+entity Account { balance: int = 0; }
+system Bank(accounts: Store<Account>) {command deposit() = { choose a: Account where true { a.balance' = a.balance + 10; } }
 }
 
 verify v {
   assume {
-    store accounts: Account[0..2]
-    let bank = Bank { accounts: accounts }
+    store accounts: Account[0..2];
+    let bank = Bank { accounts: accounts };
   
-   stutter }
-  assert always ((sum a: Account | a.balance) >= 0)
+   stutter; }
+  assert always ((sum a: Account | a.balance) >= 0);
 }
 ";
     let (_result, errors) = elab_with_errors(src);
@@ -17604,19 +18181,19 @@ verify v {
 /// `count x: E | P(x)` parses and elaborates.
 #[test]
 fn aggregator_count_parse_and_elaborate() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Account { balance: int = 0 }
-system Bank(accounts: Store<Account>) {command deposit() { choose a: Account where true { a.balance' = a.balance + 10 } }
+entity Account { balance: int = 0; }
+system Bank(accounts: Store<Account>) {command deposit() = { choose a: Account where true { a.balance' = a.balance + 10; } }
 }
 
 verify v {
   assume {
-    store accounts: Account[0..2]
-    let bank = Bank { accounts: accounts }
+    store accounts: Account[0..2];
+    let bank = Bank { accounts: accounts };
   
-   stutter }
-  assert always ((count a: Account | a.balance > 0) >= 0)
+   stutter; }
+  assert always ((count a: Account | a.balance > 0) >= 0);
 }
 ";
     let (_result, errors) = elab_with_errors(src);
@@ -17635,19 +18212,19 @@ verify v {
 /// `always (sum >= 0)` holds because deposits only add.
 #[test]
 fn aggregator_sum_entity_pool_holds() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Account { balance: int = 0 }
-system Bank(accounts: Store<Account>) {command open() { create Account {} }
-  command deposit() { choose a: Account where true { a.balance' = a.balance + 10 } }
+entity Account { balance: int = 0; }
+system Bank(accounts: Store<Account>) {command open() = { create Account {} }
+  command deposit() = { choose a: Account where true { a.balance' = a.balance + 10; } }
 }
 
 verify v {
   assume {
-    store accounts: Account[0..3]
-    let bank = Bank { accounts: accounts }
+    store accounts: Account[0..3];
+    let bank = Bank { accounts: accounts };
   }
-  assert always ((sum a: Account | a.balance) >= 0)
+  assert always ((sum a: Account | a.balance) >= 0);
 }
 ";
     let results = verify_source(src);
@@ -17666,19 +18243,19 @@ verify v {
 /// balance > 0 should be >= 0 (trivially true, but tests the encoding).
 #[test]
 fn aggregator_count_entity_pool_holds() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Account { balance: int = 0 }
-system Bank(accounts: Store<Account>) {command open() { create Account {} }
-  command deposit() { choose a: Account where true { a.balance' = a.balance + 10 } }
+entity Account { balance: int = 0; }
+system Bank(accounts: Store<Account>) {command open() = { create Account {} }
+  command deposit() = { choose a: Account where true { a.balance' = a.balance + 10; } }
 }
 
 verify v {
   assume {
-    store accounts: Account[0..3]
-    let bank = Bank { accounts: accounts }
+    store accounts: Account[0..3];
+    let bank = Bank { accounts: accounts };
   }
-  assert always ((count a: Account | a.balance > 0) >= 0)
+  assert always ((count a: Account | a.balance > 0) >= 0);
 }
 ";
     let results = verify_source(src);
@@ -17698,19 +18275,19 @@ verify v {
 /// create gives balance = 0.
 #[test]
 fn aggregator_count_violation_detected() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Account { balance: int = 0 }
-system Bank(accounts: Store<Account>) {command open() { create Account {} }
-  command deposit() { choose a: Account where true { a.balance' = a.balance + 10 } }
+entity Account { balance: int = 0; }
+system Bank(accounts: Store<Account>) {command open() = { create Account {} }
+  command deposit() = { choose a: Account where true { a.balance' = a.balance + 10; } }
 }
 
 verify v {
   assume {
-    store accounts: Account[0..3]
-    let bank = Bank { accounts: accounts }
+    store accounts: Account[0..3];
+    let bank = Bank { accounts: accounts };
   }
-  assert always ((count a: Account | a.balance == 0) == 0)
+  assert always ((count a: Account | a.balance == 0) == 0);
 }
 ";
     let results = verify_source(src);
@@ -17728,18 +18305,18 @@ verify v {
 /// create, so the product includes 0, making it == 0 after any create.
 #[test]
 fn aggregator_product_entity_pool() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Account { balance: int = 0 }
-system Bank(accounts: Store<Account>) {command open() { create Account {} }
+entity Account { balance: int = 0; }
+system Bank(accounts: Store<Account>) {command open() = { create Account {} }
 }
 
 verify v {
   assume {
-    store accounts: Account[0..3]
-    let bank = Bank { accounts: accounts }
+    store accounts: Account[0..3];
+    let bank = Bank { accounts: accounts };
   }
-  assert always ((product a: Account | a.balance + 1) >= 0)
+  assert always ((product a: Account | a.balance + 1) >= 0);
 }
 ";
     let results = verify_source(src);
@@ -17760,19 +18337,19 @@ verify v {
 /// pool is undefined per.
 #[test]
 fn aggregator_min_entity_pool_holds() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Account { balance: int = 0 }
-system Bank(accounts: Store<Account>) {command open() { create Account {} }
-  command deposit() { choose a: Account where true { a.balance' = a.balance + 10 } }
+entity Account { balance: int = 0; }
+system Bank(accounts: Store<Account>) {command open() = { create Account {} }
+  command deposit() = { choose a: Account where true { a.balance' = a.balance + 10; } }
 }
 
 verify v {
   assume {
-    store accounts: Account[0..3]
-    let bank = Bank { accounts: accounts }
+    store accounts: Account[0..3];
+    let bank = Bank { accounts: accounts };
   }
-  assert always ((count a: Account | true) > 0 implies (min a: Account | a.balance) >= 0)
+  assert always ((count a: Account | true) > 0 implies (min a: Account | a.balance) >= 0);
 }
 ";
     let results = verify_source(src);
@@ -17791,19 +18368,19 @@ verify v {
 /// balance >= 0. Guarded by non-emptiness.
 #[test]
 fn aggregator_max_entity_pool_holds() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Account { balance: int = 0 }
-system Bank(accounts: Store<Account>) {command open() { create Account {} }
-  command deposit() { choose a: Account where true { a.balance' = a.balance + 10 } }
+entity Account { balance: int = 0; }
+system Bank(accounts: Store<Account>) {command open() = { create Account {} }
+  command deposit() = { choose a: Account where true { a.balance' = a.balance + 10; } }
 }
 
 verify v {
   assume {
-    store accounts: Account[0..3]
-    let bank = Bank { accounts: accounts }
+    store accounts: Account[0..3];
+    let bank = Bank { accounts: accounts };
   }
-  assert always ((count a: Account | true) > 0 implies (max a: Account | a.balance) >= 0)
+  assert always ((count a: Account | true) > 0 implies (max a: Account | a.balance) >= 0);
 }
 ";
     let results = verify_source(src);
@@ -17822,21 +18399,21 @@ verify v {
 /// satisfying a trivial predicate should equal the number of variants.
 #[test]
 fn aggregator_count_over_enum_holds() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Color = red | green | blue
+enum Color = red | green | blue;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where true { e.x' = e.x } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where true { e.x' = e.x; } }
 }
 
 verify v {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
+    store es: E[0..2];
+    let s = S { es: es };
   
-   stutter }
-  assert always ((count c: Color | true) == 3)
+   stutter; }
+  assert always ((count c: Color | true) == 3);
 }
 ";
     let results = verify_source(src);
@@ -17855,19 +18432,19 @@ verify v {
 /// Unprovable with a clear error message.
 #[test]
 fn aggregator_unsupported_domain_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where true { e.x' = e.x } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where true { e.x' = e.x; } }
 }
 
 verify v {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
+    store es: E[0..2];
+    let s = S { es: es };
   
-   stutter }
-  assert always ((sum n: int | n) >= 0)
+   stutter; }
+  assert always ((sum n: int | n) >= 0);
 }
 ";
     let results = verify_source(src);
@@ -17886,19 +18463,19 @@ verify v {
 /// (neither proved nor disproved) since the result is undefined.
 #[test]
 fn aggregator_min_empty_pool_undefined() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Account { balance: int = 0 }
-system Bank(accounts: Store<Account>) {command noop() { choose a: Account where false { a.balance' = a.balance } }
+entity Account { balance: int = 0; }
+system Bank(accounts: Store<Account>) {command noop() = { choose a: Account where false { a.balance' = a.balance; } }
 }
 
 verify v {
   assume {
-    store accounts: Account[0..2]
-    let bank = Bank { accounts: accounts }
+    store accounts: Account[0..2];
+    let bank = Bank { accounts: accounts };
   
-   stutter }
-  assert (min a: Account | a.balance) == 42
+   stutter; }
+  assert (min a: Account | a.balance) == 42;
 }
 ";
     let results = verify_source(src);
@@ -17917,19 +18494,19 @@ verify v {
 /// `true` satisfies the identity predicate).
 #[test]
 fn aggregator_count_over_bool_domain() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where true { e.x' = e.x } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where true { e.x' = e.x; } }
 }
 
 verify v {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
+    store es: E[0..2];
+    let s = S { es: es };
   
-   stutter }
-  assert always ((count b: bool | b) == 1)
+   stutter; }
+  assert always ((count b: bool | b) == 1);
 }
 ";
     let results = verify_source(src);
@@ -17949,19 +18526,19 @@ verify v {
 /// should sum to 1.
 #[test]
 fn aggregator_sum_over_bool_domain_parse() {
-    let src = r"module T
+    let src = r"module T;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where true { e.x' = e.x } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where true { e.x' = e.x; } }
 }
 
 verify v {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
+    store es: E[0..2];
+    let s = S { es: es };
   
-   stutter }
-  assert always ((count b: bool | true) == 2)
+   stutter; }
+  assert always ((count b: bool | true) == 2);
 }
 ";
     let results = verify_source(src);
@@ -17980,21 +18557,21 @@ verify v {
 /// rejected at elab time.
 #[test]
 fn aggregator_count_non_bool_body_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Color = red | green | blue
+enum Color = red | green | blue;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where true { e.x' = e.x } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where true { e.x' = e.x; } }
 }
 
 verify v {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
+    store es: E[0..2];
+    let s = S { es: es };
   
-   stutter }
-  assert always ((count c: Color | 42) >= 0)
+   stutter; }
+  assert always ((count c: Color | 42) >= 0);
 }
 ";
     let (_result, errors) = elab_with_errors(src);
@@ -18013,21 +18590,21 @@ verify v {
 /// `sum` with a known bool body (literal true) is rejected.
 #[test]
 fn aggregator_sum_bool_body_rejected() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Color = red | green | blue
+enum Color = red | green | blue;
 
-entity E { x: int = 0 }
-system S(es: Store<E>) {command tick() { choose e: E where true { e.x' = e.x } }
+entity E { x: int = 0; }
+system S(es: Store<E>) {command tick() = { choose e: E where true { e.x' = e.x; } }
 }
 
 verify v {
   assume {
-    store es: E[0..2]
-    let s = S { es: es }
+    store es: E[0..2];
+    let s = S { es: es };
   
-   stutter }
-  assert always ((sum c: Color | true) >= 0)
+   stutter; }
+  assert always ((sum c: Color | true) >= 0);
 }
 ";
     let (_result, errors) = elab_with_errors(src);
@@ -18049,11 +18626,11 @@ verify v {
 /// pass because aggregate checks walked a hand-picked declaration list.
 #[test]
 fn aggregator_sum_bool_body_rejected_in_const_initializer() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Color = red | green | blue
+enum Color = red | green | blue;
 
-const bad = sum c: Color | true
+const bad = sum c: Color | true;
 ";
     let (_result, errors) = elab_with_errors(src);
     let real_errors: Vec<_> = errors
@@ -18072,9 +18649,9 @@ const bad = sum c: Color | true
 /// fn contract should work (finite unfolding in pure-expression encoder).
 #[test]
 fn aggregator_in_fn_contract_enum_domain() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Color = red | green | blue
+enum Color = red | green | blue;
 
 fn colors_are_three(): bool
   ensures (count c: Color | true) == 3
@@ -18100,9 +18677,9 @@ fn quantifier_in_expr_parse_and_elaborate() {
     use abide::ast::ExprKind;
     let src = r"verify v {
   assume {
-    store es: E[0..1]
-    let s = S { es: es }
-  } assert all x: int in items | x > 0 }";
+    store es: E[0..1];
+    let s = S { es: es };
+  } assert all x: int in items | x > 0; }";
     let tokens = lex::lex(src).expect("lex");
     let mut parser = Parser::new(tokens);
     let prog = parser.parse_program().expect("parse");
@@ -18127,24 +18704,24 @@ fn quantifier_in_expr_parse_and_elaborate() {
 /// primes the field; the verify block checks that it's always >= 0.
 #[test]
 fn system_flat_field_holds() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Screen = home | compose
+enum Screen = home | compose;
 
 system Ui {
-  screen: Screen = @home
+  screen: Screen = @home;
 
-  command handle() requires screen == @home {
-    screen' = @compose
+  command handle() when screen == @home = {
+    screen' = @compose;
   }
 }
 
 verify v {
   assume {
-    let ui = Ui {}
-    stutter
+    let ui = Ui {};
+    stutter;
   }
-  assert always (screen == @home or screen == @compose)
+  assert always (screen == @home or screen == @compose);
 }
 ";
 
@@ -18164,10 +18741,10 @@ verify v {
 /// struct sub-fields via dot access.
 #[test]
 fn system_struct_field_holds() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Screen = home | compose
-enum Mode = normal | editing
+enum Screen = home | compose;
+enum Mode = normal | editing;
 
 struct UiState {
   screen: Screen,
@@ -18175,20 +18752,20 @@ struct UiState {
 }
 
 system Ui {
-  ui: UiState = UiState { screen: @home, mode: @normal }
+  ui: UiState = UiState { screen: @home, mode: @normal };
 
-  command handle() requires ui.screen == @home {
-    ui.screen' = @compose
-    ui.mode' = @editing
+  command handle() when ui.screen == @home = {
+    ui.screen' = @compose;
+    ui.mode' = @editing;
   }
 }
 
 verify v {
   assume {
-    let ui_sys = Ui {}
-    stutter
+    let ui_sys = Ui {};
+    stutter;
   }
-  assert always (ui.screen == @home or ui.screen == @compose)
+  assert always (ui.screen == @home or ui.screen == @compose);
 }
 ";
 
@@ -18207,26 +18784,26 @@ verify v {
 /// system field frame condition — unmodified fields stay unchanged.
 #[test]
 fn system_field_frame_condition() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Screen = home | compose
-enum Mode = normal | editing
+enum Screen = home | compose;
+enum Mode = normal | editing;
 
 system Ui {
-  screen: Screen = @home
-  mode: Mode = @normal
+  screen: Screen = @home;
+  mode: Mode = @normal;
 
-  command handle() requires screen == @home {
-    screen' = @compose
+  command handle() when screen == @home = {
+    screen' = @compose;
   }
 }
 
 verify v {
   assume {
-    let ui = Ui {}
-    stutter
+    let ui = Ui {};
+    stutter;
   }
-  assert always (mode == @normal or mode == @editing)
+  assert always (mode == @normal or mode == @editing);
 }
 ";
 
@@ -18247,9 +18824,9 @@ fn aggregator_in_expr_parse_and_elaborate() {
     use abide::ast::ExprKind;
     let src = r"verify v {
   assume {
-    store es: E[0..1]
-    let s = S { es: es }
-  } assert (sum x: int in items | x) >= 0 }";
+    store es: E[0..1];
+    let s = S { es: es };
+  } assert (sum x: int in items | x) >= 0; }";
     let tokens = lex::lex(src).expect("lex");
     let mut parser = Parser::new(tokens);
     let prog = parser.parse_program().expect("parse");
@@ -18290,9 +18867,9 @@ fn elab_errors(src: &str) -> Vec<String> {
 #[test]
 fn struct_ctor_allowed_in_general_expr() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 struct Foo { x: int }
-pred p() = Foo { x: 1 } == Foo { x: 1 }",
+pred p() = Foo { x: 1 } == Foo { x: 1 };",
     );
     assert!(errors.is_empty(), "{errors:?}");
 }
@@ -18300,11 +18877,11 @@ pred p() = Foo { x: 1 } == Foo { x: 1 }",
 #[test]
 fn struct_ctor_projection_allowed_in_step_body() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 struct Foo { x: int }
 system S {
-  x: int = 0
-  command go() { x' = (Foo { x: 1 }).x }
+  x: int = 0;
+  command go() = { x' = (Foo { x: 1 }).x; }
 }
 ",
     );
@@ -18314,11 +18891,11 @@ system S {
 #[test]
 fn struct_ctor_allowed_in_query_body() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 struct Foo { x: int }
 system S {
-  command go() { }
-  query q() = Foo { x: 1 }
+  command go() = { }
+  query q() = Foo { x: 1 };
 }
 ",
     );
@@ -18329,12 +18906,12 @@ system S {
 #[test]
 fn struct_ctor_unknown_field_rejected() {
     let errors = elab_errors(
-        r"module T
-enum Screen = home | compose
+        r"module T;
+enum Screen = home | compose;
 struct UiState { screen: Screen }
 system Ui {
-  ui: UiState = UiState { typo: @home }
-  command handle() { }
+  ui: UiState = UiState { typo: @home };
+  command handle() = { }
 }
 ",
     );
@@ -18350,13 +18927,13 @@ system Ui {
 #[test]
 fn struct_ctor_missing_field_reported() {
     let errors = elab_errors(
-        r"module T
-enum Screen = home | compose
-enum Mode = normal | editing
+        r"module T;
+enum Screen = home | compose;
+enum Mode = normal | editing;
 struct UiState { screen: Screen, mode: Mode }
 system Ui {
-  ui: UiState = UiState { screen: @home }
-  command handle() { }
+  ui: UiState = UiState { screen: @home };
+  command handle() = { }
 }
 ",
     );
@@ -18372,12 +18949,12 @@ system Ui {
 #[test]
 fn struct_ctor_duplicate_field_rejected() {
     let errors = elab_errors(
-        r"module T
-enum Screen = home | compose
+        r"module T;
+enum Screen = home | compose;
 struct UiState { screen: Screen }
 system Ui {
-  ui: UiState = UiState { screen: @home, screen: @compose }
-  command handle() { }
+  ui: UiState = UiState { screen: @home, screen: @compose };
+  command handle() = { }
 }
 ",
     );
@@ -18392,22 +18969,22 @@ system Ui {
 /// Finding 3: quantified entity field is NOT shadowed by a same-named system field.
 #[test]
 fn system_field_does_not_shadow_entity_field() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Widget { status: int = 0 }
+entity Widget { status: int = 0; }
 
 system Dashboard(widgets: Store<Widget>) {
-  status: int = 0
+  status: int = 0;
 
-  command refresh() { status' = 1 }
+  command refresh() = { status' = 1; }
 }
 
 verify v {
   assume {
-    store widgets: Widget[0..2]
-    let dash = Dashboard { widgets: widgets }
+    store widgets: Widget[0..2];
+    let dash = Dashboard { widgets: widgets };
   }
-  assert always (all w: Widget | w.status >= 0)
+  assert always (all w: Widget | w.status >= 0);
 }
 ";
     let results = verify_source(src);
@@ -18427,26 +19004,26 @@ verify v {
 /// a command return type with a return expression parses, elaborates, and verifies correctly.
 #[test]
 fn command_return_type_and_command_return() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
-entity Item { status: int = 0 }
+entity Item { status: int = 0; }
 
 system S(items: Store<Item>) {
-  command do_thing(item: Item) -> Outcome requires item.status == 0 {
-    item.status' = 1
-    return @ok
+  command do_thing(item: Item) -> Outcome when item.status == 0 = {
+    item.status' = 1;
+    return @ok;
   }
 }
 
 verify v {
   assume {
-    store items: Item[0..2]
-    let s = S { items: items }
-    stutter
+    store items: Item[0..2];
+    let s = S { items: items };
+    stutter;
   }
-  assert always (all i: Item | i.status >= 0)
+  assert always (all i: Item | i.status >= 0);
 }
 ";
     let results = verify_source(src);
@@ -18465,10 +19042,10 @@ verify v {
 #[test]
 fn command_return_without_command_return_type_rejected() {
     let errors = elab_errors(
-        r"module T
-enum Outcome = ok | err
+        r"module T;
+enum Outcome = ok | err;
 system S {
-  command go() { return @ok }
+  command go() = { return @ok; }
 }
 ",
     );
@@ -18484,25 +19061,25 @@ system S {
 /// (that branch may not produce an outcome).
 #[test]
 fn command_return_type_no_return_allowed() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
-entity Item { status: int = 0 }
+entity Item { status: int = 0; }
 
 system S(items: Store<Item>) {
-  command do_thing(item: Item) -> Outcome requires item.status == 0 {
-    item.status' = 1
+  command do_thing(item: Item) -> Outcome when item.status == 0 = {
+    item.status' = 1;
   }
 }
 
 verify v {
   assume {
-    store items: Item[0..2]
-    let s = S { items: items }
-    stutter
+    store items: Item[0..2];
+    let s = S { items: items };
+    stutter;
   }
-  assert always (all i: Item | i.status >= 0)
+  assert always (all i: Item | i.status >= 0);
 }
 ";
     let results = verify_source(src);
@@ -18520,30 +19097,30 @@ verify v {
 /// inline command clauses can return values directly.
 #[test]
 fn inline_command_return_type_and_return_expr() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
-entity Item { status: int = 0 }
+entity Item { status: int = 0; }
 
 system S(items: Store<Item>) {
-  command do_thing(item: Item) -> Outcome requires item.status == 0 {
-    item.status' = 1
-    return @ok
+  command do_thing(item: Item) -> Outcome when item.status == 0 = {
+    item.status' = 1;
+    return @ok;
   }
-  command do_thing(item: Item) -> Outcome requires item.status == 0 {
-    item.status' = -1
-    return @err
+  command do_thing(item: Item) -> Outcome when item.status == 0 = {
+    item.status' = -1;
+    return @err;
   }
 }
 
 verify v {
   assume {
-    store items: Item[0..2]
-    let s = S { items: items }
-    stutter
+    store items: Item[0..2];
+    let s = S { items: items };
+    stutter;
   }
-  assert always (all i: Item | i.status >= -1)
+  assert always (all i: Item | i.status >= -1);
 }
 ";
     let results = verify_source(src);
@@ -18561,20 +19138,20 @@ verify v {
 /// return with tuple-payload enum variant parses and elaborates.
 #[test]
 fn step_return_with_tuple_variant_parses() {
-    let src = r"module T
+    let src = r"module T;
 
-enum ChargeOutcome = ok(int) | err
+enum ChargeOutcome = ok(int) | err;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) -> ChargeOutcome requires order.status == 0 {
-    order.status' = 1
-    return @ok(42)
+  command charge(order: Order) -> ChargeOutcome when order.status == 0 = {
+    order.status' = 1;
+    return @ok(42);
   }
-  command charge(order: Order) -> ChargeOutcome requires order.status == 0 {
-    order.status' = -1
-    return @err
+  command charge(order: Order) -> ChargeOutcome when order.status == 0 = {
+    order.status' = -1;
+    return @err;
   }
 }
 ";
@@ -18589,10 +19166,10 @@ system Billing(orders: Store<Order>) {
 #[test]
 fn step_return_wrong_variant_rejected() {
     let errors = elab_errors(
-        r"module T
-enum Outcome = ok | err
+        r"module T;
+enum Outcome = ok | err;
 system S {
-  command go() -> Outcome { return @bad }
+  command go() -> Outcome = { return @bad; }
 }
 ",
     );
@@ -18608,10 +19185,10 @@ system S {
 #[test]
 fn step_return_arity_mismatch_rejected() {
     let errors = elab_errors(
-        r"module T
-enum Outcome = ok(int) | err
+        r"module T;
+enum Outcome = ok(int) | err;
 system S {
-  command go() -> Outcome { return @ok }
+  command go() -> Outcome = { return @ok; }
 }
 ",
     );
@@ -18627,10 +19204,10 @@ system S {
 #[test]
 fn step_return_too_many_args_rejected() {
     let errors = elab_errors(
-        r"module T
-enum Outcome = ok(int) | err
+        r"module T;
+enum Outcome = ok(int) | err;
 system S {
-  command go() -> Outcome { return @ok(1, 2) }
+  command go() -> Outcome = { return @ok(1, 2); }
 }
 ",
     );
@@ -18646,10 +19223,10 @@ system S {
 #[test]
 fn step_return_payload_type_mismatch_rejected() {
     let errors = elab_errors(
-        r#"module T
-enum Outcome = ok(int) | err
+        r#"module T;
+enum Outcome = ok(int) | err;
 system S {
-  command go() -> Outcome { return @ok("wrong") }
+  command go() -> Outcome = { return @ok("wrong"); }
 }
 "#,
     );
@@ -18665,10 +19242,10 @@ system S {
 #[test]
 fn step_return_non_constructor_rejected() {
     let errors = elab_errors(
-        r"module T
-enum Outcome = ok | err
+        r"module T;
+enum Outcome = ok | err;
 system S {
-  command go() -> Outcome { return 7 }
+  command go() -> Outcome = { return 7; }
 }
 ",
     );
@@ -18684,34 +19261,34 @@ system S {
 #[test]
 fn proc_needs_edges_parse_and_elaborate() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) -> Outcome requires order.status == 0 {
-    order.status' = 1
-    return @ok
+  command charge(order: Order) -> Outcome when order.status == 0 = {
+    order.status' = 1;
+    return @ok;
   }
 }
 
 system Shipping(orders: Store<Order>) {
-  command ship(order: Order) requires order.status == 1 {
-    order.status' = 2
+  command ship(order: Order) when order.status == 1 = {
+    order.status' = 2;
   }
 }
 
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
-  let shipping = Shipping { orders: orders }
+  let billing = Billing { orders: orders };
+  let shipping = Shipping { orders: orders };
 
   proc fulfill(order: Order) {
-    charge = billing.charge(order)
-    ship   = shipping.ship(order)
+    charge = billing.charge(order);
+    ship   = shipping.ship(order);
 
-    ship needs charge.ok
+    ship needs charge.ok;
   }
 }
 ",
@@ -18726,39 +19303,39 @@ program Shop(orders: Store<Order>) {
 #[test]
 fn proc_composition_sugar_desugars() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) -> Outcome requires order.status == 0 {
-    order.status' = 1
-    return @ok
+  command charge(order: Order) -> Outcome when order.status == 0 = {
+    order.status' = 1;
+    return @ok;
   }
 }
 
 system Shipping(orders: Store<Order>) {
-  command pack(order: Order) -> Outcome requires order.status == 1 {
-    order.status' = 2
-    return @ok
+  command pack(order: Order) -> Outcome when order.status == 1 = {
+    order.status' = 2;
+    return @ok;
   }
-  command ship(order: Order) requires order.status == 2 {
-    order.status' = 3
+  command ship(order: Order) when order.status == 2 = {
+    order.status' = 3;
   }
 }
 
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
-  let shipping = Shipping { orders: orders }
+  let billing = Billing { orders: orders };
+  let shipping = Shipping { orders: orders };
 
   proc fulfill(order: Order) {
-    charge = billing.charge(order)
-    pack   = shipping.pack(order)
-    ship   = shipping.ship(order)
+    charge = billing.charge(order);
+    pack   = shipping.pack(order);
+    ship   = shipping.ship(order);
 
-    charge.ok -> pack.ok -> ship
+    charge.ok -> pack.ok -> ship;
   }
 }
 ",
@@ -18773,48 +19350,48 @@ program Shop(orders: Store<Order>) {
 #[test]
 fn proc_mixed_needs_and_sugar() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) -> Outcome requires order.status == 0 {
-    order.status' = 1
-    return @ok
+  command charge(order: Order) -> Outcome when order.status == 0 = {
+    order.status' = 1;
+    return @ok;
   }
 }
 
 system Shipping(orders: Store<Order>) {
-  command pack(order: Order) -> Outcome requires order.status == 1 {
-    order.status' = 2
-    return @ok
+  command pack(order: Order) -> Outcome when order.status == 1 = {
+    order.status' = 2;
+    return @ok;
   }
-  command ship(order: Order) requires order.status == 2 {
-    order.status' = 3
+  command ship(order: Order) when order.status == 2 = {
+    order.status' = 3;
   }
 }
 
 system Orders(orders: Store<Order>) {
-  command cancel(order: Order) requires order.status == 0 {
-    order.status' = -1
+  command cancel(order: Order) when order.status == 0 = {
+    order.status' = -1;
   }
 }
 
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
-  let shipping = Shipping { orders: orders }
-  let order_ops = Orders { orders: orders }
+  let billing = Billing { orders: orders };
+  let shipping = Shipping { orders: orders };
+  let order_ops = Orders { orders: orders };
 
   proc fulfill(order: Order) {
-    charge = billing.charge(order)
-    pack   = shipping.pack(order)
-    ship   = shipping.ship(order)
-    cancel = order_ops.cancel(order)
+    charge = billing.charge(order);
+    pack   = shipping.pack(order);
+    ship   = shipping.ship(order);
+    cancel = order_ops.cancel(order);
 
-    charge.ok -> pack.ok -> ship
-    cancel needs charge.err
+    charge.ok -> pack.ok -> ship;
+    cancel needs charge.err;
   }
 }
 ",
@@ -18829,36 +19406,36 @@ program Shop(orders: Store<Order>) {
 #[test]
 fn proc_match_branch_sugar_elaborates() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) -> Outcome requires order.status == 0 {
-    order.status' = 1
-    return @ok
+  command charge(order: Order) -> Outcome when order.status == 0 = {
+    order.status' = 1;
+    return @ok;
   }
-  command retry(order: Order) requires order.status == 1 {
-    order.status' = 0
+  command retry(order: Order) when order.status == 1 = {
+    order.status' = 0;
   }
 }
 
 system Shipping(orders: Store<Order>) {
-  command ship(order: Order) requires order.status == 1 {
-    order.status' = 2
+  command ship(order: Order) when order.status == 1 = {
+    order.status' = 2;
   }
 }
 
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
-  let shipping = Shipping { orders: orders }
+  let billing = Billing { orders: orders };
+  let shipping = Shipping { orders: orders };
 
   proc fulfill(order: Order) {
-    charge = billing.charge(order)
-    retry  = billing.retry(order)
-    ship   = shipping.ship(order)
+    charge = billing.charge(order);
+    retry  = billing.retry(order);
+    ship   = shipping.ship(order);
 
     match charge {
       @ok => ship
@@ -18878,38 +19455,38 @@ program Shop(orders: Store<Order>) {
 /// lowers each node as its own hidden workflow transition.
 #[test]
 fn proc_start_and_node_transitions_are_executable() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
 system Billing {
-  command charge() -> Outcome {
-    return @ok
+  command charge() -> Outcome = {
+    return @ok;
   }
 }
 
 system Shipping {
-  command ship() { }
+  command ship() = { }
 }
 
 program Shop {
-  let billing = Billing {}
-  let shipping = Shipping {}
+  let billing = Billing {};
+  let shipping = Shipping {};
 
   proc fulfill() {
-    charge = billing.charge()
-    ship   = shipping.ship()
+    charge = billing.charge();
+    ship   = shipping.ship();
 
-    ship needs charge.ok
+    ship needs charge.ok;
   }
 }
 
 verify fulfill_is_executable {
   assume {
-    let shop = Shop {}
-    no stutter
+    let shop = Shop {};
+    no stutter;
   }
-  assert always true
+  assert always true;
 }
 ";
 
@@ -18932,38 +19509,38 @@ verify fulfill_is_executable {
 #[test]
 #[ignore = "opt-in unbounded proof backend test; run make test-unbounded or cargo nextest run --run-ignored only with the appropriate backend opt-ins"]
 fn proc_start_and_node_transitions_are_proved_by_cvc5_sygus() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
 system Billing {
-  command charge() -> Outcome {
-    return @ok
+  command charge() -> Outcome = {
+    return @ok;
   }
 }
 
 system Shipping {
-  command ship() { }
+  command ship() = { }
 }
 
 program Shop {
-  let billing = Billing {}
-  let shipping = Shipping {}
+  let billing = Billing {};
+  let shipping = Shipping {};
 
   proc fulfill() {
-    charge = billing.charge()
-    ship   = shipping.ship()
+    charge = billing.charge();
+    ship   = shipping.ship();
 
-    ship needs charge.ok
+    ship needs charge.ok;
   }
 }
 
 verify fulfill_is_executable {
   assume {
-    let shop = Shop {}
-    no stutter
+    let shop = Shop {};
+    no stutter;
   }
-  assert always true
+  assert always true;
 }
 ";
 
@@ -18999,44 +19576,44 @@ verify fulfill_is_executable {
 #[test]
 #[ignore = "opt-in unbounded proof backend test; run make test-unbounded or cargo nextest run --run-ignored only with the appropriate backend opt-ins"]
 fn proc_store_workflow_is_proved_by_cvc5_sygus() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) -> Outcome requires order.status == 0 {
-    order.status' = 1
-    return @ok
+  command charge(order: Order) -> Outcome when order.status == 0 = {
+    order.status' = 1;
+    return @ok;
   }
 }
 
 system Shipping(orders: Store<Order>) {
-  command ship(order: Order) requires order.status == 1 {
-    order.status' = 2
+  command ship(order: Order) when order.status == 1 = {
+    order.status' = 2;
   }
 }
 
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
-  let shipping = Shipping { orders: orders }
+  let billing = Billing { orders: orders };
+  let shipping = Shipping { orders: orders };
 
   proc fulfill(order: Order) {
-    charge = billing.charge(order)
-    ship   = shipping.ship(order)
+    charge = billing.charge(order);
+    ship   = shipping.ship(order);
 
-    ship needs charge.ok
+    ship needs charge.ok;
   }
 }
 
 verify fulfill_is_safe {
   assume {
-    store orders: Order[0..2]
-    let shop = Shop { orders: orders }
-    no stutter
+    store orders: Order[0..2];
+    let shop = Shop { orders: orders };
+    no stutter;
   }
-  assert always (all o: Order | o.status >= 0 and o.status <= 2)
+  assert always (all o: Order | o.status >= 0 and o.status <= 2);
 }
 ";
 
@@ -19071,39 +19648,39 @@ verify fulfill_is_safe {
 
 #[test]
 fn verifier_reports_macro_step_encoding_errors_without_panicking() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
 system Worker(orders: Store<Order>) {
-  command decide(order: Order) -> Outcome requires order.status == 0 {
-    order.status' = 1
+  command decide(order: Order) -> Outcome when order.status == 0 = {
+    order.status' = 1;
   }
 
-  command commit(order: Order) requires order.status == 1 {
-    order.status' = 2
+  command commit(order: Order) when order.status == 1 = {
+    order.status' = 2;
   }
 }
 
 program Shop(orders: Store<Order>) {
-  let worker = Worker { orders: orders }
+  let worker = Worker { orders: orders };
 
   proc run(order: Order) {
-    decision = worker.decide(order)
-    done = worker.commit(order)
+    decision = worker.decide(order);
+    done = worker.commit(order);
 
-    done needs decision.ok
+    done needs decision.ok;
   }
 }
 
 verify macro_step_encoder_error {
   assume {
-    store orders: Order[0..1]
-    let shop = Shop { orders: orders }
+    store orders: Order[0..1];
+    let shop = Shop { orders: orders };
   }
-  assert always true
+  assert always true;
 }
 ";
 
@@ -19128,34 +19705,34 @@ verify macro_step_encoder_error {
 #[test]
 fn proc_lowering_creates_hidden_proc_entities_and_node_steps() {
     let result = elaborate_source(
-        r"module T
+        r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) -> Outcome requires order.status == 0 {
-    order.status' = 1
-    return @ok
+  command charge(order: Order) -> Outcome when order.status == 0 = {
+    order.status' = 1;
+    return @ok;
   }
 }
 
 system Shipping(orders: Store<Order>) {
-  command ship(order: Order) requires order.status == 1 {
-    order.status' = 2
+  command ship(order: Order) when order.status == 1 = {
+    order.status' = 2;
   }
 }
 
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
-  let shipping = Shipping { orders: orders }
+  let billing = Billing { orders: orders };
+  let shipping = Shipping { orders: orders };
 
   proc fulfill(order: Order) {
-    charge = billing.charge(order)
-    ship   = shipping.ship(order)
+    charge = billing.charge(order);
+    ship   = shipping.ship(order);
 
-    ship needs charge.ok
+    ship needs charge.ok;
   }
 }
 ",
@@ -19314,19 +19891,19 @@ fn assert_proc_node_steps(shop: &abide::ir::types::IRSystem, hidden_entity_name:
 #[test]
 fn proc_requires_contributes_to_start_guard() {
     let result = elaborate_source(
-        r"module T
+        r"module T;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) requires order.status == 0 { }
+  command charge(order: Order) when order.status == 0 = { }
 }
 
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
+  let billing = Billing { orders: orders };
 
-  proc fulfill(order: Order) requires order.status == 0 {
-    charge = billing.charge(order)
+  proc fulfill(order: Order) when order.status == 0 {
+    charge = billing.charge(order);
   }
 }
 ",
@@ -19357,19 +19934,19 @@ program Shop(orders: Store<Order>) {
 #[test]
 fn proc_parameter_refinement_contributes_to_start_guard() {
     let result = elaborate_source(
-        r"module T
+        r"module T;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order, amount: int) requires amount > 0 { }
+  command charge(order: Order, amount: int) when amount > 0 = { }
 }
 
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
+  let billing = Billing { orders: orders };
 
   proc fulfill(order: Order, amount: int { $ > 0 }) {
-    charge = billing.charge(order, amount)
+    charge = billing.charge(order, amount);
   }
 }
 ",
@@ -19400,24 +19977,24 @@ program Shop(orders: Store<Order>) {
 #[test]
 fn query_parameter_refinement_constrains_bool_query_guard_calls() {
     let result = elaborate_source(
-        r"module T
+        r"module T;
 
-entity Sig { flag: bool = false }
+entity Sig { flag: bool = false; }
 
 system Metrics(sigs: Store<Sig>) {
-  query positive(x: int { $ > 0 }) = true
+  query positive(x: int { $ > 0 }) = true;
 
-  command impossible(amount: int) requires positive(amount) and amount < 0 {
-    create Sig { flag = true }
+  command impossible(amount: int) when positive(amount) and amount < 0 = {
+    create Sig { flag = true; }
   }
 }
 
 verify refined_query_guard {
   assume {
-    store sigs: Sig[0..1]
-    let metrics = Metrics { sigs: sigs }
+    store sigs: Sig[0..1];
+    let metrics = Metrics { sigs: sigs };
   }
-  assert always all s: Sig | s.flag == false
+  assert always all s: Sig | s.flag == false;
 }
 ",
     );
@@ -19430,29 +20007,29 @@ verify refined_query_guard {
 #[test]
 fn verify_proc_bounds_lower_to_hidden_proc_instance_stores() {
     let result = elaborate_source(
-        r"module T
+        r"module T;
 
 entity Order {}
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) { }
+  command charge(order: Order) = { }
 }
 
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
+  let billing = Billing { orders: orders };
 
   proc fulfill(order: Order) {
-    charge = billing.charge(order)
+    charge = billing.charge(order);
   }
 }
 
 verify bound_proc_pool {
   assume {
-    store orders: Order[0..3]
-    let shop = Shop { orders: orders }
-    proc shop.fulfill[0..2]
+    store orders: Order[0..3];
+    let shop = Shop { orders: orders };
+    proc shop.fulfill[0..2];
   }
-  assert true
+  assert true;
 }
 ",
     );
@@ -19476,25 +20053,25 @@ verify bound_proc_pool {
 #[test]
 fn verify_proc_bounds_accept_system_owned_proc() {
     let result = elaborate_source(
-        r"module T
+        r"module T;
 
 entity Order {}
 
 system Shop(orders: Store<Order>) {
-  command charge(order: Order) { }
+  command charge(order: Order) = { }
 
   proc fulfill(order: Order) {
-    charge = self.charge(order)
+    charge = self.charge(order);
   }
 }
 
 verify bound_system_proc_pool {
   assume {
-    store orders: Order[0..3]
-    let shop = Shop { orders: orders }
-    proc shop.fulfill[0..2]
+    store orders: Order[0..3];
+    let shop = Shop { orders: orders };
+    proc shop.fulfill[0..2];
   }
-  assert true
+  assert true;
 }
 ",
     );
@@ -19518,29 +20095,29 @@ verify bound_system_proc_pool {
 #[test]
 fn theorem_proc_bounds_are_rejected() {
     let errors = elaborate_source_errors(
-        r"module T
+        r"module T;
 
 entity Order {}
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) { }
+  command charge(order: Order) = { }
 }
 
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
+  let billing = Billing { orders: orders };
 
   proc fulfill(order: Order) {
-    charge = billing.charge(order)
+    charge = billing.charge(order);
   }
 }
 
 theorem no_proc_bounds_for_theorems for Shop {
   assume {
-    store orders: Order[0..3]
-    let shop = Shop { orders: orders }
-    proc shop.fulfill[0..2]
+    store orders: Order[0..3];
+    let shop = Shop { orders: orders };
+    proc shop.fulfill[0..2];
   }
-  show always true
+  show always true;
 }
 ",
     );
@@ -19555,12 +20132,12 @@ theorem no_proc_bounds_for_theorems for Shop {
 #[test]
 fn proc_requires_must_be_bool() {
     let errors = elaborate_source_errors(
-        r"module T
+        r"module T;
 
 entity Order {}
 
 program Shop {
-  proc fulfill(order: Order) requires 1 {
+  proc fulfill(order: Order) when 1 {
   }
 }
 ",
@@ -19569,47 +20146,47 @@ program Shop {
     assert!(
         messages
             .iter()
-            .any(|m| m.contains("requires expression should be bool")),
-        "expected proc requires bool diagnostic, got: {messages:?}"
+            .any(|m| m.contains("when expression should be bool")),
+        "expected proc when bool diagnostic, got: {messages:?}"
     );
 }
 
 #[test]
 fn proc_node_actions_record_progress_facts_only() {
     let result = elaborate_source(
-        r"module T
+        r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) -> Outcome requires order.status == 0 {
-    order.status' = 1
-    return @ok
+  command charge(order: Order) -> Outcome when order.status == 0 = {
+    order.status' = 1;
+    return @ok;
   }
 
-  command charge(order: Order) -> Outcome requires order.status == 0 {
-    order.status' = -1
-    return @err
+  command charge(order: Order) -> Outcome when order.status == 0 = {
+    order.status' = -1;
+    return @err;
   }
 }
 
 system Shipping(orders: Store<Order>) {
-  command ship(order: Order) requires order.status == 1 {
-    order.status' = 2
+  command ship(order: Order) when order.status == 1 = {
+    order.status' = 2;
   }
 }
 
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
-  let shipping = Shipping { orders: orders }
+  let billing = Billing { orders: orders };
+  let shipping = Shipping { orders: orders };
 
   proc fulfill(order: Order) {
-    charge = billing.charge(order)
-    ship   = shipping.ship(order)
+    charge = billing.charge(order);
+    ship   = shipping.ship(order);
 
-    ship needs charge.ok
+    ship needs charge.ok;
   }
 }
 ",
@@ -19690,42 +20267,42 @@ program Shop(orders: Store<Order>) {
 #[test]
 fn proc_join_dependencies_elaborate_and_lower() {
     let result = elaborate_source(
-        r"module T
+        r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) -> Outcome requires order.status == 0 {
-    order.status' = 1
-    return @ok
+  command charge(order: Order) -> Outcome when order.status == 0 = {
+    order.status' = 1;
+    return @ok;
   }
 }
 
 system Shipping(orders: Store<Order>) {
-  command pack(order: Order) -> Outcome requires order.status == 1 {
-    order.status' = 2
-    return @ok
+  command pack(order: Order) -> Outcome when order.status == 1 = {
+    order.status' = 2;
+    return @ok;
   }
 
-  command ship(order: Order) requires order.status == 2 {
-    order.status' = 3
+  command ship(order: Order) when order.status == 2 = {
+    order.status' = 3;
   }
 }
 
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
-  let shipping = Shipping { orders: orders }
+  let billing = Billing { orders: orders };
+  let shipping = Shipping { orders: orders };
 
   proc fulfill(order: Order) {
-    charge = billing.charge(order)
-    pack   = shipping.pack(order)
-    ship   = shipping.ship(order)
+    charge = billing.charge(order);
+    pack   = shipping.pack(order);
+    ship   = shipping.ship(order);
 
-    pack needs charge.ok
-    ship needs charge.ok
-    ship needs pack.ok
+    pack needs charge.ok;
+    ship needs charge.ok;
+    ship needs pack.ok;
   }
 }
 ",
@@ -19759,38 +20336,38 @@ program Shop(orders: Store<Order>) {
 #[test]
 fn proc_mixed_unconditional_and_outcome_successors_elaborate_and_lower() {
     let result = elaborate_source(
-        r"module T
+        r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) -> Outcome requires order.status == 0 {
-    order.status' = 1
-    return @ok
+  command charge(order: Order) -> Outcome when order.status == 0 = {
+    order.status' = 1;
+    return @ok;
   }
 }
 
 system Shipping(orders: Store<Order>) {
-  command audit(order: Order) requires order.status == 1 { }
+  command audit(order: Order) when order.status == 1 = { }
 
-  command ship(order: Order) requires order.status == 1 {
-    order.status' = 2
+  command ship(order: Order) when order.status == 1 = {
+    order.status' = 2;
   }
 }
 
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
-  let shipping = Shipping { orders: orders }
+  let billing = Billing { orders: orders };
+  let shipping = Shipping { orders: orders };
 
   proc fulfill(order: Order) {
-    charge = billing.charge(order)
-    audit  = shipping.audit(order)
-    ship   = shipping.ship(order)
+    charge = billing.charge(order);
+    audit  = shipping.audit(order);
+    ship   = shipping.ship(order);
 
-    audit needs charge
-    ship needs charge.ok
+    audit needs charge;
+    ship needs charge.ok;
   }
 }
 ",
@@ -19818,43 +20395,43 @@ program Shop(orders: Store<Order>) {
 #[test]
 fn proc_dependency_conditions_with_boolean_logic_elaborate_and_lower() {
     let result = elaborate_source(
-        r"module T
+        r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) -> Outcome requires order.status == 0 {
-    order.status' = 1
-    return @ok
+  command charge(order: Order) -> Outcome when order.status == 0 = {
+    order.status' = 1;
+    return @ok;
   }
 }
 
 system Shipping(orders: Store<Order>) {
-  command pack(order: Order) -> Outcome requires order.status == 1 {
-    order.status' = 2
-    return @ok
+  command pack(order: Order) -> Outcome when order.status == 1 = {
+    order.status' = 2;
+    return @ok;
   }
 
-  command retry(order: Order) requires order.status == 1 { }
+  command retry(order: Order) when order.status == 1 = { }
 
-  command ship(order: Order) requires order.status == 2 {
-    order.status' = 3
+  command ship(order: Order) when order.status == 2 = {
+    order.status' = 3;
   }
 }
 
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
-  let shipping = Shipping { orders: orders }
+  let billing = Billing { orders: orders };
+  let shipping = Shipping { orders: orders };
 
   proc fulfill(order: Order) {
-    charge = billing.charge(order)
-    pack   = shipping.pack(order)
-    retry  = shipping.retry(order)
-    ship   = shipping.ship(order)
+    charge = billing.charge(order);
+    pack   = shipping.pack(order);
+    retry  = shipping.retry(order);
+    ship   = shipping.ship(order);
 
-    ship needs charge.ok or not (retry and pack.err)
+    ship needs charge.ok or not (retry and pack.err);
   }
 }
 ",
@@ -19925,15 +20502,15 @@ program Shop(orders: Store<Order>) {
 #[test]
 fn proc_unknown_instance_rejected() {
     let errors = elab_errors(
-        r"module T
-entity Order { status: int = 0 }
+        r"module T;
+entity Order { status: int = 0; }
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) requires order.status == 0 { order.status' = 1 }
+  command charge(order: Order) when order.status == 0 = { order.status' = 1; }
 }
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
+  let billing = Billing { orders: orders };
   proc fulfill(order: Order) {
-    charge = unknown.charge(order)
+    charge = unknown.charge(order);
   }
 }
 ",
@@ -19950,15 +20527,15 @@ program Shop(orders: Store<Order>) {
 #[test]
 fn proc_unknown_command_rejected() {
     let errors = elab_errors(
-        r"module T
-entity Order { status: int = 0 }
+        r"module T;
+entity Order { status: int = 0; }
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) requires order.status == 0 { order.status' = 1 }
+  command charge(order: Order) when order.status == 0 = { order.status' = 1; }
 }
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
+  let billing = Billing { orders: orders };
   proc fulfill(order: Order) {
-    x = billing.nonexistent(order)
+    x = billing.nonexistent(order);
   }
 }
 ",
@@ -19975,16 +20552,16 @@ program Shop(orders: Store<Order>) {
 #[test]
 fn proc_unknown_edge_node_rejected() {
     let errors = elab_errors(
-        r"module T
-entity Order { status: int = 0 }
+        r"module T;
+entity Order { status: int = 0; }
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) requires order.status == 0 { order.status' = 1 }
+  command charge(order: Order) when order.status == 0 = { order.status' = 1; }
 }
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
+  let billing = Billing { orders: orders };
   proc fulfill(order: Order) {
-    charge = billing.charge(order)
-    ghost needs charge
+    charge = billing.charge(order);
+    ghost needs charge;
   }
 }
 ",
@@ -20001,21 +20578,21 @@ program Shop(orders: Store<Order>) {
 #[test]
 fn proc_port_on_no_return_command_rejected() {
     let errors = elab_errors(
-        r"module T
-entity Order { status: int = 0 }
+        r"module T;
+entity Order { status: int = 0; }
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) requires order.status == 0 { order.status' = 1 }
+  command charge(order: Order) when order.status == 0 = { order.status' = 1; }
 }
 system Shipping(orders: Store<Order>) {
-  command ship(order: Order) requires order.status == 1 { order.status' = 2 }
+  command ship(order: Order) when order.status == 1 = { order.status' = 2; }
 }
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
-  let shipping = Shipping { orders: orders }
+  let billing = Billing { orders: orders };
+  let shipping = Shipping { orders: orders };
   proc fulfill(order: Order) {
-    charge = billing.charge(order)
-    ship   = shipping.ship(order)
-    ship needs charge.ok
+    charge = billing.charge(order);
+    ship   = shipping.ship(order);
+    ship needs charge.ok;
   }
 }
 ",
@@ -20032,25 +20609,25 @@ program Shop(orders: Store<Order>) {
 #[test]
 fn proc_invalid_port_rejected() {
     let errors = elab_errors(
-        r"module T
-enum Outcome = ok | err
-entity Order { status: int = 0 }
+        r"module T;
+enum Outcome = ok | err;
+entity Order { status: int = 0; }
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) -> Outcome requires order.status == 0 {
-    order.status' = 1
-    return @ok
+  command charge(order: Order) -> Outcome when order.status == 0 = {
+    order.status' = 1;
+    return @ok;
   }
 }
 system Shipping(orders: Store<Order>) {
-  command ship(order: Order) requires order.status == 1 { order.status' = 2 }
+  command ship(order: Order) when order.status == 1 = { order.status' = 2; }
 }
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
-  let shipping = Shipping { orders: orders }
+  let billing = Billing { orders: orders };
+  let shipping = Shipping { orders: orders };
   proc fulfill(order: Order) {
-    charge = billing.charge(order)
-    ship   = shipping.ship(order)
-    ship needs charge.bad
+    charge = billing.charge(order);
+    ship   = shipping.ship(order);
+    ship needs charge.bad;
   }
 }
 ",
@@ -20067,29 +20644,29 @@ program Shop(orders: Store<Order>) {
 #[test]
 fn proc_cycle_rejected() {
     let errors = elab_errors(
-        r"module T
-enum Outcome = ok | err
-entity Order { status: int = 0 }
+        r"module T;
+enum Outcome = ok | err;
+entity Order { status: int = 0; }
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) -> Outcome requires order.status == 0 {
-    order.status' = 1
-    return @ok
+  command charge(order: Order) -> Outcome when order.status == 0 = {
+    order.status' = 1;
+    return @ok;
   }
 }
 system Shipping(orders: Store<Order>) {
-  command ship(order: Order) -> Outcome requires order.status == 1 {
-    order.status' = 2
-    return @ok
+  command ship(order: Order) -> Outcome when order.status == 1 = {
+    order.status' = 2;
+    return @ok;
   }
 }
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
-  let shipping = Shipping { orders: orders }
+  let billing = Billing { orders: orders };
+  let shipping = Shipping { orders: orders };
   proc fulfill(order: Order) {
-    charge = billing.charge(order)
-    ship   = shipping.ship(order)
-    ship needs charge.ok
-    charge needs ship.ok
+    charge = billing.charge(order);
+    ship   = shipping.ship(order);
+    ship needs charge.ok;
+    charge needs ship.ok;
   }
 }
 ",
@@ -20104,21 +20681,21 @@ program Shop(orders: Store<Order>) {
 #[test]
 fn proc_port_on_non_enum_return_rejected() {
     let errors = elab_errors(
-        r"module T
-entity Order { status: int = 0 }
+        r"module T;
+entity Order { status: int = 0; }
 system Scoring(orders: Store<Order>) {
-  command score(order: Order) -> int requires order.status == 0 { order.status' = 1 }
+  command score(order: Order) -> int when order.status == 0 = { order.status' = 1; }
 }
 system Shipping(orders: Store<Order>) {
-  command ship(order: Order) requires order.status == 1 { order.status' = 2 }
+  command ship(order: Order) when order.status == 1 = { order.status' = 2; }
 }
 program Shop(orders: Store<Order>) {
-  let scoring = Scoring { orders: orders }
-  let shipping = Shipping { orders: orders }
+  let scoring = Scoring { orders: orders };
+  let shipping = Shipping { orders: orders };
   proc fulfill(order: Order) {
-    score = scoring.score(order)
-    ship  = shipping.ship(order)
-    ship needs score.ok
+    score = scoring.score(order);
+    ship  = shipping.ship(order);
+    ship needs score.ok;
   }
 }
 ",
@@ -20135,15 +20712,15 @@ program Shop(orders: Store<Order>) {
 #[test]
 fn proc_node_arity_mismatch_rejected() {
     let errors = elab_errors(
-        r"module T
-entity Order { status: int = 0 }
+        r"module T;
+entity Order { status: int = 0; }
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) requires order.status == 0 { order.status' = 1 }
+  command charge(order: Order) when order.status == 0 = { order.status' = 1; }
 }
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
+  let billing = Billing { orders: orders };
   proc fulfill(order: Order) {
-    charge = billing.charge()
+    charge = billing.charge();
   }
 }
 ",
@@ -20159,28 +20736,28 @@ program Shop(orders: Store<Order>) {
 /// trailing port on composition sugar terminal is rejected at parse time.
 #[test]
 fn proc_composition_sugar_trailing_port_rejected() {
-    let src = r"module T
-enum Outcome = ok | err
-entity Order { status: int = 0 }
+    let src = r"module T;
+enum Outcome = ok | err;
+entity Order { status: int = 0; }
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) -> Outcome requires order.status == 0 {
-    order.status' = 1
-    return @ok
+  command charge(order: Order) -> Outcome when order.status == 0 = {
+    order.status' = 1;
+    return @ok;
   }
 }
 system Shipping(orders: Store<Order>) {
-  command ship(order: Order) -> Outcome requires order.status == 1 {
-    order.status' = 2
-    return @ok
+  command ship(order: Order) -> Outcome when order.status == 1 = {
+    order.status' = 2;
+    return @ok;
   }
 }
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
-  let shipping = Shipping { orders: orders }
+  let billing = Billing { orders: orders };
+  let shipping = Shipping { orders: orders };
   proc fulfill(order: Order) {
-    charge = billing.charge(order)
-    ship   = shipping.ship(order)
-    charge.ok -> ship.ok
+    charge = billing.charge(order);
+    ship   = shipping.ship(order);
+    charge.ok -> ship.ok;
   }
 }
 ";
@@ -20202,15 +20779,15 @@ program Shop(orders: Store<Order>) {
 #[test]
 fn proc_node_type_mismatch_rejected() {
     let errors = elab_errors(
-        r#"module T
-entity Order { status: int = 0 }
+        r#"module T;
+entity Order { status: int = 0; }
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) requires order.status == 0 { order.status' = 1 }
+  command charge(order: Order) when order.status == 0 = { order.status' = 1; }
 }
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
+  let billing = Billing { orders: orders };
   proc fulfill(order: Order) {
-    charge = billing.charge("not_an_order")
+    charge = billing.charge("not_an_order");
   }
 }
 "#,
@@ -20228,23 +20805,23 @@ program Shop(orders: Store<Order>) {
 /// verify [depth: N] on signature parses and overrides BMC bound.
 #[test]
 fn verify_depth_on_signature() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Counter { n: int = 0 }
+entity Counter { n: int = 0; }
 
 system S(counters: Store<Counter>) {
-  command tick() {
-    choose c: Counter where true { c.n' = c.n + 1 }
+  command tick() = {
+    choose c: Counter where true { c.n' = c.n + 1; }
   }
 }
 
 verify bounded_check [depth: 5] {
   assume {
-    store counters: Counter[0..2]
-    let s = S { counters: counters }
-    stutter
+    store counters: Counter[0..2];
+    let s = S { counters: counters };
+    stutter;
   }
-  assert always (all c: Counter | c.n >= 0)
+  assert always (all c: Counter | c.n >= 0);
 }
 ";
     let results = verify_source(src);
@@ -20263,7 +20840,7 @@ verify bounded_check [depth: 5] {
 #[test]
 fn verify_depth_parse() {
     use abide::ast::TopDecl;
-    let src = "verify v [depth: 10] { assert true }";
+    let src = "verify v [depth: 10] { assert true; }";
     let tokens = lex::lex(src).expect("lex");
     let mut parser = Parser::new(tokens);
     let prog = parser.parse_program().expect("parse");
@@ -20280,15 +20857,15 @@ fn verify_depth_parse() {
 #[test]
 fn system_pred_parses() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  pred payable(order: Order) = order in orders and order.status == 0
+  pred payable(order: Order) = order in orders and order.status == 0;
 
-  command charge(order: Order) requires order.status == 0 {
-    order.status' = 1
+  command charge(order: Order) when order.status == 0 = {
+    order.status' = 1;
   }
 }
 ",
@@ -20302,25 +20879,25 @@ system Billing(orders: Store<Order>) {
 /// system-local pred used in action guard resolves and verifies.
 #[test]
 fn system_pred_used_in_step_verifies() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  pred payable(order: Order) = order in orders and order.status == 0
+  pred payable(order: Order) = order in orders and order.status == 0;
 
-  command charge(order: Order) requires payable(order) {
-    order.status' = 1
+  command charge(order: Order) when payable(order) = {
+    order.status' = 1;
   }
 }
 
 verify v {
   assume {
-    store orders: Order[0..2]
-    let billing = Billing { orders: orders }
-    stutter
+    store orders: Order[0..2];
+    let billing = Billing { orders: orders };
+    stutter;
   }
-  assert always (all o: Order | o.status >= 0)
+  assert always (all o: Order | o.status >= 0);
 }
 ";
     let results = verify_source(src);
@@ -20338,27 +20915,27 @@ verify v {
 /// query calling a system-local pred resolves correctly.
 #[test]
 fn system_pred_called_from_query_verifies() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  pred payable(order: Order) = order in orders and order.status == 0
+  pred payable(order: Order) = order in orders and order.status == 0;
 
-  query has_payable() = exists o: Order in orders | payable(o)
+  query has_payable() = exists o: Order in orders | payable(o);
 
-  command charge(order: Order) requires payable(order) {
-    order.status' = 1
+  command charge(order: Order) when payable(order) = {
+    order.status' = 1;
   }
 }
 
 verify v {
   assume {
-    store orders: Order[0..2]
-    let billing = Billing { orders: orders }
-    stutter
+    store orders: Order[0..2];
+    let billing = Billing { orders: orders };
+    stutter;
   }
-  assert always (all o: Order | o.status >= 0)
+  assert always (all o: Order | o.status >= 0);
 }
 ";
     let results = verify_source(src);
@@ -20378,15 +20955,15 @@ verify v {
 #[test]
 fn system_pred_called_from_invariant_elaborates() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  pred non_negative(order: Order) = order.status >= 0
+  pred non_negative(order: Order) = order.status >= 0;
 
-  command charge(order: Order) requires order.status == 0 {
-    order.status' = 1
+  command charge(order: Order) when order.status == 0 = {
+    order.status' = 1;
   }
 
   invariant all_non_negative {
@@ -20404,18 +20981,18 @@ system Billing(orders: Store<Order>) {
 #[test]
 fn program_invariant_quantifier_entity_type_resolves_before_lowering() {
     let result = elaborate_source(
-        r"module T
+        r"module T;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) {
-    order.status' = 1
+  command charge(order: Order) = {
+    order.status' = 1;
   }
 }
 
 program Shop(orders: Store<Order>) {
-  let billing = Billing { orders: orders }
+  let billing = Billing { orders: orders };
 
   invariant orders_have_non_negative_status {
     all o: Order | o.status >= 0
@@ -20435,26 +21012,26 @@ program Shop(orders: Store<Order>) {
 /// one system-local pred calling another resolves correctly.
 #[test]
 fn system_pred_calling_another_pred_verifies() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  pred in_pool(order: Order) = order in orders
-  pred payable(order: Order) = in_pool(order) and order.status == 0
+  pred in_pool(order: Order) = order in orders;
+  pred payable(order: Order) = in_pool(order) and order.status == 0;
 
-  command charge(order: Order) requires payable(order) {
-    order.status' = 1
+  command charge(order: Order) when payable(order) = {
+    order.status' = 1;
   }
 }
 
 verify v {
   assume {
-    store orders: Order[0..2]
-    let billing = Billing { orders: orders }
-    stutter
+    store orders: Order[0..2];
+    let billing = Billing { orders: orders };
+    stutter;
   }
-  assert always (all o: Order | o.status >= 0)
+  assert always (all o: Order | o.status >= 0);
 }
 ";
     let results = verify_source(src);
@@ -20474,7 +21051,7 @@ verify v {
 /// parse `enum Option<T> = Some(T) | None`
 #[test]
 fn parse_generic_enum_declaration() {
-    let src = "enum Option<T> = Some(T) | None";
+    let src = "enum Option<T> = Some(T) | None;";
     let tokens = lex::lex(src).unwrap();
     let mut parser = Parser::new(tokens);
     let prog = parser.parse_program().unwrap();
@@ -20490,7 +21067,7 @@ fn parse_generic_enum_declaration() {
 /// parse `enum Result<T, E> = Ok(T) | Err(E)`
 #[test]
 fn parse_generic_enum_two_params() {
-    let src = "enum Result<T, E> = Ok(T) | Err(E)";
+    let src = "enum Result<T, E> = Ok(T) | Err(E);";
     let tokens = lex::lex(src).unwrap();
     let mut parser = Parser::new(tokens);
     let prog = parser.parse_program().unwrap();
@@ -20506,7 +21083,7 @@ fn parse_generic_enum_two_params() {
 /// non-generic enum still parses with empty type_params
 #[test]
 fn parse_non_generic_enum_has_empty_type_params() {
-    let src = "enum Status = Active | Inactive";
+    let src = "enum Status = Active | Inactive;";
     let tokens = lex::lex(src).unwrap();
     let mut parser = Parser::new(tokens);
     let prog = parser.parse_program().unwrap();
@@ -20521,13 +21098,13 @@ fn parse_non_generic_enum_has_empty_type_params() {
 #[test]
 fn generic_enum_in_entity_field_elaborates() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
 entity Order {
-  status: int = 0
-  result: Option<int> = @None
+  status: int = 0;
+  result: Option<int> = @None;
 }
 ",
     );
@@ -20541,17 +21118,17 @@ entity Order {
 #[test]
 fn generic_enum_as_command_return_type_elaborates() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
 entity Order {
-  status: int = 0
+  status: int = 0;
 }
 
 system Billing(orders: Store<Order>) {
-  command check(order: Order) -> Option<int> requires order.status == 0 {
-    return @Some(order.status)
+  command check(order: Order) -> Option<int> when order.status == 0 = {
+    return @Some(order.status);
   }
 }
 ",
@@ -20566,18 +21143,18 @@ system Billing(orders: Store<Order>) {
 #[test]
 fn generic_enum_result_elaborates() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Result<T, E> = Ok(T) | Err(E)
+enum Result<T, E> = Ok(T) | Err(E);
 
 entity Order {
-  status: int = 0
+  status: int = 0;
 }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) -> Result<int, int> requires order.status == 0 {
-    order.status' = 1
-    return @Ok(1)
+  command charge(order: Order) -> Result<int, int> when order.status == 0 = {
+    order.status' = 1;
+    return @Ok(1);
   }
 }
 ",
@@ -20592,28 +21169,28 @@ system Billing(orders: Store<Order>) {
 #[test]
 fn generic_enum_lowers_to_ir() {
     use std::io::Write;
-    let src = r"module T
+    let src = r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
 entity Order {
-  status: int = 0
-  result: Option<int> = @None
+  status: int = 0;
+  result: Option<int> = @None;
 }
 
 system Billing(orders: Store<Order>) {
-  command check(order: Order) requires order.status == 0 {
-    order.status' = 1
+  command check(order: Order) when order.status == 0 = {
+    order.status' = 1;
   }
 }
 
 verify v {
   assume {
-    store orders: Order[0..2]
-    let billing = Billing { orders: orders }
-    stutter
+    store orders: Order[0..2];
+    let billing = Billing { orders: orders };
+    stutter;
   }
-  assert always (all o: Order | o.status >= 0)
+  assert always (all o: Order | o.status >= 0);
 }
 ";
     let dir = tempfile::tempdir().expect("tempdir");
@@ -20635,28 +21212,28 @@ verify v {
 /// generic enum field used in verification — full pipeline
 #[test]
 fn generic_enum_field_verifies() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
 entity Order {
-  status: int = 0
-  result: Option<int> = @None
+  status: int = 0;
+  result: Option<int> = @None;
 }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) requires order.status == 0 {
-    order.status' = 1
+  command charge(order: Order) when order.status == 0 = {
+    order.status' = 1;
   }
 }
 
 verify v {
   assume {
-    store orders: Order[0..2]
-    let billing = Billing { orders: orders }
-    stutter
+    store orders: Order[0..2];
+    let billing = Billing { orders: orders };
+    stutter;
   }
-  assert always (all o: Order | o.status >= 0)
+  assert always (all o: Order | o.status >= 0);
 }
 ";
     let results = verify_source(src);
@@ -20675,13 +21252,13 @@ verify v {
 #[test]
 fn generic_enum_wrong_arity_rejected() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
 entity Order {
-  status: int = 0
-  result: Option<int, int> = @None
+  status: int = 0;
+  result: Option<int, int> = @None;
 }
 ",
     );
@@ -20695,12 +21272,12 @@ entity Order {
 #[test]
 fn non_generic_type_with_args_rejected() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Status = Active | Inactive
+enum Status = Active | Inactive;
 
 entity Order {
-  status: Status<int> = @Active
+  status: Status<int> = @Active;
 }
 ",
     );
@@ -20716,13 +21293,13 @@ entity Order {
 #[test]
 fn generic_enum_multiple_instantiations_elaborate() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
 entity Order {
-  a: Option<int> = @None
-  b: Option<bool> = @None
+  a: Option<int> = @None;
+  b: Option<bool> = @None;
 }
 ",
     );
@@ -20736,12 +21313,12 @@ entity Order {
 #[test]
 fn generic_enum_with_map_arg_elaborates() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
 entity Order {
-  data: Option<Map<int, int>> = @None
+  data: Option<Map<int, int>> = @None;
 }
 ",
     );
@@ -20755,17 +21332,17 @@ entity Order {
 #[test]
 fn generic_enum_wrong_arity_in_system_field_rejected() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  state: Option<int, int> = @None
+  state: Option<int, int> = @None;
 
-  command charge(order: Order) requires order.status == 0 {
-    order.status' = 1
+  command charge(order: Order) when order.status == 0 = {
+    order.status' = 1;
   }
 }
 ",
@@ -20780,16 +21357,16 @@ system Billing(orders: Store<Order>) {
 #[test]
 fn generic_enum_wrong_arity_in_command_return_rejected() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Result<T, E> = Ok(T) | Err(E)
+enum Result<T, E> = Ok(T) | Err(E);
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) -> Result<int> requires order.status == 0 {
-    order.status' = 1
-    return @Ok(1)
+  command charge(order: Order) -> Result<int> when order.status == 0 = {
+    order.status' = 1;
+    return @Ok(1);
   }
 }
 ",
@@ -20804,11 +21381,11 @@ system Billing(orders: Store<Order>) {
 #[test]
 fn non_generic_in_entity_field_rejected() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Status = Active | Inactive
+enum Status = Active | Inactive;
 
-entity Order { status: Status<int> = @Active }
+entity Order { status: Status<int> = @Active; }
 ",
     );
     assert!(
@@ -20821,13 +21398,13 @@ entity Order { status: Status<int> = @Active }
 #[test]
 fn generic_enum_wrong_arity_in_entity_field_rejected() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
 entity Order {
-  status: int = 0
-  result: Option<int, bool> = @None
+  status: int = 0;
+  result: Option<int, bool> = @None;
 }
 ",
     );
@@ -20842,14 +21419,14 @@ entity Order {
 #[test]
 fn generic_enum_wrong_arity_in_step_param_rejected() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  command check(opt: Option<int, bool>) requires true { }
+  command check(opt: Option<int, bool>) when true = { }
 }
 ",
     );
@@ -20863,17 +21440,17 @@ system Billing(orders: Store<Order>) {
 #[test]
 fn generic_enum_wrong_arity_in_system_pred_rejected() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  pred check(x: Option<int, int>) = true
+  pred check(x: Option<int, int>) = true;
 
-  command charge(order: Order) requires order.status == 0 {
-    order.status' = 1
+  command charge(order: Order) when order.status == 0 = {
+    order.status' = 1;
   }
 }
 ",
@@ -20888,11 +21465,11 @@ system Billing(orders: Store<Order>) {
 #[test]
 fn non_generic_in_fn_param_rejected() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Status = Active | Inactive
+enum Status = Active | Inactive;
 
-fn check(x: Status<int>): bool = true
+fn check(x: Status<int>): bool = true;
 ",
     );
     assert!(
@@ -20907,29 +21484,29 @@ fn check(x: Status<int>): bool = true
 #[test]
 fn nested_generic_in_variant_payload_lowers() {
     use std::io::Write;
-    let src = r"module T
+    let src = r"module T;
 
-enum Option<T> = Some(T) | None
-enum Box<T> = Wrap(Option<T>) | Empty
+enum Option<T> = Some(T) | None;
+enum Box<T> = Wrap(Option<T>) | Empty;
 
 entity Order {
-  status: int = 0
-  data: Box<int> = @Empty
+  status: int = 0;
+  data: Box<int> = @Empty;
 }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) requires order.status == 0 {
-    order.status' = 1
+  command charge(order: Order) when order.status == 0 = {
+    order.status' = 1;
   }
 }
 
 verify v {
   assume {
-    store orders: Order[0..2]
-    let billing = Billing { orders: orders }
-    stutter
+    store orders: Order[0..2];
+    let billing = Billing { orders: orders };
+    stutter;
   }
-  assert always (all o: Order | o.status >= 0)
+  assert always (all o: Order | o.status >= 0);
 }
 ";
     let dir = tempfile::tempdir().expect("tempdir");
@@ -20970,25 +21547,25 @@ verify v {
 #[test]
 fn generic_enum_nested_in_newtype_inner_lowers() {
     use std::io::Write;
-    let src = r"module T
+    let src = r"module T;
 
-enum Option<T> = Some(T) | None
-type MaybeInt(Option<int>)
+enum Option<T> = Some(T) | None;
+type MaybeInt(Option<int>);
 
 entity Holder {
-  id: identity
-  wrapped: MaybeInt
+  id: identity;
+  wrapped: MaybeInt;
 }
 
 system Registry(holders: Store<Holder>) { }
 
 verify v {
   assume {
-    store holders: Holder[0..1]
-    let registry = Registry { holders: holders }
-    stutter
+    store holders: Holder[0..1];
+    let registry = Registry { holders: holders };
+    stutter;
   }
-  assert always true
+  assert always true;
 }
 ";
     let dir = tempfile::tempdir().expect("tempdir");
@@ -21011,25 +21588,25 @@ verify v {
 #[test]
 fn generic_enum_nested_in_relation_type_lowers() {
     use std::io::Write;
-    let src = r"module T
+    let src = r"module T;
 
-enum Option<T> = Some(T) | None
-type MaybeEdges = Rel<Option<int>, int>
+enum Option<T> = Some(T) | None;
+type MaybeEdges = Rel<Option<int>, int>;
 
 entity Graph {
-  id: identity
-  edges: MaybeEdges
+  id: identity;
+  edges: MaybeEdges;
 }
 
 system Registry(graphs: Store<Graph>) { }
 
 verify v {
   assume {
-    store graphs: Graph[0..1]
-    let registry = Registry { graphs: graphs }
-    stutter
+    store graphs: Graph[0..1];
+    let registry = Registry { graphs: graphs };
+    stutter;
   }
-  assert always true
+  assert always true;
 }
 ";
     let dir = tempfile::tempdir().expect("tempdir");
@@ -21050,10 +21627,10 @@ verify v {
 #[test]
 fn generic_enum_wrong_arity_in_relation_alias_rejected() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Option<T> = Some(T) | None
-type BadEdges = Rel<Option<int, bool>, int>
+enum Option<T> = Some(T) | None;
+type BadEdges = Rel<Option<int, bool>, int>;
 ",
     );
 
@@ -21073,13 +21650,13 @@ type BadEdges = Rel<Option<int, bool>, int>
 #[test]
 fn nested_generic_elaborates_cleanly() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Option<T> = Some(T) | None
-enum Box<T> = Wrap(Option<T>) | Empty
+enum Option<T> = Some(T) | None;
+enum Box<T> = Wrap(Option<T>) | Empty;
 
 entity Order {
-  data: Box<int> = @Empty
+  data: Box<int> = @Empty;
 }
 ",
     );
@@ -21093,13 +21670,13 @@ entity Order {
 #[test]
 fn generic_enum_wrong_arity_in_let_binding_rejected() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
 fn check(): bool =
   let x: Option<int, bool> = @None
-  in true
+  in true;
 ",
     );
     assert!(
@@ -21112,12 +21689,12 @@ fn check(): bool =
 #[test]
 fn generic_enum_wrong_arity_in_var_decl_rejected() {
     let errors = elab_errors(
-        r"module T
+        r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
 fn check(): bool {
-  var x: Option<int, bool> = @None
+  var x: Option<int, bool> = @None;
   true
 }
 ",
@@ -21131,13 +21708,13 @@ fn check(): bool {
 #[test]
 fn typed_let_initializer_infers_generic_constructor_from_annotation() {
     let program = parse_source(
-        r"module T
+        r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
 fn check(): bool =
   let x: Option<int> = @None
-  in true
+  in true;
 ",
     );
     let (result, errors) = elab::elaborate(&program);
@@ -21168,12 +21745,12 @@ fn check(): bool =
 #[test]
 fn typed_var_initializer_infers_generic_constructor_from_annotation() {
     let program = parse_source(
-        r"module T
+        r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
 fn check(): bool {
-  var x: Option<int> = @None
+  var x: Option<int> = @None;
   true
 }
 ",
@@ -21205,13 +21782,13 @@ fn check(): bool {
 #[test]
 fn typed_tuple_initializer_propagates_expected_constructor_types() {
     let program = parse_source(
-        r"module T
+        r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
 fn check(): bool =
   let pair: (Option<int>, Option<bool>) = (@None, @None)
-  in true
+  in true;
 ",
     );
     let (result, errors) = elab::elaborate(&program);
@@ -21247,21 +21824,21 @@ fn check(): bool =
 #[test]
 fn typed_collection_initializers_propagate_expected_constructor_types() {
     let program = parse_source(
-        r"module T
+        r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
 fn set_check(): bool =
   let xs: Set<Option<int>> = Set(@None)
-  in true
+  in true;
 
 fn seq_check(): bool =
   let ys: Seq<Option<bool>> = Seq(@None)
-  in true
+  in true;
 
 fn map_check(): bool =
   let lookup: Map<Option<int>, Option<bool>> = Map(@None, @None)
-  in true
+  in true;
 ",
     );
     let (result, errors) = elab::elaborate(&program);
@@ -21332,13 +21909,13 @@ fn map_check(): bool =
 #[test]
 fn typed_constructor_call_initializer_propagates_expected_payload_type() {
     let program = parse_source(
-        r"module T
+        r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
 fn check(): bool =
   let nested: Option<Option<int>> = @Some(@None)
-  in true
+  in true;
 ",
     );
     let (result, errors) = elab::elaborate(&program);
@@ -21369,13 +21946,13 @@ fn check(): bool =
 #[test]
 fn typed_qualified_constructor_call_initializer_propagates_payload_type() {
     let program = parse_source(
-        r"module T
+        r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
 fn check(): bool =
   let nested: Option<Option<int>> = @Option::Some(@Option::None)
-  in true
+  in true;
 ",
     );
     let (result, errors) = elab::elaborate(&program);
@@ -21410,13 +21987,13 @@ fn check(): bool =
 #[test]
 fn typed_if_initializer_propagates_expected_constructor_types() {
     let program = parse_source(
-        r"module T
+        r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
 fn check(flag: bool): bool =
   let selected: Option<int> = if flag { @None } else { @Some(1) }
-  in true
+  in true;
 ",
     );
     let (result, errors) = elab::elaborate(&program);
@@ -21463,29 +22040,29 @@ fn check(flag: bool): bool =
 #[test]
 fn generic_enum_multi_instantiation_defaults_lower_correctly() {
     use std::io::Write;
-    let src = r"module T
+    let src = r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
 entity Order {
-  a: Option<int> = @None
-  b: Option<bool> = @None
-  status: int = 0
+  a: Option<int> = @None;
+  b: Option<bool> = @None;
+  status: int = 0;
 }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) requires order.status == 0 {
-    order.status' = 1
+  command charge(order: Order) when order.status == 0 = {
+    order.status' = 1;
   }
 }
 
 verify v {
   assume {
-    store orders: Order[0..2]
-    let billing = Billing { orders: orders }
-    stutter
+    store orders: Order[0..2];
+    let billing = Billing { orders: orders };
+    stutter;
   }
-  assert always (all o: Order | o.status >= 0)
+  assert always (all o: Order | o.status >= 0);
 }
 ";
     let dir = tempfile::tempdir().expect("tempdir");
@@ -21520,29 +22097,29 @@ verify v {
 
 #[test]
 fn generic_enum_defaults_apply_to_lower_bound_store_members() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
 entity Order {
-  maybe_id: Option<int> = @None
-  maybe_flag: Option<bool> = @None
+  maybe_id: Option<int> = @None;
+  maybe_flag: Option<bool> = @None;
 }
 
 system Registry(orders: Store<Order>) {}
 
 verify seeded_generic_defaults {
   assume {
-    store orders: Order[1]
-    let registry = Registry { orders: orders }
-    stutter
+    store orders: Order[1];
+    let registry = Registry { orders: orders };
+    stutter;
   }
 
   assert always (
     all o: Order in orders |
       o.maybe_id == @Option::None
         and o.maybe_flag == @Option::None
-  )
+  );
 }
 ";
     let results = verify_source(src);
@@ -21559,29 +22136,29 @@ verify seeded_generic_defaults {
 
 #[test]
 fn generic_enum_defaults_infer_unqualified_none_in_property_comparisons() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Option<T> = Some(T) | None
+enum Option<T> = Some(T) | None;
 
 entity Order {
-  maybe_id: Option<int> = @None
-  maybe_flag: Option<bool> = @None
+  maybe_id: Option<int> = @None;
+  maybe_flag: Option<bool> = @None;
 }
 
 system Registry(orders: Store<Order>) {}
 
 verify seeded_generic_defaults_unqualified {
   assume {
-    store orders: Order[1]
-    let registry = Registry { orders: orders }
-    stutter
+    store orders: Order[1];
+    let registry = Registry { orders: orders };
+    stutter;
   }
 
   assert always (
     all o: Order in orders |
       o.maybe_id == @None
         and o.maybe_flag == @None
-  )
+  );
 }
 ";
     let results = verify_source(src);
@@ -21599,26 +22176,26 @@ verify seeded_generic_defaults_unqualified {
 #[test]
 fn generic_enum_distinguishes_nominal_newtype_arguments() {
     use std::io::Write;
-    let src = r"module T
+    let src = r"module T;
 
-enum Box<T> = Full(T) | Empty
-type UserId(string)
-type OrderId(string)
+enum Box<T> = Full(T) | Empty;
+type UserId(string);
+type OrderId(string);
 
 entity Pair {
-  user: Box<UserId> = @Empty
-  order: Box<OrderId> = @Empty
+  user: Box<UserId> = @Empty;
+  order: Box<OrderId> = @Empty;
 }
 
 system Registry(pairs: Store<Pair>) { }
 
 verify v {
   assume {
-    store pairs: Pair[0..1]
-    let registry = Registry { pairs: pairs }
-    stutter
+    store pairs: Pair[0..1];
+    let registry = Registry { pairs: pairs };
+    stutter;
   }
-  assert always true
+  assert always true;
 }
 ";
     let dir = tempfile::tempdir().expect("tempdir");
@@ -21650,28 +22227,28 @@ verify v {
 /// assumption during proof.
 #[test]
 fn theorem_by_lemma_injects_conclusion() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Counter { value: int = 0 }
+entity Counter { value: int = 0; }
 
 system Inc(counters: Store<Counter>) {
-  command inc(c: Counter) requires c.value >= 0 {
-    c.value' = c.value + 1
+  command inc(c: Counter) when c.value >= 0 = {
+    c.value' = c.value + 1;
   }
 }
 
 lemma non_negative {
-  all c: Counter | c.value >= 0
+  all c: Counter | c.value >= 0;
 }
 
 theorem bounded for Inc {
   assume {
-    store counters: Counter[0..3]
-    let inc = Inc { counters: counters }
-    stutter
+    store counters: Counter[0..3];
+    let inc = Inc { counters: counters };
+    stutter;
   }
-  by non_negative
-  show always (all c: Counter | c.value >= 0)
+  by non_negative;
+  show always (all c: Counter | c.value >= 0);
 }
 ";
     let results = verify_source(src);
@@ -21687,23 +22264,23 @@ theorem bounded for Inc {
 /// without `by L`, the same directly-inductive theorem still proves.
 #[test]
 fn theorem_without_by_lemma_still_works_when_inductive() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Counter { value: int = 0 }
+entity Counter { value: int = 0; }
 
 system Inc(counters: Store<Counter>) {
-  command inc(c: Counter) requires c.value >= 0 {
-    c.value' = c.value + 1
+  command inc(c: Counter) when c.value >= 0 = {
+    c.value' = c.value + 1;
   }
 }
 
 theorem bounded for Inc {
   assume {
-    store counters: Counter[0..3]
-    let inc = Inc { counters: counters }
-    stutter
+    store counters: Counter[0..3];
+    let inc = Inc { counters: counters };
+    stutter;
   }
-  show always (all c: Counter | c.value >= 0)
+  show always (all c: Counter | c.value >= 0);
 }
 ";
     let results = verify_source(src);
@@ -21719,10 +22296,10 @@ theorem bounded for Inc {
 /// lemma with pure (non-entity) body is proved independently.
 #[test]
 fn lemma_proved_independently() {
-    let src = r"module T
+    let src = r"module T;
 
 lemma tautology {
-  true implies true
+  true implies true;
 }
 ";
     let results = verify_source(src);
@@ -21738,20 +22315,20 @@ lemma tautology {
 /// theorem verdict carries assumption list with stutter
 #[test]
 fn theorem_verdict_includes_stutter_assumption() {
-    let src = r"module T
-entity Order { status: int = 0 }
+    let src = r"module T;
+entity Order { status: int = 0; }
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) requires order.status == 0 {
-    order.status' = 1
+  command charge(order: Order) when order.status == 0 = {
+    order.status' = 1;
   }
 }
 theorem safe for Billing {
   assume {
-    store orders: Order[0..3]
-    let billing = Billing { orders: orders }
-    stutter
+    store orders: Order[0..3];
+    let billing = Billing { orders: orders };
+    stutter;
   }
-  show always (all o: Order | o.status >= 0)
+  show always (all o: Order | o.status >= 0);
 }
 ";
     let results = verify_source(src);
@@ -21778,20 +22355,20 @@ theorem safe for Billing {
 /// theorem verdict Display includes stutter in annotation
 #[test]
 fn verdict_display_includes_stutter() {
-    let src = r"module T
-entity Order { status: int = 0 }
+    let src = r"module T;
+entity Order { status: int = 0; }
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) requires order.status == 0 {
-    order.status' = 1
+  command charge(order: Order) when order.status == 0 = {
+    order.status' = 1;
   }
 }
 theorem safe for Billing {
   assume {
-    store orders: Order[0..3]
-    let billing = Billing { orders: orders }
-    stutter
+    store orders: Order[0..3];
+    let billing = Billing { orders: orders };
+    stutter;
   }
-  show always (all o: Order | o.status >= 0)
+  show always (all o: Order | o.status >= 0);
 }
 ";
     let results = verify_source(src);
@@ -21808,23 +22385,23 @@ theorem safe for Billing {
 /// verify block with stutter only — no fairness in display
 #[test]
 fn verdict_display_stutter_only_no_fairness() {
-    let src = r"module T
+    let src = r"module T;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) requires order.status == 0 {
-    order.status' = 1
+  command charge(order: Order) when order.status == 0 = {
+    order.status' = 1;
   }
 }
 
 verify v {
   assume {
-    store orders: Order[0..2]
-    let billing = Billing { orders: orders }
-    stutter
+    store orders: Order[0..2];
+    let billing = Billing { orders: orders };
+    stutter;
   }
-  assert always (all o: Order | o.status >= 0)
+  assert always (all o: Order | o.status >= 0);
 }
 ";
     let results = verify_source(src);
@@ -21849,25 +22426,25 @@ verify v {
 /// axiom name appears in verdict display
 #[test]
 fn verdict_display_includes_axiom() {
-    let src = r"module T
+    let src = r"module T;
 
-axiom truth = true
+axiom truth = true;
 
-entity Order { status: int = 0 }
+entity Order { status: int = 0; }
 
 system Billing(orders: Store<Order>) {
-  command charge(order: Order) requires order.status == 0 {
-    order.status' = 1
+  command charge(order: Order) when order.status == 0 = {
+    order.status' = 1;
   }
 }
 
 verify v {
   assume {
-    store orders: Order[0..2]
-    let billing = Billing { orders: orders }
-    stutter
+    store orders: Order[0..2];
+    let billing = Billing { orders: orders };
+    stutter;
   }
-  assert always (all o: Order | o.status >= 0)
+  assert always (all o: Order | o.status >= 0);
 }
 ";
     let results = verify_source(src);
@@ -21926,13 +22503,25 @@ fn deadlock_display_includes_step_and_diagnostics() {
     let file = dir.path().join("deadlock_diag2.ab");
     std::fs::write(
         &file,
-        "module T\n\n\
-         entity Sig {\n  flag: bool = false\n}\n\n\
-         system S(sigs: Store<Sig>) {\n  \
-         command impossible() requires false { create Sig {} }\n}\n\n\
-         verify dl {\n  assume {\n    store es: Sig[0..3]\n    \
-         let s = S { sigs: es }\n    no stutter\n  }\n  \
-         assert always all s: Sig | s.flag == false\n}\n",
+        r"module T;
+
+entity Sig {
+  flag: bool = false;
+}
+
+system S(sigs: Store<Sig>) {
+  command impossible() when false = { create Sig {} }
+}
+
+verify dl {
+  assume {
+    store es: Sig[0..3];
+    let s = S { sigs: es };
+    no stutter;
+  }
+  assert always all s: Sig | s.flag == false;
+}
+",
     )
     .unwrap();
 
@@ -21971,15 +22560,28 @@ fn deadlock_event_diagnostics() {
     let file = dir.path().join("deadlock_diag.ab");
     std::fs::write(
         &file,
-        "module T\n\n\
-         enum St = A | B\n\n\
-         entity E {\n  s: St = @A\n  \
-         action go() requires s == @B { s' = @A }\n}\n\n\
-         system S(es: Store<E>) {\n  \
-         command go() { choose e: E where e.s == @B { e.go() } }\n}\n\n\
-         verify deadlocks_at_init {\n  assume {\n    store es: E[0..2]\n    \
-         let s = S { es: es }\n    no stutter\n  }\n  \
-         assert eventually true\n}\n",
+        r"module T;
+
+enum St = A | B;
+
+entity E {
+  s: St = @A;
+  action go() when s == @B = { s' = @A; }
+}
+
+system S(es: Store<E>) {
+  command go() = { choose e: E where e.s == @B { e.go(); } }
+}
+
+verify deadlocks_at_init {
+  assume {
+    store es: E[0..2];
+    let s = S { es: es };
+    no stutter;
+  }
+  assert eventually true;
+}
+",
     )
     .unwrap();
 
@@ -22017,14 +22619,28 @@ fn newtype_declaration_and_constructor() {
     let file = dir.path().join("newtype.ab");
     std::fs::write(
         &file,
-        "module T\n\n\
-         type UserId(string)\n\n\
-         entity User {\n  id: UserId = UserId(\"\")\n  name: string = \"\"\n}\n\n\
-         system S(users: Store<User>) {\n  \
-         command signup() { create User {} }\n}\n\n\
-         verify v {\n  assume {\n    store us: User[0..2]\n    \
-         let s = S { users: us }\n    stutter\n  }\n  \
-         assert always (all u: User | u.id == UserId(\"\"))\n}\n",
+        r#"module T;
+
+type UserId(string);
+
+entity User {
+  id: UserId = UserId("");
+  name: string = "";
+}
+
+system S(users: Store<User>) {
+  command signup() = { create User {} }
+}
+
+verify v {
+  assume {
+    store us: User[0..2];
+    let s = S { users: us };
+    stutter;
+  }
+  assert always (all u: User | u.id == UserId(""));
+}
+"#,
     )
     .unwrap();
 
@@ -22047,14 +22663,24 @@ fn newtype_in_function_body() {
     let file = dir.path().join("newtype_fn.ab");
     std::fs::write(
         &file,
-        "module T\n\n\
-         type UserId(string)\n\n\
-         fn make_id(s: string): UserId { UserId(s) }\n\n\
-         entity E { x: int = 0 }\n\
-         system S(es: Store<E>) {}\n\n\
-         verify v {\n  assume {\n    store es: E[0..1]\n    \
-         let s = S { es: es }\n    stutter\n  }\n  \
-         assert always make_id(\"a\") == make_id(\"a\")\n}\n",
+        r#"module T;
+
+type UserId(string);
+
+fn make_id(s: string): UserId { UserId(s) }
+
+entity E { x: int = 0; }
+system S(es: Store<E>) {}
+
+verify v {
+  assume {
+    store es: E[0..1];
+    let s = S { es: es };
+    stutter;
+  }
+  assert always make_id("a") == make_id("a");
+}
+"#,
     )
     .unwrap();
 
@@ -22079,14 +22705,29 @@ fn create_in_store_syntax() {
     let file = dir.path().join("create_in.ab");
     std::fs::write(
         &file,
-        "module T\n\n\
-         entity User {\n  name: string = \"\"\n}\n\n\
-         system S(users: Store<User>) {\n  \
-         command signup() {\n    \
-         create User in users {\n      name = \"alice\"\n    }\n  }\n}\n\n\
-         verify v {\n  assume {\n    store us: User[0..2]\n    \
-         let s = S { users: us }\n    stutter\n  }\n  \
-         assert always true\n}\n",
+        r#"module T;
+
+entity User {
+  name: string = "";
+}
+
+system S(users: Store<User>) {
+  command signup() = {
+    create User in users {
+      name = "alice";
+    }
+  }
+}
+
+verify v {
+  assume {
+    store us: User[0..2];
+    let s = S { users: us };
+    stutter;
+  }
+  assert always true;
+}
+"#,
     )
     .unwrap();
 
@@ -22111,13 +22752,25 @@ fn named_refinement_type_parameter() {
     let file = dir.path().join("named_refine.ab");
     std::fs::write(
         &file,
-        "module T\n\n\
-         type Positive = x: int{x > 0}\n\n\
-         entity E {\n  val: Positive = 1\n}\n\n\
-         system S(es: Store<E>) {}\n\n\
-         verify v {\n  assume {\n    store es: E[0..2]\n    \
-         let s = S { es: es }\n    stutter\n  }\n  \
-         assert always (all e: E | e.val > 0)\n}\n",
+        r"module T;
+
+type Positive = x: int{x > 0};
+
+entity E {
+  val: Positive = 1;
+}
+
+system S(es: Store<E>) {}
+
+verify v {
+  assume {
+    store es: E[0..2];
+    let s = S { es: es };
+    stutter;
+  }
+  assert always (all e: E | e.val > 0);
+}
+",
     )
     .unwrap();
 
@@ -22137,9 +22790,9 @@ fn named_refinement_type_parameter() {
 /// are nested under expression forms such as `if`.
 #[test]
 fn named_refinement_nested_if_predicate_is_enforced_at_call_site() {
-    let src = r"module T
+    let src = r"module T;
 
-type PositiveIf = x: int{if x > 0 { true } else { false }}
+type PositiveIf = x: int{if x > 0 { true } else { false }};
 
 fn consume_positive(n: PositiveIf): int
   ensures result == 0
@@ -22186,24 +22839,24 @@ fn call_bad(x: int): int
 
 #[test]
 fn extern_crosscall_requires_declared_dep() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
 extern Stripe {
-  command charge(order_id: int) -> Outcome
+  command charge(order_id: int) -> Outcome;
   may charge {
-    return @ok
+    return @ok;
   }
 }
 
 entity Order {
-  id: int = 0
+  id: int = 0;
 }
 
 system Billing(orders: Store<Order>) {
-  command submit(order: Order) {
-    Stripe::charge(order.id)
+  command submit(order: Order) = {
+    Stripe::charge(order.id);
   }
 }
 ";
@@ -22219,14 +22872,14 @@ system Billing(orders: Store<Order>) {
 
 #[test]
 fn dep_unknown_extern_diagnostic_explains_validation_only_semantics() {
-    let src = r"module T
+    let src = r"module T;
 
 entity Order {
-  id: int = 0
+  id: int = 0;
 }
 
 system Billing(orders: Store<Order>) {
-  dep Stripe
+  dep Stripe;
 }
 ";
 
@@ -22246,12 +22899,12 @@ system Billing(orders: Store<Order>) {
 
 #[test]
 fn extern_command_requires_may_block() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
 extern Stripe {
-  command charge(order_id: int) -> Outcome
+  command charge(order_id: int) -> Outcome;
 }
 ";
 
@@ -22266,14 +22919,14 @@ extern Stripe {
 
 #[test]
 fn extern_may_return_must_match_command_type() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
 extern Stripe {
-  command charge(order_id: int) -> Outcome
+  command charge(order_id: int) -> Outcome;
   may charge {
-    return 1
+    return 1;
   }
 }
 ";
@@ -22289,43 +22942,43 @@ extern Stripe {
 
 #[test]
 fn scene_with_extern_crosscall_and_choose_return_passes() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok(int) | err
+enum Outcome = ok(int) | err;
 
 extern Stripe {
-  command charge(order_id: int) -> Outcome
+  command charge(order_id: int) -> Outcome;
   may charge {
-    return @ok(choose id: int where id > 0 and $ > 0)
-    return @err
+    return @ok(choose id: int where id > 0 and $ > 0);
+    return @err;
   }
 }
 
 entity Marker {
-  id: int = 0
+  id: int = 0;
 }
 
 system Billing(markers: Store<Marker>) {
-  dep Stripe
+  dep Stripe;
 
-  charged: bool = false
+  charged: bool = false;
 
-  command submit() {
-    Stripe::charge(1)
-    charged' = true
+  command submit() = {
+    Stripe::charge(1);
+    charged' = true;
   }
 }
 
 scene submit_calls_extern {
   given {
-    store ms: Marker[0..1]
-    let billing = Billing { markers: ms }
+    store ms: Marker[0..1];
+    let billing = Billing { markers: ms };
   }
   when {
-    let submit = billing.submit()
+    let submit = billing.submit();
   }
   then {
-    assert true
+    assert true;
   }
 }
 ";
@@ -22343,39 +22996,39 @@ scene submit_calls_extern {
 
 #[test]
 fn macro_step_let_call_binds_system_command_result() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok { value: int } | err
+enum Outcome = ok { value: int } | err;
 
 entity Marker {
-  id: int = 0
+  id: int = 0;
 }
 
 system Provider {
-  command charge(x: int) -> Outcome {
-    return @ok { value: x }
+  command charge(x: int) -> Outcome = {
+    return @ok { value: x };
   }
 }
 
 system Billing(markers: Store<Marker>) {
-  charged: bool = false
+  charged: bool = false;
 
-  command submit() {
-    let result = Provider::charge(1)
+  command submit() = {
+    let result = Provider::charge(1);
     match result {
-      ok { value: id } => { charged' = id == 1 }
-      err => { charged' = false }
+      ok { value: id } => { charged' = id == 1; }
+      err => { charged' = false; }
     }
   }
 }
 
 verify submit_binds_result {
   assume {
-    store ms: Marker[0..1]
-    let billing = Billing { markers: ms }
-    stutter
+    store ms: Marker[0..1];
+    let billing = Billing { markers: ms };
+    stutter;
   }
-  assert always true
+  assert always true;
 }
 ";
 
@@ -22396,31 +23049,31 @@ verify submit_binds_result {
 
 #[test]
 fn macro_step_fairness_enabledness_handles_let_call_match() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
 entity Marker {
-  id: int = 0
+  id: int = 0;
 
-  action mark() {
-    id' = 1
+  action mark() = {
+    id' = 1;
   }
 }
 
 system Provider {
-  command charge() -> Outcome {
-    return @ok
+  command charge() -> Outcome = {
+    return @ok;
   }
 }
 
 system Billing(markers: Store<Marker>) {
-  command submit() {
-    let result = Provider::charge()
+  command submit() = {
+    let result = Provider::charge();
     match result {
       ok => {
         choose marker: Marker where true {
-          marker.mark()
+          marker.mark();
         }
       }
       err => { }
@@ -22430,12 +23083,12 @@ system Billing(markers: Store<Marker>) {
 
 verify submit_eventually_charges {
   assume {
-    store ms: Marker[1..1]
-    let billing = Billing { markers: ms }
-    stutter
-    fair Billing::submit
+    store ms: Marker[1..1];
+    let billing = Billing { markers: ms };
+    stutter;
+    fair Billing::submit;
   }
-  assert eventually false
+  assert eventually false;
 }
 ";
 
@@ -22452,36 +23105,36 @@ verify submit_eventually_charges {
 
 #[test]
 fn macro_step_direct_match_on_crosscall_updates_state() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
 entity Marker {
-  id: int = 0
+  id: int = 0;
 }
 
 system Provider {
-  command charge() -> Outcome { return @ok }
+  command charge() -> Outcome = { return @ok; }
 }
 
 system Billing(markers: Store<Marker>) {
-  charged: bool = false
+  charged: bool = false;
 
-  command submit() {
+  command submit() = {
     match Provider::charge() {
-      ok => { charged' = true }
-      err => { charged' = false }
+      ok => { charged' = true; }
+      err => { charged' = false; }
     }
   }
 }
 
 verify submit_matches_crosscall {
   assume {
-    store ms: Marker[0..1]
-    let billing = Billing { markers: ms }
-    stutter
+    store ms: Marker[0..1];
+    let billing = Billing { markers: ms };
+    stutter;
   }
-  assert always true
+  assert always true;
 }
 ";
 
@@ -22502,36 +23155,36 @@ verify submit_matches_crosscall {
 
 #[test]
 fn macro_step_direct_match_rejects_empty_brace_unit_patterns() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
 entity Marker {
-  id: int = 0
+  id: int = 0;
 }
 
 system Provider {
-  command charge() -> Outcome { return @ok }
+  command charge() -> Outcome = { return @ok; }
 }
 
 system Billing(markers: Store<Marker>) {
-  charged: bool = false
+  charged: bool = false;
 
-  command submit() {
+  command submit() = {
     match Provider::charge() {
-      ok {} => { charged' = true }
-      err {} => { charged' = false }
+      ok {} => { charged' = true; }
+      err {} => { charged' = false; }
     }
   }
 }
 
 verify submit_matches_empty_brace_unit_patterns {
   assume {
-    store ms: Marker[0..1]
-    let billing = Billing { markers: ms }
-    stutter
+    store ms: Marker[0..1];
+    let billing = Billing { markers: ms };
+    stutter;
   }
-  assert always true
+  assert always true;
 }
 ";
 
@@ -22546,39 +23199,39 @@ verify submit_matches_empty_brace_unit_patterns {
 
 #[test]
 fn macro_step_inline_command_clause_binds_crosscall_result() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok { value: int } | err
+enum Outcome = ok { value: int } | err;
 
 entity Marker {
-  id: int = 0
+  id: int = 0;
 }
 
 system Provider {
-  command charge(x: int) -> Outcome {
-    return @ok { value: x }
+  command charge(x: int) -> Outcome = {
+    return @ok { value: x };
   }
 }
 
 system Billing(markers: Store<Marker>) {
-  charged: bool = false
+  charged: bool = false;
 
-  command submit() requires true {
-    let result = Provider::charge(1)
+  command submit() when true = {
+    let result = Provider::charge(1);
     match result {
-      ok { value: id } => { charged' = id == 1 }
-      err => { charged' = false }
+      ok { value: id } => { charged' = id == 1; }
+      err => { charged' = false; }
     }
   }
 }
 
 verify submit_inline_clause {
   assume {
-    store ms: Marker[0..1]
-    let billing = Billing { markers: ms }
-    stutter
+    store ms: Marker[0..1];
+    let billing = Billing { markers: ms };
+    stutter;
   }
-  assert always true
+  assert always true;
 }
 ";
 
@@ -22599,41 +23252,41 @@ verify submit_inline_clause {
 
 #[test]
 fn verify_result_discloses_reachable_extern_assumptions() {
-    let src = r"module T
+    let src = r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
 extern Stripe {
-  command charge(order_id: int) -> Outcome
+  command charge(order_id: int) -> Outcome;
   may charge {
-    return @ok
-    return @err
+    return @ok;
+    return @err;
   }
   assume {
-    fair charge
-    true
+    fair charge;
+    true;
   }
 }
 
 entity Marker {
-  id: int = 0
+  id: int = 0;
 }
 
 system Billing(markers: Store<Marker>) {
-  dep Stripe
+  dep Stripe;
 
-  command submit() {
-    Stripe::charge(1)
+  command submit() = {
+    Stripe::charge(1);
   }
 }
 
 verify v {
   assume {
-    store ms: Marker[0..1]
-    let billing = Billing { markers: ms }
-    stutter
+    store ms: Marker[0..1];
+    let billing = Billing { markers: ms };
+    stutter;
   }
-  assert always true
+  assert always true;
 }
 ";
 

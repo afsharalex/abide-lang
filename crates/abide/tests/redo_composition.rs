@@ -57,7 +57,7 @@ fn redo_concrete_calls_and_arbitrary_log_induction_compose() {
         );
         // This supplies induction evidence without changing the retry requirement,
         // bounding the log, or adding an unreachable enum wildcard.
-        let composed = format!("{INDUCTION}{}", source.replace("module PageLog", "").replace("{ replay(replay(p, log), log) }", "{ var a_proof = stable(log, @A, p.a) var b_proof = stable(log, @B, p.b) var c_proof = stable(log, @C, p.c) replay(replay(p, log), log) }"));
+        let composed = format!("{INDUCTION}{}", source.replace("module PageLog;", "").replace("{ replay(replay(p, log), log) }", "{ var a_proof = stable(log, @A, p.a); var b_proof = stable(log, @B, p.b); var c_proof = stable(log, @C, p.c); replay(replay(p, log), log) }"));
         for target in [None, Some("fn:retry_batch"), Some("fn:overwrite_example")] {
             let report = verify(&composed, solver, target);
             let results = report["results"].as_array().unwrap();

@@ -1,17 +1,17 @@
 //! QA must report the declarations faithfully, with parseable machine output.
 const MODEL: &str = r#"
 entity Ticket {
-  id: identity
-  authorization: string = "pending"
-  amount: int = 0
+  id: identity;
+  authorization: string = "pending";
+  amount: int = 0;
   invariant bounded_amount { amount >= 0 }
-  action issue() requires authorization == "approved" { amount' = amount + 1 }
+  action issue() when authorization == "approved" = { amount' = amount + 1; }
 }
-entity Empty { id: identity }
+entity Empty { id: identity; }
 system Ledger {
-  open: bool = true
+  open: bool = true;
   invariant ledger_open { open }
-  command tick() { }
+  command tick() = { }
 }
 "#;
 
@@ -52,10 +52,7 @@ fn qa_json_preserves_quoted_contracts() {
         })
         .collect();
     assert_eq!(rows.len(), 1, "{output}");
-    assert_eq!(
-        rows[0]["names"][0],
-        "requires authorization == \"approved\""
-    );
+    assert_eq!(rows[0]["names"][0], "when authorization == \"approved\"");
     assert_eq!(rows[0]["status"], "ok");
 }
 
@@ -69,7 +66,7 @@ fn qa_invariants_lists_declared_entity_and_system_invariants_not_guards() {
         assert_eq!(code, 0, "{output}");
         assert!(output.contains(name) && output.contains(body), "{output}");
         assert!(
-            !output.contains("requires") && !output.contains("approved"),
+            !output.contains("when") && !output.contains("approved"),
             "{output}"
         );
         assert!(!output.contains("PROVED"), "listing is not proof: {output}");

@@ -1,4 +1,4 @@
-module Contracts
+module Contracts;
 
 // Exact non-recursive function contracts; see docs/examples.md for their guarantees.
 
@@ -39,6 +39,6 @@ fn clamp(x: int, lo: int, hi: int): int
   }
 }
 
-fn double(x: int): int = x + x
+fn double(x: int): int = x + x;
 
-fn is_positive(x: int): bool = x > 0
+fn is_positive(x: int): bool = x > 0;

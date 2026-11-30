@@ -109,7 +109,10 @@ pub(super) fn collect_interface(env: &mut Env, id: &ast::InterfaceDecl) {
 
     for item in &id.items {
         match item {
-            ast::InterfaceItem::Command(c) => commands.push(collect_command(c)),
+            ast::InterfaceItem::Command(c) => {
+                check_bodyless_annotations(env, c);
+                commands.push(collect_command(c));
+            }
             ast::InterfaceItem::QuerySig(q) => queries.push(collect_query_sig(q)),
             ast::InterfaceItem::Error(_) => {}
         }
@@ -141,7 +144,10 @@ pub(super) fn collect_extern(env: &mut Env, ed: &ast::ExternDecl) {
 
     for item in &ed.items {
         match item {
-            ast::ExternItem::Command(c) => commands.push(collect_command(c)),
+            ast::ExternItem::Command(c) => {
+                check_bodyless_annotations(env, c);
+                commands.push(collect_command(c));
+            }
             ast::ExternItem::May(m) => mays.push(EMay {
                 command: m.command.clone(),
                 returns: m.returns.iter().map(collect_expr).collect(),
@@ -210,6 +216,7 @@ pub(super) fn collect_system(env: &mut Env, sd: &ast::SystemDecl) {
             ast::SystemItem::Field(f) => fields.push(collect_field(f)),
             ast::SystemItem::Dep(d) => deps.push(d.name.clone()),
             ast::SystemItem::Command(c) => {
+                check_bodyless_annotations(env, c);
                 let cmd = collect_command(c);
                 push_system_command(env, &mut commands, &cmd, name, c.span);
                 if c.body.is_some() {
@@ -406,7 +413,7 @@ fn check_system_action_fsm_violations(
             let assignments = collect_system_prime_assignments(&action.body, &fsm.field);
             for (target_atom, span) in assignments {
                 let sources =
-                    super::entity::literal_sources_from_requires(&action.requires, &fsm.field);
+                    super::entity::literal_sources_from_requires(&action.guards, &fsm.field);
                 if sources.is_empty() {
                     continue;
                 }
@@ -485,6 +492,22 @@ pub(super) fn collect_command(c: &ast::CommandDecl) -> ECommand {
         .map(|p| (p.name.clone(), resolve_param_ty(p)))
         .collect();
     ECommand {
+        guards: c.guards.iter().map(collect_expr).collect(),
+        body_kind: c
+            .body
+            .as_ref()
+            .map_or(abide_core::operation::OperationBodyKind::Atomic, |b| {
+                b.body_kind
+            }),
+        preconditions: c
+            .contracts
+            .iter()
+            // abide-audit: allow-silent-fallback -- project caller requires; the operation parser rejects unsupported contract clause kinds
+            .filter_map(|c| match c {
+                ast::Contract::Requires { expr, .. } => Some(collect_expr(expr)),
+                _ => None,
+            })
+            .collect(),
         name: c.name.clone(),
         params,
         return_type: c.return_type.as_ref().map(resolve_type_ref),
@@ -507,7 +530,7 @@ fn push_system_command(
                 .zip(cmd.params.iter())
                 .all(|((_, lhs), (_, rhs))| format!("{lhs:?}") == format!("{rhs:?}"));
         let same_return = format!("{:?}", existing.return_type) == format!("{:?}", cmd.return_type);
-        if !same_params || !same_return {
+        if !same_params || !same_return || existing.body_kind != cmd.body_kind {
             env.errors.push(ElabError::with_span(
                 ErrorKind::DuplicateDecl,
                 format!(
@@ -529,7 +552,7 @@ pub(super) fn collect_system_action(s: &ast::SystemActionDecl) -> ESystemAction 
         .iter()
         .map(|p| (p.name.clone(), resolve_param_ty(p)))
         .collect();
-    let requires = s
+    let preconditions = s
         .contracts
         .iter()
         // abide-audit: allow-silent-fallback -- iterator intentionally projects supported variants and drops nonmatching shapes
@@ -540,9 +563,11 @@ pub(super) fn collect_system_action(s: &ast::SystemActionDecl) -> ESystemAction 
         .collect();
     let body = collect_event_items(&s.items);
     ESystemAction {
+        body_kind: s.body_kind,
+        preconditions,
         name: s.name.clone(),
         params,
-        requires,
+        guards: s.guards.iter().map(collect_expr).collect(),
         body,
         return_expr: s.return_expr.as_ref().map(collect_expr),
         span: Some(s.span),
@@ -559,7 +584,7 @@ pub(super) fn collect_action_from_command(c: &ast::CommandDecl) -> ESystemAction
         .iter()
         .map(|p| (p.name.clone(), resolve_param_ty(p)))
         .collect();
-    let requires = body
+    let preconditions = c
         .contracts
         .iter()
         // abide-audit: allow-silent-fallback -- iterator intentionally projects supported variants and drops nonmatching shapes
@@ -570,9 +595,11 @@ pub(super) fn collect_action_from_command(c: &ast::CommandDecl) -> ESystemAction
         .collect();
     let body_items = collect_event_items(&body.items);
     ESystemAction {
+        body_kind: body.body_kind,
+        preconditions,
         name: c.name.clone(),
         params,
-        requires,
+        guards: c.guards.iter().map(collect_expr).collect(),
         body: body_items,
         return_expr: body.return_expr.as_ref().map(collect_expr),
         span: Some(c.span),
@@ -797,5 +824,54 @@ pub(super) fn collect_system_pred(pd: &ast::PredDecl) -> EPred {
         body: collect_expr(&pd.body),
         span: Some(pd.span),
         file: None,
+    }
+}
+
+fn check_bodyless_annotations(env: &mut Env, command: &ast::CommandDecl) {
+    if command.body.is_some() {
+        return;
+    }
+    // Check every signature before duplicate-command merging can discard it.
+    // Bodyful clauses retain their caller obligations on the checked action.
+    if !command.contracts.is_empty() {
+        env.errors.push(ElabError::with_span(
+            ErrorKind::InvalidScope,
+            "operation caller contracts on bodyless signatures are not yet supported",
+            &command.name,
+            command.span,
+        ));
+    }
+    if !command.guards.is_empty() {
+        env.errors.push(ElabError::with_span(
+            ErrorKind::InvalidScope,
+            "guards on bodyless operation signatures are not yet supported",
+            &command.name,
+            command.span,
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn bodyless_command_annotations_are_checked_before_signature_merging() {
+        for declarations in [
+            "command go() = {} command go() requires false;",
+            "command go() requires false; command go() = {}",
+        ] {
+            let program =
+                crate::parse::parse_string(&format!("system S {{ {declarations} }}")).unwrap();
+            let env = crate::elab::collect::collect(&program);
+            assert!(
+                env.errors
+                    .iter()
+                    .any(|e| e.message.contains("caller contracts")),
+                "unsupported annotation lost during collection: {:?}",
+                env.errors
+            );
+        }
+        let program =
+            crate::parse::parse_string("system S { command go(); command go() = {} }").unwrap();
+        assert!(crate::elab::collect::collect(&program).errors.is_empty());
     }
 }

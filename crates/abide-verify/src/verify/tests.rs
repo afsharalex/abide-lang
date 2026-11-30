@@ -183,6 +183,8 @@ fn make_order_ir(assert_expr: IRExpr, bound: usize) -> IRProgram {
             },
         ],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "confirm".to_owned(),
             refs: vec![],
             params: vec![],
@@ -227,6 +229,8 @@ fn make_order_ir(assert_expr: IRExpr, bound: usize) -> IRProgram {
         entities: vec!["Order".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "confirm_order".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -484,6 +488,8 @@ fn make_system_field_counter_ir() -> IRProgram {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "inc".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -610,6 +616,8 @@ fn make_system_field_enum_ir() -> IRProgram {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "finish".to_owned(),
             params: vec![],
             guard: IRExpr::BinOp {
@@ -810,6 +818,8 @@ fn make_system_field_eventual_liveness_counterexample_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "hold".to_owned(),
                 params: vec![],
                 guard: IRExpr::BinOp {
@@ -842,6 +852,8 @@ fn make_system_field_eventual_liveness_counterexample_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "finish".to_owned(),
                 params: vec![],
                 guard: IRExpr::BinOp {
@@ -874,6 +886,8 @@ fn make_system_field_eventual_liveness_counterexample_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "stay_done".to_owned(),
                 params: vec![],
                 guard: IRExpr::BinOp {
@@ -998,6 +1012,8 @@ fn make_system_field_bool_param_weak_fair_eventual_liveness_ir() -> IRProgram {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "set_flag".to_owned(),
             params: vec![IRTransParam {
                 name: "next_flag".to_owned(),
@@ -1163,6 +1179,8 @@ fn make_system_field_enum_param_per_tuple_weak_fair_liveness_ir() -> IRProgram {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "serve".to_owned(),
             params: vec![IRTransParam {
                 name: "side".to_owned(),
@@ -1425,6 +1443,8 @@ fn make_system_field_strong_fair_eventual_liveness_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "tick_to_b".to_owned(),
                 params: vec![],
                 guard: IRExpr::BinOp {
@@ -1457,6 +1477,8 @@ fn make_system_field_strong_fair_eventual_liveness_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "tick_to_a".to_owned(),
                 params: vec![],
                 guard: IRExpr::BinOp {
@@ -1489,6 +1511,8 @@ fn make_system_field_strong_fair_eventual_liveness_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "finish".to_owned(),
                 params: vec![],
                 guard: IRExpr::BinOp {
@@ -1521,6 +1545,8 @@ fn make_system_field_strong_fair_eventual_liveness_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "stay_done".to_owned(),
                 params: vec![],
                 guard: IRExpr::BinOp {
@@ -1732,6 +1758,8 @@ fn make_system_action_with_bare_expr_stmt_ir(name: &str, expr: IRExpr) -> IRProg
             entities: vec![],
             commands: vec![],
             actions: vec![IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: name.to_owned(),
                 params: vec![],
                 guard: bool_lit(true),
@@ -1827,6 +1855,8 @@ fn make_multi_system_field_counterexample_ir() -> IRProgram {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "finish_left".to_owned(),
             params: vec![],
             guard: IRExpr::BinOp {
@@ -1894,6 +1924,8 @@ fn make_multi_system_field_counterexample_ir() -> IRProgram {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "open_right".to_owned(),
             params: vec![],
             guard: IRExpr::BinOp {
@@ -2050,6 +2082,8 @@ fn make_explicit_entity_store_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "finish".to_owned(),
             refs: vec![],
             params: vec![],
@@ -2097,6 +2131,8 @@ fn make_explicit_entity_store_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -2112,6 +2148,8 @@ fn make_explicit_entity_store_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "finish_one".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -2475,6 +2513,8 @@ fn make_explicit_entity_store_transition_arg_counterexample_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "set_status".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -2519,6 +2559,8 @@ fn make_explicit_entity_store_transition_arg_counterexample_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -2534,6 +2576,8 @@ fn make_explicit_entity_store_transition_arg_counterexample_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "set_one".to_owned(),
                 params: vec![IRTransParam {
                     name: "next_status".to_owned(),
@@ -2684,6 +2728,8 @@ fn make_explicit_entity_store_ref_counterexample_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "finish_if_peer_pending".to_owned(),
             refs: vec![IRTransRef {
                 name: "peer".to_owned(),
@@ -2750,6 +2796,8 @@ fn make_explicit_entity_store_ref_counterexample_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -2765,6 +2813,8 @@ fn make_explicit_entity_store_ref_counterexample_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "finish_with_peer".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -2981,6 +3031,8 @@ fn make_explicit_entity_store_ref_cross_call_weak_fair_liveness_ir() -> IRProgra
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -2996,6 +3048,8 @@ fn make_explicit_entity_store_ref_cross_call_weak_fair_liveness_ir() -> IRProgra
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "relay_finish_with_peer".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -3072,6 +3126,8 @@ fn make_explicit_entity_store_ref_param_per_tuple_weak_fair_liveness_ir() -> IRP
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "set_status_if_peer_pending".to_owned(),
             refs: vec![IRTransRef {
                 name: "peer".to_owned(),
@@ -3152,6 +3208,8 @@ fn make_explicit_entity_store_ref_param_per_tuple_weak_fair_liveness_ir() -> IRP
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -3167,6 +3225,8 @@ fn make_explicit_entity_store_ref_param_per_tuple_weak_fair_liveness_ir() -> IRP
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "set_one_with_peer".to_owned(),
                 params: vec![IRTransParam {
                     name: "next_status".to_owned(),
@@ -3348,6 +3408,8 @@ fn make_explicit_entity_store_ref_param_cross_call_per_tuple_weak_fair_liveness_
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -3363,6 +3425,8 @@ fn make_explicit_entity_store_ref_param_cross_call_per_tuple_weak_fair_liveness_
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "relay_set_one_with_peer".to_owned(),
                 params: vec![IRTransParam {
                     name: "next_status".to_owned(),
@@ -3450,6 +3514,8 @@ fn make_explicit_entity_store_ref_result_cross_call_weak_fair_liveness_ir() -> I
         entities: vec!["TicketPeerParam".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "decide_done".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -3481,6 +3547,8 @@ fn make_explicit_entity_store_ref_result_cross_call_weak_fair_liveness_ir() -> I
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -3496,6 +3564,8 @@ fn make_explicit_entity_store_ref_result_cross_call_weak_fair_liveness_ir() -> I
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "relay_set_one_with_peer_from_call".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -3629,6 +3699,8 @@ fn make_explicit_entity_store_ref_result_per_tuple_weak_fair_liveness_ir() -> IR
         entities: vec!["TicketPeerParam".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -3660,6 +3732,8 @@ fn make_explicit_entity_store_ref_result_per_tuple_weak_fair_liveness_ir() -> IR
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -3675,6 +3749,8 @@ fn make_explicit_entity_store_ref_result_per_tuple_weak_fair_liveness_ir() -> IR
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "relay_set_one_with_peer_from_decision".to_owned(),
                 params: vec![IRTransParam {
                     name: "next_status".to_owned(),
@@ -3780,6 +3856,8 @@ fn make_explicit_entity_store_ref_result_nested_cross_call_weak_fair_liveness_ir
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -3795,6 +3873,8 @@ fn make_explicit_entity_store_ref_result_nested_cross_call_weak_fair_liveness_ir
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "relay_set_one_with_peer_from_call_again".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -3862,6 +3942,8 @@ fn make_explicit_entity_store_ref_result_nested_cross_call_per_tuple_weak_fair_l
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -3877,6 +3959,8 @@ fn make_explicit_entity_store_ref_result_nested_cross_call_per_tuple_weak_fair_l
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "relay_set_one_with_peer_from_decision_again".to_owned(),
                 params: vec![IRTransParam {
                     name: "next_status".to_owned(),
@@ -3960,6 +4044,8 @@ fn make_explicit_entity_store_ref_result_deep_nested_cross_call_per_tuple_weak_f
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -3975,6 +4061,8 @@ fn make_explicit_entity_store_ref_result_deep_nested_cross_call_per_tuple_weak_f
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "relay_set_one_with_peer_from_decision_third".to_owned(),
                 params: vec![IRTransParam {
                     name: "next_status".to_owned(),
@@ -4079,6 +4167,8 @@ fn make_explicit_entity_store_ref_match_cross_call_weak_fair_liveness_ir() -> IR
         entities: vec!["TicketPeerParam".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -4110,6 +4200,8 @@ fn make_explicit_entity_store_ref_match_cross_call_weak_fair_liveness_ir() -> IR
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -4125,6 +4217,8 @@ fn make_explicit_entity_store_ref_match_cross_call_weak_fair_liveness_ir() -> IR
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "relay_set_one_with_peer_by_match".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -4299,6 +4393,8 @@ fn make_explicit_entity_store_ref_param_nested_cross_call_per_tuple_weak_fair_li
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -4314,6 +4410,8 @@ fn make_explicit_entity_store_ref_param_nested_cross_call_per_tuple_weak_fair_li
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "relay_set_one_with_peer_again".to_owned(),
                 params: vec![IRTransParam {
                     name: "next_status".to_owned(),
@@ -4406,6 +4504,8 @@ fn make_explicit_multi_entity_store_counterexample_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "confirm".to_owned(),
             refs: vec![],
             params: vec![],
@@ -4455,6 +4555,8 @@ fn make_explicit_multi_entity_store_counterexample_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "pay".to_owned(),
             refs: vec![],
             params: vec![],
@@ -4510,6 +4612,8 @@ fn make_explicit_multi_entity_store_counterexample_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_order".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -4525,6 +4629,8 @@ fn make_explicit_multi_entity_store_counterexample_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_invoice".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -4540,6 +4646,8 @@ fn make_explicit_multi_entity_store_counterexample_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "confirm_one".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -4581,6 +4689,8 @@ fn make_explicit_multi_entity_store_counterexample_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "pay_one".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -4783,6 +4893,8 @@ fn make_explicit_bare_entity_apply_counterexample_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "close".to_owned(),
             refs: vec![],
             params: vec![],
@@ -4819,6 +4931,8 @@ fn make_explicit_bare_entity_apply_counterexample_ir() -> IRProgram {
         entities: vec!["Task".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "close_any".to_owned(),
             params: vec![],
             guard: bool_lit(true),
@@ -4920,6 +5034,8 @@ fn make_explicit_system_cross_call_counterexample_ir() -> IRProgram {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "open".to_owned(),
             params: vec![],
             guard: IRExpr::Var {
@@ -4974,6 +5090,8 @@ fn make_explicit_system_cross_call_counterexample_ir() -> IRProgram {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "invoke".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -5130,6 +5248,8 @@ fn make_explicit_system_let_crosscall_counterexample_ir() -> IRProgram {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "set_gate".to_owned(),
             params: vec![IRTransParam {
                 name: "value".to_owned(),
@@ -5177,6 +5297,8 @@ fn make_explicit_system_let_crosscall_counterexample_ir() -> IRProgram {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -5216,6 +5338,8 @@ fn make_explicit_system_let_crosscall_counterexample_ir() -> IRProgram {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "invoke".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -5355,6 +5479,8 @@ fn make_explicit_system_match_crosscall_counterexample_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "open".to_owned(),
                 params: vec![],
                 guard: IRExpr::Var {
@@ -5385,6 +5511,8 @@ fn make_explicit_system_match_crosscall_counterexample_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "hold".to_owned(),
                 params: vec![],
                 guard: IRExpr::Var {
@@ -5430,6 +5558,8 @@ fn make_explicit_system_match_crosscall_counterexample_ir() -> IRProgram {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -5470,6 +5600,8 @@ fn make_explicit_system_match_crosscall_counterexample_ir() -> IRProgram {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "invoke".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -5643,6 +5775,8 @@ fn make_explicit_entity_store_cross_call_weak_fair_liveness_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -5658,6 +5792,8 @@ fn make_explicit_entity_store_cross_call_weak_fair_liveness_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "relay_finish".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -5718,6 +5854,8 @@ fn make_explicit_entity_store_nested_cross_call_weak_fair_liveness_ir() -> IRPro
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -5733,6 +5871,8 @@ fn make_explicit_entity_store_nested_cross_call_weak_fair_liveness_ir() -> IRPro
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "relay_finish_again".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -5810,6 +5950,8 @@ fn make_explicit_entity_store_param_per_tuple_weak_fair_liveness_ir() -> IRProgr
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "set_status_when_done_arg".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -5866,6 +6008,8 @@ fn make_explicit_entity_store_param_per_tuple_weak_fair_liveness_ir() -> IRProgr
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -5881,6 +6025,8 @@ fn make_explicit_entity_store_param_per_tuple_weak_fair_liveness_ir() -> IRProgr
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "set_one".to_owned(),
                 params: vec![IRTransParam {
                     name: "next_status".to_owned(),
@@ -6041,6 +6187,8 @@ fn make_system_field_bool_param_ir() -> IRProgram {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "set_flag".to_owned(),
             params: vec![IRTransParam {
                 name: "next_flag".to_owned(),
@@ -6165,6 +6313,8 @@ fn make_system_field_enum_param_ir() -> IRProgram {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "set_mode".to_owned(),
             params: vec![IRTransParam {
                 name: "next_mode".to_owned(),
@@ -6301,6 +6451,8 @@ fn make_system_field_counter_with_invariant_ir() -> IRProgram {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "inc".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -6434,6 +6586,8 @@ fn make_system_field_match_ir() -> IRProgram {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "normalize".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -6600,6 +6754,8 @@ fn make_pooled_counter_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "inc".to_owned(),
             refs: vec![],
             params: vec![],
@@ -6640,6 +6796,8 @@ fn make_pooled_counter_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -6655,6 +6813,8 @@ fn make_pooled_counter_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "inc_one".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -6777,6 +6937,8 @@ fn make_pooled_ticket_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "activate".to_owned(),
             refs: vec![],
             params: vec![],
@@ -6819,6 +6981,8 @@ fn make_pooled_ticket_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![IRTransParam {
                     name: "start_active".to_owned(),
@@ -6859,6 +7023,8 @@ fn make_pooled_ticket_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "activate_all".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -6975,6 +7141,8 @@ fn make_pooled_ref_counter_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "step_with_peer".to_owned(),
             refs: vec![IRTransRef {
                 name: "peer".to_owned(),
@@ -7038,6 +7206,8 @@ fn make_pooled_ref_counter_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7053,6 +7223,8 @@ fn make_pooled_ref_counter_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "step_one".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7169,6 +7341,8 @@ fn make_pooled_nested_ref_counter_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "step_with_peer".to_owned(),
             refs: vec![IRTransRef {
                 name: "peer".to_owned(),
@@ -7232,6 +7406,8 @@ fn make_pooled_nested_ref_counter_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7247,6 +7423,8 @@ fn make_pooled_nested_ref_counter_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "step_one_against_other".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7372,6 +7550,8 @@ fn make_pooled_forall_nested_ref_counter_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "step_with_peer".to_owned(),
             refs: vec![IRTransRef {
                 name: "peer".to_owned(),
@@ -7435,6 +7615,8 @@ fn make_pooled_forall_nested_ref_counter_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7450,6 +7632,8 @@ fn make_pooled_forall_nested_ref_counter_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "step_all_against_other".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7570,6 +7754,8 @@ fn make_pooled_arg_counter_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "bump_if".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -7626,6 +7812,8 @@ fn make_pooled_arg_counter_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7641,6 +7829,8 @@ fn make_pooled_arg_counter_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "bump_one".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7749,6 +7939,8 @@ fn make_pooled_crosscall_arg_counter_ir() -> IRProgram {
     let mut base = make_pooled_arg_counter_ir();
     base.systems[0].name = "CounterArgRelayPool".to_owned();
     base.systems[0].actions[1] = IRSystemAction {
+        body_kind: abide_core::operation::OperationBodyKind::Atomic,
+        preconditions: Vec::new(),
         name: "relay_bump".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -7776,6 +7968,8 @@ fn make_pooled_crosscall_arg_counter_ir() -> IRProgram {
         entities: vec!["Counter".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "bump_one".to_owned(),
             params: vec![IRTransParam {
                 name: "inc".to_owned(),
@@ -7854,6 +8048,8 @@ fn make_pooled_match_crosscall_counter_ir() -> IRProgram {
             },
         ],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "bump_if".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -7910,6 +8106,8 @@ fn make_pooled_match_crosscall_counter_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7925,6 +8123,8 @@ fn make_pooled_match_crosscall_counter_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "match_bump".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8008,6 +8208,8 @@ fn make_pooled_match_crosscall_counter_ir() -> IRProgram {
         entities: vec!["Counter".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -8134,6 +8336,8 @@ fn make_pooled_let_crosscall_counter_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "bump_if".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -8190,6 +8394,8 @@ fn make_pooled_let_crosscall_counter_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8205,6 +8411,8 @@ fn make_pooled_let_crosscall_counter_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "relay_bump".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8257,6 +8465,8 @@ fn make_pooled_let_crosscall_counter_ir() -> IRProgram {
         entities: vec!["Counter".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -8382,6 +8592,8 @@ fn make_pooled_match_var_crosscall_counter_ir() -> IRProgram {
             },
         ],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "bump_if".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -8438,6 +8650,8 @@ fn make_pooled_match_var_crosscall_counter_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8453,6 +8667,8 @@ fn make_pooled_match_var_crosscall_counter_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "relay_match".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8542,6 +8758,8 @@ fn make_pooled_match_var_crosscall_counter_ir() -> IRProgram {
         entities: vec!["Counter".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -8653,6 +8871,8 @@ fn make_pooled_let_crosscall_into_crosscall_arg_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "bump_if".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -8709,6 +8929,8 @@ fn make_pooled_let_crosscall_into_crosscall_arg_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8724,6 +8946,8 @@ fn make_pooled_let_crosscall_into_crosscall_arg_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "relay_bump".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8766,6 +8990,8 @@ fn make_pooled_let_crosscall_into_crosscall_arg_ir() -> IRProgram {
         entities: vec!["Counter".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "bump".to_owned(),
             params: vec![IRTransParam {
                 name: "inc".to_owned(),
@@ -8812,6 +9038,8 @@ fn make_pooled_let_crosscall_into_crosscall_arg_ir() -> IRProgram {
         entities: vec!["Counter".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -8919,6 +9147,8 @@ fn make_pooled_callee_field_crosscall_counter_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "bump_if".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -8975,6 +9205,8 @@ fn make_pooled_callee_field_crosscall_counter_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8990,6 +9222,8 @@ fn make_pooled_callee_field_crosscall_counter_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "relay_bump".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -9052,6 +9286,8 @@ fn make_pooled_callee_field_crosscall_counter_ir() -> IRProgram {
         entities: vec!["Counter".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Var {
@@ -9159,6 +9395,8 @@ fn make_pooled_callee_store_crosscall_counter_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "bump_if".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -9215,6 +9453,8 @@ fn make_pooled_callee_store_crosscall_counter_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -9230,6 +9470,8 @@ fn make_pooled_callee_store_crosscall_counter_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "relay_bump".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -9287,6 +9529,8 @@ fn make_pooled_callee_store_crosscall_counter_ir() -> IRProgram {
         entities: vec!["Counter".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Exists {
@@ -9446,6 +9690,8 @@ fn make_pooled_apply_chain_ir() -> IRProgram {
         ],
         transitions: vec![
             IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "prepare".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -9485,6 +9731,8 @@ fn make_pooled_apply_chain_ir() -> IRProgram {
                 postcondition: None,
             },
             IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "finalize".to_owned(),
                 refs: vec![],
                 params: vec![IRTransParam {
@@ -9549,6 +9797,8 @@ fn make_pooled_apply_chain_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_f".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -9564,6 +9814,8 @@ fn make_pooled_apply_chain_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "prep_and_finalize".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -9734,6 +9986,8 @@ fn make_pooled_create_then_inc_ir_with_create_fields(
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "inc".to_owned(),
             refs: vec![],
             params: vec![],
@@ -9783,6 +10037,8 @@ fn make_pooled_create_then_inc_ir_with_create_fields(
         entities: vec!["Counter".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "create_then_inc".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -9931,6 +10187,8 @@ fn make_pooled_store_counter_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -9946,6 +10204,8 @@ fn make_pooled_store_counter_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "inc_all".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -10065,6 +10325,8 @@ fn make_pooled_crosscall_counter_ir() -> IRProgram {
     let mut base = make_pooled_counter_ir();
     base.systems[0].name = "CounterRelayPool".to_owned();
     base.systems[0].actions[1] = IRSystemAction {
+        body_kind: abide_core::operation::OperationBodyKind::Atomic,
+        preconditions: Vec::new(),
         name: "relay_inc".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -10088,6 +10350,8 @@ fn make_pooled_crosscall_counter_ir() -> IRProgram {
         entities: vec!["Counter".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "inc_one".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -10127,6 +10391,8 @@ fn make_pooled_nested_crosscall_counter_ir() -> IRProgram {
     let mut base = make_pooled_counter_ir();
     base.systems[0].name = "CounterRelayPool".to_owned();
     base.systems[0].actions[1] = IRSystemAction {
+        body_kind: abide_core::operation::OperationBodyKind::Atomic,
+        preconditions: Vec::new(),
         name: "relay_inc".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -10150,6 +10416,8 @@ fn make_pooled_nested_crosscall_counter_ir() -> IRProgram {
         entities: vec!["Counter".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "relay_to_leaf".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -10179,6 +10447,8 @@ fn make_pooled_nested_crosscall_counter_ir() -> IRProgram {
         entities: vec!["Counter".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "inc_one".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -10235,6 +10505,8 @@ fn make_multi_pooled_counter_marker_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "sync_from_marker".to_owned(),
             refs: vec![IRTransRef {
                 name: "m".to_owned(),
@@ -10316,6 +10588,8 @@ fn make_multi_pooled_counter_marker_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -10331,6 +10605,8 @@ fn make_multi_pooled_counter_marker_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_marker".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -10346,6 +10622,8 @@ fn make_multi_pooled_counter_marker_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "sync_one".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -10487,6 +10765,8 @@ fn make_multi_pooled_forall_counter_marker_ir() -> IRProgram {
     let mut ir = make_multi_pooled_counter_marker_ir();
     ir.systems[0].name = "CounterMarkerForallPool".to_owned();
     ir.systems[0].actions[2] = IRSystemAction {
+        body_kind: abide_core::operation::OperationBodyKind::Atomic,
+        preconditions: Vec::new(),
         name: "sync_all".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -10524,6 +10804,8 @@ fn make_multi_pooled_arg_counter_marker_ir() -> IRProgram {
     let mut ir = make_multi_pooled_counter_marker_ir();
     ir.systems[0].name = "CounterMarkerArgPool".to_owned();
     ir.systems[0].actions[2] = IRSystemAction {
+        body_kind: abide_core::operation::OperationBodyKind::Atomic,
+        preconditions: Vec::new(),
         name: "sync_one".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -10714,6 +10996,8 @@ fn bmc_counterexample_on_violation() {
 
     // Add a create_order event so orders can actually exist
     ir.systems[0].actions.push(IRSystemAction {
+        body_kind: abide_core::operation::OperationBodyKind::Atomic,
+        preconditions: Vec::new(),
         name: "create_order".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -10929,6 +11213,8 @@ fn scene_reports_crosscall_arity_mismatch() {
         entities: vec!["Dummy".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "start".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -10964,6 +11250,8 @@ fn scene_reports_crosscall_arity_mismatch() {
         entities: vec!["Dummy".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "run".to_owned(),
             params: vec![
                 IRTransParam {
@@ -11081,6 +11369,8 @@ fn make_scene_test_ir(scene: IRScene) -> IRProgram {
             },
         ],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "lock".to_owned(),
             refs: vec![],
             params: vec![],
@@ -11125,6 +11415,8 @@ fn make_scene_test_ir(scene: IRScene) -> IRProgram {
         entities: vec!["Account".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "lock_account".to_owned(),
             params: vec![IRTransParam {
                 name: "account_id".to_owned(),
@@ -11499,6 +11791,8 @@ fn theorem_unprovable_when_not_inductive() {
     );
     // Add a create event so orders can exist
     ir.systems[0].actions.push(IRSystemAction {
+        body_kind: abide_core::operation::OperationBodyKind::Atomic,
+        preconditions: Vec::new(),
         name: "create_order".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -11604,6 +11898,8 @@ fn theorem_step_obligation_finds_confirm_order_countermodel() {
         3,
     );
     ir.systems[0].actions.push(IRSystemAction {
+        body_kind: abide_core::operation::OperationBodyKind::Atomic,
+        preconditions: Vec::new(),
         name: "create_order".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -11724,6 +12020,8 @@ fn make_unreachable_ship_theorem_ir(show_expr: IRExpr) -> IRProgram {
     ir.verifies.clear();
     ir.systems[0].actions.clear();
     ir.entities[0].transitions.push(IRTransition {
+        body_kind: abide_core::operation::OperationBodyKind::Atomic,
+        preconditions: Vec::new(),
         name: "ship".to_owned(),
         refs: vec![],
         params: vec![],
@@ -11755,6 +12053,8 @@ fn make_unreachable_ship_theorem_ir(show_expr: IRExpr) -> IRProgram {
         postcondition: None,
     });
     ir.systems[0].actions.push(IRSystemAction {
+        body_kind: abide_core::operation::OperationBodyKind::Atomic,
+        preconditions: Vec::new(),
         name: "create_order".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -11780,6 +12080,8 @@ fn make_unreachable_ship_theorem_ir(show_expr: IRExpr) -> IRProgram {
         return_expr: None,
     });
     ir.systems[0].actions.push(IRSystemAction {
+        body_kind: abide_core::operation::OperationBodyKind::Atomic,
+        preconditions: Vec::new(),
         name: "ship_order".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -12072,6 +12374,8 @@ fn make_dead_event_theorem_ir(invariants: Vec<IRExpr>, shows: Vec<IRExpr>) -> IR
         entities: vec!["A".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "dead".to_owned(),
             params: vec![],
             // requires false — never enabled
@@ -12335,18 +12639,22 @@ fn tiered_bounded_only_skips_induction() {
 fn bounded_only_no_default_int_initial_state_uses_symbolic_semantics() {
     let ir = lower_source_file(
         "no_default_int_initial.ab",
-        "module NoDefaultIntInitial\n\n\
-         entity Item {\n  \
-           x: int\n\
-         }\n\n\
-         system Inventory(items: Store<Item>) {}\n\n\
-         verify no_seven [depth: 0] {\n  \
-           assume {\n    \
-             store items: Item[1]\n    \
-             let inventory = Inventory { items: items }\n  \
-           }\n  \
-           assert always all i: Item in items | i.x != 7\n\
-         }\n",
+        r"module NoDefaultIntInitial;
+
+entity Item {
+  x: int;
+}
+
+system Inventory(items: Store<Item>) {}
+
+verify no_seven [depth: 0] {
+  assume {
+    store items: Item[1];
+    let inventory = Inventory { items: items };
+  }
+  assert always all i: Item in items | i.x != 7;
+}
+",
     );
 
     let results = verify_all(
@@ -12370,18 +12678,22 @@ fn bounded_only_no_default_int_initial_state_uses_symbolic_semantics() {
 fn no_default_bool_initial_state_enumerates_both_values() {
     let ir = lower_source_file(
         "no_default_bool_initial.ab",
-        "module NoDefaultBoolInitial\n\n\
-         entity Item {\n  \
-           flag: bool\n\
-         }\n\n\
-         system Inventory(items: Store<Item>) {}\n\n\
-         verify no_true_flag [depth: 0] {\n  \
-           assume {\n    \
-             store items: Item[1]\n    \
-             let inventory = Inventory { items: items }\n  \
-           }\n  \
-           assert always all i: Item in items | not i.flag\n\
-         }\n",
+        r"module NoDefaultBoolInitial;
+
+entity Item {
+  flag: bool;
+}
+
+system Inventory(items: Store<Item>) {}
+
+verify no_true_flag [depth: 0] {
+  assume {
+    store items: Item[1];
+    let inventory = Inventory { items: items };
+  }
+  assert always all i: Item in items | not i.flag;
+}
+",
     );
 
     let results = verify_all(&ir, &short_solver_regression_config());
@@ -12399,19 +12711,24 @@ fn no_default_bool_initial_state_enumerates_both_values() {
 fn no_default_fieldless_enum_initial_state_enumerates_all_variants() {
     let ir = lower_source_file(
         "no_default_enum_initial.ab",
-        "module NoDefaultEnumInitial\n\n\
-         enum Status = Draft | Closed\n\n\
-         entity Item {\n  \
-           status: Status\n\
-         }\n\n\
-         system Inventory(items: Store<Item>) {}\n\n\
-         verify always_draft [depth: 0] {\n  \
-           assume {\n    \
-             store items: Item[1]\n    \
-             let inventory = Inventory { items: items }\n  \
-           }\n  \
-           assert always all i: Item in items | i.status == @Draft\n\
-         }\n",
+        r"module NoDefaultEnumInitial;
+
+enum Status = Draft | Closed;
+
+entity Item {
+  status: Status;
+}
+
+system Inventory(items: Store<Item>) {}
+
+verify always_draft [depth: 0] {
+  assume {
+    store items: Item[1];
+    let inventory = Inventory { items: items };
+  }
+  assert always all i: Item in items | i.status == @Draft;
+}
+",
     );
 
     let results = verify_all(&ir, &short_solver_regression_config());
@@ -12472,6 +12789,8 @@ fn tiered_unbounded_only_returns_unknown_on_failure() {
     );
     // Add create so induction action fails (status changes via confirm)
     ir.systems[0].actions.push(IRSystemAction {
+        body_kind: abide_core::operation::OperationBodyKind::Atomic,
+        preconditions: Vec::new(),
         name: "create_order".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -12654,6 +12973,8 @@ fn ic3_proves_property_induction_cannot() {
             },
         ],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "step".to_owned(),
             refs: vec![],
             params: vec![],
@@ -12733,6 +13054,8 @@ fn ic3_proves_property_induction_cannot() {
         entities: vec!["Counter".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "tick".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -12986,7 +13309,7 @@ fn make_two_counter_ir_with_unbounded_clock() -> IRProgram {
     let mut ir = make_two_counter_ir();
     let mut clock = lower_source_file(
         "independent_clock.ab",
-        "system S { clock: int = 0 command advance_clock() { clock' = clock + 1 } }",
+        "system S { clock: int = 0; command advance_clock() = { clock' = clock + 1; } }",
     );
     let clock = clock.systems.remove(0);
     ir.systems[0].fields.extend(clock.fields);
@@ -13024,6 +13347,8 @@ fn make_two_counter_ir_with_verify_hi(verify_hi: i64) -> IRProgram {
             },
         ],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "step".to_owned(),
             refs: vec![],
             params: vec![],
@@ -13103,6 +13428,8 @@ fn make_two_counter_ir_with_verify_hi(verify_hi: i64) -> IRProgram {
         entities: vec!["Counter".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "tick".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -13261,6 +13588,8 @@ fn make_single_entity_ir(hi: i64) -> IRProgram {
         entities: vec!["A".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "mk".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -13480,6 +13809,8 @@ fn compute_theorem_scope_follows_let_bindings_and_crosscalls() {
         entities: vec!["Task".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "run".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -14075,6 +14406,8 @@ fn map_field_verify_index_after_update() {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "put".to_owned(),
             refs: vec![],
             params: vec![],
@@ -14131,6 +14464,8 @@ fn map_field_verify_index_after_update() {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_store".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -14147,6 +14482,8 @@ fn map_field_verify_index_after_update() {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "do_put".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -14367,6 +14704,8 @@ fn map_literal_in_property_encoding() {
         entities: vec!["M".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "create_m".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -14526,6 +14865,8 @@ fn primed_map_update_sugar_encoding() {
             },
         ],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "set_key".to_owned(),
             refs: vec![],
             params: vec![],
@@ -14607,6 +14948,8 @@ fn primed_map_update_sugar_encoding() {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_kv".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -14623,6 +14966,8 @@ fn primed_map_update_sugar_encoding() {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "do_set".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -14766,6 +15111,8 @@ fn set_membership_via_index() {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "add_tag".to_owned(),
             refs: vec![],
             params: vec![],
@@ -14817,6 +15164,8 @@ fn set_membership_via_index() {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_item".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -14833,6 +15182,8 @@ fn set_membership_via_index() {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "do_add".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -15004,6 +15355,8 @@ fn set_literal_in_property() {
         entities: vec!["X".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "create_x".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -15163,6 +15516,8 @@ fn set_literal_cardinality() {
         entities: vec!["X".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "create_x".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -15313,6 +15668,8 @@ fn set_literal_cardinality_deduplicates() {
         entities: vec!["X".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "create_x".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -15472,6 +15829,8 @@ fn set_comprehension_simple_form() {
             },
         ],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "activate".to_owned(),
             refs: vec![],
             params: vec![],
@@ -15517,6 +15876,8 @@ fn set_comprehension_simple_form() {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_obj".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -15533,6 +15894,8 @@ fn set_comprehension_simple_form() {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "do_activate".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -15711,6 +16074,8 @@ fn set_comprehension_membership_check() {
         entities: vec!["Obj".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "create_obj".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -15887,6 +16252,8 @@ fn set_comprehension_projection_form() {
         entities: vec!["Obj".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "create_obj".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -16020,18 +16387,22 @@ fn set_comprehension_projection_form() {
 fn set_comprehension_maps_over_inferred_set_source() {
     let ir = lower_source_file(
         "sourced_set_comprehension.ab",
-        "module SourcedSetComp\n\n\
-         entity Dummy { identity id }\n\n\
-         system S(dummies: Store<Dummy>) {\n\
-           command noop() { }\n\
-         }\n\n\
-         verify map_over_set_source {\n\
-           assume {\n\
-             store dummies: Dummy[0..1]\n\
-             let s = S { dummies: dummies }\n\
-           }\n\
-           assert { x * 2 | x in Set(1, 2, 3) where x > 1 } == Set(4, 6)\n\
-         }\n",
+        r"module SourcedSetComp;
+
+entity Dummy { identity id; }
+
+system S(dummies: Store<Dummy>) {
+command noop() = { }
+}
+
+verify map_over_set_source {
+assume {
+store dummies: Dummy[0..1];
+let s = S { dummies: dummies };
+}
+assert { x * 2 | x in Set(1, 2, 3) where x > 1 } == Set(4, 6);
+}
+",
     );
 
     let results = verify_all(&ir, &proof_search_regression_config());
@@ -16048,18 +16419,22 @@ fn set_comprehension_maps_over_inferred_set_source() {
 fn verifier_property_supports_dependent_choose_in_set_comprehension_projection() {
     let ir = lower_source_file(
         "dependent_choose_projection.ab",
-        "module DependentChooseProjection\n\n\
-         entity Dummy { identity id }\n\n\
-         system S(dummies: Store<Dummy>) {\n\
-           command noop() { }\n\
-         }\n\n\
-         verify dependent_choose_projection {\n\
-           assume {\n\
-             store dummies: Dummy[0..1]\n\
-             let s = S { dummies: dummies }\n\
-           }\n\
-           assert ({ (choose y: int where y == x + 1) | x in Set(1, 2) where true })[2]\n\
-         }\n",
+        r"module DependentChooseProjection;
+
+entity Dummy { identity id; }
+
+system S(dummies: Store<Dummy>) {
+command noop() = { }
+}
+
+verify dependent_choose_projection {
+assume {
+store dummies: Dummy[0..1];
+let s = S { dummies: dummies };
+}
+assert ({ (choose y: int where y == x + 1) | x in Set(1, 2) where true })[2];
+}
+",
     );
 
     let results = verify_all(&ir, &proof_search_regression_config());
@@ -16076,20 +16451,27 @@ fn verifier_property_supports_dependent_choose_in_set_comprehension_projection()
 fn verifier_property_supports_entity_choose_in_set_comprehension_projection() {
     let ir = lower_source_file(
         "entity_choose_projection.ab",
-        "module EntityChooseProjection\n\n\
-         enum Status = Pending\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command noop() { }\n\
-         }\n\n\
-         verify entity_choose_projection {\n\
-           assume {\n\
-             store orders: Order[1]\n\
-             activate {o1} in orders\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           assert ({ (choose o: Order where o.status == @Pending).status | x in Set(1) where true })[@Pending]\n\
-         }\n",
+        r"module EntityChooseProjection;
+
+enum Status = Pending;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>) {
+command noop() = { }
+}
+
+verify entity_choose_projection {
+assume {
+store orders: Order[1];
+activate {o1} in orders;
+let commerce = Commerce { orders: orders };
+}
+assert ({ (choose o: Order where o.status == @Pending).status | x in Set(1) where true })[@Pending];
+}
+",
     );
 
     let results = verify_all(&ir, &proof_search_regression_config());
@@ -16106,20 +16488,27 @@ fn verifier_property_supports_entity_choose_in_set_comprehension_projection() {
 fn verifier_property_counts_entity_choose_set_comprehension_projection_values() {
     let ir = lower_source_file(
         "entity_choose_projection_cardinality.ab",
-        "module EntityChooseProjectionCardinality\n\n\
-         enum Status = Pending\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command noop() { }\n\
-         }\n\n\
-         verify entity_choose_projection_cardinality {\n\
-           assume {\n\
-             store orders: Order[1]\n\
-             activate {o1} in orders\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           assert #({ (choose o: Order where o.status == @Pending).status | x in Set(1) where true }) == 1\n\
-         }\n",
+        r"module EntityChooseProjectionCardinality;
+
+enum Status = Pending;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>) {
+command noop() = { }
+}
+
+verify entity_choose_projection_cardinality {
+assume {
+store orders: Order[1];
+activate {o1} in orders;
+let commerce = Commerce { orders: orders };
+}
+assert #({ (choose o: Order where o.status == @Pending).status | x in Set(1) where true }) == 1;
+}
+",
     );
 
     let results = verify_all(&ir, &proof_search_regression_config());
@@ -16136,22 +16525,27 @@ fn verifier_property_counts_entity_choose_set_comprehension_projection_values() 
 fn verifier_property_supports_dependent_choose_in_match_binding_arm() {
     let ir = lower_source_file(
         "dependent_choose_match_arm.ab",
-        "module DependentChooseMatchArm\n\n\
-         enum Decision = Accept { allowed: bool } | Reject\n\n\
-         entity Dummy { identity id }\n\n\
-         system S(dummies: Store<Dummy>) {\n\
-           command noop() { }\n\
-         }\n\n\
-         verify dependent_choose_match_arm {\n\
-           assume {\n\
-             store dummies: Dummy[0..1]\n\
-             let s = S { dummies: dummies }\n\
-           }\n\
-           assert (match @Accept { allowed: true } {\n\
-             Accept { allowed: accepted } => choose y: bool where y == accepted\n\
-             Reject => false\n\
-           }) == true\n\
-         }\n",
+        r"module DependentChooseMatchArm;
+
+enum Decision = Accept { allowed: bool } | Reject;
+
+entity Dummy { identity id; }
+
+system S(dummies: Store<Dummy>) {
+command noop() = { }
+}
+
+verify dependent_choose_match_arm {
+assume {
+store dummies: Dummy[0..1];
+let s = S { dummies: dummies };
+}
+assert (match @Accept { allowed: true } {
+Accept { allowed: accepted } => choose y: bool where y == accepted
+Reject => false
+}) == true;
+}
+",
     );
 
     let results = verify_all(&ir, &proof_search_regression_config());
@@ -16168,18 +16562,22 @@ fn verifier_property_supports_dependent_choose_in_match_binding_arm() {
 fn verifier_property_supports_dependent_choose_in_value_binding_match_arm() {
     let ir = lower_source_file(
         "dependent_choose_value_match_arm.ab",
-        "module DependentChooseValueMatchArm\n\n\
-         entity Dummy { identity id }\n\n\
-         system S(dummies: Store<Dummy>) {\n\
-           command noop() { }\n\
-         }\n\n\
-         verify dependent_choose_value_match_arm {\n\
-           assume {\n\
-             store dummies: Dummy[0..1]\n\
-             let s = S { dummies: dummies }\n\
-           }\n\
-           assert (match 1 { value => choose y: int where y == value + 1 }) == 2\n\
-         }\n",
+        r"module DependentChooseValueMatchArm;
+
+entity Dummy { identity id; }
+
+system S(dummies: Store<Dummy>) {
+command noop() = { }
+}
+
+verify dependent_choose_value_match_arm {
+assume {
+store dummies: Dummy[0..1];
+let s = S { dummies: dummies };
+}
+assert (match 1 { value => choose y: int where y == value + 1 }) == 2;
+}
+",
     );
 
     let results = verify_all(&ir, &proof_search_regression_config());
@@ -16196,21 +16594,26 @@ fn verifier_property_supports_dependent_choose_in_value_binding_match_arm() {
 fn verifier_property_counts_distinct_entity_set_comprehension_projection_values() {
     let ir = lower_source_file(
         "entity_projection_cardinality.ab",
-        "module EntityProjectionCardinality\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n\
-           status: Status = @Pending\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_order() { create Order {} }\n\
-         }\n\n\
-         verify distinct_status_count {\n\
-           assume {\n\
-             store orders: Order[0..2]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           assert always #({ o.status | o: Order where true }) <= 1\n\
-         }\n",
+        r"module EntityProjectionCardinality;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>) {
+command create_order() = { create Order {} }
+}
+
+verify distinct_status_count {
+assume {
+store orders: Order[0..2];
+let commerce = Commerce { orders: orders };
+}
+assert always #({ o.status | o: Order where true }) <= 1;
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -16229,18 +16632,22 @@ fn verifier_property_counts_distinct_entity_set_comprehension_projection_values(
 fn set_comprehension_maps_over_inferred_seq_source() {
     let ir = lower_source_file(
         "sourced_seq_comprehension.ab",
-        "module SourcedSeqComp\n\n\
-         entity Dummy { identity id }\n\n\
-         system S(dummies: Store<Dummy>) {\n\
-           command noop() { }\n\
-         }\n\n\
-         verify map_over_seq_source {\n\
-           assume {\n\
-             store dummies: Dummy[0..1]\n\
-             let s = S { dummies: dummies }\n\
-           }\n\
-           assert { amount | amount in Seq(10.0, 25.0, 50.0) where amount >= 25.0 } == Set(25.0, 50.0)\n\
-         }\n",
+        r"module SourcedSeqComp;
+
+entity Dummy { identity id; }
+
+system S(dummies: Store<Dummy>) {
+command noop() = { }
+}
+
+verify map_over_seq_source {
+assume {
+store dummies: Dummy[0..1];
+let s = S { dummies: dummies };
+}
+assert { amount | amount in Seq(10.0, 25.0, 50.0) where amount >= 25.0 } == Set(25.0, 50.0);
+}
+",
     );
 
     let results = verify_all(&ir, &proof_search_regression_config());
@@ -16289,6 +16696,8 @@ fn seq_literal_index_and_cardinality() {
         entities: vec!["X".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "create_x".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -16508,6 +16917,8 @@ fn seq_field_frame_across_transition() {
             },
         ],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "inc".to_owned(),
             refs: vec![],
             params: vec![],
@@ -16553,6 +16964,8 @@ fn seq_field_frame_across_transition() {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_q".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -16569,6 +16982,8 @@ fn seq_field_frame_across_transition() {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "do_inc".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -16763,6 +17178,8 @@ fn card_set_comp_bounded_sum() {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "activate".to_owned(),
             refs: vec![],
             params: vec![],
@@ -16808,6 +17225,8 @@ fn card_set_comp_bounded_sum() {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_obj".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -16824,6 +17243,8 @@ fn card_set_comp_bounded_sum() {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "do_activate".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -17052,6 +17473,8 @@ fn prop_auto_verified_when_true() {
         entities: vec!["X".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "create_x".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -17178,6 +17601,8 @@ fn prop_skipped_when_covered_by_theorem() {
         entities: vec!["X".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "create_x".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -17343,6 +17768,8 @@ fn prop_auto_verified_when_false() {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "toggle".to_owned(),
             refs: vec![],
             params: vec![],
@@ -17375,6 +17802,8 @@ fn prop_auto_verified_when_false() {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_switch".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -17391,6 +17820,8 @@ fn prop_auto_verified_when_false() {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "do_toggle".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -17528,6 +17959,8 @@ fn make_delayed_prop_failure_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "inc".to_owned(),
             refs: vec![],
             params: vec![],
@@ -17570,6 +18003,8 @@ fn make_delayed_prop_failure_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: bool_lit(true),
@@ -17581,6 +18016,8 @@ fn make_delayed_prop_failure_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "inc_counter".to_owned(),
                 params: vec![],
                 guard: bool_lit(true),
@@ -17715,6 +18152,8 @@ fn multi_apply_sequential_chaining() {
         }],
         transitions: vec![
             IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "pack".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -17748,6 +18187,8 @@ fn multi_apply_sequential_chaining() {
                 postcondition: None,
             },
             IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "ship".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -17795,6 +18236,8 @@ fn multi_apply_sequential_chaining() {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_f".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -17811,6 +18254,8 @@ fn multi_apply_sequential_chaining() {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "pack_and_ship".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -17961,6 +18406,8 @@ fn multi_apply_scene_checks_final_state() {
         }],
         transitions: vec![
             IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "pack".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -17994,6 +18441,8 @@ fn multi_apply_scene_checks_final_state() {
                 postcondition: None,
             },
             IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "ship".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -18039,6 +18488,8 @@ fn multi_apply_scene_checks_final_state() {
         entities: vec!["F".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "pack_and_ship".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -18207,6 +18658,8 @@ fn multi_apply_ic3_proves_property() {
         }],
         transitions: vec![
             IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "pack".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -18240,6 +18693,8 @@ fn multi_apply_ic3_proves_property() {
                 postcondition: None,
             },
             IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "ship".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -18286,6 +18741,8 @@ fn multi_apply_ic3_proves_property() {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_f".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -18302,6 +18759,8 @@ fn multi_apply_ic3_proves_property() {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "pack_and_ship".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -18450,6 +18909,8 @@ fn multi_apply_step_scoping_no_intermediate_collision() {
         }],
         transitions: vec![
             IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "a".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -18483,6 +18944,8 @@ fn multi_apply_step_scoping_no_intermediate_collision() {
                 postcondition: None,
             },
             IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "b".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -18516,6 +18979,8 @@ fn multi_apply_step_scoping_no_intermediate_collision() {
                 postcondition: None,
             },
             IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "c".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -18562,6 +19027,8 @@ fn multi_apply_step_scoping_no_intermediate_collision() {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_f".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -18579,6 +19046,8 @@ fn multi_apply_step_scoping_no_intermediate_collision() {
             },
             // Event ab: a (0→1) then b (1→2) — multi-apply chain
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "ab".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -18615,6 +19084,8 @@ fn multi_apply_step_scoping_no_intermediate_collision() {
             },
             // Event bc: b (1→2) then c (2→3) — second multi-apply chain
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "bc".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -18769,6 +19240,8 @@ fn multi_apply_active_flag_preserved_in_chain() {
         }],
         transitions: vec![
             IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "pack".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -18802,6 +19275,8 @@ fn multi_apply_active_flag_preserved_in_chain() {
                 postcondition: None,
             },
             IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "ship".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -18848,6 +19323,8 @@ fn multi_apply_active_flag_preserved_in_chain() {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_f".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -18864,6 +19341,8 @@ fn multi_apply_active_flag_preserved_in_chain() {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "pack_and_ship".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -19073,6 +19552,8 @@ fn multi_apply_second_apply_args_depend_on_first_update() {
         ],
         transitions: vec![
             IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "prepare".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -19117,6 +19598,8 @@ fn multi_apply_second_apply_args_depend_on_first_update() {
                 postcondition: None,
             },
             IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "finalize".to_owned(),
                 refs: vec![],
                 params: vec![IRTransParam {
@@ -19191,6 +19674,8 @@ fn multi_apply_second_apply_args_depend_on_first_update() {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_f".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -19207,6 +19692,8 @@ fn multi_apply_second_apply_args_depend_on_first_update() {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "prep_and_finalize".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -19490,6 +19977,8 @@ fn multi_apply_forall_scene_checks_final_state() {
         }],
         transitions: vec![
             IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "pack".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -19523,6 +20012,8 @@ fn multi_apply_forall_scene_checks_final_state() {
                 postcondition: None,
             },
             IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "ship".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -19568,6 +20059,8 @@ fn multi_apply_forall_scene_checks_final_state() {
         entities: vec!["F".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "pack_all_and_ship".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -20740,17 +21233,19 @@ fn fn_contract_assume_without_ensures_is_admitted() {
 fn fn_contract_branch_assert_uses_outer_requires() {
     let ir = lower_source_file(
         "branch_requires.ab",
-        "module BranchRequires\n\n\
-         fn branch_assert(x: int, flag: bool): int\n\
-         \x20 requires x > 0\n\
-         {\n\
-         \x20 if flag {\n\
-         \x20   assert x > 0\n\
-         \x20 } else {\n\
-         \x20   assert x > 0\n\
-         \x20 }\n\
-         \x20 x\n\
-         }\n",
+        r"module BranchRequires;
+
+fn branch_assert(x: int, flag: bool): int
+  requires x > 0
+{
+  if flag {
+    assert x > 0
+  } else {
+    assert x > 0
+  }
+  x
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -20767,16 +21262,18 @@ fn fn_contract_branch_assert_uses_outer_requires() {
 fn fn_contract_branch_assert_uses_branch_condition() {
     let ir = lower_source_file(
         "branch_condition_assert.ab",
-        "module BranchConditionAssert\n\n\
-         fn branch_condition(flag: bool): bool\n\
-         {\n\
-         \x20 if flag {\n\
-         \x20   assert flag\n\
-         \x20 } else {\n\
-         \x20   assert not flag\n\
-         \x20 }\n\
-         \x20 flag\n\
-         }\n",
+        r"module BranchConditionAssert;
+
+fn branch_condition(flag: bool): bool
+{
+  if flag {
+    assert flag
+  } else {
+    assert not flag
+  }
+  flag
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -20793,20 +21290,22 @@ fn fn_contract_branch_assert_uses_branch_condition() {
 fn fn_contract_loop_rejects_bad_invariant_initialization() {
     let ir = lower_source_file(
         "bad_loop_init.ab",
-        "module BadLoopInit\n\n\
-         fn bad_loop_init(n: int): int\n\
-         \x20 requires n >= 0\n\
-         \x20 ensures result == 0\n\
-         {\n\
-         \x20 var i = 1\n\
-         \x20 while i < n\n\
-         \x20   invariant i == 0\n\
-         \x20   decreases n - i\n\
-         \x20 {\n\
-         \x20   i = i + 1\n\
-         \x20 }\n\
-         \x20 0\n\
-         }\n",
+        r"module BadLoopInit;
+
+fn bad_loop_init(n: int): int
+  requires n >= 0
+  ensures result == 0
+{
+  var i = 1;
+  while i < n
+    invariant i == 0
+    decreases n - i
+  {
+    i = i + 1;
+  }
+  0
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -20823,19 +21322,21 @@ fn fn_contract_loop_rejects_bad_invariant_initialization() {
 fn fn_contract_loop_rejects_bad_invariant_initialization_only() {
     let ir = lower_source_file(
         "bad_loop_init_only.ab",
-        "module BadLoopInitOnly\n\n\
-         fn bad_loop_init_only(): int\n\
-         \x20 ensures result == 0\n\
-         {\n\
-         \x20 var i = -1\n\
-         \x20 while i < 0\n\
-         \x20   invariant i >= 0\n\
-         \x20   decreases 0 - i\n\
-         \x20 {\n\
-         \x20   i = i + 1\n\
-         \x20 }\n\
-         \x20 0\n\
-         }\n",
+        r"module BadLoopInitOnly;
+
+fn bad_loop_init_only(): int
+  ensures result == 0
+{
+  var i = -1;
+  while i < 0
+    invariant i >= 0
+    decreases 0 - i
+  {
+    i = i + 1;
+  }
+  0
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -20852,19 +21353,21 @@ fn fn_contract_loop_rejects_bad_invariant_initialization_only() {
 fn fn_contract_loop_rejects_bad_invariant_preservation() {
     let ir = lower_source_file(
         "bad_loop_preservation.ab",
-        "module BadLoopPreservation\n\n\
-         fn bad_loop_preservation(): int\n\
-         \x20 ensures result == 0\n\
-         {\n\
-         \x20 var i = 0\n\
-         \x20 while i < 1\n\
-         \x20   invariant i == 0\n\
-         \x20   decreases 1 - i\n\
-         \x20 {\n\
-         \x20   i = i + 1\n\
-         \x20 }\n\
-         \x20 0\n\
-         }\n",
+        r"module BadLoopPreservation;
+
+fn bad_loop_preservation(): int
+  ensures result == 0
+{
+  var i = 0;
+  while i < 1
+    invariant i == 0
+    decreases 1 - i
+  {
+    i = i + 1;
+  }
+  0
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -20881,20 +21384,22 @@ fn fn_contract_loop_rejects_bad_invariant_preservation() {
 fn fn_contract_loop_rejects_bad_decreases() {
     let ir = lower_source_file(
         "bad_loop_decreases.ab",
-        "module BadLoopDecreases\n\n\
-         fn bad_loop_decreases(): int\n\
-         \x20 ensures result == 0\n\
-         {\n\
-         \x20 var i = 0\n\
-         \x20 while i < 1\n\
-         \x20   invariant i >= 0\n\
-         \x20   invariant i <= 1\n\
-         \x20   decreases i\n\
-         \x20 {\n\
-         \x20   i = i + 1\n\
-         \x20 }\n\
-         \x20 0\n\
-         }\n",
+        r"module BadLoopDecreases;
+
+fn bad_loop_decreases(): int
+  ensures result == 0
+{
+  var i = 0;
+  while i < 1
+    invariant i >= 0
+    invariant i <= 1
+    decreases i
+  {
+    i = i + 1;
+  }
+  0
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -20911,22 +21416,24 @@ fn fn_contract_loop_rejects_bad_decreases() {
 fn fn_contract_loop_accepts_later_lexicographic_decrease() {
     let ir = lower_source_file(
         "good_loop_lex_decreases.ab",
-        "module GoodLoopLexDecreases\n\n\
-         fn good_loop_lex_decreases(): int\n\
-         \x20 ensures result == 0\n\
-         {\n\
-         \x20 var m = 1\n\
-         \x20 var n = 3\n\
-         \x20 while n > 0\n\
-         \x20   invariant m == 1\n\
-         \x20   invariant n >= 0\n\
-         \x20   invariant n <= 3\n\
-         \x20   decreases m, n\n\
-         \x20 {\n\
-         \x20   n = n - 1\n\
-         \x20 }\n\
-         \x20 0\n\
-         }\n",
+        r"module GoodLoopLexDecreases;
+
+fn good_loop_lex_decreases(): int
+  ensures result == 0
+{
+  var m = 1;
+  var n = 3;
+  while n > 0
+    invariant m == 1
+    invariant n >= 0
+    invariant n <= 3
+    decreases m, n
+  {
+    n = n - 1;
+  }
+  0
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -20944,20 +21451,22 @@ fn fn_contract_loop_accepts_later_lexicographic_decrease() {
 fn fn_contract_loop_modified_assignment_is_havoced_for_preservation() {
     let ir = lower_source_file(
         "bad_loop_modified_assignment.ab",
-        "module BadLoopModifiedAssignment\n\n\
-         fn bad_modified_assignment(): int\n\
-         \x20 ensures result == 0\n\
-         {\n\
-         \x20 var x = 0\n\
-         \x20 while x < 10\n\
-         \x20   invariant x >= 0\n\
-         \x20   invariant x <= 10\n\
-         \x20   decreases 10 - x\n\
-         \x20 {\n\
-         \x20   x = x + 2\n\
-         \x20 }\n\
-         \x20 0\n\
-         }\n",
+        r"module BadLoopModifiedAssignment;
+
+fn bad_modified_assignment(): int
+  ensures result == 0
+{
+  var x = 0;
+  while x < 10
+    invariant x >= 0
+    invariant x <= 10
+    decreases 10 - x
+  {
+    x = x + 2;
+  }
+  0
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -20975,25 +21484,27 @@ fn fn_contract_loop_modified_assignment_is_havoced_for_preservation() {
 fn fn_contract_loop_executes_branch_and_decl_assignments_for_preservation() {
     let ir = lower_source_file(
         "bad_loop_branch_decl_assignment.ab",
-        "module BadLoopBranchDeclAssignment\n\n\
-         fn bad_branch_decl_assignment(flag: bool): int\n\
-         \x20 ensures result == 0\n\
-         {\n\
-         \x20 var x = 0\n\
-         \x20 while x < 10\n\
-         \x20   invariant x >= 0\n\
-         \x20   invariant x <= 10\n\
-         \x20   decreases 10 - x\n\
-         \x20 {\n\
-         \x20   if flag {\n\
-         \x20     var step = 2\n\
-         \x20     x = x + step\n\
-         \x20   } else {\n\
-         \x20     x = x + 1\n\
-         \x20   }\n\
-         \x20 }\n\
-         \x20 0\n\
-         }\n",
+        r"module BadLoopBranchDeclAssignment;
+
+fn bad_branch_decl_assignment(flag: bool): int
+  ensures result == 0
+{
+  var x = 0;
+  while x < 10
+    invariant x >= 0
+    invariant x <= 10
+    decreases 10 - x
+  {
+    if flag {
+      var step = 2;
+      x = x + step;
+    } else {
+      x = x + 1;
+    }
+  }
+  0
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21011,21 +21522,23 @@ fn fn_contract_loop_executes_branch_and_decl_assignments_for_preservation() {
 fn fn_contract_loop_proves_counter_with_block_and_decl_assignments() {
     let ir = lower_source_file(
         "good_loop_block_decl_assignment.ab",
-        "module GoodLoopBlockDeclAssignment\n\n\
-         fn good_block_decl_assignment(): int\n\
-         \x20 ensures result == 10\n\
-         {\n\
-         \x20 var x = 0\n\
-         \x20 while x < 10\n\
-         \x20   invariant x >= 0\n\
-         \x20   invariant x <= 10\n\
-         \x20   decreases 10 - x\n\
-         \x20 {\n\
-         \x20   var step = 1\n\
-         \x20   x = x + step\n\
-         \x20 }\n\
-         \x20 x\n\
-         }\n",
+        r"module GoodLoopBlockDeclAssignment;
+
+fn good_block_decl_assignment(): int
+  ensures result == 10
+{
+  var x = 0;
+  while x < 10
+    invariant x >= 0
+    invariant x <= 10
+    decreases 10 - x
+  {
+    var step = 1;
+    x = x + step;
+  }
+  x
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21043,21 +21556,23 @@ fn fn_contract_loop_proves_counter_with_block_and_decl_assignments() {
 fn fn_contract_loop_rejects_assertion_in_body() {
     let ir = lower_source_file(
         "bad_loop_assert.ab",
-        "module BadLoopAssert\n\n\
-         fn bad_loop_assert(): int\n\
-         \x20 ensures result == 1\n\
-         {\n\
-         \x20 var x = 0\n\
-         \x20 while x < 1\n\
-         \x20   invariant x >= 0\n\
-         \x20   invariant x <= 1\n\
-         \x20   decreases 1 - x\n\
-         \x20 {\n\
-         \x20   assert false\n\
-         \x20   x = x + 1\n\
-         \x20 }\n\
-         \x20 x\n\
-         }\n",
+        r"module BadLoopAssert;
+
+fn bad_loop_assert(): int
+  ensures result == 1
+{
+  var x = 0;
+  while x < 1
+    invariant x >= 0
+    invariant x <= 1
+    decreases 1 - x
+  {
+    assert false;
+    x = x + 1;
+  }
+  x
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21075,22 +21590,24 @@ fn fn_contract_loop_rejects_assertion_in_body() {
 fn fn_contract_loop_assume_feeds_later_assertion() {
     let ir = lower_source_file(
         "loop_assume_assert.ab",
-        "module LoopAssumeAssert\n\n\
-         fn loop_assume_assert(): int\n\
-         \x20 ensures result == 1\n\
-         {\n\
-         \x20 var x = 0\n\
-         \x20 while x < 1\n\
-         \x20   invariant x >= -10\n\
-         \x20   invariant x <= 1\n\
-         \x20   decreases 1 - x\n\
-         \x20 {\n\
-         \x20   assume x == 0\n\
-         \x20   assert x == 0\n\
-         \x20   x = x + 1\n\
-         \x20 }\n\
-         \x20 x\n\
-         }\n",
+        r"module LoopAssumeAssert;
+
+fn loop_assume_assert(): int
+  ensures result == 1
+{
+  var x = 0;
+  while x < 1
+    invariant x >= -10
+    invariant x <= 1
+    decreases 1 - x
+  {
+    assume x == 0;
+    assert x == 0;
+    x = x + 1;
+  }
+  x
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21108,28 +21625,30 @@ fn fn_contract_loop_assume_feeds_later_assertion() {
 fn fn_contract_nested_loop_abstraction_feeds_outer_body() {
     let ir = lower_source_file(
         "nested_loop_abstraction.ab",
-        "module NestedLoopAbstraction\n\n\
-         fn nested_loop_abstraction(): int\n\
-         \x20 ensures result == 1\n\
-         {\n\
-         \x20 var x = 0\n\
-         \x20 while x < 1\n\
-         \x20   invariant x >= 0\n\
-         \x20   invariant x <= 1\n\
-         \x20   decreases 1 - x\n\
-         \x20 {\n\
-         \x20   var y = 0\n\
-         \x20   while y < 1\n\
-         \x20     invariant y >= 0\n\
-         \x20     invariant y <= 1\n\
-         \x20     decreases 1 - y\n\
-         \x20   {\n\
-         \x20     y = y + 1\n\
-         \x20   }\n\
-         \x20   x = x + y\n\
-         \x20 }\n\
-         \x20 x\n\
-         }\n",
+        r"module NestedLoopAbstraction;
+
+fn nested_loop_abstraction(): int
+  ensures result == 1
+{
+  var x = 0;
+  while x < 1
+    invariant x >= 0
+    invariant x <= 1
+    decreases 1 - x
+  {
+    var y = 0;
+    while y < 1
+      invariant y >= 0
+      invariant y <= 1
+      decreases 1 - y
+    {
+      y = y + 1;
+    }
+    x = x + y;
+  }
+  x
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21147,12 +21666,14 @@ fn fn_contract_nested_loop_abstraction_feeds_outer_body() {
 fn fn_contract_lambda_body_application_proves() {
     let ir = lower_source_file(
         "lambda_body_application.ab",
-        "module LambdaBodyApplication\n\n\
-         fn apply_single(): int\n\
-         \x20 ensures result == 2\n\
-         {\n\
-         \x20 (fn(y: int): int => y + 1)(1)\n\
-         }\n",
+        r"module LambdaBodyApplication;
+
+fn apply_single(): int
+  ensures result == 2
+{
+  (fn(y: int): int => y + 1)(1)
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21169,12 +21690,14 @@ fn fn_contract_lambda_body_application_proves() {
 fn fn_contract_lambda_in_ensures_proves() {
     let ir = lower_source_file(
         "lambda_in_ensures.ab",
-        "module LambdaInEnsures\n\n\
-         fn ensures_lambda(): int\n\
-         \x20 ensures (fn(x: int): int => x + 1)(0) == 1\n\
-         {\n\
-         \x20 0\n\
-         }\n",
+        r"module LambdaInEnsures;
+
+fn ensures_lambda(): int
+  ensures (fn(x: int): int => x + 1)(0) == 1
+{
+  0
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21191,12 +21714,14 @@ fn fn_contract_lambda_in_ensures_proves() {
 fn fn_contract_lambda_in_assert_proves() {
     let ir = lower_source_file(
         "lambda_in_assert.ab",
-        "module LambdaInAssert\n\n\
-         fn assert_lambda(): int\n\
-         {\n\
-         \x20 assert (fn(x: int): int => x + 1)(0) == 1\n\
-         \x20 0\n\
-         }\n",
+        r"module LambdaInAssert;
+
+fn assert_lambda(): int
+{
+  assert (fn(x: int): int => x + 1)(0) == 1;
+  0
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21229,14 +21754,16 @@ fn fn_contract_lambda_axiom_accumulator_asserts_on_solver() {
 fn fn_contract_assignment_updates_later_result() {
     let ir = lower_source_file(
         "assignment_updates_result.ab",
-        "module AssignmentUpdatesResult\n\n\
-         fn assignment_updates_result(): int\n\
-         \x20 ensures result == 1\n\
-         {\n\
-         \x20 var x = 0\n\
-         \x20 x = x + 1\n\
-         \x20 x\n\
-         }\n",
+        r"module AssignmentUpdatesResult;
+
+fn assignment_updates_result(): int
+  ensures result == 1
+{
+  var x = 0;
+  x = x + 1;
+  x
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21254,19 +21781,21 @@ fn fn_contract_assignment_updates_later_result() {
 fn fn_contract_mixed_branch_assignment_updates_result() {
     let ir = lower_source_file(
         "mixed_branch_assignment.ab",
-        "module MixedBranchAssignment\n\n\
-         fn mixed_branch_assignment(flag: bool): int\n\
-         \x20 ensures flag implies result == 1\n\
-         \x20 ensures (not flag) implies result == 0\n\
-         {\n\
-         \x20 var x = 0\n\
-         \x20 if flag {\n\
-         \x20   x = 1\n\
-         \x20 } else {\n\
-         \x20   0\n\
-         \x20 }\n\
-         \x20 x\n\
-         }\n",
+        r"module MixedBranchAssignment;
+
+fn mixed_branch_assignment(flag: bool): int
+  ensures flag implies result == 1
+  ensures (not flag) implies result == 0
+{
+  var x = 0;
+  if flag {
+    x = 1;
+  } else {
+    0
+  }
+  x
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21308,12 +21837,14 @@ fn temporal_monitor_saved_fields_have_the_pool_field_sorts() {
 #[test]
 fn imperative_call_preconditions_cover_initializers_assignments_and_loop_bodies() {
     for body in [
-        "var x = positive(0)\nx",
-        "var x = 1\nx = positive(0)\nx",
-        "var x = 0\nwhile x < 1 invariant x >= 0 and x <= 1 decreases 1 - x { positive(0)\nx = x + 1 }\nx",
-        "n = 0\npositive(n)",
+        "var x = positive(0);\nx",
+        "var x = 1;\nx = positive(0);\nx",
+        "var x = 0;\nwhile x < 1 invariant x >= 0 and x <= 1 decreases 1 - x { positive(0);\nx = x + 1; }\nx",
+        "n = 0;\npositive(n)",
     ] {
-        let source = format!("module Calls\nfn positive(x: int): int requires x > 0 ensures result == x {{ x }}\nfn caller(n: int): int requires n > 0 ensures true {{ {body} }}");
+        let source = format!(r"module Calls;
+fn positive(x: int): int requires x > 0 ensures result == x {{ x }}
+fn caller(n: int): int requires n > 0 ensures true {{ {body} }}");
         let ir = lower_source_file("imperative_calls.ab", &source);
         let results = verify_all(&ir, &VerifyConfig::default());
         assert!(results.iter().any(|r| matches!(r, VerificationResult::Unprovable { name, hint, .. } if name == "fn_caller" && hint.contains("precondition"))), "body: {body}\n{results:#?}");
@@ -21324,15 +21855,15 @@ fn imperative_call_preconditions_cover_initializers_assignments_and_loop_bodies(
 fn imperative_call_preconditions_cover_loop_conditions() {
     let ir = lower_source_file(
         "condition.ab",
-        r#"
-module Calls
+        r"
+module Calls;
 fn stopped(n: int): bool requires n > 0 ensures not result { false }
 fn caller(): int ensures result == 0 {
- var n = 0
- while stopped(0) invariant n == 0 decreases 1 { n = 0 }
+ var n = 0;
+ while stopped(0) invariant n == 0 decreases 1 { n = 0; }
  n
 }
-"#,
+",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(results.iter().any(|r| matches!(r, VerificationResult::Unprovable {name, hint, ..} if name == "fn_caller" && hint.contains("precondition"))), "{results:#?}");
@@ -21342,15 +21873,15 @@ fn caller(): int ensures result == 0 {
 fn imperative_call_preconditions_use_post_loop_facts() {
     let ir = lower_source_file(
         "post_loop.ab",
-        r#"
-module Calls
+        r"
+module Calls;
 fn positive(x: int): int requires x > 0 ensures result == x { x }
 fn caller(): int ensures result == 1 {
- var x = 0
- while x < 1 invariant x >= 0 and x <= 1 decreases 1 - x { x = x + 1 }
+ var x = 0;
+ while x < 1 invariant x >= 0 and x <= 1 decreases 1 - x { x = x + 1; }
  positive(x)
 }
-"#,
+",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(
@@ -21365,8 +21896,8 @@ fn caller(): int ensures result == 1 {
 fn recursive_callee_equations_are_congruent_and_domain_guarded() {
     let mut ir = lower_source_file(
         "recursive_calls.ab",
-        r#"
-module RecursiveCalls
+        r"
+module RecursiveCalls;
 fn down(n: int): int
   requires n >= 0 ensures result == 0 decreases n
 { if n == 0 { 0 } else { down(n - 1) } }
@@ -21380,7 +21911,7 @@ fn wrong(n: int): int
   requires n >= 0 ensures result == 1
 { down(n) }
 fn outside_domain(n: int): int ensures result == 0 { down(n) }
-"#,
+",
     );
     // Force callers before their recursive dependency in the input IR.
     ir.functions.sort_by_key(|f| f.name == "down");
@@ -21409,12 +21940,12 @@ fn outside_domain(n: int): int ensures result == 0 { down(n) }
 fn recursive_callee_with_unproved_termination_exports_no_equation() {
     for measure in ["n", "*"] {
         let source = format!(
-            r#"
-module RecursiveCalls
+            r"
+module RecursiveCalls;
 fn diverge(n: int): int requires n >= 0 ensures false decreases {measure}
 {{ diverge(n) }}
 fn caller(n: int): int requires n >= 0 ensures false {{ diverge(n) }}
-"#
+"
         );
         let ir = lower_source_file("unproved_recursive_call.ab", &source);
         for solver_selection in [SolverSelection::Z3, SolverSelection::Cvc5] {
@@ -21439,12 +21970,20 @@ fn caller(n: int): int requires n >= 0 ensures false {{ diverge(n) }}
 #[test]
 fn recursive_termination_must_visit_record_payloads_and_assignments() {
     for source in [
-        "module Rec\nstruct Box { value: int }\nfn diverge(n: int): Box requires n >= 0 ensures false decreases n { Box { value: diverge(n).value } }",
-        "module Rec\nfn diverge(n: int): int requires n > 0 ensures false decreases n { var x = n x = x + 1 diverge(x - 1) }",
+        r"module Rec;
+struct Box { value: int }
+fn diverge(n: int): Box requires n >= 0 ensures false decreases n { Box { value: diverge(n).value } }",
+        r"module Rec;
+fn diverge(n: int): int requires n > 0 ensures false decreases n { var x = n; x = x + 1; diverge(x - 1) }",
     ] {
         let ir = lower_source_file("hidden_recursion.ab", source);
         let results = verify_all(&ir, &VerifyConfig::default());
-        assert!(results.iter().all(|r| matches!(r, VerificationResult::Unprovable {..})), "{results:#?}");
+        assert!(
+            results
+                .iter()
+                .all(|r| matches!(r, VerificationResult::Unprovable { .. })),
+            "{results:#?}"
+        );
     }
 }
 
@@ -21452,7 +21991,8 @@ fn recursive_termination_must_visit_record_payloads_and_assignments() {
 fn recursive_function_without_termination_cannot_prove_false() {
     let ir = lower_source_file(
         "nonterminating.ab",
-        "module Recursive\nfn diverge(n: int): int decreases * ensures false { diverge(n) }",
+        r"module Recursive;
+fn diverge(n: int): int decreases * ensures false { diverge(n) }",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(
@@ -21467,14 +22007,16 @@ fn recursive_function_without_termination_cannot_prove_false() {
 fn fn_contract_recursive_self_call_uses_ensures_constraint() {
     let ir = lower_source_file(
         "recursive_ensures.ab",
-        "module RecursiveEnsures\n\n\
-         fn countdown(n: int): int\n\
-         \x20 requires n >= 0\n\
-         \x20 decreases n\n\
-         \x20 ensures result >= 0\n\
-         {\n\
-         \x20 if n == 0 { 0 } else { countdown(n - 1) }\n\
-         }\n",
+        r"module RecursiveEnsures;
+
+fn countdown(n: int): int
+  requires n >= 0
+  decreases n
+  ensures result >= 0
+{
+  if n == 0 { 0 } else { countdown(n - 1) }
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21491,14 +22033,16 @@ fn fn_contract_recursive_self_call_uses_ensures_constraint() {
 fn fn_contract_recursive_termination_rejects_bad_decrease() {
     let ir = lower_source_file(
         "bad_recursive_decrease.ab",
-        "module BadRecursiveDecrease\n\n\
-         fn bad_recurse(n: int): int\n\
-         \x20 requires n >= 0\n\
-         \x20 decreases n\n\
-         \x20 ensures result >= 0\n\
-         {\n\
-         \x20 if n == 0 { 0 } else { bad_recurse(n + 1) }\n\
-         }\n",
+        r"module BadRecursiveDecrease;
+
+fn bad_recurse(n: int): int
+  requires n >= 0
+  decreases n
+  ensures result >= 0
+{
+  if n == 0 { 0 } else { bad_recurse(n + 1) }
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21523,14 +22067,16 @@ fn fn_contract_recursive_termination_rejects_bad_decrease() {
 fn fn_contract_recursive_termination_rejects_equal_measure() {
     let ir = lower_source_file(
         "bad_recursive_equal_measure.ab",
-        "module BadRecursiveEqualMeasure\n\n\
-         fn bad_equal(n: int): int\n\
-         \x20 requires n >= 0\n\
-         \x20 decreases n\n\
-         \x20 ensures result >= 0\n\
-         {\n\
-         \x20 if n == 0 { 0 } else { bad_equal(n) }\n\
-         }\n",
+        r"module BadRecursiveEqualMeasure;
+
+fn bad_equal(n: int): int
+  requires n >= 0
+  decreases n
+  ensures result >= 0
+{
+  if n == 0 { 0 } else { bad_equal(n) }
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21548,15 +22094,17 @@ fn fn_contract_recursive_termination_rejects_equal_measure() {
 fn fn_contract_recursive_termination_rejects_bad_lexicographic_prefix() {
     let ir = lower_source_file(
         "bad_recursive_lex.ab",
-        "module BadRecursiveLex\n\n\
-         fn bad_lex(m: int, n: int): int\n\
-         \x20 requires m >= 0\n\
-         \x20 requires n >= 0\n\
-         \x20 decreases m, n\n\
-         \x20 ensures result >= 0\n\
-         {\n\
-         \x20 if n == 0 { 0 } else { bad_lex(m + 1, n - 1) }\n\
-         }\n",
+        r"module BadRecursiveLex;
+
+fn bad_lex(m: int, n: int): int
+  requires m >= 0
+  requires n >= 0
+  decreases m, n
+  ensures result >= 0
+{
+  if n == 0 { 0 } else { bad_lex(m + 1, n - 1) }
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21574,15 +22122,17 @@ fn fn_contract_recursive_termination_rejects_bad_lexicographic_prefix() {
 fn fn_contract_recursive_termination_accepts_later_lexicographic_decrease() {
     let ir = lower_source_file(
         "good_recursive_lex.ab",
-        "module GoodRecursiveLex\n\n\
-         fn good_lex(m: int, n: int): int\n\
-         \x20 requires m >= 0\n\
-         \x20 requires n >= 0\n\
-         \x20 decreases m, n\n\
-         \x20 ensures result >= 0\n\
-         {\n\
-         \x20 if n == 0 { 0 } else { good_lex(m, n - 1) }\n\
-         }\n",
+        r"module GoodRecursiveLex;
+
+fn good_lex(m: int, n: int): int
+  requires m >= 0
+  requires n >= 0
+  decreases m, n
+  ensures result >= 0
+{
+  if n == 0 { 0 } else { good_lex(m, n - 1) }
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21599,14 +22149,16 @@ fn fn_contract_recursive_termination_accepts_later_lexicographic_decrease() {
 fn fn_contract_recursive_termination_rejects_bad_callee_requires() {
     let ir = lower_source_file(
         "bad_recursive_precondition.ab",
-        "module BadRecursivePrecondition\n\n\
-         fn bad_precond(n: int): int\n\
-         \x20 requires n >= 0\n\
-         \x20 ensures result >= 0\n\
-         \x20 decreases n\n\
-         {\n\
-         \x20 if n == 0 { 0 } else { bad_precond(-1) }\n\
-         }\n",
+        r"module BadRecursivePrecondition;
+
+fn bad_precond(n: int): int
+  requires n >= 0
+  ensures result >= 0
+  decreases n
+{
+  if n == 0 { 0 } else { bad_precond(-1) }
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21631,19 +22183,21 @@ fn fn_contract_recursive_termination_rejects_bad_callee_requires() {
 fn fn_contract_recursive_termination_tracks_local_actuals() {
     let ir = lower_source_file(
         "recursive_local_actual.ab",
-        "module RecursiveLocalActual\n\n\
-         fn via_local(n: int): int\n\
-         \x20 requires n >= 0\n\
-         \x20 ensures result >= 0\n\
-         \x20 decreases n\n\
-         {\n\
-         \x20 if n == 0 {\n\
-         \x20   0\n\
-         \x20 } else {\n\
-         \x20   var m = n - 1\n\
-         \x20   via_local(m)\n\
-         \x20 }\n\
-         }\n",
+        r"module RecursiveLocalActual;
+
+fn via_local(n: int): int
+  requires n >= 0
+  ensures result >= 0
+  decreases n
+{
+  if n == 0 {
+    0
+  } else {
+    var m = n - 1;
+    via_local(m)
+  }
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21660,20 +22214,23 @@ fn fn_contract_recursive_termination_tracks_local_actuals() {
 fn fn_contract_recursive_collection_ignores_non_self_calls() {
     let ir = lower_source_file(
         "recursive_non_self_call.ab",
-        "module RecursiveNonSelfCall\n\n\
-         fn helper(n: int): int\n\
-         \x20 requires n >= 0\n\
-         \x20 ensures result >= 0\n\
-         {\n\
-         \x20 n\n\
-         }\n\n\
-         fn caller(n: int): int\n\
-         \x20 requires n >= 0\n\
-         \x20 ensures result >= 0\n\
-         \x20 decreases n\n\
-         {\n\
-         \x20 helper(n + 1)\n\
-         }\n",
+        r"module RecursiveNonSelfCall;
+
+fn helper(n: int): int
+  requires n >= 0
+  ensures result >= 0
+{
+  n
+}
+
+fn caller(n: int): int
+  requires n >= 0
+  ensures result >= 0
+  decreases n
+{
+  helper(n + 1)
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21690,14 +22247,16 @@ fn fn_contract_recursive_collection_ignores_non_self_calls() {
 fn fn_contract_recursive_collection_finds_calls_in_binop() {
     let ir = lower_source_file(
         "recursive_binop_call.ab",
-        "module RecursiveBinopCall\n\n\
-         fn bad_binop(n: int): int\n\
-         \x20 requires n >= 0\n\
-         \x20 ensures result >= 0\n\
-         \x20 decreases n\n\
-         {\n\
-         \x20 if n == 0 { 0 } else { bad_binop(n) + 0 }\n\
-         }\n",
+        r"module RecursiveBinopCall;
+
+fn bad_binop(n: int): int
+  requires n >= 0
+  ensures result >= 0
+  decreases n
+{
+  if n == 0 { 0 } else { bad_binop(n) + 0 }
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21715,17 +22274,19 @@ fn fn_contract_recursive_collection_finds_calls_in_binop() {
 fn fn_contract_recursive_collection_finds_calls_in_match() {
     let ir = lower_source_file(
         "recursive_match_call.ab",
-        "module RecursiveMatchCall\n\n\
-         fn bad_match(n: int): int\n\
-         \x20 requires n >= 0\n\
-         \x20 ensures result >= 0\n\
-         \x20 decreases n\n\
-         {\n\
-         \x20 match n {\n\
-         \x20   _ if n == 0 => 0\n\
-         \x20   _ => bad_match(n)\n\
-         \x20 }\n\
-         }\n",
+        r"module RecursiveMatchCall;
+
+fn bad_match(n: int): int
+  requires n >= 0
+  ensures result >= 0
+  decreases n
+{
+  match n {
+    _ if n == 0 => 0
+    _ => bad_match(n)
+  }
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21743,19 +22304,21 @@ fn fn_contract_recursive_collection_finds_calls_in_match() {
 fn fn_contract_recursive_collection_finds_calls_in_var_decl_body() {
     let ir = lower_source_file(
         "recursive_var_decl_call.ab",
-        "module RecursiveVarDeclCall\n\n\
-         fn bad_var(n: int): int\n\
-         \x20 requires n >= 0\n\
-         \x20 ensures result >= 0\n\
-         \x20 decreases n\n\
-         {\n\
-         \x20 if n == 0 {\n\
-         \x20   0\n\
-         \x20 } else {\n\
-         \x20   var m = n\n\
-         \x20   bad_var(m)\n\
-         \x20 }\n\
-         }\n",
+        r"module RecursiveVarDeclCall;
+
+fn bad_var(n: int): int
+  requires n >= 0
+  ensures result >= 0
+  decreases n
+{
+  if n == 0 {
+    0
+  } else {
+    var m = n;
+    bad_var(m)
+  }
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21773,14 +22336,16 @@ fn fn_contract_recursive_collection_finds_calls_in_var_decl_body() {
 fn fn_contract_recursive_collection_finds_calls_in_let_expr() {
     let ir = lower_source_file(
         "recursive_let_call.ab",
-        "module RecursiveLetCall\n\n\
-         fn bad_let(n: int): int\n\
-         \x20 requires n >= 0\n\
-         \x20 ensures result >= 0\n\
-         \x20 decreases n\n\
-         {\n\
-         \x20 if n == 0 { 0 } else { let m = n in bad_let(m) }\n\
-         }\n",
+        r"module RecursiveLetCall;
+
+fn bad_let(n: int): int
+  requires n >= 0
+  ensures result >= 0
+  decreases n
+{
+  if n == 0 { 0 } else { let m = n in bad_let(m) }
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21798,14 +22363,16 @@ fn fn_contract_recursive_collection_finds_calls_in_let_expr() {
 fn fn_contract_recursive_collection_finds_calls_in_unary_expr() {
     let ir = lower_source_file(
         "recursive_unary_call.ab",
-        "module RecursiveUnaryCall\n\n\
-         fn bad_unary(n: int): int\n\
-         \x20 requires n >= 0\n\
-         \x20 ensures true\n\
-         \x20 decreases n\n\
-         {\n\
-         \x20 if n == 0 { 0 } else { -bad_unary(n) }\n\
-         }\n",
+        r"module RecursiveUnaryCall;
+
+fn bad_unary(n: int): int
+  requires n >= 0
+  ensures true
+  decreases n
+{
+  if n == 0 { 0 } else { -bad_unary(n) }
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21823,14 +22390,16 @@ fn fn_contract_recursive_collection_finds_calls_in_unary_expr() {
 fn fn_contract_recursive_collection_finds_calls_in_invoked_lambda() {
     let ir = lower_source_file(
         "recursive_lambda_call.ab",
-        "module RecursiveLambdaCall\n\n\
-         fn bad_lambda(n: int): int\n\
-         \x20 requires n >= 0\n\
-         \x20 ensures true\n\
-         \x20 decreases n\n\
-         {\n\
-         \x20 if n == 0 { 0 } else { (fn(x: int) => bad_lambda(x))(n) }\n\
-         }\n",
+        r"module RecursiveLambdaCall;
+
+fn bad_lambda(n: int): int
+  requires n >= 0
+  ensures true
+  decreases n
+{
+  if n == 0 { 0 } else { (fn(x: int) => bad_lambda(x))(n) }
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -21847,19 +22416,21 @@ fn fn_contract_recursive_collection_finds_calls_in_invoked_lambda() {
 fn fn_contract_recursive_collection_finds_calls_in_assert_expr() {
     let ir = lower_source_file(
         "recursive_assert_call.ab",
-        "module RecursiveAssertCall\n\n\
-         fn bad_assert(n: int): int\n\
-         \x20 requires n >= 0\n\
-         \x20 ensures result >= 0\n\
-         \x20 decreases n\n\
-         {\n\
-         \x20 if n == 0 {\n\
-         \x20   0\n\
-         \x20 } else {\n\
-         \x20   assert bad_assert(n) >= 0\n\
-         \x20   0\n\
-         \x20 }\n\
-         }\n",
+        r"module RecursiveAssertCall;
+
+fn bad_assert(n: int): int
+  requires n >= 0
+  ensures result >= 0
+  decreases n
+{
+  if n == 0 {
+    0
+  } else {
+    assert bad_assert(n) >= 0;
+    0
+  }
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -22534,18 +23105,18 @@ fn ic3_unknown_reason_is_preserved_on_checked_bmc_fallback() {
         "ic3_fallback.ab",
         r"
 entity Counter {
-  x: int = 0
-  y: int = 0
-  action step() requires x < 10 { x' = x + 1 y' = y + 1 }
+  x: int = 0;
+  y: int = 0;
+  action step() when x < 10 = { x' = x + 1; y' = y + 1; }
 }
 system S(counters: Store<Counter>) {
-  clock: int = 0
-  command tick() { choose c: Counter where true { c.step() } }
-  command advance_clock() { clock' = clock + 1 }
+  clock: int = 0;
+  command tick() = { choose c: Counter where true { c.step(); } }
+  command advance_clock() = { clock' = clock + 1; }
 }
 verify v [depth: 2] {
-  assume { store counters: Counter[1] let s = S { counters: counters } stutter }
-  assert always all c: Counter | c.y <= 10
+  assume { store counters: Counter[1]; let s = S { counters: counters }; stutter; }
+  assert always all c: Counter | c.y <= 10;
 }
 ",
     );
@@ -22623,6 +23194,8 @@ fn verify_all_with_cvc5_sygus_opt_in_keeps_non_finite_step_params_as_boundary() 
 fn verify_all_with_cvc5_sygus_opt_in_keeps_recursive_cross_calls_as_boundary() {
     let mut ir = make_pooled_crosscall_counter_ir();
     ir.systems[0].actions[1] = IRSystemAction {
+        body_kind: abide_core::operation::OperationBodyKind::Atomic,
+        preconditions: Vec::new(),
         name: "relay_inc".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -22634,6 +23207,8 @@ fn verify_all_with_cvc5_sygus_opt_in_keeps_recursive_cross_calls_as_boundary() {
         return_expr: None,
     };
     ir.systems[1].actions[0] = IRSystemAction {
+        body_kind: abide_core::operation::OperationBodyKind::Atomic,
+        preconditions: Vec::new(),
         name: "relay_back".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -23060,6 +23635,8 @@ fn make_multi_system_duplicate_field_counterexample_ir() -> IRProgram {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "finish_left".to_owned(),
             params: vec![],
             guard: IRExpr::BinOp {
@@ -23134,6 +23711,8 @@ fn make_multi_system_duplicate_field_counterexample_ir() -> IRProgram {
         entities: vec![],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "hold_right".to_owned(),
             params: vec![],
             guard: IRExpr::BinOp {
@@ -23260,6 +23839,8 @@ fn make_explicit_pooled_let_crosscall_counterexample_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "set_done".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -23293,6 +23874,8 @@ fn make_explicit_pooled_let_crosscall_counterexample_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_flag".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -23308,6 +23891,8 @@ fn make_explicit_pooled_let_crosscall_counterexample_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "relay_set".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -23360,6 +23945,8 @@ fn make_explicit_pooled_let_crosscall_counterexample_ir() -> IRProgram {
         entities: vec!["Flagged".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -23470,6 +24057,8 @@ fn make_explicit_pooled_match_crosscall_counterexample_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "set_done".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -23503,6 +24092,8 @@ fn make_explicit_pooled_match_crosscall_counterexample_ir() -> IRProgram {
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_flag".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -23518,6 +24109,8 @@ fn make_explicit_pooled_match_crosscall_counterexample_ir() -> IRProgram {
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "relay_match".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -23601,6 +24194,8 @@ fn make_explicit_pooled_match_crosscall_counterexample_ir() -> IRProgram {
         entities: vec!["FlaggedMatch".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -23706,6 +24301,8 @@ fn make_explicit_pooled_let_crosscall_into_crosscall_arg_counterexample_ir() -> 
         entities: vec!["Flagged".to_owned()],
         commands: vec![],
         actions: vec![IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "set_flag".to_owned(),
             params: vec![IRTransParam {
                 name: "value".to_owned(),
@@ -23753,6 +24350,8 @@ fn make_explicit_pooled_let_crosscall_into_crosscall_arg_counterexample_ir() -> 
         commands: vec![],
         actions: vec![
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "create_flag".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -23768,6 +24367,8 @@ fn make_explicit_pooled_let_crosscall_into_crosscall_arg_counterexample_ir() -> 
                 return_expr: None,
             },
             IRSystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "relay_set".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -25601,13 +26202,25 @@ fn checked_result(name: &str, depth: usize) -> VerificationResult {
 fn cvc5_bmc_failures_carry_operational_witnesses_without_degradation() {
     let deadlock_ir = lower_source_file(
         "deadlock.ab",
-        "module T\n\n\
-         entity Sig {\n  flag: bool = false\n}\n\n\
-         system S(sigs: Store<Sig>) {\n  \
-         command impossible() requires false { create Sig {} }\n}\n\n\
-         verify deadlocked {\n  \
-         assume {\n    store sigs: Sig[0..3]\n    let s = S { sigs: sigs }\n    no stutter\n  }\n  \
-         assert always all s: Sig | s.flag == false\n}\n",
+        r"module T;
+
+entity Sig {
+  flag: bool = false;
+}
+
+system S(sigs: Store<Sig>) {
+  command impossible() when false = { create Sig {} }
+}
+
+verify deadlocked {
+  assume {
+    store sigs: Sig[0..3];
+    let s = S { sigs: sigs };
+    no stutter;
+  }
+  assert always all s: Sig | s.flag == false;
+}
+",
     );
     let config = VerifyConfig {
         solver_selection: SolverSelection::Cvc5,
@@ -25655,13 +26268,25 @@ fn cvc5_bmc_failures_carry_operational_witnesses_without_degradation() {
 fn cvc5_bmc_failures_can_carry_relational_witnesses_without_degradation() {
     let deadlock_ir = lower_source_file(
         "deadlock.ab",
-        "module T\n\n\
-         entity Sig {\n  flag: bool = false\n}\n\n\
-         system S(sigs: Store<Sig>) {\n  \
-         command impossible() requires false { create Sig {} }\n}\n\n\
-         verify deadlocked {\n  \
-         assume {\n    store sigs: Sig[0..3]\n    let s = S { sigs: sigs }\n    no stutter\n  }\n  \
-         assert always all s: Sig | s.flag == false\n}\n",
+        r"module T;
+
+entity Sig {
+  flag: bool = false;
+}
+
+system S(sigs: Store<Sig>) {
+  command impossible() when false = { create Sig {} }
+}
+
+verify deadlocked {
+  assume {
+    store sigs: Sig[0..3];
+    let s = S { sigs: sigs };
+    no stutter;
+  }
+  assert always all s: Sig | s.flag == false;
+}
+",
     );
     let config = VerifyConfig {
         solver_selection: SolverSelection::Cvc5,
@@ -25795,15 +26420,18 @@ pub(super) fn lower_source_file(name: &str, source: &str) -> IRProgram {
 fn revalidate_sygus_invariant_via_z3_accepts_valid_and_rejects_invalid() {
     let ir = lower_source_file(
         "sygus_recheck_counter.ab",
-        "module M\n\n\
-         system Counter {\n  \
-           total: int = 0\n  \
-           command inc() { total' = total + 1 }\n\
-         }\n\n\
-         verify v {\n  \
-           assume { let c = Counter {} }\n  \
-           assert always total >= 0\n\
-         }\n",
+        r"module M;
+
+system Counter {
+  total: int = 0;
+  command inc() = { total' = total + 1; }
+}
+
+verify v {
+  assume { let c = Counter {}; }
+  assert always total >= 0;
+}
+",
     );
     let vctx = VerifyContext::from_ir(&ir);
     let defs = defenv::DefEnv::from_ir(&ir);
@@ -25893,27 +26521,32 @@ fn revalidate_sygus_invariant_via_z3_accepts_valid_and_rejects_invalid() {
 fn revalidate_pooled_sygus_invariant_via_z3_accepts_valid_and_rejects_invalid() {
     let ir = lower_source_file(
         "sygus_recheck_pooled_counter.ab",
-        "module PooledCounter\n\n\
-         entity Item {\n  \
-           total: int = 0\n\n  \
-           action bump() {\n    \
-             total' = total + 1\n  \
-           }\n\
-         }\n\n\
-         system Pool(items: Store<Item>) {\n  \
-           command bump_one() {\n    \
-             choose i: Item where i.total >= 0 {\n      \
-               i.bump()\n    \
-             }\n  \
-           }\n\
-         }\n\n\
-         verify pooled_counter_safety {\n  \
-           assume {\n    \
-             store items: Item[1]\n    \
-             let pool = Pool { items: items }\n  \
-           }\n  \
-           assert always all i: Item | i.total >= 0\n\
-         }\n",
+        r"module PooledCounter;
+
+entity Item {
+  total: int = 0;
+
+  action bump() = {
+    total' = total + 1;
+  }
+}
+
+system Pool(items: Store<Item>) {
+  command bump_one() = {
+    choose i: Item where i.total >= 0 {
+      i.bump();
+    }
+  }
+}
+
+verify pooled_counter_safety {
+  assume {
+    store items: Item[1];
+    let pool = Pool { items: items };
+  }
+  assert always all i: Item | i.total >= 0;
+}
+",
     );
     let vctx = VerifyContext::from_ir(&ir);
     let defs = defenv::DefEnv::from_ir(&ir);
@@ -26146,15 +26779,18 @@ fn encode_pattern_cond_checks_nested_constructor_field() {
 
     let ir = lower_source_file(
         "nested_pattern_cond.ab",
-        "module NestedPatternCond\n\n\
-         enum Inner = X | Y\n\
-         enum Outer = A { inner: Inner } | B\n\n\
-         fn pick(o: Outer): int =\n  \
-           match o {\n    \
-             A { inner: X } => 1\n    \
-             A { inner: Y } => 2\n    \
-             B => 3\n  \
-           }\n",
+        r"module NestedPatternCond;
+
+enum Inner = X | Y;
+enum Outer = A { inner: Inner } | B;
+
+fn pick(o: Outer): int =
+  match o {
+    A { inner: X } => 1
+    A { inner: Y } => 2
+    B => 3
+  };
+",
     );
     let vctx = VerifyContext::from_ir(&ir);
     let defs = defenv::DefEnv::from_ir(&ir);
@@ -26212,15 +26848,18 @@ fn encode_pattern_cond_checks_nested_constructor_field() {
     );
 }
 
-const NESTED_PATTERN_SOURCE: &str = "module NestedPattern\n\n\
-     enum Inner = X | Y\n\
-     enum Outer = A { inner: Inner } | B\n\n\
-     fn pick(o: Outer): int =\n  \
-       match o {\n    \
-         A { inner: X } => 1\n    \
-         A { inner: Y } => 2\n    \
-         B => 3\n  \
-       }\n";
+const NESTED_PATTERN_SOURCE: &str = r"module NestedPattern;
+
+enum Inner = X | Y;
+enum Outer = A { inner: Inner } | B;
+
+fn pick(o: Outer): int =
+  match o {
+    A { inner: X } => 1
+    A { inner: Y } => 2
+    B => 3
+  };
+";
 
 /// The membership operator `in` lowers per collection kind: set membership to
 /// `Index<Bool>` (characteristic function) and map *key* membership to the
@@ -26230,9 +26869,11 @@ const NESTED_PATTERN_SOURCE: &str = "module NestedPattern\n\n\
 fn in_operator_lowers_per_collection_kind() {
     let ir = lower_source_file(
         "in_lowering.ab",
-        "module InLowering\n\n\
-         fn in_set(x: int): bool = x in Set(1, 2, 3)\n\
-         fn in_map(k: int): bool = k in Map(1, 10)\n",
+        r"module InLowering;
+
+fn in_set(x: int): bool = x in Set(1, 2, 3);
+fn in_map(k: int): bool = k in Map(1, 10);
+",
     );
     let peel = |name: &str| -> IRExpr {
         let f = ir
@@ -26314,25 +26955,29 @@ fn source_nested_constructor_pattern_lowers_to_nested_pctor() {
 fn action_match_nested_constructor_pattern_lowers_to_pctor() {
     use crate::ir::types::{IRAction, IRPattern};
 
-    const SOURCE: &str = "module M\n\n\
-        enum Inner = X | Y\n\
-        enum Outcome = Done { inner: Inner } | Failed\n\n\
-        system Producer {\n  \
-          command produce() -> Outcome {\n    \
-            @Failed\n  \
-          }\n\
-        }\n\n\
-        system Consumer {\n  \
-          flag: bool = false\n  \
-          command consume() {\n    \
-            let r = Producer::produce()\n    \
-            match r {\n      \
-              Done { inner: X } => { }\n      \
-              Done { inner: Y } => { }\n      \
-              Failed => { }\n    \
-            }\n  \
-          }\n\
-        }\n";
+    const SOURCE: &str = r"module M;
+
+enum Inner = X | Y;
+enum Outcome = Done { inner: Inner } | Failed;
+
+system Producer {
+  command produce() -> Outcome = {
+    @Failed;
+  }
+}
+
+system Consumer {
+  flag: bool = false;
+  command consume() = {
+    let r = Producer::produce();
+    match r {
+      Done { inner: X } => { }
+      Done { inner: Y } => { }
+      Failed => { }
+    }
+  }
+}
+";
 
     let ir = lower_source_file("action_match_lowering.ab", SOURCE);
 
@@ -26384,24 +27029,28 @@ fn action_match_nested_constructor_pattern_lowers_to_pctor() {
 fn inline_crosscall_action_match_nested_pattern_lowers_to_pctor() {
     use crate::ir::types::{IRAction, IRPattern};
 
-    const SOURCE: &str = "module M\n\n\
-        enum Inner = X | Y\n\
-        enum Outcome = Done { inner: Inner } | Failed\n\n\
-        system Producer {\n  \
-          command produce() -> Outcome {\n    \
-            @Failed\n  \
-          }\n\
-        }\n\n\
-        system Consumer {\n  \
-          flag: bool = false\n  \
-          command consume() {\n    \
-            match Producer::produce() {\n      \
-              Done { inner: X } => { }\n      \
-              Done { inner: Y } => { }\n      \
-              Failed => { }\n    \
-            }\n  \
-          }\n\
-        }\n";
+    const SOURCE: &str = r"module M;
+
+enum Inner = X | Y;
+enum Outcome = Done { inner: Inner } | Failed;
+
+system Producer {
+  command produce() -> Outcome = {
+    @Failed;
+  }
+}
+
+system Consumer {
+  flag: bool = false;
+  command consume() = {
+    match Producer::produce() {
+      Done { inner: X } => { }
+      Done { inner: Y } => { }
+      Failed => { }
+    }
+  }
+}
+";
 
     let ir = lower_source_file("inline_action_match_lowering.ab", SOURCE);
 
@@ -26454,34 +27103,38 @@ fn inline_crosscall_action_match_nested_pattern_lowers_to_pctor() {
 fn extern_command_result_action_match_nested_pattern_lowers_to_pctor() {
     use crate::ir::types::{IRAction, IRActionMatchArm, IRPattern};
 
-    const SOURCE: &str = "module M\n\n\
-        enum Inner = X | Y\n\
-        enum Outcome = Done { inner: Inner } | Failed\n\n\
-        extern Gateway {\n  \
-          command produce() -> Outcome\n  \
-          may produce {\n    \
-            return @Failed\n  \
-          }\n\
-        }\n\n\
-        system Consumer {\n  \
-          dep Gateway\n  \
-          flag: bool = false\n  \
-          command consume_inline() {\n    \
-            match Gateway::produce() {\n      \
-              Done { inner: X } => { }\n      \
-              Done { inner: Y } => { }\n      \
-              Failed => { }\n    \
-            }\n  \
-          }\n  \
-          command consume_let() {\n    \
-            let r = Gateway::produce()\n    \
-            match r {\n      \
-              Done { inner: X } => { }\n      \
-              Done { inner: Y } => { }\n      \
-              Failed => { }\n    \
-            }\n  \
-          }\n\
-        }\n";
+    const SOURCE: &str = r"module M;
+
+enum Inner = X | Y;
+enum Outcome = Done { inner: Inner } | Failed;
+
+extern Gateway {
+  command produce() -> Outcome;
+  may produce {
+    return @Failed;
+  }
+}
+
+system Consumer {
+  dep Gateway;
+  flag: bool = false;
+  command consume_inline() = {
+    match Gateway::produce() {
+      Done { inner: X } => { }
+      Done { inner: Y } => { }
+      Failed => { }
+    }
+  }
+  command consume_let() = {
+    let r = Gateway::produce();
+    match r {
+      Done { inner: X } => { }
+      Done { inner: Y } => { }
+      Failed => { }
+    }
+  }
+}
+";
 
     let ir = lower_source_file("extern_action_match_lowering.ab", SOURCE);
 
@@ -26532,15 +27185,17 @@ fn extern_command_result_action_match_nested_pattern_lowers_to_pctor() {
 #[test]
 fn verify_nested_constructor_pattern_selects_correct_arm() {
     let source = format!(
-        "{NESTED_PATTERN_SOURCE}\n\
-         system S {{\n  \
-           tag: int = 0\n  \
-           command noop() {{ }}\n\
-         }}\n\n\
-         verify nested_pattern_selects_correct_arm {{\n  \
-           assume {{ let s = S {{}} }}\n  \
-           assert pick(@A {{ inner: @Y }}) == 2\n\
-         }}\n"
+        r"{NESTED_PATTERN_SOURCE}
+system S {{
+  tag: int = 0;
+  command noop() = {{ }}
+}}
+
+verify nested_pattern_selects_correct_arm {{
+  assume {{ let s = S {{}}; }}
+  assert pick(@A {{ inner: @Y }}) == 2;
+}}
+"
     );
     let ir = lower_source_file("nested_pattern_verify.ab", &source);
     let results = verify_all(&ir, &proof_search_regression_config());
@@ -26560,7 +27215,11 @@ fn verify_nested_constructor_pattern_selects_correct_arm() {
 /// constraint that would be read as a vacuous CHECKED.
 #[test]
 fn lasso_encoding_rejects_empty_buchi_automaton() {
-    let ir = lower_source_file("empty_module.ab", "module M\n");
+    let ir = lower_source_file(
+        "empty_module.ab",
+        r"module M;
+",
+    );
     let vctx = VerifyContext::from_ir(&ir);
     let defs = defenv::DefEnv::empty();
     let pool = harness::create_slot_pool(&[], &HashMap::new(), 0).expect("valid test encoding");
@@ -26624,8 +27283,18 @@ fn lasso_encoding_rejects_empty_buchi_automaton() {
 fn oversized_liveness_verify_block_is_unprovable_not_checked() {
     let mut ir = lower_source_file(
         "oversized_liveness.ab",
-        "module M\n\nsystem S {\n  x: int = 0\n  command tick() { x' = x + 1 }\n}\n\n\
-         verify big {\n  assume { let s = S {} }\n  assert eventually (x == 0)\n}\n",
+        r"module M;
+
+system S {
+  x: int = 0;
+  command tick() = { x' = x + 1; }
+}
+
+verify big {
+  assume { let s = S {}; }
+  assert eventually (x == 0);
+}
+",
     );
 
     // Build `eventually (x == 0 and x == 1 and ... and x == 129)` directly.
@@ -26689,9 +27358,19 @@ fn oversized_liveness_verify_block_is_unprovable_not_checked() {
 fn transition_update_division_by_zero_is_flagged() {
     let ir = lower_source_file(
         "trans_div.ab",
-        "module M\n\nsystem S {\n  x: int = 1\n  d: int = 0\n  \
-         command compute() { x' = 10 / d }\n}\n\n\
-         verify v {\n  assume { let s = S {} }\n  assert always (x == x)\n}\n",
+        r"module M;
+
+system S {
+  x: int = 1;
+  d: int = 0;
+  command compute() = { x' = 10 / d; }
+}
+
+verify v {
+  assume { let s = S {}; }
+  assert always (x == x);
+}
+",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(
@@ -26714,10 +27393,20 @@ fn transition_update_division_by_zero_is_flagged() {
 fn guarded_transition_update_division_is_not_flagged() {
     let ir = lower_source_file(
         "trans_div_guarded.ab",
-        "module M\n\nsystem S {\n  x: int = 1\n  d: int = 1\n  \
-         command set_d(v: int) { d' = v }\n  \
-         command compute() requires d != 0 { x' = 10 / d }\n}\n\n\
-         verify v {\n  assume { let s = S {} }\n  assert always (x == x)\n}\n",
+        r"module M;
+
+system S {
+  x: int = 1;
+  d: int = 1;
+  command set_d(v: int) = { d' = v; }
+  command compute() when d != 0 = { x' = 10 / d; }
+}
+
+verify v {
+  assume { let s = S {}; }
+  assert always (x == x);
+}
+",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(
@@ -26740,16 +27429,33 @@ fn guarded_transition_update_division_is_not_flagged() {
 fn chained_apply_division_by_zero_is_flagged() {
     let ir = lower_source_file(
         "chained_div.ab",
-        "module M\n\n\
-         entity F {\n  x: int = 1\n  d: int = 0\n  \
-         action bump() { x' = x }\n  \
-         action divide() { x' = 10 / d }\n}\n\n\
-         system S(fs: Store<F>) {\n  \
-         command run() {\n    \
-         choose g: F where true {\n      g.bump()\n      g.divide()\n    }\n  }\n}\n\n\
-         verify v {\n  assume {\n    store fs: F[1]\n    \
-         activate {f1} in fs\n    let s = S { fs: fs }\n  }\n  \
-         assert always (true)\n}\n",
+        r"module M;
+
+entity F {
+  x: int = 1;
+  d: int = 0;
+  action bump() = { x' = x; }
+  action divide() = { x' = 10 / d; }
+}
+
+system S(fs: Store<F>) {
+  command run() = {
+    choose g: F where true {
+      g.bump();
+      g.divide();
+    }
+  }
+}
+
+verify v {
+  assume {
+    store fs: F[1];
+    activate {f1} in fs;
+    let s = S { fs: fs };
+  }
+  assert always (true);
+}
+",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(
@@ -26769,8 +27475,18 @@ fn chained_apply_division_by_zero_is_flagged() {
 fn reachable_division_by_zero_is_flagged() {
     let ir = lower_source_file(
         "div_by_zero.ab",
-        "module M\n\nsystem S {\n  d: int = 0\n  command noop() { }\n}\n\n\
-         verify div_safe {\n  assume { let s = S {} }\n  assert always (10 / d >= 0)\n}\n",
+        r"module M;
+
+system S {
+  d: int = 0;
+  command noop() = { }
+}
+
+verify div_safe {
+  assume { let s = S {}; }
+  assert always (10 / d >= 0);
+}
+",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(
@@ -26790,9 +27506,18 @@ fn reachable_division_by_zero_is_flagged() {
 fn guarded_divisor_is_not_flagged_as_div_by_zero() {
     let ir = lower_source_file(
         "guarded_div.ab",
-        "module M\n\nsystem S {\n  d: int = 1\n  command noop() { }\n}\n\n\
-         verify guarded {\n  assume { let s = S {} }\n  \
-         assert always (d != 0 implies (10 / d >= 0))\n}\n",
+        r"module M;
+
+system S {
+  d: int = 1;
+  command noop() = { }
+}
+
+verify guarded {
+  assume { let s = S {}; }
+  assert always (d != 0 implies (10 / d >= 0));
+}
+",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(
@@ -26813,9 +27538,20 @@ fn guarded_divisor_is_not_flagged_as_div_by_zero() {
 fn theorem_reachable_division_by_zero_is_not_proved() {
     let ir = lower_source_file(
         "thm_div.ab",
-        "module M\n\nentity Item {\n  v: int = 0\n}\n\n\
-         system Sys(items: Store<Item>) {\n  command noop() { }\n}\n\n\
-         theorem t for Sys {\n  show always all i: Item | 10 / i.v == 10 / i.v\n}\n",
+        r"module M;
+
+entity Item {
+  v: int = 0;
+}
+
+system Sys(items: Store<Item>) {
+  command noop() = { }
+}
+
+theorem t for Sys {
+  show always all i: Item | 10 / i.v == 10 / i.v;
+}
+",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(
@@ -26835,9 +27571,18 @@ fn theorem_reachable_division_by_zero_is_not_proved() {
 fn conditional_branch_division_is_not_false_flagged() {
     let ir = lower_source_file(
         "cond_div.ab",
-        "module M\n\nsystem S {\n  d: int = 0\n  command noop() { }\n}\n\n\
-         verify v {\n  assume { let s = S {} }\n  \
-         assert always (if d == 0 { true } else { 10 / d >= 0 })\n}\n",
+        r"module M;
+
+system S {
+  d: int = 0;
+  command noop() = { }
+}
+
+verify v {
+  assume { let s = S {}; }
+  assert always (if d == 0 { true } else { 10 / d >= 0 });
+}
+",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(
@@ -26857,8 +27602,18 @@ fn conditional_branch_division_is_not_false_flagged() {
 fn liveness_body_division_is_not_silently_checked() {
     let ir = lower_source_file(
         "live_div.ab",
-        "module M\n\nsystem S {\n  d: int = 0\n  command noop() { }\n}\n\n\
-         verify v {\n  assume { let s = S {} }\n  assert eventually (10 / d == 10 / d)\n}\n",
+        r"module M;
+
+system S {
+  d: int = 0;
+  command noop() = { }
+}
+
+verify v {
+  assume { let s = S {}; }
+  assert eventually (10 / d == 10 / d);
+}
+",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(
@@ -26876,8 +27631,14 @@ fn liveness_body_division_is_not_silently_checked() {
 fn fn_contract_division_by_zero_is_not_proved() {
     let ir = lower_source_file(
         "fn_div.ab",
-        "module M\n\n\
-         fn div_tautology(x: int): bool\n  ensures result == true\n{\n  10 / x == 10 / x\n}\n",
+        r"module M;
+
+fn div_tautology(x: int): bool
+  ensures result == true
+{
+  10 / x == 10 / x
+}
+",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(
@@ -26895,9 +27656,15 @@ fn fn_contract_division_by_zero_is_not_proved() {
 fn fn_contract_guarded_division_is_still_proved() {
     let ir = lower_source_file(
         "fn_div_guarded.ab",
-        "module M\n\n\
-         fn safe_div(x: int): bool\n  requires x != 0\n  ensures result == true\n\
-         {\n  10 / x == 10 / x\n}\n",
+        r"module M;
+
+fn safe_div(x: int): bool
+  requires x != 0
+  ensures result == true
+{
+  10 / x == 10 / x
+}
+",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(
@@ -26916,10 +27683,20 @@ fn fn_contract_guarded_division_is_still_proved() {
 fn theorem_guarded_division_is_still_proved() {
     let ir = lower_source_file(
         "thm_guarded_div.ab",
-        "module M\n\nentity Item {\n  v: int = 0\n}\n\n\
-         system Sys(items: Store<Item>) {\n  command noop() { }\n}\n\n\
-         theorem t for Sys {\n  \
-           show always all i: Item | i.v != 0 implies (10 / i.v == 10 / i.v)\n}\n",
+        r"module M;
+
+entity Item {
+  v: int = 0;
+}
+
+system Sys(items: Store<Item>) {
+  command noop() = { }
+}
+
+theorem t for Sys {
+  show always all i: Item | i.v != 0 implies (10 / i.v == 10 / i.v);
+}
+",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(
@@ -26941,8 +27718,18 @@ fn theorem_guarded_division_is_still_proved() {
 fn deeply_nested_property_yields_verdict_not_stack_overflow() {
     let mut ir = lower_source_file(
         "deep_nested.ab",
-        "module M\n\nsystem S {\n  x: int = 0\n  command noop() { }\n}\n\n\
-         verify deep {\n  assume { let s = S {} }\n  assert always (x == 0)\n}\n",
+        r"module M;
+
+system S {
+  x: int = 0;
+  command noop() = { }
+}
+
+verify deep {
+  assume { let s = S {}; }
+  assert always (x == 0);
+}
+",
     );
 
     let atom = |i: i64| IRExpr::BinOp {
@@ -27010,8 +27797,17 @@ fn long_source_boolean_chain_verifies_without_depth_diagnostic() {
         .collect::<Vec<_>>()
         .join(" and ");
     let source = format!(
-        "module M\n\nsystem S {{\n  command noop() {{ }}\n}}\n\n\
-         verify shallow_chain {{\n  assume {{ let s = S {{}} }}\n  assert always ({chain})\n}}\n"
+        r"module M;
+
+system S {{
+  command noop() = {{ }}
+}}
+
+verify shallow_chain {{
+  assume {{ let s = S {{}}; }}
+  assert always ({chain});
+}}
+"
     );
     let ir = lower_source_file("long_boolean_chain.ab", &source);
     let depth = shallow_ir_depth(&ir.verifies[0].asserts[0]);
@@ -27041,20 +27837,20 @@ fn lower_extern_command_result_named_enum() {
     let ir = lower_source_file(
         "extern_result.ab",
         r"
-module ExternResult
+module ExternResult;
 
-enum AuthorizationResult = Authorized | Denied
+enum AuthorizationResult = Authorized | Denied;
 
 extern InsuranceGateway {
-  command authorize() -> AuthorizationResult
+  command authorize() -> AuthorizationResult;
 
   may authorize {
-    return @Authorized
-    return @Denied
+    return @Authorized;
+    return @Denied;
   }
 
   assume {
-    fair authorize
+    fair authorize;
   }
 }
 ",
@@ -27100,37 +27896,37 @@ fn explicit_state_does_not_treat_extern_may_as_autonomous_outcomes() {
     let ir = lower_source_file(
         "extern_may_outcomes.ab",
         r"
-module ExternMayOutcomes
+module ExternMayOutcomes;
 
-enum AuthorizationResult = Authorized | Denied
+enum AuthorizationResult = Authorized | Denied;
 
 extern InsuranceGateway {
-  command authorize() -> AuthorizationResult
+  command authorize() -> AuthorizationResult;
 
   may authorize {
-    return @Authorized
-    return @Denied
+    return @Authorized;
+    return @Denied;
   }
 }
 
 system Client {
-  dep InsuranceGateway
-  authorized: bool = false
-  denied: bool = false
+  dep InsuranceGateway;
+  authorized: bool = false;
+  denied: bool = false;
 
-  command request() {
+  command request() = {
     match InsuranceGateway::authorize() {
-      Authorized => { authorized' = true }
-      Denied => { denied' = true }
+      Authorized => { authorized' = true; }
+      Denied => { denied' = true; }
     }
   }
 }
 
 verify explore_extern_may [depth: 1] {
   assume {
-    let client = Client {}
+    let client = Client {};
   }
-  assert true
+  assert true;
 }
 ",
     );
@@ -27158,42 +27954,42 @@ fn reachable_extern_fairness_is_part_of_transition_assumptions() {
     let ir = lower_source_file(
         "extern_fairness_assumptions.ab",
         r"
-module ExternFairnessAssumptions
+module ExternFairnessAssumptions;
 
-enum AuthorizationResult = Authorized
+enum AuthorizationResult = Authorized;
 
 extern InsuranceGateway {
-  command authorize() -> AuthorizationResult
-  command settle() -> AuthorizationResult
+  command authorize() -> AuthorizationResult;
+  command settle() -> AuthorizationResult;
 
   may authorize {
-    return @Authorized
+    return @Authorized;
   }
 
   may settle {
-    return @Authorized
+    return @Authorized;
   }
 
   assume {
-    fair authorize
-    strong fair settle
+    fair authorize;
+    strong fair settle;
   }
 }
 
 system Client {
-  dep InsuranceGateway
+  dep InsuranceGateway;
 
-  command request() {
-    InsuranceGateway::authorize()
-    InsuranceGateway::settle()
+  command request() = {
+    InsuranceGateway::authorize();
+    InsuranceGateway::settle();
   }
 }
 
 verify extern_fairness_is_semantic [depth: 1] {
   assume {
-    let client = Client {}
+    let client = Client {};
   }
-  assert true
+  assert true;
 }
 ",
     );
@@ -27228,32 +28024,32 @@ fn reachable_extern_expr_assumption_constrains_transition_encoding() {
     let ir = lower_source_file(
         "extern_expr_assumption.ab",
         r"
-module ExternExprAssumption
+module ExternExprAssumption;
 
 extern Gateway {
-  command ping()
+  command ping();
 
   may ping {
   }
 
   assume {
-    false
+    false;
   }
 }
 
 system Client {
-  dep Gateway
+  dep Gateway;
 
-  command request() {
-    Gateway::ping()
+  command request() = {
+    Gateway::ping();
   }
 }
 
 verify extern_expr_assumption_is_semantic [depth: 1] {
   assume {
-    let client = Client {}
+    let client = Client {};
   }
-  assert true
+  assert true;
 }
 ",
     );
@@ -27289,27 +28085,27 @@ fn extern_may_does_not_make_saw_spontaneously_true() {
     let ir = lower_source_file(
         "extern_no_spontaneous_saw.ab",
         r"
-module ExternNoSpontaneousSaw
+module ExternNoSpontaneousSaw;
 
 extern Gateway {
-  command ping(code: int)
+  command ping(code: int);
 
   may ping {
   }
 }
 
 system Client {
-  dep Gateway
+  dep Gateway;
 
-  command idle() {
+  command idle() = {
   }
 }
 
 verify no_spontaneous_saw [depth: 1] {
   assume {
-    let client = Client {}
+    let client = Client {};
   }
-  assert always not (saw Gateway::ping(7))
+  assert always not (saw Gateway::ping(7));
 }
 ",
     );
@@ -27336,28 +28132,28 @@ fn reachable_extern_call_makes_saw_observable() {
     let ir = lower_source_file(
         "extern_reachable_saw.ab",
         r"
-module ExternReachableSaw
+module ExternReachableSaw;
 
 extern Gateway {
-  command ping(code: int)
+  command ping(code: int);
 
   may ping {
   }
 }
 
 system Client {
-  dep Gateway
+  dep Gateway;
 
-  command request() {
-    Gateway::ping(7)
+  command request() = {
+    Gateway::ping(7);
   }
 }
 
 verify real_call_is_seen [depth: 1] {
   assume {
-    let client = Client {}
+    let client = Client {};
   }
-  assert always not (saw Gateway::ping(7))
+  assert always not (saw Gateway::ping(7));
 }
 ",
     );
@@ -27384,41 +28180,41 @@ fn explicit_state_declines_unsatisfied_extern_expr_assumption() {
     let ir = lower_source_file(
         "explicit_extern_expr_assumption.ab",
         r"
-module ExplicitExternExprAssumption
+module ExplicitExternExprAssumption;
 
-enum AuthorizationResult = Authorized | Denied
+enum AuthorizationResult = Authorized | Denied;
 
 extern Gateway {
-  command authorize() -> AuthorizationResult
+  command authorize() -> AuthorizationResult;
 
   may authorize {
-    return @Authorized
-    return @Denied
+    return @Authorized;
+    return @Denied;
   }
 
   assume {
-    false
+    false;
   }
 }
 
 system Client {
-  dep Gateway
-  authorized: bool = false
-  denied: bool = false
+  dep Gateway;
+  authorized: bool = false;
+  denied: bool = false;
 
-  command request() {
+  command request() = {
     match Gateway::authorize() {
-      Authorized => { authorized' = true }
-      Denied => { denied' = true }
+      Authorized => { authorized' = true; }
+      Denied => { denied' = true; }
     }
   }
 }
 
 verify extern_expr_assumption_is_not_explicit [depth: 1] {
   assume {
-    let client = Client {}
+    let client = Client {};
   }
-  assert true
+  assert true;
 }
 ",
     );
@@ -27469,18 +28265,40 @@ fn fixture_auth_smoke_results_cover_verify_and_scene_paths() {
 fn scene_command_requires_can_reference_system_store_params() {
     let ir = lower_source_file(
         "scene_store_scoped_requires.ab",
-        "module T\n\n\
-         entity Task {\n  identity id\n  done: bool = false\n\n  \
-         action complete() requires done == false {\n    done' = true\n  }\n}\n\n\
-         system Work(tasks: Store<Task>) {\n  \
-         command complete_task(task_id: identity)\n    \
-         requires exists t: Task in tasks | t.id == task_id and t.done == false {\n    \
-         choose t: Task where t.id == task_id {\n      t.complete()\n    }\n  }\n}\n\n\
-         scene complete_existing_task {\n  \
-         given {\n    store tasks: Task[0..2]\n    let work = Work { tasks: tasks }\n    \
-         let t = one Task in tasks where t.done == false\n  }\n  \
-         when {\n    work.complete_task(t.id)\n  }\n  \
-         then {\n    assert t.done == true\n  }\n}\n",
+        r"module T;
+
+entity Task {
+  identity id;
+  done: bool = false;
+
+  action complete() when done == false = {
+    done' = true;
+  }
+}
+
+system Work(tasks: Store<Task>) {
+  command complete_task(task_id: identity)
+    when exists t: Task in tasks | t.id == task_id and t.done == false = {
+    choose t: Task where t.id == task_id {
+      t.complete();
+    }
+  }
+}
+
+scene complete_existing_task {
+  given {
+    store tasks: Task[0..2];
+    let work = Work { tasks: tasks };
+    let t = one Task in tasks where t.done == false;
+  }
+  when {
+    work.complete_task(t.id);
+  }
+  then {
+    assert t.done == true;
+  }
+}
+",
     );
 
     let results = verify_all(
@@ -27507,13 +28325,25 @@ fn scene_command_requires_can_reference_system_store_params() {
 fn fixture_counterexample_deadlock_and_liveness_results_carry_operational_witnesses() {
     let deadlock_ir = lower_source_file(
         "deadlock.ab",
-        "module T\n\n\
-         entity Sig {\n  flag: bool = false\n}\n\n\
-         system S(sigs: Store<Sig>) {\n  \
-         command impossible() requires false { create Sig {} }\n}\n\n\
-         verify deadlocked {\n  \
-         assume {\n    store sigs: Sig[0..3]\n    let s = S { sigs: sigs }\n    no stutter\n  }\n  \
-         assert always all s: Sig | s.flag == false\n}\n",
+        r"module T;
+
+entity Sig {
+  flag: bool = false;
+}
+
+system S(sigs: Store<Sig>) {
+  command impossible() when false = { create Sig {} }
+}
+
+verify deadlocked {
+  assume {
+    store sigs: Sig[0..3];
+    let s = S { sigs: sigs };
+    no stutter;
+  }
+  assert always all s: Sig | s.flag == false;
+}
+",
     );
     let deep_dead_state = verify_all(&deadlock_ir, &VerifyConfig::default());
     let deadlock = deep_dead_state
@@ -27540,13 +28370,30 @@ fn fixture_counterexample_deadlock_and_liveness_results_carry_operational_witnes
 fn no_stutter_reaching_deadlock_is_not_proved_by_unbounded_backends() {
     let ir = lower_source_file(
         "reachable_deadlock.ab",
-        "module T\n\n\
-         entity Counter {\n  value: int = 0\n\n  action advance() requires value < 1 {\n    value' = value + 1\n  }\n}\n\n\
-         system Counters(counters: Store<Counter>) {\n  \
-         command advance() { choose c: Counter where c.value < 1 { c.advance() } }\n}\n\n\
-         verify reaches_deadlock {\n  \
-         assume {\n    store counters: Counter[1..1]\n    activate {c0} in counters\n    let sys = Counters { counters: counters }\n    no stutter\n  }\n  \
-         assert always true\n}\n",
+        r"module T;
+
+entity Counter {
+  value: int = 0;
+
+  action advance() when value < 1 = {
+    value' = value + 1;
+  }
+}
+
+system Counters(counters: Store<Counter>) {
+  command advance() = { choose c: Counter where c.value < 1 { c.advance(); } }
+}
+
+verify reaches_deadlock {
+  assume {
+    store counters: Counter[1..1];
+    activate {c0} in counters;
+    let sys = Counters { counters: counters };
+    no stutter;
+  }
+  assert always true;
+}
+",
     );
     let config = VerifyConfig {
         no_ic3: false,
@@ -27596,13 +28443,25 @@ fn fixture_fairness_respects_fair_and_unfair_signal_outcomes() {
 fn fixture_counterexample_deadlock_and_liveness_results_can_carry_relational_witnesses() {
     let deadlock_ir = lower_source_file(
         "deadlock.ab",
-        "module T\n\n\
-         entity Sig {\n  flag: bool = false\n}\n\n\
-         system S(sigs: Store<Sig>) {\n  \
-         command impossible() requires false { create Sig {} }\n}\n\n\
-         verify deadlocked {\n  \
-         assume {\n    store sigs: Sig[0..3]\n    let s = S { sigs: sigs }\n    no stutter\n  }\n  \
-         assert always all s: Sig | s.flag == false\n}\n",
+        r"module T;
+
+entity Sig {
+  flag: bool = false;
+}
+
+system S(sigs: Store<Sig>) {
+  command impossible() when false = { create Sig {} }
+}
+
+verify deadlocked {
+  assume {
+    store sigs: Sig[0..3];
+    let s = S { sigs: sigs };
+    no stutter;
+  }
+  assert always all s: Sig | s.flag == false;
+}
+",
     );
     let config = VerifyConfig {
         witness_semantics: WitnessSemantics::Relational,
@@ -27666,24 +28525,31 @@ fn fixture_scene_ordering_and_cardinality_smoke() {
 fn relational_scene_fragment_detects_create_only_cardinality_scene() {
     let ir = lower_source_file(
         "rel_scene.ab",
-        "module RelScene\n\n\
-         enum Status = Pending\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_order() { create Order {} }\n\
-         }\n\n\
-         scene exact_two_creates {\n\
-           given {\n\
-             store orders: Order[0..2]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           when {\n\
-             commerce.create_order(){2}\n\
-           }\n\
-           then {\n\
-             assert exists o: Order | o.status == @Pending\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>) {
+command create_order() = { create Order {} }
+}
+
+scene exact_two_creates {
+given {
+store orders: Order[0..2];
+let commerce = Commerce { orders: orders };
+}
+when {
+commerce.create_order(){2};
+}
+then {
+assert exists o: Order | o.status == @Pending;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -27696,10 +28562,12 @@ fn relational_scene_fragment_detects_create_only_cardinality_scene() {
 fn verify_routes_static_relation_join_subset_to_rustsat() {
     let ir = lower_source_file(
         "static_relation_join.ab",
-        "module StaticRelation\n\n\
-         verify join_subset {\n\
-           assert Rel::join(Set((1, 2)), Set((2, 3))) <= Set((1, 3))\n\
-         }\n",
+        r"module StaticRelation;
+
+verify join_subset {
+assert Rel::join(Set((1, 2)), Set((2, 3))) <= Set((1, 3));
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -27717,10 +28585,12 @@ fn verify_routes_static_relation_join_subset_to_rustsat() {
 fn verify_routes_static_relation_cardinality_to_rustsat() {
     let ir = lower_source_file(
         "static_relation_cardinality.ab",
-        "module StaticRelation\n\n\
-         verify relation_cardinality {\n\
-           assert #Rel::join(Set((1, 2)), Set((2, 3))) == 1\n\
-         }\n",
+        r"module StaticRelation;
+
+verify relation_cardinality {
+assert #Rel::join(Set((1, 2)), Set((2, 3))) == 1;
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -27738,10 +28608,12 @@ fn verify_routes_static_relation_cardinality_to_rustsat() {
 fn verify_routes_static_relation_cardinality_comparison_to_rustsat() {
     let ir = lower_source_file(
         "static_relation_cardinality_comparison.ab",
-        "module StaticRelation\n\n\
-         verify relation_cardinality_upper_bound {\n\
-           assert #Rel::join(Set((1, 2)), Set((2, 3))) <= 1\n\
-         }\n",
+        r"module StaticRelation;
+
+verify relation_cardinality_upper_bound {
+assert #Rel::join(Set((1, 2)), Set((2, 3))) <= 1;
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -27759,10 +28631,12 @@ fn verify_routes_static_relation_cardinality_comparison_to_rustsat() {
 fn verify_routes_static_relation_disjoint_to_rustsat() {
     let ir = lower_source_file(
         "static_relation_disjoint.ab",
-        "module StaticRelation\n\n\
-         verify relation_disjoint {\n\
-           assert Set((1, 2)) !* Set((2, 3))\n\
-         }\n",
+        r"module StaticRelation;
+
+verify relation_disjoint {
+assert Set((1, 2)) !* Set((2, 3));
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -27780,10 +28654,12 @@ fn verify_routes_static_relation_disjoint_to_rustsat() {
 fn verify_routes_static_relation_closure_equality_to_rustsat() {
     let ir = lower_source_file(
         "static_relation_closure.ab",
-        "module StaticRelation\n\n\
-         verify closure_subset {\n\
-           assert Rel::closure(Set((1, 2))) <= Set((1, 2))\n\
-         }\n",
+        r"module StaticRelation;
+
+verify closure_subset {
+assert Rel::closure(Set((1, 2))) <= Set((1, 2));
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -27801,10 +28677,12 @@ fn verify_routes_static_relation_closure_equality_to_rustsat() {
 fn verify_static_relation_false_equality_reports_counterexample() {
     let ir = lower_source_file(
         "static_relation_false.ab",
-        "module StaticRelation\n\n\
-         verify bad_relation_equality {\n\
-           assert Rel::join(Set((1, 2)), Set((2, 3))) == Set((1, 4))\n\
-         }\n",
+        r"module StaticRelation;
+
+verify bad_relation_equality {
+assert Rel::join(Set((1, 2)), Set((2, 3))) == Set((1, 4));
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -27836,18 +28714,24 @@ fn verify_static_relation_false_equality_reports_counterexample() {
 fn verify_routes_mutable_store_extent_relation_subset_to_rustsat() {
     let ir = lower_source_file(
         "mutable_store_relation.ab",
-        "module MutableRelation\n\n\
-         entity Order {\n  flag: bool = false\n}\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_order() { create Order {} }\n\
-         }\n\n\
-         verify store_extent_monotonic {\n\
-           assume {\n\
-             store orders: Order[0..1]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           assert always orders <= orders'\n\
-         }\n",
+        r"module MutableRelation;
+
+entity Order {
+  flag: bool = false;
+}
+
+system Commerce(orders: Store<Order>) {
+command create_order() = { create Order {} }
+}
+
+verify store_extent_monotonic {
+assume {
+store orders: Order[0..1];
+let commerce = Commerce { orders: orders };
+}
+assert always orders <= orders';
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -27865,31 +28749,37 @@ fn verify_routes_mutable_store_extent_relation_subset_to_rustsat() {
 fn verify_routes_filtered_relation_comprehension_join_over_finite_stores_to_rustsat() {
     let ir = lower_source_file(
         "relation_comprehension_join.ab",
-        "module RelationComprehension\n\n\
-         enum CustomerId = CustomerOne | CustomerTwo\n\
-         enum Segment = Vip | Standard\n\n\
-         entity Customer {\n\
-           id: CustomerId = @CustomerOne\n\
-           segment: Segment = @Vip\n\
-         }\n\n\
-         entity Order {\n\
-           customer_id: CustomerId = @CustomerOne\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>, customers: Store<Customer>) {\n\
-           command create_pair() {\n\
-             create Customer { id = @CustomerOne segment = @Vip }\n\
-             create Order { customer_id = @CustomerOne }\n\
-           }\n\
-         }\n\n\
-         verify filtered_relation_comprehension_matches_join {\n\
-           assume {\n\
-             store orders: Order[0..3]\n\
-             store customers: Customer[0..3]\n\
-             let commerce = Commerce { orders: orders, customers: customers }\n\
-           }\n\
-           assert always Rel((o, c) | o: Order in orders, c: Customer in customers where o.customer_id == c.id)\n\
-             <= (Rel::field(orders, Order::customer_id) |> Rel::join(Rel::transpose(Rel::field(customers, Customer::id))))\n\
-         }\n",
+        r"module RelationComprehension;
+
+enum CustomerId = CustomerOne | CustomerTwo;
+enum Segment = Vip | Standard;
+
+entity Customer {
+id: CustomerId = @CustomerOne;
+segment: Segment = @Vip;
+}
+
+entity Order {
+customer_id: CustomerId = @CustomerOne;
+}
+
+system Commerce(orders: Store<Order>, customers: Store<Customer>) {
+command create_pair() = {
+create Customer { id = @CustomerOne; segment = @Vip; }
+create Order { customer_id = @CustomerOne; }
+}
+}
+
+verify filtered_relation_comprehension_matches_join {
+assume {
+store orders: Order[0..3];
+store customers: Customer[0..3];
+let commerce = Commerce { orders: orders, customers: customers };
+}
+assert always Rel((o, c) | o: Order in orders, c: Customer in customers where o.customer_id == c.id)
+<= (Rel::field(orders, Order::customer_id) |> Rel::join(Rel::transpose(Rel::field(customers, Customer::id))));
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -27908,25 +28798,30 @@ fn verify_filtered_relation_comprehension_subset_reports_counterexample_when_fil
 {
     let ir = lower_source_file(
         "relation_comprehension_counterexample.ab",
-        "module RelationComprehension\n\n\
-         enum CustomerId = CustomerOne\n\n\
-         entity Customer { id: CustomerId = @CustomerOne }\n\
-         entity Order { customer_id: CustomerId = @CustomerOne }\n\n\
-         system Commerce(orders: Store<Order>, customers: Store<Customer>) {\n\
-           command create_pair() {\n\
-             create Customer { id = @CustomerOne }\n\
-             create Order { customer_id = @CustomerOne }\n\
-           }\n\
-         }\n\n\
-         verify filtered_relation_comprehension_counterexample {\n\
-           assume {\n\
-             store orders: Order[0..3]\n\
-             store customers: Customer[0..3]\n\
-             let commerce = Commerce { orders: orders, customers: customers }\n\
-           }\n\
-           assert always Rel((o, c) | o: Order in orders, c: Customer in customers where o.customer_id == c.id)\n\
-             <= Rel((o, c) | o: Order in orders, c: Customer in customers where false)\n\
-         }\n",
+        r"module RelationComprehension;
+
+enum CustomerId = CustomerOne;
+
+entity Customer { id: CustomerId = @CustomerOne; }
+entity Order { customer_id: CustomerId = @CustomerOne; }
+
+system Commerce(orders: Store<Order>, customers: Store<Customer>) {
+command create_pair() = {
+create Customer { id = @CustomerOne; }
+create Order { customer_id = @CustomerOne; }
+}
+}
+
+verify filtered_relation_comprehension_counterexample {
+assume {
+store orders: Order[0..3];
+store customers: Customer[0..3];
+let commerce = Commerce { orders: orders, customers: customers };
+}
+assert always Rel((o, c) | o: Order in orders, c: Customer in customers where o.customer_id == c.id)
+<= Rel((o, c) | o: Order in orders, c: Customer in customers where false);
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -27944,25 +28839,30 @@ fn verify_filtered_relation_comprehension_subset_reports_counterexample_when_fil
 fn verify_routes_store_relation_product_and_projection_to_rustsat() {
     let ir = lower_source_file(
         "store_relation_product_projection.ab",
-        "module RelationComprehension\n\n\
-         enum CustomerId = CustomerOne\n\n\
-         entity Customer { id: CustomerId = @CustomerOne }\n\
-         entity Order { customer_id: CustomerId = @CustomerOne }\n\n\
-         system Commerce(orders: Store<Order>, customers: Store<Customer>) {\n\
-           command create_pair() {\n\
-             create Customer { id = @CustomerOne }\n\
-             create Order { customer_id = @CustomerOne }\n\
-           }\n\
-         }\n\n\
-         verify store_relation_product_and_projection {\n\
-           assume {\n\
-             store orders: Order[0..3]\n\
-             store customers: Customer[0..3]\n\
-             let commerce = Commerce { orders: orders, customers: customers }\n\
-           }\n\
-           assert always Rel::project(Rel((o, c) | o: Order in orders, c: Customer in customers where true), 0) <= orders\n\
-           assert always Rel::product(orders, customers) <= Rel((o, c) | o: Order in orders, c: Customer in customers where true)\n\
-         }\n",
+        r"module RelationComprehension;
+
+enum CustomerId = CustomerOne;
+
+entity Customer { id: CustomerId = @CustomerOne; }
+entity Order { customer_id: CustomerId = @CustomerOne; }
+
+system Commerce(orders: Store<Order>, customers: Store<Customer>) {
+command create_pair() = {
+create Customer { id = @CustomerOne; }
+create Order { customer_id = @CustomerOne; }
+}
+}
+
+verify store_relation_product_and_projection {
+assume {
+store orders: Order[0..3];
+store customers: Customer[0..3];
+let commerce = Commerce { orders: orders, customers: customers };
+}
+assert always Rel::project(Rel((o, c) | o: Order in orders, c: Customer in customers where true), 0) <= orders;
+assert always Rel::product(orders, customers) <= Rel((o, c) | o: Order in orders, c: Customer in customers where true);
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -27980,22 +28880,27 @@ fn verify_routes_store_relation_product_and_projection_to_rustsat() {
 fn verify_routes_projected_field_relation_subset_under_always_to_rustsat() {
     let ir = lower_source_file(
         "projected_field_relation_subset.ab",
-        "module ProjectedFieldRelation\n\n\
-         enum NodeId = Root | Home\n\n\
-         entity FsNode {\n\
-           id: NodeId = @Root\n\
-           parent_id: NodeId = @Root\n\
-         }\n\n\
-         system FileTree(nodes: Store<FsNode>) {}\n\n\
-         verify every_parent_id_names_an_existing_node {\n\
-           assume {\n\
-             store nodes: FsNode[1..2]\n\
-             let tree = FileTree { nodes: nodes }\n\
-             stutter\n\
-           }\n\
-           assert always Rel::project(Rel::field(nodes, FsNode::parent_id), 1)\n\
-             <= Rel::project(Rel::field(nodes, FsNode::id), 1)\n\
-         }\n",
+        r"module ProjectedFieldRelation;
+
+enum NodeId = Root | Home;
+
+entity FsNode {
+id: NodeId = @Root;
+parent_id: NodeId = @Root;
+}
+
+system FileTree(nodes: Store<FsNode>) {}
+
+verify every_parent_id_names_an_existing_node {
+assume {
+store nodes: FsNode[1..2];
+let tree = FileTree { nodes: nodes };
+stutter;
+}
+assert always Rel::project(Rel::field(nodes, FsNode::parent_id), 1)
+<= Rel::project(Rel::field(nodes, FsNode::id), 1);
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -28013,23 +28918,28 @@ fn verify_routes_projected_field_relation_subset_under_always_to_rustsat() {
 fn verify_projected_field_relation_subset_reports_counterexample_for_arbitrary_initial_store() {
     let ir = lower_source_file(
         "projected_field_relation_subset_counterexample.ab",
-        "module ProjectedFieldRelation\n\n\
-         enum NodeId = Root | Home\n\n\
-         entity FsNode {\n\
-           id: NodeId\n\
-           parent_id: NodeId\n\
-         }\n\n\
-         system FileTree(nodes: Store<FsNode>) {}\n\n\
-         verify every_parent_id_names_an_existing_node {\n\
-           assume {\n\
-             store nodes: FsNode[1]\n\
-             activate {node0} in nodes\n\
-             let tree = FileTree { nodes: nodes }\n\
-             stutter\n\
-           }\n\
-           assert always Rel::project(Rel::field(nodes, FsNode::parent_id), 1)\n\
-             <= Rel::project(Rel::field(nodes, FsNode::id), 1)\n\
-         }\n",
+        r"module ProjectedFieldRelation;
+
+enum NodeId = Root | Home;
+
+entity FsNode {
+id: NodeId;
+parent_id: NodeId;
+}
+
+system FileTree(nodes: Store<FsNode>) {}
+
+verify every_parent_id_names_an_existing_node {
+assume {
+store nodes: FsNode[1];
+activate {node0} in nodes;
+let tree = FileTree { nodes: nodes };
+stutter;
+}
+assert always Rel::project(Rel::field(nodes, FsNode::parent_id), 1)
+<= Rel::project(Rel::field(nodes, FsNode::id), 1);
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -28047,27 +28957,32 @@ fn verify_projected_field_relation_subset_reports_counterexample_for_arbitrary_i
 fn verify_routes_store_relation_reachability_to_rustsat() {
     let ir = lower_source_file(
         "store_relation_reachability.ab",
-        "module RelationReachability\n\n\
-         enum NodeId = A | B | C\n\n\
-         entity Node {\n\
-           id: NodeId = @A\n\
-           next_id: NodeId = @A\n\
-         }\n\n\
-         system Graph(nodes: Store<Node>) {\n\
-           command create_chain() {\n\
-             create Node { id = @A next_id = @B }\n\
-             create Node { id = @B next_id = @C }\n\
-             create Node { id = @C next_id = @C }\n\
-           }\n\
-         }\n\n\
-         verify store_relation_reachability {\n\
-           assume {\n\
-             store nodes: Node[0..3]\n\
-             let graph = Graph { nodes: nodes }\n\
-           }\n\
-           assert always Rel((a, c) | a: Node in nodes, c: Node in nodes where a.id == @A and c.id == @C)\n\
-             <= Rel::reach(Rel((left, right) | left: Node in nodes, right: Node in nodes where left.next_id == right.id))\n\
-         }\n",
+        r"module RelationReachability;
+
+enum NodeId = A | B | C;
+
+entity Node {
+id: NodeId = @A;
+next_id: NodeId = @A;
+}
+
+system Graph(nodes: Store<Node>) {
+command create_chain() = {
+create Node { id = @A; next_id = @B; }
+create Node { id = @B; next_id = @C; }
+create Node { id = @C; next_id = @C; }
+}
+}
+
+verify store_relation_reachability {
+assume {
+store nodes: Node[0..3];
+let graph = Graph { nodes: nodes };
+}
+assert always Rel((a, c) | a: Node in nodes, c: Node in nodes where a.id == @A and c.id == @C)
+<= Rel::reach(Rel((left, right) | left: Node in nodes, right: Node in nodes where left.next_id == right.id));
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -28085,19 +29000,26 @@ fn verify_routes_store_relation_reachability_to_rustsat() {
 fn scene_store_lower_bound_seeds_initial_population() {
     let ir = lower_source_file(
         "scene_store_lower_bound_population.ab",
-        "module StoreCardinality\n\n\
-         enum Status = Pending\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>[1]) {}\n\n\
-         scene lower_bound_starts_nonempty {\n\
-           given {\n\
-             store orders: Order[1]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           then {\n\
-             assert not (exists o: Order in orders | true)\n\
-           }\n\
-         }\n",
+        r"module StoreCardinality;
+
+enum Status = Pending;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>[1]) {}
+
+scene lower_bound_starts_nonempty {
+given {
+store orders: Order[1];
+let commerce = Commerce { orders: orders };
+}
+then {
+assert not (exists o: Order in orders | true);
+}
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -28114,20 +29036,27 @@ fn scene_store_lower_bound_seeds_initial_population() {
 fn scene_explicit_activation_creates_initial_named_entity() {
     let ir = lower_source_file(
         "scene_explicit_activation.ab",
-        "module StoreCardinality\n\n\
-         enum Status = Pending\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>[1]) {}\n\n\
-         scene activated_order {\n\
-           given {\n\
-             store orders: Order[1]\n\
-             activate {o1} in orders\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           then {\n\
-             assert exists o: Order in orders | o.status == @Pending\n\
-           }\n\
-         }\n",
+        r"module StoreCardinality;
+
+enum Status = Pending;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>[1]) {}
+
+scene activated_order {
+given {
+store orders: Order[1];
+activate {o1} in orders;
+let commerce = Commerce { orders: orders };
+}
+then {
+assert exists o: Order in orders | o.status == @Pending;
+}
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -28144,24 +29073,31 @@ fn scene_explicit_activation_creates_initial_named_entity() {
 fn relational_scene_fragment_passes_exact_two_creates() {
     let ir = lower_source_file(
         "rel_scene_pass.ab",
-        "module RelScene\n\n\
-         enum Status = Pending\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_order() { create Order {} }\n\
-         }\n\n\
-         scene exact_two_creates {\n\
-           given {\n\
-             store orders: Order[0..2]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           when {\n\
-             commerce.create_order(){2}\n\
-           }\n\
-           then {\n\
-             assert exists o: Order | o.status == @Pending\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>) {
+command create_order() = { create Order {} }
+}
+
+scene exact_two_creates {
+given {
+store orders: Order[0..2];
+let commerce = Commerce { orders: orders };
+}
+when {
+commerce.create_order(){2};
+}
+then {
+assert exists o: Order | o.status == @Pending;
+}
+}
+",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(
@@ -28176,24 +29112,31 @@ fn relational_scene_fragment_passes_exact_two_creates() {
 fn relational_scene_fragment_supports_store_scoped_exists_assertions() {
     let ir = lower_source_file(
         "rel_scene_store_scoped_exists.ab",
-        "module RelScene\n\n\
-         enum Status = Pending\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_order() { create Order {} }\n\
-         }\n\n\
-         scene created_order_in_store {\n\
-           given {\n\
-             store orders: Order[0..1]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           when {\n\
-             commerce.create_order()\n\
-           }\n\
-           then {\n\
-             assert exists o: Order in orders | o.status == @Pending\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>) {
+command create_order() = { create Order {} }
+}
+
+scene created_order_in_store {
+given {
+store orders: Order[0..1];
+let commerce = Commerce { orders: orders };
+}
+when {
+commerce.create_order();
+}
+then {
+assert exists o: Order in orders | o.status == @Pending;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -28214,24 +29157,31 @@ fn relational_scene_fragment_supports_store_scoped_exists_assertions() {
 fn relational_scene_fragment_supports_store_scoped_forall_assertions() {
     let ir = lower_source_file(
         "rel_scene_store_scoped_forall.ab",
-        "module RelScene\n\n\
-         enum Status = Pending\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_order() { create Order {} }\n\
-         }\n\n\
-         scene all_created_orders_in_store_pending {\n\
-           given {\n\
-             store orders: Order[0..1]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           when {\n\
-             commerce.create_order()\n\
-           }\n\
-           then {\n\
-             assert all o: Order in orders | o.status == @Pending\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>) {
+command create_order() = { create Order {} }
+}
+
+scene all_created_orders_in_store_pending {
+given {
+store orders: Order[0..1];
+let commerce = Commerce { orders: orders };
+}
+when {
+commerce.create_order();
+}
+then {
+assert all o: Order in orders | o.status == @Pending;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -28252,24 +29202,31 @@ fn relational_scene_fragment_supports_store_scoped_forall_assertions() {
 fn relational_scene_fragment_supports_create_only_forall_assertions() {
     let ir = lower_source_file(
         "rel_scene_forall_pass.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_pending() { create Order {} }\n\
-         }\n\n\
-         scene all_created_pending {\n\
-           given {\n\
-             store orders: Order[0..2]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           when {\n\
-             commerce.create_pending(){2}\n\
-           }\n\
-           then {\n\
-             assert all o: Order | o.status == @Pending\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>) {
+command create_pending() = { create Order {} }
+}
+
+scene all_created_pending {
+given {
+store orders: Order[0..2];
+let commerce = Commerce { orders: orders };
+}
+when {
+commerce.create_pending(){2};
+}
+then {
+assert all o: Order | o.status == @Pending;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -28290,26 +29247,33 @@ fn relational_scene_fragment_supports_create_only_forall_assertions() {
 fn relational_scene_fragment_fails_create_only_forall_assertion() {
     let ir = lower_source_file(
         "rel_scene_forall_fail.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_pending() { create Order {} }\n\
-           command create_confirmed() { create Order { status = @Confirmed } }\n\
-         }\n\n\
-         scene not_all_created_pending {\n\
-           given {\n\
-             store orders: Order[0..2]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           when {\n\
-             commerce.create_pending()\n\
-             commerce.create_confirmed()\n\
-           }\n\
-           then {\n\
-             assert all o: Order | o.status == @Pending\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>) {
+command create_pending() = { create Order {} }
+command create_confirmed() = { create Order { status = @Confirmed; } }
+}
+
+scene not_all_created_pending {
+given {
+store orders: Order[0..2];
+let commerce = Commerce { orders: orders };
+}
+when {
+commerce.create_pending();
+commerce.create_confirmed();
+}
+then {
+assert all o: Order | o.status == @Pending;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -28330,24 +29294,31 @@ fn relational_scene_fragment_fails_create_only_forall_assertion() {
 fn relational_scene_fragment_fails_when_store_capacity_is_too_small() {
     let ir = lower_source_file(
         "rel_scene_fail.ab",
-        "module RelScene\n\n\
-         enum Status = Pending\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_order() { create Order {} }\n\
-         }\n\n\
-         scene exact_two_creates {\n\
-           given {\n\
-             store orders: Order[0..1]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           when {\n\
-             commerce.create_order(){2}\n\
-           }\n\
-           then {\n\
-             assert exists o: Order | o.status == @Pending\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>) {
+command create_order() = { create Order {} }
+}
+
+scene exact_two_creates {
+given {
+store orders: Order[0..1];
+let commerce = Commerce { orders: orders };
+}
+when {
+commerce.create_order(){2};
+}
+then {
+assert exists o: Order | o.status == @Pending;
+}
+}
+",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(
@@ -28362,27 +29333,34 @@ fn relational_scene_fragment_fails_when_store_capacity_is_too_small() {
 fn relational_scene_fragment_supports_ordered_create_only_scenes() {
     let ir = lower_source_file(
         "rel_scene_ordered_create.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_pending() { create Order {} }\n\
-           command create_confirmed() { create Order { status = @Confirmed } }\n\
-         }\n\n\
-         scene ordered_creates {\n\
-           given {\n\
-             store orders: Order[0..2]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           when {\n\
-             let first = commerce.create_pending()\n\
-             let second = commerce.create_confirmed()\n\
-             assume first -> second\n\
-           }\n\
-           then {\n\
-             assert exists o: Order | o.status == @Confirmed\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>) {
+command create_pending() = { create Order {} }
+command create_confirmed() = { create Order { status = @Confirmed; } }
+}
+
+scene ordered_creates {
+given {
+store orders: Order[0..2];
+let commerce = Commerce { orders: orders };
+}
+when {
+let first = commerce.create_pending();
+let second = commerce.create_confirmed();
+assume first -> second;
+}
+then {
+assert exists o: Order | o.status == @Confirmed;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -28402,27 +29380,34 @@ fn relational_scene_fragment_supports_ordered_create_only_scenes() {
 fn relational_scene_fragment_enforces_xor_on_create_only_scenes() {
     let ir = lower_source_file(
         "rel_scene_xor_create.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_pending() { create Order {} }\n\
-           command create_confirmed() { create Order { status = @Confirmed } }\n\
-         }\n\n\
-         scene xor_impossible {\n\
-           given {\n\
-             store orders: Order[0..2]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           when {\n\
-             let left = commerce.create_pending(){one}\n\
-             let right = commerce.create_confirmed(){one}\n\
-             assume left ^| right\n\
-           }\n\
-           then {\n\
-             assert exists o: Order | o.status == @Confirmed\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>) {
+command create_pending() = { create Order {} }
+command create_confirmed() = { create Order { status = @Confirmed; } }
+}
+
+scene xor_impossible {
+given {
+store orders: Order[0..2];
+let commerce = Commerce { orders: orders };
+}
+when {
+let left = commerce.create_pending(){one};
+let right = commerce.create_confirmed(){one};
+assume left ^| right;
+}
+then {
+assert exists o: Order | o.status == @Confirmed;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -28442,31 +29427,37 @@ fn relational_scene_fragment_enforces_xor_on_create_only_scenes() {
 fn relational_scene_fragment_supports_given_bound_update_sequences() {
     let ir = lower_source_file(
         "rel_scene_update.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed | Shipped\n\n\
-         entity Order {\n  status: Status = @Pending\n\
-           action confirm() requires status == @Pending { status' = @Confirmed }\n\
-           action ship() requires status == @Confirmed { status' = @Shipped }\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command confirm_one() { choose o: Order where o.status == @Pending { o.confirm() } }\n\
-           command ship_one() { choose o: Order where o.status == @Confirmed { o.ship() } }\n\
-         }\n\n\
-         scene confirm_then_ship {\n\
-           given {\n\
-             store orders: Order[0..1]\n\
-             let commerce = Commerce { orders: orders }\n\
-             let o = one Order in orders where o.status == @Pending\n\
-           }\n\
-           when {\n\
-             let first = commerce.confirm_one()\n\
-             let second = commerce.ship_one()\n\
-             assume first -> second\n\
-           }\n\
-           then {\n\
-             assert o.status == @Shipped\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed | Shipped;
+
+entity Order {
+  status: Status = @Pending;
+action confirm() when status == @Pending = { status' = @Confirmed; }
+action ship() when status == @Confirmed = { status' = @Shipped; }
+}
+
+system Commerce(orders: Store<Order>) {
+command confirm_one() = { choose o: Order where o.status == @Pending { o.confirm(); } }
+command ship_one() = { choose o: Order where o.status == @Confirmed { o.ship(); } }
+}
+
+scene confirm_then_ship {
+given {
+store orders: Order[0..1];
+let commerce = Commerce { orders: orders };
+let o = one Order in orders where o.status == @Pending;
+}
+when {
+let first = commerce.confirm_one();
+let second = commerce.ship_one();
+assume first -> second;
+}
+then {
+assert o.status == @Shipped;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -28486,43 +29477,49 @@ fn relational_scene_fragment_supports_given_bound_update_sequences() {
 fn relational_scene_fragment_supports_ordered_identity_arg_sequences() {
     let ir = lower_source_file(
         "rel_scene_identity_args.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed | Shipped\n\n\
-         entity Order {\n\
-           identity id\n\
-           status: Status = @Pending\n\
-           action confirm() requires status == @Pending { status' = @Confirmed }\n\
-           action ship() requires status == @Confirmed { status' = @Shipped }\n\
-         }\n\n\
-         entity Parcel {\n\
-           identity id\n\
-           status: Status = @Pending\n\
-           action confirm() requires status == @Pending { status' = @Confirmed }\n\
-           action ship() requires status == @Confirmed { status' = @Shipped }\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command confirm_order(order_id: identity) {\n\
-             choose o: Order where o.id == order_id and o.status == @Pending { o.confirm() }\n\
-           }\n\
-           command ship_order(order_id: identity) {\n\
-             choose o: Order where o.id == order_id and o.status == @Confirmed { o.ship() }\n\
-           }\n\
-         }\n\n\
-         scene confirm_then_ship {\n\
-           given {\n\
-             store orders: Order[0..2]\n\
-             let commerce = Commerce { orders: orders }\n\
-             let o = one Order in orders where o.status == @Pending\n\
-           }\n\
-           when {\n\
-             let first = commerce.confirm_order(o.id)\n\
-             let second = commerce.ship_order(o.id)\n\
-             assume first -> second\n\
-           }\n\
-           then {\n\
-             assert o.status == @Shipped\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed | Shipped;
+
+entity Order {
+identity id;
+status: Status = @Pending;
+action confirm() when status == @Pending = { status' = @Confirmed; }
+action ship() when status == @Confirmed = { status' = @Shipped; }
+}
+
+entity Parcel {
+identity id;
+status: Status = @Pending;
+action confirm() when status == @Pending = { status' = @Confirmed; }
+action ship() when status == @Confirmed = { status' = @Shipped; }
+}
+
+system Commerce(orders: Store<Order>) {
+command confirm_order(order_id: identity) = {
+choose o: Order where o.id == order_id and o.status == @Pending { o.confirm(); }
+}
+command ship_order(order_id: identity) = {
+choose o: Order where o.id == order_id and o.status == @Confirmed { o.ship(); }
+}
+}
+
+scene confirm_then_ship {
+given {
+store orders: Order[0..2];
+let commerce = Commerce { orders: orders };
+let o = one Order in orders where o.status == @Pending;
+}
+when {
+let first = commerce.confirm_order(o.id);
+let second = commerce.ship_order(o.id);
+assume first -> second;
+}
+then {
+assert o.status == @Shipped;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -28542,49 +29539,55 @@ fn relational_scene_fragment_supports_ordered_identity_arg_sequences() {
 fn relational_scene_fragment_supports_same_step_then_sequence_across_entity_types() {
     let ir = lower_source_file(
         "rel_scene_same_step.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed | Shipped\n\
-         enum LogKind = Info | Warning\n\n\
-         entity Order {\n\
-           identity id\n\
-           status: Status = @Pending\n\
-           action confirm() requires status == @Pending { status' = @Confirmed }\n\
-           action ship() requires status == @Confirmed { status' = @Shipped }\n\
-         }\n\n\
-         entity AuditLog {\n\
-           kind: LogKind = @Info\n\
-           action mark_warning() requires kind == @Info { kind' = @Warning }\n\
-         }\n\n\
-         system Audited(orders: Store<Order>, logs: Store<AuditLog>) {\n\
-           command confirm_order(order_id: identity) {\n\
-             choose o: Order where o.id == order_id and o.status == @Pending { o.confirm() }\n\
-           }\n\
-           command ship_order(order_id: identity) {\n\
-             choose o: Order where o.id == order_id and o.status == @Confirmed { o.ship() }\n\
-           }\n\
-           command log_action() {\n\
-             choose l: AuditLog where l.kind == @Info { l.mark_warning() }\n\
-           }\n\
-         }\n\n\
-         scene same_step_then_sequence {\n\
-           given {\n\
-             store orders: Order[0..2]\n\
-             store logs: AuditLog[0..1]\n\
-             let audited = Audited { orders: orders, logs: logs }\n\
-             let o = one Order in orders where o.status == @Pending\n\
-             let l = one AuditLog in logs where l.kind == @Info\n\
-           }\n\
-           when {\n\
-             let confirm = audited.confirm_order(o.id)\n\
-             let log = audited.log_action()\n\
-             let ship = audited.ship_order(o.id)\n\
-             assume (confirm & log) -> ship\n\
-           }\n\
-           then {\n\
-             assert o.status == @Shipped\n\
-             assert l.kind == @Warning\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed | Shipped;
+enum LogKind = Info | Warning;
+
+entity Order {
+identity id;
+status: Status = @Pending;
+action confirm() when status == @Pending = { status' = @Confirmed; }
+action ship() when status == @Confirmed = { status' = @Shipped; }
+}
+
+entity AuditLog {
+kind: LogKind = @Info;
+action mark_warning() when kind == @Info = { kind' = @Warning; }
+}
+
+system Audited(orders: Store<Order>, logs: Store<AuditLog>) {
+command confirm_order(order_id: identity) = {
+choose o: Order where o.id == order_id and o.status == @Pending { o.confirm(); }
+}
+command ship_order(order_id: identity) = {
+choose o: Order where o.id == order_id and o.status == @Confirmed { o.ship(); }
+}
+command log_action() = {
+choose l: AuditLog where l.kind == @Info { l.mark_warning(); }
+}
+}
+
+scene same_step_then_sequence {
+given {
+store orders: Order[0..2];
+store logs: AuditLog[0..1];
+let audited = Audited { orders: orders, logs: logs };
+let o = one Order in orders where o.status == @Pending;
+let l = one AuditLog in logs where l.kind == @Info;
+}
+when {
+let confirm = audited.confirm_order(o.id);
+let log = audited.log_action();
+let ship = audited.ship_order(o.id);
+assume (confirm & log) -> ship;
+}
+then {
+assert o.status == @Shipped;
+assert l.kind == @Warning;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -28604,49 +29607,55 @@ fn relational_scene_fragment_supports_same_step_then_sequence_across_entity_type
 fn relational_scene_fragment_supports_optional_same_step_actions() {
     let ir = lower_source_file(
         "rel_scene_same_step_optional.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed | Shipped\n\
-         enum LogKind = Info | Warning\n\n\
-         entity Order {\n\
-           identity id\n\
-           status: Status = @Pending\n\
-           action confirm() requires status == @Pending { status' = @Confirmed }\n\
-           action ship() requires status == @Confirmed { status' = @Shipped }\n\
-         }\n\n\
-         entity AuditLog {\n\
-           identity id\n\
-           kind: LogKind = @Info\n\
-           action mark_warning() requires kind == @Info { kind' = @Warning }\n\
-         }\n\n\
-         system Audited(orders: Store<Order>, logs: Store<AuditLog>) {\n\
-           command confirm_order(order_id: identity) {\n\
-             choose o: Order where o.id == order_id and o.status == @Pending { o.confirm() }\n\
-           }\n\
-           command ship_order(order_id: identity) {\n\
-             choose o: Order where o.id == order_id and o.status == @Confirmed { o.ship() }\n\
-           }\n\
-           command log_action(log_id: identity) {\n\
-             choose l: AuditLog where l.id == log_id and l.kind == @Info { l.mark_warning() }\n\
-           }\n\
-         }\n\n\
-         scene same_step_optional_log_then_sequence {\n\
-           given {\n\
-             store orders: Order[0..2]\n\
-             store logs: AuditLog[0..1]\n\
-             let audited = Audited { orders: orders, logs: logs }\n\
-             let o = one Order in orders where o.status == @Pending\n\
-             let l = one AuditLog in logs where l.kind == @Info\n\
-           }\n\
-           when {\n\
-             let confirm = audited.confirm_order(o.id)\n\
-             let log = audited.log_action(l.id){lone}\n\
-             let ship = audited.ship_order(o.id)\n\
-             assume (confirm & log) -> ship\n\
-           }\n\
-           then {\n\
-             assert o.status == @Shipped\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed | Shipped;
+enum LogKind = Info | Warning;
+
+entity Order {
+identity id;
+status: Status = @Pending;
+action confirm() when status == @Pending = { status' = @Confirmed; }
+action ship() when status == @Confirmed = { status' = @Shipped; }
+}
+
+entity AuditLog {
+identity id;
+kind: LogKind = @Info;
+action mark_warning() when kind == @Info = { kind' = @Warning; }
+}
+
+system Audited(orders: Store<Order>, logs: Store<AuditLog>) {
+command confirm_order(order_id: identity) = {
+choose o: Order where o.id == order_id and o.status == @Pending { o.confirm(); }
+}
+command ship_order(order_id: identity) = {
+choose o: Order where o.id == order_id and o.status == @Confirmed { o.ship(); }
+}
+command log_action(log_id: identity) = {
+choose l: AuditLog where l.id == log_id and l.kind == @Info { l.mark_warning(); }
+}
+}
+
+scene same_step_optional_log_then_sequence {
+given {
+store orders: Order[0..2];
+store logs: AuditLog[0..1];
+let audited = Audited { orders: orders, logs: logs };
+let o = one Order in orders where o.status == @Pending;
+let l = one AuditLog in logs where l.kind == @Info;
+}
+when {
+let confirm = audited.confirm_order(o.id);
+let log = audited.log_action(l.id){lone};
+let ship = audited.ship_order(o.id);
+assume (confirm & log) -> ship;
+}
+then {
+assert o.status == @Shipped;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -28666,50 +29675,56 @@ fn relational_scene_fragment_supports_optional_same_step_actions() {
 fn relational_scene_fragment_supports_no_same_step_actions() {
     let ir = lower_source_file(
         "rel_scene_same_step_no.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed | Shipped\n\
-         enum LogKind = Info | Warning\n\n\
-         entity Order {\n\
-           identity id\n\
-           status: Status = @Pending\n\
-           action confirm() requires status == @Pending { status' = @Confirmed }\n\
-           action ship() requires status == @Confirmed { status' = @Shipped }\n\
-         }\n\n\
-         entity AuditLog {\n\
-           identity id\n\
-           kind: LogKind = @Info\n\
-           action mark_warning() requires kind == @Info { kind' = @Warning }\n\
-         }\n\n\
-         system Audited(orders: Store<Order>, logs: Store<AuditLog>) {\n\
-           command confirm_order(order_id: identity) {\n\
-             choose o: Order where o.id == order_id and o.status == @Pending { o.confirm() }\n\
-           }\n\
-           command ship_order(order_id: identity) {\n\
-             choose o: Order where o.id == order_id and o.status == @Confirmed { o.ship() }\n\
-           }\n\
-           command log_action(log_id: identity) {\n\
-             choose l: AuditLog where l.id == log_id and l.kind == @Info { l.mark_warning() }\n\
-           }\n\
-         }\n\n\
-         scene same_step_no_log_keeps_info {\n\
-           given {\n\
-             store orders: Order[0..2]\n\
-             store logs: AuditLog[0..1]\n\
-             let audited = Audited { orders: orders, logs: logs }\n\
-             let o = one Order in orders where o.status == @Pending\n\
-             let l = one AuditLog in logs where l.kind == @Info\n\
-           }\n\
-           when {\n\
-             let confirm = audited.confirm_order(o.id)\n\
-             let log = audited.log_action(l.id){no}\n\
-             let ship = audited.ship_order(o.id)\n\
-             assume (confirm & log) -> ship\n\
-           }\n\
-           then {\n\
-             assert o.status == @Shipped\n\
-             assert l.kind == @Info\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed | Shipped;
+enum LogKind = Info | Warning;
+
+entity Order {
+identity id;
+status: Status = @Pending;
+action confirm() when status == @Pending = { status' = @Confirmed; }
+action ship() when status == @Confirmed = { status' = @Shipped; }
+}
+
+entity AuditLog {
+identity id;
+kind: LogKind = @Info;
+action mark_warning() when kind == @Info = { kind' = @Warning; }
+}
+
+system Audited(orders: Store<Order>, logs: Store<AuditLog>) {
+command confirm_order(order_id: identity) = {
+choose o: Order where o.id == order_id and o.status == @Pending { o.confirm(); }
+}
+command ship_order(order_id: identity) = {
+choose o: Order where o.id == order_id and o.status == @Confirmed { o.ship(); }
+}
+command log_action(log_id: identity) = {
+choose l: AuditLog where l.id == log_id and l.kind == @Info { l.mark_warning(); }
+}
+}
+
+scene same_step_no_log_keeps_info {
+given {
+store orders: Order[0..2];
+store logs: AuditLog[0..1];
+let audited = Audited { orders: orders, logs: logs };
+let o = one Order in orders where o.status == @Pending;
+let l = one AuditLog in logs where l.kind == @Info;
+}
+when {
+let confirm = audited.confirm_order(o.id);
+let log = audited.log_action(l.id){no};
+let ship = audited.ship_order(o.id);
+assume (confirm & log) -> ship;
+}
+then {
+assert o.status == @Shipped;
+assert l.kind == @Info;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -28727,59 +29742,66 @@ fn relational_scene_fragment_supports_no_same_step_actions() {
 fn relational_scene_fragment_supports_non_singleton_stateful_updates() {
     let ir = lower_source_file(
         "rel_scene_stateful_cardinality.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Counter {\n\
-           identity id\n\
-           status: Status = @Pending\n\
-           action confirm() requires true {\n\
-             status' = @Confirmed\n\
-           }\n\
-         }\n\n\
-         system CounterOps(counters: Store<Counter>) {\n\
-           command confirm_one(counter_id: identity) {\n\
-             choose c: Counter where c.id == counter_id { c.confirm() }\n\
-           }\n\
-         }\n\n\
-         scene exact_two_updates {\n\
-           given {\n\
-             store counters: Counter[0..1]\n\
-             let counterOps = CounterOps { counters: counters }\n\
-             let c = one Counter in counters where c.status == @Pending\n\
-           }\n\
-           when {\n\
-             counterOps.confirm_one(c.id){2}\n\
-           }\n\
-           then {\n\
-             assert c.status == @Confirmed\n\
-           }\n\
-         }\n\n\
-         scene exact_three_updates {\n\
-           given {\n\
-             store counters: Counter[0..1]\n\
-             let counterOps = CounterOps { counters: counters }\n\
-             let c = one Counter in counters where c.status == @Pending\n\
-           }\n\
-           when {\n\
-             counterOps.confirm_one(c.id){3}\n\
-           }\n\
-           then {\n\
-             assert c.status == @Confirmed\n\
-           }\n\
-         }\n\n\
-         scene some_updates {\n\
-           given {\n\
-             store counters: Counter[0..1]\n\
-             let counterOps = CounterOps { counters: counters }\n\
-             let c = one Counter in counters where c.status == @Pending\n\
-           }\n\
-           when {\n\
-             counterOps.confirm_one(c.id){some}\n\
-           }\n\
-           then {\n\
-             assert c.status == @Confirmed\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed;
+
+entity Counter {
+identity id;
+status: Status = @Pending;
+action confirm() when true = {
+status' = @Confirmed;
+}
+}
+
+system CounterOps(counters: Store<Counter>) {
+command confirm_one(counter_id: identity) = {
+choose c: Counter where c.id == counter_id { c.confirm(); }
+}
+}
+
+scene exact_two_updates {
+given {
+store counters: Counter[0..1];
+let counterOps = CounterOps { counters: counters };
+let c = one Counter in counters where c.status == @Pending;
+}
+when {
+counterOps.confirm_one(c.id){2};
+}
+then {
+assert c.status == @Confirmed;
+}
+}
+
+scene exact_three_updates {
+given {
+store counters: Counter[0..1];
+let counterOps = CounterOps { counters: counters };
+let c = one Counter in counters where c.status == @Pending;
+}
+when {
+counterOps.confirm_one(c.id){3};
+}
+then {
+assert c.status == @Confirmed;
+}
+}
+
+scene some_updates {
+given {
+store counters: Counter[0..1];
+let counterOps = CounterOps { counters: counters };
+let c = one Counter in counters where c.status == @Pending;
+}
+when {
+counterOps.confirm_one(c.id){some};
+}
+then {
+assert c.status == @Confirmed;
+}
+}
+",
     );
     for scene in &ir.scenes {
         assert!(
@@ -28801,35 +29823,40 @@ fn relational_scene_fragment_supports_non_singleton_stateful_updates() {
 fn relational_scene_fragment_supports_finite_transition_args() {
     let ir = lower_source_file(
         "rel_scene_transition_args.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed | Shipped\n\n\
-         entity Order {\n\
-           identity id\n\
-           status: Status = @Pending\n\
-           action set_status(next: Status) requires next == @Confirmed or next == @Shipped {\n\
-             status' = next\n\
-           }\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command set_status(order_id: identity, next: Status) {\n\
-             choose o: Order where o.id == order_id { o.set_status(next) }\n\
-           }\n\
-         }\n\n\
-         scene set_then_ship {\n\
-           given {\n\
-             store orders: Order[0..1]\n\
-             let commerce = Commerce { orders: orders }\n\
-             let o = one Order in orders where o.status == @Pending\n\
-           }\n\
-           when {\n\
-             let first = commerce.set_status(o.id, @Confirmed)\n\
-             let second = commerce.set_status(o.id, @Shipped)\n\
-             assume first -> second\n\
-           }\n\
-           then {\n\
-             assert o.status == @Shipped\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed | Shipped;
+
+entity Order {
+identity id;
+status: Status = @Pending;
+action set_status(next: Status) when next == @Confirmed or next == @Shipped = {
+status' = next;
+}
+}
+
+system Commerce(orders: Store<Order>) {
+command set_status(order_id: identity, next: Status) = {
+choose o: Order where o.id == order_id { o.set_status(next); }
+}
+}
+
+scene set_then_ship {
+given {
+store orders: Order[0..1];
+let commerce = Commerce { orders: orders };
+let o = one Order in orders where o.status == @Pending;
+}
+when {
+let first = commerce.set_status(o.id, @Confirmed);
+let second = commerce.set_status(o.id, @Shipped);
+assume first -> second;
+}
+then {
+assert o.status == @Shipped;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -28847,29 +29874,34 @@ fn relational_scene_fragment_supports_finite_transition_args() {
 fn relational_scene_fragment_supports_finite_create_args() {
     let ir = lower_source_file(
         "rel_scene_create_args.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n\
-           identity id\n\
-           status: Status = @Pending\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_with(status: Status) {\n\
-             create Order { status = status }\n\
-           }\n\
-         }\n\n\
-         scene create_confirmed {\n\
-           given {\n\
-             store orders: Order[0..1]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           when {\n\
-             commerce.create_with(@Confirmed)\n\
-           }\n\
-           then {\n\
-             assert exists o: Order | o.status == @Confirmed\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+identity id;
+status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>) {
+command create_with(status: Status) = {
+create Order { status = status; }
+}
+}
+
+scene create_confirmed {
+given {
+store orders: Order[0..1];
+let commerce = Commerce { orders: orders };
+}
+when {
+commerce.create_with(@Confirmed);
+}
+then {
+assert exists o: Order | o.status == @Confirmed;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -28887,26 +29919,31 @@ fn relational_scene_fragment_supports_finite_create_args() {
 fn relational_scene_fragment_supports_negated_create_only_assertions() {
     let ir = lower_source_file(
         "rel_scene_negated_assertion.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n\
-           status: Status = @Pending\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_pending() { create Order {} }\n\
-         }\n\n\
-         scene no_confirmed_orders {\n\
-           given {\n\
-             store orders: Order[0..1]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           when {\n\
-             commerce.create_pending()\n\
-           }\n\
-           then {\n\
-             assert not (exists o: Order | o.status == @Confirmed)\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>) {
+command create_pending() = { create Order {} }
+}
+
+scene no_confirmed_orders {
+given {
+store orders: Order[0..1];
+let commerce = Commerce { orders: orders };
+}
+when {
+commerce.create_pending();
+}
+then {
+assert not (exists o: Order | o.status == @Confirmed);
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -28924,26 +29961,31 @@ fn relational_scene_fragment_supports_negated_create_only_assertions() {
 fn relational_scene_fragment_supports_implied_create_only_assertions() {
     let ir = lower_source_file(
         "rel_scene_implied_assertion.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n\
-           status: Status = @Pending\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_pending() { create Order {} }\n\
-         }\n\n\
-         scene pending_implies_no_confirmed_orders {\n\
-           given {\n\
-             store orders: Order[0..1]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           when {\n\
-             commerce.create_pending()\n\
-           }\n\
-           then {\n\
-             assert (exists o: Order | o.status == @Pending) implies not (exists c: Order | c.status == @Confirmed)\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>) {
+command create_pending() = { create Order {} }
+}
+
+scene pending_implies_no_confirmed_orders {
+given {
+store orders: Order[0..1];
+let commerce = Commerce { orders: orders };
+}
+when {
+commerce.create_pending();
+}
+then {
+assert (exists o: Order | o.status == @Pending) implies not (exists c: Order | c.status == @Confirmed);
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -28961,38 +30003,44 @@ fn relational_scene_fragment_supports_implied_create_only_assertions() {
 fn scene_relational_precheck_supports_pure_pred_call() {
     let ir = lower_source_file(
         "scene_pred_assertion.ab",
-        "module ScenePredAssertion\n\n\
-         enum Status = Pending | Confirmed | Shipped\n\n\
-         entity Order {\n\
-           identity id\n\
-           status: Status = @Pending\n\
-           action confirm() requires status == @Pending { status' = @Confirmed }\n\
-           action ship() requires status == @Confirmed { status' = @Shipped }\n\
-         }\n\n\
-         pred is_shipped(o: Order) = o.status == @Shipped\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command confirm_order(order_id: identity) {\n\
-             choose o: Order where o.id == order_id and o.status == @Pending { o.confirm() }\n\
-           }\n\
-           command ship_order(order_id: identity) {\n\
-             choose o: Order where o.id == order_id and o.status == @Confirmed { o.ship() }\n\
-           }\n\
-         }\n\n\
-         scene pred_assertion {\n\
-           given {\n\
-             store orders: Order[0..2]\n\
-             let commerce = Commerce { orders: orders }\n\
-             let o = one Order in orders where o.status == @Pending\n\
-           }\n\
-           when {\n\
-             let first = commerce.confirm_order(o.id)\n\
-             let second = commerce.ship_order(o.id)\n\
-             assume first -> second\n\
-           }\n\
-           then {\n\
-             assert is_shipped(o)\n\
-           }\n\
-         }\n",
+        r"module ScenePredAssertion;
+
+enum Status = Pending | Confirmed | Shipped;
+
+entity Order {
+identity id;
+status: Status = @Pending;
+action confirm() when status == @Pending = { status' = @Confirmed; }
+action ship() when status == @Confirmed = { status' = @Shipped; }
+}
+
+pred is_shipped(o: Order) = o.status == @Shipped;
+
+system Commerce(orders: Store<Order>) {
+command confirm_order(order_id: identity) = {
+choose o: Order where o.id == order_id and o.status == @Pending { o.confirm(); }
+}
+command ship_order(order_id: identity) = {
+choose o: Order where o.id == order_id and o.status == @Confirmed { o.ship(); }
+}
+}
+
+scene pred_assertion {
+given {
+store orders: Order[0..2];
+let commerce = Commerce { orders: orders };
+let o = one Order in orders where o.status == @Pending;
+}
+when {
+let first = commerce.confirm_order(o.id);
+let second = commerce.ship_order(o.id);
+assume first -> second;
+}
+then {
+assert is_shipped(o);
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -29014,31 +30062,37 @@ fn scene_relational_precheck_supports_pure_pred_call() {
 fn scene_command_guard_supports_entity_arg_pure_pred_call() {
     let ir = lower_source_file(
         "scene_command_guard_entity_pred.ab",
-        "module SceneCommandGuardEntityPred\n\n\
-         enum CopyStatus = Available | CheckedOut\n\n\
-         entity Copy {\n\
-           status: CopyStatus = @Available\n\
-           action checkout() requires status == @Available { status' = @CheckedOut }\n\
-         }\n\n\
-         pred can_checkout(c: Copy) = c.status == @Available\n\n\
-         system Library(copies: Store<Copy>) {\n\
-           command checkout(c: Copy) requires can_checkout(c) {\n\
-             c.checkout()\n\
-           }\n\
-         }\n\n\
-         scene guarded_checkout {\n\
-           given {\n\
-             store copies: Copy[0..1]\n\
-             let library = Library { copies: copies }\n\
-             let copy = one Copy in copies where copy.status == @Available\n\
-           }\n\
-           when {\n\
-             library.checkout(copy)\n\
-           }\n\
-           then {\n\
-             assert copy.status == @CheckedOut\n\
-           }\n\
-         }\n",
+        r"module SceneCommandGuardEntityPred;
+
+enum CopyStatus = Available | CheckedOut;
+
+entity Copy {
+status: CopyStatus = @Available;
+action checkout() when status == @Available = { status' = @CheckedOut; }
+}
+
+pred can_checkout(c: Copy) = c.status == @Available;
+
+system Library(copies: Store<Copy>) {
+command checkout(c: Copy) when can_checkout(c) = {
+c.checkout();
+}
+}
+
+scene guarded_checkout {
+given {
+store copies: Copy[0..1];
+let library = Library { copies: copies };
+let copy = one Copy in copies where copy.status == @Available;
+}
+when {
+library.checkout(copy);
+}
+then {
+assert copy.status == @CheckedOut;
+}
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -29055,26 +30109,31 @@ fn scene_command_guard_supports_entity_arg_pure_pred_call() {
 fn relational_scene_fragment_supports_one_create_only_assertions() {
     let ir = lower_source_file(
         "rel_scene_one_assertion.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n\
-           status: Status = @Pending\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_pending() { create Order {} }\n\
-         }\n\n\
-         scene exactly_one_pending_order {\n\
-           given {\n\
-             store orders: Order[0..1]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           when {\n\
-             commerce.create_pending()\n\
-           }\n\
-           then {\n\
-             assert one o: Order | o.status == @Pending\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>) {
+command create_pending() = { create Order {} }
+}
+
+scene exactly_one_pending_order {
+given {
+store orders: Order[0..1];
+let commerce = Commerce { orders: orders };
+}
+when {
+commerce.create_pending();
+}
+then {
+assert one o: Order | o.status == @Pending;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -29092,26 +30151,31 @@ fn relational_scene_fragment_supports_one_create_only_assertions() {
 fn relational_scene_fragment_supports_lone_create_only_assertions() {
     let ir = lower_source_file(
         "rel_scene_lone_assertion.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n\
-           status: Status = @Pending\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_pending() { create Order {} }\n\
-         }\n\n\
-         scene at_most_one_confirmed_order {\n\
-           given {\n\
-             store orders: Order[0..1]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           when {\n\
-             commerce.create_pending()\n\
-           }\n\
-           then {\n\
-             assert lone o: Order | o.status == @Confirmed\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>) {
+command create_pending() = { create Order {} }
+}
+
+scene at_most_one_confirmed_order {
+given {
+store orders: Order[0..1];
+let commerce = Commerce { orders: orders };
+}
+when {
+commerce.create_pending();
+}
+then {
+assert lone o: Order | o.status == @Confirmed;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -29129,41 +30193,47 @@ fn relational_scene_fragment_supports_lone_create_only_assertions() {
 fn relational_scene_fragment_supports_ref_alias_args() {
     let ir = lower_source_file(
         "rel_scene_ref_args.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Customer {\n\
-           identity id\n\
-           active: bool = true\n\
-         }\n\n\
-         entity Order {\n\
-           identity id\n\
-           status: Status = @Pending\n\
-           action sync_from[customer: Customer](next: Status)\n\
-             requires customer.active == true\n\
-             requires status == @Pending {\n\
-             status' = next\n\
-           }\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>, customers: Store<Customer>) {\n\
-           command sync(order_id: identity, customer: identity, next: Status) {\n\
-             choose o: Order where o.id == order_id { o.sync_from[customer](next) }\n\
-           }\n\
-         }\n\n\
-         scene sync_with_active_customer {\n\
-           given {\n\
-             store orders: Order[0..1]\n\
-             store customers: Customer[0..1]\n\
-             let commerce = Commerce { orders: orders, customers: customers }\n\
-             let o = one Order in orders where o.status == @Pending\n\
-             let c = one Customer in customers where c.active == true\n\
-           }\n\
-           when {\n\
-             commerce.sync(o.id, c.id, @Confirmed)\n\
-           }\n\
-           then {\n\
-             assert o.status == @Confirmed\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed;
+
+entity Customer {
+identity id;
+active: bool = true;
+}
+
+entity Order {
+identity id;
+status: Status = @Pending;
+action sync_from[customer: Customer](next: Status)
+when customer.active == true
+when status == @Pending = {
+status' = next;
+}
+}
+
+system Commerce(orders: Store<Order>, customers: Store<Customer>) {
+command sync(order_id: identity, customer: identity, next: Status) = {
+choose o: Order where o.id == order_id { o.sync_from[customer](next); }
+}
+}
+
+scene sync_with_active_customer {
+given {
+store orders: Order[0..1];
+store customers: Customer[0..1];
+let commerce = Commerce { orders: orders, customers: customers };
+let o = one Order in orders where o.status == @Pending;
+let c = one Customer in customers where c.active == true;
+}
+when {
+commerce.sync(o.id, c.id, @Confirmed);
+}
+then {
+assert o.status == @Confirmed;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -29181,46 +30251,52 @@ fn relational_scene_fragment_supports_ref_alias_args() {
 fn relational_scene_fragment_supports_nested_ref_binding() {
     let ir = lower_source_file(
         "rel_scene_nested_ref.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Customer {\n\
-           identity id\n\
-           active: bool = true\n\
-         }\n\n\
-         entity Order {\n\
-           identity id\n\
-           status: Status = @Pending\n\
-           action sync_from[c: Customer](next: Status)\n\
-             requires c.active == true\n\
-             requires status == @Pending {\n\
-             status' = next\n\
-           }\n\
-         }\n\n\
-         system SyncCommerce(orders: Store<Order>, customers: Store<Customer>) {\n\
-           command sync(order_id: identity, next: Status) {\n\
-             choose o: Order where o.id == order_id {\n\
-               choose c: Customer where c.active == true {\n\
-                 o.sync_from[c](next)\n\
-               }\n\
-             }\n\
-           }\n\
-         }\n\n\
-         scene sync_with_nested_active_customer {\n\
-           given {\n\
-             store orders: Order[0..1]\n\
-             store customers: Customer[0..1]\n\
-             let commerce = SyncCommerce { orders: orders, customers: customers }\n\
-             let o = one Order in orders where o.status == @Pending\n\
-             let c = one Customer in customers where c.active == true\n\
-           }\n\
-           when {\n\
-             commerce.sync(o.id, @Confirmed)\n\
-           }\n\
-           then {\n\
-             assert o.status == @Confirmed\n\
-             assert c.active == true\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed;
+
+entity Customer {
+identity id;
+active: bool = true;
+}
+
+entity Order {
+identity id;
+status: Status = @Pending;
+action sync_from[c: Customer](next: Status)
+when c.active == true
+when status == @Pending = {
+status' = next;
+}
+}
+
+system SyncCommerce(orders: Store<Order>, customers: Store<Customer>) {
+command sync(order_id: identity, next: Status) = {
+choose o: Order where o.id == order_id {
+choose c: Customer where c.active == true {
+o.sync_from[c](next);
+}
+}
+}
+}
+
+scene sync_with_nested_active_customer {
+given {
+store orders: Order[0..1];
+store customers: Customer[0..1];
+let commerce = SyncCommerce { orders: orders, customers: customers };
+let o = one Order in orders where o.status == @Pending;
+let c = one Customer in customers where c.active == true;
+}
+when {
+commerce.sync(o.id, @Confirmed);
+}
+then {
+assert o.status == @Confirmed;
+assert c.active == true;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -29238,46 +30314,52 @@ fn relational_scene_fragment_supports_nested_ref_binding() {
 fn relational_scene_fragment_supports_nested_ref_binding_via_identity_arg() {
     let ir = lower_source_file(
         "rel_scene_nested_ref_arg.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Customer {\n\
-           identity id\n\
-           active: bool = true\n\
-         }\n\n\
-         entity Order {\n\
-           identity id\n\
-           status: Status = @Pending\n\
-           action sync_from[customer: Customer](next: Status)\n\
-             requires customer.active == true\n\
-             requires status == @Pending {\n\
-             status' = next\n\
-           }\n\
-         }\n\n\
-         system SyncCommerce(orders: Store<Order>, customers: Store<Customer>) {\n\
-           command sync(order_id: identity, customer_id: identity, next: Status) {\n\
-             choose o: Order where o.id == order_id {\n\
-               choose customer: Customer where customer.id == customer_id and customer.active == true {\n\
-                 o.sync_from[customer](next)\n\
-               }\n\
-             }\n\
-           }\n\
-         }\n\n\
-         scene sync_with_selected_customer {\n\
-           given {\n\
-             store orders: Order[0..1]\n\
-             store customers: Customer[0..1]\n\
-             let commerce = SyncCommerce { orders: orders, customers: customers }\n\
-             let o = one Order in orders where o.status == @Pending\n\
-             let customer = one Customer in customers where customer.active == true\n\
-           }\n\
-           when {\n\
-             commerce.sync(o.id, customer.id, @Confirmed)\n\
-           }\n\
-           then {\n\
-             assert o.status == @Confirmed\n\
-             assert customer.active == true\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed;
+
+entity Customer {
+identity id;
+active: bool = true;
+}
+
+entity Order {
+identity id;
+status: Status = @Pending;
+action sync_from[customer: Customer](next: Status)
+when customer.active == true
+when status == @Pending = {
+status' = next;
+}
+}
+
+system SyncCommerce(orders: Store<Order>, customers: Store<Customer>) {
+command sync(order_id: identity, customer_id: identity, next: Status) = {
+choose o: Order where o.id == order_id {
+choose customer: Customer where customer.id == customer_id and customer.active == true {
+o.sync_from[customer](next);
+}
+}
+}
+}
+
+scene sync_with_selected_customer {
+given {
+store orders: Order[0..1];
+store customers: Customer[0..1];
+let commerce = SyncCommerce { orders: orders, customers: customers };
+let o = one Order in orders where o.status == @Pending;
+let customer = one Customer in customers where customer.active == true;
+}
+when {
+commerce.sync(o.id, customer.id, @Confirmed);
+}
+then {
+assert o.status == @Confirmed;
+assert customer.active == true;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -29295,47 +30377,53 @@ fn relational_scene_fragment_supports_nested_ref_binding_via_identity_arg() {
 fn relational_scene_fragment_supports_nested_ref_binding_via_bound_field_match() {
     let ir = lower_source_file(
         "rel_scene_nested_ref_field_match.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Customer {\n\
-           identity id\n\
-           active: bool = true\n\
-         }\n\n\
-         entity Order {\n\
-           identity id\n\
-           needs_active: bool = true\n\
-           status: Status = @Pending\n\
-           action sync_from[customer: Customer](next: Status)\n\
-             requires customer.active == true\n\
-             requires status == @Pending {\n\
-             status' = next\n\
-           }\n\
-         }\n\n\
-         system SyncCommerce(orders: Store<Order>, customers: Store<Customer>) {\n\
-           command sync(order_id: identity, next: Status) {\n\
-             choose o: Order where o.id == order_id {\n\
-               choose customer: Customer where customer.active == o.needs_active {\n\
-                 o.sync_from[customer](next)\n\
-               }\n\
-             }\n\
-           }\n\
-         }\n\n\
-         scene sync_with_field_matched_customer {\n\
-           given {\n\
-             store orders: Order[0..1]\n\
-             store customers: Customer[0..1]\n\
-             let commerce = SyncCommerce { orders: orders, customers: customers }\n\
-             let o = one Order in orders where o.status == @Pending and o.needs_active == true\n\
-             let customer = one Customer in customers where customer.active == true\n\
-           }\n\
-           when {\n\
-             commerce.sync(o.id, @Confirmed)\n\
-           }\n\
-           then {\n\
-             assert o.status == @Confirmed\n\
-             assert customer.active == true\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed;
+
+entity Customer {
+identity id;
+active: bool = true;
+}
+
+entity Order {
+identity id;
+needs_active: bool = true;
+status: Status = @Pending;
+action sync_from[customer: Customer](next: Status)
+when customer.active == true
+when status == @Pending = {
+status' = next;
+}
+}
+
+system SyncCommerce(orders: Store<Order>, customers: Store<Customer>) {
+command sync(order_id: identity, next: Status) = {
+choose o: Order where o.id == order_id {
+choose customer: Customer where customer.active == o.needs_active {
+o.sync_from[customer](next);
+}
+}
+}
+}
+
+scene sync_with_field_matched_customer {
+given {
+store orders: Order[0..1];
+store customers: Customer[0..1];
+let commerce = SyncCommerce { orders: orders, customers: customers };
+let o = one Order in orders where o.status == @Pending and o.needs_active == true;
+let customer = one Customer in customers where customer.active == true;
+}
+when {
+commerce.sync(o.id, @Confirmed);
+}
+then {
+assert o.status == @Confirmed;
+assert customer.active == true;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -29353,47 +30441,53 @@ fn relational_scene_fragment_supports_nested_ref_binding_via_bound_field_match()
 fn relational_scene_fragment_supports_nested_ref_binding_via_bound_field_neq() {
     let ir = lower_source_file(
         "rel_scene_nested_ref_field_neq.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Customer {\n\
-           identity id\n\
-           active: bool = true\n\
-         }\n\n\
-         entity Order {\n\
-           identity id\n\
-           inactive_match: bool = false\n\
-           status: Status = @Pending\n\
-           action sync_from[customer: Customer](next: Status)\n\
-             requires customer.active == true\n\
-             requires status == @Pending {\n\
-             status' = next\n\
-           }\n\
-         }\n\n\
-         system SyncCommerce(orders: Store<Order>, customers: Store<Customer>) {\n\
-           command sync(order_id: identity, next: Status) {\n\
-             choose o: Order where o.id == order_id {\n\
-               choose customer: Customer where customer.active != o.inactive_match {\n\
-                 o.sync_from[customer](next)\n\
-               }\n\
-             }\n\
-           }\n\
-         }\n\n\
-         scene sync_with_field_mismatched_customer {\n\
-           given {\n\
-             store orders: Order[0..1]\n\
-             store customers: Customer[0..1]\n\
-             let commerce = SyncCommerce { orders: orders, customers: customers }\n\
-             let o = one Order in orders where o.status == @Pending and o.inactive_match == false\n\
-             let customer = one Customer in customers where customer.active == true\n\
-           }\n\
-           when {\n\
-             commerce.sync(o.id, @Confirmed)\n\
-           }\n\
-           then {\n\
-             assert o.status == @Confirmed\n\
-             assert customer.active == true\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed;
+
+entity Customer {
+identity id;
+active: bool = true;
+}
+
+entity Order {
+identity id;
+inactive_match: bool = false;
+status: Status = @Pending;
+action sync_from[customer: Customer](next: Status)
+when customer.active == true
+when status == @Pending = {
+status' = next;
+}
+}
+
+system SyncCommerce(orders: Store<Order>, customers: Store<Customer>) {
+command sync(order_id: identity, next: Status) = {
+choose o: Order where o.id == order_id {
+choose customer: Customer where customer.active != o.inactive_match {
+o.sync_from[customer](next);
+}
+}
+}
+}
+
+scene sync_with_field_mismatched_customer {
+given {
+store orders: Order[0..1];
+store customers: Customer[0..1];
+let commerce = SyncCommerce { orders: orders, customers: customers };
+let o = one Order in orders where o.status == @Pending and o.inactive_match == false;
+let customer = one Customer in customers where customer.active == true;
+}
+when {
+commerce.sync(o.id, @Confirmed);
+}
+then {
+assert o.status == @Confirmed;
+assert customer.active == true;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -29411,47 +30505,53 @@ fn relational_scene_fragment_supports_nested_ref_binding_via_bound_field_neq() {
 fn relational_scene_fragment_supports_nested_ref_binding_via_bound_field_gt() {
     let ir = lower_source_file(
         "rel_scene_nested_ref_field_gt.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Customer {\n\
-           identity id\n\
-           score: int = 5\n\
-         }\n\n\
-         entity Order {\n\
-           identity id\n\
-           min_score: int = 3\n\
-           status: Status = @Pending\n\
-           action sync_from[customer: Customer](next: Status)\n\
-             requires customer.score > min_score\n\
-             requires status == @Pending {\n\
-             status' = next\n\
-           }\n\
-         }\n\n\
-         system SyncCommerce(orders: Store<Order>, customers: Store<Customer>) {\n\
-           command sync(order_id: identity, next: Status) {\n\
-             choose o: Order where o.id == order_id {\n\
-               choose customer: Customer where customer.score > o.min_score {\n\
-                 o.sync_from[customer](next)\n\
-               }\n\
-             }\n\
-           }\n\
-         }\n\n\
-         scene sync_with_higher_scored_customer {\n\
-           given {\n\
-             store orders: Order[0..1]\n\
-             store customers: Customer[0..1]\n\
-             let commerce = SyncCommerce { orders: orders, customers: customers }\n\
-             let o = one Order in orders where o.status == @Pending and o.min_score == 3\n\
-             let customer = one Customer in customers where customer.score == 5\n\
-           }\n\
-           when {\n\
-             commerce.sync(o.id, @Confirmed)\n\
-           }\n\
-           then {\n\
-             assert o.status == @Confirmed\n\
-             assert customer.score > o.min_score\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed;
+
+entity Customer {
+identity id;
+score: int = 5;
+}
+
+entity Order {
+identity id;
+min_score: int = 3;
+status: Status = @Pending;
+action sync_from[customer: Customer](next: Status)
+when customer.score > min_score
+when status == @Pending = {
+status' = next;
+}
+}
+
+system SyncCommerce(orders: Store<Order>, customers: Store<Customer>) {
+command sync(order_id: identity, next: Status) = {
+choose o: Order where o.id == order_id {
+choose customer: Customer where customer.score > o.min_score {
+o.sync_from[customer](next);
+}
+}
+}
+}
+
+scene sync_with_higher_scored_customer {
+given {
+store orders: Order[0..1];
+store customers: Customer[0..1];
+let commerce = SyncCommerce { orders: orders, customers: customers };
+let o = one Order in orders where o.status == @Pending and o.min_score == 3;
+let customer = one Customer in customers where customer.score == 5;
+}
+when {
+commerce.sync(o.id, @Confirmed);
+}
+then {
+assert o.status == @Confirmed;
+assert customer.score > o.min_score;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -29469,48 +30569,54 @@ fn relational_scene_fragment_supports_nested_ref_binding_via_bound_field_gt() {
 fn relational_scene_fragment_supports_literal_order_filters() {
     let ir = lower_source_file(
         "rel_scene_literal_order_filters.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Customer {\n\
-           identity id\n\
-           score: int = 5\n\
-         }\n\n\
-         entity Order {\n\
-           identity id\n\
-           min_score: int = 3\n\
-           status: Status = @Pending\n\
-           action sync_from[customer: Customer](next: Status)\n\
-             requires customer.score > min_score\n\
-             requires status == @Pending {\n\
-             status' = next\n\
-           }\n\
-         }\n\n\
-         system SyncCommerce(orders: Store<Order>, customers: Store<Customer>) {\n\
-           command sync(order_id: identity, next: Status) {\n\
-             choose o: Order where o.id == order_id and o.min_score >= 3 {\n\
-               choose customer: Customer where customer.score > 4 {\n\
-                 o.sync_from[customer](next)\n\
-               }\n\
-             }\n\
-           }\n\
-         }\n\n\
-         scene sync_with_literal_order_filters {\n\
-           given {\n\
-             store orders: Order[0..1]\n\
-             store customers: Customer[0..1]\n\
-             let commerce = SyncCommerce { orders: orders, customers: customers }\n\
-             let o = one Order in orders where o.status == @Pending and o.min_score >= 3\n\
-             let customer = one Customer in customers where customer.score > 4\n\
-           }\n\
-           when {\n\
-             commerce.sync(o.id, @Confirmed)\n\
-           }\n\
-           then {\n\
-             assert o.status == @Confirmed\n\
-             assert customer.score > 4\n\
-             assert o.min_score >= 3\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed;
+
+entity Customer {
+identity id;
+score: int = 5;
+}
+
+entity Order {
+identity id;
+min_score: int = 3;
+status: Status = @Pending;
+action sync_from[customer: Customer](next: Status)
+when customer.score > min_score
+when status == @Pending = {
+status' = next;
+}
+}
+
+system SyncCommerce(orders: Store<Order>, customers: Store<Customer>) {
+command sync(order_id: identity, next: Status) = {
+choose o: Order where o.id == order_id and o.min_score >= 3 {
+choose customer: Customer where customer.score > 4 {
+o.sync_from[customer](next);
+}
+}
+}
+}
+
+scene sync_with_literal_order_filters {
+given {
+store orders: Order[0..1];
+store customers: Customer[0..1];
+let commerce = SyncCommerce { orders: orders, customers: customers };
+let o = one Order in orders where o.status == @Pending and o.min_score >= 3;
+let customer = one Customer in customers where customer.score > 4;
+}
+when {
+commerce.sync(o.id, @Confirmed);
+}
+then {
+assert o.status == @Confirmed;
+assert customer.score > 4;
+assert o.min_score >= 3;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -29528,53 +30634,59 @@ fn relational_scene_fragment_supports_literal_order_filters() {
 fn relational_scene_fragment_supports_four_event_unordered_search() {
     let ir = lower_source_file(
         "rel_scene_unordered_four.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed | Shipped\n\n\
-         entity Order {\n\
-           identity id\n\
-           status: Status = @Pending\n\
-           action confirm() requires status == @Pending { status' = @Confirmed }\n\
-           action ship() requires status == @Confirmed { status' = @Shipped }\n\
-         }\n\n\
-         entity Parcel {\n\
-           identity id\n\
-           status: Status = @Pending\n\
-           action confirm() requires status == @Pending { status' = @Confirmed }\n\
-           action ship() requires status == @Confirmed { status' = @Shipped }\n\
-         }\n\n\
-         system Logistics(orders: Store<Order>, parcels: Store<Parcel>) {\n\
-           command confirm_order(order_id: identity) {\n\
-             choose o: Order where o.id == order_id and o.status == @Pending { o.confirm() }\n\
-           }\n\
-           command ship_order(order_id: identity) {\n\
-             choose o: Order where o.id == order_id and o.status == @Confirmed { o.ship() }\n\
-           }\n\
-           command confirm_parcel(parcel_id: identity) {\n\
-             choose p: Parcel where p.id == parcel_id and p.status == @Pending { p.confirm() }\n\
-           }\n\
-           command ship_parcel(parcel_id: identity) {\n\
-             choose p: Parcel where p.id == parcel_id and p.status == @Confirmed { p.ship() }\n\
-           }\n\
-         }\n\n\
-         scene unordered_two_flow_pairs {\n\
-           given {\n\
-             store orders: Order[0..1]\n\
-             store parcels: Parcel[0..1]\n\
-             let logistics = Logistics { orders: orders, parcels: parcels }\n\
-             let o = one Order in orders where o.status == @Pending\n\
-             let p = one Parcel in parcels where p.status == @Pending\n\
-           }\n\
-           when {\n\
-             logistics.confirm_order(o.id)\n\
-             logistics.ship_order(o.id)\n\
-             logistics.confirm_parcel(p.id)\n\
-             logistics.ship_parcel(p.id)\n\
-           }\n\
-           then {\n\
-             assert o.status == @Shipped\n\
-             assert p.status == @Shipped\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed | Shipped;
+
+entity Order {
+identity id;
+status: Status = @Pending;
+action confirm() when status == @Pending = { status' = @Confirmed; }
+action ship() when status == @Confirmed = { status' = @Shipped; }
+}
+
+entity Parcel {
+identity id;
+status: Status = @Pending;
+action confirm() when status == @Pending = { status' = @Confirmed; }
+action ship() when status == @Confirmed = { status' = @Shipped; }
+}
+
+system Logistics(orders: Store<Order>, parcels: Store<Parcel>) {
+command confirm_order(order_id: identity) = {
+choose o: Order where o.id == order_id and o.status == @Pending { o.confirm(); }
+}
+command ship_order(order_id: identity) = {
+choose o: Order where o.id == order_id and o.status == @Confirmed { o.ship(); }
+}
+command confirm_parcel(parcel_id: identity) = {
+choose p: Parcel where p.id == parcel_id and p.status == @Pending { p.confirm(); }
+}
+command ship_parcel(parcel_id: identity) = {
+choose p: Parcel where p.id == parcel_id and p.status == @Confirmed { p.ship(); }
+}
+}
+
+scene unordered_two_flow_pairs {
+given {
+store orders: Order[0..1];
+store parcels: Parcel[0..1];
+let logistics = Logistics { orders: orders, parcels: parcels };
+let o = one Order in orders where o.status == @Pending;
+let p = one Parcel in parcels where p.status == @Pending;
+}
+when {
+logistics.confirm_order(o.id);
+logistics.ship_order(o.id);
+logistics.confirm_parcel(p.id);
+logistics.ship_parcel(p.id);
+}
+then {
+assert o.status == @Shipped;
+assert p.status == @Shipped;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -29592,66 +30704,74 @@ fn relational_scene_fragment_supports_four_event_unordered_search() {
 fn relational_scene_fragment_supports_five_event_unordered_search() {
     let ir = lower_source_file(
         "rel_scene_unordered_five.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed | Shipped\n\n\
-         enum LogKind = Info | Warning\n\n\
-         entity Order {\n\
-           identity id\n\
-           status: Status = @Pending\n\
-           action confirm() requires status == @Pending { status' = @Confirmed }\n\
-           action ship() requires status == @Confirmed { status' = @Shipped }\n\
-         }\n\n\
-         entity Parcel {\n\
-           identity id\n\
-           status: Status = @Pending\n\
-           action confirm() requires status == @Pending { status' = @Confirmed }\n\
-           action ship() requires status == @Confirmed { status' = @Shipped }\n\
-         }\n\n\
-         entity AuditLog {\n\
-           identity id\n\
-           kind: LogKind = @Info\n\
-           action mark_warning() requires kind == @Info { kind' = @Warning }\n\
-         }\n\n\
-         system LogisticsAudit(orders: Store<Order>, parcels: Store<Parcel>, logs: Store<AuditLog>) {\n\
-           command confirm_order(order_id: identity) {\n\
-             choose o: Order where o.id == order_id and o.status == @Pending { o.confirm() }\n\
-           }\n\
-           command ship_order(order_id: identity) {\n\
-             choose o: Order where o.id == order_id and o.status == @Confirmed { o.ship() }\n\
-           }\n\
-           command confirm_parcel(parcel_id: identity) {\n\
-             choose p: Parcel where p.id == parcel_id and p.status == @Pending { p.confirm() }\n\
-           }\n\
-           command ship_parcel(parcel_id: identity) {\n\
-             choose p: Parcel where p.id == parcel_id and p.status == @Confirmed { p.ship() }\n\
-           }\n\
-           command log_action(log_id: identity) {\n\
-             choose l: AuditLog where l.id == log_id and l.kind == @Info { l.mark_warning() }\n\
-           }\n\
-         }\n\n\
-         scene unordered_two_flow_pairs_and_log {\n\
-           given {\n\
-             store orders: Order[0..1]\n\
-             store parcels: Parcel[0..1]\n\
-             store logs: AuditLog[0..1]\n\
-             let logistics = LogisticsAudit { orders: orders, parcels: parcels, logs: logs }\n\
-             let o = one Order in orders where o.status == @Pending\n\
-             let p = one Parcel in parcels where p.status == @Pending\n\
-             let l = one AuditLog in logs where l.kind == @Info\n\
-           }\n\
-           when {\n\
-             logistics.confirm_order(o.id)\n\
-             logistics.ship_order(o.id)\n\
-             logistics.confirm_parcel(p.id)\n\
-             logistics.ship_parcel(p.id)\n\
-             logistics.log_action(l.id)\n\
-           }\n\
-           then {\n\
-             assert o.status == @Shipped\n\
-             assert p.status == @Shipped\n\
-             assert l.kind == @Warning\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed | Shipped;
+
+enum LogKind = Info | Warning;
+
+entity Order {
+identity id;
+status: Status = @Pending;
+action confirm() when status == @Pending = { status' = @Confirmed; }
+action ship() when status == @Confirmed = { status' = @Shipped; }
+}
+
+entity Parcel {
+identity id;
+status: Status = @Pending;
+action confirm() when status == @Pending = { status' = @Confirmed; }
+action ship() when status == @Confirmed = { status' = @Shipped; }
+}
+
+entity AuditLog {
+identity id;
+kind: LogKind = @Info;
+action mark_warning() when kind == @Info = { kind' = @Warning; }
+}
+
+system LogisticsAudit(orders: Store<Order>, parcels: Store<Parcel>, logs: Store<AuditLog>) {
+command confirm_order(order_id: identity) = {
+choose o: Order where o.id == order_id and o.status == @Pending { o.confirm(); }
+}
+command ship_order(order_id: identity) = {
+choose o: Order where o.id == order_id and o.status == @Confirmed { o.ship(); }
+}
+command confirm_parcel(parcel_id: identity) = {
+choose p: Parcel where p.id == parcel_id and p.status == @Pending { p.confirm(); }
+}
+command ship_parcel(parcel_id: identity) = {
+choose p: Parcel where p.id == parcel_id and p.status == @Confirmed { p.ship(); }
+}
+command log_action(log_id: identity) = {
+choose l: AuditLog where l.id == log_id and l.kind == @Info { l.mark_warning(); }
+}
+}
+
+scene unordered_two_flow_pairs_and_log {
+given {
+store orders: Order[0..1];
+store parcels: Parcel[0..1];
+store logs: AuditLog[0..1];
+let logistics = LogisticsAudit { orders: orders, parcels: parcels, logs: logs };
+let o = one Order in orders where o.status == @Pending;
+let p = one Parcel in parcels where p.status == @Pending;
+let l = one AuditLog in logs where l.kind == @Info;
+}
+when {
+logistics.confirm_order(o.id);
+logistics.ship_order(o.id);
+logistics.confirm_parcel(p.id);
+logistics.ship_parcel(p.id);
+logistics.log_action(l.id);
+}
+then {
+assert o.status == @Shipped;
+assert p.status == @Shipped;
+assert l.kind == @Warning;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -29669,36 +30789,41 @@ fn relational_scene_fragment_supports_five_event_unordered_search() {
 fn relational_scene_fragment_supports_solver_chosen_order_for_small_event_sets() {
     let ir = lower_source_file(
         "rel_scene_no_ordering.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed | Shipped\n\n\
-         entity Order {\n\
-           identity id\n\
-           status: Status = @Pending\n\
-           action confirm() requires status == @Pending { status' = @Confirmed }\n\
-           action ship() requires status == @Confirmed { status' = @Shipped }\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command confirm_order(order_id: identity) {\n\
-             choose o: Order where o.id == order_id and o.status == @Pending { o.confirm() }\n\
-           }\n\
-           command ship_order(order_id: identity) {\n\
-             choose o: Order where o.id == order_id and o.status == @Confirmed { o.ship() }\n\
-           }\n\
-         }\n\n\
-         scene no_ordering {\n\
-           given {\n\
-             store orders: Order[0..2]\n\
-             let commerce = Commerce { orders: orders }\n\
-             let o = one Order in orders where o.status == @Pending\n\
-           }\n\
-           when {\n\
-             commerce.confirm_order(o.id)\n\
-             commerce.ship_order(o.id)\n\
-           }\n\
-           then {\n\
-             assert o.status == @Shipped\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed | Shipped;
+
+entity Order {
+identity id;
+status: Status = @Pending;
+action confirm() when status == @Pending = { status' = @Confirmed; }
+action ship() when status == @Confirmed = { status' = @Shipped; }
+}
+
+system Commerce(orders: Store<Order>) {
+command confirm_order(order_id: identity) = {
+choose o: Order where o.id == order_id and o.status == @Pending { o.confirm(); }
+}
+command ship_order(order_id: identity) = {
+choose o: Order where o.id == order_id and o.status == @Confirmed { o.ship(); }
+}
+}
+
+scene no_ordering {
+given {
+store orders: Order[0..2];
+let commerce = Commerce { orders: orders };
+let o = one Order in orders where o.status == @Pending;
+}
+when {
+commerce.confirm_order(o.id);
+commerce.ship_order(o.id);
+}
+then {
+assert o.status == @Shipped;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -29718,63 +30843,70 @@ fn relational_scene_fragment_supports_solver_chosen_order_for_small_event_sets()
 fn relational_scene_fragment_supports_lone_optional_events() {
     let ir = lower_source_file(
         "rel_scene_lone_optional.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed | Shipped\n\n\
-         entity Order {\n\
-           identity id\n\
-           status: Status = @Pending\n\
-           action confirm() requires status == @Pending { status' = @Confirmed }\n\
-           action ship() requires status == @Confirmed { status' = @Shipped }\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command confirm_order(order_id: identity) {\n\
-             choose o: Order where o.id == order_id and o.status == @Pending { o.confirm() }\n\
-           }\n\
-           command ship_order(order_id: identity) {\n\
-             choose o: Order where o.id == order_id and o.status == @Confirmed { o.ship() }\n\
-           }\n\
-         }\n\n\
-         scene lone_confirm_keeps_pending {\n\
-           given {\n\
-             store orders: Order[0..2]\n\
-             let commerce = Commerce { orders: orders }\n\
-             let o = one Order in orders where o.status == @Pending\n\
-           }\n\
-           when {\n\
-             commerce.confirm_order(o.id){lone}\n\
-           }\n\
-           then {\n\
-             assert o.status == @Pending\n\
-           }\n\
-         }\n\n\
-         scene lone_confirm_must_ship {\n\
-           given {\n\
-             store orders: Order[0..2]\n\
-             let commerce = Commerce { orders: orders }\n\
-             let o = one Order in orders where o.status == @Pending\n\
-           }\n\
-           when {\n\
-             commerce.confirm_order(o.id){lone}\n\
-           }\n\
-           then {\n\
-             assert o.status == @Shipped\n\
-           }\n\
-         }\n\n\
-         scene no_ship_after_confirm {\n\
-           given {\n\
-             store orders: Order[0..2]\n\
-             let commerce = Commerce { orders: orders }\n\
-             let o = one Order in orders where o.status == @Pending\n\
-           }\n\
-           when {\n\
-             let confirm = commerce.confirm_order(o.id)\n\
-             let ship = commerce.ship_order(o.id){no}\n\
-             assume confirm -> ship\n\
-           }\n\
-           then {\n\
-             assert o.status == @Confirmed\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed | Shipped;
+
+entity Order {
+identity id;
+status: Status = @Pending;
+action confirm() when status == @Pending = { status' = @Confirmed; }
+action ship() when status == @Confirmed = { status' = @Shipped; }
+}
+
+system Commerce(orders: Store<Order>) {
+command confirm_order(order_id: identity) = {
+choose o: Order where o.id == order_id and o.status == @Pending { o.confirm(); }
+}
+command ship_order(order_id: identity) = {
+choose o: Order where o.id == order_id and o.status == @Confirmed { o.ship(); }
+}
+}
+
+scene lone_confirm_keeps_pending {
+given {
+store orders: Order[0..2];
+let commerce = Commerce { orders: orders };
+let o = one Order in orders where o.status == @Pending;
+}
+when {
+commerce.confirm_order(o.id){lone};
+}
+then {
+assert o.status == @Pending;
+}
+}
+
+scene lone_confirm_must_ship {
+given {
+store orders: Order[0..2];
+let commerce = Commerce { orders: orders };
+let o = one Order in orders where o.status == @Pending;
+}
+when {
+commerce.confirm_order(o.id){lone};
+}
+then {
+assert o.status == @Shipped;
+}
+}
+
+scene no_ship_after_confirm {
+given {
+store orders: Order[0..2];
+let commerce = Commerce { orders: orders };
+let o = one Order in orders where o.status == @Pending;
+}
+when {
+let confirm = commerce.confirm_order(o.id);
+let ship = commerce.ship_order(o.id){no};
+assume confirm -> ship;
+}
+then {
+assert o.status == @Confirmed;
+}
+}
+",
     );
     for scene in &ir.scenes {
         assert!(
@@ -29809,31 +30941,36 @@ fn relational_scene_fragment_supports_lone_optional_events() {
 fn relational_scene_fragment_rejects_event_arg_scenes_and_leaves_them_on_smt_path() {
     let ir = lower_source_file(
         "rel_scene_nonbinding_arg_unsupported.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n\
-           identity id\n\
-           status: Status = @Pending\n\
-           action confirm() requires status == @Pending { status' = @Confirmed }\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command confirm_order(order_id: identity) {\n\
-             choose o: Order where o.id == order_id and o.status == @Pending { o.confirm() }\n\
-           }\n\
-         }\n\n\
-         scene confirm_one {\n\
-           given {\n\
-             store orders: Order[0..1]\n\
-             let commerce = Commerce { orders: orders }\n\
-             let o = one Order in orders where o.status == @Pending\n\
-           }\n\
-           when {\n\
-             commerce.confirm_order(0)\n\
-           }\n\
-           then {\n\
-             assert o.status == @Confirmed\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+identity id;
+status: Status = @Pending;
+action confirm() when status == @Pending = { status' = @Confirmed; }
+}
+
+system Commerce(orders: Store<Order>) {
+command confirm_order(order_id: identity) = {
+choose o: Order where o.id == order_id and o.status == @Pending { o.confirm(); }
+}
+}
+
+scene confirm_one {
+given {
+store orders: Order[0..1];
+let commerce = Commerce { orders: orders };
+let o = one Order in orders where o.status == @Pending;
+}
+when {
+commerce.confirm_order(0);
+}
+then {
+assert o.status == @Confirmed;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     assert!(
@@ -29846,29 +30983,33 @@ fn relational_scene_fragment_rejects_event_arg_scenes_and_leaves_them_on_smt_pat
 fn scene_event_arg_supports_direct_choose_witness() {
     let ir = lower_source_file(
         "scene_choose_event_arg.ab",
-        "module SceneChooseArg\n\n\
-         entity Counter {\n\
-           value: int = 0\n\
-           action set(next: int) { value' = next }\n\
-         }\n\n\
-         system App(counters: Store<Counter>) {\n\
-           command set_one(next: int) {\n\
-             choose c: Counter where true { c.set(next) }\n\
-           }\n\
-         }\n\n\
-         scene choose_arg_sets_value {\n\
-           given {\n\
-             store counters: Counter[1..1]\n\
-             let app = App { counters: counters }\n\
-             let c = one Counter in counters where c.value == 0\n\
-           }\n\
-           when {\n\
-             app.set_one(choose n: int where n == 1)\n\
-           }\n\
-           then {\n\
-             assert c.value == 1\n\
-           }\n\
-         }\n",
+        r"module SceneChooseArg;
+
+entity Counter {
+value: int = 0;
+action set(next: int) = { value' = next; }
+}
+
+system App(counters: Store<Counter>) {
+command set_one(next: int) = {
+choose c: Counter where true { c.set(next); }
+}
+}
+
+scene choose_arg_sets_value {
+given {
+store counters: Counter[1..1];
+let app = App { counters: counters };
+let c = one Counter in counters where c.value == 0;
+}
+when {
+app.set_one(choose n: int where n == 1);
+}
+then {
+assert c.value == 1;
+}
+}
+",
     );
 
     let results = verify_all(&ir, &VerifyConfig::default());
@@ -29886,19 +31027,26 @@ fn scene_event_arg_supports_direct_choose_witness() {
 fn relational_verify_fragment_detects_create_only_bounded_verify() {
     let ir = lower_source_file(
         "rel_verify_detect.ab",
-        "module RelVerify\n\n\
-         enum Status = Pending\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_order() { create Order {} }\n\
-         }\n\n\
-         verify pending_orders {\n\
-           assume {\n\
-             store orders: Order[0..3]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           assert always (all o: Order | o.status == @Pending)\n\
-         }\n",
+        r"module RelVerify;
+
+enum Status = Pending;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>) {
+command create_order() = { create Order {} }
+}
+
+verify pending_orders {
+assume {
+store orders: Order[0..3];
+let commerce = Commerce { orders: orders };
+}
+assert always (all o: Order | o.status == @Pending);
+}
+",
     );
     let verify = &ir.verifies[0];
     assert!(
@@ -29912,18 +31060,25 @@ fn relational_verify_fragment_detects_create_only_bounded_verify() {
 fn verify_store_lower_bound_seeds_initial_population() {
     let ir = lower_source_file(
         "verify_store_lower_bound_population.ab",
-        "module StoreCardinality\n\n\
-         enum Status = Pending\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>[1]) {}\n\n\
-         verify lower_bound_starts_nonempty_verify {\n\
-           assume {\n\
-             stutter\n\
-             store orders: Order[1]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           assert always not (exists o: Order in orders | true)\n\
-         }\n",
+        r"module StoreCardinality;
+
+enum Status = Pending;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>[1]) {}
+
+verify lower_bound_starts_nonempty_verify {
+assume {
+stutter;
+store orders: Order[1];
+let commerce = Commerce { orders: orders };
+}
+assert always not (exists o: Order in orders | true);
+}
+",
     );
 
     let results = verify_all(&ir, &short_solver_regression_config());
@@ -29942,19 +31097,26 @@ fn verify_store_lower_bound_seeds_initial_population() {
 fn verify_explicit_activation_creates_initial_named_entity() {
     let ir = lower_source_file(
         "verify_explicit_activation.ab",
-        "module StoreCardinality\n\n\
-         enum Status = Pending\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>[1]) {}\n\n\
-         verify activated_order_verify {\n\
-           assume {\n\
-             stutter\n\
-             store orders: Order[1]\n\
-             activate {o1} in orders\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           assert always (exists o: Order in orders | o.status == @Pending)\n\
-         }\n",
+        r"module StoreCardinality;
+
+enum Status = Pending;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>[1]) {}
+
+verify activated_order_verify {
+assume {
+stutter;
+store orders: Order[1];
+activate {o1} in orders;
+let commerce = Commerce { orders: orders };
+}
+assert always (exists o: Order in orders | o.status == @Pending);
+}
+",
     );
 
     let results = verify_all(&ir, &short_solver_regression_config());
@@ -29973,19 +31135,26 @@ fn verify_explicit_activation_creates_initial_named_entity() {
 fn relational_verify_fragment_checks_create_only_safety() {
     let ir = lower_source_file(
         "rel_verify_pass.ab",
-        "module RelVerify\n\n\
-         enum Status = Pending\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_order() { create Order {} }\n\
-         }\n\n\
-         verify pending_orders {\n\
-           assume {\n\
-             store orders: Order[0..3]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           assert always (all o: Order | o.status == @Pending)\n\
-         }\n",
+        r"module RelVerify;
+
+enum Status = Pending;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>) {
+command create_order() = { create Order {} }
+}
+
+verify pending_orders {
+assume {
+store orders: Order[0..3];
+let commerce = Commerce { orders: orders };
+}
+assert always (all o: Order | o.status == @Pending);
+}
+",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(
@@ -30002,19 +31171,26 @@ fn relational_verify_fragment_checks_create_only_safety() {
 fn relational_verify_fragment_finds_counterexample_with_relational_witness() {
     let ir = lower_source_file(
         "rel_verify_fail.ab",
-        "module RelVerify\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n  status: Status = @Confirmed\n}\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_order() { create Order {} }\n\
-         }\n\n\
-         verify pending_orders {\n\
-           assume {\n\
-             store orders: Order[0..3]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           assert always (all o: Order | o.status == @Pending)\n\
-         }\n",
+        r"module RelVerify;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+  status: Status = @Confirmed;
+}
+
+system Commerce(orders: Store<Order>) {
+command create_order() = { create Order {} }
+}
+
+verify pending_orders {
+assume {
+store orders: Order[0..3];
+let commerce = Commerce { orders: orders };
+}
+assert always (all o: Order | o.status == @Pending);
+}
+",
     );
     let results = verify_all(
         &ir,
@@ -30037,22 +31213,28 @@ fn relational_verify_fragment_finds_counterexample_with_relational_witness() {
 fn relational_verify_fragment_detects_create_and_update_bounded_verify() {
     let ir = lower_source_file(
         "rel_verify_update_detect.ab",
-        "module RelVerify\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n  status: Status = @Pending\n\
-           action confirm() requires status == @Pending { status' = @Confirmed }\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_order() { create Order {} }\n\
-           command confirm_order() { choose o: Order where true { o.confirm() } }\n\
-         }\n\n\
-         verify known_statuses {\n\
-           assume {\n\
-             store orders: Order[0..2]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           assert always (all o: Order | o.status == @Pending or o.status == @Confirmed)\n\
-         }\n",
+        r"module RelVerify;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+  status: Status = @Pending;
+action confirm() when status == @Pending = { status' = @Confirmed; }
+}
+
+system Commerce(orders: Store<Order>) {
+command create_order() = { create Order {} }
+command confirm_order() = { choose o: Order where true { o.confirm(); } }
+}
+
+verify known_statuses {
+assume {
+store orders: Order[0..2];
+let commerce = Commerce { orders: orders };
+}
+assert always (all o: Order | o.status == @Pending or o.status == @Confirmed);
+}
+",
     );
     let verify = &ir.verifies[0];
     assert!(
@@ -30066,22 +31248,28 @@ fn relational_verify_fragment_detects_create_and_update_bounded_verify() {
 fn relational_verify_fragment_checks_create_and_update_safety() {
     let ir = lower_source_file(
         "rel_verify_update_pass.ab",
-        "module RelVerify\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n  status: Status = @Pending\n\
-           action confirm() requires status == @Pending { status' = @Confirmed }\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_order() { create Order {} }\n\
-           command confirm_order() { choose o: Order where true { o.confirm() } }\n\
-         }\n\n\
-         verify known_statuses {\n\
-           assume {\n\
-             store orders: Order[0..2]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           assert always (all o: Order | o.status == @Pending or o.status == @Confirmed)\n\
-         }\n",
+        r"module RelVerify;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+  status: Status = @Pending;
+action confirm() when status == @Pending = { status' = @Confirmed; }
+}
+
+system Commerce(orders: Store<Order>) {
+command create_order() = { create Order {} }
+command confirm_order() = { choose o: Order where true { o.confirm(); } }
+}
+
+verify known_statuses {
+assume {
+store orders: Order[0..2];
+let commerce = Commerce { orders: orders };
+}
+assert always (all o: Order | o.status == @Pending or o.status == @Confirmed);
+}
+",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(
@@ -30098,22 +31286,28 @@ fn relational_verify_fragment_checks_create_and_update_safety() {
 fn relational_verify_fragment_finds_update_counterexample_with_relational_witness() {
     let ir = lower_source_file(
         "rel_verify_update_fail.ab",
-        "module RelVerify\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n  status: Status = @Pending\n\
-           action confirm() requires status == @Pending { status' = @Confirmed }\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command create_order() { create Order {} }\n\
-           command confirm_order() { choose o: Order where true { o.confirm() } }\n\
-         }\n\n\
-         verify pending_orders {\n\
-           assume {\n\
-             store orders: Order[0..2]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           assert always (all o: Order | o.status == @Pending)\n\
-         }\n",
+        r"module RelVerify;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+  status: Status = @Pending;
+action confirm() when status == @Pending = { status' = @Confirmed; }
+}
+
+system Commerce(orders: Store<Order>) {
+command create_order() = { create Order {} }
+command confirm_order() = { choose o: Order where true { o.confirm(); } }
+}
+
+verify pending_orders {
+assume {
+store orders: Order[0..2];
+let commerce = Commerce { orders: orders };
+}
+assert always (all o: Order | o.status == @Pending);
+}
+",
     );
     let results = verify_all(
         &ir,
@@ -30136,22 +31330,28 @@ fn relational_verify_fragment_finds_update_counterexample_with_relational_witnes
 fn relational_verify_fragment_detects_finite_transition_args() {
     let ir = lower_source_file(
         "rel_verify_args_detect.ab",
-        "module RelVerify\n\n\
-         enum Status = Pending | Confirmed | Cancelled\n\n\
-         entity Order {\n  status: Status = @Pending\n\
-           action set_status(next: Status) requires status == @Pending { status' = next }\n\
-         }\n\n\
-         system ArgCommerce(orders: Store<Order>) {\n\
-           command create_order() { create Order {} }\n\
-           command confirm_order() { choose o: Order where true { o.set_status(@Confirmed) } }\n\
-         }\n\n\
-         verify known_statuses {\n\
-           assume {\n\
-             store orders: Order[0..2]\n\
-             let commerce = ArgCommerce { orders: orders }\n\
-           }\n\
-           assert always (all o: Order | o.status == @Pending or o.status == @Confirmed)\n\
-         }\n",
+        r"module RelVerify;
+
+enum Status = Pending | Confirmed | Cancelled;
+
+entity Order {
+  status: Status = @Pending;
+action set_status(next: Status) when status == @Pending = { status' = next; }
+}
+
+system ArgCommerce(orders: Store<Order>) {
+command create_order() = { create Order {} }
+command confirm_order() = { choose o: Order where true { o.set_status(@Confirmed); } }
+}
+
+verify known_statuses {
+assume {
+store orders: Order[0..2];
+let commerce = ArgCommerce { orders: orders };
+}
+assert always (all o: Order | o.status == @Pending or o.status == @Confirmed);
+}
+",
     );
     let verify = &ir.verifies[0];
     assert!(
@@ -30165,22 +31365,28 @@ fn relational_verify_fragment_detects_finite_transition_args() {
 fn relational_verify_fragment_checks_finite_transition_args_safety() {
     let ir = lower_source_file(
         "rel_verify_args_pass.ab",
-        "module RelVerify\n\n\
-         enum Status = Pending | Confirmed | Cancelled\n\n\
-         entity Order {\n  status: Status = @Pending\n\
-           action set_status(next: Status) requires status == @Pending { status' = next }\n\
-         }\n\n\
-         system ArgCommerce(orders: Store<Order>) {\n\
-           command create_order() { create Order {} }\n\
-           command confirm_order() { choose o: Order where true { o.set_status(@Confirmed) } }\n\
-         }\n\n\
-         verify never_cancelled {\n\
-           assume {\n\
-             store orders: Order[0..2]\n\
-             let commerce = ArgCommerce { orders: orders }\n\
-           }\n\
-           assert always (all o: Order | not (o.status == @Cancelled))\n\
-         }\n",
+        r"module RelVerify;
+
+enum Status = Pending | Confirmed | Cancelled;
+
+entity Order {
+  status: Status = @Pending;
+action set_status(next: Status) when status == @Pending = { status' = next; }
+}
+
+system ArgCommerce(orders: Store<Order>) {
+command create_order() = { create Order {} }
+command confirm_order() = { choose o: Order where true { o.set_status(@Confirmed); } }
+}
+
+verify never_cancelled {
+assume {
+store orders: Order[0..2];
+let commerce = ArgCommerce { orders: orders };
+}
+assert always (all o: Order | not (o.status == @Cancelled));
+}
+",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(
@@ -30197,22 +31403,28 @@ fn relational_verify_fragment_checks_finite_transition_args_safety() {
 fn relational_verify_fragment_finds_transition_arg_counterexample_with_relational_witness() {
     let ir = lower_source_file(
         "rel_verify_args_fail.ab",
-        "module RelVerify\n\n\
-         enum Status = Pending | Confirmed | Cancelled\n\n\
-         entity Order {\n  status: Status = @Pending\n\
-           action set_status(next: Status) requires status == @Pending { status' = next }\n\
-         }\n\n\
-         system ArgCommerce(orders: Store<Order>) {\n\
-           command create_order() { create Order {} }\n\
-           command cancel_order() { choose o: Order where true { o.set_status(@Cancelled) } }\n\
-         }\n\n\
-         verify pending_orders {\n\
-           assume {\n\
-             store orders: Order[0..2]\n\
-             let commerce = ArgCommerce { orders: orders }\n\
-           }\n\
-           assert always (all o: Order | o.status == @Pending)\n\
-         }\n",
+        r"module RelVerify;
+
+enum Status = Pending | Confirmed | Cancelled;
+
+entity Order {
+  status: Status = @Pending;
+action set_status(next: Status) when status == @Pending = { status' = next; }
+}
+
+system ArgCommerce(orders: Store<Order>) {
+command create_order() = { create Order {} }
+command cancel_order() = { choose o: Order where true { o.set_status(@Cancelled); } }
+}
+
+verify pending_orders {
+assume {
+store orders: Order[0..2];
+let commerce = ArgCommerce { orders: orders };
+}
+assert always (all o: Order | o.status == @Pending);
+}
+",
     );
     let results = verify_all(
         &ir,
@@ -30237,24 +31449,30 @@ fn relational_verify_fragment_finds_transition_arg_counterexample_with_relationa
 fn relational_verify_fragment_supports_sequential_multi_action_step_bodies() {
     let ir = lower_source_file(
         "rel_verify_multi_action.ab",
-        "module RelVerify\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n  status: Status = @Pending\n\
-           action confirm() requires status == @Pending { status' = @Confirmed }\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>) {\n\
-           command bootstrap() {\n\
-             create Order {}\n\
-             choose o: Order where true { o.confirm() }\n\
-           }\n\
-         }\n\n\
-         verify known_statuses {\n\
-           assume {\n\
-             store orders: Order[0..2]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           assert always (all o: Order | o.status == @Pending or o.status == @Confirmed)\n\
-         }\n",
+        r"module RelVerify;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+  status: Status = @Pending;
+action confirm() when status == @Pending = { status' = @Confirmed; }
+}
+
+system Commerce(orders: Store<Order>) {
+command bootstrap() = {
+create Order {}
+choose o: Order where true { o.confirm(); }
+}
+}
+
+verify known_statuses {
+assume {
+store orders: Order[0..2];
+let commerce = Commerce { orders: orders };
+}
+assert always (all o: Order | o.status == @Pending or o.status == @Confirmed);
+}
+",
     );
     let verify = &ir.verifies[0];
     assert!(
@@ -30277,32 +31495,40 @@ fn relational_verify_fragment_supports_sequential_multi_action_step_bodies() {
 fn relational_verify_fragment_checks_two_entity_pools() {
     let ir = lower_source_file(
         "rel_verify_multi_entity.ab",
-        "module RelVerify\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n  status: Status = @Pending\n\
-           action confirm() requires status == @Pending { status' = @Confirmed }\n\
-         }\n\n\
-         entity Customer {\n  active: bool = false\n\
-           action activate() requires not active { active' = true }\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>, customers: Store<Customer>) {\n\
-           command seed() {\n\
-             create Order {}\n\
-             create Customer {}\n\
-           }\n\
-           command progress() {\n\
-             choose o: Order where true { o.confirm() }\n\
-             choose c: Customer where true { c.activate() }\n\
-           }\n\
-         }\n\n\
-         verify known_state {\n\
-           assume {\n\
-             store orders: Order[0..2]\n\
-             store customers: Customer[0..2]\n\
-             let commerce = Commerce { orders: orders, customers: customers }\n\
-           }\n\
-           assert always ((all o: Order | o.status == @Pending or o.status == @Confirmed) and (all c: Customer | c.active == false or c.active == true))\n\
-         }\n",
+        r"module RelVerify;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+  status: Status = @Pending;
+action confirm() when status == @Pending = { status' = @Confirmed; }
+}
+
+entity Customer {
+  active: bool = false;
+action activate() when not active = { active' = true; }
+}
+
+system Commerce(orders: Store<Order>, customers: Store<Customer>) {
+command seed() = {
+create Order {}
+create Customer {}
+}
+command progress() = {
+choose o: Order where true { o.confirm(); }
+choose c: Customer where true { c.activate(); }
+}
+}
+
+verify known_state {
+assume {
+store orders: Order[0..2];
+store customers: Customer[0..2];
+let commerce = Commerce { orders: orders, customers: customers };
+}
+assert always ((all o: Order | o.status == @Pending or o.status == @Confirmed) and (all c: Customer | c.active == false or c.active == true));
+}
+",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(
@@ -30319,32 +31545,40 @@ fn relational_verify_fragment_checks_two_entity_pools() {
 fn relational_verify_fragment_finds_two_entity_counterexample_with_relational_witness() {
     let ir = lower_source_file(
         "rel_verify_multi_entity_fail.ab",
-        "module RelVerify\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n  status: Status = @Pending\n\
-           action confirm() requires status == @Pending { status' = @Confirmed }\n\
-         }\n\n\
-         entity Customer {\n  active: bool = false\n\
-           action activate() requires not active { active' = true }\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>, customers: Store<Customer>) {\n\
-           command seed() {\n\
-             create Order {}\n\
-             create Customer {}\n\
-           }\n\
-           command progress() {\n\
-             choose o: Order where true { o.confirm() }\n\
-             choose c: Customer where true { c.activate() }\n\
-           }\n\
-         }\n\n\
-         verify pending_and_inactive {\n\
-           assume {\n\
-             store orders: Order[0..2]\n\
-             store customers: Customer[0..2]\n\
-             let commerce = Commerce { orders: orders, customers: customers }\n\
-           }\n\
-           assert always ((all o: Order | o.status == @Pending) and (all c: Customer | c.active == false))\n\
-         }\n",
+        r"module RelVerify;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+  status: Status = @Pending;
+action confirm() when status == @Pending = { status' = @Confirmed; }
+}
+
+entity Customer {
+  active: bool = false;
+action activate() when not active = { active' = true; }
+}
+
+system Commerce(orders: Store<Order>, customers: Store<Customer>) {
+command seed() = {
+create Order {}
+create Customer {}
+}
+command progress() = {
+choose o: Order where true { o.confirm(); }
+choose c: Customer where true { c.activate(); }
+}
+}
+
+verify pending_and_inactive {
+assume {
+store orders: Order[0..2];
+store customers: Customer[0..2];
+let commerce = Commerce { orders: orders, customers: customers };
+}
+assert always ((all o: Order | o.status == @Pending) and (all c: Customer | c.active == false));
+}
+",
     );
     let results = verify_all(
         &ir,
@@ -30369,24 +31603,33 @@ fn relational_verify_fragment_finds_two_entity_counterexample_with_relational_wi
 fn relational_verify_fragment_checks_nested_cross_entity_quantifiers() {
     let ir = lower_source_file(
         "rel_verify_nested_quantifiers.ab",
-        "module RelVerify\n\n\
-         entity Order {\n  paid: bool = true\n}\n\n\
-         entity Payment {\n  captured: bool = true\n}\n\n\
-         system Commerce(orders: Store<Order>, payments: Store<Payment>) {\n\
-           command seed() {\n\
-             create Order { paid = true }\n\
-             create Payment { captured = true }\n\
-           }\n\
-         }\n\n\
-         verify matching_states {\n\
-           assume {\n\
-             stutter\n\
-             store orders: Order[0..2]\n\
-             store payments: Payment[0..2]\n\
-             let commerce = Commerce { orders: orders, payments: payments }\n\
-           }\n\
-           assert always (all o: Order | all p: Payment | o.paid == p.captured)\n\
-         }\n",
+        r"module RelVerify;
+
+entity Order {
+  paid: bool = true;
+}
+
+entity Payment {
+  captured: bool = true;
+}
+
+system Commerce(orders: Store<Order>, payments: Store<Payment>) {
+command seed() = {
+create Order { paid = true; }
+create Payment { captured = true; }
+}
+}
+
+verify matching_states {
+assume {
+stutter;
+store orders: Order[0..2];
+store payments: Payment[0..2];
+let commerce = Commerce { orders: orders, payments: payments };
+}
+assert always (all o: Order | all p: Payment | o.paid == p.captured);
+}
+",
     );
     let verify = &ir.verifies[0];
     assert!(
@@ -30409,24 +31652,33 @@ fn relational_verify_fragment_checks_nested_cross_entity_quantifiers() {
 fn relational_verify_fragment_finds_nested_cross_entity_quantifier_counterexample() {
     let ir = lower_source_file(
         "rel_verify_nested_quantifiers_fail.ab",
-        "module RelVerify\n\n\
-         entity Order {\n  paid: bool = false\n}\n\n\
-         entity Payment {\n  captured: bool = false\n}\n\n\
-         system Commerce(orders: Store<Order>, payments: Store<Payment>) {\n\
-           command seed() {\n\
-             create Order { paid = true }\n\
-             create Payment { captured = false }\n\
-           }\n\
-         }\n\n\
-         verify matching_states {\n\
-           assume {\n\
-             stutter\n\
-             store orders: Order[0..2]\n\
-             store payments: Payment[0..2]\n\
-             let commerce = Commerce { orders: orders, payments: payments }\n\
-           }\n\
-           assert always (all o: Order | all p: Payment | o.paid == p.captured)\n\
-         }\n",
+        r"module RelVerify;
+
+entity Order {
+  paid: bool = false;
+}
+
+entity Payment {
+  captured: bool = false;
+}
+
+system Commerce(orders: Store<Order>, payments: Store<Payment>) {
+command seed() = {
+create Order { paid = true; }
+create Payment { captured = false; }
+}
+}
+
+verify matching_states {
+assume {
+stutter;
+store orders: Order[0..2];
+store payments: Payment[0..2];
+let commerce = Commerce { orders: orders, payments: payments };
+}
+assert always (all o: Order | all p: Payment | o.paid == p.captured);
+}
+",
     );
     let verify = &ir.verifies[0];
     assert!(
@@ -30457,37 +31709,45 @@ fn relational_verify_fragment_finds_nested_cross_entity_quantifier_counterexampl
 fn relational_verify_fragment_checks_cross_entity_ref_and_args_safety() {
     let ir = lower_source_file(
         "rel_verify_multi_entity_ref.ab",
-        "module RelVerify\n\n\
-         enum Status = Pending | Confirmed | Cancelled\n\n\
-         entity Customer {\n  active: bool = false\n\
-           action activate() requires not active { active' = true }\n\
-         }\n\n\
-         entity Order {\n  status: Status = @Pending\n\
-           action sync_from[c: Customer](next: Status)\n\
-             requires status == @Pending\n\
-             requires c.active == true {\n\
-             status' = next\n\
-           }\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>, customers: Store<Customer>) {\n\
-           command seed() {\n\
-             create Order {}\n\
-             create Customer { active = true }\n\
-           }\n\
-           command sync() {\n\
-             choose o: Order where o.status == @Pending {\n\
-               choose c: Customer where c.active == true { o.sync_from[c](@Confirmed) }\n\
-             }\n\
-           }\n\
-         }\n\n\
-         verify synced_orders_not_cancelled {\n\
-           assume {\n\
-             store orders: Order[0..2]\n\
-             store customers: Customer[0..2]\n\
-             let commerce = Commerce { orders: orders, customers: customers }\n\
-           }\n\
-           assert always (all o: Order | o.status != @Cancelled)\n\
-         }\n",
+        r"module RelVerify;
+
+enum Status = Pending | Confirmed | Cancelled;
+
+entity Customer {
+  active: bool = false;
+action activate() when not active = { active' = true; }
+}
+
+entity Order {
+  status: Status = @Pending;
+action sync_from[c: Customer](next: Status)
+when status == @Pending
+when c.active == true = {
+status' = next;
+}
+}
+
+system Commerce(orders: Store<Order>, customers: Store<Customer>) {
+command seed() = {
+create Order {}
+create Customer { active = true; }
+}
+command sync() = {
+choose o: Order where o.status == @Pending {
+choose c: Customer where c.active == true { o.sync_from[c](@Confirmed); }
+}
+}
+}
+
+verify synced_orders_not_cancelled {
+assume {
+store orders: Order[0..2];
+store customers: Customer[0..2];
+let commerce = Commerce { orders: orders, customers: customers };
+}
+assert always (all o: Order | o.status != @Cancelled);
+}
+",
     );
     let verify = &ir.verifies[0];
     assert!(
@@ -30511,37 +31771,45 @@ fn relational_verify_fragment_finds_cross_entity_ref_and_arg_counterexample_with
 ) {
     let ir = lower_source_file(
         "rel_verify_multi_entity_ref_fail.ab",
-        "module RelVerify\n\n\
-         enum Status = Pending | Confirmed | Cancelled\n\n\
-         entity Customer {\n  active: bool = false\n\
-           action activate() requires not active { active' = true }\n\
-         }\n\n\
-         entity Order {\n  status: Status = @Pending\n\
-           action sync_from[c: Customer](next: Status)\n\
-             requires status == @Pending\n\
-             requires c.active == true {\n\
-             status' = next\n\
-           }\n\
-         }\n\n\
-         system Commerce(orders: Store<Order>, customers: Store<Customer>) {\n\
-           command seed() {\n\
-             create Order {}\n\
-             create Customer { active = true }\n\
-           }\n\
-           command sync() {\n\
-             choose o: Order where o.status == @Pending {\n\
-               choose c: Customer where c.active == true { o.sync_from[c](@Cancelled) }\n\
-             }\n\
-           }\n\
-         }\n\n\
-         verify synced_orders_remain_pending {\n\
-           assume {\n\
-             store orders: Order[0..2]\n\
-             store customers: Customer[0..2]\n\
-             let commerce = Commerce { orders: orders, customers: customers }\n\
-           }\n\
-           assert always (all o: Order | o.status == @Pending)\n\
-         }\n",
+        r"module RelVerify;
+
+enum Status = Pending | Confirmed | Cancelled;
+
+entity Customer {
+  active: bool = false;
+action activate() when not active = { active' = true; }
+}
+
+entity Order {
+  status: Status = @Pending;
+action sync_from[c: Customer](next: Status)
+when status == @Pending
+when c.active == true = {
+status' = next;
+}
+}
+
+system Commerce(orders: Store<Order>, customers: Store<Customer>) {
+command seed() = {
+create Order {}
+create Customer { active = true; }
+}
+command sync() = {
+choose o: Order where o.status == @Pending {
+choose c: Customer where c.active == true { o.sync_from[c](@Cancelled); }
+}
+}
+}
+
+verify synced_orders_remain_pending {
+assume {
+store orders: Order[0..2];
+store customers: Customer[0..2];
+let commerce = Commerce { orders: orders, customers: customers };
+}
+assert always (all o: Order | o.status == @Pending);
+}
+",
     );
     let verify = &ir.verifies[0];
     assert!(
@@ -31055,19 +32323,26 @@ fn fallback_soundness_full_gate() {
 fn relational_store_lower_bound_excludes_sub_floor_counterexample() {
     let ir = lower_source_file(
         "rel_store_lo_no_ce.ab",
-        "module RelFloor\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>[1..3]) {\n\
-           command create_order() { create Order {} }\n\
-         }\n\n\
-         verify orders_nonempty {\n\
-           assume {\n\
-             store orders: Order[1..3]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           assert always (some o: Order | o.status == @Pending)\n\
-         }\n",
+        r"module RelFloor;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>[1..3]) {
+command create_order() = { create Order {} }
+}
+
+verify orders_nonempty {
+assume {
+store orders: Order[1..3];
+let commerce = Commerce { orders: orders };
+}
+assert always (some o: Order | o.status == @Pending);
+}
+",
     );
     let verify = &ir.verifies[0];
     let outcome = relational::try_check_verify_block_relational(
@@ -31092,19 +32367,26 @@ fn relational_store_lower_bound_excludes_sub_floor_counterexample() {
 fn relational_store_lower_bound_still_finds_real_counterexample() {
     let ir = lower_source_file(
         "rel_store_lo_real_ce.ab",
-        "module RelFloor\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n  status: Status = @Confirmed\n}\n\n\
-         system Commerce(orders: Store<Order>[1..3]) {\n\
-           command create_order() { create Order {} }\n\
-         }\n\n\
-         verify all_pending {\n\
-           assume {\n\
-             store orders: Order[1..3]\n\
-             let commerce = Commerce { orders: orders }\n\
-           }\n\
-           assert always (all o: Order | o.status == @Pending)\n\
-         }\n",
+        r"module RelFloor;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+  status: Status = @Confirmed;
+}
+
+system Commerce(orders: Store<Order>[1..3]) {
+command create_order() = { create Order {} }
+}
+
+verify all_pending {
+assume {
+store orders: Order[1..3];
+let commerce = Commerce { orders: orders };
+}
+assert always (all o: Order | o.status == @Pending);
+}
+",
     );
     let verify = &ir.verifies[0];
     let outcome = relational::try_check_verify_block_relational(
@@ -31129,15 +32411,22 @@ fn relational_store_lower_bound_still_finds_real_counterexample() {
 fn theorem_store_param_lower_bound_prevents_vacuous_entity_quantifier_proof() {
     let ir = lower_source_file(
         "theorem_store_param_floor.ab",
-        "module TheoremStoreFloor\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>[1]) {\n\
-           command noop() { }\n\
-         }\n\n\
-         theorem all_orders_confirmed for Commerce {\n\
-           show always (all o: Order | o.status == @Confirmed)\n\
-         }\n",
+        r"module TheoremStoreFloor;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>[1]) {
+command noop() = { }
+}
+
+theorem all_orders_confirmed for Commerce {
+show always (all o: Order | o.status == @Confirmed);
+}
+",
     );
     let results = verify_all(&ir, &proof_search_regression_config());
 
@@ -31157,15 +32446,22 @@ fn theorem_store_param_lower_bound_prevents_vacuous_entity_quantifier_proof() {
 fn theorem_store_param_lower_bound_supports_active_entity_existential() {
     let ir = lower_source_file(
         "theorem_store_scoped_floor.ab",
-        "module TheoremStoreScopedFloor\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>[1]) {\n\
-           command noop() { }\n\
-         }\n\n\
-         theorem orders_start_nonempty for Commerce {\n\
-           show always (exists o: Order | o.status == @Pending)\n\
-         }\n",
+        r"module TheoremStoreScopedFloor;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>[1]) {
+command noop() = { }
+}
+
+theorem orders_start_nonempty for Commerce {
+show always (exists o: Order | o.status == @Pending);
+}
+",
     );
     let results = verify_all(&ir, &proof_search_regression_config());
 
@@ -31185,15 +32481,22 @@ fn theorem_store_param_lower_bound_supports_active_entity_existential() {
 fn theorem_store_scoped_existential_uses_synthesized_store_range() {
     let ir = lower_source_file(
         "theorem_store_scoped_existential.ab",
-        "module TheoremStoreScopedExistential\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>[1]) {\n\
-           command noop() { }\n\
-         }\n\n\
-         theorem orders_start_pending for Commerce {\n\
-           show always (exists o: Order in orders | o.status == @Pending)\n\
-         }\n",
+        r"module TheoremStoreScopedExistential;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>[1]) {
+command noop() = { }
+}
+
+theorem orders_start_pending for Commerce {
+show always (exists o: Order in orders | o.status == @Pending);
+}
+",
     );
     let results = verify_all(&ir, &proof_search_regression_config());
 
@@ -31213,15 +32516,22 @@ fn theorem_store_scoped_existential_uses_synthesized_store_range() {
 fn theorem_store_scoped_universal_rejects_false_active_member_claim() {
     let ir = lower_source_file(
         "theorem_store_scoped_universal_negative.ab",
-        "module TheoremStoreScopedUniversalNegative\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Order {\n  status: Status = @Pending\n}\n\n\
-         system Commerce(orders: Store<Order>[1]) {\n\
-           command noop() { }\n\
-         }\n\n\
-         theorem all_orders_confirmed_in_store for Commerce {\n\
-           show (all o: Order in orders | o.status == @Confirmed)\n\
-         }\n",
+        r"module TheoremStoreScopedUniversalNegative;
+
+enum Status = Pending | Confirmed;
+
+entity Order {
+  status: Status = @Pending;
+}
+
+system Commerce(orders: Store<Order>[1]) {
+command noop() = { }
+}
+
+theorem all_orders_confirmed_in_store for Commerce {
+show (all o: Order in orders | o.status == @Confirmed);
+}
+",
     );
     let results = verify_all(&ir, &proof_search_regression_config());
 
@@ -31247,33 +32557,38 @@ fn theorem_store_scoped_universal_rejects_false_active_member_claim() {
 fn relational_scene_store_lower_bound_prunes_under_populated_witness() {
     let ir = lower_source_file(
         "rel_scene_store_floor.ab",
-        "module RelScene\n\n\
-         enum Status = Pending | Confirmed\n\n\
-         entity Counter {\n\
-           identity id\n\
-           status: Status = @Pending\n\
-           action confirm() requires true {\n\
-             status' = @Confirmed\n\
-           }\n\
-         }\n\n\
-         system CounterOps(counters: Store<Counter>) {\n\
-           command confirm_one(counter_id: identity) {\n\
-             choose c: Counter where c.id == counter_id { c.confirm() }\n\
-           }\n\
-         }\n\n\
-         scene store_needs_two {\n\
-           given {\n\
-             store counters: Counter[2..2]\n\
-             let counterOps = CounterOps { counters: counters }\n\
-             let c = one Counter in counters where c.status == @Pending\n\
-           }\n\
-           when {\n\
-             counterOps.confirm_one(c.id)\n\
-           }\n\
-           then {\n\
-             assert c.status == @Confirmed\n\
-           }\n\
-         }\n",
+        r"module RelScene;
+
+enum Status = Pending | Confirmed;
+
+entity Counter {
+identity id;
+status: Status = @Pending;
+action confirm() when true = {
+status' = @Confirmed;
+}
+}
+
+system CounterOps(counters: Store<Counter>) {
+command confirm_one(counter_id: identity) = {
+choose c: Counter where c.id == counter_id { c.confirm(); }
+}
+}
+
+scene store_needs_two {
+given {
+store counters: Counter[2..2];
+let counterOps = CounterOps { counters: counters };
+let c = one Counter in counters where c.status == @Pending;
+}
+when {
+counterOps.confirm_one(c.id);
+}
+then {
+assert c.status == @Confirmed;
+}
+}
+",
     );
     let scene = &ir.scenes[0];
     let result = relational::try_check_scene_block_relational(&ir, scene)
@@ -31293,9 +32608,18 @@ fn relational_scene_store_lower_bound_prunes_under_populated_witness() {
 fn real_arithmetic_is_exact_rational() {
     let ir = lower_source_file(
         "real_exact.ab",
-        "module M\n\nsystem S {\n  x: real = 0\n  \
-         command set_x() { x' = 0.1 + 0.2 }\n}\n\n\
-         verify v [depth: 1] {\n  assume { let s = S {} }\n  assert always (x == 0.0 or x == 0.3)\n}\n",
+        r"module M;
+
+system S {
+  x: real = 0;
+  command set_x() = { x' = 0.1 + 0.2; }
+}
+
+verify v [depth: 1] {
+  assume { let s = S {}; }
+  assert always (x == 0.0 or x == 0.3);
+}
+",
     );
     let results = verify_all(
         &ir,
@@ -31317,10 +32641,18 @@ fn real_arithmetic_is_exact_rational() {
 fn float_arithmetic_is_ieee_binary64() {
     let ir = lower_source_file(
         "float_ieee.ab",
-        "module M\n\nsystem S {\n  x: float = 0.0f\n  \
-         command set_x() { x' = 0.1f + 0.2f }\n}\n\n\
-         verify v [depth: 1] {\n  assume { let s = S {} }\n  \
-         assert always (x == 0.0f or x != 0.3f)\n}\n",
+        r"module M;
+
+system S {
+  x: float = 0.0f;
+  command set_x() = { x' = 0.1f + 0.2f; }
+}
+
+verify v [depth: 1] {
+  assume { let s = S {}; }
+  assert always (x == 0.0f or x != 0.3f);
+}
+",
     );
     let results = verify_all(
         &ir,
@@ -31341,10 +32673,18 @@ fn float_arithmetic_is_ieee_binary64() {
 fn float_modulo_is_euclidean_binary64() {
     let ir = lower_source_file(
         "float_mod.ab",
-        "module M\n\nsystem S {\n  x: float = 0.0f\n  \
-         command set_x() { x' = 5.5f % 2.0f }\n}\n\n\
-         verify v [depth: 1] {\n  assume { let s = S {} }\n  \
-         assert always (x == 0.0f or x == 1.5f)\n}\n",
+        r"module M;
+
+system S {
+  x: float = 0.0f;
+  command set_x() = { x' = 5.5f % 2.0f; }
+}
+
+verify v [depth: 1] {
+  assume { let s = S {}; }
+  assert always (x == 0.0f or x == 1.5f);
+}
+",
     );
     let results = verify_all(
         &ir,
@@ -31364,10 +32704,18 @@ fn float_modulo_is_euclidean_binary64() {
 fn real_modulo_is_exact_euclidean() {
     let ir = lower_source_file(
         "real_mod.ab",
-        "module M\n\nsystem S {\n  x: real = 0\n  \
-         command set_x() { x' = 7.5 % 2.0 }\n}\n\n\
-         verify v [depth: 1] {\n  assume { let s = S {} }\n  \
-         assert always (x == 0.0 or x == 1.5)\n}\n",
+        r"module M;
+
+system S {
+  x: real = 0;
+  command set_x() = { x' = 7.5 % 2.0; }
+}
+
+verify v [depth: 1] {
+  assume { let s = S {}; }
+  assert always (x == 0.0 or x == 1.5);
+}
+",
     );
     let results = verify_all(
         &ir,
@@ -31389,8 +32737,18 @@ fn real_modulo_is_exact_euclidean() {
 fn reachable_real_modulo_by_zero_is_flagged() {
     let ir = lower_source_file(
         "real_mod_zero.ab",
-        "module M\n\nsystem S {\n  d: real = 0.0\n  command noop() { }\n}\n\n\
-         verify v {\n  assume { let s = S {} }\n  assert always ((1.0 % d) == (1.0 % d))\n}\n",
+        r"module M;
+
+system S {
+  d: real = 0.0;
+  command noop() = { }
+}
+
+verify v {
+  assume { let s = S {}; }
+  assert always ((1.0 % d) == (1.0 % d));
+}
+",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(
@@ -31411,8 +32769,18 @@ fn reachable_real_modulo_by_zero_is_flagged() {
 fn reachable_float_modulo_by_zero_is_flagged() {
     let ir = lower_source_file(
         "float_mod_zero.ab",
-        "module M\n\nsystem S {\n  d: float = 0.0f\n  command noop() { }\n}\n\n\
-         verify v {\n  assume { let s = S {} }\n  assert always ((1.0f % d) == (1.0f % d))\n}\n",
+        r"module M;
+
+system S {
+  d: float = 0.0f;
+  command noop() = { }
+}
+
+verify v {
+  assume { let s = S {}; }
+  assert always ((1.0f % d) == (1.0f % d));
+}
+",
     );
     let results = verify_all(&ir, &VerifyConfig::default());
     assert!(
@@ -31435,9 +32803,18 @@ fn reachable_float_modulo_by_zero_is_flagged() {
 fn forced_cvc5_on_float_program_yields_focused_diagnostic_not_panic() {
     let ir = lower_source_file(
         "float_cvc5.ab",
-        "module M\n\nsystem S {\n  x: float = 0.0f\n  \
-         command set_x() { x' = 0.1f + 0.2f }\n}\n\n\
-         verify v {\n  assume { let s = S {} }\n  assert always (x != 0.3f)\n}\n",
+        r"module M;
+
+system S {
+  x: float = 0.0f;
+  command set_x() = { x' = 0.1f + 0.2f; }
+}
+
+verify v {
+  assume { let s = S {}; }
+  assert always (x != 0.3f);
+}
+",
     );
     let config = VerifyConfig {
         solver_selection: SolverSelection::Cvc5,
@@ -31473,7 +32850,7 @@ fn bounded_transition_precheck_preserves_unsupported_helper_bodies() {
     let source = std::fs::read_to_string(fixture_path("conditional_helpers.ab")).unwrap();
     for (body, expected) in [
         ("sorry", "Sorry"),
-        ("assert true\n x", "Block"),
+        ("assert true;\n x", "Block"),
         ("advance(x)", "recursive or excessively deep"),
     ] {
         let mut source = source.replace("magnitude(x) + 1", body);
@@ -31499,7 +32876,8 @@ fn bounded_transition_precheck_preserves_unsupported_helper_bodies() {
 #[test]
 fn record_command_precheck_expands_nested_pure_helpers() {
     let source = include_str!("../../../abide/tests/fixtures/record_values.ab").to_owned()
-        + "\nverify v { assume { let c = Counter {} stutter } assert always value >= 0 }";
+        + r"
+verify v { assume { let c = Counter {}; stutter; } assert always value >= 0; }";
     let ir = lower_source_file("records.ab", &source);
     let vctx = VerifyContext::from_ir(&ir);
     let system =
@@ -31553,7 +32931,7 @@ fn worker_waits_for_result_delivery_before_next_obligation() {
 
 #[test]
 fn lasso_checks_separate_safety_assertions_before_reporting_checked() {
-    let ir = lower_source_file("mixed.ab", "entity E { flag: bool = false } system S(es: Store<E>) { command noop() { } } verify mixed { assume { store es: E[1] let s = S { es: es } } assert always false assert eventually true }");
+    let ir = lower_source_file("mixed.ab", "entity E { flag: bool = false; } system S(es: Store<E>) { command noop() = { } } verify mixed { assume { store es: E[1]; let s = S { es: es }; } assert always false; assert eventually true; }");
     let vctx = VerifyContext::from_ir(&ir);
     let defs = defenv::DefEnv::from_ir(&ir);
     let config = VerifyConfig::default();
@@ -31589,13 +32967,13 @@ fn operational_counterexample_declines_relation_only_witness_route() {
     let ir = lower_source_file(
         "trace_inner.ab",
         r"
-entity Switch { flag: bool = false action turn_on() { flag' = true } }
+entity Switch { flag: bool = false; action turn_on() = { flag' = true; } }
 system Switches(switches: Store<Switch>) {
- command turn_on() { choose s: Switch where true { s.turn_on() } }
+ command turn_on() = { choose s: Switch where true { s.turn_on(); } }
 }
 verify trace {
- assume { store switches: Switch[1] let sys = Switches { switches: switches } }
- assert always all s: Switch | not s.flag
+ assume { store switches: Switch[1]; let sys = Switches { switches: switches }; }
+ assert always all s: Switch | not s.flag;
 }",
     );
     let result = relational::try_check_verify_block_relational(
@@ -31746,7 +33124,7 @@ fn repeated_executable_domains_share_proof_work_without_losing_mutations() {
     {
         let run = |copies: usize, bad_last: bool| {
             let fields = (0..copies)
-                .map(|i| format!("v{i}: int = 0"))
+                .map(|i| format!("v{i}: int = 0;"))
                 .collect::<Vec<_>>()
                 .join("\n");
             let updates = (0..copies)
@@ -31756,15 +33134,15 @@ fn repeated_executable_domains_share_proof_work_without_losing_mutations() {
                     } else {
                         "0"
                     };
-                    format!("v{i}' = increment({arg})")
+                    format!("v{i}' = increment({arg});")
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
             let (extra_fields, guard, tail) = if needs_invariant {
                 (
-                    "cursor: int = 0\ninvariant nonnegative { cursor >= 0 }",
-                    "requires cursor < 2",
-                    "\ncursor' = increment(cursor)",
+                    "cursor: int = 0;\ninvariant nonnegative { cursor >= 0 }",
+                    "when cursor < 2",
+                    "\ncursor' = increment(cursor);",
                 )
             } else {
                 ("", "", "")
@@ -31775,14 +33153,14 @@ fn increment(n: int): int requires n >= 0 {{ n + 1 }}
 entity Counter {{
  {fields}
  {extra_fields}
- action tick() {guard} {{ {updates}{tail} }}
+ action tick() {guard} = {{ {updates}{tail} }}
 }}
 system Runner(counters: Store<Counter>) {{
- command tick() {{ choose c: Counter where true {{ c.tick() }} }}
+ command tick() = {{ choose c: Counter where true {{ c.tick(); }} }}
 }}
 verify safety {{
- assume {{ store counters: Counter[1] let runner = Runner {{ counters: counters }} stutter }}
- assert always all c: Counter | c.v0 <= 1
+ assume {{ store counters: Counter[1]; let runner = Runner {{ counters: counters }}; stutter; }}
+ assert always all c: Counter | c.v0 <= 1;
 }}
 "
             );

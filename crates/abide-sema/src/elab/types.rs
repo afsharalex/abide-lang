@@ -252,10 +252,13 @@ pub struct EField {
 /// surface `requires`/`ensures` clauses.
 #[derive(Debug, Clone)]
 pub struct EAction {
+    pub body_kind: abide_core::operation::OperationBodyKind,
+    /// Caller obligations, never part of enabledness.
+    pub preconditions: Vec<EExpr>,
     pub name: String,
     pub refs: Vec<(String, Ty)>,
     pub params: Vec<(String, Ty)>,
-    pub requires: Vec<EExpr>,
+    pub guards: Vec<EExpr>,
     pub ensures: Vec<EExpr>,
     pub body: Vec<EExpr>,
     pub span: Option<crate::span::Span>,
@@ -436,6 +439,10 @@ pub struct EScope {
 /// externally callable surface; actions are private executable behavior with guarded bodies.
 #[derive(Debug, Clone)]
 pub struct ECommand {
+    pub guards: Vec<EExpr>,
+    pub body_kind: abide_core::operation::OperationBodyKind,
+    /// Caller obligations, never part of enabledness.
+    pub preconditions: Vec<EExpr>,
     pub name: String,
     pub params: Vec<(String, Ty)>,
     /// Optional return/outcome type: `command charge(o: Order) -> ChargeOutcome`
@@ -447,9 +454,12 @@ pub struct ECommand {
 /// the command name; explicit `action` declarations remain private.
 #[derive(Debug, Clone)]
 pub struct ESystemAction {
+    pub body_kind: abide_core::operation::OperationBodyKind,
+    /// Caller obligations, never part of enabledness.
+    pub preconditions: Vec<EExpr>,
     pub name: String,
     pub params: Vec<(String, Ty)>,
-    pub requires: Vec<EExpr>,
+    pub guards: Vec<EExpr>,
     pub body: Vec<EEventAction>,
     /// Optional return expression: `return @ok(Receipt {... })`
     pub return_expr: Option<EExpr>,

@@ -1,52 +1,52 @@
-module Approval
+module Approval;
 
-enum Status = Draft | Approved | Shipped
+enum Status = Draft | Approved | Shipped;
 
 entity Order {
-  status: Status = @Draft
-  approved: bool = false
+  status: Status = @Draft;
+  approved: bool = false;
 
-  action approve() requires status == @Draft {
-    approved' = false // Intentional fault: approval is never recorded.
-    status' = @Approved
+  action approve() when status == @Draft = {
+    approved' = false; // Intentional fault: approval is never recorded.
+    status' = @Approved;
   }
 
-  action ship() requires status == @Approved {
-    status' = @Shipped
+  action ship() when status == @Approved = {
+    status' = @Shipped;
   }
 }
 
 system Fulfillment(orders: Store<Order>) {
-  command approve(o: Order) { o.approve() }
-  command ship(o: Order) { o.ship() }
+  command approve(o: Order) = { o.approve(); }
+  command ship(o: Order) = { o.ship(); }
 }
 
 verify initial [depth: 0] {
   assume {
-    store orders: Order[1..1]
-    activate {order0} in orders
-    let fulfillment = Fulfillment { orders: orders }
-    stutter
+    store orders: Order[1..1];
+    activate {order0} in orders;
+    let fulfillment = Fulfillment { orders: orders };
+    stutter;
   }
-  assert always all o: Order | (o.status == @Shipped implies o.approved)
+  assert always all o: Order | (o.status == @Shipped implies o.approved);
 }
 
 verify one_step [depth: 1] {
   assume {
-    store orders: Order[1..1]
-    activate {order0} in orders
-    let fulfillment = Fulfillment { orders: orders }
-    stutter
+    store orders: Order[1..1];
+    activate {order0} in orders;
+    let fulfillment = Fulfillment { orders: orders };
+    stutter;
   }
-  assert always all o: Order | (o.status == @Shipped implies o.approved)
+  assert always all o: Order | (o.status == @Shipped implies o.approved);
 }
 
 verify two_steps [depth: 2] {
   assume {
-    store orders: Order[1..1]
-    activate {order0} in orders
-    let fulfillment = Fulfillment { orders: orders }
-    stutter
+    store orders: Order[1..1];
+    activate {order0} in orders;
+    let fulfillment = Fulfillment { orders: orders };
+    stutter;
   }
-  assert always all o: Order | (o.status == @Shipped implies o.approved)
+  assert always all o: Order | (o.status == @Shipped implies o.approved);
 }

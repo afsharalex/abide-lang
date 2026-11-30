@@ -42,7 +42,7 @@ fn verify_vm(source: &str, solver: &str) -> (Value, ExitStatus, String) {
 
 fn vm_source() -> String {
     include_str!("fixtures/vm/vm.ab").to_owned()
-        + &include_str!("fixtures/vm/full_run.ab").replace("module VM", "")
+        + &include_str!("fixtures/vm/full_run.ab").replace("module VM;", "")
 }
 
 #[test]

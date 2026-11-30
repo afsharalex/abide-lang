@@ -72,7 +72,7 @@ fn mixed_update_groups_replay_simultaneously_between_calls() {
     let contradictory = lower_source_file(
         "contradictory.ab",
         &include_str!("../../../tests/fixtures/adversarial/mixed_entity_updates.ab")
-            .replace("i.x' = i.y", "i.x' = i.y i.x' = 1"),
+            .replace("i.x' = i.y", "i.x' = i.y; i.x' = 1"),
     );
     assert!(
         !replay_counterexample_witness(&contradictory, &contradictory.verifies[0], witness).checked
@@ -180,17 +180,17 @@ fn proc_replay_validates_initial_steps_frames_and_completion() {
     let ir = lower_source_file(
         "proc_replay.ab",
         r"
-entity Item { done: bool = false fixed: bool = false action finish() { done' = true } }
+entity Item { done: bool = false; fixed: bool = false; action finish() = { done' = true; } }
 system Child(items: Store<Item>) {
-  command finish() { choose i: Item where true { i.finish() } }
+  command finish() = { choose i: Item where true { i.finish(); } }
 }
 program Root(items: Store<Item>) {
-  let child = Child { items: items }
-  proc run() { finish = child.finish() }
+  let child = Child { items: items };
+  proc run() { finish = child.finish(); }
 }
 verify reachable [depth: 2] {
-  assume { store items: Item[1] let root = Root { items: items } proc root.run[0..1] }
-  assert always all i: Item | not i.done
+  assume { store items: Item[1]; let root = Root { items: items }; proc root.run[0..1]; }
+  assert always all i: Item | not i.done;
 }",
     );
     let vctx = VerifyContext::from_ir(&ir);
@@ -240,7 +240,12 @@ verify reachable [depth: 2] {
 
 #[test]
 fn real_external_replay_validates_exact_arguments_outcomes_and_call_count() {
-    let ir = lower_source_file("real_extern.ab", "extern Quote { command quote(value: real) -> real may quote { return value return -value } }\nsystem Client { dep Quote x: real = 0.0 command step(value: real) requires value == 1.0 / 3.0 { let answer = Quote::quote(value) x' = answer } }\nverify exact [depth: 1] { assume { let client = Client {} stutter } assert always (x == 0.0) }");
+    let ir = lower_source_file(
+        "real_extern.ab",
+        r"extern Quote { command quote(value: real) -> real; may quote { return value; return -value; } }
+system Client { dep Quote; x: real = 0.0; command step(value: real) when value == 1.0 / 3.0 = { let answer = Quote::quote(value); x' = answer; } }
+verify exact [depth: 1] { assume { let client = Client {}; stutter; } assert always (x == 0.0); }",
+    );
     let state = |x: &str| {
         op::State::builder()
             .system_field("Client", "x", op::WitnessValue::Real(x.to_owned()))
@@ -294,7 +299,13 @@ fn real_initial_replay_validates_constraints_defaults_and_each_slot() {
         ("", "(root-obj (+ (^ x 2) (- 2)) 2)", false),
         ("where $ * $ == 0.0", "100000000000000000000", false),
     ] {
-        let ir = lower_source_file("initial.ab", &format!("system Numbers {{ x: real {initializer} command stay() {{}} }}\nverify exact [depth: 1] {{ assume {{ let n = Numbers {{}} stutter }} assert always (x == 0.0) }}"));
+        let ir = lower_source_file(
+            "initial.ab",
+            &format!(
+                r"system Numbers {{ x: real {initializer}; command stay() = {{}} }}
+verify exact [depth: 1] {{ assume {{ let n = Numbers {{}}; stutter; }} assert always (x == 0.0); }}"
+            ),
+        );
         let state = op::State::builder()
             .system_field("Numbers", "x", op::WitnessValue::Real(value.to_owned()))
             .build();
@@ -310,7 +321,13 @@ fn real_initial_replay_validates_constraints_defaults_and_each_slot() {
         assert_eq!(report.property_violated, accepted, "{report:?}");
     }
     for prefix in ["", "assume "] {
-        let ir = lower_source_file("initial_slots.ab", &format!("entity Cell {{ x: real }} system Numbers(cells: Store<Cell>) {{ command stay() {{}} }}\nverify exact [depth: 1] {{ assume {{ store cells: Cell[2] let n = Numbers {{ cells: cells }} {prefix}all c: Cell | c.x > 0.0 stutter }} assert always (all c: Cell | c.x == 0.0) }}"));
+        let ir = lower_source_file(
+            "initial_slots.ab",
+            &format!(
+                r"entity Cell {{ x: real; }} system Numbers(cells: Store<Cell>) {{ command stay() = {{}} }}
+verify exact [depth: 1] {{ assume {{ store cells: Cell[2]; let n = Numbers {{ cells: cells }}; {prefix}all c: Cell | c.x > 0.0; stutter; }} assert always (all c: Cell | c.x == 0.0); }}"
+            ),
+        );
         for (second, accepted) in [("2/3", true), ("-2/3", false)] {
             let mut state = op::State::builder();
             for (slot, value) in ["1/3", second].iter().enumerate() {
@@ -333,7 +350,11 @@ fn real_initial_replay_validates_constraints_defaults_and_each_slot() {
 
 #[test]
 fn real_parameter_replay_checks_supplied_inputs_and_guards() {
-    let ir = lower_source_file("real_input.ab", "system Numbers { x: real = 0.0 command set(value: real) requires value > 0.0 { x' = value } }\nverify exact [depth: 1] { assume { let n = Numbers {} stutter } assert always (x == 0.0) }");
+    let ir = lower_source_file(
+        "real_input.ab",
+        r"system Numbers { x: real = 0.0; command set(value: real) when value > 0.0 = { x' = value; } }
+verify exact [depth: 1] { assume { let n = Numbers {}; stutter; } assert always (x == 0.0); }",
+    );
     let state = |x: &str| {
         op::State::builder()
             .system_field("Numbers", "x", op::WitnessValue::Real(x.to_owned()))
@@ -387,7 +408,11 @@ fn real_parameter_replay_checks_supplied_inputs_and_guards() {
 
 #[test]
 fn exact_real_replay_property_execution_error_is_not_success() {
-    let ir = lower_source_file("real_resource.ab", "system Numbers { x: real = 100000000000000000000.0 command stay() {} }\nverify large [depth: 1] { assume { let n = Numbers {} stutter } assert always (x * x == 0.0) }");
+    let ir = lower_source_file(
+        "real_resource.ab",
+        r"system Numbers { x: real = 100000000000000000000.0; command stay() = {} }
+verify large [depth: 1] { assume { let n = Numbers {}; stutter; } assert always (x * x == 0.0); }",
+    );
     let state = op::State::builder()
         .system_field(
             "Numbers",
@@ -403,7 +428,11 @@ fn exact_real_replay_property_execution_error_is_not_success() {
     assert!(!report.checked && !report.property_violated, "{report:?}");
     assert!(report.error.unwrap().contains("resource limit"));
 
-    let ir = lower_source_file("real_successor_resource.ab", "system Numbers { x: real = 1.0 command grow() { x' = 100000000000000000000.0 } }\nverify large [depth: 1] { assume { let n = Numbers {} stutter } assert always (x * x == 1.0) }");
+    let ir = lower_source_file(
+        "real_successor_resource.ab",
+        r"system Numbers { x: real = 1.0; command grow() = { x' = 100000000000000000000.0; } }
+verify large [depth: 1] { assume { let n = Numbers {}; stutter; } assert always (x * x == 1.0); }",
+    );
     let state = |x: &str| {
         op::State::builder()
             .system_field("Numbers", "x", op::WitnessValue::Real(x.to_owned()))
@@ -436,7 +465,8 @@ fn exact_real_replay_property_execution_error_is_not_success() {
 
 #[test]
 fn exact_real_replay_validates_initial_update_frame_and_property() {
-    let source = "system Numbers { x: real = 0.5 fixed: real = 7.0 command step() requires x > 0.0 { x' = x - 1.0 / 3.0 } }\nverify exact [depth: 1] { assume { let n = Numbers {} stutter } assert always (x == 0.5) }";
+    let source = r"system Numbers { x: real = 0.5; fixed: real = 7.0; command step() when x > 0.0 = { x' = x - 1.0 / 3.0; } }
+verify exact [depth: 1] { assume { let n = Numbers {}; stutter; } assert always (x == 0.5); }";
     let ir = lower_source_file("real_replay.ab", source);
     let state = |x: &str, fixed: &str| {
         op::State::builder()

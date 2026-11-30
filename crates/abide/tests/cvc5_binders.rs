@@ -76,7 +76,7 @@ fn range_wrong(m: Map<int, int>, x: int): bool
 #[test]
 fn cli_symbolic_subset_quantifies_elements_on_both_solvers() {
     let source = r"
-module QuantifiedSets
+module QuantifiedSets;
 fn subset_reflexive(s: Set<int>): bool
   ensures result
 { Set::subset(s, s) }

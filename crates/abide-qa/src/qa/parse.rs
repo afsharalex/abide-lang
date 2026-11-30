@@ -2173,44 +2173,51 @@ explain path Order.status @Pending -> @Shipped
 
     #[test]
     fn parse_qa_single_line_abide_block_preserves_nested_body() {
-        let stmts = parse_qa("abide { entity One { status: int } }\nask entities").unwrap();
+        let stmts = parse_qa(
+            r"abide { entity One { status: int; } }
+ask entities",
+        )
+        .unwrap();
 
         assert_eq!(stmts.len(), 2);
         assert_eq!(
             stmts[0],
-            QAStatement::AbideBlock("entity One { status: int }".to_owned())
+            QAStatement::AbideBlock("entity One { status: int; }".to_owned())
         );
         assert_eq!(stmts[1], QAStatement::Ask(Query::Entities));
     }
 
     #[test]
     fn parse_qa_multiline_abide_block_tracks_nested_braces_and_resumes() {
-        let input = "\
-load \"commerce.ab\"
+        let input = r#"load "commerce.ab"
 abide {
   entity Ticket {
-    status: int
+    status: int;
   }
 }
 ask entities
-";
+"#;
         let stmts = parse_qa(input).unwrap();
 
         assert_eq!(stmts.len(), 3);
         assert_eq!(stmts[0], QAStatement::Load("commerce.ab".to_owned()));
         assert_eq!(
             stmts[1],
-            QAStatement::AbideBlock("entity Ticket {\n    status: int\n  }".to_owned())
+            QAStatement::AbideBlock(
+                r"entity Ticket {
+    status: int;
+  }"
+                .to_owned()
+            )
         );
         assert_eq!(stmts[2], QAStatement::Ask(Query::Entities));
     }
 
     #[test]
     fn parse_qa_multiline_abide_block_preserves_following_statement_spans() {
-        let input = "\
-abide {
+        let input = r"abide {
   entity Ticket {
-    status: int
+    status: int;
   }
 }
 load commerce/
@@ -2227,7 +2234,8 @@ load commerce/
 
     #[test]
     fn parse_qa_unclosed_single_line_abide_with_inner_block_requires_outer_close() {
-        let input = "abide { entity Ticket { status: int }\n";
+        let input = r"abide { entity Ticket { status: int }
+";
         let err = parse_qa(input).unwrap_err();
 
         assert_eq!(err.code, "abide::qa::parse::unclosed_block");
@@ -2237,8 +2245,7 @@ load commerce/
 
     #[test]
     fn parse_qa_unclosed_abide_block_after_skipped_lines_reports_absolute_span() {
-        let input = "\
-ask entities
+        let input = r"ask entities
 
 // ignored
   abide {
@@ -2403,7 +2410,13 @@ ask entities
 
     #[test]
     fn parse_error_unclosed_abide_block_points_at_block_start() {
-        let err = parse_qa("ask entities\nabide {\n  entity Ticket {\n").unwrap_err();
+        let err = parse_qa(
+            r"ask entities
+abide {
+  entity Ticket {
+",
+        )
+        .unwrap_err();
         assert_eq!(err.code, "abide::qa::parse::unclosed_block");
         assert_eq!(err.line, 2);
         assert_eq!(err.span.start, 13);
@@ -2413,16 +2426,26 @@ ask entities
 
     #[test]
     fn embedded_abide_blocks_record_multiline_body_span() {
-        let source =
-            "ask entities\nabide {\n  entity Ticket {\n    status: int\n  }\n}\nask types\n";
+        let source = r"ask entities
+abide {
+  entity Ticket {
+    status: int;
+  }
+}
+ask types
+";
         let blocks = embedded_abide_blocks(source).expect("embedded blocks");
 
         assert_eq!(blocks.len(), 1);
         assert_eq!(
             blocks[0].body,
-            "\n  entity Ticket {\n    status: int\n  }\n"
+            r"
+  entity Ticket {
+    status: int;
+  }
+"
         );
-        assert_eq!(blocks[0].body_span, Span { start: 20, end: 59 });
+        assert_eq!(blocks[0].body_span, Span { start: 20, end: 60 });
         assert_eq!(
             &source[blocks[0].body_span.start..blocks[0].body_span.end],
             blocks[0].body
@@ -2431,12 +2454,14 @@ ask entities
 
     #[test]
     fn embedded_abide_blocks_record_single_line_body_span() {
-        let source = "abide { entity Ticket { status: int } }\nask entities\n";
+        let source = r"abide { entity Ticket { status: int; } }
+ask entities
+";
         let blocks = embedded_abide_blocks(source).expect("embedded blocks");
 
         assert_eq!(blocks.len(), 1);
-        assert_eq!(blocks[0].body, " entity Ticket { status: int } ");
-        assert_eq!(blocks[0].body_span, Span { start: 7, end: 38 });
+        assert_eq!(blocks[0].body, " entity Ticket { status: int; } ");
+        assert_eq!(blocks[0].body_span, Span { start: 7, end: 39 });
         assert_eq!(
             &source[blocks[0].body_span.start..blocks[0].body_span.end],
             blocks[0].body
@@ -2445,13 +2470,12 @@ ask entities
 
     #[test]
     fn embedded_abide_blocks_record_multiple_indented_nested_source_slices() {
-        let source = "\
-ask entities
-  abide { entity One { status: int } }
+        let source = r"ask entities
+  abide { entity One { status: int; } }
 ask systems
   abide {
     entity Two {
-      value: int
+      value: int;
     }
   }
 ask types
@@ -2460,7 +2484,7 @@ ask types
 
         assert_eq!(blocks.len(), 2);
 
-        assert_eq!(blocks[0].body, " entity One { status: int } ");
+        assert_eq!(blocks[0].body, " entity One { status: int; } ");
         assert_eq!(
             &source[blocks[0].body_span.start..blocks[0].body_span.end],
             blocks[0].body
@@ -2475,7 +2499,11 @@ ask types
 
         assert_eq!(
             blocks[1].body,
-            "\n    entity Two {\n      value: int\n    }\n  "
+            r"
+    entity Two {
+      value: int;
+    }
+  "
         );
         assert_eq!(
             &source[blocks[1].body_span.start..blocks[1].body_span.end],
@@ -2484,7 +2512,12 @@ ask types
         assert_eq!(
             blocks[1].body_span,
             Span {
-                start: source.find("\n    entity Two").unwrap(),
+                start: source
+                    .find(
+                        r"
+    entity Two"
+                    )
+                    .unwrap(),
                 end: source.find("\nask types").unwrap() - 1,
             }
         );
@@ -2492,15 +2525,15 @@ ask types
 
     #[test]
     fn embedded_abide_blocks_account_for_skipped_lines_before_block() {
-        let source = "
+        let source = r"
 // ignored
 
-  abide { entity Later { status: int } }
+  abide { entity Later { status: int; } }
 ";
         let blocks = embedded_abide_blocks(source).expect("embedded blocks");
 
         assert_eq!(blocks.len(), 1);
-        assert_eq!(blocks[0].body, " entity Later { status: int } ");
+        assert_eq!(blocks[0].body, " entity Later { status: int; } ");
         assert_eq!(
             blocks[0].body_span,
             Span {
@@ -2526,7 +2559,7 @@ ask { entities }
 
     #[test]
     fn embedded_abide_blocks_unclosed_error_uses_absolute_keyword_span_and_line() {
-        let source = "ask entities
+        let source = r"ask entities
 // ignored
 
   abide {

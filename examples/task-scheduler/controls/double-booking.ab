@@ -1,26 +1,26 @@
-module SchedulerDoubleBookingControl
-include "../src/project.ab"
-use SchedulerDomain::*
-use SchedulerServices::*
+module SchedulerDoubleBookingControl;
+include "../src/project.ab";
+use SchedulerDomain::*;
+use SchedulerServices::*;
 
 // Expected UNSAT / scene_fail. The runner requires that exact verdict.
 scene cannot_double_book {
   given {
-    store jobs: Job[2]
-    store workers: Worker[1]
-    let admission = Admission { jobs: jobs }
-    let scheduler = Scheduler { jobs: jobs, workers: workers }
-    activate {a, b} in jobs
-    let w = one Worker in workers
+    store jobs: Job[2];
+    store workers: Worker[1];
+    let admission = Admission { jobs: jobs };
+    let scheduler = Scheduler { jobs: jobs, workers: workers };
+    activate {a, b} in jobs;
+    let w = one Worker in workers;
   }
   when {
-    let approve_a = admission.request(a)
-    let start_a = scheduler.dispatch(a, w)
-    let approve_b = admission.request(b)
-    let start_b = scheduler.dispatch(b, w)
-    assume approve_a -> start_a
-    assume start_a -> approve_b
-    assume approve_b -> start_b
+    let approve_a = admission.request(a);
+    let start_a = scheduler.dispatch(a, w);
+    let approve_b = admission.request(b);
+    let start_b = scheduler.dispatch(b, w);
+    assume approve_a -> start_a;
+    assume start_a -> approve_b;
+    assume approve_b -> start_b;
   }
-  then { assert a.status == @Running and b.status == @Running }
+  then { assert a.status == @Running and b.status == @Running; }
 }

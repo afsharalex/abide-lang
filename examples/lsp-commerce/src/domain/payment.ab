@@ -1,37 +1,37 @@
-module CommercePayment
+module CommercePayment;
 
-enum PaymentStatus = Open | Authorized | Captured | Failed | Refunded
-enum PaymentProvider = Stripe | Adyen | Manual
+enum PaymentStatus = Open | Authorized | Captured | Failed | Refunded;
+enum PaymentProvider = Stripe | Adyen | Manual;
 
 entity PaymentIntent {
-  id: identity
-  order_id: identity
-  amount: int = 0
-  provider: PaymentProvider = @Stripe
-  status: PaymentStatus = @Open
+  id: identity;
+  order_id: identity;
+  amount: int = 0;
+  provider: PaymentProvider = @Stripe;
+  status: PaymentStatus = @Open;
 
   action authorize()
-    requires status == @Open
-    requires amount > 0 {
-    status' = @Authorized
+    when status == @Open
+    when amount > 0 = {
+    status' = @Authorized;
   }
 
   action capture()
-    requires status == @Authorized
-    requires amount > 0 {
-    status' = @Captured
+    when status == @Authorized
+    when amount > 0 = {
+    status' = @Captured;
   }
 
   action fail()
-    requires status == @Open {
-    status' = @Failed
+    when status == @Open = {
+    status' = @Failed;
   }
 
   action refund()
-    requires status == @Captured {
-    status' = @Refunded
+    when status == @Captured = {
+    status' = @Refunded;
   }
 }
 
-pred captured_payment(p: PaymentIntent) = p.status == @Captured
+pred captured_payment(p: PaymentIntent) = p.status == @Captured;
 

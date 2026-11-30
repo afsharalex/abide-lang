@@ -111,7 +111,7 @@ fn nested_chained_updates_retain_unmodified_values() {
     let source = r"
 struct Inner { value: int, reserved: int }
 struct Outer { inner: Inner, xs: Seq<int> }
-type Snapshot = Outer
+type Snapshot = Outer;
 fn edit(s: Snapshot): Snapshot
   requires #s.xs == 2
   ensures result.inner.value == 9
@@ -263,14 +263,14 @@ fn record_enum_state_respects_the_declared_domain() {
         };
         let source = format!(
             r"
-enum Status = Open | Closed
+enum Status = Open | Closed;
 struct Cell {{ status: Status, value: int }}
 {extra}
-entity E {{ data: {ty} }}
-system S(es: Store<E>) {{ command noop() {{ }} }}
+entity E {{ data: {ty}; }}
+system S(es: Store<E>) {{ command noop() = {{ }} }}
 verify valid_cells {{
-  assume {{ store es: E[1] let s = S {{ es: es }} }}
-  assert always all e: E | {field} == @Open or {field} == @Closed
+  assume {{ store es: E[1]; let s = S {{ es: es }}; }}
+  assert always all e: E | {field} == @Open or {field} == @Closed;
 }}"
         );
         for solver in ["z3", "cvc5"] {

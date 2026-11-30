@@ -11,8 +11,8 @@ fn cli_simulation_promotes_integer_arithmetic_and_serializes_exact_values() {
         &source,
         r"
 system Grow {
-  value: int = 9223372036854775807
-  command increment() { value' = value + 1 }
+  value: int = 9223372036854775807;
+  command increment() = { value' = value + 1; }
 }",
     )
     .unwrap();

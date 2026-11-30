@@ -1,9 +1,9 @@
-module CommerceOrder
+module CommerceOrder;
 
-enum CustomerSegment = Standard | Preferred | Enterprise
-enum OrderStatus = Draft | Submitted | AwaitingPayment | Paid | Allocating | ReadyToShip | Shipped | Closed | Cancelled
+enum CustomerSegment = Standard | Preferred | Enterprise;
+enum OrderStatus = Draft | Submitted | AwaitingPayment | Paid | Allocating | ReadyToShip | Shipped | Closed | Cancelled;
 
-type Money = int
+type Money = int;
 
 fn bounded_discount(points: int, requested: int): int
   requires points >= 0
@@ -29,64 +29,64 @@ fn loyalty_floor(points: int): int
 }
 
 entity Customer {
-  id: identity
-  segment: CustomerSegment = @Standard
-  loyalty_points: int = 0
+  id: identity;
+  segment: CustomerSegment = @Standard;
+  loyalty_points: int = 0;
 
   action promote()
-    requires segment == @Standard
-    requires loyalty_points >= 1000 {
-    segment' = @Preferred
+    when segment == @Standard
+    when loyalty_points >= 1000 = {
+    segment' = @Preferred;
   }
 }
 
 entity Order {
-  id: identity
-  customer_id: identity
-  total: Money = 0
-  status: OrderStatus = @Draft
+  id: identity;
+  customer_id: identity;
+  total: Money = 0;
+  status: OrderStatus = @Draft;
 
   action submit()
-    requires status == @Draft
-    requires total > 0 {
-    status' = @Submitted
+    when status == @Draft
+    when total > 0 = {
+    status' = @Submitted;
   }
 
   action await_payment()
-    requires status == @Submitted {
-    status' = @AwaitingPayment
+    when status == @Submitted = {
+    status' = @AwaitingPayment;
   }
 
   action mark_paid()
-    requires status == @AwaitingPayment {
-    status' = @Paid
+    when status == @AwaitingPayment = {
+    status' = @Paid;
   }
 
   action allocate()
-    requires status == @Paid {
-    status' = @Allocating
+    when status == @Paid = {
+    status' = @Allocating;
   }
 
   action mark_ready()
-    requires status == @Allocating {
-    status' = @ReadyToShip
+    when status == @Allocating = {
+    status' = @ReadyToShip;
   }
 
   action ship()
-    requires status == @ReadyToShip {
-    status' = @Shipped
+    when status == @ReadyToShip = {
+    status' = @Shipped;
   }
 
   action close()
-    requires status == @Shipped {
-    status' = @Closed
+    when status == @Shipped = {
+    status' = @Closed;
   }
 
   action cancel()
-    requires status == @Draft {
-    status' = @Cancelled
+    when status == @Draft = {
+    status' = @Cancelled;
   }
 }
 
-pred order_has_positive_total(o: Order) = o.total > 0
+pred order_has_positive_total(o: Order) = o.total > 0;
 

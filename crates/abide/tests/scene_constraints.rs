@@ -54,16 +54,16 @@ fn cli_scene_given_quantifiers_constrain_initial_population() {
         check_scene(
             &format!(
                 r"
-module GivenQuery
-entity Item {{ value: int = 0 }}
-system Items(target: Store<Item>) {{ command idle() {{}} }}
+module GivenQuery;
+entity Item {{ value: int = 0; }}
+system Items(target: Store<Item>) {{ command idle() = {{}} }}
 scene selected {{
-  given {{ store items: Item[{scope}]
-    let sys = Items {{ target: items }}
-    assume {predicate}
+  given {{ store items: Item[{scope}];
+    let sys = Items {{ target: items }};
+    assume {predicate};
   }}
-  when {{ sys.idle() }}
-  then {{ assert true }}
+  when {{ sys.idle(); }}
+  then {{ assert true; }}
 }}
 "
             ),
@@ -75,12 +75,12 @@ scene selected {{
 #[test]
 fn cli_scene_entity_equality_reports_unsupported_separately_from_unsat() {
     let source = r"
-entity User { identity key }
+entity User { identity key; }
 system Auth(users: Store<User>) {}
 scene identity_equality {
-  given { store users: User[2] let auth = Auth { users: users } }
+  given { store users: User[2]; let auth = Auth { users: users }; }
   when {}
-  then { assert all a: User | all b: User | a.key == b.key implies a == b }
+  then { assert all a: User | all b: User | a.key == b.key implies a == b; }
 }
 ";
     check_scene(source, "verification_error");

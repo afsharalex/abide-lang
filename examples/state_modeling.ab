@@ -1,4 +1,4 @@
-module StateModeling
+module StateModeling;
 
 // FSM, derived field, invariant, and interface examples.
 // This file is intended to pass under:
@@ -6,83 +6,83 @@ module StateModeling
 // A CHECKED result is bounded trace-prefix coverage, not exhaustive
 // reachable-state or all-instance coverage.
 
-enum OrderStatus = Cart | Placed | Delivered
+enum OrderStatus = Cart | Placed | Delivered;
 
 interface NotificationBackend {
-  command send(recipient: string, body: string) -> string
-  query delivery_count() -> int
+  command send(recipient: string, body: string) -> string;
+  query delivery_count() -> int;
 }
 
 system SlackAdapter implements NotificationBackend {
-  sent: int = 0
+  sent: int = 0;
   invariant non_negative_sent { sent >= 0 }
 
-  command send(recipient: string, body: string) -> string {
-    sent' = sent + 1
+  command send(recipient: string, body: string) -> string = {
+    sent' = sent + 1;
   }
 
-  query delivery_count() = sent
+  query delivery_count() = sent;
 }
 
 entity Order {
-  id: identity
-  sequence: int = 0
-  status: OrderStatus = @Cart
-  derived ready_to_ship = status == @Placed
+  id: identity;
+  sequence: int = 0;
+  status: OrderStatus = @Cart;
+  derived ready_to_ship = status == @Placed;
   invariant non_negative_sequence {
     sequence >= 0
   }
 
   fsm status {
-    @Cart -> @Placed
-    @Placed -> @Delivered
-    @Delivered ->
+    @Cart -> @Placed;
+    @Placed -> @Delivered;
+    @Delivered ->;
   }
 
   action place()
-    requires status == @Cart {
-    status' = @Placed
-    sequence' = sequence + 1
+    when status == @Cart = {
+    status' = @Placed;
+    sequence' = sequence + 1;
   }
 
   action deliver()
-    requires status == @Placed {
-    status' = @Delivered
-    sequence' = sequence + 1
+    when status == @Placed = {
+    status' = @Delivered;
+    sequence' = sequence + 1;
   }
 }
 
 system Fulfillment(orders: Store<Order>) {
-  command place_one() {
+  command place_one() = {
     choose o: Order where o.status == @Cart {
-      o.place()
+      o.place();
     }
   }
 
-  command deliver_one() {
+  command deliver_one() = {
     choose o: Order where o.status == @Placed {
-      o.deliver()
+      o.deliver();
     }
   }
 }
 
 verify state_modeling_smoke {
   assume {
-    store orders: Order[1..3]
-    let fulfillment = Fulfillment { orders: orders }
-    let slack = SlackAdapter {}
+    store orders: Order[1..3];
+    let fulfillment = Fulfillment { orders: orders };
+    let slack = SlackAdapter {};
   }
-  assert always all o: Order | o.status == @Delivered implies once (o.status == @Placed)
-  assert always all o: Order | o.status == @Delivered implies o.sequence == 2
+  assert always all o: Order | o.status == @Delivered implies once (o.status == @Placed);
+  assert always all o: Order | o.status == @Delivered implies o.sequence == 2;
 }
 
 /// Placement and delivery are reachable and advance the lifecycle counter exactly.
 scene order_can_deliver {
-  given { store orders: Order[1] let fulfillment = Fulfillment { orders: orders } let o = one Order in orders }
+  given { store orders: Order[1]; let fulfillment = Fulfillment { orders: orders }; let o = one Order in orders; }
   when {
-    let place = fulfillment.place_one()
-    let deliver = fulfillment.deliver_one()
-    assume place -> deliver
+    let place = fulfillment.place_one();
+    let deliver = fulfillment.deliver_one();
+    assume place -> deliver;
   }
-  then { assert o.status == @Delivered and o.sequence == 2 }
+  then { assert o.status == @Delivered and o.sequence == 2; }
 }

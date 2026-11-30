@@ -290,6 +290,7 @@ pub fn simulate_program(
     program: &IRProgram,
     config: &SimulateConfig,
 ) -> Result<SimulationResult, String> {
+    program.require_atomic_operations()?;
     let selected_systems = select_systems(program, config)?;
     let mut runtime = Runtime::new(program, config.clone(), &selected_systems)?;
 
@@ -3378,10 +3379,10 @@ mod tests {
             .collect::<Vec<_>>()
             .join(" and ");
         for source in [
-            "system S { command step(x: real) requires x * x == 2.0 {} }".to_owned(),
-            "system S { command step(x: int) requires x == 42 {} }".to_owned(),
-            "system S { command step(x: string) requires x == \"missing\" {} }".to_owned(),
-            format!("system S {{ command step({eight_bools}) requires {all_true} {{}} }}"),
+            "system S { command step(x: real) when x * x == 2.0 = {} }".to_owned(),
+            "system S { command step(x: int) when x == 42 = {} }".to_owned(),
+            "system S { command step(x: string) when x == \"missing\" = {} }".to_owned(),
+            format!("system S {{ command step({eight_bools}) when {all_true} = {{}} }}"),
         ] {
             let lowered = lower_source(&source);
             assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
@@ -3403,19 +3404,19 @@ mod tests {
             .join(" and ");
         for (source, enabled) in [
             (
-                "system S { command step(x: bool) requires x and not x {} }".to_owned(),
+                "system S { command step(x: bool) when x and not x = {} }".to_owned(),
                 false,
             ),
             (
-                "system S { command step(x: real) requires x == 1.0 {} }".to_owned(),
+                "system S { command step(x: real) when x == 1.0 = {} }".to_owned(),
                 true,
             ),
             (
-                format!("system S {{ command step({seven_bools}) requires {all_true} {{}} }}"),
+                format!("system S {{ command step({seven_bools}) when {all_true} = {{}} }}"),
                 true,
             ),
             (
-                format!("system S {{ command step({seven_bools}) requires false {{}} }}"),
+                format!("system S {{ command step({seven_bools}) when false = {{}} }}"),
                 false,
             ),
         ] {
@@ -3447,14 +3448,14 @@ mod tests {
             let lowered = lower_source(&format!(
                 r"
 entity Counter {{
-  zero: int = 0
-  value: int = 0
-  action tick() {{ value' = {update} }}
+  zero: int = 0;
+  value: int = 0;
+  action tick() = {{ value' = {update}; }}
 }}
 system Demo(counters: Store<Counter>) {{
-  ready: bool = false
-  command initialize() requires not ready {{ create Counter {{}} ready' = true }}
-  command step() requires ready {{ choose c: Counter where {filter} {{ c.tick() }} }}
+  ready: bool = false;
+  command initialize() when not ready = {{ create Counter {{}} ready' = true; }}
+  command step() when ready = {{ choose c: Counter where {filter} {{ c.tick(); }} }}
 }}
 "
             ));
@@ -3491,10 +3492,10 @@ system Demo(counters: Store<Counter>) {{
         let lowered = lower_source(
             r"
 system Worker {
-  zero: int = 0
-  command fail() { zero' = 1 / zero }
+  zero: int = 0;
+  command fail() = { zero' = 1 / zero; }
 }
-system Caller { command step() { Worker::fail() } }
+system Caller { command step() = { Worker::fail(); } }
 ",
         );
         let result = simulate_program(
@@ -3520,7 +3521,7 @@ system Caller { command step() { Worker::fail() } }
             ("true implies 1 / zero == 0", None),
         ] {
             let lowered = lower_source(&format!(
-                "system Guard {{ zero: int = 0 command step() requires {guard} {{}} }}"
+                "system Guard {{ zero: int = 0; command step() when {guard} = {{}} }}"
             ));
             let config = SimulateConfig::default();
             let selected = select_systems(&lowered.ir_program, &config).unwrap();
@@ -3544,16 +3545,16 @@ system Caller { command step() { Worker::fail() } }
     #[test]
     fn expected_disabled_outcomes_remain_deadlocks() {
         for (source, expected_steps) in [
-            ("entity Item {} system Demo(items: Store<Item>) { command pick() { choose item: Item where true {} } }", 0),
-            ("system Demo { command disabled() requires false {} }", 0),
-            ("entity Item {} system Demo(items: Store<Item>) { command create_item() { create Item {} } }", 1),
-            (r"entity Item { action disabled() requires false {} }
+            ("entity Item {} system Demo(items: Store<Item>) { command pick() = { choose item: Item where true {} } }", 0),
+            ("system Demo { command disabled() when false = {} }", 0),
+            ("entity Item {} system Demo(items: Store<Item>) { command create_item() = { create Item {} } }", 1),
+            (r"entity Item { action disabled() when false = {} }
 system Demo(items: Store<Item>) {
-  ready: bool = false
-  command initialize() requires not ready { create Item {} ready' = true }
-  command disabled() requires ready { choose item: Item where true { item.disabled() } }
+  ready: bool = false;
+  command initialize() when not ready = { create Item {} ready' = true; }
+  command disabled() when ready = { choose item: Item where true { item.disabled(); } }
 }", 1),
-            ("system Worker { command disabled() requires false {} } system Demo { command disabled() { Worker::disabled() } }", 0),
+            ("system Worker { command disabled() when false = {} } system Demo { command disabled() = { Worker::disabled(); } }", 0),
         ] {
             let lowered = lower_source(source);
             let result = simulate_program(&lowered.ir_program, &SimulateConfig {
@@ -3643,10 +3644,10 @@ system Demo(items: Store<Item>) {
     #[test]
     fn system_record_helper_reads_initial_value_and_updates_flat_state() {
         let lowered = lower_source(
-            "struct Cell { value: int, retained: int }\n\
-             fn changed(c: Cell): Cell { c[value := c.value + 1] }\n\
-             system Editing { cell: Cell = Cell { value: 0, retained: 7 }\n\
-             command change() { cell' = changed(cell) } }",
+            r"struct Cell { value: int, retained: int }
+fn changed(c: Cell): Cell { c[value := c.value + 1] }
+system Editing { cell: Cell = Cell { value: 0, retained: 7 };
+command change() = { cell' = changed(cell); } }",
         );
         assert!(lowered.diagnostics.iter().all(|d| !d.is_error()));
         let result = simulate_program(
@@ -3668,9 +3669,9 @@ system Demo(items: Store<Item>) {
     #[test]
     fn system_record_leaf_assignment_agrees_with_whole_value_reads() {
         let lowered = lower_source(
-            "struct Cell { value: int, retained: int }\n\
-             system Editing { cell: Cell = Cell { value: 0, retained: 7 }\n\
-             command change() { cell.value' = cell.value + 1 } }",
+            r"struct Cell { value: int, retained: int }
+system Editing { cell: Cell = Cell { value: 0, retained: 7 };
+command change() = { cell.value' = cell.value + 1; } }",
         );
         assert!(lowered.diagnostics.iter().all(|d| !d.is_error()));
         let result = simulate_program(
@@ -3691,9 +3692,9 @@ system Demo(items: Store<Item>) {
         let lowered = lower_source(
             r"
 system Swap {
-  x: int = 1
-  y: int = 2
-  command swap() { x' = y y' = x }
+  x: int = 1;
+  y: int = 2;
+  command swap() = { x' = y; y' = x; }
 }",
         );
         let result = simulate_program(
@@ -3714,19 +3715,19 @@ system Swap {
         let lowered = lower_source(
             r"
 entity Counter {
-  value: int = 0
-  old: int = -1
-  action increment() { value' = value + 1 old' = value }
+  value: int = 0;
+  old: int = -1;
+  action increment() = { value' = value + 1; old' = value; }
 }
 system Demo(counters: Store<Counter>) {
-  ready: bool = false
-  observed: int = -1
-  command initialize() requires not ready { create Counter {} ready' = true }
-  command twice() requires ready {
+  ready: bool = false;
+  observed: int = -1;
+  command initialize() when not ready = { create Counter {} ready' = true; }
+  command twice() when ready = {
     choose c: Counter where true {
-      c.increment()
-      c.increment()
-      observed' = c.value
+      c.increment();
+      c.increment();
+      observed' = c.value;
     }
   }
 }",
@@ -3800,11 +3801,11 @@ system Demo(counters: Store<Counter>) {
     fn static_sequence_defaults_preserve_nested_order_and_signed_elements() {
         let lowered = lower_source(
             r"
-enum Op = Push | Halt
+enum Op = Push | Halt;
 system Defaults {
-  items: Seq<Seq<int>> = Seq(Seq(8, -2), Seq())
-  code: Seq<Op> = Seq(@Push, @Halt)
-  command noop() {}
+  items: Seq<Seq<int>> = Seq(Seq(8, -2), Seq());
+  code: Seq<Op> = Seq(@Push, @Halt);
+  command noop() = {}
 }
 ",
         );
@@ -3842,8 +3843,8 @@ system Defaults {
 
     #[test]
     fn intrinsic_identity_simulation_allocates_named_owner_and_preserves_business_id() {
-        for ordinary_field in ["", "id: int = 7"] {
-            let lowered = lower_source(&format!("entity User {{ identity key {ordinary_field} }} system Auth(users: Store<User>) {{ command add() {{ create User {{}} }} }}"));
+        for ordinary_field in ["", "id: int = 7;"] {
+            let lowered = lower_source(&format!("entity User {{ identity key; {ordinary_field} }} system Auth(users: Store<User>) {{ command add() = {{ create User {{}} }} }}"));
             let result = simulate_program(
                 &lowered.ir_program,
                 &SimulateConfig {
@@ -4081,31 +4082,31 @@ system Defaults {
     #[test]
     fn simulate_records_sampled_assertion_violations() {
         let lowered = lower_source(
-            r"module T
+            r"module T;
 
-enum AccountStatus = Open
+enum AccountStatus = Open;
 
 entity Account {
-  status: AccountStatus = @Open
-  balance: int = 0
+  status: AccountStatus = @Open;
+  balance: int = 0;
 
-  action overdraw() { balance' = 0 - 1 }
+  action overdraw() = { balance' = 0 - 1; }
 }
 
 system Bank(accounts: Store<Account>) {
-  command open_account() { create Account {} }
+  command open_account() = { create Account {} }
 
-  command overdraw_account() {
-    choose a: Account where a.balance == 0 { a.overdraw() }
+  command overdraw_account() = {
+    choose a: Account where a.balance == 0 { a.overdraw(); }
   }
 }
 
 verify no_negative_balances {
   assume {
-    store accounts: Account[0..1]
-    let bank = Bank { accounts: accounts }
+    store accounts: Account[0..1];
+    let bank = Bank { accounts: accounts };
   }
-  assert always all a: Account | a.balance >= 0
+  assert always all a: Account | a.balance >= 0;
 }
 ",
         );
@@ -4185,24 +4186,24 @@ verify no_negative_balances {
     #[test]
     fn simulate_macro_step_let_cross_call_binds_result() {
         let lowered = lower_source(
-            r"module T
+            r"module T;
 
-enum Outcome = ok { value: int } | err
+enum Outcome = ok { value: int } | err;
 
 system Provider {
-  command charge(x: int) -> Outcome {
-    return @ok { value: x }
+  command charge(x: int) -> Outcome = {
+    return @ok { value: x };
   }
 }
 
 system Billing {
-  charged: bool = false
+  charged: bool = false;
 
-  command submit() {
-    let result = Provider::charge(1)
+  command submit() = {
+    let result = Provider::charge(1);
     match result {
-      ok { value: id } => { charged' = id == 1 }
-      err => { charged' = false }
+      ok { value: id } => { charged' = id == 1; }
+      err => { charged' = false; }
     }
   }
 }
@@ -4239,21 +4240,21 @@ system Billing {
     #[test]
     fn simulate_macro_step_match_cross_call_updates_state() {
         let lowered = lower_source(
-            r"module T
+            r"module T;
 
-enum Outcome = ok | err
+enum Outcome = ok | err;
 
 system Provider {
-  command charge() -> Outcome { return @ok }
+  command charge() -> Outcome = { return @ok; }
 }
 
 system Billing {
-  charged: bool = false
+  charged: bool = false;
 
-  command submit() {
+  command submit() = {
     match Provider::charge() {
-      ok => { charged' = true }
-      err => { charged' = false }
+      ok => { charged' = true; }
+      err => { charged' = false; }
     }
   }
 }
@@ -4290,28 +4291,28 @@ system Billing {
     #[test]
     fn simulate_extern_cross_call_samples_all_may_outcomes_across_seeds() {
         let lowered = lower_source(
-            r"module T
+            r"module T;
 
-enum AuthorizationResult = Authorized | Denied
+enum AuthorizationResult = Authorized | Denied;
 
 extern InsuranceGateway {
-  command authorize() -> AuthorizationResult
+  command authorize() -> AuthorizationResult;
 
   may authorize {
-    return @Authorized
-    return @Denied
+    return @Authorized;
+    return @Denied;
   }
 }
 
 system Client {
-  dep InsuranceGateway
-  authorized: bool = false
-  denied: bool = false
+  dep InsuranceGateway;
+  authorized: bool = false;
+  denied: bool = false;
 
-  command request() {
+  command request() = {
     match InsuranceGateway::authorize() {
-      Authorized => { authorized' = true }
-      Denied => { denied' = true }
+      Authorized => { authorized' = true; }
+      Denied => { denied' = true; }
     }
   }
 }
@@ -4354,32 +4355,32 @@ system Client {
     #[test]
     fn simulate_rejects_unsatisfied_reachable_extern_assume_expr() {
         let lowered = lower_source(
-            r"module T
+            r"module T;
 
-enum AuthorizationResult = Authorized | Denied
+enum AuthorizationResult = Authorized | Denied;
 
 extern InsuranceGateway {
-  command authorize() -> AuthorizationResult
+  command authorize() -> AuthorizationResult;
 
   may authorize {
-    return @Authorized
-    return @Denied
+    return @Authorized;
+    return @Denied;
   }
 
   assume {
-    false
+    false;
   }
 }
 
 system Client {
-  dep InsuranceGateway
-  authorized: bool = false
-  denied: bool = false
+  dep InsuranceGateway;
+  authorized: bool = false;
+  denied: bool = false;
 
-  command request() {
+  command request() = {
     match InsuranceGateway::authorize() {
-      Authorized => { authorized' = true }
-      Denied => { denied' = true }
+      Authorized => { authorized' = true; }
+      Denied => { denied' = true; }
     }
   }
 }
@@ -4407,23 +4408,23 @@ system Client {
     #[test]
     fn simulate_default_selection_excludes_extern_systems() {
         let lowered = lower_source(
-            r"module T
+            r"module T;
 
-enum AuthorizationResult = Authorized
+enum AuthorizationResult = Authorized;
 
 extern InsuranceGateway {
-  command authorize() -> AuthorizationResult
+  command authorize() -> AuthorizationResult;
 
   may authorize {
-    return @Authorized
+    return @Authorized;
   }
 }
 
 system Client {
-  dep InsuranceGateway
+  dep InsuranceGateway;
 
-  command request() {
-    InsuranceGateway::authorize()
+  command request() = {
+    InsuranceGateway::authorize();
   }
 }
 ",
@@ -4451,13 +4452,13 @@ system Client {
     #[test]
     fn simulate_pure_choose_expression_can_synthesize_int_witness() {
         let lowered = lower_source(
-            r"module T
+            r"module T;
 
 system Counter {
-  picked: int = 0
+  picked: int = 0;
 
-  command choose_number() {
-    picked' = choose n: int where n > 0 and n < 3
+  command choose_number() = {
+    picked' = choose n: int where n > 0 and n < 3;
   }
 }
 ",
@@ -4493,39 +4494,39 @@ system Counter {
     #[test]
     fn simulate_entity_transition_refs_can_drive_guarded_apply() {
         let lowered = lower_source(
-            r"module T
+            r"module T;
 
-enum Status = Active | Frozen
+enum Status = Active | Frozen;
 
 entity Account {
-  key: int
-  status: Status = @Active
-  balance: int = 0
+  key: int;
+  status: Status = @Active;
+  balance: int = 0;
 
   action transfer_out[to: Account](amount: int)
-    requires status == @Active
-    requires to.status == @Active
-    requires balance >= amount {
-    balance' = balance - amount
+    when status == @Active
+    when to.status == @Active
+    when balance >= amount = {
+    balance' = balance - amount;
   }
 }
 
 system Bank(accounts: Store<Account>) {
-  command seed_accounts() {
+  command seed_accounts() = {
     create Account {
-      key = 1
-      balance = 10
+      key = 1;
+      balance = 10;
     }
     create Account {
-      key = 2
-      balance = 0
+      key = 2;
+      balance = 0;
     }
   }
 
-  command settle() {
+  command settle() = {
     choose from: Account where from.key == 1 {
       choose to: Account where to.key == 2 {
-        from.transfer_out[to](3)
+        from.transfer_out[to](3);
       }
     }
   }
@@ -4573,40 +4574,40 @@ system Bank(accounts: Store<Account>) {
     #[test]
     fn simulate_next_step_choose_can_apply_to_created_members() {
         let lowered = lower_source(
-            r"module T
+            r"module T;
 
-enum Status = Active | Frozen
+enum Status = Active | Frozen;
 
 entity Account {
-  key: int
-  status: Status = @Active
-  balance: int = 0
+  key: int;
+  status: Status = @Active;
+  balance: int = 0;
 
   action transfer_out[to: Account](amount: int)
-    requires status == @Active
-    requires to.status == @Active
-    requires balance >= amount {
-    balance' = balance - amount
+    when status == @Active
+    when to.status == @Active
+    when balance >= amount = {
+    balance' = balance - amount;
   }
 }
 
 system Bank(accounts: Store<Account>) {
-  ready: bool = false
-  command initialize() requires not ready {
+  ready: bool = false;
+  command initialize() when not ready = {
     create Account {
-      key = 1
-      balance = 10
+      key = 1;
+      balance = 10;
     }
     create Account {
-      key = 2
-      balance = 0
+      key = 2;
+      balance = 0;
     }
-    ready' = true
+    ready' = true;
   }
-  command settle() requires ready {
+  command settle() when ready = {
     choose from: Account where from.key == 1 {
       choose to: Account where to.key == 2 {
-        from.transfer_out[to](3)
+        from.transfer_out[to](3);
       }
     }
   }
@@ -4654,23 +4655,23 @@ system Bank(accounts: Store<Account>) {
     #[test]
     fn simulate_imperative_function_with_while_executes() {
         let lowered = lower_source(
-            r"module T
+            r"module T;
 
 fn sum_to(n: int): int {
-  var total = 0
-  var i = 0
+  var total = 0;
+  var i = 0;
   while i <= n {
-    total = total + i
-    i = i + 1
+    total = total + i;
+    i = i + 1;
   }
   total
 }
 
 system Counter {
-  total: int = 0
+  total: int = 0;
 
-  command run() {
-    total' = sum_to(3)
+  command run() = {
+    total' = sum_to(3);
   }
 }
 ",

@@ -2547,10 +2547,10 @@ mod tests {
         use crate::verify::solver::{set_active_solver_family, SolverFamily};
         let ir = crate::verify::tests::lower_source_file(
             "identity_arguments.ab",
-            "entity Padding { enabled: bool = false }\n\
-             entity Ticket { identity key }\n\
-             entity Receipt { identity key }\n\
-             extern Gateway { command notify(key: identity) may notify {} }",
+            r"entity Padding { enabled: bool = false; }
+entity Ticket { identity key; }
+entity Receipt { identity key; }
+extern Gateway { command notify(key: identity); may notify {} }",
         );
         let vctx = VerifyContext::from_ir(&ir);
         let scopes = HashMap::from([
@@ -2623,7 +2623,7 @@ mod tests {
         use crate::verify::solver::{set_active_solver_family, SolverFamily};
         let ir = crate::verify::tests::lower_source_file(
             "identity_tuple.ab",
-            "entity Ticket { identity key }",
+            "entity Ticket { identity key; }",
         );
         let vctx = VerifyContext::from_ir(&ir);
         for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
@@ -2697,7 +2697,7 @@ mod tests {
         use crate::verify::solver::{set_active_solver_family, SolverFamily};
         let ir = crate::verify::tests::lower_source_file(
             "entity_param.ab",
-            "entity Cell { value: bool = false } entity Other { value: bool = false }",
+            "entity Cell { value: bool = false; } entity Other { value: bool = false; }",
         );
         let vctx = VerifyContext::from_ir(&ir);
         for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
@@ -2904,6 +2904,8 @@ mod tests {
                 initial_constraint: None,
             }],
             transitions: vec![IRTransition {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "confirm".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -2945,6 +2947,8 @@ mod tests {
 
     fn test_step(name: &str, body: Vec<IRAction>) -> crate::ir::types::IRSystemAction {
         crate::ir::types::IRSystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: name.to_owned(),
             params: vec![],
             guard: bool_lit(true),

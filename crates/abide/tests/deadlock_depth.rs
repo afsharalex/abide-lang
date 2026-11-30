@@ -2,17 +2,17 @@ use serde_json::Value;
 use std::process::Command;
 
 const SOURCE: &str = r"
-module BranchingDeadlock
-enum Phase = Start | Live | Dead
+module BranchingDeadlock;
+enum Phase = Start | Live | Dead;
 system Branching {
-  phase: Phase = @Start
-  command live() requires phase == @Start { phase' = @Live }
-  command stop() requires phase == @Start { phase' = @Dead }
-  command loop() requires phase == @Live { phase' = @Live }
+  phase: Phase = @Start;
+  command live() when phase == @Start = { phase' = @Live; }
+  command stop() when phase == @Start = { phase' = @Dead; }
+  command loop() when phase == @Live = { phase' = @Live; }
 }
 verify safety [depth: 3] {
-  assume { let sys = Branching {} no stutter }
-  assert always true
+  assume { let sys = Branching {}; no stutter; }
+  assert always true;
 }
 ";
 
@@ -62,7 +62,7 @@ fn symbolic_deadlock(mode: &[&str]) {
         &path,
         SOURCE.replace(
             "phase: Phase = @Start",
-            "phase: Phase = @Start\n  marker: int",
+            "phase: Phase = @Start;\n  marker: int",
         ),
     )
     .unwrap();

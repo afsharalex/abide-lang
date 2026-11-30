@@ -1,30 +1,30 @@
-module NondetReplay
+module NondetReplay;
 
-enum Priority = Low | High
-enum Status = Open | Closed
+enum Priority = Low | High;
+enum Status = Open | Closed;
 
 entity Task {
-  priority: Priority in {@Low, @High}
+  priority: Priority in {@Low, @High};
 }
 
 // Integer state prevents explicit-state enumeration of initial values.
 // This inactive slot's placeholder fields are not an initial active entity.
 entity Ticket {
-  status: Status = @Open
-  weight: int where $ > 0 and $ < 100
+  status: Status = @Open;
+  weight: int where $ > 0 and $ < 100;
 }
 
 system Tasks(tasks: Store<Task>, tickets: Store<Ticket>) {
-  command create_task() { create Task { priority = @Low } }
-  command create_ticket() { create Ticket { weight = 1 } }
+  command create_task() = { create Task { priority = @Low; } }
+  command create_ticket() = { create Ticket { weight = 1; } }
 }
 
 verify created_tasks_stay_low [depth: 1] {
   assume {
-    store tasks: Task[0..1]
-    store tickets: Ticket[0..1]
-    let manager = Tasks { tasks: tasks, tickets: tickets }
-    stutter
+    store tasks: Task[0..1];
+    store tickets: Ticket[0..1];
+    let manager = Tasks { tasks: tasks, tickets: tickets };
+    stutter;
   }
-  assert always all t: Task | t.priority == @Low
+  assert always all t: Task | t.priority == @Low;
 }

@@ -1,88 +1,88 @@
-module Commerce
+module Commerce;
 
 // Commerce — multiple systems, cross-system command calls, and store-backed verification.
 
-enum OrderStatus = Pending | AwaitingPayment | Paid | Shipped
-enum PaymentStatus = Open | Captured | Failed
+enum OrderStatus = Pending | AwaitingPayment | Paid | Shipped;
+enum PaymentStatus = Open | Captured | Failed;
 
 entity Order {
-  id: identity
-  status: OrderStatus = @Pending
-  total: real = 0
+  id: identity;
+  status: OrderStatus = @Pending;
+  total: real = 0;
 
   action submit()
-    requires status == @Pending
-    requires total > 0 {
-    status' = @AwaitingPayment
+    when status == @Pending
+    when total > 0 = {
+    status' = @AwaitingPayment;
   }
 
   action mark_paid()
-    requires status == @AwaitingPayment {
-    status' = @Paid
+    when status == @AwaitingPayment = {
+    status' = @Paid;
   }
 
   action ship()
-    requires status == @Paid {
-    status' = @Shipped
+    when status == @Paid = {
+    status' = @Shipped;
   }
 }
 
 entity PaymentIntent {
-  id: identity
-  order_id: identity
-  amount: real = 0
-  status: PaymentStatus = @Open
+  id: identity;
+  order_id: identity;
+  amount: real = 0;
+  status: PaymentStatus = @Open;
 
   action capture()
-    requires status == @Open
-    requires amount > 0 {
-    status' = @Captured
+    when status == @Open
+    when amount > 0 = {
+    status' = @Captured;
   }
 }
 
 system Commerce(orders: Store<Order>) {
   command create_order(total: real)
-    requires total > 0 {
+    when total > 0 = {
     create Order {
-      total = total
+      total = total;
     }
   }
 
-  command submit_order(order_id: identity) {
+  command submit_order(order_id: identity) = {
     choose o: Order where o.id == order_id {
-      o.submit()
+      o.submit();
     }
   }
 
-  command confirm_payment(order_id: identity) {
+  command confirm_payment(order_id: identity) = {
     choose o: Order where o.id == order_id {
-      o.mark_paid()
+      o.mark_paid();
     }
   }
 
-  command ship_order(order_id: identity) {
+  command ship_order(order_id: identity) = {
     choose o: Order where o.id == order_id {
-      o.ship()
+      o.ship();
     }
   }
 
   query payable(order: Order) =
-    order.status == @AwaitingPayment and order.total > 0
+    order.status == @AwaitingPayment and order.total > 0;
 }
 
 system Billing(orders: Store<Order>, intents: Store<PaymentIntent>) {
   command open_intent(order_id: identity, amount: real)
-    requires amount > 0 {
+    when amount > 0 = {
     create PaymentIntent {
-      order_id = order_id
-      amount = amount
+      order_id = order_id;
+      amount = amount;
     }
   }
 
-  command process_payment(intent_id: identity) {
+  command process_payment(intent_id: identity) = {
     choose p: PaymentIntent where p.id == intent_id {
-      p.capture()
-      Commerce::confirm_payment(p.order_id)
+      p.capture();
+      Commerce::confirm_payment(p.order_id);
     }
   }
 }
@@ -90,28 +90,28 @@ system Billing(orders: Store<Order>, intents: Store<PaymentIntent>) {
 /// Paid orders have positive totals. This does not establish capture or amount matching.
 verify paid_orders_have_positive_totals {
   assume {
-    store orders: Order[0..6]
-    store intents: PaymentIntent[0..6]
-    let commerce = Commerce { orders: orders }
-    let billing = Billing { orders: orders, intents: intents }
+    store orders: Order[0..6];
+    store intents: PaymentIntent[0..6];
+    let commerce = Commerce { orders: orders };
+    let billing = Billing { orders: orders, intents: intents };
   }
-  assert always all o: Order | o.status == @Paid implies o.total > 0
+  assert always all o: Order | o.status == @Paid implies o.total > 0;
 }
 
 scene payment_then_shipping {
   given {
-    store orders: Order[1]
-    store intents: PaymentIntent[1]
-    let commerce = Commerce { orders: orders }
-    let billing = Billing { orders: orders, intents: intents }
-    let o = one Order in orders where o.total == 99 and o.status == @AwaitingPayment
-    let p = one PaymentIntent in intents where p.order_id == o.id and p.amount == 99
+    store orders: Order[1];
+    store intents: PaymentIntent[1];
+    let commerce = Commerce { orders: orders };
+    let billing = Billing { orders: orders, intents: intents };
+    let o = one Order in orders where o.total == 99 and o.status == @AwaitingPayment;
+    let p = one PaymentIntent in intents where p.order_id == o.id and p.amount == 99;
   }
   when {
-    billing.process_payment(p.id)
-    commerce.ship_order(o.id)
+    billing.process_payment(p.id);
+    commerce.ship_order(o.id);
   }
   then {
-    assert o.status == @Shipped
+    assert o.status == @Shipped;
   }
 }

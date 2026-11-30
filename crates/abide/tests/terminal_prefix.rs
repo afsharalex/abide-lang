@@ -8,18 +8,18 @@ fn cli_checks_terminal_safety_prefixes_without_iterative_deepening() {
     std::fs::write(
         &path,
         r"
-module TerminalPrefix
-enum Phase = Start | Live | Dead
+module TerminalPrefix;
+enum Phase = Start | Live | Dead;
 system Branching {
-  phase: Phase = @Start
-  marker: int
-  command live() requires phase == @Start { phase' = @Live }
-  command stop() requires phase == @Start { phase' = @Dead }
-  command loop() requires phase == @Live { phase' = @Live }
+  phase: Phase = @Start;
+  marker: int;
+  command live() when phase == @Start = { phase' = @Live; }
+  command stop() when phase == @Start = { phase' = @Dead; }
+  command loop() when phase == @Live = { phase' = @Live; }
 }
 verify safety [depth: 3] {
-  assume { let sys = Branching {} no stutter }
-  assert always phase != @Dead
+  assume { let sys = Branching {}; no stutter; }
+  assert always phase != @Dead;
 }
 ",
     )

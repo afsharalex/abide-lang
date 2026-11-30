@@ -14,7 +14,7 @@ Syntax and semantics are evolving. Early feedback is welcome.
 |---------|--------|
 | Types (enums, records, ADTs, type aliases) | Implemented |
 | Entities (fields, defaults, state atoms) | Implemented |
-| Actions (requires/ensures, primed notation) | Implemented |
+| Atomic actions (`when`, `ensures`, primed notation, `= { ... }`) | Implemented; process bodies and operation caller contracts remain unsupported |
 | Systems, commands, actions, and queries | Implemented |
 | Entity reference parameters (`[ref: Entity]`) | Implemented |
 | Predicates (`pred`) and properties (`prop`) | Implemented |

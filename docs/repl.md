@@ -26,8 +26,8 @@ $ abide repl commerce/
 Loaded module Commerce (3 entities, 1 system)
 
 abide> entity Order {
-.....>   action experimental_refund() requires status == @Confirmed {
-.....>     status' = @Refunded
+.....>   action experimental_refund() when status == @Confirmed = {
+.....>     status' = @Refunded;
 .....>   }
 .....> }
 OK — added action experimental_refund to Order (in-memory only)
@@ -139,8 +139,8 @@ Unbalanced braces or parentheses continue input on the next line:
 
 ```
 abide> entity Order {
-.....>   action refund() requires status == @Confirmed {
-.....>     status' = @Refunded
+.....>   action refund() when status == @Confirmed = {
+.....>     status' = @Refunded;
 .....>   }
 .....> }
   OK: (added to in-memory environment)

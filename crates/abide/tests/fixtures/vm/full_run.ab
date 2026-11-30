@@ -1,4 +1,4 @@
-module VM
+module VM;
 
 // Pure snapshot used by the total specification and imperative implementation.
 // The stack is top-first, matching Machine and the shared-fixture adapter.
@@ -7,7 +7,7 @@ struct VMState {
   stack: Seq<int>, output: Seq<int>, stopped: bool, ok: bool
 }
 
-fn valid_state(s: VMState): bool = s.pc >= 0 and #s.code == #s.operands
+fn valid_state(s: VMState): bool = s.pc >= 0 and #s.code == #s.operands;
 
 fn state_remaining(s: VMState): int
   requires valid_state(s)
@@ -69,13 +69,13 @@ fn run_state(s: VMState): VMState
   ensures result == execute_state(resume_state(s))
   ensures result.stopped and result.code == s.code and result.operands == s.operands
 {
-  var initial = resume_state(s)
-  var answer = initial
+  var initial = resume_state(s);
+  var answer = initial;
   while not answer.stopped
     invariant valid_state(answer)
     invariant execute_state(answer) == execute_state(initial)
     invariant answer.code == s.code and answer.operands == s.operands
     decreases state_remaining(answer)
-  { answer = tick_state(answer) }
+  { answer = tick_state(answer); }
   answer
 }

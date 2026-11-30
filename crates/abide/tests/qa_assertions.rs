@@ -1,14 +1,14 @@
 //! Acceptance controls for QA's CI verdicts, independent of SMT verification.
 
 const MODEL: &str = r"
-enum Status = Ready | Retired
+enum Status = Ready | Retired;
 entity Worker {
-    id: identity
-    status: Status = @Ready
-    action retire() requires status == @Ready { status' = @Retired }
+    id: identity;
+    status: Status = @Ready;
+    action retire() when status == @Ready = { status' = @Retired; }
 }
 system Workers(workers: Store<Worker>) {
-    command retire() { choose w: Worker where w.status == @Ready { w.retire() } }
+    command retire() = { choose w: Worker where w.status == @Ready { w.retire(); } }
 }
 ";
 

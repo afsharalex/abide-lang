@@ -1,4 +1,4 @@
-module CallSite
+module CallSite;
 
 // Function with precondition
 fn safe_div(a: int, b: int): int

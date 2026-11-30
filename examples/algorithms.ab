@@ -1,4 +1,4 @@
-module Algorithms
+module Algorithms;
 
 // Algorithm verification examples: function contracts
 // Demonstrates: requires, ensures, decreases, result keyword,
@@ -91,6 +91,6 @@ fn larger_of(a: int, b: int): int
 
 // --- No contracts (pure = expr form) ---
 
-fn double(x: int): int = x + x
+fn double(x: int): int = x + x;
 
-fn is_even(n: int): bool = n % 2 == 0
+fn is_even(n: int): bool = n % 2 == 0;

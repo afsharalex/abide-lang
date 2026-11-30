@@ -318,6 +318,7 @@ pub fn resolve(env: &mut Env) {
     resolve_entities(env, &ctx);
     resolve_systems(env, &ctx);
     resolve_externs(env, &ctx);
+    resolve_interfaces(env, &ctx);
     resolve_verifies(env, &ctx);
     resolve_scenes(env, &ctx);
     resolve_theorems(env, &ctx);
@@ -1925,8 +1926,13 @@ fn resolve_entities(env: &mut Env, ctx: &Ctx) {
             ref_bound.extend(action.refs.iter().map(|(n, t)| (n.clone(), t.clone())));
             let (resolved_params, action_bound) = resolve_params_lr(ctx, &action.params, ref_bound);
             action.params = resolved_params;
-            action.requires = action
-                .requires
+            action.preconditions = action
+                .preconditions
+                .iter()
+                .map(|e| resolve_expr(ctx, &action_bound, e))
+                .collect();
+            action.guards = action
+                .guards
                 .iter()
                 .map(|e| resolve_expr(ctx, &action_bound, e))
                 .collect();
@@ -1998,7 +2004,18 @@ fn resolve_systems(env: &mut Env, ctx: &Ctx) {
             invariant.body = resolve_expr(ctx, &system_bound, &invariant.body);
         }
         for cmd in &mut system.commands {
-            let (resolved_params, _) = resolve_params_lr(ctx, &cmd.params, system_bound.clone());
+            let (resolved_params, command_bound) =
+                resolve_params_lr(ctx, &cmd.params, system_bound.clone());
+            cmd.preconditions = cmd
+                .preconditions
+                .iter()
+                .map(|e| resolve_expr(ctx, &command_bound, e))
+                .collect();
+            cmd.guards = cmd
+                .guards
+                .iter()
+                .map(|e| resolve_expr(ctx, &command_bound, e))
+                .collect();
             cmd.params = resolved_params;
             // resolve command return type
             if let Some(ref mut rt) = cmd.return_type {
@@ -2009,8 +2026,13 @@ fn resolve_systems(env: &mut Env, ctx: &Ctx) {
             let (resolved_params, mut step_bound) =
                 resolve_params_lr(ctx, &step.params, system_bound.clone());
             step.params = resolved_params;
-            step.requires = step
-                .requires
+            step.preconditions = step
+                .preconditions
+                .iter()
+                .map(|e| resolve_expr(ctx, &step_bound, e))
+                .collect();
+            step.guards = step
+                .guards
                 .iter()
                 .map(|e| resolve_expr(ctx, &step_bound, e))
                 .collect();
@@ -2099,6 +2121,35 @@ fn system_expr_bound(ctx: &Ctx, system: &ESystem) -> HashMap<String, Ty> {
     bound
 }
 
+fn resolve_interfaces(env: &mut Env, ctx: &Ctx) {
+    let contexts = modules::declaration_contexts(env);
+    let origins = env.origins.clone();
+    for (local, interface) in &mut env.interfaces {
+        let ctx = origins
+            .get(&(super::env::DeclKind::Interface, local.clone()))
+            .and_then(|key| key.rsplit_once("::"))
+            .and_then(|(module, _)| contexts.get(module))
+            .unwrap_or(ctx);
+        for command in &mut interface.commands {
+            let (params, bound) = resolve_params_lr(ctx, &command.params, HashMap::new());
+            command.params = params;
+            command.preconditions = command
+                .preconditions
+                .iter()
+                .map(|e| resolve_expr(ctx, &bound, e))
+                .collect();
+            command.guards = command
+                .guards
+                .iter()
+                .map(|e| resolve_expr(ctx, &bound, e))
+                .collect();
+            if let Some(ty) = &mut command.return_type {
+                *ty = ctx.resolve_ty(ty);
+            }
+        }
+    }
+}
+
 fn resolve_externs(env: &mut Env, ctx: &Ctx) {
     let contexts = modules::declaration_contexts(env);
     let origins = env.origins.clone();
@@ -2115,6 +2166,16 @@ fn resolve_externs(env: &mut Env, ctx: &Ctx) {
         for cmd in &mut ext.commands {
             let (resolved_params, bound) = resolve_params_lr(ctx, &cmd.params, HashMap::new());
             cmd.params = resolved_params;
+            cmd.preconditions = cmd
+                .preconditions
+                .iter()
+                .map(|e| resolve_expr(ctx, &bound, e))
+                .collect();
+            cmd.guards = cmd
+                .guards
+                .iter()
+                .map(|e| resolve_expr(ctx, &bound, e))
+                .collect();
             command_bindings.insert(cmd.name.clone(), bound);
             if let Some(ref mut rt) = cmd.return_type {
                 *rt = ctx.resolve_ty(rt);
@@ -2655,7 +2716,11 @@ mod tests {
 
     #[test]
     fn match_payloads_retain_declared_value_sorts() {
-        let env = elaborate_src("enum Choice = Value { amount: real } | Empty\nfn payload(v: Choice): int { match v { Value { amount: n } => n\n _ => 0 } }");
+        let env = elaborate_src(
+            r"enum Choice = Value { amount: real } | Empty;
+fn payload(v: Choice): int { match v { Value { amount: n } => n
+ _ => 0 } }",
+        );
         assert!(env.errors.is_empty(), "{:?}", env.errors);
         assert!(
             matches!(env.fns["payload"].body.ty(), Ty::Builtin(BuiltinTy::Real)),
@@ -2667,7 +2732,8 @@ mod tests {
     #[test]
     fn match_values_determine_local_binding_sort() {
         let env = elaborate_src(
-            "fn flag(n: int): bool { let answer = match n { k if k == 0 => true\n _ => false } in answer }",
+            r"fn flag(n: int): bool { let answer = match n { k if k == 0 => true
+ _ => false } in answer }",
         );
         assert!(env.errors.is_empty(), "{:?}", env.errors);
         assert!(
@@ -2684,7 +2750,10 @@ mod tests {
             ("1.5", BuiltinTy::Real),
             ("1.5f", BuiltinTy::Float),
         ] {
-            let env = elaborate_src(&format!("const value = {value}\nfn read(): int = value"));
+            let env = elaborate_src(&format!(
+                r"const value = {value};
+fn read(): int = value;"
+            ));
             assert!(env.errors.is_empty(), "{:?}", env.errors);
             assert!(
                 matches!(env.fns["read"].body.ty(), Ty::Builtin(actual) if actual == ty),
@@ -2699,16 +2768,16 @@ mod tests {
         let env = elaborate_src(
             r"
 entity Buffer {
-  items: Seq<int> = Seq(3, 4)
-  last: int = 0
-  action read() requires #items > 0 { last' = items[0] }
-  action shadow(items: int) requires items > 0 { last' = items }
+  items: Seq<int> = Seq(3, 4);
+  last: int = 0;
+  action read() when #items > 0 = { last' = items[0]; }
+  action shadow(items: int) when items > 0 = { last' = items; }
 }
 ",
         );
         assert!(env.errors.is_empty(), "{:?}", env.errors);
         let buffer = env.entities.get("Buffer").unwrap();
-        let EExpr::BinOp(_, _, left, _, _) = &buffer.actions[0].requires[0] else {
+        let EExpr::BinOp(_, _, left, _, _) = &buffer.actions[0].guards[0] else {
             panic!("guard")
         };
         let EExpr::Card(_, items, _) = left.as_ref() else {
@@ -2736,23 +2805,23 @@ entity Buffer {
     fn empty_sequences_use_field_assignment_and_comparison_contexts() {
         let env = elaborate_src(
             r"
-enum Opcode = Push | Halt
+enum Opcode = Push | Halt;
 entity Machine {
-  code: Seq<Opcode> = Seq()
-  action clear() { code' = Seq() }
+  code: Seq<Opcode> = Seq();
+  action clear() = { code' = Seq(); }
 }
 system Runner(machines: Store<Machine>) {
-  code: Seq<Opcode> = Seq()
-  command noop() { }
+  code: Seq<Opcode> = Seq();
+  command noop() = { }
 }
 scene empty {
   given {
-    store machines: Machine[1]
-    let runner = Runner { machines: machines }
-    let m = one Machine in machines
+    store machines: Machine[1];
+    let runner = Runner { machines: machines };
+    let m = one Machine in machines;
   }
-  when { runner.noop() }
-  then { assert m.code == Seq() }
+  when { runner.noop(); }
+  then { assert m.code == Seq(); }
 }
 ",
         );
@@ -2819,12 +2888,12 @@ scene empty {
     #[test]
     fn proc_parameters_resolve_before_lowering() {
         let (result, errors) = elaborate_all(
-            r"module ProcTypes
-entity Item { id: identity }
-system Child { command touch(i: Item) {} }
+            r"module ProcTypes;
+entity Item { id: identity; }
+system Child { command touch(i: Item) = {} }
 program Root {
-  let child = Child {}
-  proc run(i: Item, permit: bool) requires permit { step = child.touch(i) }
+  let child = Child {};
+  proc run(i: Item, permit: bool) when permit { step = child.touch(i); }
 }",
         );
         assert!(errors.is_empty(), "{errors:?}");
@@ -2851,13 +2920,13 @@ program Root {
 
     #[test]
     fn proc_reuse_bounds_resolve_after_expansion_and_reject_unknown_proc() {
-        let source = r"module ProcBounds
-system Child { command touch() {} }
-proc work(child: Child) { step = child.touch() }
-program Root { let child = Child {} use work(child) }
+        let source = r"module ProcBounds;
+system Child { command touch() = {} }
+proc work(child: Child) { step = child.touch(); }
+program Root { let child = Child {}; use work(child); }
 verify target [depth: 2] {
- assume { let root = Root {} proc root.work[0..1] }
- assert true
+ assume { let root = Root {}; proc root.work[0..1]; }
+ assert true;
 }";
         let (result, errors) = elaborate_all(source);
         assert!(errors.is_empty(), "{errors:?}");
@@ -3249,7 +3318,11 @@ verify target [depth: 2] {
 
     #[test]
     fn use_all_unknown_module_reports_warning_when_modules_are_known() {
-        let env = elaborate_src("module App\nuse Missing::*\nenum Local = Here");
+        let env = elaborate_src(
+            r"module App;
+use Missing::*;
+enum Local = Here;",
+        );
 
         assert!(
             env.errors.iter().any(|error| {
@@ -3270,13 +3343,23 @@ verify target [depth: 2] {
 
         let mut env = Env::new();
 
-        let tokens_a = lex::lex("module A\nuse B::Thing\nenum Other = O").unwrap();
+        let tokens_a = lex::lex(
+            r"module A;
+use B::Thing;
+enum Other = O;",
+        )
+        .unwrap();
         let mut parser_a = Parser::new(tokens_a);
         let prog_a = parser_a.parse_program().unwrap();
         collect::collect_into(&mut env, &prog_a);
         env.module_name = None;
 
-        let tokens_b = lex::lex("module B\nuse A::Other\nenum Thing = T").unwrap();
+        let tokens_b = lex::lex(
+            r"module B;
+use A::Other;
+enum Thing = T;",
+        )
+        .unwrap();
         let mut parser_b = Parser::new(tokens_b);
         let prog_b = parser_b.parse_program().unwrap();
         collect::collect_into(&mut env, &prog_b);
@@ -3406,7 +3489,11 @@ verify target [depth: 2] {
 
     #[test]
     fn same_module_use_is_not_reported_as_cycle() {
-        let env = elaborate_src("module A\nuse A::*\nenum Local = Here");
+        let env = elaborate_src(
+            r"module A;
+use A::*;
+enum Local = Here;",
+        );
 
         assert!(
             env.errors
@@ -3420,15 +3507,15 @@ verify target [depth: 2] {
     #[test]
     fn store_param_bounds_validate_bound_store_scopes() {
         let (_result, errors) = elaborate_all(
-            "entity Order { status: int = 0 }\n\
-             system Shop(orders: Store<Order>[1..2]) {}\n\
-             verify too_many_orders {\n\
-               assume {\n\
-                 store orders: Order[3]\n\
-                 let shop = Shop { orders: orders }\n\
-               }\n\
-               assert true\n\
-             }",
+            r"entity Order { status: int = 0; }
+system Shop(orders: Store<Order>[1..2]) {}
+verify too_many_orders {
+assume {
+store orders: Order[3];
+let shop = Shop { orders: orders };
+}
+assert true;
+}",
         );
 
         assert!(
@@ -3442,15 +3529,15 @@ verify target [depth: 2] {
     #[test]
     fn store_param_min_bounds_reject_loose_store_scope() {
         let (_result, errors) = elaborate_all(
-            "entity Order { status: int = 0 }\n\
-             system Shop(orders: Store<Order>[1..4]) {}\n\
-             verify maybe_empty_orders {\n\
-               assume {\n\
-                 store orders: Order[0..4]\n\
-                 let shop = Shop { orders: orders }\n\
-               }\n\
-               assert true\n\
-             }",
+            r"entity Order { status: int = 0; }
+system Shop(orders: Store<Order>[1..4]) {}
+verify maybe_empty_orders {
+assume {
+store orders: Order[0..4];
+let shop = Shop { orders: orders };
+}
+assert true;
+}",
         );
 
         assert!(
@@ -3464,15 +3551,15 @@ verify target [depth: 2] {
     #[test]
     fn store_param_exact_bounds_reject_loose_store_scope() {
         let (_result, errors) = elaborate_all(
-            "entity Order { status: int = 0 }\n\
-             system Shop(orders: Store<Order>[2]) {}\n\
-             verify maybe_two_orders {\n\
-               assume {\n\
-                 store orders: Order[0..2]\n\
-                 let shop = Shop { orders: orders }\n\
-               }\n\
-               assert true\n\
-             }",
+            r"entity Order { status: int = 0; }
+system Shop(orders: Store<Order>[2]) {}
+verify maybe_two_orders {
+assume {
+store orders: Order[0..2];
+let shop = Shop { orders: orders };
+}
+assert true;
+}",
         );
 
         assert!(
@@ -3486,15 +3573,15 @@ verify target [depth: 2] {
     #[test]
     fn store_param_exact_bounds_accept_matching_store_scope() {
         let (_result, errors) = elaborate_all(
-            "entity Order { status: int = 0 }\n\
-             system Shop(orders: Store<Order>[2]) {}\n\
-             verify exact_orders {\n\
-               assume {\n\
-                 store orders: Order[2]\n\
-                 let shop = Shop { orders: orders }\n\
-               }\n\
-               assert true\n\
-             }",
+            r"entity Order { status: int = 0; }
+system Shop(orders: Store<Order>[2]) {}
+verify exact_orders {
+assume {
+store orders: Order[2];
+let shop = Shop { orders: orders };
+}
+assert true;
+}",
         );
 
         assert!(errors.is_empty(), "expected no errors, got: {errors:?}");
@@ -3503,11 +3590,11 @@ verify target [depth: 2] {
     #[test]
     fn program_store_params_must_satisfy_child_system_contracts() {
         let (_result, errors) = elaborate_all(
-            "entity Order { status: int = 0 }\n\
-             system Shop(orders: Store<Order>[2]) {}\n\
-             program Demo(orders: Store<Order>[0..2]) {\n\
-               let shop = Shop { orders: orders }\n\
-             }",
+            r"entity Order { status: int = 0; }
+system Shop(orders: Store<Order>[2]) {}
+program Demo(orders: Store<Order>[0..2]) {
+let shop = Shop { orders: orders };
+}",
         );
 
         assert!(
@@ -3521,11 +3608,11 @@ verify target [depth: 2] {
     #[test]
     fn program_store_params_accept_matching_child_system_contracts() {
         let (_result, errors) = elaborate_all(
-            "entity Order { status: int = 0 }\n\
-             system Shop(orders: Store<Order>[2]) {}\n\
-             program Demo(orders: Store<Order>[2]) {\n\
-               let shop = Shop { orders: orders }\n\
-             }",
+            r"entity Order { status: int = 0; }
+system Shop(orders: Store<Order>[2]) {}
+program Demo(orders: Store<Order>[2]) {
+let shop = Shop { orders: orders };
+}",
         );
 
         assert!(errors.is_empty(), "expected no errors, got: {errors:?}");
@@ -3537,7 +3624,11 @@ verify target [depth: 2] {
         // In multi-file: Provider defines Secret, Importer uses it.
         // In single-file simulation: we collect into env as Importer,
         // then manually insert a Provider declaration.
-        let tokens = lex::lex("module Importer\nuse Provider::Secret").unwrap();
+        let tokens = lex::lex(
+            r"module Importer;
+use Provider::Secret;",
+        )
+        .unwrap();
         let mut parser = Parser::new(tokens);
         let prog = parser.parse_program().unwrap();
         let mut env = collect::collect(&prog);
@@ -3574,7 +3665,11 @@ verify target [depth: 2] {
 
     #[test]
     fn import_no_error() {
-        let env = elaborate_src("module TestMod\nenum Status = Active\nuse TestMod::Status");
+        let env = elaborate_src(
+            r"module TestMod;
+enum Status = Active;
+use TestMod::Status;",
+        );
         assert!(
             !env.errors
                 .iter()
@@ -3586,7 +3681,7 @@ verify target [depth: 2] {
 
     #[test]
     fn unknown_named_type_becomes_poison_type_after_resolution() {
-        let env = elaborate_src("entity User { status: MissingType }");
+        let env = elaborate_src("entity User { status: MissingType; }");
         assert!(
             env.errors
                 .iter()
@@ -3605,7 +3700,7 @@ verify target [depth: 2] {
     #[test]
     fn extern_outcomes_resolve_command_parameters_and_numeric_negation() {
         for ty in ["real", "float", "int"] {
-            let env = elaborate_src(&format!("extern Quote {{ command quote(value: {ty}) -> {ty} may quote {{ return value return -value }} }}"));
+            let env = elaborate_src(&format!("extern Quote {{ command quote(value: {ty}) -> {ty}; may quote {{ return value; return -value; }} }}"));
             assert!(env.errors.is_empty(), "{ty}: {:?}", env.errors);
             let gateway = env.externs.get("Quote").unwrap();
             let expected = gateway.commands[0].return_type.as_ref().unwrap();
@@ -3614,7 +3709,7 @@ verify target [depth: 2] {
             }
         }
         let env = elaborate_src(
-            "extern Quote { command quote(value: real) -> real may quote { return true } }",
+            "extern Quote { command quote(value: real) -> real; may quote { return true; } }",
         );
         let (_, errors) = crate::elab::check::check(&env);
         assert!(
@@ -3628,14 +3723,14 @@ verify target [depth: 2] {
     #[test]
     fn extern_command_return_type_and_may_returns_are_resolved() {
         let env = elaborate_src(
-            "enum AuthorizationResult = Authorized | Denied\n\
-             extern InsuranceGateway {\n\
-               command authorize(patient_id: identity) -> AuthorizationResult\n\
-               may authorize {\n\
-                 return @Authorized\n\
-                 return @Denied\n\
-               }\n\
-             }",
+            r"enum AuthorizationResult = Authorized | Denied;
+extern InsuranceGateway {
+command authorize(patient_id: identity) -> AuthorizationResult;
+may authorize {
+return @Authorized;
+return @Denied;
+}
+}",
         );
 
         assert!(
@@ -3670,14 +3765,14 @@ verify target [depth: 2] {
     #[test]
     fn match_guard_constructor_atoms_do_not_bind_to_bare_constructor_patterns() {
         let (result, errors) = elaborate_all(
-            "enum Status = Open | Closed\n\
-             verify guarded_match_constructor_atom {\n\
-               assert match @Open {\n\
-                 Open if @Open == @Open => true\n\
-                 Open => false\n\
-                 Closed => true\n\
-               }\n\
-             }",
+            r"enum Status = Open | Closed;
+verify guarded_match_constructor_atom {
+assert match @Open {
+Open if @Open == @Open => true
+Open => false
+Closed => true
+};
+}",
         );
 
         assert!(
@@ -3702,7 +3797,7 @@ verify target [depth: 2] {
 
     #[test]
     fn large_int_literal_coercion_to_real_is_exact() {
-        let (result, errors) = elaborate_all("entity Order { total: real = 9007199254740993 }");
+        let (result, errors) = elaborate_all("entity Order { total: real = 9007199254740993; }");
         assert!(errors.is_empty(), "{errors:?}");
         let Some(EFieldDefault::Value(EExpr::Lit(_, Literal::Real(value), _))) =
             &result.entities[0].fields[0].default
@@ -3714,7 +3809,7 @@ verify target [depth: 2] {
 
     #[test]
     fn int_literal_field_default_is_coerced_to_real() {
-        let (result, errors) = elaborate_all("entity Order { total: real = 0 }");
+        let (result, errors) = elaborate_all("entity Order { total: real = 0; }");
         assert!(
             errors.is_empty(),
             "real field defaults should accept int literals, got: {:?}",
@@ -3746,12 +3841,12 @@ verify target [depth: 2] {
     #[test]
     fn int_variable_field_default_still_errors_for_real() {
         let (_result, errors) = elaborate_all(
-            "enum Outcome = Ok { value: real }\n\
-             system Bank {\n\
-               command open_account(initial_balance: int) -> Outcome {\n\
-                 return @Ok { value: initial_balance }\n\
-               }\n\
-             }",
+            r"enum Outcome = Ok { value: real };
+system Bank {
+command open_account(initial_balance: int) -> Outcome = {
+return @Ok { value: initial_balance };
+}
+}",
         );
         assert!(
             errors
@@ -3775,7 +3870,11 @@ verify target [depth: 2] {
 
         // File 1: module Provider declares enum Status = Active | Inactive
         env.module_name = None;
-        let tokens1 = lex::lex("module Provider\nenum Status = Active | Inactive").unwrap();
+        let tokens1 = lex::lex(
+            r"module Provider;
+enum Status = Active | Inactive;",
+        )
+        .unwrap();
         let mut p1 = Parser::new(tokens1);
         let prog1 = p1.parse_program().unwrap();
         collect::collect_into(&mut env, &prog1);
@@ -3784,7 +3883,11 @@ verify target [depth: 2] {
         let _provider_module = env.module_name.take();
 
         // File 2: module Consumer imports Status from Provider
-        let tokens2 = lex::lex("module Consumer\nuse Provider::Status").unwrap();
+        let tokens2 = lex::lex(
+            r"module Consumer;
+use Provider::Status;",
+        )
+        .unwrap();
         let mut p2 = Parser::new(tokens2);
         let prog2 = p2.parse_program().unwrap();
         collect::collect_into(&mut env, &prog2);
@@ -3826,14 +3929,23 @@ verify target [depth: 2] {
 
         // File 1: module Lib with two ordinary declarations
         env.module_name = None;
-        let tokens1 = lex::lex("module Lib\nenum Color = Red | Blue\nenum Secret = X | Y").unwrap();
+        let tokens1 = lex::lex(
+            r"module Lib;
+enum Color = Red | Blue;
+enum Secret = X | Y;",
+        )
+        .unwrap();
         let mut p1 = Parser::new(tokens1);
         let prog1 = p1.parse_program().unwrap();
         collect::collect_into(&mut env, &prog1);
         env.module_name = None; // Reset for next file
 
         // File 2: module App uses Lib::*
-        let tokens2 = lex::lex("module App\nuse Lib::*").unwrap();
+        let tokens2 = lex::lex(
+            r"module App;
+use Lib::*;",
+        )
+        .unwrap();
         let mut p2 = Parser::new(tokens2);
         let prog2 = p2.parse_program().unwrap();
         collect::collect_into(&mut env, &prog2);
@@ -3862,10 +3974,18 @@ verify target [depth: 2] {
     #[test]
     fn constant_identity_is_distinct_from_local_binders() {
         for (prefix, expected) in [
-            ("module Application\n", "Application::limit"),
+            (
+                r"module Application;
+",
+                "Application::limit",
+            ),
             ("", "::limit"),
         ] {
-            let env = elaborate_src(&format!("{prefix}const limit = 1\nfn read_limit(): int = limit\nfn local(limit: int): int = limit"));
+            let env = elaborate_src(&format!(
+                r"{prefix}const limit = 1;
+fn read_limit(): int = limit;
+fn local(limit: int): int = limit;"
+            ));
             assert!(env.errors.is_empty(), "{:?}", env.errors);
             let EExpr::Var(_, name, _) = &env.fns["read_limit"].body else {
                 panic!("expected constant reference")
@@ -3880,8 +4000,12 @@ verify target [depth: 2] {
     fn imported_refinement_materializes_private_helper() {
         let mut env = Env::new();
         for source in [
-            "module Library\nfn hidden(): int = 1\nfn answer(x: int{$ >= hidden()}): int = x",
-            "module Application\nuse Library::answer\nfn hidden(): int = 2",
+            r"module Library;
+fn hidden(): int = 1;
+fn answer(x: int{$ >= hidden()}): int = x;",
+            r"module Application;
+use Library::answer;
+fn hidden(): int = 2;",
         ] {
             env.module_name = None;
             let mut parser = Parser::new(lex::lex(source).unwrap());
@@ -3901,8 +4025,14 @@ verify target [depth: 2] {
     fn imported_fsm_uses_its_fields_canonical_enum_identity() {
         let mut env = Env::new();
         for source in [
-            "module Library\nenum State = Open | Done\nentity Cell { status: State = @Open fsm status { @Open -> @Done\n @Done -> } }\nsystem Machine { status: State = @Open fsm status { @Open -> @Done\n @Done -> } }",
-            "module Application\nuse Library::*",
+            r"module Library;
+enum State = Open | Done;
+entity Cell { status: State = @Open; fsm status { @Open -> @Done;
+ @Done ->; } }
+system Machine { status: State = @Open; fsm status { @Open -> @Done;
+ @Done ->; } }",
+            r"module Application;
+use Library::*;",
         ] {
             env.module_name = None;
             let mut parser = Parser::new(lex::lex(source).unwrap());
@@ -3925,8 +4055,11 @@ verify target [depth: 2] {
     fn imported_command_result_binder_retains_local_name_and_sort() {
         let mut env = Env::new();
         for source in [
-            "module Library\nextern Gateway { command get() -> int may get { return 1 } }\nsystem Client { value: int = 0 command set() { let outcome = Gateway::get() value' = outcome } }",
-            "module Application\nuse Library::*",
+            r"module Library;
+extern Gateway { command get() -> int; may get { return 1; } }
+system Client { value: int = 0; command set() = { let outcome = Gateway::get(); value' = outcome; } }",
+            r"module Application;
+use Library::*;",
         ] {
             env.module_name = None;
             let mut parser = Parser::new(lex::lex(source).unwrap());
@@ -3953,8 +4086,13 @@ verify target [depth: 2] {
     fn imported_property_target_and_field_retain_lexical_scope() {
         let mut env = Env::new();
         for source in [
-            "module Library\nsystem Counter { value: int = 0 }\nprop zero for Counter = always value == 0",
-            "module Application\nuse Library::Counter as Foreign\nuse Library::zero\nsystem Counter { value: int = 9 }",
+            r"module Library;
+system Counter { value: int = 0; }
+prop zero for Counter = always value == 0;",
+            r"module Application;
+use Library::Counter as Foreign;
+use Library::zero;
+system Counter { value: int = 9; }",
         ] {
             env.module_name = None;
             let mut parser = Parser::new(lex::lex(source).unwrap());
@@ -3983,8 +4121,13 @@ verify target [depth: 2] {
     fn imported_extern_keeps_its_defining_interface() {
         let mut env = Env::new();
         for source in [
-            "module Library\ninterface Provider { command pick() -> int }\nextern Gateway implements Provider { command pick() -> int may pick { return 1 return 2 } }",
-            "module Application\nuse Library::Provider as ForeignProvider\nuse Library::Gateway as Foreign\ninterface Provider { command pick() -> bool }",
+            r"module Library;
+interface Provider { command pick() -> int; }
+extern Gateway implements Provider { command pick() -> int; may pick { return 1; return 2; } }",
+            r"module Application;
+use Library::Provider as ForeignProvider;
+use Library::Gateway as Foreign;
+interface Provider { command pick() -> bool; }",
         ] {
             env.module_name = None;
             let mut parser = Parser::new(lex::lex(source).unwrap());
@@ -4003,8 +4146,14 @@ verify target [depth: 2] {
     fn imported_entities_and_systems_have_distinct_nominal_identity() {
         let mut env = Env::new();
         for source in [
-            "module Library\nentity Token { value: int = 0 }\nsystem Counter {}",
-            "module Application\nuse Library::Token as Foreign\nuse Library::Counter as ForeignCounter\nentity Token { value: int = 0 }\nsystem Counter {}",
+            r"module Library;
+entity Token { value: int = 0; }
+system Counter {}",
+            r"module Application;
+use Library::Token as Foreign;
+use Library::Counter as ForeignCounter;
+entity Token { value: int = 0; }
+system Counter {}",
         ] {
             env.module_name = None;
             let mut parser = Parser::new(lex::lex(source).unwrap());
@@ -4024,8 +4173,13 @@ verify target [depth: 2] {
     fn generic_alias_signatures_share_the_declaring_identity() {
         let mut env = Env::new();
         for source in [
-            "module Library\nenum Token<T> = Value { payload: T }",
-            "module Application\nuse Library::Token as First\nuse Library::Token as Second\nfn first(x: First<int>): bool = true\nfn second(x: Second<int>): bool = true",
+            r"module Library;
+enum Token<T> = Value { payload: T };",
+            r"module Application;
+use Library::Token as First;
+use Library::Token as Second;
+fn first(x: First<int>): bool = true;
+fn second(x: Second<int>): bool = true;",
         ] {
             env.module_name = None;
             let mut parser = Parser::new(lex::lex(source).unwrap());
@@ -4044,8 +4198,12 @@ verify target [depth: 2] {
     fn imported_record_signature_has_distinct_nominal_identity() {
         let mut env = Env::new();
         for source in [
-            "module Library\nstruct Token { value: int }",
-            "module Application\nuse Library::Token as Foreign\nstruct Token { value: int }\nfn accept(value: Foreign): bool = true",
+            r"module Library;
+struct Token { value: int }",
+            r"module Application;
+use Library::Token as Foreign;
+struct Token { value: int }
+fn accept(value: Foreign): bool = true;",
         ] {
             env.module_name = None;
             let mut parser = Parser::new(lex::lex(source).unwrap());
@@ -4065,8 +4223,14 @@ verify target [depth: 2] {
     fn imported_predicate_and_action_materialize_defining_module_helpers() {
         let mut env = Env::new();
         for source in [
-            "module Library\nfn limit(x: int): int = 1\npred allowed(value: int) = value <= limit(0)\nentity Cell { value: int = 0 action set() { value' = limit(0) } }",
-            "module Application\nuse Library::allowed\nuse Library::Cell\nfn limit(x: int): int = 2",
+            r"module Library;
+fn limit(x: int): int = 1;
+pred allowed(value: int) = value <= limit(0);
+entity Cell { value: int = 0; action set() = { value' = limit(0); } }",
+            r"module Application;
+use Library::allowed;
+use Library::Cell;
+fn limit(x: int): int = 2;",
         ] {
             env.module_name = None;
             let mut parser = Parser::new(lex::lex(source).unwrap());
@@ -4101,8 +4265,12 @@ verify target [depth: 2] {
     fn imported_function_body_resolves_in_defining_module() {
         let mut env = Env::new();
         for source in [
-            "module Library\nfn hidden(): int = 1\nfn answer(): int = hidden()",
-            "module Application\nuse Library::answer\nfn hidden(): int = 2",
+            r"module Library;
+fn hidden(): int = 1;
+fn answer(): int = hidden();",
+            r"module Application;
+use Library::answer;
+fn hidden(): int = 2;",
         ] {
             env.module_name = None;
             let mut parser = Parser::new(lex::lex(source).unwrap());
@@ -4147,14 +4315,22 @@ verify target [depth: 2] {
 
         // File 1: module MathLib with fn double
         env.module_name = None;
-        let tokens1 = lex::lex("module MathLib\nfn double(x: int): int = x").unwrap();
+        let tokens1 = lex::lex(
+            r"module MathLib;
+fn double(x: int): int = x;",
+        )
+        .unwrap();
         let mut p1 = Parser::new(tokens1);
         let prog1 = p1.parse_program().unwrap();
         collect::collect_into(&mut env, &prog1);
         env.module_name = None;
 
         // File 2: module App imports double from MathLib
-        let tokens2 = lex::lex("module App\nuse MathLib::double").unwrap();
+        let tokens2 = lex::lex(
+            r"module App;
+use MathLib::double;",
+        )
+        .unwrap();
         let mut p2 = Parser::new(tokens2);
         let prog2 = p2.parse_program().unwrap();
         collect::collect_into(&mut env, &prog2);
@@ -4180,7 +4356,10 @@ verify target [depth: 2] {
     fn use_before_module_retroactively_patched() {
         // use before module declaration initially records source_module=None,
         // but collect_into retroactively patches it once the module decl is seen.
-        let env = elaborate_src("use Foo::Bar\nmodule MyMod");
+        let env = elaborate_src(
+            r"use Foo::Bar;
+module MyMod;",
+        );
         assert_eq!(env.use_decls.len(), 1);
         let source = &env.use_decls[0].source_module;
         assert_eq!(
@@ -4202,14 +4381,22 @@ verify target [depth: 2] {
 
         // File 1: module Provider declares type Order
         env.module_name = None;
-        let tokens1 = lex::lex("module Provider\nenum Order = Pending | Done").unwrap();
+        let tokens1 = lex::lex(
+            r"module Provider;
+enum Order = Pending | Done;",
+        )
+        .unwrap();
         let mut p1 = Parser::new(tokens1);
         let prog1 = p1.parse_program().unwrap();
         collect::collect_into(&mut env, &prog1);
         env.module_name = None;
 
         // File 2: module Consumer imports Order as O
-        let tokens2 = lex::lex("module Consumer\nuse Provider::Order as O").unwrap();
+        let tokens2 = lex::lex(
+            r"module Consumer;
+use Provider::Order as O;",
+        )
+        .unwrap();
         let mut p2 = Parser::new(tokens2);
         let prog2 = p2.parse_program().unwrap();
         collect::collect_into(&mut env, &prog2);
@@ -4251,15 +4438,23 @@ verify target [depth: 2] {
 
         // File 1: module MathLib with fn double
         env.module_name = None;
-        let tokens1 = lex::lex("module MathLib\nfn double(x: int): int = x").unwrap();
+        let tokens1 = lex::lex(
+            r"module MathLib;
+fn double(x: int): int = x;",
+        )
+        .unwrap();
         let mut p1 = Parser::new(tokens1);
         let prog1 = p1.parse_program().unwrap();
         collect::collect_into(&mut env, &prog1);
         env.module_name = None;
 
         // File 2: module App imports double as dbl, uses it in a const
-        let tokens2 =
-            lex::lex("module App\nuse MathLib::double as dbl\nconst val = dbl(5)").unwrap();
+        let tokens2 = lex::lex(
+            r"module App;
+use MathLib::double as dbl;
+const val = dbl(5);",
+        )
+        .unwrap();
         let mut p2 = Parser::new(tokens2);
         let prog2 = p2.parse_program().unwrap();
         collect::collect_into(&mut env, &prog2);
@@ -4307,7 +4502,11 @@ verify target [depth: 2] {
 
         // File 1: module Lib with fn foo
         env.module_name = None;
-        let tokens1 = lex::lex("module Lib\nfn foo(x: int): int = x").unwrap();
+        let tokens1 = lex::lex(
+            r"module Lib;
+fn foo(x: int): int = x;",
+        )
+        .unwrap();
         let mut p1 = Parser::new(tokens1);
         let prog1 = p1.parse_program().unwrap();
         collect::collect_into(&mut env, &prog1);
@@ -4315,8 +4514,12 @@ verify target [depth: 2] {
 
         // File 2: module App imports foo as f, then uses let f = 42 in f
         // The inner `f` should resolve to the local binding, not be rewritten to `foo`.
-        let tokens2 =
-            lex::lex("module App\nuse Lib::foo as f\nconst val = let f = 42 in f").unwrap();
+        let tokens2 = lex::lex(
+            r"module App;
+use Lib::foo as f;
+const val = let f = 42 in f;",
+        )
+        .unwrap();
         let mut p2 = Parser::new(tokens2);
         let prog2 = p2.parse_program().unwrap();
         collect::collect_into(&mut env, &prog2);
@@ -4351,21 +4554,33 @@ verify target [depth: 2] {
 
         // File 1: module Lib, enum Color
         env.module_name = None;
-        let tokens1 = lex::lex("module Lib\nenum Color = Red | Blue").unwrap();
+        let tokens1 = lex::lex(
+            r"module Lib;
+enum Color = Red | Blue;",
+        )
+        .unwrap();
         let mut p1 = Parser::new(tokens1);
         let prog1 = p1.parse_program().unwrap();
         collect::collect_into(&mut env, &prog1);
         env.module_name = None;
 
         // File 2: module Other imports Color from Lib
-        let tokens2 = lex::lex("module Other\nuse Lib::Color").unwrap();
+        let tokens2 = lex::lex(
+            r"module Other;
+use Lib::Color;",
+        )
+        .unwrap();
         let mut p2 = Parser::new(tokens2);
         let prog2 = p2.parse_program().unwrap();
         collect::collect_into(&mut env, &prog2);
         env.module_name = None;
 
         // File 3: module App (root) does NOT import Color
-        let tokens3 = lex::lex("module App\nenum Shape = Circle | Square").unwrap();
+        let tokens3 = lex::lex(
+            r"module App;
+enum Shape = Circle | Square;",
+        )
+        .unwrap();
         let mut p3 = Parser::new(tokens3);
         let prog3 = p3.parse_program().unwrap();
         collect::collect_into(&mut env, &prog3);
@@ -4393,7 +4608,11 @@ verify target [depth: 2] {
 
         // File 1: module Lib with fn x (a function named "x")
         env.module_name = None;
-        let tokens1 = lex::lex("module Lib\nfn x(n: int): int = n").unwrap();
+        let tokens1 = lex::lex(
+            r"module Lib;
+fn x(n: int): int = n;",
+        )
+        .unwrap();
         let mut p1 = Parser::new(tokens1);
         let prog1 = p1.parse_program().unwrap();
         collect::collect_into(&mut env, &prog1);
@@ -4401,7 +4620,12 @@ verify target [depth: 2] {
 
         // File 2: module App imports x from Lib, defines fn double(x: int) = x
         // The param "x" shadows the imported alias — should NOT be rewritten.
-        let tokens2 = lex::lex("module App\nuse Lib::x\nfn double(x: int): int = x").unwrap();
+        let tokens2 = lex::lex(
+            r"module App;
+use Lib::x;
+fn double(x: int): int = x;",
+        )
+        .unwrap();
         let mut p2 = Parser::new(tokens2);
         let prog2 = p2.parse_program().unwrap();
         collect::collect_into(&mut env, &prog2);
@@ -4428,7 +4652,11 @@ verify target [depth: 2] {
         let mut env = Env::new();
 
         env.module_name = None;
-        let tokens1 = lex::lex("module Lib\nfn o(n: int): int = n").unwrap();
+        let tokens1 = lex::lex(
+            r"module Lib;
+fn o(n: int): int = n;",
+        )
+        .unwrap();
         let mut p1 = Parser::new(tokens1);
         let prog1 = p1.parse_program().unwrap();
         collect::collect_into(&mut env, &prog1);
@@ -4437,7 +4665,10 @@ verify target [depth: 2] {
         // App imports o from Lib, then defines pred check(o: Order) =...
         // "o" as pred param should not be rewritten.
         let tokens2 = lex::lex(
-            "module App\nuse Lib::o\nenum Order = Pending\npred check(o: Order) = o == Pending",
+            r"module App;
+use Lib::o;
+enum Order = Pending;
+pred check(o: Order) = o == Pending;",
         )
         .unwrap();
         let mut p2 = Parser::new(tokens2);
@@ -4467,16 +4698,16 @@ verify target [depth: 2] {
     fn scene_given_constraint_quantifier_domain_resolved() {
         let env = elaborate_src(
             r"
-module GivenQuery
-entity Item { value: int = 0 }
-system Items(target: Store<Item>) { command idle() {} }
+module GivenQuery;
+entity Item { value: int = 0; }
+system Items(target: Store<Item>) { command idle() = {} }
 scene selected {
-  given { store items: Item[1]
-    let sys = Items { target: items }
-    assume all i: Item in items | i.value == 0
+  given { store items: Item[1];
+    let sys = Items { target: items };
+    assume all i: Item in items | i.value == 0;
   }
-  when { sys.idle() }
-  then { assert true }
+  when { sys.idle(); }
+  then { assert true; }
 }
 ",
         );
@@ -4498,20 +4729,20 @@ scene selected {
         // Scene given variables should shadow imported aliases within
         // when/then sections.
         let env = elaborate_src(
-            "module TestMod\n\
-             enum Status = Active\n\
-             entity Order { id: identity }\n\
-             system S {\n\
-               command noop() { }\n\
-             }\n\
-             scene test_scene {\n\
-               given {\n\
-                 store orders: Order[0..2]\n\
-                 let s = S { }\n\
-                 let o = one Order in orders\n\
-               }\n\
-               then { assert o == o }\n\
-             }",
+            r"module TestMod;
+enum Status = Active;
+entity Order { id: identity; }
+system S {
+command noop() = { }
+}
+scene test_scene {
+given {
+store orders: Order[0..2];
+let s = S { };
+let o = one Order in orders;
+}
+then { assert o == o; }
+}",
         );
         // "o" in the then-assert should remain "o" (given binder),
         // even if "o" were somehow aliased. The key test is that
@@ -4529,9 +4760,10 @@ scene selected {
         // axiom body containing `all b: Bed |...` should resolve
         // the domain Bed to Entity("Bed"), not leave it as Unresolved.
         let env = elaborate_src(
-            "module Test\n\
-             entity Bed { id: identity\n ward: int }\n\
-             axiom bed_positive = all b: Bed | b.ward >= 0",
+            r"module Test;
+entity Bed { id: identity;
+ ward: int; }
+axiom bed_positive = all b: Bed | b.ward >= 0;",
         );
         // Check the axiom body's quantifier domain type
         assert_eq!(env.axioms.len(), 1);
@@ -4550,15 +4782,15 @@ scene selected {
     #[test]
     fn program_invariant_quantifier_domain_resolved() {
         let env = elaborate_src(
-            "module Test\n\
-             entity Order { status: int = 0 }\n\
-             system Billing(orders: Store<Order>) {}\n\
-             program Shop(orders: Store<Order>) {\n\
-               let billing = Billing { orders: orders }\n\
-               invariant orders_have_non_negative_status {\n\
-                 all o: Order | o.status >= 0\n\
-               }\n\
-             }",
+            r"module Test;
+entity Order { status: int = 0; }
+system Billing(orders: Store<Order>) {}
+program Shop(orders: Store<Order>) {
+let billing = Billing { orders: orders };
+invariant orders_have_non_negative_status {
+all o: Order | o.status >= 0
+}
+}",
         );
 
         let shop = env
@@ -4579,7 +4811,7 @@ scene selected {
 
     #[test]
     fn relation_join_qualified_builtin_infers_tuple_set_type() {
-        let env = elaborate_src(r#"const joined = Rel::join(Set((1, true)), Set((true, "ok")))"#);
+        let env = elaborate_src(r#"const joined = Rel::join(Set((1, true)), Set((true, "ok")));"#);
 
         let body = &env.consts.get("::joined").expect("joined const").body;
         let EExpr::QualCall(ty, namespace, name, _, _) = body else {
@@ -4599,7 +4831,7 @@ scene selected {
     #[test]
     fn relation_bare_join_is_not_a_builtin() {
         let (_result, errors) =
-            elaborate_all(r#"const joined = join(Set((1, true)), Set((true, "ok")))"#);
+            elaborate_all(r#"const joined = join(Set((1, true)), Set((true, "ok")));"#);
 
         assert!(
             errors.iter().any(|error| error
@@ -4611,7 +4843,7 @@ scene selected {
 
     #[test]
     fn relation_type_alias_resolves_to_first_class_relation() {
-        let env = elaborate_src("type Edge = Rel<int, string>");
+        let env = elaborate_src("type Edge = Rel<int, string>;");
 
         let edge = env.types.get("Edge").expect("Edge alias");
         let Ty::Alias(_, inner) = edge else {
@@ -4631,7 +4863,7 @@ scene selected {
 
     #[test]
     fn set_comprehension_infers_binder_type_from_set_source() {
-        let env = elaborate_src("const doubled = { x * 2 | x in Set(1, 2, 3) where x > 0 }");
+        let env = elaborate_src("const doubled = { x * 2 | x in Set(1, 2, 3) where x > 0 };");
 
         let body = &env.consts.get("::doubled").expect("doubled const").body;
         let EExpr::SetComp(ty, projection, binder, domain, source, _, _) = body else {
@@ -4655,7 +4887,7 @@ scene selected {
 
     #[test]
     fn set_comprehension_infers_binder_type_from_seq_source() {
-        let env = elaborate_src("const positive = { x | x in Seq(1.0, 2.0) where x > 0.0 }");
+        let env = elaborate_src("const positive = { x | x in Seq(1.0, 2.0) where x > 0.0 };");
 
         let body = &env.consts.get("::positive").expect("positive const").body;
         let EExpr::SetComp(ty, projection, binder, domain, source, _, _) = body else {
@@ -4680,7 +4912,7 @@ scene selected {
     #[test]
     fn set_comprehension_infers_tuple_binder_components_from_map_source() {
         let env =
-            elaborate_src(r#"const keys = { k | (k, _) in Map(1, "one", 2, "two") where k > 1 }"#);
+            elaborate_src(r#"const keys = { k | (k, _) in Map(1, "one", 2, "two") where k > 1 };"#);
 
         let body = &env.consts.get("::keys").expect("keys const").body;
         let EExpr::SetComp(ty, projection, binder, domain, source, filter, _) = body else {
@@ -4726,7 +4958,7 @@ scene selected {
     #[test]
     fn set_comprehension_over_real_domain_requires_finite_source() {
         let (_result, errors) =
-            elaborate_all("const bad = { x | x: real where x >= 0.0 and x <= 1.0 }");
+            elaborate_all("const bad = { x | x: real where x >= 0.0 and x <= 1.0 };");
 
         assert!(
             errors.iter().any(|error| {
@@ -4744,7 +4976,7 @@ scene selected {
 
     #[test]
     fn set_comprehension_over_finite_real_source_is_allowed() {
-        let env = elaborate_src("const good = { x | x in Set(0.0, 0.5, 1.0) where x >= 0.5 }");
+        let env = elaborate_src("const good = { x | x in Set(0.0, 0.5, 1.0) where x >= 0.5 };");
 
         assert!(
             env.errors.is_empty(),
@@ -4768,7 +5000,7 @@ scene selected {
 
     #[test]
     fn relation_tuple_type_alias_resolves_to_nary_relation() {
-        let env = elaborate_src("type EdgeFact = Rel<(int, string, bool)>");
+        let env = elaborate_src("type EdgeFact = Rel<(int, string, bool)>;");
 
         let edge = env.types.get("EdgeFact").expect("EdgeFact alias");
         let Ty::Alias(_, inner) = edge else {
@@ -4782,7 +5014,7 @@ scene selected {
 
     #[test]
     fn relation_literal_infers_first_class_relation_type() {
-        let env = elaborate_src(r#"const edges = Rel((1, "ok"))"#);
+        let env = elaborate_src(r#"const edges = Rel((1, "ok"));"#);
 
         let body = &env.consts.get("::edges").expect("edges const").body;
         let Ty::Relation(columns) = body.ty() else {
@@ -4800,12 +5032,12 @@ scene selected {
     #[test]
     fn relation_field_infers_store_backed_field_relation_type() {
         let env = elaborate_src(
-            "enum Status = Pending | Paid\n\
-             entity Order { status: Status = @Pending }\n\
-             verify status_relation {\n\
-               assume { store orders: Order[0..2] }\n\
-               assert Rel::field(orders, Order::status) == Rel::field(orders, Order::status)\n\
-             }",
+            r"enum Status = Pending | Paid;
+entity Order { status: Status = @Pending; }
+verify status_relation {
+assume { store orders: Order[0..2]; }
+assert Rel::field(orders, Order::status) == Rel::field(orders, Order::status);
+}",
         );
 
         assert!(
@@ -4833,13 +5065,13 @@ scene selected {
     #[test]
     fn relation_field_rejects_store_entity_mismatch() {
         let (_result, errors) = elaborate_all(
-            "enum Status = Pending | Paid\n\
-             entity Order { status: Status = @Pending }\n\
-             entity Customer { status: Status = @Pending }\n\
-             verify status_relation {\n\
-               assume { store customers: Customer[0..2] }\n\
-               assert Rel::field(customers, Order::status) == Rel::field(customers, Order::status)\n\
-             }",
+            r"enum Status = Pending | Paid;
+entity Order { status: Status = @Pending; }
+entity Customer { status: Status = @Pending; }
+verify status_relation {
+assume { store customers: Customer[0..2]; }
+assert Rel::field(customers, Order::status) == Rel::field(customers, Order::status);
+}",
         );
 
         assert!(
@@ -4852,7 +5084,8 @@ scene selected {
 
     #[test]
     fn relation_pipe_supports_qualified_associated_call() {
-        let env = elaborate_src(r#"const joined = Set((1, true)) |> Rel::join(Set((true, "ok")))"#);
+        let env =
+            elaborate_src(r#"const joined = Set((1, true)) |> Rel::join(Set((true, "ok")));"#);
 
         let body = &env.consts.get("::joined").expect("joined const").body;
         let EExpr::QualCall(ty, namespace, name, args, _) = body else {
@@ -4872,7 +5105,7 @@ scene selected {
 
     #[test]
     fn relation_namespace_transpose_infers_swapped_tuple_set_type() {
-        let env = elaborate_src(r#"const flipped = Rel::transpose(Set((1, "ok")))"#);
+        let env = elaborate_src(r#"const flipped = Rel::transpose(Set((1, "ok")));"#);
 
         let body = &env.consts.get("::flipped").expect("flipped const").body;
         let EExpr::QualCall(ty, namespace, name, _, _) = body else {
@@ -4891,7 +5124,7 @@ scene selected {
 
     #[test]
     fn relation_closure_reports_non_homogeneous_binary_relation() {
-        let (_result, errors) = elaborate_all(r#"const bad = Rel::closure(Set((1, "ok")))"#);
+        let (_result, errors) = elaborate_all(r#"const bad = Rel::closure(Set((1, "ok")));"#);
 
         assert!(
             errors.iter().any(|error| error
@@ -4903,7 +5136,7 @@ scene selected {
 
     #[test]
     fn relation_product_builds_tuple_relation_from_unary_relations() {
-        let env = elaborate_src(r#"const pairs = Rel::product(Set(1), Set("ok"))"#);
+        let env = elaborate_src(r#"const pairs = Rel::product(Set(1), Set("ok"));"#);
 
         let body = &env.consts.get("::pairs").expect("pairs const").body;
         let EExpr::QualCall(ty, namespace, name, _, _) = body else {
@@ -4922,7 +5155,7 @@ scene selected {
 
     #[test]
     fn relation_project_keeps_selected_tuple_columns() {
-        let env = elaborate_src(r#"const projected = Rel::project(Set((1, true, "ok")), 0, 2)"#);
+        let env = elaborate_src(r#"const projected = Rel::project(Set((1, true, "ok")), 0, 2);"#);
 
         let body = &env.consts.get("::projected").expect("projected const").body;
         let EExpr::QualCall(ty, namespace, name, _, _) = body else {
@@ -4942,7 +5175,7 @@ scene selected {
     #[test]
     fn relation_project_requires_qualified_associated_call() {
         let (_result, errors) =
-            elaborate_all(r#"const projected = project(Set((1, true, "ok")), 2)"#);
+            elaborate_all(r#"const projected = project(Set((1, true, "ok")), 2);"#);
 
         assert!(
             errors.iter().any(|error| error
@@ -4954,7 +5187,7 @@ scene selected {
 
     #[test]
     fn relation_cardinality_infers_int() {
-        let env = elaborate_src(r#"const relation_size = #Set((1, true))"#);
+        let env = elaborate_src(r"const relation_size = #Set((1, true));");
 
         let body = &env
             .consts

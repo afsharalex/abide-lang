@@ -26,17 +26,17 @@ fn cli_record_update_helpers_compose_in_scenes_without_losing_frames() {
     let source = r"struct Cell { value: int, retained: int }
 fn changed(c: Cell): Cell ensures result.value == 1 and result.retained == c.retained { c[value := 1] }
 entity Holder {
- identity id
- cell: Cell = Cell { value: 0, retained: 7 }
- action change() { cell' = changed(cell) }
+ identity id;
+ cell: Cell = Cell { value: 0, retained: 7 };
+ action change() = { cell' = changed(cell); }
 }
 system Editing(holders: Store<Holder>) {
- command change() { choose h: Holder where true { h.change() } }
+ command change() = { choose h: Holder where true { h.change(); } }
 }
 scene edits_one_field {
- given { store holders: Holder[1] let editing = Editing { holders: holders } let h = one Holder in holders }
- when { editing.change() }
- then { assert h.cell.value == 1 and h.cell.retained == 7 }
+ given { store holders: Holder[1]; let editing = Editing { holders: holders }; let h = one Holder in holders; }
+ when { editing.change(); }
+ then { assert h.cell.value == 1 and h.cell.retained == 7; }
 }
 ";
     for solver in ["z3", "cvc5"] {

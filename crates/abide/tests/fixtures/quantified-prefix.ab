@@ -1,6 +1,6 @@
-module NaturalVM
+module NaturalVM;
 
-enum Instruction = Push { value: int } | Add | Sub | Pop | PrintTop | Halt
+enum Instruction = Push { value: int } | Add | Sub | Pop | PrintTop | Halt;
 struct State { code: Seq<Instruction>, pc: int, stack: Seq<int>, output: Seq<int>, stopped: bool, ok: bool }
 
 fn prefix(xs: Seq<int>, n: int): Seq<int>

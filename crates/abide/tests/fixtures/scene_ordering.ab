@@ -1,44 +1,44 @@
-module SceneOrdering
+module SceneOrdering;
 
 // Scene composition operator semantics
 
-enum Status = Pending | Confirmed | Shipped | Delivered | Cancelled
+enum Status = Pending | Confirmed | Shipped | Delivered | Cancelled;
 
 entity Order {
-  id: identity
-  status: Status = @Pending
+  id: identity;
+  status: Status = @Pending;
 
-  action confirm() requires status == @Pending { status' = @Confirmed }
-  action ship() requires status == @Confirmed { status' = @Shipped }
-  action deliver() requires status == @Shipped { status' = @Delivered }
-  action cancel() requires status == @Pending { status' = @Cancelled }
+  action confirm() when status == @Pending = { status' = @Confirmed; }
+  action ship() when status == @Confirmed = { status' = @Shipped; }
+  action deliver() when status == @Shipped = { status' = @Delivered; }
+  action cancel() when status == @Pending = { status' = @Cancelled; }
 }
 
 system Commerce(orders: Store<Order>) {
 
-  command create_order() { create Order {} }
+  command create_order() = { create Order {} }
 
-  command confirm_order(order_id: identity) {
+  command confirm_order(order_id: identity) = {
     choose o: Order where o.id == order_id and o.status == @Pending {
-      o.confirm()
+      o.confirm();
     }
   }
 
-  command ship_order(order_id: identity) {
+  command ship_order(order_id: identity) = {
     choose o: Order where o.id == order_id and o.status == @Confirmed {
-      o.ship()
+      o.ship();
     }
   }
 
-  command deliver_order(order_id: identity) {
+  command deliver_order(order_id: identity) = {
     choose o: Order where o.id == order_id and o.status == @Shipped {
-      o.deliver()
+      o.deliver();
     }
   }
 
-  command cancel_order(order_id: identity) {
+  command cancel_order(order_id: identity) = {
     choose o: Order where o.id == order_id and o.status == @Pending {
-      o.cancel()
+      o.cancel();
     }
   }
 }
@@ -47,17 +47,17 @@ system Commerce(orders: Store<Order>) {
 // confirm must happen before ship. Should PASS.
 scene confirm_then_ship {
   given {
-    store orders: Order[0..2]
-    let commerce = Commerce { orders: orders }
-    let o = one Order in orders where o.status == @Pending
+    store orders: Order[0..2];
+    let commerce = Commerce { orders: orders };
+    let o = one Order in orders where o.status == @Pending;
   }
   when {
-    let commerce_confirm_order = commerce.confirm_order(o.id)
-    let commerce_ship_order = commerce.ship_order(o.id)
-    assume commerce_confirm_order -> commerce_ship_order
+    let commerce_confirm_order = commerce.confirm_order(o.id);
+    let commerce_ship_order = commerce.ship_order(o.id);
+    assume commerce_confirm_order -> commerce_ship_order;
   }
   then {
-    assert o.status == @Shipped
+    assert o.status == @Shipped;
   }
 }
 
@@ -65,18 +65,18 @@ scene confirm_then_ship {
 // confirm -> ship -> deliver: 3 events in strict sequence. Should PASS.
 scene chain_ordering {
   given {
-    store orders: Order[0..2]
-    let commerce = Commerce { orders: orders }
-    let o = one Order in orders where o.status == @Pending
+    store orders: Order[0..2];
+    let commerce = Commerce { orders: orders };
+    let o = one Order in orders where o.status == @Pending;
   }
   when {
-    let commerce_confirm_order = commerce.confirm_order(o.id)
-    let commerce_ship_order = commerce.ship_order(o.id)
-    let commerce_deliver_order = commerce.deliver_order(o.id)
-    assume commerce_confirm_order -> commerce_ship_order -> commerce_deliver_order
+    let commerce_confirm_order = commerce.confirm_order(o.id);
+    let commerce_ship_order = commerce.ship_order(o.id);
+    let commerce_deliver_order = commerce.deliver_order(o.id);
+    assume commerce_confirm_order -> commerce_ship_order -> commerce_deliver_order;
   }
   then {
-    assert o.status == @Delivered
+    assert o.status == @Delivered;
   }
 }
 
@@ -85,17 +85,17 @@ scene chain_ordering {
 // Tests that ordering follows assume, not list position.
 scene reversed_list_order {
   given {
-    store orders: Order[0..2]
-    let commerce = Commerce { orders: orders }
-    let o = one Order in orders where o.status == @Pending
+    store orders: Order[0..2];
+    let commerce = Commerce { orders: orders };
+    let o = one Order in orders where o.status == @Pending;
   }
   when {
-    let commerce_ship_order = commerce.ship_order(o.id)
-    let commerce_confirm_order = commerce.confirm_order(o.id)
-    assume commerce_confirm_order -> commerce_ship_order
+    let commerce_ship_order = commerce.ship_order(o.id);
+    let commerce_confirm_order = commerce.confirm_order(o.id);
+    assume commerce_confirm_order -> commerce_ship_order;
   }
   then {
-    assert o.status == @Shipped
+    assert o.status == @Shipped;
   }
 }
 
@@ -103,17 +103,17 @@ scene reversed_list_order {
 // ship before confirm is impossible (ship requires Confirmed status).
 scene impossible_order {
   given {
-    store orders: Order[0..2]
-    let commerce = Commerce { orders: orders }
-    let o = one Order in orders where o.status == @Pending
+    store orders: Order[0..2];
+    let commerce = Commerce { orders: orders };
+    let o = one Order in orders where o.status == @Pending;
   }
   when {
-    let commerce_confirm_order = commerce.confirm_order(o.id)
-    let commerce_ship_order = commerce.ship_order(o.id)
-    assume commerce_ship_order -> commerce_confirm_order
+    let commerce_confirm_order = commerce.confirm_order(o.id);
+    let commerce_ship_order = commerce.ship_order(o.id);
+    assume commerce_ship_order -> commerce_confirm_order;
   }
   then {
-    assert o.status == @Shipped
+    assert o.status == @Shipped;
   }
 }
 
@@ -121,16 +121,16 @@ scene impossible_order {
 // Without ordering constraint, solver picks valid order.
 scene no_ordering {
   given {
-    store orders: Order[0..2]
-    let commerce = Commerce { orders: orders }
-    let o = one Order in orders where o.status == @Pending
+    store orders: Order[0..2];
+    let commerce = Commerce { orders: orders };
+    let o = one Order in orders where o.status == @Pending;
   }
   when {
-    commerce.confirm_order(o.id)
-    commerce.ship_order(o.id)
+    commerce.confirm_order(o.id);
+    commerce.ship_order(o.id);
   }
   then {
-    assert o.status == @Shipped
+    assert o.status == @Shipped;
   }
 }
 
@@ -138,50 +138,50 @@ scene no_ordering {
 // confirm (Order) and log (AuditLog) fire at the same step. Should PASS.
 // Same-action events must touch different entity types.
 
-enum LogKind = Info | Warning
+enum LogKind = Info | Warning;
 
 entity AuditLog {
-  kind: LogKind = @Info
-  action mark_warning() requires kind == @Info { kind' = @Warning }
+  kind: LogKind = @Info;
+  action mark_warning() when kind == @Info = { kind' = @Warning; }
 }
 
 system Audited(orders: Store<Order>, auditLogs: Store<AuditLog>) {
 
-  command confirm_order(order_id: identity) {
+  command confirm_order(order_id: identity) = {
     choose o: Order where o.id == order_id and o.status == @Pending {
-      o.confirm()
+      o.confirm();
     }
   }
 
-  command ship_order(order_id: identity) {
+  command ship_order(order_id: identity) = {
     choose o: Order where o.id == order_id and o.status == @Confirmed {
-      o.ship()
+      o.ship();
     }
   }
 
-  command log_action() {
+  command log_action() = {
     choose l: AuditLog where l.kind == @Info {
-      l.mark_warning()
+      l.mark_warning();
     }
   }
 }
 
 scene same_step_pair {
   given {
-    store orders: Order[0..2]
-    store auditLogs: AuditLog[0..2]
-    let audited = Audited { orders: orders, auditLogs: auditLogs }
-    let o = one Order in orders where o.status == @Pending
-    let l = one AuditLog in auditLogs where l.kind == @Info
+    store orders: Order[0..2];
+    store auditLogs: AuditLog[0..2];
+    let audited = Audited { orders: orders, auditLogs: auditLogs };
+    let o = one Order in orders where o.status == @Pending;
+    let l = one AuditLog in auditLogs where l.kind == @Info;
   }
   when {
-    let audited_confirm_order = audited.confirm_order(o.id)
-    let audited_log_action = audited.log_action()
-    assume audited_confirm_order & audited_log_action
+    let audited_confirm_order = audited.confirm_order(o.id);
+    let audited_log_action = audited.log_action();
+    assume audited_confirm_order & audited_log_action;
   }
   then {
-    assert o.status == @Confirmed
-    assert l.kind == @Warning
+    assert o.status == @Confirmed;
+    assert l.kind == @Warning;
   }
 }
 
@@ -189,20 +189,20 @@ scene same_step_pair {
 // (confirm & log) -> ship: the pair fires atomically, then ship.
 scene same_step_then_sequence {
   given {
-    store orders: Order[0..2]
-    store auditLogs: AuditLog[0..2]
-    let audited = Audited { orders: orders, auditLogs: auditLogs }
-    let o = one Order in orders where o.status == @Pending
-    let l = one AuditLog in auditLogs where l.kind == @Info
+    store orders: Order[0..2];
+    store auditLogs: AuditLog[0..2];
+    let audited = Audited { orders: orders, auditLogs: auditLogs };
+    let o = one Order in orders where o.status == @Pending;
+    let l = one AuditLog in auditLogs where l.kind == @Info;
   }
   when {
-    let audited_confirm_order = audited.confirm_order(o.id)
-    let audited_log_action = audited.log_action()
-    let audited_ship_order = audited.ship_order(o.id)
-    assume (audited_confirm_order & audited_log_action) -> audited_ship_order
+    let audited_confirm_order = audited.confirm_order(o.id);
+    let audited_log_action = audited.log_action();
+    let audited_ship_order = audited.ship_order(o.id);
+    assume (audited_confirm_order & audited_log_action) -> audited_ship_order;
   }
   then {
-    assert o.status == @Shipped
-    assert l.kind == @Warning
+    assert o.status == @Shipped;
+    assert l.kind == @Warning;
   }
 }

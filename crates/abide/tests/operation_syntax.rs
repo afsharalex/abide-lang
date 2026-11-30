@@ -1,0 +1,186 @@
+//! Acceptance controls for the clean-break operation syntax.
+use serde_json::Value;
+use std::process::Command;
+
+fn verify(source: &str) -> (Value, bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("operation_syntax.ab");
+    std::fs::write(&file, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("verify")
+        .arg(&file)
+        .args(["--solver", "z3", "--timeout", "5", "--report", "json"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    let report = std::fs::read_to_string(dir.path().join("operation_syntax.report.json"))
+        .unwrap_or_else(|_| panic!("{output:?}"));
+    (
+        serde_json::from_str(&report).unwrap(),
+        output.status.success(),
+    )
+}
+
+#[test]
+fn terminated_value_cannot_silently_satisfy_a_function_result_contract() {
+    let (report, success) = verify("fn answer(): int ensures result == 7 { 7; }");
+    assert!(
+        !success,
+        "discarded value was treated as a return: {report}"
+    );
+    assert!(
+        !report["diagnostics"].as_array().unwrap().is_empty(),
+        "{report}"
+    );
+    assert!(report["results"].as_array().unwrap().is_empty(), "{report}");
+}
+
+#[test]
+fn process_body_is_never_accepted_as_an_atomic_definition() {
+    let (report, success) = verify("system Runner { command tick() { } }");
+    assert!(
+        !success,
+        "process silently accepted by atomic-only route: {report}"
+    );
+    assert!(
+        report["diagnostics"].to_string().contains("process"),
+        "{report}"
+    );
+    assert!(report["results"].as_array().unwrap().is_empty(), "{report}");
+}
+
+#[test]
+fn explicit_function_return_and_value_tail_have_checked_results() {
+    for body in ["{ 7 }", "{ return 7; }"] {
+        let (report, success) = verify(&format!("fn answer(): int ensures result == 7 {body}"));
+        assert!(success, "{report}");
+        assert_eq!(
+            report["results"][0]["kind"], "fn_contract_proved",
+            "{report}"
+        );
+        let (report, success) = verify(&format!("fn answer(): int ensures result == 8 {body}"));
+        assert!(!success, "false postcondition: {report}");
+        assert_eq!(
+            report["results"][0]["kind"], "fn_contract_failed",
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn atomic_swap_preserves_its_common_prestate_and_negative_control() {
+    let source = r"
+        entity Cell {
+            x: int = 1;
+            y: int = 2;
+            action swap() when x != y = { x' = y; y' = x; }
+        }
+        system Pair(cells: Store<Cell>) {
+            command swap() = { choose c: Cell where true { c.swap(); } }
+        }
+        scene swapped {
+            given { store cells: Cell[1]; let runner = Pair { cells: cells }; let p = one Cell in cells; }
+            when { runner.swap(); }
+            then { assert p.x == 2 and p.y == 1; }
+        }
+    ";
+    let (report, success) = verify(source);
+    assert!(success, "{report}");
+    assert_eq!(report["results"][0]["kind"], "scene_pass", "{report}");
+    let (report, success) = verify(&source.replace("p.y == 1", "p.y == 2"));
+    assert!(
+        !success,
+        "sequential-update mutation was accepted: {report}"
+    );
+    assert_eq!(report["results"][0]["kind"], "scene_fail", "{report}");
+    let (report, success) = verify(&source.replace("= { x'", "{ x'"));
+    assert!(!success, "process collapsed into an atomic swap: {report}");
+    assert!(
+        report["diagnostics"].to_string().contains("process"),
+        "{report}"
+    );
+    assert!(report["results"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn operation_requires_never_silently_disables_a_bad_call() {
+    let (report, success) = verify("system S { command go() requires false = {} } scene invocation { given { let s = S {}; } when { s.go(); } then { assert true; } }");
+    assert!(!success, "{report}");
+    assert!(
+        report["diagnostics"]
+            .to_string()
+            .contains("caller contracts"),
+        "{report}"
+    );
+    assert!(report["results"].as_array().unwrap().is_empty(), "{report}");
+}
+
+#[test]
+fn repeated_bodyless_command_cannot_erase_a_caller_contract() {
+    let source = "entity Cell { done: bool = false; action finish() = { done' = true; } } system S(cells: Store<Cell>) { command go() = { choose c: Cell where true { c.finish(); } } command go() requires false; } scene invocation { given { store cells: Cell[1]; let s = S { cells: cells }; let c = one Cell in cells; } when { s.go(); } then { assert c.done; } }";
+    let (report, success) = verify(source);
+    assert!(
+        !success,
+        "caller contract disappeared during merging: {report}"
+    );
+    assert!(
+        report["diagnostics"]
+            .to_string()
+            .contains("caller contracts"),
+        "{report}"
+    );
+    assert!(report["results"].as_array().unwrap().is_empty(), "{report}");
+    let (report, success) = verify(&source.replace(" command go() requires false;", ""));
+    assert!(success, "{report}");
+    assert_eq!(report["results"][0]["kind"], "scene_pass", "{report}");
+}
+
+#[test]
+fn discarded_branch_results_preserve_assignments_and_checked_postconditions() {
+    let source = r"
+        fn choose_value(flag: bool): int
+            ensures flag implies result == 1
+            ensures (not flag) implies result == 0
+        {
+            var x = 0;
+            if flag { x = 1; } else { 0 }
+            x
+        }
+    ";
+    let (report, success) = verify(source);
+    assert!(
+        success,
+        "statement branches must discard values without losing effects: {report}"
+    );
+    assert_eq!(
+        report["results"][0]["kind"], "fn_contract_proved",
+        "{report}"
+    );
+    let (report, success) = verify(&source.replace("x = 1;", "x = 2;"));
+    assert!(
+        !success,
+        "changed assignment must violate the contract: {report}"
+    );
+    assert_eq!(
+        report["results"][0]["kind"], "fn_contract_failed",
+        "{report}"
+    );
+}
+
+#[test]
+fn empty_and_statement_only_functions_cannot_fabricate_boolean_results() {
+    for body in ["{}", "{ while false invariant true decreases 0 {} }"] {
+        let (report, success) = verify(&format!(
+            "fn fabricated(): bool ensures result == true {body}"
+        ));
+        assert!(
+            !success,
+            "statement-only body fabricated a result: {report}"
+        );
+        assert!(
+            !report["diagnostics"].as_array().unwrap().is_empty(),
+            "{report}"
+        );
+        assert!(report["results"].as_array().unwrap().is_empty(), "{report}");
+    }
+}

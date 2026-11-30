@@ -2283,6 +2283,17 @@ fn verify_all_inner(
     event_sink: &mut dyn FnMut(&VerificationStreamEvent),
     streaming: bool,
 ) -> Vec<VerificationResult> {
+    if let Err(hint) = ir.require_atomic_operations() {
+        let result = VerificationResult::Unprovable {
+            name: "operation capabilities".to_owned(),
+            hint,
+            span: None,
+            file: None,
+        };
+        emit_stream_result(event_sink, &result);
+        return vec![result];
+    }
+
     if let Some(result) = selected_target_error(ir, config) {
         emit_stream_result(event_sink, &result);
         return vec![result];

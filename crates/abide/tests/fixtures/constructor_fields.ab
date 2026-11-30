@@ -1,8 +1,8 @@
-module ConstructorFields
+module ConstructorFields;
 
 // Constructor field destructuring tests
 
-enum Shape = Circle { radius: int } | Rect { w: int, h: int }
+enum Shape = Circle { radius: int } | Rect { w: int, h: int };
 
 // --- Single-field destructuring ---
 
@@ -45,7 +45,7 @@ fn always_42(s: Shape): int
 
 // --- Mixed fieldless and field-bearing constructors ---
 
-enum Option = None | Some { value: int }
+enum Option = None | Some { value: int };
 
 fn get_or_default(o: Option, d: int): int
   ensures match o {

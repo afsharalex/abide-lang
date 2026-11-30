@@ -1,33 +1,33 @@
-module SchedulerChecks
-include "../src/project.ab"
-use SchedulerDomain::*
-use SchedulerServices::*
+module SchedulerChecks;
+include "../src/project.ab";
+use SchedulerDomain::*;
+use SchedulerServices::*;
 
 // Explicitly nonempty, fixed populations. All commands of all bound systems
 // interleave, including retries and cancellation. No fairness assumption.
 verify ownership_and_accounting [depth: 6] {
   assume {
-    store jobs: Job[2]
-    store workers: Worker[2]
-    let admission = Admission { jobs: jobs }
-    let scheduler = Scheduler { jobs: jobs, workers: workers }
-    let control = Control { jobs: jobs }
+    store jobs: Job[2];
+    store workers: Worker[2];
+    let admission = Admission { jobs: jobs };
+    let scheduler = Scheduler { jobs: jobs, workers: workers };
+    let control = Control { jobs: jobs };
   }
-  assert always all j: Job | balanced(j)
-  assert always all j: Job | j.available >= 0.0 and j.held >= 0.0 and j.spent >= 0.0
-  assert always all j: Job | j.attempts >= 0 and j.attempts <= 2
-  assert always all j: Job | j.status == @Running implies j.authorization == "approved"
-  assert always all j: Job | j.status == @Running implies j.held == j.cost
-  assert always all j: Job | j.status != @Running implies j.held == 0.0
-  assert always all j: Job | j.status == @Succeeded implies j.spent == j.cost
-  assert always all w: Worker | w.used >= 0 and w.used <= w.capacity
-  assert always all w: Worker | w.status == @Idle implies w.used == 0
+  assert always all j: Job | balanced(j);
+  assert always all j: Job | j.available >= 0.0 and j.held >= 0.0 and j.spent >= 0.0;
+  assert always all j: Job | j.attempts >= 0 and j.attempts <= 2;
+  assert always all j: Job | j.status == @Running implies j.authorization == "approved";
+  assert always all j: Job | j.status == @Running implies j.held == j.cost;
+  assert always all j: Job | j.status != @Running implies j.held == 0.0;
+  assert always all j: Job | j.status == @Succeeded implies j.spent == j.cost;
+  assert always all w: Worker | w.used >= 0 and w.used <= w.capacity;
+  assert always all w: Worker | w.status == @Idle implies w.used == 0;
   assert always all j: Job | j.status == @Running implies
-    some w: Worker | w.id == j.worker and w.status == @Busy and w.job == j.id and w.used == j.units
+    some w: Worker | w.id == j.worker and w.status == @Busy and w.job == j.id and w.used == j.units;
   assert always all w: Worker | w.status == @Busy implies
-    some j: Job | j.id == w.job and j.status == @Running and j.worker == w.id
+    some j: Job | j.id == w.job and j.status == @Running and j.worker == w.id;
   assert always all a: Job | all b: Job |
-    a.id == b.id or a.status != @Running or b.status != @Running or a.worker != b.worker
-  assert always all j: Job | j.status == @Succeeded implies always (j.status == @Succeeded)
-  assert always all j: Job | j.status == @Cancelled implies always (j.status == @Cancelled)
+    a.id == b.id or a.status != @Running or b.status != @Running or a.worker != b.worker;
+  assert always all j: Job | j.status == @Succeeded implies always (j.status == @Succeeded);
+  assert always all j: Job | j.status == @Cancelled implies always (j.status == @Cancelled);
 }

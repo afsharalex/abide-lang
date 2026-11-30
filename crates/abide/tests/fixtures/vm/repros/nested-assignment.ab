@@ -1,6 +1,6 @@
-module NestedAssignment
+module NestedAssignment;
 entity Counter {
-  id: identity
-  x: int = 0
-  action increment() { if x >= 0 { x' = x + 1 } }
+  id: identity;
+  x: int = 0;
+  action increment() = { if x >= 0 { x' = x + 1; } }
 }

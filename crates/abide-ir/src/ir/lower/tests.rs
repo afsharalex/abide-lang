@@ -336,6 +336,9 @@ fn lower_interface_strips_refinement_types_from_signature_params() {
     let interface = E::EInterface {
         name: "Gateway".to_owned(),
         commands: vec![E::ECommand {
+            guards: Vec::new(),
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "authorize".to_owned(),
             params: vec![("amount".to_owned(), positive_int_refinement_ty())],
             return_type: Some(E::Ty::Builtin(E::BuiltinTy::Bool)),
@@ -494,10 +497,12 @@ fn lower_action_strips_refinement_params_and_adds_guard() {
     let vi = VariantInfo::new();
     let ctx = LowerCtx::new(&vi, std::collections::HashSet::new());
     let action = E::EAction {
+        body_kind: abide_core::operation::OperationBodyKind::Atomic,
+        preconditions: Vec::new(),
         name: "charge".to_owned(),
         refs: vec![],
         params: vec![("amount".to_owned(), positive_int_refinement_ty())],
-        requires: vec![],
+        guards: vec![],
         ensures: vec![],
         body: vec![],
         span: None,
@@ -649,15 +654,20 @@ fn lower_system_preserves_composed_entities_and_scoped_names() {
         },
     ];
     storefront.commands = vec![E::ECommand {
+        guards: Vec::new(),
+        body_kind: abide_core::operation::OperationBodyKind::Atomic,
+        preconditions: Vec::new(),
         name: "checkout".to_owned(),
         params: vec![("amount".to_owned(), positive_int_refinement_ty())],
         return_type: Some(E::Ty::Builtin(E::BuiltinTy::Bool)),
         span: None,
     }];
     storefront.actions = vec![E::ESystemAction {
+        body_kind: abide_core::operation::OperationBodyKind::Atomic,
+        preconditions: Vec::new(),
         name: "checkout".to_owned(),
         params: vec![("amount".to_owned(), positive_int_refinement_ty())],
-        requires: vec![bool_var("can_ship")],
+        guards: vec![bool_var("can_ship")],
         body: vec![E::EEventAction::Expr(bool_var("internal_ok"))],
         return_expr: Some(bool_var("can_ship")),
         span: None,
@@ -753,12 +763,18 @@ fn lower_extern_preserves_may_params_and_local_fairness_assumptions() {
         implements: None,
         commands: vec![
             E::ECommand {
+                guards: Vec::new(),
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "authorize".to_owned(),
                 params: vec![("amount".to_owned(), E::Ty::Builtin(E::BuiltinTy::Int))],
                 return_type: Some(E::Ty::Builtin(E::BuiltinTy::Bool)),
                 span: None,
             },
             E::ECommand {
+                guards: Vec::new(),
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "settle".to_owned(),
                 params: vec![],
                 return_type: None,
@@ -829,6 +845,9 @@ fn lower_program_proc_synthesizes_refined_params_and_outcome_actions() {
     let aliases = std::collections::HashMap::new();
     let mut gateway = empty_system("Gateway");
     gateway.commands = vec![E::ECommand {
+        guards: Vec::new(),
+        body_kind: abide_core::operation::OperationBodyKind::Atomic,
+        preconditions: Vec::new(),
         name: "authorize".to_owned(),
         params: vec![("amount".to_owned(), E::Ty::Builtin(E::BuiltinTy::Int))],
         return_type: Some(E::Ty::Enum(
@@ -961,6 +980,9 @@ fn lower_program_preserves_interface_metadata_and_implementors() {
     er.interfaces.push(E::EInterface {
         name: "PaymentProcessor".to_owned(),
         commands: vec![E::ECommand {
+            guards: Vec::new(),
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "authorize".to_owned(),
             params: vec![("amount".to_owned(), E::Ty::Builtin(E::BuiltinTy::Int))],
             return_type: Some(E::Ty::Builtin(E::BuiltinTy::String)),
@@ -992,6 +1014,9 @@ fn lower_program_preserves_interface_metadata_and_implementors() {
         name: "StripeGateway".to_owned(),
         implements: Some("PaymentProcessor".to_owned()),
         commands: vec![E::ECommand {
+            guards: Vec::new(),
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "authorize".to_owned(),
             params: vec![("amount".to_owned(), E::Ty::Builtin(E::BuiltinTy::Int))],
             return_type: Some(E::Ty::Builtin(E::BuiltinTy::String)),
@@ -1039,12 +1064,18 @@ fn lower_extern_reports_multi_segment_fairness_instead_of_dropping_it() {
         implements: None,
         commands: vec![
             E::ECommand {
+                guards: Vec::new(),
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "authorize".to_owned(),
                 params: vec![],
                 return_type: None,
                 span: None,
             },
             E::ECommand {
+                guards: Vec::new(),
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "settle".to_owned(),
                 params: vec![],
                 return_type: None,
@@ -1866,4 +1897,49 @@ fn lower_create_preserves_explicit_target_store() {
     );
     let json = serde_json::to_value(lowered).unwrap();
     assert_eq!(json["store"], "target");
+}
+
+#[test]
+fn operation_metadata_survives_elaboration_and_lowering_without_becoming_guards() {
+    use abide_core::operation::OperationBodyKind;
+    for (body, kind) in [
+        ("= { value' = 1; }", OperationBodyKind::Atomic),
+        ("{ value' = 1; }", OperationBodyKind::Process),
+    ] {
+        let source = format!("entity Item {{ value: int; action put() when true requires false {body} }} system S {{ value: int; command put() when true requires false {body} }} interface I {{ command put() requires false; }}");
+        let ast = abide_syntax::parse::parse_string(&source).unwrap();
+        let (typed, errors) = abide_sema::elab::elaborate(&ast);
+        assert!(
+            !errors.is_empty(),
+            "unsupported contracts/processes must reject"
+        );
+        assert_eq!(typed.entities[0].actions[0].body_kind, kind);
+        assert_eq!(typed.entities[0].actions[0].guards.len(), 1);
+        assert_eq!(typed.entities[0].actions[0].preconditions.len(), 1);
+        let (ir, errors) = super::lower(&typed);
+        assert!(
+            errors.has_errors(),
+            "unchecked typed AST must not bypass capability checking"
+        );
+        let action = &ir.entities[0].transitions[0];
+        assert_eq!(action.body_kind, kind);
+        assert!(matches!(
+            action.guard,
+            IRExpr::Lit {
+                value: LitVal::Bool { value: true },
+                ..
+            }
+        ));
+        assert!(matches!(
+            action.preconditions.as_slice(),
+            [IRExpr::Lit {
+                value: LitVal::Bool { value: false },
+                ..
+            }]
+        ));
+        assert_eq!(ir.systems[0].actions[0].body_kind, kind);
+        assert_eq!(ir.systems[0].commands[0].body_kind, kind);
+        assert_eq!(ir.systems[0].actions[0].preconditions.len(), 1);
+        assert_eq!(ir.interfaces[0].commands[0].preconditions.len(), 1);
+    }
 }

@@ -428,7 +428,7 @@ pub(super) fn check_system(env: &Env, system: &ESystem) -> Vec<ElabError> {
             if !super::is_bool_expr(req) {
                 errors.push(ElabError::with_span(
                     ErrorKind::TypeMismatch,
-                    crate::messages::MSG_REQUIRES_SHOULD_BE_BOOL,
+                    crate::messages::MSG_WHEN_SHOULD_BE_BOOL,
                     &proc_ctx,
                     span,
                 ));
@@ -739,6 +739,18 @@ fn check_interface_conformance(
             .find(|cmd| cmd.name == iface_cmd.name)
         {
             Some(implemented_cmd) => {
+                if implemented_cmd.body_kind != iface_cmd.body_kind {
+                    let mut error = ElabError::new(
+                        ErrorKind::TypeMismatch,
+                        format!(
+                            "command `{}` has a different operation category from its interface",
+                            implemented_cmd.name
+                        ),
+                        target.decl_name,
+                    );
+                    error.span = implemented_cmd.span;
+                    errors.push(error);
+                }
                 if implemented_cmd.params.len() != iface_cmd.params.len() {
                     errors.push(ElabError::with_span(
                         ErrorKind::ParamMismatch,
@@ -1550,6 +1562,9 @@ mod tests {
 
     fn command(name: &str, return_type: Option<Ty>) -> ECommand {
         ECommand {
+            guards: Vec::new(),
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: name.to_owned(),
             params: vec![("amount".to_owned(), ty_int())],
             return_type,
@@ -1601,6 +1616,9 @@ mod tests {
             store_params: vec![],
             scopes: vec![],
             commands: vec![ECommand {
+                guards: Vec::new(),
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: name.to_string(),
                 params: vec![],
                 return_type,
@@ -1669,9 +1687,11 @@ mod tests {
 
     fn system_action(name: &str, return_expr: Option<EExpr>) -> ESystemAction {
         ESystemAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: name.to_string(),
             params: vec![],
-            requires: vec![],
+            guards: vec![],
             body: vec![],
             return_expr,
             span: Some(crate::span::Span { start: 7, end: 8 }),
@@ -2024,7 +2044,7 @@ mod tests {
         let errors = check_system(&env, &system);
         assert!(errors
             .iter()
-            .any(|error| error.message == crate::messages::MSG_REQUIRES_SHOULD_BE_BOOL));
+            .any(|error| error.message == crate::messages::MSG_WHEN_SHOULD_BE_BOOL));
 
         let mut valid_proc = proc_with_node("noop");
         valid_proc.requires = Some(EExpr::Lit(
@@ -2037,7 +2057,7 @@ mod tests {
         assert!(
             !errors
                 .iter()
-                .any(|error| error.message == crate::messages::MSG_REQUIRES_SHOULD_BE_BOOL),
+                .any(|error| error.message == crate::messages::MSG_WHEN_SHOULD_BE_BOOL),
             "bool proc requires should not produce requires-type diagnostics"
         );
         assert!(

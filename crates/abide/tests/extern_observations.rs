@@ -121,7 +121,7 @@ fn assert_repeated_call_rejected(source: &str) {
 #[test]
 fn repeated_extern_call_through_ordinary_command_is_rejected() {
     let source = SOURCE
-        .replace("system Client", "system Relay { dep Gateway command forward(code: int) { Gateway::first(code) } }\nsystem Client")
+        .replace("system Client", "system Relay { dep Gateway; command forward(code: int) = { Gateway::first(code); } }\nsystem Client")
         .replace("    Gateway::first(1)", "    Relay::forward(1)")
         .replace("    Gateway::second(2)", "    Relay::forward(2)");
     assert_repeated_call_rejected(&source);
@@ -134,7 +134,7 @@ fn repeated_extern_call_with_bound_result_is_rejected() {
             "command first(code: int)",
             "command first(code: int) -> bool",
         )
-        .replace("may first {}", "may first { return true return false }")
+        .replace("may first {}", "may first { return true; return false; }")
         .replace(
             "    Gateway::second(2)",
             "    let result = Gateway::first(2)",
@@ -145,18 +145,18 @@ fn repeated_extern_call_with_bound_result_is_rejected() {
 #[test]
 fn repeated_extern_call_from_choose_or_for_is_rejected() {
     for body in [
-        "choose request: Request where true { Gateway::first(1) Gateway::first(2) }",
-        "for request: Request { Gateway::first(request.value) }",
+        "choose request: Request where true { Gateway::first(1); Gateway::first(2); }",
+        "for request: Request { Gateway::first(request.value); }",
     ] {
         let source = SOURCE
             .replace(
                 "system Client {",
-                "entity Request { value: int = 1 }\nsystem Client(requests: Store<Request>[2]) {",
+                "entity Request { value: int = 1; }\nsystem Client(requests: Store<Request>[2]) {",
             )
-            .replace("    Gateway::first(1)\n    Gateway::second(2)", body)
+            .replace("    Gateway::first(1);\n    Gateway::second(2);", body)
             .replace(
                 "let client = Client {}",
-                "store requests: Request[2] let client = Client { requests: requests }",
+                "store requests: Request[2]; let client = Client { requests: requests }",
             );
         assert_repeated_call_rejected(&source);
     }
@@ -175,10 +175,7 @@ fn extern_parameter_names_do_not_change_reachability_or_observations() {
 #[test]
 fn extern_parameter_does_not_alias_its_callers_parameter() {
     let source = SOURCE
-        .replace(
-            "command work()",
-            "command work(code: int) requires code == 0",
-        )
+        .replace("command work()", "command work(code: int) when code == 0")
         .replace("    Gateway::first(1)", "    Gateway::first(code + 1)");
     assert_reachable_and_observed(&source);
 }
@@ -186,13 +183,13 @@ fn extern_parameter_does_not_alias_its_callers_parameter() {
 #[test]
 fn extern_parameter_names_are_distinct_across_systems() {
     let source = SOURCE
-        .replace("  command second(code: int)\n", "")
+        .replace("  command second(code: int);\n", "")
         .replace("  may second {}\n", "")
         .replace(
             "system Client",
-            "extern Other { command first(code: int) may first {} }\nsystem Client",
+            "extern Other { command first(code: int); may first {} }\nsystem Client",
         )
-        .replace("dep Gateway", "dep Gateway\n  dep Other")
+        .replace("dep Gateway", "dep Gateway;\n  dep Other")
         .replace("Gateway::second", "Other::first");
     assert_reachable_and_observed(&source);
 }
@@ -202,15 +199,15 @@ fn extern_parameter_from_choose_preserves_selected_value() {
     let source = SOURCE
         .replace(
             "system Client {",
-            "entity Request { value: int = 1 }\nsystem Client(requests: Store<Request>[1]) {",
+            "entity Request { value: int = 1; }\nsystem Client(requests: Store<Request>[1]) {",
         )
         .replace(
-            "    Gateway::first(1)",
-            "    choose request: Request where true { Gateway::first(request.value) }",
+            "    Gateway::first(1);",
+            "    choose request: Request where true { Gateway::first(request.value); }",
         )
         .replace(
             "let client = Client {}",
-            "store requests: Request[1] let client = Client { requests: requests }",
+            "store requests: Request[1]; let client = Client { requests: requests }",
         );
     assert_reachable_and_observed(&source);
     // Chosen slots and may outcomes are alternatives, not repeat invocations.
@@ -222,7 +219,7 @@ fn extern_parameter_from_choose_preserves_selected_value() {
                 "command first(code: int)",
                 "command first(code: int) -> bool",
             )
-            .replace("may first {}", "may first { return true return false }"),
+            .replace("may first {}", "may first { return true; return false; }"),
         2,
     );
     // A for block with capacity one also makes at most one observation.
@@ -238,6 +235,6 @@ fn extern_call_preserves_multiple_may_outcomes() {
             "command first(code: int)",
             "command first(code: int) -> bool",
         )
-        .replace("may first {}", "may first { return true return false }");
+        .replace("may first {}", "may first { return true; return false; }");
     assert_reachable_and_observed(&source);
 }

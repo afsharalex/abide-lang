@@ -309,6 +309,17 @@ pub(crate) fn walk_env_exprs(env: &Env, visit: &mut impl FnMut(&EExpr)) {
             }
         }
     }
+    for command in env
+        .systems
+        .values()
+        .flat_map(|s| &s.commands)
+        .chain(env.interfaces.values().flat_map(|i| &i.commands))
+        .chain(env.externs.values().flat_map(|e| &e.commands))
+    {
+        for expr in command.guards.iter().chain(&command.preconditions) {
+            walk_expr(expr, visit);
+        }
+    }
     for entity in env.entities.values() {
         for field in &entity.fields {
             if let Some(default) = &field.default {
@@ -316,7 +327,7 @@ pub(crate) fn walk_env_exprs(env: &Env, visit: &mut impl FnMut(&EExpr)) {
             }
         }
         for action in &entity.actions {
-            for req in &action.requires {
+            for req in action.guards.iter().chain(&action.preconditions) {
                 walk_expr(req, visit);
             }
             for ens in &action.ensures {
@@ -340,7 +351,7 @@ pub(crate) fn walk_env_exprs(env: &Env, visit: &mut impl FnMut(&EExpr)) {
             }
         }
         for action in &system.actions {
-            for req in &action.requires {
+            for req in action.guards.iter().chain(&action.preconditions) {
                 walk_expr(req, visit);
             }
             for body_item in &action.body {
@@ -594,6 +605,17 @@ pub(super) fn validate_set_comprehension_sources(env: &mut Env) {
     for c in env.consts.values() {
         validate_set_comprehension_expr(&c.body, &mut errors);
     }
+    for command in env
+        .systems
+        .values()
+        .flat_map(|s| &s.commands)
+        .chain(env.interfaces.values().flat_map(|i| &i.commands))
+        .chain(env.externs.values().flat_map(|e| &e.commands))
+    {
+        for expr in command.guards.iter().chain(&command.preconditions) {
+            validate_set_comprehension_expr(expr, &mut errors);
+        }
+    }
     for entity in env.entities.values() {
         for field in &entity.fields {
             if let Some(default) = &field.default {
@@ -601,7 +623,7 @@ pub(super) fn validate_set_comprehension_sources(env: &mut Env) {
             }
         }
         for action in &entity.actions {
-            for req in &action.requires {
+            for req in action.guards.iter().chain(&action.preconditions) {
                 validate_set_comprehension_expr(req, &mut errors);
             }
             for ens in &action.ensures {
@@ -625,7 +647,7 @@ pub(super) fn validate_set_comprehension_sources(env: &mut Env) {
             }
         }
         for action in &system.actions {
-            for req in &action.requires {
+            for req in action.guards.iter().chain(&action.preconditions) {
                 validate_set_comprehension_expr(req, &mut errors);
             }
             for item in &action.body {
@@ -919,6 +941,17 @@ pub(super) fn validate_remaining_type_params(env: &mut Env) {
     let mut bad_params: Vec<(String, Vec<Ty>)> = Vec::new();
 
     // ── Entities ────────────────────────────────────────────────────
+    for command in env
+        .systems
+        .values()
+        .flat_map(|s| &s.commands)
+        .chain(env.interfaces.values().flat_map(|i| &i.commands))
+        .chain(env.externs.values().flat_map(|e| &e.commands))
+    {
+        for expr in command.guards.iter().chain(&command.preconditions) {
+            collect_ty_params_in_expr(expr, &mut bad_params);
+        }
+    }
     for entity in env.entities.values() {
         for action in &entity.actions {
             for (_, t) in &action.refs {
@@ -927,7 +960,7 @@ pub(super) fn validate_remaining_type_params(env: &mut Env) {
             for (_, t) in &action.params {
                 super::collect_all_param_uses(t, &mut bad_params);
             }
-            for e in &action.requires {
+            for e in action.guards.iter().chain(&action.preconditions) {
                 collect_ty_params_in_expr(e, &mut bad_params);
             }
             for e in &action.ensures {
@@ -942,7 +975,7 @@ pub(super) fn validate_remaining_type_params(env: &mut Env) {
     // ── Systems ─────────────────────────────────────────────────────
     for system in env.systems.values() {
         for step in &system.actions {
-            for req in &step.requires {
+            for req in step.guards.iter().chain(&step.preconditions) {
                 collect_ty_params_in_expr(req, &mut bad_params);
             }
             for item in &step.body {
@@ -1643,9 +1676,11 @@ mod tests {
             scopes: vec![],
             commands: vec![],
             actions: vec![ESystemAction {
+                body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                preconditions: Vec::new(),
                 name: "step".to_owned(),
                 params: vec![],
-                requires: vec![],
+                guards: vec![],
                 body,
                 return_expr: None,
                 span: None,
@@ -1831,6 +1866,9 @@ mod tests {
                 name: "Gateway".to_owned(),
                 implements: None,
                 commands: vec![ECommand {
+                    guards: Vec::new(),
+                    body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                    preconditions: Vec::new(),
                     name: "authorize".to_owned(),
                     params: vec![("amount".to_owned(), int_ty())],
                     return_type: None,
@@ -1847,6 +1885,9 @@ mod tests {
                 name: "Commerce::Gateway".to_owned(),
                 implements: None,
                 commands: vec![ECommand {
+                    guards: Vec::new(),
+                    body_kind: abide_core::operation::OperationBodyKind::Atomic,
+                    preconditions: Vec::new(),
                     name: "authorize".to_owned(),
                     params: vec![],
                     return_type: None,

@@ -4,14 +4,14 @@ fn source(filter: &str, update: &str) -> String {
     format!(
         r"
 entity Counter {{
-  zero: int = 0
-  value: int = 0
-  action tick() {{ value' = {update} }}
+  zero: int = 0;
+  value: int = 0;
+  action tick() = {{ value' = {update}; }}
 }}
 system Demo(counters: Store<Counter>) {{
-  ready: bool = false
-  command initialize() requires not ready {{ create Counter {{}} ready' = true }}
-  command step() requires ready {{ choose c: Counter where {filter} {{ c.tick() }} }}
+  ready: bool = false;
+  command initialize() when not ready = {{ create Counter {{}} ready' = true; }}
+  command step() when ready = {{ choose c: Counter where {filter} {{ c.tick(); }} }}
 }}
 "
     )

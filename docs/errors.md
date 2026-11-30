@@ -11,8 +11,8 @@ These errors are detected during semantic analysis (after parsing).
 Two declarations with the same name exist in the same scope.
 
 ```abide
-enum Status = Active | Inactive
-enum Status = Open | Closed       // error[E001]: duplicate declaration 'Status'
+enum Status = Active | Inactive;
+enum Status = Open | Closed;       // error[E001]: duplicate declaration 'Status'
 ```
 
 **Fix:** Rename one of the declarations, or if they are in different modules, use qualified names (`Module::Name`) to disambiguate.
@@ -25,7 +25,7 @@ A name was referenced that does not exist in the current scope.
 
 ```abide
 entity Order {
-  status: OrderState = @Pending   // error[E002]: unresolved name 'OrderState'
+  status: OrderState = @Pending;   // error[E002]: unresolved name 'OrderState'
 }
 ```
 
@@ -39,10 +39,10 @@ An expression has a type that does not match what was expected.
 
 ```abide
 entity Order {
-  status: OrderStatus = @Pending
+  status: OrderStatus = @Pending;
 
-  action confirm() requires 42 {   // error[E003]: requires expression should be bool
-    status' = @Confirmed
+  action confirm() when 42 = {   // error[E003]: when expression should be bool
+    status' = @Confirmed;
   }
 }
 ```
@@ -57,10 +57,10 @@ A primed variable (`x'`) was used outside an action body, or on a name that is n
 
 ```abide
 entity Order {
-  status: OrderStatus = @Pending
+  status: OrderStatus = @Pending;
 
-  action confirm() requires status == @Pending {
-    unknown_field' = @Confirmed   // error[E004]: 'unknown_field' is not a field of Order
+  action confirm() when status == @Pending = {
+    unknown_field' = @Confirmed;   // error[E004]: 'unknown_field' is not a field of Order
   }
 }
 ```
@@ -74,7 +74,7 @@ entity Order {
 A definition refers to itself (directly or transitively), creating an infinite loop.
 
 ```abide
-pred is_valid(x: int) = is_valid(x)   // error[E005]: circular definition detected
+pred is_valid(x: int) = is_valid(x);   // error[E005]: circular definition detected
 ```
 
 **Fix:** Break the cycle by restructuring the definitions.
@@ -87,10 +87,10 @@ A declaration was accessed from a scope where it is not available.
 
 ```abide
 entity Order {
-  derived total = 0
+  derived total = 0;
 }
 
-derived total = 0                     // error[E006]: invalid scope
+derived total = 0;                    // error[E006]: invalid scope
 ```
 
 **Fix:** Move the declaration into the scope where it is allowed.
@@ -118,10 +118,10 @@ The number or types of arguments do not match the declaration's parameter list.
 A field default value has an invalid type or uses an expression that is not allowed in default position.
 
 ```abide
-enum Status = Active | Inactive
+enum Status = Active | Inactive;
 
 entity Order {
-  status: Status = @Unknown          // error[E009]: Unknown is not a constructor of Status
+  status: Status = @Unknown;          // error[E009]: Unknown is not a constructor of Status
 }
 ```
 

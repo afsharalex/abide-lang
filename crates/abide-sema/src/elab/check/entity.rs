@@ -415,19 +415,19 @@ pub(super) fn check_action(
     let mut errors = Vec::new();
 
     // Check requires are boolean-typed
-    for req in &action.requires {
+    for req in &action.guards {
         if !super::is_bool_expr(req) {
             let err = if let Some(span) = action.span {
                 ElabError::with_span(
                     ErrorKind::TypeMismatch,
-                    crate::messages::MSG_REQUIRES_SHOULD_BE_BOOL,
+                    crate::messages::MSG_WHEN_SHOULD_BE_BOOL,
                     &ctx,
                     span,
                 )
             } else {
                 ElabError::new(
                     ErrorKind::TypeMismatch,
-                    crate::messages::MSG_REQUIRES_SHOULD_BE_BOOL,
+                    crate::messages::MSG_WHEN_SHOULD_BE_BOOL,
                     &ctx,
                 )
             };
@@ -440,7 +440,7 @@ pub(super) fn check_action(
     // entities, preds, fns, consts) for broad "did you mean?" suggestions.
     let mut known: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
     known.extend_from_slice(all_known_names);
-    for req in &action.requires {
+    for req in &action.guards {
         super::check_unresolved_constructors(req, &ctx, action.span, &known, &mut errors);
     }
 
@@ -528,10 +528,12 @@ mod tests {
 
     fn action(requires: Vec<EExpr>, body: Vec<EExpr>) -> EAction {
         EAction {
+            body_kind: abide_core::operation::OperationBodyKind::Atomic,
+            preconditions: Vec::new(),
             name: "advance".to_string(),
             refs: vec![],
             params: vec![],
-            requires,
+            guards: requires,
             ensures: vec![],
             body,
             span: Some(crate::span::Span { start: 3, end: 4 }),
@@ -773,7 +775,7 @@ mod tests {
         assert_eq!(errors.len(), 2);
         assert!(errors
             .iter()
-            .any(|error| error.message == crate::messages::MSG_REQUIRES_SHOULD_BE_BOOL));
+            .any(|error| error.message == crate::messages::MSG_WHEN_SHOULD_BE_BOOL));
         assert!(errors
             .iter()
             .any(|error| error.message.contains("is not a field")));
@@ -813,7 +815,7 @@ mod tests {
             .any(|error| error.message.contains("not a constructor")));
         assert!(errors
             .iter()
-            .any(|error| error.message == crate::messages::MSG_REQUIRES_SHOULD_BE_BOOL));
+            .any(|error| error.message == crate::messages::MSG_WHEN_SHOULD_BE_BOOL));
         assert!(errors
             .iter()
             .any(|error| error.message.contains("not a field")));

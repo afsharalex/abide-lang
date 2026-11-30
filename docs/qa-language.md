@@ -46,7 +46,7 @@ ask systems                                  // list all systems
 ask types                                    // list all types
 ask invariants on Account                    // declared entity invariants (listing, not proof)
 ask invariants on Banking                    // declared system invariants (listing, not proof)
-ask contracts on Account.deposit             // requires/ensures on an action
+ask contracts on Account.deposit             // guards/ensures on an action
 ask events on Order.status                   // which events touch this field
 ask match-coverage Order.status              // match arm completeness
 ```
@@ -79,10 +79,10 @@ explain reachable Order.status -> @Shipped
   true — path exists: @Pending -> submit -> @Confirmed -> ship -> @Shipped
 
 explain not reachable Order.status -> @Refunded
-  false — no action produces Order.status' = @Refunded
+  false — no action produces Order.status' = @Refunded;
 
 explain terminal Order.status
-  @Shipped, @Cancelled — no actions have requires status == @Shipped or @Cancelled
+  @Shipped, @Cancelled — no actions have when status == @Shipped or @Cancelled
 
 explain cycles Order.status
   none — all transitions are acyclic
@@ -143,7 +143,7 @@ assert not cycles Order.status: PASS
 assert terminal Order.status == { @Shipped, @Cancelled }: PASS
 
 explain not reachable Order.status -> @Refunded:
-  false — no action produces Order.status' = @Refunded
+  false — no action produces Order.status' = @Refunded;
 
 4/4 assertions passed
 ```
@@ -206,11 +206,11 @@ QA scripts can test "what if" scenarios using inline `abide { }` blocks that ext
 load "src/commerce/"
 
 abide {
-  module Commerce
+  module Commerce;
 
   entity Order {
-    action refund() requires status == @Confirmed {
-      status' = @Refunded
+    action refund() when status == @Confirmed = {
+      status' = @Refunded;
     }
   }
 }
