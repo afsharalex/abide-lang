@@ -100,6 +100,25 @@ results or the bounds, fairness assumptions, expected verdicts and mutation
 controls in the full gate. No finite set of regression tests proves the entire
 implementation sound.
 
+### Native Z3 inputs
+
+The locked build uses `z3` 0.25.0, `z3-sys` 0.14.2 and `z3-src` 504.1.0
+(native Z3 5.4.1), with the `vendored` feature. CMake builds a static solver
+library from the source package checked by Cargo's lockfile. No installed Z3
+library or executable is required by the resulting CLI. Keep Cargo build jobs
+bounded, for example `CARGO_BUILD_JOBS=2`, during the initial native build.
+
+The local binding patch retains native sequence extraction for symbolic tails.
+Its provenance is in `vendor/z3-rs/ABIDE-PATCH.md`. The historical `vendor/z3`
+tree is not a build input. Do not set `Z3_SRC_SOURCE_DIR` for a normal locked
+build: it overrides the pinned source. The old `Z3_SYS_BUNDLED_DIR_OVERRIDE`
+setting is no longer used.
+
+Native pop, parameter and datatype errors are propagated through the checked
+backend boundary. Static linking does not make solver calls interruptible:
+hard CLI deadlines still rely on killing supervised child processes. Embedding,
+LSP and QA callers do not yet share that process-isolation guarantee.
+
 ### Native CVC5 inputs
 
 Run `python3 tools/prepare_cvc5.py` once before Cargo on macOS or Linux

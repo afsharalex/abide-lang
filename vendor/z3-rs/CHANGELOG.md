@@ -7,6 +7,156 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0](https://github.com/prove-rs/z3.rs/compare/z3-v0.24.0...z3-v0.25.0) - 2026-11-23
+
+### Fixed
+
+- *(z3)* [**breaking**] Reject arity mismatches in RecFuncDecl::add_def ([#642](https://github.com/prove-rs/z3.rs/pull/642)) (by @toolCHAINZ)
+- *(z3)* Keep a model handler alive while it replaces itself ([#643](https://github.com/prove-rs/z3.rs/pull/643)) (by @toolCHAINZ)
+
+### Contributors
+
+* @toolCHAINZ
+
+## [0.24.0](https://github.com/prove-rs/z3.rs/compare/z3-v0.23.0...z3-v0.24.0) - 2026-11-20
+
+### Fixed
+
+- *(z3)* [**breaking**] Report Z3 errors instead of ignoring them ([#624](https://github.com/prove-rs/z3.rs/pull/624)) (by @progwriter)
+- Prevent Solver::solutions from overcapturing lifetimes ([#634](https://github.com/prove-rs/z3.rs/pull/634)) (by @yanqui-uxo) - #634
+
+### Other
+
+- check rustdoc lints and fix broken doc links ([#639](https://github.com/prove-rs/z3.rs/pull/639)) (by @toolCHAINZ) - #639
+
+### Contributors
+
+* @toolCHAINZ
+* @progwriter
+* @yanqui-uxo
+
+## [0.23.0](https://github.com/prove-rs/z3.rs/compare/z3-v0.22.0...z3-v0.23.0) - 2026-11-11
+
+### Fixed
+
+- [**breaking**] return Int from Int::power() on Z3 >= 5.4.0 ([#628](https://github.com/prove-rs/z3.rs/pull/628)) (by @toolCHAINZ) - #628
+
+### Other
+
+- retarget to minor versions to avoid pointless bumps ([#629](https://github.com/prove-rs/z3.rs/pull/629)) (by @toolCHAINZ) - #629
+
+### Contributors
+
+* @toolCHAINZ
+
+## [0.22.0](https://github.com/prove-rs/z3.rs/compare/z3-v0.21.1...z3-v0.22.0) - 2026-10-28
+
+### Added
+
+- add FiniteSet sort and operations (Z3 5.0) ([#586](https://github.com/prove-rs/z3.rs/pull/586)) (by @toolCHAINZ) - #586
+- add Complex sort and ast::Complex (Z3 >= 5.3.1) ([#610](https://github.com/prove-rs/z3.rs/pull/610)) (by @toolCHAINZ) - #610
+- [**breaking**] model construction APIs and Interp for constant interpretations ([#590](https://github.com/prove-rs/z3.rs/pull/590)) (by @toolCHAINZ) - #590
+
+### Fixed
+
+- gate ast::Complex on Z3 5.3.2, not 5.3.1 (by @toolCHAINZ)
+
+### Other
+
+- *(CI)* do not run test_finite_set_map on vcpkg (by @toolCHAINZ)
+- *(z3-sys)* upgrade zip to 9 for security fixes ([#602](https://github.com/prove-rs/z3.rs/pull/602)) (by @SDAChess)
+- remove func interp code ([#607](https://github.com/prove-rs/z3.rs/pull/607)) (by @toolCHAINZ) - #607
+- Add i128 and u128 Support for Integer ASTs ([#387](https://github.com/prove-rs/z3.rs/pull/387)) (by @mehrad31415) - #387
+- [**breaking**] update z3-src for 5.3.0 and bump z3-sys bindings to 5.3.0 ([#598](https://github.com/prove-rs/z3.rs/pull/598)) (by @toolCHAINZ) - #598
+
+### Contributors
+
+* @toolCHAINZ
+* @SDAChess
+* @mehrad31415
+
+## [0.21.1](https://github.com/prove-rs/z3.rs/compare/z3-v0.21.0...z3-v0.21.1) - 2026-09-23
+
+### Added
+
+- FuncDecl::as_array() ([#591](https://github.com/prove-rs/z3.rs/pull/591)) (by @toolCHAINZ) - #591
+
+### Fixed
+
+- Use wrap for Goal's clone impl ([#594](https://github.com/prove-rs/z3.rs/pull/594)) (by @Ollie-Pearce) - #594
+
+### Other
+
+- Replace internal usages of z3_ctx.0 with z3_ctx.as_ptr() ([#587](https://github.com/prove-rs/z3.rs/pull/587)) (by @toolCHAINZ) - #587
+
+### Contributors
+
+* @Ollie-Pearce
+* @toolCHAINZ
+
+## [0.21.0](https://github.com/prove-rs/z3.rs/compare/z3-v0.20.2...z3-v0.21.0) - 2026-08-28
+
+### Added
+
+- [**breaking**] auto-detect z3 version ([#583](https://github.com/prove-rs/z3.rs/pull/583)) (by @toolCHAINZ) - #583
+- Optimize::set_model_handler ([#577](https://github.com/prove-rs/z3.rs/pull/577)) (by @toolCHAINZ) - #577
+
+### Fixed
+
+- add missing inc_ref to ApplyResult's Clone ([#578](https://github.com/prove-rs/z3.rs/pull/578)) (by @Ollie-Pearce) - #578
+
+### Other
+
+- bump z3 to use z3-sys 0.12.0 ([#575](https://github.com/prove-rs/z3.rs/pull/575)) (by @toolCHAINZ) - #575
+
+### Contributors
+
+* @toolCHAINZ
+* @Ollie-Pearce
+
+## [0.20.2](https://github.com/prove-rs/z3.rs/compare/z3-v0.20.1...z3-v0.20.2) - 2026-06-26
+
+### Added
+
+- Add bindings for `get_lower`/`get_upper` in the `Optimize` solver. ([#565](https://github.com/prove-rs/z3.rs/pull/565)) (by @daemontus) - #565
+
+### Fixed
+
+- *(Real)* from_rational must not truncate i64 args to i32 ([#568](https://github.com/prove-rs/z3.rs/pull/568)) (by @progwriter)
+
+### Contributors
+
+* @progwriter
+* @daemontus
+
+## [0.20.1](https://github.com/prove-rs/z3.rs/compare/z3-v0.20.0...z3-v0.20.1) - 2026-06-21
+
+### Other
+
+- enable "num" feature for z3 docs.rs build ([#562](https://github.com/prove-rs/z3.rs/pull/562)) (by @GreenBeard) - #562
+
+### Contributors
+
+* @GreenBeard
+
+## [0.20.0](https://github.com/prove-rs/z3.rs/compare/z3-v0.19.15...z3-v0.20.0) - 2026-04-01
+
+### Added
+
+- add Char Ast and Sort ([#553](https://github.com/prove-rs/z3.rs/pull/553)) (by @toolCHAINZ) - #553
+- make num dependency optional ([#552](https://github.com/prove-rs/z3.rs/pull/552)) (by @toolCHAINZ) - #552
+- Add Optimize::solutions and tweak Optimize::assert ([#530](https://github.com/prove-rs/z3.rs/pull/530)) (by @toolCHAINZ) - #530
+- impl Translate and Clone for Optimize ([#529](https://github.com/prove-rs/z3.rs/pull/529)) (by @toolCHAINZ) - #529
+- [**breaking**] add `vendored` build to pull z3 sources from crates.io ([#510](https://github.com/prove-rs/z3.rs/pull/510)) (by @toolCHAINZ) - #510
+
+### Other
+
+- document minimum z3 version and feature gate optimize features ([#556](https://github.com/prove-rs/z3.rs/pull/556)) (by @toolCHAINZ) - #556
+
+### Contributors
+
+* @toolCHAINZ
+
 ## [0.19.15](https://github.com/prove-rs/z3.rs/compare/z3-v0.19.14...z3-v0.19.15) - 2026-03-19
 
 ### Added

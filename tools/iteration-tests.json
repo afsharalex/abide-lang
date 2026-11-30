@@ -216,6 +216,21 @@
       "binary": "abide-verify",
       "name": "verify::solver::cvc5_native::tests::term_and_solver_handles_survive_manager_handle_drop",
       "purpose": "Maintained CVC5 arena lifetime preserves solver and term validity"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::solver::failure_tests::z3_native_pop_underflow_returns_a_backend_error",
+      "purpose": "Actual native pop failure must not become success"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::solver::failure_tests::z3_native_datatype_error_is_recoverable",
+      "purpose": "Actual datatype failure is an error, with valid recovery"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::solver::failure_tests::z3_native_version_matches_the_pinned_source_release",
+      "purpose": "Static native Z3 provenance"
     }
   ]
 }

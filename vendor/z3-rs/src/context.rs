@@ -12,6 +12,12 @@ use crate::{Config, ContextHandle};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ContextInternal(pub(crate) Z3_context);
 
+impl ContextInternal {
+    pub(crate) fn as_ptr(&self) -> Z3_context {
+        self.0
+    }
+}
+
 impl Drop for ContextInternal {
     fn drop(&mut self) {
         unsafe { Z3_del_context(self.0) };
@@ -64,10 +70,10 @@ impl Context {
     /// _Replaces_ the thread-local [`Context`] with a new one created from the given [`Config`].
     /// This is useful if you want to use a specific configuration, but also want
     /// to use the default thread-local context. Note that calling this function will
-    /// _replace_ the existing thread-local context. All existing [`Ast`]s and other Z3 objects
+    /// _replace_ the existing thread-local context. All existing [`Ast`](crate::ast::Ast)s and other Z3 objects
     /// that were created using the previous thread-local context will still be valid, but cannot
     /// be used with the new context without translation. You will generally want to call this
-    /// before you create any [`Ast`]s or other Z3 objects to avoid confusion. Also note that
+    /// before you create any [`Ast`](crate::ast::Ast)s or other Z3 objects to avoid confusion. Also note that
     /// since the [`Context`] is thread-local, this will only affect the current thread.
     ///
     /// # See also:
@@ -122,7 +128,7 @@ impl Context {
     }
 
     pub fn get_z3_context(&self) -> Z3_context {
-        self.z3_ctx.0
+        self.z3_ctx.as_ptr()
     }
 
     /// Interrupt a solver performing a satisfiability test, a tactic processing a goal, or simplify functions.
@@ -148,7 +154,7 @@ impl Context {
     pub fn update_param_value(&mut self, k: &str, v: &str) {
         let ks = CString::new(k).unwrap();
         let vs = CString::new(v).unwrap();
-        unsafe { Z3_update_param_value(self.z3_ctx.0, ks.as_ptr(), vs.as_ptr()) };
+        unsafe { Z3_update_param_value(self.z3_ctx.as_ptr(), ks.as_ptr(), vs.as_ptr()) };
     }
 
     /// Update a global parameter.
@@ -167,7 +173,7 @@ impl ContextHandle<'_> {
     /// Interrupt a solver performing a satisfiability test, a tactic processing a goal, or simplify functions.
     pub fn interrupt(&self) {
         unsafe {
-            Z3_interrupt(self.ctx.z3_ctx.0);
+            Z3_interrupt(self.ctx.z3_ctx.as_ptr());
         }
     }
 }

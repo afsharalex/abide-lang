@@ -11,7 +11,7 @@ abide-ir = { path = "../abide-ir" }
 abide-witness = { path = "../abide-witness" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-z3 = { version = "0.19", features = ["bundled"] }
+z3 = { version = "=0.25.0", features = ["vendored"] }
 cvc5 = { version = "=0.6.1", features = ["static"] }
 rustsat = "0.7.5"
 rustsat-batsat = "0.7.5"

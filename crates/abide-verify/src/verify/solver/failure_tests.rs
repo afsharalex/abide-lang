@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn z3_native_version_matches_the_pinned_source_release() {
+    assert_eq!(z3::full_version(), "5.4.1.0");
+}
+
+#[test]
+fn z3_native_datatype_error_is_recoverable() {
+    let empty = Z3Backend::datatype_builder_new(&(), "NoConstructors");
+    assert!(matches!(Z3Backend::datatype_builder_finish(&(), empty),
+        Err(error) if error.backend == SolverFamily::Z3 && error.operation == "datatype"));
+    let valid = Z3Backend::datatype_builder_variant(
+        &(),
+        Z3Backend::datatype_builder_new(&(), "ValidAfterError"),
+        "Unit",
+        vec![],
+    );
+    let datatype = Z3Backend::datatype_builder_finish(&(), valid).unwrap();
+    assert_eq!(datatype.variants.len(), 1);
+}
+
+#[test]
+fn z3_native_pop_underflow_returns_a_backend_error() {
+    let backend = Z3Backend::solver_new(&()).unwrap();
+    // Bypass the facade's depth guard to exercise the actual native API.
+    let result = backend.solver_pop();
+    assert!(
+        matches!(result, Err(error) if error.backend == SolverFamily::Z3 && error.operation == "pop")
+    );
+}
+
+#[test]
 fn malformed_native_datatype_returns_a_backend_error() {
     let ctx = Cvc5Backend::context_new();
     let empty = Cvc5Backend::datatype_builder_new(&ctx, "NoConstructors");

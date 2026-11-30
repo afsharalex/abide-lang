@@ -1,3 +1,5 @@
-Vendored z3 0.19.15 from the published crates.io package. The only source change exposes Seq::extract using the same typed native Z3_mk_seq_extract wrapper as ast::String::substr. Abide needs this operation for symbolic tail without quantified array encodings. Upstream license is retained.
+Vendored z3 0.25.0 from the published crates.io package. The only source patch exposes Seq::extract using the native Z3_mk_seq_extract wrapper, preserving symbolic tail without quantified array encodings. Upstream licenses are retained.
 
-Upstream package checksum (Cargo.lock): 107cca65ed27d28b11f7c492298a51383333fd48ba6ebe49a432aba96162f678.
+Upstream package SHA256: d47e45b1aab2843f823b1a89af6a30d0d0e94f17e10da6cd18bda4f5ba2c0e91.
+
+Native Z3 is supplied statically by locked z3-src 504.1.0 (5.4.1) through the vendored feature. No ambient system Z3 is used. The historical vendor/z3 tree is retained for the separately tracked artifact/source audit and is no longer a build input.

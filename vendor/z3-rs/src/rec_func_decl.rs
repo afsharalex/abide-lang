@@ -4,14 +4,14 @@ use std::fmt;
 use std::ops::Deref;
 use z3_sys::*;
 
-use crate::{Context, FuncDecl, RecFuncDecl, Sort, Symbol, ast, ast::Ast};
+use crate::{Context, Error, FuncDecl, RecFuncDecl, Sort, Symbol, ast, ast::Ast};
 
 impl RecFuncDecl {
     pub(crate) unsafe fn wrap(ctx: &Context, z3_func_decl: Z3_func_decl) -> Self {
         unsafe {
             Z3_inc_ref(
-                ctx.z3_ctx.0,
-                Z3_func_decl_to_ast(ctx.z3_ctx.0, z3_func_decl).unwrap(),
+                ctx.z3_ctx.as_ptr(),
+                Z3_func_decl_to_ast(ctx.z3_ctx.as_ptr(), z3_func_decl).unwrap(),
             );
         }
         Self {
@@ -23,7 +23,7 @@ impl RecFuncDecl {
     pub fn new<S: Into<Symbol>>(name: S, domain: &[&Sort], range: &Sort) -> Self {
         let ctx = &Context::thread_local();
         assert!(domain.iter().all(|s| s.ctx.z3_ctx == ctx.z3_ctx));
-        assert_eq!(ctx.z3_ctx.0, range.ctx.z3_ctx.0);
+        assert_eq!(ctx.z3_ctx.as_ptr(), range.ctx.z3_ctx.as_ptr());
 
         let domain: Vec<_> = domain.iter().map(|s| s.z3_sort).collect();
 
@@ -31,7 +31,7 @@ impl RecFuncDecl {
             Self::wrap(
                 ctx,
                 Z3_mk_rec_func_decl(
-                    ctx.z3_ctx.0,
+                    ctx.z3_ctx.as_ptr(),
                     name.into().as_z3_symbol(),
                     domain.len().try_into().unwrap(),
                     domain.as_ptr(),
@@ -55,7 +55,7 @@ impl RecFuncDecl {
     /// f.add_def(
     ///     &[&n],
     ///     &Int::add(&[&n, &Int::from_i64(1)])
-    /// );
+    /// ).unwrap();
     ///
     /// let f_of_n = &f.apply(&[&n.clone()]);
     ///
@@ -72,31 +72,47 @@ impl RecFuncDecl {
     /// ```
     ///
     /// Note that `args` should have the types corresponding to the `domain` of the `RecFuncDecl`.
-    pub fn add_def(&self, args: &[&dyn ast::Ast], body: &dyn Ast) {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ArityMismatch`] if `args.len()` differs from the function's arity, or
+    /// [`Error::Z3`] if Z3 rejects the definition (e.g. an argument is not a constant, or the
+    /// function already has a definition).
+    pub fn add_def(&self, args: &[&dyn ast::Ast], body: &dyn Ast) -> Result<(), Error> {
         assert!(args.iter().all(|arg| arg.get_ctx() == body.get_ctx()));
         assert_eq!(&self.ctx, body.get_ctx());
+
+        let arity = self.arity();
+        if args.len() != arity {
+            return Err(Error::ArityMismatch {
+                expected: arity,
+                actual: args.len(),
+            });
+        }
 
         let mut args: Vec<_> = args.iter().map(|s| s.get_z3_ast()).collect();
         unsafe {
             assert_eq!(
                 body.get_sort().z3_sort,
-                Z3_get_range(self.ctx.z3_ctx.0, self.z3_func_decl).unwrap()
-            );
-
-            Z3_add_rec_def(
-                self.ctx.z3_ctx.0,
-                self.z3_func_decl,
-                self.arity() as u32,
-                args.as_mut_ptr(),
-                body.get_z3_ast(),
+                Z3_get_range(self.ctx.z3_ctx.as_ptr(), self.z3_func_decl).unwrap()
             );
         }
+
+        self.ctx.checked(|ctx| unsafe {
+            Z3_add_rec_def(
+                ctx,
+                self.z3_func_decl,
+                args.len().try_into().unwrap(),
+                args.as_mut_ptr(),
+                body.get_z3_ast(),
+            )
+        })
     }
 }
 
 impl fmt::Display for RecFuncDecl {
     fn fmt(&self, f: &mut fmt::Formatter) -> Result<(), fmt::Error> {
-        let p = unsafe { Z3_func_decl_to_string(self.ctx.z3_ctx.0, self.z3_func_decl) };
+        let p = unsafe { Z3_func_decl_to_string(self.ctx.z3_ctx.as_ptr(), self.z3_func_decl) };
         if p.is_null() {
             return Result::Err(fmt::Error);
         }
@@ -117,8 +133,8 @@ impl Drop for RecFuncDecl {
     fn drop(&mut self) {
         unsafe {
             Z3_dec_ref(
-                self.ctx.z3_ctx.0,
-                Z3_func_decl_to_ast(self.ctx.z3_ctx.0, self.z3_func_decl).unwrap(),
+                self.ctx.z3_ctx.as_ptr(),
+                Z3_func_decl_to_ast(self.ctx.z3_ctx.as_ptr(), self.z3_func_decl).unwrap(),
             );
         }
     }

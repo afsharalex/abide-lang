@@ -1,4 +1,3 @@
-use num::abs;
 use z3::{
     DeclKind, FuncDecl, SatResult, Solver, Sort, ast,
     ast::{Array, Ast, AstKind, BV, Bool, Dynamic, Float, Int, Real},
@@ -76,10 +75,13 @@ fn test_int_ops() {
 }
 
 #[test]
-fn test_pow_ret_real() {
+fn test_pow_sort() {
     let x = Int::new_const("x");
     let y = x.power(&x);
+    #[cfg(not(z3_5_4_0))]
     assert!(y.get_sort() == Sort::real());
+    #[cfg(z3_5_4_0)]
+    assert!(y.get_sort() == Sort::int());
 }
 
 #[test]
@@ -297,9 +299,9 @@ fn test_ast_attributes() {
     let b = Bool::from_bool(false);
     let not_a = a.not();
     let a_or_b = &Bool::or(&[&a, &b]);
-    assert_eq!(b.decl().kind(), DeclKind::FALSE);
-    assert_eq!(not_a.decl().kind(), DeclKind::NOT);
-    assert_eq!(a_or_b.decl().kind(), DeclKind::OR);
+    assert_eq!(b.decl().kind(), DeclKind::False);
+    assert_eq!(not_a.decl().kind(), DeclKind::Not);
+    assert_eq!(a_or_b.decl().kind(), DeclKind::Or);
 
     assert_ast_attributes(&a, true);
     assert_ast_attributes(&b, true);
@@ -322,17 +324,17 @@ fn test_ast_attributes() {
 #[test]
 fn test_func_decl_attributes() {
     let const_decl = FuncDecl::new("c", &[], &Sort::bool());
-    assert_eq!(const_decl.kind(), DeclKind::UNINTERPRETED);
+    assert_eq!(const_decl.kind(), DeclKind::Uninterpreted);
     assert_eq!(const_decl.name(), "c");
     assert_eq!(const_decl.arity(), 0);
 
     let unary_decl = FuncDecl::new("unary", &[&Sort::bool()], &Sort::bool());
-    assert_eq!(unary_decl.kind(), DeclKind::UNINTERPRETED);
+    assert_eq!(unary_decl.kind(), DeclKind::Uninterpreted);
     assert_eq!(unary_decl.name(), "unary");
     assert_eq!(unary_decl.arity(), 1);
 
     let binary_decl = FuncDecl::new("binary", &[&Sort::bool(), &Sort::bool()], &Sort::bool());
-    assert_eq!(binary_decl.kind(), DeclKind::UNINTERPRETED);
+    assert_eq!(binary_decl.kind(), DeclKind::Uninterpreted);
     assert_eq!(binary_decl.name(), "binary");
     assert_eq!(binary_decl.arity(), 2);
 }
@@ -422,10 +424,10 @@ fn test_eq() {
 #[test]
 fn test_float_ops() {
     let t = Float::from_f64(10.0);
-    assert!(abs(t.add_towards_zero(1.0).simplify().as_f64() - 11.0) < 0.1);
-    assert!(abs(t.sub_towards_zero(1.0).simplify().as_f64() - 9.0) < 0.1);
-    assert!(abs(t.mul_towards_zero(2.0).simplify().as_f64() - 20.0) < 0.1);
-    assert!(abs(t.div_towards_zero(2.0).simplify().as_f64() - 5.0) < 0.1);
+    assert!((t.add_towards_zero(1.0).simplify().as_f64() - 11.0).abs() < 0.1);
+    assert!((t.sub_towards_zero(1.0).simplify().as_f64() - 9.0).abs() < 0.1);
+    assert!((t.mul_towards_zero(2.0).simplify().as_f64() - 20.0).abs() < 0.1);
+    assert!((t.div_towards_zero(2.0).simplify().as_f64() - 5.0).abs() < 0.1);
 }
 
 #[test]

@@ -5,10 +5,11 @@
 rustflags = ["-C", "split-debuginfo=packed"]
 
 [env]
-Z3_SYS_BUNDLED_DIR_OVERRIDE = { value = "vendor/z3", relative = true }
+# Z3 uses the exact source package pinned in Cargo.lock, linked statically.
+# Do not point Z3_SRC_SOURCE_DIR at the historical vendor/z3 (4.15.4).
 # Provision with python3 tools/prepare_cvc5.py before invoking Cargo.
 # These are build inputs only; the executable links the solver/dependencies statically.
 CVC5_LIB_DIR = { value = ".native/cvc5/lib", relative = true }
 CVC5_INCLUDE_DIR = { value = ".native/cvc5/include", relative = true }
-# Retain the existing native C++ warning setting through the separate Z3 port.
+# Preserve the existing native compiler warning compatibility setting.
 CXXFLAGS = { value = "-Wno-error=deprecated-literal-operator", force = false }

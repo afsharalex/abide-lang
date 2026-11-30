@@ -5,6 +5,7 @@ use std::time::Duration;
 use z3::ast::{Array, Ast, BV, Bool, Int, atleast, atmost};
 use z3::*;
 
+#[cfg(feature = "num")]
 use num::{bigint::BigInt, rational::BigRational};
 use std::str::FromStr;
 
@@ -273,7 +274,7 @@ fn test_solver_new_from_smtlib2() {
 (assert (=(+( -(* 2 x) (* 2 y)) (* 4 z)) -2))
 "#;
     let solver = Solver::new();
-    solver.from_string(problem);
+    solver.load_smtlib2(problem).unwrap();
     assert_eq!(solver.check(), SatResult::Sat);
 }
 
@@ -285,7 +286,7 @@ fn test_solver_to_smtlib2() {
     solver1.assert(t1.eq(&t2));
     let s1_smt2 = solver1.to_smt2();
     let solver2 = Solver::new();
-    solver2.from_string(s1_smt2);
+    solver2.load_smtlib2(s1_smt2).unwrap();
     assert_eq!(solver2.check(), solver1.check());
 }
 
@@ -347,7 +348,7 @@ fn test_pb_ops_model() {
     info!("y: {yv}");
     assert!((xv && !yv) || (!xv && yv));
 
-    solver.pop(1);
+    solver.pop(1).unwrap();
     solver.push();
     solver.assert(ast::Bool::pb_ge(&[(&x, 1), (&y, 1)], 2));
     assert_eq!(solver.check(), SatResult::Sat);
@@ -358,7 +359,7 @@ fn test_pb_ops_model() {
     info!("y: {yv}");
     assert!(xv && yv);
 
-    solver.pop(1);
+    solver.pop(1).unwrap();
     solver.assert(ast::Bool::pb_le(&[(&x, 1), (&y, 1)], 0));
     assert_eq!(solver.check(), SatResult::Sat);
     let model = solver.get_model().unwrap();
@@ -394,7 +395,7 @@ fn test_params() {
     params.set_u32("smt.qi.max_instances", 999);
 
     let solver = Solver::new();
-    solver.set_params(&params);
+    solver.set_params(&params).unwrap();
     solver.assert(x.gt(&y));
     assert_eq!(solver.check(), SatResult::Sat);
 }
@@ -474,6 +475,26 @@ fn test_arbitrary_size_real() {
 }
 
 #[test]
+fn test_from_rational_beyond_i32() {
+    // Regression: from_rational must not truncate its i64 args to C `int`.
+    // 634909090909091 / 100000000000 = 6349.09090909091; both num and den
+    // exceed i32::MAX, so the old `as c_int` cast wrapped this to ~1.03.
+    let solver = Solver::new();
+    let num = 634909090909091_i64;
+    let den = 100000000000_i64;
+    let r = ast::Real::from_rational(num, den);
+    // r must equal the exact rational built via the string API (no truncation).
+    let exact = ast::Real::from_rational_str("634909090909091", "100000000000").unwrap();
+    solver.assert(r.eq(&exact));
+    assert_eq!(solver.check(), SatResult::Sat);
+    // And it must NOT equal the value the truncating path produced (~1.0326).
+    let solver2 = Solver::new();
+    let wrong = ast::Real::from_rational_str("1255410595", "1215752192").unwrap();
+    solver2.assert(ast::Real::from_rational(num, den).eq(&wrong));
+    assert_eq!(solver2.check(), SatResult::Unsat);
+}
+
+#[test]
 fn test_arbitrary_size_int() {
     let solver = Solver::new();
 
@@ -485,6 +506,7 @@ fn test_arbitrary_size_int() {
     assert_eq!(solver.check(), SatResult::Sat);
 }
 
+#[cfg(feature = "num")]
 #[test]
 fn test_arbitrary_size_real_from_bigrational() {
     let solver = Solver::new();
@@ -499,6 +521,7 @@ fn test_arbitrary_size_real_from_bigrational() {
     assert_eq!(solver.check(), SatResult::Sat);
 }
 
+#[cfg(feature = "num")]
 #[test]
 fn test_arbitrary_size_int_from_bigint() {
     let solver = Solver::new();
@@ -584,7 +607,7 @@ fn test_rec_func_def() {
         &ast::Int::mul(&[&n, &fac_of_n_minus_1.as_int().unwrap()]),
     );
 
-    fac.add_def(&[&n], &body);
+    fac.add_def(&[&n], &body).unwrap();
 
     let x = ast::Int::new_const("x");
     let y = ast::Int::new_const("y");
@@ -613,7 +636,7 @@ fn test_rec_func_def_unsat() {
         &ast::Int::mul(&[&n, &fac_of_n_minus_1.as_int().unwrap()]),
     );
 
-    fac.add_def(&[&n], &body);
+    fac.add_def(&[&n], &body).unwrap();
 
     let x = ast::Int::new_const("x");
     let y = ast::Int::new_const("y");
@@ -629,6 +652,37 @@ fn test_rec_func_def_unsat() {
     solver.assert(y.eq(25));
 
     assert_eq!(solver.check(), SatResult::Unsat);
+}
+
+#[test]
+fn test_rec_func_def_arity_mismatch() {
+    let int = Sort::int();
+    let f = RecFuncDecl::new("f", &[&int, &int, &int, &int], &int);
+    let x0 = ast::Int::new_const("x0");
+    let x1 = ast::Int::new_const("x1");
+    let body = ast::Int::add(&[&x0, &ast::Int::from_i64(1)]);
+
+    // Too few arguments: previously Z3 read past the end of the argument array.
+    assert_eq!(
+        f.add_def(&[&x0, &x1], &body),
+        Err(Error::ArityMismatch {
+            expected: 4,
+            actual: 2
+        })
+    );
+
+    // Too many arguments: previously the extra argument was silently dropped.
+    let g = RecFuncDecl::new("g", &[&int], &int);
+    assert_eq!(
+        g.add_def(&[&x0, &x1], &body),
+        Err(Error::ArityMismatch {
+            expected: 1,
+            actual: 2
+        })
+    );
+
+    // The rejected calls left `g` undefined, so a correct definition still succeeds.
+    g.add_def(&[&x0], &body).unwrap();
 }
 
 #[test]
@@ -696,7 +750,7 @@ fn test_optimize_new_from_smtlib2() {
 (assert (=(+( -(* 2 x) (* 2 y)) (* 4 z)) -2))
 "#;
     let optimize = Optimize::new();
-    optimize.from_string(problem);
+    optimize.load_smtlib2(problem).unwrap();
     assert_eq!(optimize.check(&[]), SatResult::Sat);
 }
 
@@ -787,7 +841,8 @@ fn test_datatype_builder() {
     let maybe_int = DatatypeBuilder::new("MaybeInt")
         .variant("Nothing", vec![])
         .variant("Just", vec![("int", DatatypeAccessor::Sort(Sort::int()))])
-        .finish();
+        .finish()
+        .unwrap();
 
     let nothing = maybe_int.variants[0].constructor.apply(&[]);
     let five = ast::Int::from_i64(5);
@@ -856,7 +911,8 @@ fn test_recursive_datatype() {
                 ("cdr", DatatypeAccessor::Datatype("List".into())),
             ],
         )
-        .finish();
+        .finish()
+        .unwrap();
 
     assert_eq!(list_sort.variants.len(), 2);
     let nil = list_sort.variants[0].constructor.apply(&[]);
@@ -929,7 +985,8 @@ fn test_mutually_recursive_datatype() {
             ],
         );
 
-    let sorts = z3::datatype_builder::create_datatypes(vec![tree_builder, tree_list_builder]);
+    let sorts =
+        z3::datatype_builder::create_datatypes(vec![tree_builder, tree_list_builder]).unwrap();
     assert_eq!(sorts.len(), 2);
     let tree_sort = &sorts[0];
     assert_eq!(tree_sort.variants.len(), 2);
@@ -1119,7 +1176,7 @@ fn test_set_membership() {
     solver.assert(set.member(&one));
     // An empty set will never contain 1
     assert_eq!(solver.check(), SatResult::Unsat);
-    solver.pop(1);
+    solver.pop(1).unwrap();
 
     solver.push();
     let set_with_one = set.add(&one);
@@ -1130,7 +1187,7 @@ fn test_set_membership() {
     // Removing 1 from the set means it no longer contains 1
     solver.assert(set_without_one.member(&one));
     assert_eq!(solver.check(), SatResult::Unsat);
-    solver.pop(1);
+    solver.pop(1).unwrap();
 
     solver.push();
     let x = ast::Int::new_const("x");
@@ -1138,16 +1195,16 @@ fn test_set_membership() {
     let forall: ast::Bool = ast::forall_const(&[&x], &[], &set.member(&x).not());
     solver.assert(&forall);
     assert_eq!(solver.check(), SatResult::Sat);
-    solver.pop(1);
+    solver.pop(1).unwrap();
 
-    solver.pop(1);
+    solver.pop(1).unwrap();
 
     solver.push();
     // A singleton set of 1 will contain 1
     solver.assert(set.eq(ast::Set::empty(&Sort::int()).add(&one)));
     solver.assert(set.member(&one));
     assert_eq!(solver.check(), SatResult::Sat);
-    solver.pop(1);
+    solver.pop(1).unwrap();
 }
 
 #[test]
@@ -1308,7 +1365,7 @@ fn test_tactic_with() {
     let goal = Goal::new(false, false, false);
     goal.assert(&x.eq(&x));
 
-    let tactic = Tactic::new("add-bounds").with(&params);
+    let tactic = Tactic::new("add-bounds").with(&params).unwrap();
 
     // Test that `with` succesfully applied the parameter set
     let apply_results = tactic.apply(&goal, Some(&Params::new()));
@@ -1408,8 +1465,8 @@ fn test_tactic_conditions() {
 fn test_probe_debug() {
     let _v: Vec<String> = Probe::list_all().into_iter().map(|x| x.unwrap()).collect();
     assert_eq!(
-        "A probe to give an upper bound of Ackermann congruence lemmas that a formula might generate.",
-        Probe::describe("ackr-bound-probe").unwrap(),
+        "true if the goal is in QF_BV.",
+        Probe::describe("is-qfbv").unwrap(),
     );
 }
 
@@ -1531,7 +1588,7 @@ fn test_ast_safe_eq() {
 fn test_ast_safe_decl() {
     let x: ast::Bool = ast::Bool::new_const("x");
     let x_not = x.not();
-    assert_eq!(x_not.safe_decl().unwrap().kind(), DeclKind::NOT);
+    assert_eq!(x_not.safe_decl().unwrap().kind(), DeclKind::Not);
 
     let f = FuncDecl::new("f", &[&Sort::int()], &Sort::int());
     assert_eq!(f.domain(0), Some(SortKind::Int));
@@ -1631,6 +1688,127 @@ fn test_array_example1() {
     assert!(model.get_const_interp(&xc).unwrap().to_string() == "0");
 
     assert!(model.get_func_interp(&fd).unwrap().to_string() == "[else -> 123]");
+}
+
+#[test]
+/// <https://github.com/prove-rs/z3.rs/issues/461>
+fn get_interp_of_arity_0_non_array_func_decl() {
+    let solver = Solver::new();
+    let f = FuncDecl::new("hi", &[], &Sort::int());
+    solver.assert(f.apply(&[]).as_int().unwrap().eq(Int::from_u64(5)));
+    assert!(solver.check() == SatResult::Sat);
+    let model = solver.get_model().unwrap();
+
+    assert!(model.get_func_interp(&f).is_none());
+
+    let interp = model.get_interp(&f).unwrap();
+    let const_interp = interp.as_const().unwrap();
+    assert!(const_interp.to_string() == "5");
+}
+
+#[test]
+/// <https://github.com/prove-rs/z3.rs/issues/460>
+///
+/// See `tests/model_partial.rs` for the case where the else value is missing.
+fn func_interp_get_else_on_total_interp() {
+    let f = FuncDecl::new("f", &[&Sort::int()], &Sort::int());
+    let solver = Solver::new();
+    solver.assert(
+        f.apply(&[&Int::from_u64(0)])
+            .as_int()
+            .unwrap()
+            .eq(Int::from_u64(1)),
+    );
+    assert!(solver.check() == SatResult::Sat);
+    let model = solver.get_model().unwrap();
+    let f_i = model.get_func_interp(&f).unwrap();
+
+    // By default (`model.partial=false`) Z3 assigns an else value to every interpretation.
+    assert!(f_i.get_else().is_some());
+}
+
+#[test]
+fn get_interp_returns_none_for_arity_0_without_interp() {
+    let f = FuncDecl::new("unconstrained_const", &[], &Sort::int());
+    let solver = Solver::new();
+    assert!(solver.check() == SatResult::Sat);
+    let model = solver.get_model().unwrap();
+
+    assert!(model.get_interp(&f).is_none());
+    assert!(model.get_func_interp(&f).is_none());
+}
+
+#[test]
+fn get_interp_returns_none_for_arity_gt_0_without_interp() {
+    let f = FuncDecl::new("unconstrained_fn", &[&Sort::int()], &Sort::int());
+    let solver = Solver::new();
+    assert!(solver.check() == SatResult::Sat);
+    let model = solver.get_model().unwrap();
+
+    assert!(model.get_interp(&f).is_none());
+    assert!(model.get_func_interp(&f).is_none());
+}
+
+#[test]
+fn get_interp_of_arity_gt_0_returns_func_variant() {
+    let f = FuncDecl::new("f", &[&Sort::int()], &Sort::int());
+    let solver = Solver::new();
+    solver.assert(
+        f.apply(&[&Int::from_u64(0)])
+            .as_int()
+            .unwrap()
+            .eq(Int::from_u64(1)),
+    );
+    assert!(solver.check() == SatResult::Sat);
+    let model = solver.get_model().unwrap();
+
+    let interp = model.get_interp(&f).unwrap();
+    assert!(interp.as_const().is_none());
+    let func_interp = interp.as_func().unwrap();
+    assert!(func_interp.to_string() == model.get_func_interp(&f).unwrap().to_string());
+}
+
+#[test]
+fn get_interp_of_array_const_returns_const_variant() {
+    let aex = Array::new_const("MyArray", &Sort::int(), &Sort::bitvector(32));
+    let sel = aex.select(&Int::from_u64(0));
+    let solver = Solver::new();
+    solver.assert(sel.eq(BV::from_u64(42, 32)));
+    assert!(solver.check() == SatResult::Sat);
+    let model = solver.get_model().unwrap();
+
+    let fd = aex.decl();
+    let interp = model.get_interp(&fd).unwrap();
+    assert!(interp.as_func().is_none());
+    let const_interp = interp.as_const().unwrap();
+    assert!(const_interp.to_string() == "((as const (Array Int (_ BitVec 32))) #x0000002a)");
+    assert!(model.get_func_interp(&fd).is_none());
+}
+
+#[test]
+fn interp_display_and_debug_match_underlying_variant() {
+    let f = FuncDecl::new("hi", &[], &Sort::int());
+    let solver = Solver::new();
+    solver.assert(f.apply(&[]).as_int().unwrap().eq(Int::from_u64(5)));
+    assert!(solver.check() == SatResult::Sat);
+    let model = solver.get_model().unwrap();
+    let const_interp = model.get_interp(&f).unwrap();
+    assert!(const_interp.to_string() == "5");
+    assert!(format!("{const_interp:?}") == "5");
+
+    let g = FuncDecl::new("g", &[&Sort::int()], &Sort::int());
+    let solver = Solver::new();
+    solver.assert(
+        g.apply(&[&Int::from_u64(0)])
+            .as_int()
+            .unwrap()
+            .eq(Int::from_u64(1)),
+    );
+    assert!(solver.check() == SatResult::Sat);
+    let model = solver.get_model().unwrap();
+    let func_interp = model.get_interp(&g).unwrap();
+    assert!(func_interp.to_string() == func_interp.as_func().unwrap().to_string());
+    assert!(format!("{func_interp:?}") == func_interp.to_string());
 }
 
 #[test]
@@ -1767,14 +1945,14 @@ fn test_atmost() {
     let am = atmost([&a, &b, &c, &d], 2);
     solver.assert(&am);
     assert!(matches!(solver.check(), SatResult::Sat));
-    solver.pop(1);
+    solver.pop(1).unwrap();
 
     solver.push();
     solver.assert(&a);
     let am = atmost([&a, &b, &c, &d], 0);
     solver.assert(&am);
     assert!(matches!(solver.check(), SatResult::Unsat));
-    solver.pop(1);
+    solver.pop(1).unwrap();
 }
 
 #[test]
@@ -1791,14 +1969,14 @@ fn test_atleast() {
     let am = atleast([&a, &b, &c, &d], 4);
     solver.assert(&am);
     assert!(matches!(solver.check(), SatResult::Sat));
-    solver.pop(1);
+    solver.pop(1).unwrap();
 
     solver.push();
     solver.assert(a.not());
     let am = atleast([&a, &b, &c, &d], 4);
     solver.assert(&am);
     assert!(matches!(solver.check(), SatResult::Unsat));
-    solver.pop(1);
+    solver.pop(1).unwrap();
 }
 
 #[test]
@@ -1825,6 +2003,42 @@ fn test_model_iter() {
         consume_model(model),
         vec![ast::Dynamic::new_const("a", &Sort::int())]
     );
+}
+
+#[test]
+fn test_int_i128_u128() {
+    let cases_i128: [i128; 5] = [0, 42, -1234567890123456789, i128::MAX, i128::MIN];
+    let cases_u128: [u128; 3] = [0, 42, u128::MAX];
+
+    // Check i128
+    for &val in &cases_i128 {
+        let int_ast = Int::from_i128(val);
+        let back = int_ast.as_i128().unwrap();
+        assert_eq!(back, val, "i128 failed for {val}");
+    }
+
+    // Check u128
+    for &val in &cases_u128 {
+        let int_ast = Int::from_u128(val);
+        let back = int_ast.as_u128().unwrap();
+        assert_eq!(back, val, "u128 failed for {val}");
+    }
+
+    // Values outside the target range
+    assert_eq!(Int::from_i128(-1).as_u128(), None);
+    assert_eq!(Int::from_u128(u128::MAX).as_i128(), None);
+    let too_big = Int::add(&[Int::from_u128(u128::MAX), Int::from_u64(1)]);
+    assert_eq!(too_big.simplify().as_u128(), None);
+    let too_small = Int::sub(&[Int::from_i128(i128::MIN), Int::from_u64(1)]);
+    assert_eq!(too_small.simplify().as_i128(), None);
+
+    // Non-numerals
+    assert_eq!(Int::new_const("x").as_i128(), None);
+    assert_eq!(Int::new_const("x").as_u128(), None);
+
+    // From impls
+    assert_eq!(Int::from(i128::MIN).as_i128(), Some(i128::MIN));
+    assert_eq!(Int::from(u128::MAX).as_u128(), Some(u128::MAX));
 }
 
 #[test]

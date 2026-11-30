@@ -3,6 +3,8 @@ use std::fmt;
 use std::iter::FusedIterator;
 
 use crate::Context;
+#[cfg(z3_5_0_0)]
+use crate::ast::FiniteSet;
 use crate::ast::{Array, Ast, BV, Bool, Dynamic, Float, Int, Real, Seq, Set};
 use crate::ast::{Datatype, String as AstString};
 use z3_sys::*;
@@ -26,7 +28,7 @@ pub struct AstVector {
 impl Drop for AstVector {
     fn drop(&mut self) {
         unsafe {
-            Z3_ast_vector_dec_ref(self.ctx.z3_ctx.0, self.z3_ast_vector);
+            Z3_ast_vector_dec_ref(self.ctx.z3_ctx.as_ptr(), self.z3_ast_vector);
         }
     }
 }
@@ -36,8 +38,8 @@ impl AstVector {
     pub fn new() -> AstVector {
         let ctx = Context::thread_local();
         unsafe {
-            let av = Z3_mk_ast_vector(ctx.z3_ctx.0).unwrap();
-            Z3_ast_vector_inc_ref(ctx.z3_ctx.0, av);
+            let av = Z3_mk_ast_vector(ctx.z3_ctx.as_ptr()).unwrap();
+            Z3_ast_vector_inc_ref(ctx.z3_ctx.as_ptr(), av);
             AstVector {
                 ctx: ctx.clone(),
                 z3_ast_vector: av,
@@ -48,7 +50,7 @@ impl AstVector {
     /// Wrap an existing Z3 AST vector.
     pub(crate) unsafe fn wrap(ctx: &Context, z3_ast_vector: Z3_ast_vector) -> AstVector {
         unsafe {
-            Z3_ast_vector_inc_ref(ctx.z3_ctx.0, z3_ast_vector);
+            Z3_ast_vector_inc_ref(ctx.z3_ctx.as_ptr(), z3_ast_vector);
         }
         AstVector {
             ctx: ctx.clone(),
@@ -58,7 +60,7 @@ impl AstVector {
 
     /// Get the number of elements in the vector.
     pub fn len(&self) -> usize {
-        unsafe { Z3_ast_vector_size(self.ctx.z3_ctx.0, self.z3_ast_vector) as usize }
+        unsafe { Z3_ast_vector_size(self.ctx.z3_ctx.as_ptr(), self.z3_ast_vector) as usize }
     }
 
     /// Check if the vector is empty.
@@ -76,7 +78,8 @@ impl AstVector {
         unsafe {
             Dynamic::wrap(
                 &self.ctx,
-                Z3_ast_vector_get(self.ctx.z3_ctx.0, self.z3_ast_vector, index as u32).unwrap(),
+                Z3_ast_vector_get(self.ctx.z3_ctx.as_ptr(), self.z3_ast_vector, index as u32)
+                    .unwrap(),
             )
         }
     }
@@ -90,7 +93,7 @@ impl AstVector {
         assert!(index < self.len(), "Index {index} out of bounds");
         unsafe {
             Z3_ast_vector_set(
-                self.ctx.z3_ctx.0,
+                self.ctx.z3_ctx.as_ptr(),
                 self.z3_ast_vector,
                 index as u32,
                 ast.get_z3_ast(),
@@ -101,7 +104,11 @@ impl AstVector {
     /// Push an element to the end of the vector.
     pub fn push(&self, ast: &impl Ast) {
         unsafe {
-            Z3_ast_vector_push(self.ctx.z3_ctx.0, self.z3_ast_vector, ast.get_z3_ast());
+            Z3_ast_vector_push(
+                self.ctx.z3_ctx.as_ptr(),
+                self.z3_ast_vector,
+                ast.get_z3_ast(),
+            );
         }
     }
 
@@ -110,7 +117,11 @@ impl AstVector {
     /// New elements (if any) are uninitialized.
     pub fn resize(&self, new_size: usize) {
         unsafe {
-            Z3_ast_vector_resize(self.ctx.z3_ctx.0, self.z3_ast_vector, new_size as u32);
+            Z3_ast_vector_resize(
+                self.ctx.z3_ctx.as_ptr(),
+                self.z3_ast_vector,
+                new_size as u32,
+            );
         }
     }
 
@@ -124,8 +135,12 @@ impl AstVector {
         unsafe {
             AstVector::wrap(
                 target_ctx,
-                Z3_ast_vector_translate(self.ctx.z3_ctx.0, self.z3_ast_vector, target_ctx.z3_ctx.0)
-                    .unwrap(),
+                Z3_ast_vector_translate(
+                    self.ctx.z3_ctx.as_ptr(),
+                    self.z3_ast_vector,
+                    target_ctx.z3_ctx.as_ptr(),
+                )
+                .unwrap(),
             )
         }
     }
@@ -160,7 +175,7 @@ impl Default for AstVector {
 impl fmt::Display for AstVector {
     fn fmt(&self, f: &mut fmt::Formatter) -> Result<(), fmt::Error> {
         let s = unsafe {
-            let raw = Z3_ast_vector_to_string(self.ctx.z3_ctx.0, self.z3_ast_vector);
+            let raw = Z3_ast_vector_to_string(self.ctx.z3_ctx.as_ptr(), self.z3_ast_vector);
             std::ffi::CStr::from_ptr(raw).to_string_lossy().into_owned()
         };
         write!(f, "{s}")
@@ -321,6 +336,9 @@ impl_try_from_ast_vector!(Float);
 impl_try_from_ast_vector!(BV);
 impl_try_from_ast_vector!(Array);
 impl_try_from_ast_vector!(Set);
+// Requires Z3 >= 5.0.0 (auto-detected; see z3/build.rs).
+#[cfg(z3_5_0_0)]
+impl_try_from_ast_vector!(FiniteSet);
 impl_try_from_ast_vector!(Seq);
 impl_try_from_ast_vector!(Datatype);
 impl_try_from_ast_vector!(AstString);

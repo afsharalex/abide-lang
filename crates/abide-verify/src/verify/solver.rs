@@ -835,14 +835,23 @@ impl SolverBackend for Z3Backend {
     }
 
     fn solver_pop(&self) -> BackendResult<()> {
-        self.solver.pop(1);
-        Ok(())
+        self.solver.pop(1).map_err(|error| BackendError {
+            backend: SolverFamily::Z3,
+            operation: "pop",
+            message: error.to_string(),
+        })
     }
 
     fn solver_set_timeout(&self, ms: u64) -> BackendResult<()> {
         let mut params = Z3Params::new();
         params.set_u32("timeout", ms.min(u64::from(u32::MAX)) as u32);
-        self.solver.set_params(&params);
+        self.solver
+            .set_params(&params)
+            .map_err(|error| BackendError {
+                backend: SolverFamily::Z3,
+                operation: "timeout",
+                message: error.to_string(),
+            })?;
         self.timeout_ms.set(ms);
         Ok(())
     }
@@ -1343,7 +1352,11 @@ impl SolverBackend for Z3Backend {
         _ctx: &Self::Context,
         builder: Z3DatatypeBuilder,
     ) -> BackendResult<SolverDatatypeSort<Z3Sort, Z3FuncDecl>> {
-        let dt = builder.finish();
+        let dt = builder.finish().map_err(|error| BackendError {
+            backend: SolverFamily::Z3,
+            operation: "datatype",
+            message: error.to_string(),
+        })?;
         let variants = dt
             .variants
             .into_iter()
@@ -2791,7 +2804,7 @@ impl RuntimeBool {
                 if !term.is_app() {
                     return Err("symbolic deadlock probing does not yet support quantified transition relations".to_owned());
                 }
-                if term.decl().kind() == z3::DeclKind::UNINTERPRETED {
+                if term.decl().kind() == z3::DeclKind::Uninterpreted {
                     if !term.is_const() {
                         return Err("symbolic deadlock probing does not yet support uninterpreted transition functions".to_owned());
                     }
@@ -4782,9 +4795,17 @@ pub(crate) fn z3_check_chc(chc_text: &str, error_relation: &str, timeout_ms: u64
     if let Some(timeout) = z3_timeout_param_ms(timeout_ms) {
         params.set_u32("timeout", timeout);
     }
-    fp.set_params(&params);
+    if let Err(error) = fp.set_params(&params) {
+        let error = BackendError {
+            backend: SolverFamily::Z3,
+            operation: "chc_params",
+            message: error.to_string(),
+        };
+        errors::record(&error);
+        return ChcResult::Unknown(error.to_string());
+    }
 
-    if let Err(e) = fp.from_string(chc_text) {
+    if let Err(e) = fp.load_smtlib2(chc_text) {
         return ChcResult::Unknown(format!("CHC parse error: {e}"));
     }
 

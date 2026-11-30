@@ -79,15 +79,21 @@
 #![allow(clippy::unreadable_literal)]
 #![warn(clippy::doc_markdown)]
 #![deny(missing_debug_implementations)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![cfg_attr(docsrs, doc(auto_cfg))]
 
+use std::cell::Cell;
 use std::ffi::CString;
+use std::ptr::NonNull;
 use z3_sys::*;
-pub use z3_sys::{AstKind, GoalPrec, SortKind};
+pub use z3_sys::{AstKind, ErrorCode, GoalPrec, SortKind};
 
 pub mod ast;
+mod callbacks;
 mod config;
 mod context;
 pub mod datatype_builder;
+mod error;
 mod fixedpoint;
 mod func_decl;
 mod func_entry;
@@ -111,6 +117,7 @@ mod version;
 pub mod ast_vector;
 pub mod quantifier_elimination;
 
+use crate::optimize::ModelHandlerState;
 pub use crate::params::{get_global_param, reset_all_global_params, set_global_param};
 pub use crate::statistics::{StatisticsEntry, StatisticsValue};
 pub use crate::translate::Translate;
@@ -119,6 +126,7 @@ pub use crate::version::{Version, full_version, version};
 pub use ast_vector::AstVector;
 pub use context::Context;
 pub use datatype_builder::DatatypeAccessor;
+pub use error::Error;
 pub use solver::Solvable;
 /// Configuration used to initialize [logical contexts](Context).
 ///
@@ -197,6 +205,9 @@ pub struct Model {
 pub struct Optimize {
     ctx: Context,
     z3_opt: Z3_optimize,
+    // Heap-allocated `optimize::ModelHandlerState`; None when no handler is registered.
+    // Safety invariant: Some(ptr) implies a valid, live allocation owned by this Optimize.
+    handler: Cell<Option<NonNull<ModelHandlerState>>>,
 }
 
 /// Context for Horn clause / Datalog solving.
@@ -232,6 +243,26 @@ pub struct FuncDecl {
 pub struct FuncInterp {
     ctx: Context,
     z3_func_interp: Z3_func_interp,
+}
+
+/// The interpretation of a [`FuncDecl`] in a [`Model`].
+///
+/// A `FuncDecl` with arity 0 (a constant) is always interpreted as an [`ast::Dynamic`], and a
+/// `FuncDecl` with arity greater than 0 is always interpreted as a [`FuncInterp`].
+///
+/// An array-sorted constant may be interpreted as an "as-array" value, e.g.
+/// `(_ as-array k!0)`, which refers to the [`FuncInterp`] of another `FuncDecl`. It is still
+/// returned as [`Interp::Const`]; use [`Model::get_func_interp`] to resolve it to that
+/// [`FuncInterp`].
+///
+/// # See also:
+///
+/// - [`Model::get_interp`]
+pub enum Interp {
+    /// The interpretation of a constant (arity-0 `FuncDecl`).
+    Const(ast::Dynamic),
+    /// The interpretation of a function (arity > 0 `FuncDecl`).
+    Func(FuncInterp),
 }
 
 /// Store the value of the interpretation of a function in a particular point.
@@ -274,7 +305,8 @@ pub use z3_sys::DeclKind;
 ///     "Some",
 ///     vec![("value", DatatypeAccessor::Sort(Sort::int()))],
 /// )
-/// .finish();
+/// .finish()
+/// .unwrap();
 ///
 /// // Assert x.is_none()
 /// let x = Datatype::new_const("x", &option_int.sort);
@@ -320,6 +352,14 @@ pub struct Params {
     z3_params: Z3_params,
 }
 
+/// Descriptions of the parameters a component (e.g. a [`Solver`]) accepts.
+///
+/// Use it with [`Params::validate()`] to check a [`Params`] set before applying it.
+pub struct ParamDescrs {
+    ctx: Context,
+    z3_param_descrs: Z3_param_descrs,
+}
+
 /// Result of a satisfiability query.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum SatResult {
@@ -338,7 +378,7 @@ pub struct Pattern {
 }
 
 /// Collection of subgoals resulting from applying of a tactic to a goal.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ApplyResult {
     ctx: Context,
     z3_apply_result: Z3_apply_result,
