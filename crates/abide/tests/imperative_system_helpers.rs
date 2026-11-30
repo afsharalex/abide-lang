@@ -288,10 +288,32 @@ fn cli_skipping_helper_proofs_does_not_enable_imperative_transitions() {
 }
 
 #[test]
-fn cli_partial_or_admitted_contracts_do_not_define_transitions() {
+fn cli_exact_body_execution_does_not_need_a_complete_postcondition() {
     let cases = [
         source("var answer = n + 1;\n answer").replace("result == n + 1", "result > n"),
         source("var answer = if n >= 0 { n + 1 } else { 99 };\n answer"),
+    ];
+    for solver in ["z3", "cvc5"] {
+        for text in &cases {
+            let report = verify(text, solver);
+            assert_kind(&report, "bounded", "checked");
+            assert_kind(&report, "one_tick", "scene_pass");
+            assert_concrete_trace(&report, "one_tick", 1, 1);
+            // These are the original formerly-unsupported bodies and contracts.
+            // Execution uses their actual bodies, not the weaker postcondition:
+            // result > n would permit 99, but that is not a concrete successor.
+            let wrong = verify(&text.replace("c.value == 1", "c.value == 99"), solver);
+            assert_kind(&wrong, "one_tick", "scene_fail");
+            let invalid = verify(&text.replace("value: int = 0", "value: int = -1"), solver);
+            assert_kind(&invalid, "bounded", "unprovable");
+            assert_kind(&invalid, "one_tick", "verification_error");
+        }
+    }
+}
+
+#[test]
+fn cli_nonterminating_or_admitted_bodies_do_not_define_transitions() {
+    let cases = [
         source("var answer = n;\n while true invariant answer == n { answer = answer; }\n answer"),
         source("assume false;\n var answer = 99;\n answer"),
     ];

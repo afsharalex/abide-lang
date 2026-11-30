@@ -14,6 +14,9 @@ mod nested;
 pub(crate) use self::branching::try_encode_macro_value_expr;
 #[cfg(test)]
 use self::branching::*;
+pub(crate) use self::branching::{
+    collect_step_prefix_obligations, try_encode_step_inner, StepEncodingOptions,
+};
 pub(in crate::verify::harness) use self::branching::{
     event_fire_precondition_formula, requires_sequential_updates, step_scope_metadata,
     try_encode_mixed_enabled,
@@ -22,7 +25,6 @@ pub(in crate::verify::harness::step) use self::branching::{
     extern_call_from_params, extern_call_positive_constraints, is_extern_boundary_system,
     ExternCall,
 };
-pub(crate) use self::branching::{try_encode_step_inner, StepEncodingOptions};
 
 /// Encode a system event as a single transition step.
 ///

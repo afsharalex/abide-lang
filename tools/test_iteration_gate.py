@@ -143,6 +143,15 @@ class IterationGateAcceptance(unittest.TestCase):
             self.assertIn("--test", command)
             self.assertEqual(command[command.index("--test") + 1], "cvc5_migration")
 
+    def test_atomic_computation_acceptance_is_discovered_and_run(self):
+        result, _, report = self.run_gate(self.complete_inventory())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for step in report["steps"]:
+            command = step["command"]
+            targets = [command[i + 1] for i, arg in enumerate(command) if arg == "--test"]
+            self.assertIn("atomic_computation", targets)
+            self.assertIn("example_requirements", targets)
+
     def test_discovery_and_execution_failures_replace_stale_success(self):
         for fail in ["nextest list", "nextest run"]:
             with self.subTest(fail=fail):

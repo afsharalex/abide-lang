@@ -170,7 +170,7 @@ steps. Every loop needs a proved, non-wildcard `decreases` measure. The
 check equivalent expression, local-variable and loop bodies on Z3 and CVC5,
 including false contracts, false properties and exact one-step scene witnesses.
 
-This bridge currently supports closed `int`, `real` and `bool` arithmetic and
+The scalar summary route supports closed `int`, `real` and `bool` arithmetic and
 conditionals, without parameter mutation, nested calls, collections, division,
 floating point or admissions. It requires a complete result equality, not just
 a bound on the result. An additional proof establishes that equality and loop
@@ -179,6 +179,41 @@ Skipped, failed or inconclusive proofs never enable the replacement. Original
 function contracts are retained; this bridge still requires the equality for
 every typed input, not only inputs satisfying `requires`. Unsupported bodies
 continue to report unsupported verification rather than approximate witnesses.
+
+A second route specializes the actual checked imperative body at a call site.
+It preserves local mutation, lexical scope and conditional computation, and
+executes loops only when every iteration and the final exit test can be determined
+exactly. For example, a scan over a sequence literal can retain symbolic element
+values while its length determines the loop count. A partial postcondition does
+not become an approximate transition: the original body supplies the result.
+Discarded computations remain evaluated, including their definedness and call
+obligations. Compiler resource limits or an undetermined loop test leave the
+body unsupported; they never truncate execution and publish a partial result.
+This route requires successful function verification and currently excludes
+assertions, admissions and parameter mutation. It does not add system steps.
+
+The [atomic computation controls](../crates/abide/tests/atomic_computation.rs)
+exercise collection loops and false-result/false-contract controls on both
+solvers. The original general scheduler selector, with record/set inputs and
+quantified priority/FIFO contracts, currently proves and composes on Z3. Its
+general contract alone exceeds the tested CVC5 deadline; no CVC5 proof is claimed
+for that example. This does not enable arbitrary imperative statements directly
+inside entity action bodies or interleavable process execution.
+
+Contiguous primed assignments to the same receiver form a simultaneous update
+group: every right-hand side reads the group's entry state. Calls separate
+groups and thread private intermediate state; those states are not extra trace
+steps. Bounded verification and concrete counterexample replay preserve this
+rule, including flat system fields and conflicting writes.
+
+Atomic definedness and helper-call obligations are checked at reached execution
+prefixes, including discarded command returns. A later false `when` can prevent a completed transition, but cannot
+hide an earlier division by zero or invalid call. An earlier disabled guard
+prevents execution of the subsequent computation. Checks retain receiver choice
+and group entry states, so faults on an unselected receiver are not reported as
+reached faults. Unsupported operation forms remain capability failures. Scenes apply declared
+system-field initial constraints, including systems reached through calls, just
+as bounded verification does.
 
 Executable helper calls also generate precondition obligations. System checks
 validate every bounded prefix, including terminal prefixes; an unbounded result

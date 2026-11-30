@@ -1,0 +1,56 @@
+struct JobValue { id: int, priority: int, affinity: Set<int>, deps: Set<int> }
+
+fn eligible(job: JobValue, core: int, completed: Set<int>): bool
+{ core in job.affinity and job.deps <= completed }
+
+// Direct translation of the Dafny selection contract and scan, not a bounded
+// surrogate. Retain even if the current verifier cannot establish it.
+fn select(q: Seq<JobValue>, core: int, completed: Set<int>): int
+  ensures result >= -1 and result < #q
+  ensures (result == -1) == (all j: int | j >= 0 and j < #q implies not eligible(q[j], core, completed))
+  ensures result >= 0 implies eligible(q[result], core, completed)
+  ensures result >= 0 implies (all j: int | j >= 0 and j < #q and eligible(q[j], core, completed) implies
+    q[j].priority < q[result].priority or (q[j].priority == q[result].priority and result <= j))
+{
+  var best = -1;
+  var i = 0;
+  while i < #q
+    invariant i >= 0 and i <= #q
+    invariant best >= -1 and best < i
+    invariant (best == -1) == (all j: int | j >= 0 and j < i implies not eligible(q[j], core, completed))
+    invariant best >= 0 implies eligible(q[best], core, completed)
+    invariant best >= 0 implies (all j: int | j >= 0 and j < i and eligible(q[j], core, completed) implies
+      q[j].priority < q[best].priority or (q[j].priority == q[best].priority and best <= j))
+    decreases #q - i
+  {
+    if eligible(q[i], core, completed) and (best == -1 or q[i].priority > q[best].priority) {
+      best = i;
+    }
+    i = i + 1;
+  }
+  best
+}
+entity Decision {
+  priority: int = 5;
+  chosen: int = -1;
+  untouched: int = 41;
+  action pick() when chosen == -1 = {
+    chosen' = select(Seq(
+      JobValue { id: 1, priority: priority, affinity: Set(0), deps: Set() },
+      JobValue { id: 2, priority: priority, affinity: Set(0), deps: Set() },
+      JobValue { id: 3, priority: priority + 1, affinity: Set(1), deps: Set() }
+    ), 0, Set());
+  }
+}
+system Selection(decisions: Store<Decision>) {
+  command pick() = { choose d: Decision where true { d.pick(); } }
+}
+verify scheduler_choice [depth: 2] {
+  assume { store ds: Decision[1]; let s = Selection { decisions: ds }; stutter; }
+  assert always all d: Decision in ds | (d.chosen == -1 or d.chosen == 0) and d.untouched == 41;
+}
+scene selected {
+  given { store ds: Decision[1]; let s = Selection { decisions: ds }; let d = one Decision in ds; }
+  when { s.pick(); }
+  then { assert d.chosen == 0 and d.untouched == 41; }
+}

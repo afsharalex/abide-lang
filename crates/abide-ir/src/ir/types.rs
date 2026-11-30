@@ -1359,9 +1359,8 @@ pub struct IRSystemAction {
     pub params: Vec<IRTransParam>,
     pub guard: IRExpr,
     pub body: Vec<IRAction>,
-    /// optional return expression (outcome variant).
-    /// The verifier does not encode return values — they are used by
-    /// proc outcome port resolution.
+    /// Optional return expression, evaluated at atomic completion even when
+    /// the caller discards its value. Also used by proc outcome port resolution.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub return_expr: Option<IRExpr>,
 }
@@ -1430,6 +1429,42 @@ pub enum IRAction {
     /// Bare expression statement — evaluated for its effect; the
     /// value is discarded.
     ExprStmt { expr: IRExpr },
+}
+
+/// The receiver shared by one contiguous simultaneous atomic update group.
+/// Calls, control flow and local computation end a group. Process bodies do
+/// not use this grouping: each process statement has its own boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IRAtomicUpdateReceiver<'a> {
+    System,
+    Entity(&'a str),
+}
+
+impl IRAction {
+    /// Classify a relational write without interpreting its right-hand side.
+    /// The same classification is used by symbolic execution and exact replay.
+    pub fn atomic_update_receiver(&self) -> Option<IRAtomicUpdateReceiver<'_>> {
+        let Self::ExprStmt {
+            expr: IRExpr::BinOp { op, left, .. },
+        } = self
+        else {
+            return None;
+        };
+        if op != "OpEq" {
+            return None;
+        }
+        let IRExpr::Prime { expr, .. } = left.as_ref() else {
+            return None;
+        };
+        match expr.as_ref() {
+            IRExpr::Var { .. } => Some(IRAtomicUpdateReceiver::System),
+            IRExpr::Field { expr, .. } => match expr.as_ref() {
+                IRExpr::Var { name, .. } => Some(IRAtomicUpdateReceiver::Entity(name)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

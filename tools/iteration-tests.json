@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "filter": "package(abide-core) | package(abide-syntax) | package(abide-sema) | package(abide-ir) | package(sequent-core) | test(verify::solver::) | test(verify::finite_bmc::engine::tests::) | test(verify::call_domains::tests::) | test(verify::collections::tests::) | test(backend_failures::) | test(revalidate_backend_failures) | test(shared_unsupported_ir_corpus) | test(verify::tests::fn_contract_) | test(verify::tests::verify_all_explicit_state_) | test(verify::smt::tests::) | test(verify::property::tests::) | test(verify::harness::tests::) | test(verify::recursive::tests::) | test(verify::scene::tests::) | package(abide) | package(abide-qa) | package(abide-witness) | test(verify::fn_verify::fn_contract_residual_mutation_tests::) | test(verify::tests::witness_replay::) | test(finite_route_rejects_process_and_caller_contract_ir_instead_of_proving_it) | test(relational_scene_cannot_accept_process_or_caller_contract_ir_as_atomic) | test(verify::fn_verify::exact_helper_tests::) | package(abide-native-lifecycle)",
+  "filter": "package(abide-core) | package(abide-syntax) | package(abide-sema) | package(abide-ir) | package(sequent-core) | test(verify::solver::) | test(verify::finite_bmc::engine::tests::) | test(verify::call_domains::tests::) | test(verify::collections::tests::) | test(backend_failures::) | test(revalidate_backend_failures) | test(shared_unsupported_ir_corpus) | test(verify::tests::fn_contract_) | test(verify::tests::verify_all_explicit_state_) | test(verify::smt::tests::) | test(verify::property::tests::) | test(verify::harness::tests::) | test(verify::recursive::tests::) | test(verify::scene::tests::) | package(abide) | package(abide-qa) | package(abide-witness) | test(verify::fn_verify::fn_contract_residual_mutation_tests::) | test(verify::tests::witness_replay::) | test(finite_route_rejects_process_and_caller_contract_ir_instead_of_proving_it) | test(relational_scene_cannot_accept_process_or_caller_contract_ir_as_atomic) | test(verify::fn_verify::exact_helper_tests::) | package(abide-native-lifecycle) | test(verify::computation::tests::) | test(explicit_flat_atomic_groups_read_one_prestate_and_reject_conflicts)",
   "required": [
     {
       "binary": "abide-core",
@@ -254,7 +254,7 @@
     },
     {
       "binary": "abide-verify",
-      "name": "verify::fn_verify::exact_helper_tests::imperative_helper_expansion_requires_an_exact_total_unconditional_proof",
+      "name": "verify::fn_verify::exact_helper_tests::imperative_helper_expansion_requires_exact_body_or_total_unconditional_summary",
       "purpose": "Partial, conditional or admitted helper contracts cannot become exact transition definitions"
     },
     {
@@ -281,6 +281,106 @@
       "binary": "abide-verify",
       "name": "verify::solver::tests::cvc5_models_keep_native_state_alive_when_thread_caches_are_drained",
       "purpose": "Explicit model owners retain valid native values after cache release"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::computation::tests::exact_specialization_executes_the_actual_finite_loop",
+      "purpose": "Actual loop computation agrees on both solver backends"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::computation::tests::branch_mutation_and_shadowing_retain_exact_values",
+      "purpose": "Branch mutation and lexical scope remain exact"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::computation::tests::discarded_computations_are_not_erased_by_exact_specialization",
+      "purpose": "Unused computation still carries its definedness obligations"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::computation::tests::unknown_or_nonterminating_loops_never_publish_a_partial_value",
+      "purpose": "Incomplete loop specialization cannot become an execution"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "same_general_scheduler_selector_defines_atomic_transition_and_scene",
+      "purpose": "Same general scheduler algorithm serves Z3 proof and transition clients"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "collection_loop_computation_is_exact_on_both_solver_routes",
+      "purpose": "Both solver routes retain exact collection-loop outcomes and negative controls"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::call_domains::tests::later_disabled_guard_cannot_discharge_an_earlier_call_domain",
+      "purpose": "A later disabled action cannot hide a reached invalid call"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::call_domains::tests::later_disabled_guard_cannot_hide_a_reached_division",
+      "purpose": "A later disabled action cannot hide reached undefined arithmetic"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::call_domains::tests::atomic_prefixes_preserve_receiver_selection_and_update_groups",
+      "purpose": "Receiver choice and simultaneous groups retain exact pre-states"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::call_domains::tests::unsupported_atomic_shape_is_rejected_before_prefix_claims",
+      "purpose": "Unsupported bodies cannot yield claimed reachable faults"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::tests::explicit_flat_atomic_groups_read_one_prestate_and_reject_conflicts",
+      "purpose": "Replay reads a single pre-state and rejects conflicting relational writes"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "later_disabled_atomic_calls_cannot_hide_reached_faults",
+      "purpose": "Both solver routes preserve faults before later disabled calls"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "prefix_obligations_only_read_the_selected_receiver",
+      "purpose": "Both solvers distinguish selected receivers from untouched slots"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "prefix_obligations_preserve_simultaneous_atomic_update_groups",
+      "purpose": "Both solvers preserve exact atomic traces and successful replay"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "unsupported_atomic_statements_do_not_claim_a_reachable_fault",
+      "purpose": "CLI capability failures remain distinct from reachable faults"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::call_domains::tests::command_return_definedness_is_discovered_before_dispatch",
+      "purpose": "Command returns participate in pre-dispatch definedness discovery"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "discarded_command_returns_preserve_reached_definedness",
+      "purpose": "Discarded cross-system returns cannot hide reached faults on either solver"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::scene::tests::scene_prefixes_use_referenced_system_initial_fields",
+      "purpose": "Scene prefix checks apply referenced system initialization"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "scenes_and_verification_share_referenced_system_initial_values",
+      "purpose": "Scenes and bounded verification agree on exact returned values, initial fields and faults"
+    },
+    {
+      "binary": "abide::example_requirements",
+      "name": "multifile_example_requirements_have_reachable_defect_sensitive_workflows",
+      "purpose": "Real workflow chains and mutations retain exact outcomes at their original deadlines"
     }
   ]
 }

@@ -1,0 +1,18 @@
+entity Marker { value: int = 0; }
+system Calculator {
+  divisor: int = 0;
+  command compute() -> int = { return 1 / divisor; }
+}
+system Runner(markers: Store<Marker>) {
+  command blocked() when false = {}
+  command run() = { Calculator::compute(); Runner::blocked(); }
+}
+verify safe [depth: 2] {
+  assume { store markers: Marker[1]; let runner = Runner { markers: markers }; stutter; }
+  assert always all m: Marker in markers | m.value == 0;
+}
+scene attempt {
+  given { store markers: Marker[1]; let runner = Runner { markers: markers }; }
+  when { runner.run(); }
+  then { assert true; }
+}

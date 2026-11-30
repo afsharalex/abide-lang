@@ -52,6 +52,7 @@ use scope::*;
 mod encode;
 #[allow(clippy::wildcard_imports)]
 use encode::*;
+mod computation;
 mod exact_helpers;
 mod fn_verify;
 #[allow(clippy::wildcard_imports)]
@@ -2936,8 +2937,11 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
         scene_block: &crate::ir::types::IRScene,
         config: &VerifyConfig,
     ) -> VerificationResult {
-        if let Some(result) = relational::try_check_scene_block_relational(self.ir, scene_block) {
-            return result.with_source(scene_block.span, scene_block.file.clone());
+        if !call_domains::needs_prefix_check(self.ir) {
+            if let Some(result) = relational::try_check_scene_block_relational(self.ir, scene_block)
+            {
+                return result.with_source(scene_block.span, scene_block.file.clone());
+            }
         }
         if let Err(hint) = set_active_solver_family(self.scene_solver_family) {
             return unavailable_solver_result(&scene_block.name, hint)
@@ -3653,11 +3657,7 @@ fn check_verify_block_tiered(
     };
 
     let mut domain_config;
-    let config = if ir
-        .functions
-        .iter()
-        .any(|function| !function.requires.is_empty())
-    {
+    let config = if call_domains::needs_prefix_check(ir) {
         if let Some(system) =
             transition::TransitionSystemSpec::for_verify(ir, vctx, effective_block, defs)
         {
@@ -5714,6 +5714,16 @@ pub(super) fn div_by_zero_well_definedness(
     config: &VerifyConfig,
 ) -> DivWellDefinedness {
     let system = safety.system();
+    match call_domains::check_system(system, config) {
+        Err(reason) if reason == crate::messages::REACHABLE_DIVISION_BY_ZERO => {
+            return DivWellDefinedness::Reachable
+        }
+        Err(_) => return DivWellDefinedness::Inconclusive,
+        Ok(call_domains::Scope::Bounded) if !config.bounded_only => {
+            return DivWellDefinedness::Inconclusive
+        }
+        Ok(_) => {}
+    }
     let bound = system.bound();
     // Clear before encoding so both transition-update divisors (recorded by the
     // harness while building the transition relation) and property divisors

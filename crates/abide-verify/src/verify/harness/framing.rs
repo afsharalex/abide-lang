@@ -250,12 +250,13 @@ pub(super) fn system_field_name_sets(systems: &[IRSystem]) -> HashMap<String, Ha
 pub(super) fn system_field_frame_conjuncts(
     pool: &SlotPool,
     vctx: &VerifyContext,
+    entities: &[IREntity],
     systems: &[IRSystem],
     owner: &IRSystem,
     body: &[IRAction],
     step: usize,
 ) -> Vec<Bool> {
-    if step::requires_sequential_updates(body, systems) {
+    if step::requires_sequential_updates(body, systems, entities) {
         // The staged relation frames every system at each operation.
         return Vec::new();
     }

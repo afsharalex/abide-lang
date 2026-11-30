@@ -1,0 +1,17 @@
+entity Counter {
+  value: int = 0;
+  action bad() = { value' = 1 / value; }
+  action blocked() when false = { value' = value; }
+}
+system Runner(counters: Store<Counter>) {
+  command run() = { choose c: Counter where true { c.bad(); c.blocked(); } }
+}
+verify safe [depth: 2] {
+  assume { store counters: Counter[1]; let runner = Runner { counters: counters }; stutter; }
+  assert always all c: Counter in counters | c.value == 0;
+}
+scene attempt {
+  given { store counters: Counter[1]; let runner = Runner { counters: counters }; }
+  when { runner.run(); }
+  then { assert true; }
+}

@@ -59,8 +59,15 @@ pub fn try_transition_constraints(
         }
         for event in &system.actions {
             let event_formula = try_encode_step(pool, vctx, entities, systems, event, step)?;
-            let sys_frames =
-                system_field_frame_conjuncts(pool, vctx, systems, system, &event.body, step);
+            let sys_frames = system_field_frame_conjuncts(
+                pool,
+                vctx,
+                entities,
+                systems,
+                system,
+                &event.body,
+                step,
+            );
             if sys_frames.is_empty() {
                 disjuncts.push(event_formula);
             } else {
@@ -173,8 +180,15 @@ pub fn try_transition_constraints_with_fire(
                     try_encode_step(pool, vctx, entities, systems, event, step);
                 crate::verify::property::pop_harness_div_guard();
                 let event_formula = event_formula_result?;
-                let sys_frames =
-                    system_field_frame_conjuncts(pool, vctx, systems, system, &event.body, step);
+                let sys_frames = system_field_frame_conjuncts(
+                    pool,
+                    vctx,
+                    entities,
+                    systems,
+                    system,
+                    &event.body,
+                    step,
+                );
                 let event_formula = if sys_frames.is_empty() {
                     event_formula
                 } else {
@@ -919,7 +933,7 @@ fn try_encode_step_enabled_inner(
     if depth == 0 && !pool.system_is_scheduled(&scope.owning_system_name) {
         return Ok(smt::bool_const(false));
     }
-    if step::requires_sequential_updates(&event.body, systems) {
+    if step::requires_sequential_updates(&event.body, systems, entities) {
         return step::try_encode_mixed_enabled(
             pool,
             vctx,

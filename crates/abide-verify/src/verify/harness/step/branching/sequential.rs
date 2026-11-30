@@ -1,33 +1,79 @@
 //! Operational composition for mixed selected updates. Intermediate states are
 //! private SMT variables, not extra trace steps or a change to bounded scopes.
 use super::*;
-use crate::ir::types::{IRActionMatchArm, IRActionMatchScrutinee};
+use crate::ir::types::{IRActionMatchArm, IRActionMatchScrutinee, IRAtomicUpdateReceiver};
 use std::cell::RefCell;
 
 type Bindings = HashMap<String, (String, usize)>;
 
 fn receiver(action: &IRAction) -> Option<&str> {
-    if let IRAction::ExprStmt {
-        expr: IRExpr::BinOp { op, left, .. },
-    } = action
-    {
-        if op == "OpEq" {
-            if let IRExpr::Prime { expr, .. } = left.as_ref() {
-                if let IRExpr::Field { expr, .. } = expr.as_ref() {
-                    if let IRExpr::Var { name, .. } = expr.as_ref() {
-                        return Some(name);
-                    }
-                }
-            }
-        }
+    match action.atomic_update_receiver() {
+        Some(IRAtomicUpdateReceiver::Entity(name)) => Some(name),
+        _ => None,
     }
-    None
+}
+
+fn flat_update(action: &IRAction) -> bool {
+    matches!(
+        action.atomic_update_receiver(),
+        Some(IRAtomicUpdateReceiver::System)
+    )
 }
 
 /// Include callers: a callee's fully framed relation must be composed with its
 /// caller's updates, not conjoined against the same pair of global states.
-pub(in crate::verify::harness) fn required(body: &[IRAction], systems: &[IRSystem]) -> bool {
-    fn scan(body: &[IRAction], systems: &[IRSystem], seen: &mut HashSet<(String, String)>) -> bool {
+pub(in crate::verify::harness) fn required(
+    body: &[IRAction],
+    systems: &[IRSystem],
+    entities: &[IREntity],
+) -> bool {
+    // Keep primitive same-receiver chains on the established compact encoder.
+    // Rich computation needs the full slot environment; allocating a complete
+    // private pool for every primitive apply can overwhelm otherwise small BMCs.
+    // Prefix obligations always use the independent staged path, on either route.
+    fn compact(expr: &IRExpr) -> bool {
+        match expr {
+            IRExpr::Lit { .. } | IRExpr::Var { .. } | IRExpr::Ctor { .. } => true,
+            IRExpr::Field { expr, .. } => matches!(expr.as_ref(), IRExpr::Var { .. }),
+            IRExpr::BinOp { left, right, .. } => compact(left) && compact(right),
+            IRExpr::UnOp { operand, .. } => compact(operand),
+            IRExpr::MapUpdate {
+                map, key, value, ..
+            } => compact(map) && compact(key) && compact(value),
+            IRExpr::Index { map, key, .. } => compact(map) && compact(key),
+            _ => false,
+        }
+    }
+    fn scan(
+        body: &[IRAction],
+        systems: &[IRSystem],
+        entities: &[IREntity],
+        seen: &mut HashSet<(String, String)>,
+    ) -> bool {
+        if body
+            .iter()
+            .filter(|op| matches!(op, IRAction::Apply { .. }))
+            .count()
+            > 1
+            && body.iter().any(|op| match op {
+                IRAction::Apply {
+                    transition, args, ..
+                } => {
+                    args.iter().any(|arg| !compact(arg))
+                        || entities
+                            .iter()
+                            .flat_map(|e| &e.transitions)
+                            .filter(|action| action.name == *transition)
+                            .any(|action| {
+                                !compact(&action.guard)
+                                    || action.updates.iter().any(|update| !compact(&update.value))
+                            })
+                }
+                _ => false,
+            })
+        {
+            return true;
+        }
         // abide-audit: allow-silent-fallback -- routing projects assignment receivers; every action is encoded by the selected engine
         for name in body.iter().filter_map(receiver) {
             if body.iter().any(|op| match op {
@@ -38,21 +84,26 @@ pub(in crate::verify::harness) fn required(body: &[IRAction], systems: &[IRSyste
             }
         }
         body.iter().any(|op| match op {
-            IRAction::Choose { ops, .. } | IRAction::ForAll { ops, .. } => scan(ops, systems, seen),
+            IRAction::Choose { ops, .. } | IRAction::ForAll { ops, .. } => {
+                scan(ops, systems, entities, seen)
+            }
             IRAction::CrossCall {
                 system, command, ..
             }
             | IRAction::LetCrossCall {
                 system, command, ..
-            } => call(system, command, systems, seen),
+            } => call(system, command, systems, entities, seen),
             IRAction::Match { scrutinee, arms } => {
                 let called = match scrutinee {
                     IRActionMatchScrutinee::CrossCall {
                         system, command, ..
-                    } => call(system, command, systems, seen),
+                    } => call(system, command, systems, entities, seen),
                     IRActionMatchScrutinee::Var { .. } => false,
                 };
-                called || arms.iter().any(|arm| scan(&arm.body, systems, seen))
+                called
+                    || arms
+                        .iter()
+                        .any(|arm| scan(&arm.body, systems, entities, seen))
             }
             _ => false,
         })
@@ -61,6 +112,7 @@ pub(in crate::verify::harness) fn required(body: &[IRAction], systems: &[IRSyste
         system: &str,
         command: &str,
         systems: &[IRSystem],
+        entities: &[IREntity],
         seen: &mut HashSet<(String, String)>,
     ) -> bool {
         seen.insert((system.to_owned(), command.to_owned()))
@@ -69,9 +121,9 @@ pub(in crate::verify::harness) fn required(body: &[IRAction], systems: &[IRSyste
                 .filter(|s| s.name == system)
                 .flat_map(|s| &s.actions)
                 .filter(|a| a.name == command)
-                .any(|a| scan(&a.body, systems, seen))
+                .any(|a| scan(&a.body, systems, entities, seen))
     }
-    scan(body, systems, &mut HashSet::new())
+    scan(body, systems, entities, &mut HashSet::new())
 }
 
 #[derive(Clone)]
@@ -160,6 +212,47 @@ pub(super) fn encode(
     encode_with_symbols(ctx, event, params, None)
 }
 
+/// Collect obligations on private execution prefixes without requiring the
+/// complete operation to be enabled. Neither its final relation nor its
+/// successor is asserted. Earlier guards/effects remain in each path condition.
+pub(in crate::verify::harness) fn prefix_obligations(
+    ctx: &StepEncodingCtx<'_>,
+    event: &IRSystemAction,
+    params: HashMap<String, SmtValue>,
+) -> Result<Vec<(Bool, String)>, String> {
+    let saved_calls = crate::verify::call_domains::take();
+    let saved_divisors = crate::verify::property::take_prop_div_obligations();
+    let symbols = RefCell::new(Vec::new());
+    let mut pool = ctx.pool.clone();
+    each_values(&mut pool, |values| {
+        *values = vec![values[ctx.step].clone(), values[ctx.step].clone()];
+    });
+    pool.bound = 1;
+    let pool = fresh_post(&pool, 0, Some(&symbols));
+    let query = StepEncodingCtx {
+        pool: &pool,
+        step: 0,
+        ..*ctx
+    };
+    let encoded = encode_with_symbols(&query, event, params, Some(&symbols));
+    let mut calls = crate::verify::call_domains::take();
+    let divisors = crate::verify::property::take_prop_div_obligations();
+    crate::verify::call_domains::restore(saved_calls);
+    for (guard, divisor) in saved_divisors {
+        crate::verify::property::record_prop_div_obligation(guard, divisor);
+    }
+    encoded?;
+    for (guard, divisor) in divisors {
+        let zero = crate::verify::property::divisor_zero_condition(&divisor)
+            .ok_or("unsupported atomic prefix divisor sort")?;
+        calls.push((
+            smt::bool_implies(&guard, &smt::bool_not(&zero)),
+            crate::verify::call_domains::DIVISION_DOMAIN.to_owned(),
+        ));
+    }
+    Ok(calls)
+}
+
 fn encode_with_symbols(
     ctx: &StepEncodingCtx<'_>,
     event: &IRSystemAction,
@@ -170,6 +263,11 @@ fn encode_with_symbols(
         .body_kind
         .require_atomic(!event.preconditions.is_empty())?;
     validate_legacy_step_context(ctx)?;
+    if let Some(reason) =
+        crate::verify::find_unsupported_in_actions_inner(&event.body, Some(&ctx.vctx.defs))
+    {
+        return Err(format!("unsupported atomic body: {reason}"));
+    }
     let execution = Execution {
         ctx: *ctx,
         symbols,
@@ -319,6 +417,7 @@ impl Execution<'_> {
                         .take_while(|op| receiver(op) == Some(name))
                         .count()
                 }
+                _ if flat_update(&ops[0]) => ops.iter().take_while(|op| flat_update(op)).count(),
                 _ => 1,
             };
             let mut next = Vec::new();
@@ -661,7 +760,14 @@ impl Execution<'_> {
                     ..initial
                 }]
             } else {
-                try_apply_macro_action(&action_ctx, &ops[0], vec![initial])?
+                // A flat primed update group shares this pool's pre-state.
+                // Applying its relations does not advance the private state
+                // until the whole group has been encoded and framed.
+                let mut branches = vec![initial];
+                for op in ops {
+                    branches = try_apply_macro_action(&action_ctx, op, branches)?;
+                }
+                branches
             };
         let mut result = Vec::new();
         for mut branch in branches {

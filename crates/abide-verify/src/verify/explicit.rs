@@ -13,8 +13,8 @@ use abide_witness::{
 use serde::{Deserialize, Serialize};
 
 use crate::ir::types::{
-    IRAction, IRCreateField, IREntity, IRExpr, IRField, IRFsm, IRProgram, IRSystem, IRSystemAction,
-    IRTransParam, IRTransition, IRType, IRVariant, IRVerify, LitVal,
+    IRAction, IRAtomicUpdateReceiver, IRCreateField, IREntity, IRExpr, IRField, IRFsm, IRProgram,
+    IRSystem, IRSystemAction, IRTransParam, IRTransition, IRType, IRVariant, IRVerify, LitVal,
 };
 
 use super::context::{EntityInfo, VerifyContext};
@@ -4249,20 +4249,30 @@ fn execute_actions(
             ExplicitActionEvidence::default(),
         )]);
     }
-    if let Some(receiver) = selected_update_receiver(&actions[0]) {
+    if let Some(receiver) = actions[0].atomic_update_receiver() {
         let count = actions
             .iter()
-            .take_while(|action| selected_update_receiver(action) == Some(receiver))
+            .take_while(|action| action.atomic_update_receiver() == Some(receiver))
             .count();
-        let Some(next) = execute_selected_update_group(
-            model,
-            &state,
-            current_system,
-            &actions[..count],
-            value_locals,
-            slot_locals,
-        )?
-        else {
+        let next = match receiver {
+            IRAtomicUpdateReceiver::Entity(_) => execute_selected_update_group(
+                model,
+                &state,
+                current_system,
+                &actions[..count],
+                value_locals,
+                slot_locals,
+            ),
+            IRAtomicUpdateReceiver::System => execute_flat_update_group(
+                model,
+                &state,
+                current_system,
+                &actions[..count],
+                value_locals,
+                slot_locals,
+            ),
+        }?;
+        let Some(next) = next else {
             return Ok(Vec::new());
         };
         return execute_actions(
@@ -4299,26 +4309,55 @@ fn execute_actions(
     Ok(out)
 }
 
-fn selected_update_receiver(action: &IRAction) -> Option<&str> {
-    let IRAction::ExprStmt {
-        expr: IRExpr::BinOp { op, left, .. },
-    } = action
-    else {
-        return None;
-    };
-    if op != "OpEq" {
-        return None;
+fn execute_flat_update_group(
+    model: &ExplicitModel<'_>,
+    state: &ExplicitState,
+    current_system: &str,
+    actions: &[IRAction],
+    value_locals: &HashMap<String, ExplicitValue>,
+    slot_locals: &HashMap<String, ExplicitSlotBinding>,
+) -> Result<Option<ExplicitState>, String> {
+    let mut updates = Vec::new();
+    for action in actions {
+        let IRAction::ExprStmt {
+            expr: IRExpr::BinOp { left, right, .. },
+        } = action
+        else {
+            return Err("atomic update group contains a non-update".to_owned());
+        };
+        let AssignmentTarget::SystemField(index) = assignment_target(
+            left,
+            Some(current_system),
+            &model.system_field_indices,
+            &model.entity_specs,
+            value_locals,
+            slot_locals,
+        )?
+        else {
+            return Err("flat update must target a system field".to_owned());
+        };
+        let value = eval_expr(
+            state,
+            right,
+            Some(current_system),
+            &model.system_field_indices,
+            &model.entity_specs,
+            value_locals,
+            slot_locals,
+        )?;
+        if updates
+            .iter()
+            .any(|(prior, previous)| *prior == index && *previous != value)
+        {
+            return Ok(None);
+        }
+        updates.push((index, value));
     }
-    let IRExpr::Prime { expr, .. } = left.as_ref() else {
-        return None;
-    };
-    let IRExpr::Field { expr, .. } = expr.as_ref() else {
-        return None;
-    };
-    let IRExpr::Var { name, .. } = expr.as_ref() else {
-        return None;
-    };
-    Some(name)
+    let mut next = state.clone();
+    for (index, value) in updates {
+        next.system_values[index] = value;
+    }
+    Ok(Some(next))
 }
 
 /// A contiguous selected-entity update block is a simultaneous relation, not
@@ -9478,6 +9517,68 @@ verify safety [depth: 3] {
             strong_fair: vec![],
             per_tuple_fair: vec![],
         }
+    }
+
+    #[test]
+    fn explicit_flat_atomic_groups_read_one_prestate_and_reject_conflicts() {
+        let ir = crate::verify::tests::lower_source_file(
+            "flat_group.ab",
+            r"
+system Pair {
+  x: int = 1;
+  y: int = 0;
+  command flip() = { x' = y; y' = 1 / x; }
+  command conflict() = { x' = 0; x' = 1; }
+}
+",
+        );
+        let actions = &ir.systems[0].actions;
+        let mut model = simple_model(&actions[0]);
+        model.system_field_indices = HashMap::from([
+            ("Pair::x".to_owned(), 0),
+            ("Pair::y".to_owned(), 1),
+            ("x".to_owned(), 0),
+            ("y".to_owned(), 1),
+        ]);
+        let initial = ExplicitState {
+            system_values: vec![
+                ExplicitValue::Int(1.into()),
+                ExplicitValue::Int(0.into()),
+                ExplicitValue::Int(41.into()),
+            ],
+            entity_slots: vec![],
+        };
+        let result = execute_actions(
+            &model,
+            initial.clone(),
+            "Pair",
+            &actions[0].body,
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .expect("both right-hand sides read the group's original x=1,y=0");
+        assert_eq!(result.len(), 1);
+        assert_eq!(
+            result[0].0.system_values,
+            vec![
+                ExplicitValue::Int(0.into()),
+                ExplicitValue::Int(1.into()),
+                ExplicitValue::Int(41.into())
+            ]
+        );
+        let result = execute_actions(
+            &model,
+            initial,
+            "Pair",
+            &actions[1].body,
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .unwrap();
+        assert!(
+            result.is_empty(),
+            "contradictory relational writes must not become last-write-wins"
+        );
     }
 
     #[test]

@@ -33,6 +33,9 @@ pub struct DefEnv {
     /// Exact, total replacements established by function verification. Keep
     /// original bodies/contracts for proof checking and call-domain obligations.
     exact_helpers: std::cell::RefCell<HashMap<String, IRExpr>>,
+    /// Original imperative bodies whose contracts were checked in this session.
+    /// Instantiation still requires complete exact execution, never a summary.
+    checked_computations: std::cell::RefCell<HashSet<String>>,
     pub(super) recursive_functions: std::cell::RefCell<
         HashMap<String, std::rc::Rc<super::recursive::VerifiedRecursiveFunction>>,
     >,
@@ -63,6 +66,7 @@ impl DefEnv {
         Self {
             defs: HashMap::new(),
             exact_helpers: Default::default(),
+            checked_computations: Default::default(),
             recursive_functions: Default::default(),
             entity_derived: HashMap::new(),
             entity_field_names: HashMap::new(),
@@ -178,6 +182,7 @@ impl DefEnv {
         Self {
             defs,
             exact_helpers: Default::default(),
+            checked_computations: Default::default(),
             recursive_functions: Default::default(),
             entity_derived,
             entity_field_names,
@@ -228,6 +233,25 @@ impl DefEnv {
         self.exact_helpers
             .borrow_mut()
             .insert(name.to_owned(), body);
+    }
+
+    pub(super) fn register_checked_computation(&self, name: &str) {
+        self.checked_computations
+            .borrow_mut()
+            .insert(name.to_owned());
+    }
+
+    fn instantiate_computation(&self, name: &str, body: IRExpr) -> IRExpr {
+        if self.checked_computations.borrow().contains(name)
+            && super::walkers::contains_imperative(&body)
+        {
+            if let Some(exact) = super::computation::normalize(&body) {
+                return exact;
+            }
+        }
+        // Retain the original unsupported computation if exact specialization
+        // cannot finish. No partial result or contract approximation escapes.
+        body
     }
 
     fn expansion_body(&self, name: &str, entry: &DefEntry) -> IRExpr {
@@ -288,7 +312,7 @@ impl DefEnv {
     pub fn expand_var(&self, name: &str) -> Option<IRExpr> {
         let entry = self.defs.get(name)?;
         if entry.params.is_empty() {
-            Some(self.expansion_body(name, entry))
+            Some(self.instantiate_computation(name, self.expansion_body(name, entry)))
         } else {
             None // parameterized def — needs App to supply args
         }
@@ -302,10 +326,9 @@ impl DefEnv {
         if entry.params.len() != args.len() {
             return None; // arity mismatch — not a full application
         }
-        Some(substitute_all(
-            &self.expansion_body(&name, entry),
-            &entry.params,
-            &args,
+        Some(self.instantiate_computation(
+            &name,
+            substitute_all(&self.expansion_body(&name, entry), &entry.params, &args),
         ))
     }
 

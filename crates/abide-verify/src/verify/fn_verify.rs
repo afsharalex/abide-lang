@@ -435,6 +435,8 @@ pub(super) fn verify_fn_contracts(
             }
         }
         if !recursive && result.is_ok() && !has_assume && remaining_budget_ms(deadline) != Some(0) {
+            defs.register_checked_computation(&func.name);
+            vctx.defs.register_checked_computation(&func.name);
             set_fn_solver_timeout_ms(fn_solver_timeout_ms(config, deadline));
             // Optional exactness certification must never convert a solver
             // error, unknown, admission or timeout into a transition fact.
@@ -3454,25 +3456,40 @@ fn call(): int { increment(7) }",
     }
 
     #[test]
-    fn imperative_helper_expansion_requires_an_exact_total_unconditional_proof() {
-        for source in [
-            // A bound is not an exact result relation.
-            r"fn increment(n: int): int ensures result > n { var answer = n + 1;
+    fn imperative_helper_expansion_requires_exact_body_or_total_unconditional_summary() {
+        for (source, exact_body) in [
+            // Neither postcondition is an unconditional exact characterization.
+            // Actual complete body execution is nevertheless exact at n = 7.
+            (
+                r"fn increment(n: int): int ensures result > n { var answer = n + 1;
  answer }",
-            // The postcondition only holds inside the declared domain.
-            r"fn increment(n: int): int requires n >= 0 ensures result == n + 1 { var answer = if n >= 0 { n + 1 } else { 99 };
+                true,
+            ),
+            (
+                r"fn increment(n: int): int requires n >= 0 ensures result == n + 1 { var answer = if n >= 0 { n + 1 } else { 99 };
  answer }",
+                true,
+            ),
             // Postconditions currently refer to the post-body parameter environment.
-            r"fn increment(n: int): int ensures result == n + 1 { n = n + 1;
+            (
+                r"fn increment(n: int): int ensures result == n + 1 { n = n + 1;
  n + 1 }",
+                false,
+            ),
             // Partial correctness does not establish that this loop returns.
-            r"fn increment(n: int): int ensures result == n + 1 { var answer = n;
+            (
+                r"fn increment(n: int): int ensures result == n + 1 { var answer = n;
  while true invariant answer == n { answer = answer; }
  answer }",
+                false,
+            ),
             // Admissions are not proof evidence, even with an exact equality.
-            r"fn increment(n: int): int ensures result == n + 1 { assume false;
+            (
+                r"fn increment(n: int): int ensures result == n + 1 { assume false;
  var answer = 99;
  answer }",
+                false,
+            ),
         ] {
             let ir = super::super::tests::lower_source_file(
                 "unsafe_helper.ab",
@@ -3494,7 +3511,23 @@ fn call(): int {{ increment(7) }}"
             let original = defenv::DefEnv::from_ir(&ir);
             let call = &defs.get("call").unwrap().body;
             for env in [&defs, &vctx.defs] {
-                assert_eq!(env.expand_app(call), original.expand_app(call), "{source}");
+                let expanded = env.expand_app(call).unwrap();
+                if exact_body {
+                    let actual = super::super::encode::encode_pure_expr(
+                        &expanded,
+                        &HashMap::new(),
+                        &vctx,
+                        env,
+                    )
+                    .unwrap();
+                    let solver = smt::AbideSolver::new();
+                    solver.assert(smt::bool_not(
+                        &smt::smt_eq(&actual, &smt::int_val(8)).unwrap(),
+                    ));
+                    assert_eq!(solver.check(), smt::SatResult::Unsat, "{source}");
+                } else {
+                    assert_eq!(Some(expanded), original.expand_app(call), "{source}");
+                }
             }
         }
     }

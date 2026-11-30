@@ -1,0 +1,27 @@
+entity Marker {
+  value: int = 0;
+  action set(n: int) = { value' = n; }
+}
+system Calculator {
+  divisor: int = 0;
+  command compute() -> int = { return 1 / (divisor + 1); }
+}
+system Runner(markers: Store<Marker>) {
+  command run() = {
+    let n = Calculator::compute();
+    choose m: Marker where true { m.set(n); }
+  }
+}
+verify safe [depth: 2] {
+  assume { store markers: Marker[1]; let runner = Runner { markers: markers }; stutter; }
+  assert always all m: Marker in markers | m.value == 0 or m.value == 1;
+}
+scene exact {
+  given {
+    store markers: Marker[1];
+    let runner = Runner { markers: markers };
+    let m = one Marker in markers;
+  }
+  when { runner.run(); }
+  then { assert m.value == 1; }
+}

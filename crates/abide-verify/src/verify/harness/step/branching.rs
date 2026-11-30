@@ -2120,7 +2120,7 @@ pub(super) fn try_encode_step_branches_dispatch(
     let step_params = override_params.unwrap_or_else(|| build_step_params(&event.params, step));
     let scope = step_scope_metadata(ctx.all_systems, event);
 
-    if sequential::required(&event.body, ctx.all_systems) {
+    if sequential::required(&event.body, ctx.all_systems, ctx.entities) {
         return sequential::encode(ctx, event, step_params);
     }
 
@@ -3052,15 +3052,28 @@ fn encode_macro_apply_slot(
     params: &HashMap<String, SmtValue>,
 ) -> Result<MacroBranch, String> {
     let apply_ctx = macro_action_slot_ctx(ctx, &slot.entity.name, slot.slot, params.clone());
-    let action_params = try_build_apply_params(
-        &apply_ctx,
-        slot.transition,
-        apply.args,
-        apply.refs,
-        ctx.step.step,
-    )?;
-    let mut parts = vec![
-        branch.formula.clone(),
+    let selected = if let Some(identity) = slot.target_param_eq {
+        smt::smt_eq(
+            identity,
+            &smt::int_val(
+                i64::try_from(slot.slot)
+                    .map_err(|_| "receiver slot exceeds identity representation")?,
+            ),
+        )?
+    } else {
+        smt::bool_const(true)
+    };
+    // Selection is a prefix condition, not a condition that may be attached
+    // only after recording obligations from every possible receiver.
+    let guard = smt::bool_and(&[&branch.formula, &selected]);
+    let formula = crate::verify::call_domains::with_guard(guard, || {
+        let action_params = try_build_apply_params(
+            &apply_ctx,
+            slot.transition,
+            apply.args,
+            apply.refs,
+            ctx.step.step,
+        )?;
         try_encode_action(
             ctx.step.pool,
             ctx.step.vctx,
@@ -3069,15 +3082,9 @@ fn encode_macro_apply_slot(
             slot.slot,
             ctx.step.step,
             &action_params,
-        )?,
-    ];
-    if let Some(param_val) = slot.target_param_eq {
-        parts.push(smt::smt_eq(
-            param_val,
-            // abide-audit: allow-silent-fallback -- bounded count or slot conversion intentionally collapses invalid capacity to zero
-            &smt::int_val(i64::try_from(slot.slot).unwrap_or(0)),
-        )?);
-    }
+        )
+    })?;
+    let parts = vec![branch.formula.clone(), selected, formula];
     let mut touched = branch.touched.clone();
     // This branch updates exactly one receiver. Branch and global framing
     // preserve the remaining slots, including members selected by other branches.
@@ -3388,4 +3395,29 @@ pub(super) fn try_encode_macro_call(
         ));
     }
     Ok(branches)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn collect_step_prefix_obligations(
+    pool: &SlotPool,
+    vctx: &VerifyContext,
+    entities: &[IREntity],
+    systems: &[IRSystem],
+    event: &IRSystemAction,
+    step: usize,
+    params: Option<HashMap<String, SmtValue>>,
+) -> Result<Vec<(Bool, String)>, String> {
+    let ctx = StepEncodingCtx {
+        pool,
+        vctx,
+        entities,
+        all_systems: systems,
+        step,
+        depth: 0,
+    };
+    sequential::prefix_obligations(
+        &ctx,
+        event,
+        params.unwrap_or_else(|| build_step_params(&event.params, step)),
+    )
 }

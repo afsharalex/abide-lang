@@ -1168,7 +1168,7 @@ fn action_contains_integer_div(action: &IRAction) -> bool {
     }
 }
 
-/// Whether any integer `/`/`%` appears in a transition guard or update value of
+/// Whether any integer `/`/`%` appears in a transition guard, update or return of
 /// the given entities/systems. Used to gate the div-by-zero discharge on
 /// transition-side div/mod (a division in `x' = a / b` that never appears in a
 /// property).
@@ -1185,6 +1185,10 @@ pub(super) fn transitions_contain_integer_div(entities: &[IREntity], systems: &[
         system.actions.iter().any(|action| {
             contains_integer_div(&action.guard)
                 || action.body.iter().any(action_contains_integer_div)
+                || action
+                    .return_expr
+                    .as_ref()
+                    .is_some_and(contains_integer_div)
         })
     })
 }

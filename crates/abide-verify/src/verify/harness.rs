@@ -44,7 +44,9 @@ pub use self::framing::{
 pub(crate) use self::guard::try_encode_guard_expr;
 use self::guard::*;
 use self::step::*;
-pub(crate) use self::step::{apply_global_frame, try_encode_step_inner, StepEncodingOptions};
+pub(crate) use self::step::{
+    apply_global_frame, collect_step_prefix_obligations, try_encode_step_inner, StepEncodingOptions,
+};
 pub use self::temporal::{
     encode_step_enabled, encode_step_enabled_with_params, lasso_loopback, transition_constraints,
     transition_constraints_with_fire, try_encode_step_enabled, try_encode_step_enabled_with_params,

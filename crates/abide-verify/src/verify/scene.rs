@@ -888,9 +888,13 @@ pub(super) fn check_scene_block(
                 );
             };
             solver.set_timeout(timeout);
-            if let Err(reason) =
-                assert_scene_domain_constraints(&pool, vctx, &scope.relevant_entities, &solver)
-            {
+            if let Err(reason) = assert_scene_state_constraints(
+                &pool,
+                vctx,
+                &scope.relevant_entities,
+                &scope.relevant_systems,
+                &solver,
+            ) {
                 return super::encoding_failure_result(&scene.name, reason);
             }
 
@@ -982,6 +986,7 @@ pub(super) fn check_scene_block(
                 &plan,
                 &groups,
                 fixed_steps.as_deref(),
+                super::call_domains::needs_prefix_check(ir),
             ) {
                 return *result;
             }
@@ -1228,14 +1233,22 @@ fn expand_scene_system_scope(
     }
 }
 
-fn assert_scene_domain_constraints(
+fn assert_scene_state_constraints(
     pool: &harness::SlotPool,
     vctx: &VerifyContext,
     relevant_entities: &[IREntity],
+    relevant_systems: &[IRSystem],
     solver: &AbideSolver,
 ) -> Result<(), String> {
     for constraint in domain_constraints(pool, vctx, relevant_entities)? {
         solver.assert(&constraint);
+    }
+    // Calls into referenced systems read the same declared initial state as
+    // bounded verification, not unconstrained fresh system fields.
+    for system in relevant_systems {
+        for constraint in harness::try_system_field_initial_constraints(pool, vctx, system)? {
+            solver.assert(&constraint);
+        }
     }
     solver.status().map_err(String::from)
 }
@@ -2307,8 +2320,12 @@ fn assert_scene_step_transitions(
     plan: &SceneFiringPlan<'_>,
     groups: &SceneGroupPlan,
     fixed_steps: Option<&[i64]>,
+    check_prefixes: bool,
 ) -> SceneCheckResult<()> {
     for step in 0..ctx.bound {
+        if check_prefixes {
+            check_scene_prefixes(ctx, plan, groups, fixed_steps, step)?;
+        }
         let mut disjuncts = Vec::new();
         for root in &groups.inst_group_roots {
             if fixed_steps.is_some_and(|steps| steps[*root] != step as i64) {
@@ -2334,6 +2351,79 @@ fn assert_scene_step_transitions(
         ctx.solver.assert(smt::bool_or(&refs));
     }
     Ok(())
+}
+
+// Check attempts using only the already established scene prefix. Later calls,
+// later scene steps and desired outcomes cannot discharge a reached obligation.
+fn check_scene_prefixes(
+    ctx: &SceneTransitionCtx<'_>,
+    plan: &SceneFiringPlan<'_>,
+    groups: &SceneGroupPlan,
+    fixed_steps: Option<&[i64]>,
+    step: usize,
+) -> SceneCheckResult<()> {
+    let collect = || -> Result<Vec<(Bool, String)>, String> {
+        let mut obligations = Vec::new();
+        for root in &groups.inst_group_roots {
+            if fixed_steps.is_some_and(|steps| steps[*root] != step as i64) {
+                continue;
+            }
+            for member in scene_group_members(&groups.inst_group, *root) {
+                let instance = &plan.instances[member];
+                let event = &plan.resolved_events[instance.event_idx];
+                let mut guard = smt::int_eq(&instance.step_var, &smt::int_lit(step as i64));
+                if let Some(fires) = &instance.fires_var {
+                    guard = smt::bool_and(&[&guard, fires]);
+                }
+                super::call_domains::with_guard(guard, || -> Result<(), String> {
+                    let params = scene_event_params(ctx, event, step)
+                        .map_err(|error| format!("scene prefix argument encoding: {error:?}"))?;
+                    for action in &event.steps {
+                        let mut params = params.clone();
+                        let prepared = routing::prepare_command_queries(
+                            ctx,
+                            event.scene_event,
+                            action,
+                            step,
+                            &mut params,
+                        )?;
+                        obligations.extend(harness::collect_step_prefix_obligations(
+                            ctx.pool,
+                            ctx.vctx,
+                            ctx.relevant_entities,
+                            ctx.relevant_systems,
+                            &prepared,
+                            step,
+                            Some(params),
+                        )?);
+                    }
+                    Ok(())
+                })?;
+            }
+        }
+        obligations.extend(super::call_domains::take());
+        obligations.extend(super::property::take_prop_precondition_obligations());
+        for (guard, divisor) in super::property::take_prop_div_obligations() {
+            let zero = super::property::divisor_zero_condition(&divisor)
+                .ok_or("unsupported scene prefix divisor sort")?;
+            obligations.push((
+                smt::bool_implies(&guard, &smt::bool_not(&zero)),
+                super::call_domains::DIVISION_DOMAIN.to_owned(),
+            ));
+        }
+        Ok(obligations)
+    };
+    let obligations =
+        collect().map_err(|reason| scene_encoding_error(ctx.scene, reason, ctx.scene.span))?;
+    super::call_domains::violation(ctx.solver, &obligations).map_err(|reason| {
+        scene_error_at(
+            ctx.scene,
+            super::VerificationErrorCategory::InvalidInput,
+            super::VerificationPhase::SceneTransitionEncoding,
+            reason,
+            ctx.scene.span,
+        )
+    })
 }
 
 fn scene_single_instance_branch(
@@ -2664,6 +2754,26 @@ fn bool_and_values(values: Vec<Bool>) -> Bool {
 mod tests {
     use super::*;
     use crate::verify::unsupported_corpus;
+
+    #[test]
+    fn scene_prefixes_use_referenced_system_initial_fields() {
+        let source = include_str!("../../../abide/tests/fixtures/atomic_return_fault.ab")
+            .replace("1 / divisor", "1 / (divisor + 1)");
+        let ir = crate::verify::tests::lower_source_file("scene_initial.ab", &source);
+        let vctx = VerifyContext::from_ir(&ir);
+        let result = check_scene_block(
+            &ir,
+            &vctx,
+            &vctx.defs,
+            &ir.scenes[0],
+            &VerifyConfig::default(),
+            None,
+        );
+        assert!(
+            matches!(result, VerificationResult::SceneFail { .. }),
+            "{result:?}"
+        );
+    }
 
     #[test]
     fn unique_schedule_requires_a_proof_and_preserves_alternatives() {
