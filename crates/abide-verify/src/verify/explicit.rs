@@ -137,7 +137,7 @@ struct ExplicitStepRef<'a> {
     external: bool,
     store_param_count: usize,
     return_type: Option<IRType>,
-    step: &'a IRSystemAction,
+    step: Cow<'a, IRSystemAction>,
 }
 
 #[derive(Clone)]
@@ -582,12 +582,21 @@ impl<'a> ExplicitModel<'a> {
                             &entity_specs,
                         )
                     });
+                let mut expanded = step.clone();
+                expand_entity_state_expr(&mut expanded.guard, &defs)?;
+                for requirement in &mut expanded.preconditions {
+                    expand_entity_state_expr(requirement, &defs)?;
+                }
+                expand_step_computations(&mut expanded.body, &defs)?;
+                if let Some(result) = &mut expanded.return_expr {
+                    expand_entity_state_expr(result, &defs)?;
+                }
                 steps.push(ExplicitStepRef {
                     system: sys.name.clone(),
                     external,
                     store_param_count: sys.store_params.len(),
                     return_type,
-                    step,
+                    step: Cow::Owned(expanded),
                 });
             }
         }
@@ -3492,19 +3501,78 @@ fn collect_initial_int_equality_candidate(
 }
 
 /// Expand actual pure bodies, without the property normalizer's assert/assume
-/// erasure. The raw call precheck rejects admissions, imperative bodies and
-/// recursive expansion (including arguments discarded by substitution).
+/// erasure. Pure calls retain the raw unsupported-body precheck; imperative
+/// calls must normalize their complete executable body and runtime obligations.
+/// Recursive/admitted or incomplete execution remains unsupported.
 fn expand_entity_state_expr(expr: &mut IRExpr, defs: &defenv::DefEnv) -> Result<(), String> {
-    if matches!(expr, IRExpr::App { .. }) {
-        if let Some(reason) = super::walkers::find_unsupported_transition_expr(expr, defs) {
-            return Err(format!("unsupported explicit-state helper: {reason}"));
-        }
-        if let Some(expanded) = defs.expand_app(expr) {
-            *expr = expanded;
-            return expand_entity_state_expr(expr, defs);
+    expand_entity_state_expr_at(expr, defs, 0)
+}
+
+fn expand_step_computations(actions: &mut [IRAction], defs: &defenv::DefEnv) -> Result<(), String> {
+    for action in actions {
+        match action {
+            IRAction::ExprStmt { expr } => expand_entity_state_expr(expr, defs)?,
+            IRAction::Choose { filter, ops, .. } => {
+                expand_entity_state_expr(filter, defs)?;
+                expand_step_computations(ops, defs)?;
+            }
+            IRAction::ForAll { ops, .. } => expand_step_computations(ops, defs)?,
+            IRAction::Create { fields, .. } => {
+                for field in fields {
+                    expand_entity_state_expr(&mut field.value, defs)?;
+                }
+            }
+            IRAction::Apply { args, .. }
+            | IRAction::CrossCall { args, .. }
+            | IRAction::LetCrossCall { args, .. } => {
+                for arg in args {
+                    expand_entity_state_expr(arg, defs)?;
+                }
+            }
+            IRAction::Match { scrutinee, arms } => {
+                if let crate::ir::types::IRActionMatchScrutinee::CrossCall { args, .. } = scrutinee
+                {
+                    for arg in args {
+                        expand_entity_state_expr(arg, defs)?;
+                    }
+                }
+                for arm in arms {
+                    if let Some(guard) = &mut arm.guard {
+                        expand_entity_state_expr(guard, defs)?;
+                    }
+                    expand_step_computations(&mut arm.body, defs)?;
+                }
+            }
         }
     }
-    let expand = |expr: &mut IRExpr| expand_entity_state_expr(expr, defs);
+    Ok(())
+}
+
+fn expand_entity_state_expr_at(
+    expr: &mut IRExpr,
+    defs: &defenv::DefEnv,
+    depth: usize,
+) -> Result<(), String> {
+    if matches!(expr, IRExpr::App { .. }) {
+        if depth >= 64 {
+            return Err(
+                "unsupported explicit-state helper: recursive or excessively deep expansion".into(),
+            );
+        }
+        let imperative = defenv::decompose_app_chain_public(expr)
+            .and_then(|(name, _)| defs.get(&name))
+            .is_some_and(|entry| super::walkers::contains_imperative(&entry.body));
+        if !imperative {
+            if let Some(reason) = super::walkers::find_unsupported_transition_expr(expr, defs) {
+                return Err(format!("unsupported explicit-state helper: {reason}"));
+            }
+        }
+        if let Some(expanded) = defs.expand_app_for_execution(expr)? {
+            *expr = expanded;
+            return expand_entity_state_expr_at(expr, defs, depth + 1);
+        }
+    }
+    let expand = |expr: &mut IRExpr| expand_entity_state_expr_at(expr, defs, depth);
     match expr {
         IRExpr::BinOp { left, right, .. }
         | IRExpr::Index {
@@ -3515,7 +3583,8 @@ fn expand_entity_state_expr(expr: &mut IRExpr, defs: &defenv::DefEnv) -> Result<
             expand(left)?;
             expand(right)?;
         }
-        IRExpr::UnOp { operand: inner, .. }
+        IRExpr::Assert { expr: inner, .. }
+        | IRExpr::UnOp { operand: inner, .. }
         | IRExpr::Field { expr: inner, .. }
         | IRExpr::Card { expr: inner, .. }
         | IRExpr::Prime { expr: inner, .. }
@@ -5421,6 +5490,15 @@ fn supports_state_expr(
     slot_locals: &HashMap<String, usize>,
 ) -> bool {
     match expr {
+        IRExpr::Assert { expr, .. } => supports_state_expr(
+            expr,
+            current_system,
+            system_fields,
+            system_field_types,
+            entity_specs,
+            value_locals,
+            slot_locals,
+        ),
         IRExpr::Lit { value, .. } => {
             matches!(
                 value,
@@ -6159,6 +6237,12 @@ fn eval_expr_with_store_ranges(
     let value_locals = ctx.value_locals;
     let slot_locals = ctx.slot_locals;
     match expr {
+        IRExpr::Assert { expr, .. } => {
+            if !expect_bool(eval_expr_with_store_ranges(ctx, expr)?)? {
+                return Err("explicit computation contract/assertion check failed".into());
+            }
+            Ok(ExplicitValue::Tuple(vec![]))
+        }
         IRExpr::SeqLit { elements, .. } => elements
             .iter()
             .map(|e| eval_expr_with_store_ranges(ctx, e))
@@ -8737,6 +8821,111 @@ verify safety {
     }
 
     #[test]
+    fn explicit_direct_atomic_computation_preserves_exact_state() {
+        let ir = crate::verify::tests::lower_source_file(
+            "direct.ab",
+            r"
+            entity Cell {
+                x: int = 1;
+                y: int = 0;
+                action flip() when x == 1 = {
+                    x' = y; y' = x;
+                    var n = 0;
+                    while n < 3 invariant n >= 0 and n <= 3 decreases 3 - n { n = n + 1; }
+                    x' = y + n - 1; y' = x;
+                }
+            }
+            system Runner(cs: Store<Cell>) { command flip() = { choose c: Cell where true { c.flip(); } } }
+            verify exact [depth: 2] {
+                assume { store cs: Cell[1]; let r = Runner { cs: cs }; stutter; }
+                assert always all c: Cell | c.y == 0;
+            }
+        ",
+        );
+        let graph = explore_verify_state_space(
+            &ir,
+            &ir.verifies[0],
+            &super::super::VerifyConfig::default(),
+        )
+        .unwrap()
+        .expect("direct atomic computation must have exact execution");
+        let states: Vec<_> = graph
+            .states
+            .iter()
+            .map(|state| {
+                let fields = state.entity_slots().values().next().unwrap().fields();
+                (fields["x"].clone(), fields["y"].clone())
+            })
+            .collect();
+        assert_eq!(
+            states,
+            vec![
+                (op::WitnessValue::Int(1), op::WitnessValue::Int(0)),
+                (op::WitnessValue::Int(3), op::WitnessValue::Int(0))
+            ]
+        );
+    }
+
+    #[test]
+    fn explicit_direct_atomic_system_computation_preserves_exact_state() {
+        let ir = crate::verify::tests::lower_source_file(
+            "system_direct.ab",
+            r"
+            entity Marker { value: int = 41; }
+            system Pair(ms: Store<Marker>) {
+                x: int = 1; y: int = 0;
+                command flip() when x == 1 = { if x == 1 { x' = 3; y' = x; } else { x' = 9; } }
+            }
+            verify exact [depth: 2] {
+                assume { store ms: Marker[1]; let p = Pair { ms: ms }; stutter; }
+                assert always ((x == 1 and y == 0) or (x == 3 and y == 1));
+            }
+        ",
+        );
+        let graph = explore_verify_state_space(
+            &ir,
+            &ir.verifies[0],
+            &super::super::VerifyConfig::default(),
+        )
+        .unwrap()
+        .unwrap();
+        let states: Vec<_> = graph
+            .states
+            .iter()
+            .map(|state| {
+                let fields = &state.system_fields()["Pair"];
+                (fields["x"].clone(), fields["y"].clone())
+            })
+            .collect();
+        assert_eq!(
+            states,
+            vec![
+                (op::WitnessValue::Int(1), op::WitnessValue::Int(0)),
+                (op::WitnessValue::Int(3), op::WitnessValue::Int(1))
+            ]
+        );
+    }
+
+    #[test]
+    fn explicit_computations_keep_call_domains_and_discarded_arguments() {
+        for (helper, call, expected) in [
+            ("fn f(n: int): int requires n > 0 ensures result == n { n }", "f(0)", "contract/assertion"),
+            ("fn f(n: int): int = 7;", "f(1 / 0)", "zero"),
+            ("fn f(n: int): int { var i = 0; while i < 2 invariant i <= 1 decreases 2 - i { i = i + 1; } i }", "f(0)", "contract/assertion"),
+        ] {
+            let source = format!(r"
+                {helper}
+                entity Cell {{ value: int = 0; action set() = {{ value' = {call}; }} }}
+                system Runner(cs: Store<Cell>) {{ command run() = {{ choose c: Cell where true {{ c.set(); }} }} }}
+                verify test [depth: 1] {{ assume {{ store cs: Cell[1]; let r = Runner {{ cs: cs }}; stutter; }} assert always all c: Cell | c.value == 0; }}
+            ");
+            let ir = crate::verify::tests::lower_source_file("execution_domains.ab", &source);
+            let result = explore_verify_state_space(&ir, &ir.verifies[0], &super::super::VerifyConfig::default());
+            assert!(matches!(&result, Err(reason) if reason.contains(expected)), "{result:?}");
+        }
+    }
+
+    #[test]
     fn explicit_entity_helpers_reject_recursive_and_admitted_bodies() {
         for body in ["sorry", "todo", "increment(n)"] {
             let source = format!(
@@ -9503,7 +9692,7 @@ verify safety [depth: 3] {
                 system: "Sys".to_owned(),
                 store_param_count: 0,
                 return_type: None,
-                step,
+                step: Cow::Borrowed(step),
             }],
             step_indices: HashMap::from([(("Sys".to_owned(), step.name.clone()), 0usize)]),
             safety_properties: vec![],
@@ -9955,6 +10144,32 @@ system Pair {
         let slot_locals = HashMap::new();
 
         for case in unsupported_corpus::pure_expression_rejection_cases() {
+            // Concrete computation replay now executes assertions, while the
+            // pure SMT routes still reject them. Test both outcomes so this
+            // capability cannot become silent assertion erasure.
+            if matches!(case.expr, IRExpr::Assert { .. }) {
+                for truth in [true, false] {
+                    let assertion = IRExpr::Assert {
+                        expr: Box::new(bool_lit(truth)),
+                        span: None,
+                    };
+                    let result = eval_expr(
+                        &state,
+                        &assertion,
+                        None,
+                        &system_fields,
+                        &[],
+                        &value_locals,
+                        &slot_locals,
+                    );
+                    if truth {
+                        assert_eq!(result.unwrap(), ExplicitValue::Tuple(Vec::new()));
+                    } else {
+                        assert!(result.unwrap_err().contains("contract/assertion"));
+                    }
+                }
+                continue;
+            }
             eval_expr(
                 &state,
                 &case.expr,
@@ -10696,7 +10911,7 @@ system Pair {
             system: "Audit".to_owned(),
             store_param_count: 0,
             return_type: None,
-            step: record_step,
+            step: Cow::Borrowed(record_step),
         }];
         let step_indices = HashMap::from([(("Audit".to_owned(), "record".to_owned()), 0usize)]);
         let arg = IRExpr::Field {
@@ -11124,7 +11339,7 @@ system Pair {
             system: "Picker".to_owned(),
             store_param_count: 0,
             return_type: Some(ticket_ty.clone()),
-            step: pick_open,
+            step: Cow::Borrowed(pick_open),
         }];
         let step_indices = HashMap::from([(("Picker".to_owned(), "pick_open".to_owned()), 0usize)]);
         let actions = vec![

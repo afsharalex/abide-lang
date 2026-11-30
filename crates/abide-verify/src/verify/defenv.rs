@@ -332,6 +332,59 @@ impl DefEnv {
         ))
     }
 
+    /// Expand the original executable body with eager, hygienic argument
+    /// bindings and checked call domains. No verified summaries or registration
+    /// are consulted: exact replay independently evaluates the resulting checks.
+    pub(super) fn expand_app_for_execution(&self, expr: &IRExpr) -> Result<Option<IRExpr>, String> {
+        let Some((name, args)) = decompose_app_chain(expr) else {
+            return Ok(None);
+        };
+        let Some(entry) = self.defs.get(&name) else {
+            return Ok(None);
+        };
+        if entry.params.len() != args.len() {
+            return Ok(None);
+        }
+        let mut bindings = Vec::new();
+        let mut body = entry.body.clone();
+        let mut requires = entry.requires.clone();
+        for ((param, ty), arg) in entry.params.iter().zip(args) {
+            let name = fresh_name("__execution_argument");
+            let value = IRExpr::Var {
+                name: name.clone(),
+                ty: ty.clone(),
+                span: None,
+            };
+            body = substitute_var(body, param, &value);
+            for requirement in &mut requires {
+                *requirement = substitute_var(requirement.clone(), param, &value);
+            }
+            bindings.push(crate::ir::types::LetBinding {
+                name,
+                ty: ty.clone(),
+                expr: arg,
+            });
+        }
+        let mut checks: Vec<_> = requires
+            .into_iter()
+            .map(|expr| IRExpr::Assert {
+                expr: Box::new(expr),
+                span: None,
+            })
+            .collect();
+        checks.push(body);
+        let exact = IRExpr::Let {
+            bindings,
+            body: Box::new(IRExpr::Block {
+                exprs: checks,
+                span: None,
+            }),
+            span: None,
+        };
+        super::computation::normalize_execution(&exact).map(Some)
+            .ok_or_else(|| format!("unsupported explicit-state helper: exact computation of {name} did not complete"))
+    }
+
     /// Get the substituted preconditions for a function call.
     ///
     /// For `f(a, b)` where `f` has `requires P(x, y)`, returns `[P(a, b)]`
@@ -3423,6 +3476,7 @@ mod tests {
                     }),
                     span: None,
                 },
+                is_atomic_computation: false,
                 prop_target: None,
                 requires: vec![],
                 ensures: vec![],
@@ -3514,6 +3568,7 @@ mod tests {
 
                     span: None,
                 },
+                is_atomic_computation: false,
                 prop_target: None,
                 requires: vec![],
                 ensures: vec![],
@@ -3577,6 +3632,7 @@ mod tests {
 
                     span: None,
                 },
+                is_atomic_computation: false,
                 prop_target: None,
                 requires: vec![],
                 ensures: vec![],
@@ -3642,6 +3698,7 @@ mod tests {
 
                     span: None,
                 },
+                is_atomic_computation: false,
                 prop_target: None,
                 requires: vec![],
                 ensures: vec![],
@@ -3700,6 +3757,7 @@ mod tests {
                     result: Box::new(IRType::Bool),
                 },
                 body,
+                is_atomic_computation: false,
                 prop_target: None,
                 requires: vec![req],
                 ensures: vec![],

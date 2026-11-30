@@ -933,6 +933,8 @@ pub struct EConst {
 /// Elaborated fn declaration.
 #[derive(Debug, Clone)]
 pub struct EFn {
+    /// Compiler-generated exact atomic computation; check its safety even without an ensures clause.
+    pub is_atomic_computation: bool,
     /// True only for the wrapper synthesized by a newtype declaration.
     pub is_newtype_constructor: bool,
     pub name: String,

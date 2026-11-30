@@ -145,19 +145,40 @@ Entity actions written with `= { ... }` describe one atomic next-state relation.
 Plain `{ ... }` operation bodies are parsed as interleavable processes but are
 currently rejected by execution/verification. `when` is an enabledness guard;
 operation `requires` clauses are retained separately and rejected until caller
-obligations can be checked. Function `requires`/`ensures` remain supported. Put primed assignments at
-the action's top level, and put conditional computation on their right-hand side:
+obligations can be checked. Function `requires`/`ensures` remain supported.
+
+Deterministic field-only atomic bodies support `var`, local assignments,
+statement `if` and terminating `while` computations. Contiguous primed updates
+read one shared snapshot. A local/control statement ends that update group;
+subsequent computation reads the resulting private state. Only the final state
+is published as one system transition. For example:
 
 ```abide
-action advance() = {
-  pc' = if stopped { pc } else { pc + 1 };
+action swap_then_adjust() = {
+  x' = y;
+  y' = x;       // simultaneous swap
+  var saved = y;
+  x' = saved + 1;
 }
 ```
 
-Nested primed assignments, such as `if cond { pc' = pc + 1 }`, are deliberately
-rejected. The [negative source probe](../crates/abide/tests/fixtures/vm/repros/nested-assignment.ab)
-and [VM runner](../tools/check_vm.py) enforce this boundary. Pure helpers may
-compute the next field values, as tested by [sequence state transitions](../crates/abide/tests/sequence_state.rs).
+The compiler retains the executable computation, including RHS snapshot locals,
+in checked internal functions. These have mandatory body-safety and loop checks,
+without a fabricated postcondition. Their successful check is not a new user
+postcondition theorem. System checks still verify the actual resulting relation.
+Failed or skipped body checking cannot enable exact-body proof reuse.
+
+This route currently excludes FSM-bearing bodies, reference parameters,
+field-shadowing locals/parameters, nondeterministic choices, repeated writes in
+one group, and mixed local computation with receiver selection, creation or
+stateful calls. Computed system bodies with return expressions are also rejected.
+Existing flat atomic calls, return handling and FSM checks retain their separate
+supported routes. Immutable statement `let` and arbitrary nested effect forms
+are not added by this route. Value-level `let ... in ...` remains available in
+expressions. Bare Boolean relations are rejected as body statements; they are
+not discarded or reinterpreted as assertions.
+Unsupported combinations do not become partial transitions.
+
 Ordinary function bodies support sequential variables, conditionals and loops;
 [the exact VM run proof](../crates/abide/tests/fixtures/vm/full_run.ab) connects
 such an imperative loop to a recursive pure execution model.
@@ -197,8 +218,11 @@ exercise collection loops and false-result/false-contract controls on both
 solvers. The original general scheduler selector, with record/set inputs and
 quantified priority/FIFO contracts, currently proves and composes on Z3. Its
 general contract alone exceeds the tested CVC5 deadline; no CVC5 proof is claimed
-for that example. This does not enable arbitrary imperative statements directly
-inside entity action bodies or interleavable process execution.
+for that example. The same original scan is also tested directly inside an
+atomic entity action. Independent replay executes actual bodies and checks call
+domains, loop invariants and decreases; it never treats a postcondition as an
+execution. Replay may still report unsupported when exact computation cannot
+finish within its resource limits. No interleavable process execution is added.
 
 Contiguous primed assignments to the same receiver form a simultaneous update
 group: every right-hand side reads the group's entry state. Calls separate

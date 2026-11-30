@@ -29,6 +29,23 @@ fn parse_program(src: &str) -> Program {
     parser.parse_program().expect("parse error")
 }
 
+#[test]
+fn direct_atomic_system_control_terminators_are_strict() {
+    for control in [
+        "if true { x' = 1; }",
+        "while false invariant true decreases 0 { x' = 1; }",
+    ] {
+        let valid = format!("system S {{ x: int = 0; command run() = {{ {control} }} }}");
+        parse_program(&valid);
+        let invalid = format!("system S {{ x: int = 0; command run() = {{ {control}; }} }}");
+        let tokens = lex::lex(&invalid).unwrap();
+        assert!(
+            Parser::new(tokens).parse_program().is_err(),
+            "redundant terminator accepted"
+        );
+    }
+}
+
 fn first_scene_when_item(src: &str) -> WhenItem {
     let program = parse_program(src);
     let scene = program

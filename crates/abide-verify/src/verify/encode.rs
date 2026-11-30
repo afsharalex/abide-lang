@@ -2747,6 +2747,7 @@ mod tests {
                 }),
                 span: None,
             },
+            is_atomic_computation: false,
             prop_target: None,
             span: None,
             file: None,

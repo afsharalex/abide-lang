@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "filter": "package(abide-core) | package(abide-syntax) | package(abide-sema) | package(abide-ir) | package(sequent-core) | test(verify::solver::) | test(verify::finite_bmc::engine::tests::) | test(verify::call_domains::tests::) | test(verify::collections::tests::) | test(backend_failures::) | test(revalidate_backend_failures) | test(shared_unsupported_ir_corpus) | test(verify::tests::fn_contract_) | test(verify::tests::verify_all_explicit_state_) | test(verify::smt::tests::) | test(verify::property::tests::) | test(verify::harness::tests::) | test(verify::recursive::tests::) | test(verify::scene::tests::) | package(abide) | package(abide-qa) | package(abide-witness) | test(verify::fn_verify::fn_contract_residual_mutation_tests::) | test(verify::tests::witness_replay::) | test(finite_route_rejects_process_and_caller_contract_ir_instead_of_proving_it) | test(relational_scene_cannot_accept_process_or_caller_contract_ir_as_atomic) | test(verify::fn_verify::exact_helper_tests::) | package(abide-native-lifecycle) | test(verify::computation::tests::) | test(explicit_flat_atomic_groups_read_one_prestate_and_reject_conflicts)",
+  "filter": "package(abide-core) | package(abide-syntax) | package(abide-sema) | package(abide-ir) | package(sequent-core) | test(verify::solver::) | test(verify::finite_bmc::engine::tests::) | test(verify::call_domains::tests::) | test(verify::collections::tests::) | test(backend_failures::) | test(revalidate_backend_failures) | test(shared_unsupported_ir_corpus) | test(verify::tests::fn_contract_) | test(verify::tests::verify_all_explicit_state_) | test(verify::smt::tests::) | test(verify::property::tests::) | test(verify::harness::tests::) | test(verify::recursive::tests::) | test(verify::scene::tests::) | package(abide) | package(abide-qa) | package(abide-witness) | test(verify::fn_verify::fn_contract_residual_mutation_tests::) | test(verify::tests::witness_replay::) | test(finite_route_rejects_process_and_caller_contract_ir_instead_of_proving_it) | test(relational_scene_cannot_accept_process_or_caller_contract_ir_as_atomic) | test(verify::fn_verify::exact_helper_tests::) | package(abide-native-lifecycle) | test(verify::computation::tests::) | test(explicit_flat_atomic_groups_read_one_prestate_and_reject_conflicts) | test(explicit_direct_atomic) | test(explicit_computations_keep) | test(atomic_body_without_postcondition)",
   "required": [
     {
       "binary": "abide-core",
@@ -381,6 +381,81 @@
       "binary": "abide::example_requirements",
       "name": "multifile_example_requirements_have_reachable_defect_sensitive_workflows",
       "purpose": "Real workflow chains and mutations retain exact outcomes at their original deadlines"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "direct_atomic_branch_preserves_exact_outcomes_and_frames",
+      "purpose": "Direct branch outcomes and frames are exact on both solvers"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "direct_atomic_loops_and_group_snapshots_are_exact",
+      "purpose": "Direct loops preserve simultaneous groups, checked termination and replay"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "direct_atomic_value_expressions_cannot_mutate_shared_fields",
+      "purpose": "Nested pure value expressions cannot hide shared writes"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "direct_atomic_system_branch_has_one_exact_transition",
+      "purpose": "System local/control computations retain one exact edge and replay"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "direct_atomic_scheduler_reuses_the_original_scan",
+      "purpose": "Original general scheduler scan works directly without a duplicate model"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "direct_atomic_names_preserve_distinct_source_operations",
+      "purpose": "Distinct operation names retain their own exact effects"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::tests::explicit_direct_atomic_computation_preserves_exact_state",
+      "purpose": "Independent entity execution retains all update groups"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::tests::explicit_direct_atomic_system_computation_preserves_exact_state",
+      "purpose": "Independent system execution expands actual computation bodies"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::tests::explicit_computations_keep_call_domains_and_discarded_arguments",
+      "purpose": "Runtime checks preserve call domains, eager arguments and loop invariants"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::obligation::tests::atomic_body_without_postcondition_has_a_visible_check_obligation",
+      "purpose": "Generated body checks remain visible to the obligation scheduler"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::fn_verify::fn_contract_residual_mutation_tests::direct_atomic_one_sided_branch_has_a_checked_noop_path",
+      "purpose": "One-sided imperative branches have a well-typed no-op path"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "direct_atomic_bare_relations_are_not_discarded",
+      "purpose": "Bare relations cannot disappear when compiling an atomic computation"
+    },
+    {
+      "binary": "abide-sema",
+      "name": "elab::collect::tests::direct_atomic_bare_relation_is_rejected",
+      "purpose": "Collection rejects unsupported relational statements before lowering"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "direct_atomic_system_controls_reject_redundant_terminators",
+      "purpose": "New system controls obey the single strict terminator grammar"
+    },
+    {
+      "binary": "abide-syntax",
+      "name": "parse::tests::direct_atomic_system_control_terminators_are_strict",
+      "purpose": "Complete if/while statements require no trailing semicolon and reject redundant ones"
     }
   ]
 }

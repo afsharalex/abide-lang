@@ -1017,7 +1017,8 @@ fn should_collect_function(func: &IRFunction, required: &HashSet<String>) -> boo
 
 fn function_has_postcondition_obligation(func: &IRFunction) -> bool {
     func.prop_target.is_none()
-        && (!func.ensures.is_empty()
+        && (func.is_atomic_computation
+            || !func.ensures.is_empty()
             || body_contains_assert(&func.body)
             || body_contains_sorry(&func.body)
             || body_contains_todo(&func.body))
@@ -1384,6 +1385,7 @@ fn unrelated(n: int): int ensures result != n { n }
                 result: Box::new(IRType::Int),
             },
             body: fn_body(name),
+            is_atomic_computation: false,
             prop_target: None,
             requires: vec![],
             ensures: vec![bool_lit(true, span_start + 1)],
@@ -1406,6 +1408,20 @@ fn unrelated(n: int): int ensures result != n { n }
         }
     }
 
+    #[test]
+    fn atomic_body_without_postcondition_has_a_visible_check_obligation() {
+        let mut function = named_fn("$atomic_Cell_run_value", 10);
+        function.is_atomic_computation = true;
+        function.ensures.clear();
+        function.decreases = None;
+        assert!(
+            function_has_postcondition_obligation(&function),
+            "atomic body safety must not disappear from the obligation inventory"
+        );
+        function.is_atomic_computation = false;
+        assert!(!function_has_postcondition_obligation(&function));
+    }
+
     fn named_ensures_fn(name: &str, span_start: usize) -> IRFunction {
         let mut func = named_fn(name, span_start);
         func.decreases = None;
@@ -1417,6 +1433,7 @@ fn unrelated(n: int): int ensures result != n { n }
             name: name.to_owned(),
             ty: IRType::Bool,
             body: bool_lit(true, span_start),
+            is_atomic_computation: false,
             prop_target: Some(target_system.to_owned()),
             requires: vec![],
             ensures: vec![],

@@ -2206,6 +2206,7 @@ mod tests {
 
     fn fn_decl(contracts: Vec<EContract>, params: Vec<(String, Ty)>) -> EFn {
         EFn {
+            is_atomic_computation: false,
             is_newtype_constructor: false,
             module: None,
             name: "f".to_string(),

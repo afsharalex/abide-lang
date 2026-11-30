@@ -19,6 +19,7 @@ enum Known {
 }
 
 struct Budget {
+    execution: bool,
     steps: usize,
     bytes: usize,
     next: usize,
@@ -65,16 +66,28 @@ struct Evaluation {
 }
 
 pub(super) fn normalize(expr: &IRExpr) -> Option<IRExpr> {
+    normalize_inner(expr, false)
+}
+
+/// Concrete replay uses no proof summaries: retain executable checks of call
+/// domains, assertions, loop invariants and decreases on every visited prefix.
+/// This produces an expression for evaluation, never a proof certificate.
+pub(super) fn normalize_execution(expr: &IRExpr) -> Option<IRExpr> {
+    normalize_inner(expr, true)
+}
+
+fn normalize_inner(expr: &IRExpr, execution: bool) -> Option<IRExpr> {
     if walkers::body_contains_assume(expr)
         || walkers::body_contains_sorry(expr)
         || walkers::body_contains_todo(expr)
-        || walkers::body_contains_assert(expr)
+        || (!execution && walkers::body_contains_assert(expr))
     {
         return None;
     }
     let mut names = defenv::free_vars(expr);
     collect_local_names(expr, &mut names);
     let mut budget = Budget {
+        execution,
         steps: 4096,
         bytes: 1_000_000,
         next: 0,
@@ -144,6 +157,7 @@ fn value_type(expr: &IRExpr) -> Option<IRType> {
     match expr {
         IRExpr::IfElse { then_body, .. } => value_type(then_body),
         IRExpr::Card { .. } => Some(IRType::Int),
+        IRExpr::Assert { .. } => Some(IRType::Tuple { elements: vec![] }),
         IRExpr::Forall { .. } | IRExpr::Exists { .. } => Some(IRType::Bool),
         _ => property::expr_type(expr).cloned(),
     }
@@ -166,6 +180,56 @@ fn conditional(cond: IRExpr, left: IRExpr, right: IRExpr) -> IRExpr {
         else_body: Some(Box::new(right)),
         span: None,
     }
+}
+
+fn assertion(expr: IRExpr) -> IRExpr {
+    IRExpr::Assert {
+        expr: Box::new(expr),
+        span: None,
+    }
+}
+fn boolean(value: bool) -> IRExpr {
+    IRExpr::Lit {
+        ty: IRType::Bool,
+        value: LitVal::Bool { value },
+        span: None,
+    }
+}
+fn comparison(op: &str, left: IRExpr, right: IRExpr) -> IRExpr {
+    IRExpr::BinOp {
+        ty: IRType::Bool,
+        op: op.into(),
+        left: Box::new(left),
+        right: Box::new(right),
+        span: None,
+    }
+}
+fn decrease_condition(before: &[IRExpr], after: &[IRExpr]) -> IRExpr {
+    let mut equal_prefix = boolean(true);
+    let mut cases = boolean(false);
+    for (old, new) in before.iter().zip(after) {
+        let zero = IRExpr::Lit {
+            ty: IRType::Int,
+            value: LitVal::Int { value: 0 },
+            span: None,
+        };
+        let smaller = comparison(
+            "OpAnd",
+            comparison("OpGe", old.clone(), zero),
+            comparison("OpLt", new.clone(), old.clone()),
+        );
+        cases = comparison(
+            "OpOr",
+            cases,
+            comparison("OpAnd", equal_prefix.clone(), smaller),
+        );
+        equal_prefix = comparison(
+            "OpAnd",
+            equal_prefix,
+            comparison("OpEq", old.clone(), new.clone()),
+        );
+    }
+    cases
 }
 
 impl Evaluation {
@@ -207,6 +271,10 @@ impl Evaluation {
     fn eval(&mut self, expr: &IRExpr, budget: &mut Budget) -> Option<IRExpr> {
         budget.steps = budget.steps.checked_sub(1)?;
         match expr {
+            IRExpr::Assert { expr, span } if budget.execution => Some(IRExpr::Assert {
+                expr: Box::new(self.eval(expr, budget)?),
+                span: *span,
+            }),
             IRExpr::VarDecl {
                 name, init, rest, ..
             } => {
@@ -263,6 +331,7 @@ impl Evaluation {
                 cond,
                 body,
                 decreases,
+                invariants,
                 ..
             } => {
                 if !decreases
@@ -272,13 +341,34 @@ impl Evaluation {
                     return None;
                 }
                 loop {
+                    if budget.execution {
+                        for invariant in invariants {
+                            let check = self.eval(invariant, budget)?;
+                            self.bind(assertion(check), budget)?;
+                        }
+                    }
                     let condition = self.eval(cond, budget)?;
                     let condition = self.bind(condition, budget)?;
                     match self.constant(&condition)? {
                         Known::Bool(false) => return Some(unit()),
                         Known::Bool(true) => {
+                            let mut before = Vec::new();
+                            if budget.execution {
+                                for measure in &decreases.as_ref()?.measures {
+                                    let value = self.eval(measure, budget)?;
+                                    before.push(self.bind(value, budget)?);
+                                }
+                            }
                             let value = self.eval(body, budget)?;
                             self.bind(value, budget)?;
+                            if budget.execution {
+                                let mut after = Vec::new();
+                                for measure in &decreases.as_ref()?.measures {
+                                    let value = self.eval(measure, budget)?;
+                                    after.push(self.bind(value, budget)?);
+                                }
+                                self.bind(assertion(decrease_condition(&before, &after)), budget)?;
+                            }
                         }
                         _ => return None,
                     }

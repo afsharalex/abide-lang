@@ -3,7 +3,7 @@
 use super::Parser;
 use crate::ast::{
     ChooseBlock, CommandBodyDecl, CommandDecl, Contract, CreateBlock, CreateField, DepDecl,
-    EventItem, EventLetCall, EventMatchArm, EventMatchBlock, EventMatchScrutinee, Expr,
+    EventItem, EventLetCall, EventMatchArm, EventMatchBlock, EventMatchScrutinee, Expr, ExprKind,
     ExternAssumeBlock, ExternAssumeItem, ExternDecl, ExternItem, ForBlock, InterfaceDecl,
     InterfaceItem, MayDecl, Pattern, ProcDecl, ProcItem, ProcUseDecl, ProgramDecl, ProgramItem,
     QueryDecl, QuerySigDecl, StoreParam, SystemActionDecl, SystemDecl, SystemItem,
@@ -916,8 +916,15 @@ impl Parser {
 
     pub(super) fn event_item(&mut self) -> Result<EventItem, ParseError> {
         let item = self.event_item_contents()?;
-        if matches!(item, EventItem::Expr(_) | EventItem::LetCall(_)) {
-            self.terminator()?;
+        match &item {
+            EventItem::Expr(Expr {
+                kind: ExprKind::IfElse { .. } | ExprKind::While { .. },
+                ..
+            }) => {}
+            EventItem::Expr(_) | EventItem::LetCall(_) => {
+                self.terminator()?;
+            }
+            _ => {}
         }
         Ok(item)
     }
@@ -942,7 +949,7 @@ impl Parser {
                 self.cur_span(),
                 crate::messages::HINT_ASSERT_IN_EVENT,
             )),
-            _ => Ok(EventItem::Expr(self.expr()?)),
+            _ => Ok(EventItem::Expr(self.block_item()?)),
         }
     }
 

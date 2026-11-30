@@ -62,16 +62,28 @@ pub(super) fn collect_entity(env: &mut Env, ed: &ast::EntityDecl) {
         check_fsm_reachability(env, name, fsm);
     }
 
-    // reject any action body statement that is not a supported
-    // primed field update. The IR lowering's `extract_updates` only
-    // walks top-level `Assign(Prime(Var), _)` nodes, so anything else —
-    // a nested prime (`if cond { f' = x }`), an unprimed assignment
-    // (`f = x`), a primed assignment to a non-field target, or a bare
-    // expression — would silently disappear from `IRTransition::updates`,
-    // bypassing the fsm validity check and dropping the mutation. We
-    // close this gap at elab time so the user gets a clear diagnostic
-    // instead of unsound verification.
-    check_action_bodies_supported(env, name, &actions);
+    // Compile complete supported computations before extracting final updates.
+    // Remaining forms still pass through the established rejection checks, so
+    // neither nested effects nor unsupported statements disappear in lowering.
+    // abide-audit: allow-silent-fallback -- select action declarations in collection order; fields, FSMs, derived fields and invariants were already collected above
+    let sources = ed.items.iter().filter_map(|item| match item {
+        ast::EntityItem::Action(action) => Some(action),
+        _ => None,
+    });
+    for (source, action) in sources.zip(&mut actions) {
+        match super::atomic_body::compile(env, ed, source, &fields, action) {
+            Ok(_) => check_action_bodies_supported(env, name, std::slice::from_ref(action)),
+            Err(reason) => env.errors.push(ElabError::with_span(
+                ErrorKind::InvalidPrime,
+                format!(
+                    "unsupported atomic computation in `{name}::{}`: {reason}",
+                    action.name
+                ),
+                String::new(),
+                source.span,
+            )),
+        }
+    }
 
     // static violation check. For each fsm, scan
     // every entity action that prime-assigns the fsm field. If the

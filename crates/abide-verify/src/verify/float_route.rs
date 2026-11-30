@@ -373,6 +373,7 @@ mod tests {
                 result: Box::new(IRType::Bool),
             },
             body: bool_lit(),
+            is_atomic_computation: false,
             prop_target: None,
             requires: Vec::new(),
             ensures: Vec::new(),

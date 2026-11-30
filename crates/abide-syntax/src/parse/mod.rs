@@ -1167,7 +1167,7 @@ impl Parser {
         let (body_kind, body_span) = self.operation_body_start()?;
         let mut body = Vec::new();
         while !matches!(self.peek(), Some(Token::RBrace)) {
-            let expr = self.expr()?;
+            let expr = self.block_item()?;
             if !matches!(
                 expr.kind,
                 ExprKind::IfElse { .. } | ExprKind::Match(..) | ExprKind::While { .. }

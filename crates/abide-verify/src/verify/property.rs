@@ -5518,6 +5518,7 @@ mod tests {
                     body: Box::new(bool_literal(true)),
                     span: None,
                 },
+                is_atomic_computation: false,
                 prop_target: None,
                 requires: vec![IRExpr::Var {
                     name: "x".to_owned(),

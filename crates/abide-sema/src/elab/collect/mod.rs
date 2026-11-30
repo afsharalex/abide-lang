@@ -3,6 +3,7 @@
 //! Walks the parsed AST and registers every type, entity, system,
 //! pred, prop, verify, scene, theorem, axiom, lemma, const, and fn declaration.
 
+mod atomic_body;
 mod entity;
 mod expr;
 mod system;
@@ -280,6 +281,7 @@ fn collect_newtype(env: &mut Env, nd: &ast::NewtypeDecl) {
     // Register a synthetic constructor function so `UserId("alice")`
     // resolves as a function call during the resolve pass.
     let constructor = EFn {
+        is_atomic_computation: false,
         is_newtype_constructor: true,
         module: env.module_name.clone(),
         name: name.clone(),
@@ -1137,6 +1139,7 @@ fn collect_fn(env: &mut Env, fd: &ast::FnDecl) {
     let ret = resolve_type_ref(&fd.ret_type);
     let contracts = fd.contracts.iter().map(collect_contract).collect();
     let ef = EFn {
+        is_atomic_computation: false,
         is_newtype_constructor: false,
         module: env.module_name.clone(),
         name: name.clone(),
@@ -1182,6 +1185,62 @@ mod tests {
         let mut parser = Parser::new(tokens);
         let prog = parser.parse_program().expect("parse error");
         collect(&prog)
+    }
+
+    #[test]
+    fn direct_atomic_branch_keeps_both_effects_through_collection() {
+        let env = collect_src("entity Cell { value: int = 0; action run(flag: bool) = { if flag { value' = 3; } else { value' = 6; } } }");
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        let entity = &env.entities["Cell"];
+        assert_eq!(entity.actions[0].body.len(), 1);
+        assert!(matches!(
+            &entity.actions[0].body[0],
+            EExpr::Assign(_, _, _, _)
+        ));
+        assert!(
+            !env.fns.is_empty(),
+            "direct computation must retain its checked executable body"
+        );
+    }
+
+    #[test]
+    fn direct_atomic_value_shared_mutation_is_rejected() {
+        let env = collect_src("entity Cell { value: int = 0; marker: int = 41; action run(flag: bool) = { if flag { value' = if true { marker = 0; 3 } else { 3 }; } else { value' = 6; } } }");
+        assert!(
+            !env.errors.is_empty(),
+            "shared mutation in a value expression was accepted"
+        );
+    }
+
+    #[test]
+    fn direct_atomic_system_computation_retains_checked_bodies() {
+        let env = collect_src("system Pair { x: int = 1; command flip() = { if x == 1 { x' = 3; } else { x' = 9; } } }");
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        assert!(matches!(
+            &env.systems["Pair"].actions[0].body[0],
+            EEventAction::Expr(EExpr::Assign(..))
+        ));
+        assert!(env.fns.values().any(|f| f.is_atomic_computation));
+    }
+
+    #[test]
+    fn direct_atomic_bare_relation_is_rejected() {
+        let env = collect_src("entity Cell { x: int = 0; action run() = { false; x' = 1; } }");
+        assert!(
+            !env.errors.is_empty(),
+            "relational statement was silently discarded"
+        );
+    }
+
+    #[test]
+    fn direct_atomic_generated_names_do_not_collide() {
+        let env = collect_src("entity A_B { x: int = 0; action c() = { if true { x' = 1; } } } entity A { x: int = 0; action B_c() = { if true { x' = 2; } } }");
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        assert_eq!(
+            env.fns.len(),
+            2,
+            "distinct source actions must have distinct computations"
+        );
     }
 
     fn int_ty() -> Ty {

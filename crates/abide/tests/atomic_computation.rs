@@ -39,6 +39,152 @@ fn assert_kind(report: &Value, name: &str, expected: &str) {
 }
 
 #[test]
+fn direct_atomic_system_branch_has_one_exact_transition() {
+    let source = r"
+        entity Marker { untouched: int = 41; }
+        system Pair(markers: Store<Marker>) {
+            x: int = 1;
+            y: int = 0;
+            command flip() when x == 1 = {
+                if x == 1 { x' = 3; y' = x; } else { x' = 9; }
+            }
+        }
+        verify exact [depth: 2] {
+            assume { store markers: Marker[1]; let p = Pair { markers: markers }; stutter; }
+            assert always ((x == 1 and y == 0) or (x == 3 and y == 1));
+        }
+    ";
+    for solver in ["z3", "cvc5"] {
+        assert_kind(&verify(source, solver), "exact", "checked");
+        let report = verify(
+            &source.replace("x == 3 and y == 1", "x == 4 and y == 1"),
+            solver,
+        );
+        assert_kind(&report, "exact", "counterexample");
+        let result = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "exact")
+            .unwrap();
+        assert_eq!(result["replay"]["checked"], true, "{report}");
+        let loop_body = source.replace("if x == 1 { x' = 3; y' = x; } else { x' = 9; }", "var n = 0; while n < 3 invariant n >= 0 and n <= 3 decreases 3 - n { n = n + 1; } x' = n; y' = x;");
+        assert_kind(&verify(&loop_body, solver), "exact", "checked");
+        let report = verify(
+            &loop_body.replace("x == 3 and y == 1", "x == 4 and y == 1"),
+            solver,
+        );
+        assert_kind(&report, "exact", "counterexample");
+        let result = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "exact")
+            .unwrap();
+        assert_eq!(result["replay"]["checked"], true, "{report}");
+    }
+}
+
+#[test]
+fn direct_atomic_system_controls_reject_redundant_terminators() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("terminator.ab");
+    for control in [
+        "if true { x' = 1; }",
+        "while false invariant true decreases 0 { x' = 1; }",
+    ] {
+        std::fs::write(
+            &path,
+            format!("system S {{ x: int = 0; command run() = {{ {control}; }} }}"),
+        )
+        .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+            .arg("parse")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success(),
+            "redundant control terminator was accepted: {control}"
+        );
+    }
+}
+
+#[test]
+fn direct_atomic_bare_relations_are_not_discarded() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("constraint.ab");
+    for body in ["false; x' = 1;", "var n = 0; x == 99; x' = n + 1;"] {
+        std::fs::write(
+            &path,
+            format!("entity Cell {{ x: int = 0; action run() = {{ {body} }} }}"),
+        )
+        .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+            .arg("elaborate")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success(),
+            "bare relation was discarded: {body}"
+        );
+    }
+}
+
+#[test]
+fn direct_atomic_names_preserve_distinct_source_operations() {
+    let source = r"
+        entity A_B { x: int = 0; action c() = { if true { x' = 1; } } }
+        entity A { x: int = 0; action B_c() = { if true { x' = 2; } } }
+        system Runner(as_: Store<A>, abs: Store<A_B>) {
+            command run() = { choose a: A where true { a.B_c(); } choose b: A_B where true { b.c(); } }
+        }
+        scene distinct {
+            given { store aa: A[1]; store ab: A_B[1]; let s = Runner { as_: aa, abs: ab }; let a = one A in aa; let b = one A_B in ab; }
+            when { s.run(); }
+            then { assert a.x == 2 and b.x == 1; }
+        }
+    ";
+    for solver in ["z3", "cvc5"] {
+        assert_kind(&verify(source, solver), "distinct", "scene_pass");
+        assert_kind(
+            &verify(&source.replace("a.x == 2", "a.x == 3"), solver),
+            "distinct",
+            "scene_fail",
+        );
+        let noop = source
+            .replace("if true", "if false")
+            .replace("a.x == 2 and b.x == 1", "a.x == 0 and b.x == 0");
+        assert_kind(&verify(&noop, solver), "distinct", "scene_pass");
+    }
+}
+
+#[test]
+fn direct_atomic_scheduler_reuses_the_original_scan() {
+    let source = include_str!("fixtures/atomic_selection.ab");
+    let start = source.find("  var best = -1;").unwrap();
+    let end = source[start..].find("\n  best\n}").unwrap() + start;
+    let computation = &source[start..end];
+    let call_start = source.find("    chosen' = select(").unwrap();
+    let call_end = source[call_start..].find("), 0, Set());").unwrap() + call_start;
+    let queue = &source[call_start + "    chosen' = select(".len()..=call_end];
+    let direct = format!("    var q = {queue};\n    var core = 0;\n    var completed: Set<int> = Set();\n{computation}\n    chosen' = best;");
+    let source = source.replacen(
+        &source[call_start..call_end + "), 0, Set());".len()],
+        &direct,
+        1,
+    );
+    let report = verify(&source, "z3");
+    assert_kind(&report, "select", "fn_contract_proved");
+    assert_kind(&report, "scheduler_choice", "checked");
+    assert_kind(&report, "selected", "scene_pass");
+    let report = verify(&source.replace("d.chosen == 0", "d.chosen == 1"), "z3");
+    assert_kind(&report, "scheduler_choice", "counterexample");
+    assert_kind(&report, "selected", "scene_fail");
+}
+
+#[test]
 fn same_general_scheduler_selector_defines_atomic_transition_and_scene() {
     let source = include_str!("fixtures/atomic_selection.ab");
     // This original quantified record/set selector currently proves on Z3.
@@ -264,5 +410,82 @@ fn scenes_and_verification_share_referenced_system_initial_values() {
         );
         assert_kind(&report, "safe", "unprovable");
         assert_kind(&report, "exact", "verification_error");
+    }
+}
+
+#[test]
+fn direct_atomic_branch_preserves_exact_outcomes_and_frames() {
+    let source = include_str!("fixtures/atomic_direct_body.ab");
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        assert_kind(&report, "exact", "checked");
+        assert_kind(&report, "chosen", "scene_pass");
+        let wrong = source.replace("c.value == 6", "c.value == 9");
+        let report = verify(&wrong, solver);
+        assert_kind(&report, "exact", "counterexample");
+        assert_kind(&report, "chosen", "scene_fail");
+    }
+}
+
+#[test]
+fn direct_atomic_value_expressions_cannot_mutate_shared_fields() {
+    let source = include_str!("fixtures/atomic_direct_body.ab").replace(
+        "value' = 3",
+        "value' = if true { untouched = 0; 3 } else { 3 }",
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("invalid.ab");
+    std::fs::write(&path, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("elaborate")
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(
+        !output.status.success(),
+        "hidden shared write accepted: {output:?}"
+    );
+}
+
+#[test]
+fn direct_atomic_loops_and_group_snapshots_are_exact() {
+    let source = include_str!("fixtures/atomic_direct_groups.ab");
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        assert_kind(&report, "exact", "checked");
+        assert_kind(&report, "chosen", "scene_pass");
+        let wrong = source.replace("c.x == 3", "c.x == 4");
+        let report = verify(&wrong, solver);
+        assert_kind(&report, "exact", "counterexample");
+        assert_kind(&report, "chosen", "scene_fail");
+        let counterexample = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "exact")
+            .unwrap();
+        assert_eq!(counterexample["replay"]["checked"], true, "{report}");
+        for bad in [
+            source.replace("n = n + 1", "n = n"),
+            source.replace("n <= 3", "n <= 2"),
+        ] {
+            let report = verify(&bad, solver);
+            assert!(
+                report["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["kind"] == "unprovable"),
+                "{report}"
+            );
+            assert!(
+                !report["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["kind"] == "checked" || r["kind"] == "scene_pass"),
+                "{report}"
+            );
+        }
     }
 }

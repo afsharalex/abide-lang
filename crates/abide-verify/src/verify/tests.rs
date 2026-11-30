@@ -17543,6 +17543,7 @@ fn prop_auto_verified_when_true() {
             name: "n_non_neg".to_owned(),
             ty: IRType::Bool,
             body: prop_body,
+            is_atomic_computation: false,
             prop_target: Some("S".to_owned()),
             requires: vec![],
             ensures: vec![],
@@ -17647,6 +17648,7 @@ fn prop_skipped_when_covered_by_theorem() {
 
                 span: None,
             },
+            is_atomic_computation: false,
             prop_target: Some("S".to_owned()),
             requires: vec![],
             ensures: vec![],
@@ -17712,6 +17714,7 @@ fn no_prop_verify_flag_skips_props() {
 
                 span: None,
             },
+            is_atomic_computation: false,
             prop_target: Some("S".to_owned()),
             requires: vec![],
             ensures: vec![],
@@ -17902,6 +17905,7 @@ fn prop_auto_verified_when_false() {
             name: "always_off".to_owned(),
             ty: IRType::Bool,
             body: false_prop_body,
+            is_atomic_computation: false,
             prop_target: Some("S".to_owned()),
             requires: vec![],
             ensures: vec![],
@@ -18064,6 +18068,7 @@ fn make_delayed_prop_failure_ir() -> IRProgram {
             name: "counter_below_three".to_owned(),
             ty: IRType::Bool,
             body: prop_body,
+            is_atomic_computation: false,
             prop_target: Some("S".to_owned()),
             requires: vec![],
             ensures: vec![],
@@ -20265,6 +20270,7 @@ fn bad_identity_fn_contract() -> IRFunction {
             }),
             span: None,
         },
+        is_atomic_computation: false,
         prop_target: None,
         requires: vec![],
         ensures: vec![IRExpr::BinOp {
@@ -20301,6 +20307,7 @@ fn admitted_sorry_fn_contract() -> IRFunction {
             body: Box::new(IRExpr::Sorry { span: None }),
             span: None,
         },
+        is_atomic_computation: false,
         prop_target: None,
         requires: vec![],
         ensures: vec![IRExpr::BinOp {
@@ -20337,6 +20344,7 @@ fn admitted_todo_fn_contract() -> IRFunction {
             body: Box::new(IRExpr::Todo { span: None }),
             span: None,
         },
+        is_atomic_computation: false,
         prop_target: None,
         requires: vec![],
         ensures: vec![IRExpr::BinOp {
@@ -20673,6 +20681,7 @@ fn fn_precondition_failure_uses_call_site_span() {
             }),
             span: None,
         },
+        is_atomic_computation: false,
         prop_target: None,
         requires: vec![IRExpr::BinOp {
             op: "OpGt".to_owned(),
@@ -20716,6 +20725,7 @@ fn fn_precondition_failure_uses_call_site_span() {
             body: Box::new(call.clone()),
             span: None,
         },
+        is_atomic_computation: false,
         prop_target: None,
         requires: vec![],
         ensures: vec![IRExpr::BinOp {
@@ -20792,6 +20802,7 @@ fn fn_assertion_failure_uses_assert_span() {
             }),
             span: None,
         },
+        is_atomic_computation: false,
         prop_target: None,
         requires: vec![],
         ensures: vec![],
@@ -20951,6 +20962,7 @@ fn fn_contract_simple_ensures_proved() {
             }),
             span: None,
         },
+        is_atomic_computation: false,
         prop_target: None,
         requires: vec![],
         ensures: vec![IRExpr::BinOp {
@@ -21037,6 +21049,7 @@ fn fn_contract_supports_direct_choose_witness_body() {
             }),
             span: None,
         },
+        is_atomic_computation: false,
         prop_target: None,
         requires: vec![],
         ensures: vec![IRExpr::BinOp {
@@ -21089,6 +21102,7 @@ fn fn_contract_ensures_fails() {
             }),
             span: None,
         },
+        is_atomic_computation: false,
         prop_target: None,
         requires: vec![],
         ensures: vec![IRExpr::BinOp {
@@ -21152,6 +21166,7 @@ fn fn_contract_no_ensures_skipped() {
             }),
             span: None,
         },
+        is_atomic_computation: false,
         prop_target: None,
         requires: vec![],
         ensures: vec![],
@@ -21210,6 +21225,7 @@ fn fn_contract_assume_without_ensures_is_admitted() {
             }),
             span: None,
         },
+        is_atomic_computation: false,
         prop_target: None,
         requires: vec![],
         ensures: vec![],
@@ -22529,6 +22545,7 @@ fn fn_contract_with_requires_and_multiple_ensures() {
             }),
             span: None,
         },
+        is_atomic_computation: false,
         prop_target: None,
         requires: vec![IRExpr::BinOp {
             op: "OpLe".to_owned(),
@@ -22612,6 +22629,7 @@ fn fn_contract_only_requires_skipped() {
             }),
             span: None,
         },
+        is_atomic_computation: false,
         prop_target: None,
         requires: vec![IRExpr::BinOp {
             op: "OpGt".to_owned(),
@@ -22672,6 +22690,7 @@ fn fn_contract_skipped_with_flag() {
             }),
             span: None,
         },
+        is_atomic_computation: false,
         prop_target: None,
         requires: vec![],
         ensures: vec![IRExpr::BinOp {

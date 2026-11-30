@@ -370,6 +370,7 @@ fn lower_fn_preserves_contracts_decreases_and_refinement_requires() {
     let vi = VariantInfo::new();
     let ctx = LowerCtx::new(&vi, std::collections::HashSet::new());
     let ef = E::EFn {
+        is_atomic_computation: false,
         is_newtype_constructor: false,
         module: None,
         name: "discount".to_owned(),
@@ -1825,6 +1826,7 @@ fn lower_axiom_propagates_span_and_file() {
 fn lower_fn_propagates_file() {
     let sp = Span { start: 10, end: 40 };
     let ef = E::EFn {
+        is_atomic_computation: false,
         is_newtype_constructor: false,
         module: None,
         name: "f".to_owned(),

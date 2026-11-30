@@ -314,7 +314,12 @@ pub(super) fn verify_fn_contracts(
             None
         };
         let recursive = super::recursive::is_recursive(func);
-        if func.ensures.is_empty() && !has_asserts && admitted_stub.is_none() && !recursive {
+        if func.ensures.is_empty()
+            && !has_asserts
+            && admitted_stub.is_none()
+            && !recursive
+            && !func.is_atomic_computation
+        {
             continue;
         }
 
@@ -2579,8 +2584,14 @@ pub(super) fn encode_imperative_if_else(
         solver_constraints.push(smt::bool_implies(&smt::bool_not(&cond_bool), &c));
     }
 
-    // The value of the if/else expression
-    encode_ite(&cond_bool, &then_val, &else_val).map_err(FnContractError::EncodingError)
+    // A one-sided statement has unit type. Both paths have already contributed
+    // their effects and guarded obligations; there is no Boolean else value to
+    // merge with a tuple-valued then branch.
+    if else_body.is_none() {
+        smt::tuple_value(&[], Vec::new()).map_err(FnContractError::EncodingError)
+    } else {
+        encode_ite(&cond_bool, &then_val, &else_val).map_err(FnContractError::EncodingError)
+    }
 }
 
 #[cfg(test)]
@@ -2602,6 +2613,22 @@ mod fn_contract_residual_mutation_tests {
             lemmas: vec![],
             scenes: vec![],
         }
+    }
+
+    #[test]
+    fn direct_atomic_one_sided_branch_has_a_checked_noop_path() {
+        let ir = super::super::tests::lower_source_file(
+            "one_sided.ab",
+            "entity Cell { x: int = 0; action run(flag: bool) = { if flag { x' = 1; } } }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let function = ir
+            .functions
+            .iter()
+            .find(|f| f.is_atomic_computation)
+            .unwrap();
+        assert!(verify_single_fn_contract(function, &vctx, &defs).is_ok());
     }
 
     #[test]

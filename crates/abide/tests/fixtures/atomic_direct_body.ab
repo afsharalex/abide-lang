@@ -1,0 +1,19 @@
+entity Cell {
+  value: int = 0;
+  untouched: int = 41;
+  action run(flag: bool) when value == 0 = {
+    if flag { value' = 3; } else { value' = 6; }
+  }
+}
+system Runner(cells: Store<Cell>) {
+  command run() = { choose c: Cell where true { c.run(false); } }
+}
+verify exact [depth: 2] {
+  assume { store cs: Cell[1]; let r = Runner { cells: cs }; stutter; }
+  assert always all c: Cell in cs | (c.value == 0 or c.value == 6) and c.untouched == 41;
+}
+scene chosen {
+  given { store cs: Cell[1]; let r = Runner { cells: cs }; let c = one Cell in cs; }
+  when { r.run(); }
+  then { assert c.value == 6 and c.untouched == 41; }
+}

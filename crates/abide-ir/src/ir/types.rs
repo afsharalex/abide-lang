@@ -1859,6 +1859,9 @@ pub struct IRConst {
 /// `requires` / `ensures` / `decreases` clauses.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRFunction {
+    /// Compiler-generated atomic body, verified before actual-body execution.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_atomic_computation: bool,
     pub name: std::string::String,
     #[serde(rename = "type")]
     pub ty: IRType,

@@ -241,6 +241,28 @@ pub(super) fn collect_system(env: &mut Env, sd: &ast::SystemDecl) {
         }
     }
 
+    // abide-audit: allow-silent-fallback -- select exactly the executable command/private-action declarations collected above; bodyless signatures and other declaration kinds have separate collectors
+    let sources = sd.items.iter().filter_map(|item| match item {
+        ast::SystemItem::Command(c) => c.body.as_ref().map(|body| (body.items.as_slice(), c.span)),
+        ast::SystemItem::Action(a) => Some((a.items.as_slice(), a.span)),
+        _ => None,
+    });
+    for ((items, span), action) in sources.zip(&mut actions) {
+        if let Err(reason) =
+            super::atomic_body::compile_system(env, sd, &fields, action, items, span)
+        {
+            env.errors.push(ElabError::with_span(
+                ErrorKind::InvalidPrime,
+                format!(
+                    "unsupported atomic computation in `{name}::{}`: {reason}",
+                    action.name
+                ),
+                String::new(),
+                span,
+            ));
+        }
+    }
+
     let fsm_decls = collect_fsms(env, name, &fields, &raw_fsms, sd.span);
     synthesize_fsm_is_terminal(env, &fsm_decls, &mut derived_fields);
     for fsm in &fsm_decls {
