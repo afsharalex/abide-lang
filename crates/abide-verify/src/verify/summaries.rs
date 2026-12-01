@@ -175,7 +175,7 @@ fn any_subexpr(expr: &IRExpr, predicate: &dyn Fn(&IRExpr) -> bool) -> bool {
     found
 }
 
-fn for_each_child<'a>(expr: &'a IRExpr, visit: &mut dyn FnMut(&'a IRExpr)) {
+pub(super) fn for_each_child<'a>(expr: &'a IRExpr, visit: &mut dyn FnMut(&'a IRExpr)) {
     match expr {
         IRExpr::Lit { .. } | IRExpr::Var { .. } | IRExpr::Sorry { .. } | IRExpr::Todo { .. } => {}
         IRExpr::Ctor { args, .. } => args.iter().for_each(|(_, arg)| visit(arg)),

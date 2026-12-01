@@ -13,6 +13,7 @@ pub(in crate::verify) const DIVISION_DOMAIN: &str = "division/modulo";
 
 pub(super) fn needs_prefix_check(ir: &crate::ir::types::IRProgram) -> bool {
     operation_contracts_present(ir)
+        || super::operation_postconditions_present(ir)
         || ir
             .functions
             .iter()
@@ -121,6 +122,19 @@ pub(super) fn record_operation_contract(
         premise.push(holds);
     }
     Ok(())
+}
+
+/// Prefix of a postcondition obligation name.
+const POSTCONDITION_OF: &str = "postcondition of ";
+
+/// Record an operation postcondition at a reached completion: whenever the
+/// operation completes along the current prefix (`completion`), `holds` must
+/// be true. The relation itself never assumes the postcondition.
+pub(super) fn record_postcondition(completion: &Bool, holds: &Bool, name: &str) {
+    record(
+        smt::bool_implies(completion, holds),
+        format!("{POSTCONDITION_OF}{name}"),
+    );
 }
 
 /// Whether any operation carries a caller contract that must be discharged
@@ -334,6 +348,12 @@ fn individual_violation(
             SatResult::Sat => {
                 if name == DIVISION_DOMAIN {
                     return Err(crate::messages::REACHABLE_DIVISION_BY_ZERO.to_owned());
+                }
+                if let Some(operation) = name.strip_prefix(POSTCONDITION_OF) {
+                    return Err(format!(
+                        "{}: {operation} may not hold at a reached completion",
+                        crate::messages::OPERATION_POSTCONDITION_FAILED
+                    ));
                 }
                 if name.starts_with(ARGUMENT_DOMAIN_OF) {
                     return Err(format!("{name} may not hold at an executable call site"));
@@ -635,6 +655,26 @@ mod tests {
             reason.contains("precondition of 'Gate::accept'"),
             "{reason}"
         );
+    }
+
+    /// Two-state postconditions are completion obligations: bare fields read
+    /// the invocation's admission, primed fields its completion.
+    #[test]
+    fn operation_postconditions_are_completion_obligations() {
+        let source = "system L { total: int = 0; \
+             command add(n: int) ensures total' == total + n = { total' = total + n; } \
+             command twice() ensures total' == total + 2 = { L::add(1); L::add(1); } } \
+             verify l [depth: 2] { assume { let l = L {}; } assert always true; }";
+        assert!(matches!(contract_check(source, 0), Ok(Scope::Unbounded)));
+        let wrong = source.replace("total' == total + 2", "total' == total + 1");
+        let reason = contract_check(&wrong, 0).expect_err("root completion is +2");
+        assert!(
+            reason.contains("postcondition") && reason.contains("L::twice"),
+            "{reason}"
+        );
+        let entry = source.replace("ensures total' == total + n", "ensures total == total' + n");
+        let reason = contract_check(&entry, 0).expect_err("bare reads admission");
+        assert!(reason.contains("L::add"), "{reason}");
     }
 
     #[test]

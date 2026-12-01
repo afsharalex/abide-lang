@@ -236,6 +236,7 @@ mod tests {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "tick".to_owned(),
             params: vec![
                 IRTransParam {
@@ -660,6 +661,7 @@ mod tests {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 param_domains: Vec::new(),
+                postcondition: None,
                 name: "set_from_relay".to_owned(),
                 params: vec![IRTransParam {
                     name: "amount".to_owned(),
@@ -740,6 +742,7 @@ mod tests {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 param_domains: Vec::new(),
+                postcondition: None,
                 name: "needs_arg".to_owned(),
                 params: vec![IRTransParam {
                     name: "amount".to_owned(),
@@ -813,6 +816,7 @@ mod tests {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 param_domains: Vec::new(),
+                postcondition: None,
                 name: "decide".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -932,6 +936,7 @@ mod tests {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "mixed".to_owned(),
             params: if typed {
                 vec![IRTransParam {
@@ -1010,6 +1015,7 @@ mod tests {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "ship_all".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -1191,6 +1197,7 @@ mod tests {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "run".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -1321,6 +1328,7 @@ mod tests {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "relay".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -1415,6 +1423,7 @@ mod tests {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "relay".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -1488,6 +1497,7 @@ mod tests {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "relay_choose".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -1560,6 +1570,7 @@ mod tests {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "bad_apply".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -1608,6 +1619,7 @@ mod tests {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "relay_match".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -1690,6 +1702,7 @@ mod tests {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "relay_err".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {

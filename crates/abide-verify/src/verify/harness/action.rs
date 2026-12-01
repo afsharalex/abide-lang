@@ -31,10 +31,6 @@ pub fn try_encode_action(
     params: &HashMap<String, SmtValue>,
 ) -> Result<Bool, String> {
     action.body_kind.require_atomic_body()?;
-    // Symbolic relations neither check nor assume operation postconditions.
-    if action.postcondition.is_some() {
-        return Err(crate::messages::OPERATION_POSTCONDITION_UNCHECKED.to_owned());
-    }
     assert!(
         step < pool.bound,
         "step {step} out of bounds for bound {}",
@@ -178,7 +174,20 @@ pub fn try_encode_action(
     }
 
     let refs: Vec<&Bool> = conjuncts.iter().collect();
-    Ok(smt::bool_and(&refs))
+    let formula = smt::bool_and(&refs);
+    // Two-state postcondition: bare fields at admission (`step`), primed
+    // fields at completion (`step + 1`). Checked at this completion only.
+    if let Some(postcondition) = &action.postcondition {
+        let holds = crate::verify::call_domains::with_guard(formula.clone(), || {
+            try_encode_slot_expr(&ctx, postcondition, step)?.to_bool()
+        })?;
+        crate::verify::call_domains::record_postcondition(
+            &formula,
+            &holds,
+            &format!("{}::{}", entity.name, action.name),
+        );
+    }
+    Ok(formula)
 }
 
 /// Encode a transition with explicit read/write variable maps.

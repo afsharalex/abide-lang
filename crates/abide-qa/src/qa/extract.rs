@@ -1112,6 +1112,7 @@ mod tests {
                 body_kind: abide_ir::ir::types::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 param_domains: Vec::new(),
+                postcondition: None,
                 name: "submit_order".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -1276,6 +1277,7 @@ mod tests {
                 body_kind: abide_ir::ir::types::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 param_domains: Vec::new(),
+                postcondition: None,
                 name: "start".to_owned(),
                 params: vec![],
                 guard: IRExpr::BinOp {

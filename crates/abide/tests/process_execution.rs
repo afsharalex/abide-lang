@@ -838,22 +838,92 @@ fn process_outcome_match_preserves_each_enabled_operational_alternative() {
 }
 
 #[test]
-fn atomic_postconditions_are_rejected_not_treated_as_disabled_calls() {
-    let ir = program(
-        r"entity Cell {
+fn atomic_postcondition_failures_are_faults_that_publish_nothing() {
+    let source = r"entity Cell {
         x: int = 0;
-        action bump() ensures x < 1 = { x' = x + 1; }
+        action bump() ensures x' < 1 = { x' = x + 1; }
     }
     system Counter(cells: Store<Cell>) {
+        seen: int = 7;
         command make() = { create Cell in cells { x = 0; } }
-        command run() = { choose c: Cell where true { c.bump(); } }
+        command run() = { seen' = 0; choose c: Cell where true { c.bump(); } }
+    }";
+    let ir = program(source);
+    let err = execute_process_schedule(&ir, &[start("make"), start("run")]).unwrap_err();
+    assert!(
+        err.contains("postcondition") && err.contains("Cell::bump"),
+        "{err}"
+    );
+    assert!(!err.contains("disabled"), "{err}");
+    // The failing atomic call publishes none of its writes (not even `seen`).
+    let prefix = err.prefix.unwrap();
+    assert_eq!(prefix.completed, vec![0]);
+    assert_eq!(
+        prefix.states.last().unwrap().system_fields()["Counter"]["seen"],
+        WitnessValue::Int(7)
+    );
+    // Control: a true completion clause executes normally.
+    let ir = program(&source.replace("ensures x' < 1", "ensures x' == x + 1"));
+    let trace = execute_process_schedule(&ir, &[start("make"), start("run")]).unwrap();
+    assert_eq!(trace.completed, vec![0, 1]);
+}
+
+const SNAPSHOTS: &str = r"system Counter {
+    total: int = 0;
+    command bump() = { total' = total + 1; }
+    command run() ensures total' == total + 2 { total' = total + 1; total' = total + 1; }
+}";
+
+#[test]
+fn process_postconditions_relate_admission_to_actual_completion() {
+    let ir = program(SNAPSHOTS);
+    // Uninterfered: admission 0, completion 2.
+    let quiet = [start("run"), resume(0), resume(0), resume(0)];
+    let trace = execute_process_schedule(&ir, &quiet).unwrap();
+    assert_eq!(trace.completed, vec![0]);
+    // Interference between admission and the first statement: the entry
+    // snapshot is the admission state (0), not the first-step state (1).
+    let early = [start("run"), start("bump"), resume(0), resume(0), resume(0)];
+    let err = execute_process_schedule(&ir, &early).unwrap_err();
+    assert!(
+        err.contains("postcondition") && err.contains("Counter::run"),
+        "{err}"
+    );
+    // Interference after the last write but before completion: the clause is
+    // checked against the actual completion state (3), not the last write.
+    let late = [start("run"), resume(0), resume(0), start("bump"), resume(0)];
+    let err = execute_process_schedule(&ir, &late).unwrap_err();
+    assert!(
+        err.contains("postcondition") && err.contains("Counter::run"),
+        "{err}"
+    );
+    // A process fault keeps its committed writes and reports no completion.
+    let prefix = err.prefix.unwrap();
+    assert_eq!(prefix.completed, vec![1]);
+    assert_eq!(
+        prefix.states.last().unwrap().system_fields()["Counter"]["total"],
+        WitnessValue::Int(3)
+    );
+    // A clause stable under this interference holds on both schedules.
+    let stable =
+        program(&SNAPSHOTS.replace("ensures total' == total + 2", "ensures total' >= total + 2"));
+    for schedule in [&early[..], &late[..]] {
+        execute_process_schedule(&stable, schedule).unwrap();
+    }
+}
+
+#[test]
+fn nested_postconditions_use_the_callee_admission() {
+    let ir = program(
+        r"system Counter {
+        total: int = 0;
+        command add(n: int) ensures total' == total + n = { total' = total + n; }
+        command twice() ensures total' == total + 10 = { Counter::add(5); Counter::add(5); }
+        command run() { Counter::add(5); Counter::add(5); }
     }",
     );
-    // Exact execution does not check operation postconditions yet; it must
-    // reject them explicitly rather than skip a successor as disabled.
-    let err = execute_process_schedule(&ir, &[start("make"), start("run")]).unwrap_err();
-    assert!(err.contains("contracts"), "{err}");
-    assert!(!err.contains("disabled"), "{err}");
+    execute_process_schedule(&ir, &[start("twice")]).unwrap();
+    execute_process_schedule(&ir, &[start("run"), resume(0), resume(0), resume(0)]).unwrap();
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! Receiver-preserving entity adapters for the shared exact evaluator.
 use super::*;
 
-const RECEIVER: &str = "$process_receiver";
+pub(super) const RECEIVER: &str = "$process_receiver";
 
 pub(super) fn scope_name(entity: &str) -> String {
     format!("$entity::{entity}")
@@ -30,11 +30,6 @@ pub(super) fn install<'a>(
         model.entity_specs.push(spec);
         state.entity_slots.push(slots);
         for transition in &entity.transitions {
-            if transition.postcondition.is_some() {
-                return Err(
-                    "entity completion contracts require separate process execution support".into(),
-                );
-            }
             if transition
                 .params
                 .iter()
@@ -150,6 +145,16 @@ pub(super) fn install<'a>(
                     params,
                     guard: bind(transition.guard.clone())?,
                     body,
+                    // Split primed fields into completion locals before
+                    // binding the remaining (admission) fields to the receiver.
+                    postcondition: transition
+                        .postcondition
+                        .as_ref()
+                        .map(|post| {
+                            crate::verify::postconditions::split_states(post)
+                                .and_then(|(post, _)| bind(post))
+                        })
+                        .transpose()?,
                     return_expr: None,
                 }),
             });

@@ -673,8 +673,9 @@ impl Parser {
     fn system_command_decl(&mut self) -> Result<CommandDecl, ParseError> {
         let (start, name, params, return_type, _) = self.command_sig_decl()?;
         let (guards, contracts) = self.operation_contracts()?;
+        // Defined operations may carry two-state `ensures` (DDR-064, 2026-12-01).
         for clause in &contracts {
-            if !matches!(clause, Contract::Requires { .. }) {
+            if !matches!(clause, Contract::Requires { .. } | Contract::Ensures { .. }) {
                 return Err(ParseError::general_with_help(
                     "this operation contract clause is not yet supported", self.cur_span(),
                     "`when` describes availability; caller `requires` is parsed separately and capability checked",
@@ -763,7 +764,7 @@ impl Parser {
         self.expect(&Token::RParen)?;
         let (guards, contracts) = self.operation_contracts()?;
         for clause in &contracts {
-            if !matches!(clause, Contract::Requires { .. }) {
+            if !matches!(clause, Contract::Requires { .. } | Contract::Ensures { .. }) {
                 return Err(ParseError::general_with_help(
                     "this operation contract clause is not yet supported", self.cur_span(),
                     "`when` describes availability; caller `requires` is parsed separately and capability checked",

@@ -1680,6 +1680,7 @@ mod tests {
                 preconditions: Vec::new(),
                 name: "step".to_owned(),
                 params: vec![],
+                ensures: vec![],
                 guards: vec![],
                 body,
                 return_expr: None,

@@ -231,7 +231,7 @@ entity Stage {
   n: int = 0;
   action advance()
     when n < 5
-    ensures n < 4
+    ensures n' < 4
   = {
     n' = n + 1;
   }
@@ -248,7 +248,7 @@ verify below_four [depth: 6] {
 #[test]
 fn false_postconditions_cannot_filter_reachable_transitions() {
     // Without the clause the same model has a depth-four counterexample.
-    let control = STAGE.replace("    ensures n < 4\n", "");
+    let control = STAGE.replace("    ensures n' < 4\n", "");
     for solver in ["z3", "cvc5"] {
         let (report, _) = run_verify(&control, &["--solver", solver]);
         assert_kind(&report, "below_four", "counterexample");
@@ -268,9 +268,9 @@ fn false_postconditions_cannot_filter_reachable_transitions() {
 }
 
 #[test]
-fn true_unprimed_postconditions_still_prove_by_exhaustive_search() {
+fn true_completion_postconditions_still_prove() {
     let source = STAGE
-        .replace("    ensures n < 4\n", "    ensures n <= 5\n")
+        .replace("    ensures n' < 4\n", "    ensures n' <= 5\n")
         .replace("s.n < 4;", "s.n <= 5;");
     for solver in ["z3", "cvc5"] {
         let (report, _) = run_verify(&source, &["--solver", solver]);
@@ -575,4 +575,116 @@ fn valid_entity_caller_obligations_prove_and_invalid_domains_cannot() {
         let (report, _) = run_verify(&root, &["--unbounded-only", "--solver", solver]);
         assert_precondition_violation(&report, "bank_safe", "Bank::buy");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Two-state operation postconditions (abide-69cg.6 slice B)
+// ---------------------------------------------------------------------------
+
+const TWO_STATE: &str = r"
+type Pos = int { $ > 0 };
+entity Account {
+  balance: int = 100;
+  action withdraw(amount: int)
+    requires amount > 0
+    when balance >= amount
+    ensures balance' == balance - amount
+    ensures balance >= amount
+    ensures balance' + amount == balance
+  = { balance' = balance - amount; }
+}
+system Bank(accounts: Store<Account>) {
+  command withdraw(n: Pos) = { choose a: Account where true { a.withdraw(n); } }
+}
+system Ledger {
+  total: int = 0;
+  command deposit(n: Pos)
+    ensures total' == total + n
+  = { total' = total + n; }
+  command twice()
+    ensures total' == total + 10
+  = { Ledger::deposit(5); Ledger::deposit(5); }
+}
+verify bank [depth: 3] {
+  assume { store accounts: Account[1]; let b = Bank { accounts: accounts }; }
+  assert always all a: Account in accounts | a.balance >= 0;
+}
+verify ledger [depth: 3] {
+  assume { let l = Ledger {}; }
+  assert always total >= 0;
+}
+";
+
+fn assert_postcondition_violation(report: &Value, name: &str, operation: &str) {
+    let result = result(report, name);
+    assert_eq!(result["kind"], "unprovable", "{report}");
+    let hint = result["hint"].as_str().unwrap();
+    assert!(
+        hint.contains("postcondition") && hint.contains(operation),
+        "{name}: {report}"
+    );
+}
+
+#[test]
+fn two_state_postconditions_check_admission_and_completion() {
+    for solver in ["z3", "cvc5"] {
+        let (report, _) = run_verify(TWO_STATE, &["--bounded-only", "--solver", solver]);
+        // Bare fields read admission, primed fields completion, uniformly;
+        // nested calls are admitted at their own (private) call state.
+        assert_kind(&report, "bank", "checked");
+        assert_kind(&report, "ledger", "checked");
+    }
+    let (report, _) = run_verify(TWO_STATE, &["--unbounded-only", "--solver", "z3"]);
+    assert_kind(&report, "bank", "proved");
+}
+
+#[test]
+fn two_state_postconditions_reject_wrong_snapshots_and_bodies() {
+    let mutants = [
+        // The body breaks the primed completion clause.
+        (
+            "bank",
+            "Account::withdraw",
+            TWO_STATE.replace(
+                "= { balance' = balance - amount; }",
+                "= { balance' = balance - amount - 1; }",
+            ),
+        ),
+        // A bare clause reads admission; reading completion fails it.
+        (
+            "bank",
+            "Account::withdraw",
+            TWO_STATE.replace(
+                "    ensures balance >= amount\n",
+                "    ensures balance' >= amount\n",
+            ),
+        ),
+        // The root contract relates the root's own admission and completion.
+        (
+            "ledger",
+            "Ledger::twice",
+            TWO_STATE.replace(
+                "ensures total' == total + 10",
+                "ensures total' == total + 5",
+            ),
+        ),
+    ];
+    for (name, operation, source) in &mutants {
+        for solver in ["z3", "cvc5"] {
+            let (report, _) = run_verify(source, &["--bounded-only", "--solver", solver]);
+            assert_postcondition_violation(&report, name, operation);
+        }
+    }
+}
+
+#[test]
+fn unsupported_primed_postcondition_forms_are_diagnosed() {
+    let source = TWO_STATE.replace("ensures total' == total + n", "ensures n' == n");
+    let (report, _) = run_verify(&source, &["--bounded-only", "--solver", "z3"]);
+    let hint = report.to_string();
+    assert!(hint.contains("unsupported primed form"), "{report}");
+    assert!(
+        !hint.contains("\"checked\"") && !hint.contains("\"proved\""),
+        "{report}"
+    );
 }

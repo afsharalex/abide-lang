@@ -303,14 +303,6 @@ pub(super) fn check_theorem_block(
     if let Some(result) = admit_theorem_by_external_artifact(ir, theorem, &start) {
         return result;
     }
-    if super::operation_postconditions_present(ir) {
-        return VerificationResult::Unprovable {
-            name: theorem.name.clone(),
-            hint: crate::messages::OPERATION_POSTCONDITION_UNCHECKED.to_owned(),
-            span: theorem.span,
-            file: theorem.file.clone(),
-        };
-    }
 
     let (scope, system_names, store_ranges) = match theorem_scope(ir, theorem, defs) {
         Ok(scope) => scope,
@@ -341,7 +333,8 @@ pub(super) fn check_theorem_block(
     // Well-definedness: a `show` that evaluates an integer `/` or `%` with a
     // reachable zero divisor must not be PROVED on the solver's total div/mod.
     // Checked before any proof technique so it cannot be proved around.
-    let operation_contracts = super::call_domains::operation_contracts_present(ir);
+    let operation_contracts = super::call_domains::operation_contracts_present(ir)
+        || super::operation_postconditions_present(ir);
     if operation_contracts
         || ir
             .functions

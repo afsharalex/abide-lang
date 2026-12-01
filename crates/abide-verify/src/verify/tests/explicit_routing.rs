@@ -165,7 +165,7 @@ entity Stage {
   n: int = 0;
   action advance()
     when n < 5
-    ensures n < 4
+    ensures n' < 4
   = {
     n' = n + 1;
   }
@@ -199,5 +199,55 @@ verify below_four [depth: 6] {
                 if hint.contains("postcondition") && hint.contains("Stage::advance")),
             "a reachable postcondition failure must be reported, not filtered: {result:?}"
         );
+    }
+}
+
+/// Explicit search agrees with the symbolic obligations on the two-state
+/// meaning of command postconditions (bare = admission, primed = completion).
+#[test]
+fn explicit_search_checks_two_state_command_postconditions() {
+    let good = r"
+system Switch {
+  on: bool = false;
+  flips: int = 0;
+  command flip() when flips < 3 ensures on' == (not on) and flips' == flips + 1 = { on' = (not on); flips' = flips + 1; }
+}
+verify v [depth: 4] { assume { let s = Switch {}; } assert always flips <= 3; }
+";
+    for (source, violated) in [
+        (good.to_owned(), false),
+        (
+            good.replace("ensures on' == (not on)", "ensures on' == on"),
+            true,
+        ),
+        // A bare field reads admission: `flips < 3` holds whenever `flip` runs.
+        (
+            good.replace("ensures on' == (not on) and", "ensures flips < 3 and"),
+            false,
+        ),
+    ] {
+        let ir = lower_source_file("two_state.ab", &source);
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let result = explicit::try_check_verify_block_explicit(
+            &ir,
+            &vctx,
+            &defs,
+            &ir.verifies[0],
+            &short_solver_regression_config(),
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(2)),
+        );
+        if violated {
+            assert!(
+                matches!(&result, Some(VerificationResult::Unprovable { hint, .. })
+                    if hint.contains("postcondition") && hint.contains("Switch::flip")),
+                "{result:?}"
+            );
+        } else {
+            assert!(
+                matches!(result, Some(VerificationResult::Proved { .. })),
+                "{result:?}"
+            );
+        }
     }
 }

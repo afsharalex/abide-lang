@@ -460,6 +460,9 @@ pub struct ESystemAction {
     pub name: String,
     pub params: Vec<(String, Ty)>,
     pub guards: Vec<EExpr>,
+    /// Two-state postconditions: bare fields read admission, primed fields
+    /// read completion (DDR-064, 2026-12-01).
+    pub ensures: Vec<EExpr>,
     pub body: Vec<EEventAction>,
     /// Optional return expression: `return @ok(Receipt {... })`
     pub return_expr: Option<EExpr>,

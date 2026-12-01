@@ -47,6 +47,7 @@ pub use explicit::{
 #[allow(clippy::wildcard_imports)]
 use temporal::*;
 pub use temporal::{export_verify_temporal_formulas, TemporalFormulaExport, VerifyTemporalExport};
+mod postconditions;
 mod recursive;
 mod summaries;
 mod walkers;
@@ -2292,7 +2293,10 @@ fn verify_all_inner(
 ) -> Vec<VerificationResult> {
     // Defined operations' caller contracts are reached-prefix obligations;
     // each route below either records them or rejects them itself.
-    if let Err(hint) = ir.require_atomic_operation_bodies() {
+    if let Err(hint) = ir
+        .require_atomic_operation_bodies()
+        .and_then(|()| postconditions::validate(ir))
+    {
         let result = VerificationResult::Unprovable {
             name: "operation capabilities".to_owned(),
             hint,
@@ -3612,13 +3616,19 @@ fn record_verify_assert_precondition_obligations(
 /// 4. **Tier 2:** Fall back to bounded model checking with `[0..N]` depth
 ///
 /// The user writes the same `verify` block regardless of which tier succeeds.
-/// Whether any operation declares a postcondition. Such contracts are checked
-/// only by explicit-state exploration; every other route must fail closed.
+/// Whether any operation declares a postcondition. Postconditions are
+/// reached-completion obligations discharged before any verify/theorem route
+/// runs; routes without that check (scenes, SyGuS) must fail closed.
 pub(super) fn operation_postconditions_present(ir: &IRProgram) -> bool {
     ir.entities
         .iter()
         .flat_map(|entity| &entity.transitions)
         .any(|transition| transition.postcondition.is_some())
+        || ir
+            .systems
+            .iter()
+            .flat_map(|system| &system.actions)
+            .any(|action| action.postcondition.is_some())
 }
 
 fn check_verify_block_tiered(
@@ -3687,7 +3697,10 @@ fn check_verify_block_tiered(
     let mut domain_config;
     let config = if call_domains::needs_prefix_check(ir) {
         let system = transition::TransitionSystemSpec::for_verify(ir, vctx, effective_block, defs);
-        if system.is_none() && call_domains::operation_contracts_present(ir) {
+        if system.is_none()
+            && (call_domains::operation_contracts_present(ir)
+                || operation_postconditions_present(ir))
+        {
             // Caller contracts cannot be skipped merely because no transition
             // system could be built for their prefix check.
             return verify_unprovable(
@@ -3888,17 +3901,6 @@ fn check_verify_block_tiered(
             }
             bounded_checked_result = Some(result);
         }
-    }
-
-    // Only explicit-state exploration checks operation postconditions. Its
-    // bounded result is retained; no later tier may ignore or assume them.
-    if operation_postconditions_present(ir) {
-        return bounded_checked_result.unwrap_or_else(|| VerificationResult::Unprovable {
-            name: effective_block.name.clone(),
-            hint: crate::messages::OPERATION_POSTCONDITION_UNCHECKED.to_owned(),
-            span: effective_block.span,
-            file: effective_block.file.clone(),
-        });
     }
 
     if effective_block.assumption_set.stutter && !has_liveness && !config.unbounded_only {

@@ -443,6 +443,16 @@ pub(super) fn check_action(
     for req in &action.guards {
         super::check_unresolved_constructors(req, &ctx, action.span, &known, &mut errors);
     }
+    for ens in &action.ensures {
+        if !super::is_bool_expr(ens) {
+            errors.push(ElabError::new(
+                ErrorKind::TypeMismatch,
+                "operation postcondition (`ensures`) must be a Bool expression",
+                &ctx,
+            ));
+        }
+        super::check_unresolved_constructors(ens, &ctx, action.span, &known, &mut errors);
+    }
 
     // Check primed assignments target known fields
     for expr in &action.body {

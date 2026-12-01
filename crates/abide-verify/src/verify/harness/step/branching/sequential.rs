@@ -327,6 +327,30 @@ fn encode_with_symbols(
             state.branch.formula,
             connect(&state.pool, ctx.pool, ctx.step, ctx.step + 1)?,
         ]);
+        // Two-state postcondition of this invocation: admission is `ctx.step`
+        // of its (possibly private) pool, completion is `ctx.step + 1`.
+        if let Some(postcondition) = &event.postcondition {
+            let mut post_params = execution.params.clone();
+            if let Some(value) = &state.branch.return_value {
+                post_params.insert("result".to_owned(), value.clone());
+            }
+            let completion = state.branch.formula.clone();
+            let holds = crate::verify::call_domains::with_guard(completion.clone(), || {
+                encode_event_predicate(
+                    ctx.pool,
+                    ctx.vctx,
+                    postcondition,
+                    ctx.step,
+                    &post_params,
+                    &execution.scope,
+                )
+            })?;
+            crate::verify::call_domains::record_postcondition(
+                &completion,
+                &holds,
+                &format!("{}::{}", execution.scope.owning_system_name, event.name),
+            );
+        }
         // Every slot, active flag and system field has an exact frame at every
         // operation. Outer legacy framing must not override these effects.
         state.branch.touched = ctx.pool.active_vars.keys().cloned().collect();

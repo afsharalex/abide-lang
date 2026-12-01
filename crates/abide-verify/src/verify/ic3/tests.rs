@@ -4508,6 +4508,7 @@ fn build_system_chc_supports_payload_field_projection_in_transition_updates() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "sync".to_owned(),
             params: vec![],
             guard: ic3_bool_lit(true),
@@ -4633,6 +4634,7 @@ fn build_system_chc_supports_div_mod_in_transition_updates() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "tick".to_owned(),
             params: vec![],
             guard: ic3_bool_lit(true),
@@ -4854,6 +4856,7 @@ fn build_system_chc_supports_direct_choose_in_event_guards() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "process".to_owned(),
             params: vec![],
             guard: IRExpr::Let {
@@ -5528,6 +5531,7 @@ fn make_system_program() -> (IRProgram, IRExpr) {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "process_order".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -5749,6 +5753,7 @@ fn ic3_system_missing_transition_returns_unknown() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "do_thing".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -5851,6 +5856,7 @@ fn ic3_system_missing_crosscall_target_returns_unknown() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "trigger".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -5944,6 +5950,7 @@ fn ic3_system_crosscall_create_via_recursion() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "add_item".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -5987,6 +5994,7 @@ fn ic3_system_crosscall_create_via_recursion() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "place_order".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -6103,6 +6111,7 @@ fn ic3_system_forall_with_apply() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "confirm_all".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -6212,6 +6221,7 @@ fn ic3_system_forall_with_create() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "create_items".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -6333,6 +6343,7 @@ fn ic3_system_event_guard_propagation() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "never_fires".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -6563,6 +6574,7 @@ fn ic3_system_cyclic_crosscall_returns_unknown() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "go".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -6597,6 +6609,7 @@ fn ic3_system_cyclic_crosscall_returns_unknown() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "bounce".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -6670,6 +6683,7 @@ fn ic3_system_apply_target_mismatch_returns_unknown() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "bad_event".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -7389,6 +7403,7 @@ fn build_liveness_chc_supports_choose_and_crosscall_event_paths() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -7426,6 +7441,7 @@ fn build_liveness_chc_supports_choose_and_crosscall_event_paths() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "tick".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -7586,6 +7602,7 @@ fn try_ic3_liveness_expands_crosscall_reachable_systems_before_encoding() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -7614,6 +7631,7 @@ fn try_ic3_liveness_expands_crosscall_reachable_systems_before_encoding() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "tick".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -7748,6 +7766,7 @@ fn one_action_system(
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: action_name.to_owned(),
             params: vec![],
             guard,
@@ -8064,6 +8083,7 @@ fn build_system_chc_supports_macro_step_let_match_routing() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -8098,6 +8118,7 @@ fn build_system_chc_supports_macro_step_let_match_routing() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "tick".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -8234,6 +8255,7 @@ fn system_action_encoder_supports_nested_macro_step_let_match_routing() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {

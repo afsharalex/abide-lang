@@ -172,17 +172,26 @@ Calls into another operation are part of the calling root's transition on the
 symbolic routes, including callee writes to system fields and writes inside
 match arms or selection bodies; untouched fields keep their frame.
 
-An entity action `ensures` is a contract to check, never a transition
-constraint. Explicit-state exploration of finite models evaluates an unprimed
-`ensures` on the state after each fired action. A violation on a reachable
-transition is reported as unprovable with the action named; the transition is
-never discarded. A primed `ensures` is not checked yet. Every other route
-(bounded and unbounded symbolic checking, invariant synthesis, theorems,
-scenes and exact execution) reports operation postconditions as unsupported
-instead of ignoring or assuming them. A clean result in such a file therefore
-comes only from explicit-state exploration, within its stated scope.
+Operation `ensures` on entity actions, commands and system actions is a
+two-state contract to check, never a transition constraint: a bare field reads
+the invocation's admission state, a primed field (`field'`) its actual
+completion state, and `result` its returned value. Nested calls are admitted at
+their own call state, including inside atomic bodies. `verify` and `theorem`
+discharge every reached completion before any proof route runs, on the same
+bounded/unbounded scopes as caller obligations (a violation is reported as
+unprovable naming the operation; a transition is never discarded); explicit
+exploration and exact execution use the same meaning. In exact execution an
+atomic postcondition failure is a fault that publishes nothing; a process
+checks its clause at its completion boundary against its admission snapshot,
+after any interference since its last write, and a failure keeps the earlier
+committed steps. Only `field'` of the operation's own owner may be primed;
+other primed forms are diagnosed. SyGuS invariant synthesis and scenes report
+operation postconditions as unsupported rather than ignoring or assuming them.
 [Operation contract regressions](../crates/abide/tests/operation_contracts.rs)
-compare a false postcondition with the same model without it on both solvers.
+and [process regressions](../crates/abide/tests/process_execution.rs) cover
+admission versus completion clauses, mixed clauses, nested admission, body
+mutants, the admission/first-step and last-write/completion distinctions, and
+a false postcondition that must not filter reachable transitions.
 
 Deterministic field-only atomic bodies support `var`, local assignments,
 statement `if` and terminating `while` computations. Contiguous primed updates

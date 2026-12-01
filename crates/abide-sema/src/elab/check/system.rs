@@ -1727,6 +1727,7 @@ mod tests {
             preconditions: Vec::new(),
             name: name.to_string(),
             params: vec![],
+            ensures: vec![],
             guards: vec![],
             body: vec![],
             return_expr,

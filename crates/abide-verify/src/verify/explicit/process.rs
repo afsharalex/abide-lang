@@ -186,7 +186,7 @@ pub fn execute_process_schedule_with_config(
                             kind: ProcessEventKind::Admission,
                             boundary: 0,
                         });
-                        stacks.insert(id, vec![new_frame(&model, step, locals, None, id)]);
+                        stacks.insert(id, vec![new_frame(&model, step, locals, None, id, &state)]);
                     }
                 }
                 ProcessScheduleStep::Resume {
@@ -247,6 +247,8 @@ struct Frame {
     pending: VecDeque<Continuation>,
     locals: HashMap<String, ExplicitValue>,
     bind_result: Option<String>,
+    /// Shared state at admission: the entry snapshot `ensures` relates to.
+    entry: ExplicitState,
 }
 
 fn record_invocation(
@@ -323,8 +325,10 @@ fn new_frame(
     locals: HashMap<String, ExplicitValue>,
     bind_result: Option<String>,
     id: usize,
+    entry: &ExplicitState,
 ) -> Frame {
     Frame {
+        entry: entry.clone(),
         id,
         boundary: 1,
         step,
@@ -459,6 +463,55 @@ fn outcome(
     Ok(value)
 }
 
+/// Check the invocation's two-state postcondition at its actual completion:
+/// bare names read `admission`, `field'` reads `completion`, `result` the
+/// returned value. A failure is a fault at this completion boundary.
+fn check_completion_contract(
+    model: &ExplicitModel<'_>,
+    step: usize,
+    admission: &ExplicitState,
+    completion: &ExplicitState,
+    locals: &HashMap<String, ExplicitValue>,
+    result: Option<&ExplicitValue>,
+) -> Result<(), String> {
+    let operation = &model.steps[step];
+    let Some(postcondition) = &operation.step.postcondition else {
+        return Ok(());
+    };
+    let Some(entity) = operation.system.strip_prefix("$entity::") else {
+        return super::check_command_postcondition(
+            model, operation, admission, completion, locals, result,
+        );
+    };
+    // Entity steps carry pre-split postconditions; primed receiver fields are
+    // the `post_local` names, read from the receiver at completion.
+    let mut bindings = locals.clone();
+    let spec = &model.entity_specs[*model
+        .entity_indices
+        .get(entity)
+        .ok_or("unknown entity process receiver")?];
+    if let Some(ExplicitValue::SlotRef(slot)) = locals.get(entities::RECEIVER) {
+        let binding = explicit_slot_binding_for_ref(&model.entity_specs, slot)?;
+        let values = &completion.entity_slots[binding.entity_index][binding.slot].values;
+        for (field, index) in &spec.field_indices {
+            bindings.insert(
+                crate::verify::postconditions::post_local(field),
+                values[*index].clone(),
+            );
+        }
+    }
+    if expect_bool(evaluate(model, admission, step, &bindings, postcondition)?)? {
+        Ok(())
+    } else {
+        Err(format!(
+            "{}: {}::{}",
+            crate::messages::OPERATION_POSTCONDITION_FAILED,
+            entity,
+            operation.step.name
+        ))
+    }
+}
+
 fn ensure_exact_state(state: &ExplicitState) -> Result<(), String> {
     if state
         .system_values
@@ -496,7 +549,10 @@ fn execute_atomic(
         .get(alternative)
         .ok_or("requested atomic outcome is disabled or its alternative is absent")?;
     ensure_exact_state(next)?;
-    Ok((next.clone(), outcome(model, next, step, locals)?))
+    let value = outcome(model, next, step, locals)?;
+    // An atomic fault publishes nothing: the caller keeps `state`.
+    check_completion_contract(model, step, state, next, locals, value.as_ref())?;
+    Ok((next.clone(), value))
 }
 
 fn advance(
@@ -523,6 +579,16 @@ fn advance(
             return Err("process completion has no alternative".into());
         }
         let value = outcome(model, state, frame.step, &frame.locals)?;
+        // Process completion: relate the admission snapshot to the actual
+        // completion state, after any interference since the last write.
+        check_completion_contract(
+            model,
+            frame.step,
+            &frame.entry,
+            state,
+            &frame.locals,
+            value.as_ref(),
+        )?;
         let bind = frame.bind_result.clone();
         if bind.is_some() && value.is_none() {
             return Err("called operation did not return a value".into());
@@ -588,7 +654,7 @@ fn advance(
                     kind: ProcessEventKind::Admission,
                     boundary: 0,
                 });
-                stack.push(new_frame(model, callee, locals, bind, id));
+                stack.push(new_frame(model, callee, locals, bind, id, state));
             } else {
                 let (next, result) = execute_atomic(model, state, callee, &locals, alternative)?;
                 if let Some(bind) = bind {
@@ -789,7 +855,7 @@ fn advance(
                     kind: ProcessEventKind::Admission,
                     boundary: 0,
                 });
-                stack.push(new_frame(model, callee, locals, None, id));
+                stack.push(new_frame(model, callee, locals, None, id, state));
             } else {
                 let (next, result) = execute_atomic(model, state, callee, &locals, alternative)?;
                 let id = record_invocation(model, trace, callee, &locals, Some(current_id));

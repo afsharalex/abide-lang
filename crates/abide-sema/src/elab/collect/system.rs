@@ -597,10 +597,22 @@ pub(super) fn collect_system_action(s: &ast::SystemActionDecl) -> ESystemAction 
         name: s.name.clone(),
         params,
         guards: s.guards.iter().map(collect_expr).collect(),
+        ensures: collect_ensures(&s.contracts),
         body,
         return_expr: s.return_expr.as_ref().map(collect_expr),
         span: Some(s.span),
     }
+}
+
+fn collect_ensures(contracts: &[ast::Contract]) -> Vec<EExpr> {
+    contracts
+        .iter()
+        // abide-audit: allow-silent-fallback -- projects postconditions; requires is collected separately and the parser rejects other clause kinds
+        .filter_map(|contract| match contract {
+            ast::Contract::Ensures { expr, .. } => Some(collect_expr(expr)),
+            _ => None,
+        })
+        .collect()
 }
 
 pub(super) fn collect_action_from_command(c: &ast::CommandDecl) -> ESystemAction {
@@ -629,6 +641,7 @@ pub(super) fn collect_action_from_command(c: &ast::CommandDecl) -> ESystemAction
         name: c.name.clone(),
         params,
         guards: c.guards.iter().map(collect_expr).collect(),
+        ensures: collect_ensures(&c.contracts),
         body: body_items,
         return_expr: body.return_expr.as_ref().map(collect_expr),
         span: Some(c.span),

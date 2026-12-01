@@ -1373,6 +1373,10 @@ pub struct IRSystemAction {
     pub params: Vec<IRTransParam>,
     pub guard: IRExpr,
     pub body: Vec<IRAction>,
+    /// Two-state postcondition: bare fields read admission, primed fields read
+    /// completion, `result` the returned value. Checked, never assumed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub postcondition: Option<IRExpr>,
     /// Optional return expression, evaluated at atomic completion even when
     /// the caller discards its value. Also used by proc outcome port resolution.
     #[serde(default, skip_serializing_if = "Option::is_none")]

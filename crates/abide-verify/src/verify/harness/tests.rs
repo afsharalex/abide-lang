@@ -210,6 +210,7 @@ fn make_system_with_int_fields() -> IRSystem {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "handle".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -276,6 +277,7 @@ fn make_system_with_fsm_field() -> IRSystem {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "advance".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -848,6 +850,7 @@ fn fire_tracking_keeps_underscore_command_and_clause_identities_distinct() {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 param_domains: Vec::new(),
+                postcondition: None,
                 name: command.to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -926,6 +929,7 @@ fn fire_tracking_aggregates_multi_clause_commands_per_step() {
                     body_kind: abide_core::operation::OperationBodyKind::Atomic,
                     preconditions: Vec::new(),
                     param_domains: Vec::new(),
+                    postcondition: None,
                     name: "tick".to_owned(),
                     params: vec![],
                     guard: IRExpr::Lit {
@@ -940,6 +944,7 @@ fn fire_tracking_aggregates_multi_clause_commands_per_step() {
                     body_kind: abide_core::operation::OperationBodyKind::Atomic,
                     preconditions: Vec::new(),
                     param_domains: Vec::new(),
+                    postcondition: None,
                     name: "tick".to_owned(),
                     params: vec![],
                     guard: IRExpr::Lit {
@@ -984,6 +989,7 @@ fn fire_tracking_aggregates_multi_clause_commands_per_step() {
                     body_kind: abide_core::operation::OperationBodyKind::Atomic,
                     preconditions: Vec::new(),
                     param_domains: Vec::new(),
+                    postcondition: None,
                     name: "tick".to_owned(),
                     params: vec![],
                     guard: IRExpr::Lit {
@@ -998,6 +1004,7 @@ fn fire_tracking_aggregates_multi_clause_commands_per_step() {
                     body_kind: abide_core::operation::OperationBodyKind::Atomic,
                     preconditions: Vec::new(),
                     param_domains: Vec::new(),
+                    postcondition: None,
                     name: "tick".to_owned(),
                     params: vec![],
                     guard: IRExpr::Lit {
@@ -1723,6 +1730,7 @@ fn test_forall_inactive_slot_framed() {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
         param_domains: Vec::new(),
+        postcondition: None,
         name: "deposit_all".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -1935,6 +1943,7 @@ fn apply_on_entity_param_ties_param_to_slot() {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
         param_domains: Vec::new(),
+        postcondition: None,
         name: "tick".to_owned(),
         params: vec![IRTransParam {
             name: "j".to_owned(),
@@ -2102,6 +2111,7 @@ fn enabled_for_apply_on_param_checks_action_guard() {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
         param_domains: Vec::new(),
+        postcondition: None,
         name: "tick".to_owned(),
         params: vec![IRTransParam {
             name: "j".to_owned(),
@@ -2196,6 +2206,7 @@ fn enabled_and_step_both_reject_out_of_domain_enum_params() {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
         param_domains: Vec::new(),
+        postcondition: None,
         name: "tick".to_owned(),
         params: vec![IRTransParam {
             name: "mode".to_owned(),
@@ -2352,6 +2363,7 @@ fn enabled_for_apply_resolves_param_target_when_transition_name_is_shared() {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
         param_domains: Vec::new(),
+        postcondition: None,
         name: "tick".to_owned(),
         params: vec![IRTransParam {
             name: "j".to_owned(),
@@ -2612,6 +2624,7 @@ fn fairness_tuple_enumeration_covers_entity_params_and_rejects_non_entity() {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
         param_domains: Vec::new(),
+        postcondition: None,
         name: "tick".to_owned(),
         params: vec![
             IRTransParam {
@@ -2669,6 +2682,7 @@ fn fairness_constraints_expand_per_tuple_entity_events() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "tick".to_owned(),
             params: vec![IRTransParam {
                 name: "o".to_owned(),
@@ -3691,6 +3705,7 @@ fn transition_constraints_choose_apply_can_confirm_existing_entity() {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "confirm_order".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {

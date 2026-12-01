@@ -594,6 +594,9 @@ impl<'a> ExplicitModel<'a> {
                 if let Some(result) = &mut expanded.return_expr {
                     expand_entity_state_expr(result, &defs)?;
                 }
+                if let Some(postcondition) = &mut expanded.postcondition {
+                    expand_entity_state_expr(postcondition, &defs)?;
+                }
                 steps.push(ExplicitStepRef {
                     system: sys.name.clone(),
                     external,
@@ -1122,20 +1125,38 @@ impl<'a> ExplicitModel<'a> {
         )? {
             return Ok(Vec::new());
         }
-        execute_actions(
+        let outcomes = execute_actions(
             self,
             state.clone(),
             &step.system,
             &step.step.body,
             bindings,
             &HashMap::new(),
-        )
-        .map(|states| {
-            states
-                .into_iter()
-                .map(|(state, _, choices)| (state, choices))
-                .collect()
-        })
+        )?;
+        let mut successors = Vec::with_capacity(outcomes.len());
+        for (next, locals, choices) in outcomes {
+            if step.step.postcondition.is_some() {
+                let result = step
+                    .step
+                    .return_expr
+                    .as_ref()
+                    .map(|expr| {
+                        eval_expr(
+                            &next,
+                            expr,
+                            Some(&step.system),
+                            &self.system_field_indices,
+                            &self.entity_specs,
+                            &locals,
+                            &HashMap::new(),
+                        )
+                    })
+                    .transpose()?;
+                check_command_postcondition(self, step, state, &next, &locals, result.as_ref())?;
+            }
+            successors.push((next, choices));
+        }
+        Ok(successors)
     }
 
     fn initial_monitors(&self, state: &ExplicitState) -> Vec<MonitorStatus> {
@@ -4154,13 +4175,24 @@ fn validate_action(
                 }
             }
             if let Some(postcondition) = &trans.postcondition {
+                // Validate the two-state form: `field'` is a completion local.
+                let (postcondition, primed) = super::postconditions::split_states(postcondition)?;
+                let mut post_value_locals = transition_value_locals.clone();
+                let mut post_field_types = transition_field_types.clone();
+                for field in primed {
+                    let local = super::postconditions::post_local(&field);
+                    if let Some(ty) = transition_field_types.get(&field) {
+                        post_field_types.insert(local.clone(), ty.clone());
+                    }
+                    post_value_locals.insert(local);
+                }
                 if !supports_state_expr(
-                    postcondition,
+                    &postcondition,
                     Some(current_system),
                     system_fields,
-                    &transition_field_types,
+                    &post_field_types,
                     entity_specs,
-                    &transition_value_locals,
+                    &post_value_locals,
                     &transition_slot_locals,
                 ) {
                     return Err(
@@ -5161,17 +5193,25 @@ fn execute_action(
                     next.entity_slots[binding.entity_index][binding.slot].values[index] = value;
                 }
                 if let Some(postcondition) = &trans.postcondition {
-                    let post_locals = transition_value_locals(
-                        value_locals,
-                        next.entity_slots[binding.entity_index][binding.slot]
-                            .values
-                            .as_slice(),
-                        spec,
-                        &transition_args,
-                    );
+                    // Two-state: bare fields read admission (`state`), primed
+                    // fields read this action's completion (`next`).
+                    let (postcondition, primed) =
+                        super::postconditions::split_states(postcondition)?;
+                    let mut post_locals = transition_locals.clone();
+                    let completion = &next.entity_slots[binding.entity_index][binding.slot].values;
+                    for field in primed {
+                        let index = *spec
+                            .field_indices
+                            .get(&field)
+                            .ok_or_else(|| format!("unknown explicit-state field `{field}`"))?;
+                        post_locals.insert(
+                            super::postconditions::post_local(&field),
+                            completion[index].clone(),
+                        );
+                    }
                     if !eval_bool_with_locals(
-                        &next,
-                        postcondition,
+                        &state,
+                        &postcondition,
                         Some(current_system),
                         &model.system_field_indices,
                         &model.entity_specs,
@@ -5297,6 +5337,55 @@ fn execute_cross_call_like(
             .map(|(state, _, choices)| (state, value_locals.clone(), choices))
             .collect(),
     )
+}
+
+/// Check a command's two-state postcondition: bare names read `admission`
+/// (and the invocation's locals), `field'` reads `completion`, `result` the
+/// returned value. A violation is a contract failure, never a filtered outcome.
+fn check_command_postcondition(
+    model: &ExplicitModel<'_>,
+    step: &ExplicitStepRef<'_>,
+    admission: &ExplicitState,
+    completion: &ExplicitState,
+    locals: &HashMap<String, ExplicitValue>,
+    result: Option<&ExplicitValue>,
+) -> Result<(), String> {
+    let Some(postcondition) = &step.step.postcondition else {
+        return Ok(());
+    };
+    let (postcondition, primed) = super::postconditions::split_states(postcondition)?;
+    let mut bindings = locals.clone();
+    if let Some(value) = result {
+        bindings.insert("result".to_owned(), value.clone());
+    }
+    for field in primed {
+        let index = *model
+            .system_field_indices
+            .get(&qualified_system_field_name(&step.system, &field))
+            .ok_or_else(|| format!("unknown explicit-state system field `{field}`"))?;
+        bindings.insert(
+            super::postconditions::post_local(&field),
+            completion.system_values[index].clone(),
+        );
+    }
+    if eval_bool_with_locals(
+        admission,
+        &postcondition,
+        Some(&step.system),
+        &model.system_field_indices,
+        &model.entity_specs,
+        &bindings,
+        &HashMap::new(),
+    )? {
+        Ok(())
+    } else {
+        Err(format!(
+            "{}: {}::{}",
+            crate::messages::OPERATION_POSTCONDITION_FAILED,
+            step.system,
+            step.step.name
+        ))
+    }
 }
 
 fn execute_cross_call_like_result(
@@ -5437,6 +5526,14 @@ fn execute_cross_call_like_result(
                         &HashMap::new(),
                     )
                 },
+            )?;
+            check_command_postcondition(
+                model,
+                callee,
+                &state,
+                &next,
+                &callee_locals,
+                result.as_ref(),
             )?;
             if callee.external {
                 let args = callee
@@ -10035,6 +10132,7 @@ verify safety [depth: 3] {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: name.to_owned(),
             params,
             guard: bool_lit(true),
@@ -11249,6 +11347,7 @@ system Pair {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "record".to_owned(),
             params: vec![IRTransParam {
                 name: "flag".to_owned(),
@@ -11686,6 +11785,7 @@ system Pair {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "pick_open".to_owned(),
             params: vec![],
             guard: bool_lit(true),

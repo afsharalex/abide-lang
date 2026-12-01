@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "filter": "package(abide-core) | package(abide-syntax) | package(abide-sema) | package(abide-ir) | package(sequent-core) | test(verify::solver::) | test(verify::finite_bmc::engine::tests::) | test(verify::call_domains::tests::) | test(verify::collections::tests::) | test(backend_failures::) | test(revalidate_backend_failures) | test(shared_unsupported_ir_corpus) | test(verify::tests::fn_contract_) | test(verify::tests::verify_all_explicit_state_) | test(verify::smt::tests::) | test(verify::property::tests::) | test(verify::harness::tests::) | test(verify::recursive::tests::) | test(verify::scene::tests::) | package(abide) | package(abide-qa) | package(abide-witness) | test(verify::fn_verify::fn_contract_residual_mutation_tests::) | test(verify::tests::witness_replay::) | test(finite_route_rejects_process_and_caller_contract_ir_instead_of_proving_it) | test(relational_scene_cannot_accept_process_or_caller_contract_ir_as_atomic) | test(verify::fn_verify::exact_helper_tests::) | package(abide-native-lifecycle) | test(verify::computation::tests::) | test(explicit_flat_atomic_groups_read_one_prestate_and_reject_conflicts) | test(explicit_direct_atomic) | test(explicit_computations_keep) | test(atomic_body_without_postcondition) | test(verify::explicit::process::tests::) | test(verify::encode::operational_scope_tests::) | test(explicit_search_reports_reachable_postcondition_failures_instead_of_filtering) | test(verify::explicit::operation_result_tests::) | test(nested_system_writes) | test(caller_obligations) | test(valid_entity_caller_obligations)",
+  "filter": "package(abide-core) | package(abide-syntax) | package(abide-sema) | package(abide-ir) | package(sequent-core) | test(verify::solver::) | test(verify::finite_bmc::engine::tests::) | test(verify::call_domains::tests::) | test(verify::collections::tests::) | test(backend_failures::) | test(revalidate_backend_failures) | test(shared_unsupported_ir_corpus) | test(verify::tests::fn_contract_) | test(verify::tests::verify_all_explicit_state_) | test(verify::smt::tests::) | test(verify::property::tests::) | test(verify::harness::tests::) | test(verify::recursive::tests::) | test(verify::scene::tests::) | package(abide) | package(abide-qa) | package(abide-witness) | test(verify::fn_verify::fn_contract_residual_mutation_tests::) | test(verify::tests::witness_replay::) | test(finite_route_rejects_process_and_caller_contract_ir_instead_of_proving_it) | test(relational_scene_cannot_accept_process_or_caller_contract_ir_as_atomic) | test(verify::fn_verify::exact_helper_tests::) | package(abide-native-lifecycle) | test(verify::computation::tests::) | test(explicit_flat_atomic_groups_read_one_prestate_and_reject_conflicts) | test(explicit_direct_atomic) | test(explicit_computations_keep) | test(atomic_body_without_postcondition) | test(verify::explicit::process::tests::) | test(verify::encode::operational_scope_tests::) | test(explicit_search_reports_reachable_postcondition_failures_instead_of_filtering) | test(verify::explicit::operation_result_tests::) | test(nested_system_writes) | test(caller_obligations) | test(valid_entity_caller_obligations) | test(two_state_postconditions) | test(postcondition_failures_are_faults) | test(process_postconditions_relate) | test(nested_postconditions_use) | test(verify::postconditions::) | test(explicit_search_checks_two_state)",
   "required": [
     {
       "binary": "abide-core",
@@ -711,6 +711,36 @@
       "binary": "abide-verify",
       "name": "verify::call_domains::tests::nested_domains_precede_partial_requirements",
       "purpose": "Nested domains precede partial requirements without spurious faults"
+    },
+    {
+      "binary": "abide::operation_contracts",
+      "name": "two_state_postconditions_check_admission_and_completion",
+      "purpose": "Two-state ensures prove: bare reads admission, primed completion, nested admission"
+    },
+    {
+      "binary": "abide::operation_contracts",
+      "name": "two_state_postconditions_reject_wrong_snapshots_and_bodies",
+      "purpose": "Wrong snapshot readings and body mutants cannot satisfy ensures"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "atomic_postcondition_failures_are_faults_that_publish_nothing",
+      "purpose": "Atomic postcondition fault publishes no writes"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "process_postconditions_relate_admission_to_actual_completion",
+      "purpose": "Admission vs first step and last write vs completion distinguished"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::call_domains::tests::operation_postconditions_are_completion_obligations",
+      "purpose": "Postconditions are reached-completion obligations"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::explicit_routing::explicit_search_checks_two_state_command_postconditions",
+      "purpose": "Explicit search agrees on two-state command postconditions"
     }
   ]
 }

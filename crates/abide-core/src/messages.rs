@@ -529,8 +529,8 @@ pub const OPERATION_POSTCONDITION_FAILED: &str = "operation postcondition failed
 /// A route that cannot check operation postconditions must not ignore them or
 /// use them as transition constraints.
 pub const OPERATION_POSTCONDITION_UNCHECKED: &str =
-    "operation postconditions (`ensures`) are checked only by explicit-state exploration \
-     of finite models; this route cannot check them and does not assume them";
+    "operation postconditions (`ensures`) are not supported by this route; it neither \
+     checks nor assumes them";
 
 pub const FN_CALL_IMPERATIVE_WITHOUT_SUMMARY: &str =
     "has a loop that cannot be executed exactly at this call site and no reusable \

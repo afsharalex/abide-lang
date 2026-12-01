@@ -202,11 +202,17 @@ there is no entity-style owning `identity id` branch in this dispatcher.
 
 A bodyless command signature denotes an abstract atomic operation. Operation
 headers parse repeated `when` and `requires` clauses separately, with no clause
-terminators. `when` is availability; `requires` is a caller contract. Caller
-contract execution is not implemented yet and is diagnosed, never treated as a
-guard. Guards on bodyless declarations are likewise diagnosed until supported.
-System operation `ensures`, `invariant` and `decreases` clauses are not currently
-supported; entity actions retain their existing `ensures` support.
+terminators. `when` is availability; `requires` is a caller contract, checked by
+verification as an obligation at every reached call and never treated as a
+guard (scenes and simulation diagnose it as unsupported). Guards on bodyless declarations are likewise diagnosed until supported.
+Defined commands, system actions and entity actions accept `ensures`. In an
+operation `ensures`, a bare field denotes its value when the operation is
+admitted and a primed field (`balance'`) its value at actual completion; the
+rule is uniform, so `ensures balance >= 0` constrains admission and
+`ensures balance' >= 0` completion. `result` denotes a returned value. Only
+`field'` for a field of the operation's own owner may be primed. Operation
+`invariant` and `decreases` clauses, and contracts on interface or extern
+signatures, are not currently supported.
 
 `= { ... }` marks an atomic body. A plain `{ ... }` marks a process body, whose
 execution is currently rejected explicitly. No compatibility interpretation of

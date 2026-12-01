@@ -1358,6 +1358,7 @@ mod tests {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "set_mode".to_owned(),
             params: vec![IRTransParam {
                 name: "next_mode".to_owned(),

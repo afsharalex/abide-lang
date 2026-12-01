@@ -1201,6 +1201,7 @@ mod tests {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: name.to_owned(),
             params: vec![],
             guard: bool_lit(true),
@@ -1476,6 +1477,7 @@ mod tests {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "record".to_owned(),
             params: vec![IRTransParam {
                 name: "id".to_owned(),

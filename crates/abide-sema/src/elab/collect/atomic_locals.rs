@@ -307,6 +307,7 @@ pub(super) fn resolve_entity(action: &mut crate::elab::types::EAction) -> Vec<El
         preconditions: action.preconditions.clone(),
         name: action.name.clone(),
         params: action.params.clone(),
+        ensures: action.ensures.clone(),
         guards: action.guards.clone(),
         body: action
             .body

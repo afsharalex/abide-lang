@@ -12382,7 +12382,7 @@ entity Ticket {
 
   action close()
     when status == @Open
-    ensures status == @Closed
+    ensures status' == @Closed
   = {
     status' = @Closed;
   }

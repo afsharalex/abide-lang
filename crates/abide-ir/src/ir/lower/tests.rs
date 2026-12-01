@@ -735,6 +735,7 @@ fn lower_system_preserves_composed_entities_and_scoped_names() {
         preconditions: Vec::new(),
         name: "checkout".to_owned(),
         params: vec![("amount".to_owned(), positive_int_refinement_ty())],
+        ensures: vec![],
         guards: vec![bool_var("can_ship")],
         body: vec![E::EEventAction::Expr(bool_var("internal_ok"))],
         return_expr: Some(bool_var("can_ship")),

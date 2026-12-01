@@ -307,6 +307,7 @@ pub(super) fn lower_extern(ext: &E::EExtern, ctx: &LowerCtx<'_>) -> IRSystem {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 param_domains: Vec::new(),
+                postcondition: None,
                 name: may.command.clone(),
                 params: params.clone(),
                 guard: crate::ir::types::IRExpr::Lit {
@@ -323,6 +324,7 @@ pub(super) fn lower_extern(ext: &E::EExtern, ctx: &LowerCtx<'_>) -> IRSystem {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 param_domains: Vec::new(),
+                postcondition: None,
                 name: may.command.clone(),
                 params,
                 guard: crate::ir::types::IRExpr::Lit {
@@ -602,6 +604,7 @@ fn synthesize_proc_workflow(
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
         param_domains: Vec::new(),
+        postcondition: None,
         name: proc.name.clone(),
         params: proc_params.clone(),
         guard: proc_start_guard(proc, ctx),
@@ -644,6 +647,7 @@ fn synthesize_proc_workflow(
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: step_name,
             params: proc_params.clone(),
             guard: bool_lit_expr(true, proc.span),
@@ -1114,6 +1118,12 @@ pub(super) fn lower_system_action(
             })
             .collect(),
         guard: lower_guard_refs(&all_requires, ctx),
+        postcondition: if action.ensures.is_empty() {
+            None
+        } else {
+            let refs: Vec<&E::EExpr> = action.ensures.iter().collect();
+            Some(lower_guard_refs(&refs, ctx))
+        },
         body: lower_event_action_seq(&action.body, aliases, ctx, &mut HashMap::new()),
         return_expr: action.return_expr.as_ref().map(|e| lower_expr(e, ctx)),
     }

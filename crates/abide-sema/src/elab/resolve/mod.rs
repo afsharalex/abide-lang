@@ -1936,6 +1936,11 @@ fn resolve_entities(env: &mut Env, ctx: &Ctx) {
                 .iter()
                 .map(|e| resolve_expr(ctx, &action_bound, e))
                 .collect();
+            action.ensures = action
+                .ensures
+                .iter()
+                .map(|e| resolve_expr(ctx, &action_bound, e))
+                .collect();
             action.body = action
                 .body
                 .iter()
@@ -2033,6 +2038,12 @@ fn resolve_systems(env: &mut Env, ctx: &Ctx) {
                 .collect();
             step.guards = step
                 .guards
+                .iter()
+                .map(|e| resolve_expr(ctx, &step_bound, e))
+                .collect();
+            // Postconditions see the invocation's parameters, not body locals.
+            step.ensures = step
+                .ensures
                 .iter()
                 .map(|e| resolve_expr(ctx, &step_bound, e))
                 .collect();

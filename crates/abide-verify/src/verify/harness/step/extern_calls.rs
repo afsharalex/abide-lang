@@ -192,6 +192,7 @@ mod tests {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             param_domains: Vec::new(),
+            postcondition: None,
             name: "forward".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
