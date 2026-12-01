@@ -5,15 +5,18 @@ use super::transition::{TransitionSmtEncoding, TransitionSystemSpec};
 use super::VerifyConfig;
 use crate::ir::types::IRExpr;
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 
 // Operator domains share the obligation mechanism with function preconditions.
 // This display name cannot collide with a source function identifier.
 pub(in crate::verify) const DIVISION_DOMAIN: &str = "division/modulo";
 
 pub(super) fn needs_prefix_check(ir: &crate::ir::types::IRProgram) -> bool {
-    ir.functions
-        .iter()
-        .any(|f| !f.requires.is_empty() || super::contains_integer_div(&f.body))
+    operation_contracts_present(ir)
+        || ir
+            .functions
+            .iter()
+            .any(|f| !f.requires.is_empty() || super::contains_integer_div(&f.body))
         || super::transitions_contain_integer_div(&ir.entities, &ir.systems)
         || ir
             .systems
@@ -66,6 +69,111 @@ pub(super) fn record(precondition: Bool, name: String) {
             .borrow_mut()
             .push((smt::bool_implies(&guard, &precondition), name))
     });
+}
+
+/// Prefix of an argument-domain obligation name; rendered without the generic
+/// precondition wording.
+const ARGUMENT_DOMAIN_OF: &str = "argument domain of ";
+
+/// Record an operation's caller contract at the current reached prefix.
+///
+/// Order follows the scheduling annex: declared argument domains, then
+/// `requires`, then (elsewhere) `when`. Nested callers must establish the
+/// callee's domains; root arguments come from the environment, whose declared
+/// domain restricts the candidates instead. Each `requires` clause is encoded
+/// under the domains and earlier clauses, so a partial clause is never
+/// evaluated outside them. The guard never weakens these obligations: a failed
+/// requirement is a violation even when the operation would be disabled.
+pub(super) fn record_operation_contract(
+    name: &str,
+    nested: bool,
+    domains: &[IRExpr],
+    preconditions: &[IRExpr],
+    type_domain: Vec<Bool>,
+    mut encode: impl FnMut(&IRExpr) -> Result<Bool, String>,
+) -> Result<(), String> {
+    if preconditions.is_empty() && (!nested || domains.is_empty()) {
+        return Ok(());
+    }
+    // `with_guard` extends the current reached-prefix guard.
+    let mut premise = type_domain;
+    let under = |premise: &[Bool]| match premise {
+        [] => smt::bool_const(true),
+        [single] => single.clone(),
+        parts => smt::bool_and(&parts.iter().collect::<Vec<_>>()),
+    };
+    for domain in domains {
+        let holds = with_guard(under(&premise), || -> Result<Bool, String> {
+            let holds = encode(domain)?;
+            if nested {
+                record(holds.clone(), format!("{ARGUMENT_DOMAIN_OF}{name}"));
+            }
+            Ok(holds)
+        })?;
+        premise.push(holds);
+    }
+    for requirement in preconditions {
+        let holds = with_guard(under(&premise), || -> Result<Bool, String> {
+            let holds = encode(requirement)?;
+            record(holds.clone(), name.to_owned());
+            Ok(holds)
+        })?;
+        premise.push(holds);
+    }
+    Ok(())
+}
+
+/// Whether any operation carries a caller contract that must be discharged
+/// at reached call sites: `requires` on any operation, or declared parameter
+/// domains on an operation that can be invoked by another operation.
+pub(super) fn operation_contracts_present(ir: &crate::ir::types::IRProgram) -> bool {
+    use crate::ir::types::{IRAction, IRActionMatchScrutinee};
+    fn called(actions: &[IRAction], out: &mut HashSet<(String, String)>) {
+        for action in actions {
+            match action {
+                IRAction::CrossCall {
+                    system, command, ..
+                }
+                | IRAction::LetCrossCall {
+                    system, command, ..
+                } => {
+                    out.insert((system.clone(), command.clone()));
+                }
+                IRAction::Match { scrutinee, arms } => {
+                    if let IRActionMatchScrutinee::CrossCall {
+                        system, command, ..
+                    } = scrutinee
+                    {
+                        out.insert((system.clone(), command.clone()));
+                    }
+                    for arm in arms {
+                        called(&arm.body, out);
+                    }
+                }
+                IRAction::Choose { ops, .. }
+                | IRAction::ForAll { ops, .. }
+                | IRAction::UpdateGroup { ops } => called(ops, out),
+                _ => {}
+            }
+        }
+    }
+    let mut nested = HashSet::new();
+    for system in &ir.systems {
+        for action in &system.actions {
+            called(&action.body, &mut nested);
+        }
+    }
+    ir.entities
+        .iter()
+        .flat_map(|e| &e.transitions)
+        .any(|t| !t.preconditions.is_empty() || !t.param_domains.is_empty())
+        || ir.systems.iter().any(|system| {
+            system.actions.iter().any(|action| {
+                !action.preconditions.is_empty()
+                    || (!action.param_domains.is_empty()
+                        && nested.contains(&(system.name.clone(), action.name.clone())))
+            })
+        })
 }
 
 /// A state-only call requirement is a candidate, never an assumption. Restrict
@@ -227,6 +335,9 @@ fn individual_violation(
                 if name == DIVISION_DOMAIN {
                     return Err(crate::messages::REACHABLE_DIVISION_BY_ZERO.to_owned());
                 }
+                if name.starts_with(ARGUMENT_DOMAIN_OF) {
+                    return Err(format!("{name} may not hold at an executable call site"));
+                }
                 return Err(format!(
                     "precondition of '{name}' may not hold at an executable call site"
                 ));
@@ -252,7 +363,7 @@ fn all_hold(solver: &AbideSolver, obligations: &[(Bool, String)]) -> bool {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Scope {
     Unbounded,
     Bounded,
@@ -476,6 +587,56 @@ fn invariant_predicate(
 mod tests {
     use super::*;
 
+    fn contract_check(source: &str, verify: usize) -> Result<Scope, String> {
+        let ir = crate::verify::tests::lower_source_file("contracts.ab", source);
+        assert!(
+            needs_prefix_check(&ir),
+            "caller contracts need a prefix check"
+        );
+        let vctx = super::super::context::VerifyContext::from_ir(&ir);
+        let system =
+            TransitionSystemSpec::for_verify(&ir, &vctx, &ir.verifies[verify], &vctx.defs).unwrap();
+        check_system(&system, &VerifyConfig::default())
+    }
+
+    /// abide-69cg.6: `requires` is a reached-prefix obligation, checked
+    /// before (and independently of) `when`; strict roots draw any argument.
+    #[test]
+    fn operation_requires_are_obligations_not_guards() {
+        let source = "system Vault { open: bool = false; reserve: int = 9; \
+             command pay(amount: int) requires amount > 0 when open = { reserve' = reserve - amount; } } \
+             system Teller { command refund() = { Vault::pay(-5); } command ok() = { Vault::pay(5); } } \
+             verify t [depth: 2] { assume { let t = Teller {}; } assert always true; } \
+             verify v [depth: 2] { assume { let v = Vault {}; } assert always true; }";
+        let reason = contract_check(source, 0).expect_err("false guard hides no invalid call");
+        assert!(reason.contains("precondition of 'Vault::pay'"), "{reason}");
+        let reason = contract_check(source, 1).expect_err("strict root amount");
+        assert!(reason.contains("precondition of 'Vault::pay'"), "{reason}");
+        let valid = source.replace("command refund() = { Vault::pay(-5); } ", "");
+        assert!(matches!(contract_check(&valid, 0), Ok(Scope::Unbounded)));
+    }
+
+    #[test]
+    fn nested_domains_precede_partial_requirements() {
+        let source = "type Pos = int { $ > 0 }; \
+             system Gate { hits: int = 0; command accept(n: Pos) requires 10 / n > 0 = { hits' = hits + 1; } } \
+             system Caller { command run(k: int) = { Gate::accept(k); } } \
+             verify c [depth: 2] { assume { let c = Caller {}; } assert always true; }";
+        let reason = contract_check(source, 0).expect_err("k may be outside Pos");
+        assert!(
+            reason.contains("argument domain of Gate::accept"),
+            "{reason}"
+        );
+        // Within the domain, the partial requirement is evaluated (and fails
+        // for n > 10) without a spurious division fault.
+        let in_domain = source.replace("command run(k: int)", "command run(k: Pos)");
+        let reason = contract_check(&in_domain, 0).expect_err("10 / n is 0 for n > 10");
+        assert!(
+            reason.contains("precondition of 'Gate::accept'"),
+            "{reason}"
+        );
+    }
+
     #[test]
     fn operational_local_refinement_requires_prefix_check() {
         let source = include_str!("../../../abide/tests/fixtures/atomic_prefix_fault.ab")
@@ -506,9 +667,7 @@ mod tests {
         let vctx = super::super::context::VerifyContext::from_ir(&ir);
         let system =
             TransitionSystemSpec::for_verify(&ir, &vctx, &ir.verifies[0], &vctx.defs).unwrap();
-        let reason = check_system(&system, &VerifyConfig::default())
-            .err()
-            .expect("unsupported body");
+        let reason = check_system(&system, &VerifyConfig::default()).expect_err("unsupported body");
         assert!(reason.contains("assignment equality"), "{reason}");
     }
 
@@ -525,9 +684,8 @@ mod tests {
         let vctx = super::super::context::VerifyContext::from_ir(&ir);
         let system =
             TransitionSystemSpec::for_verify(&ir, &vctx, &ir.verifies[0], &vctx.defs).unwrap();
-        let reason = check_system(&system, &VerifyConfig::default())
-            .err()
-            .expect("reached return fault");
+        let reason =
+            check_system(&system, &VerifyConfig::default()).expect_err("reached return fault");
         assert!(reason.contains("division"), "{reason}");
     }
 
@@ -568,9 +726,8 @@ verify safe [depth: 2] {
         let system =
             TransitionSystemSpec::for_verify(&ir, &vctx, &ir.verifies[0], &vctx.defs).unwrap();
         let result = check_system(&system, &VerifyConfig::default());
-        let reason = result
-            .err()
-            .expect("a later false guard cannot prove an earlier invalid call safe");
+        let reason =
+            result.expect_err("a later false guard cannot prove an earlier invalid call safe");
         assert!(reason.contains("precondition of 'positive'"), "{reason}");
     }
 

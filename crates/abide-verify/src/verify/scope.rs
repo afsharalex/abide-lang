@@ -1200,6 +1200,7 @@ mod tests {
         crate::ir::types::IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: name.to_owned(),
             params: vec![],
             guard: bool_lit(true),
@@ -1474,6 +1475,7 @@ mod tests {
         let target = crate::ir::types::IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "record".to_owned(),
             params: vec![IRTransParam {
                 name: "id".to_owned(),

@@ -320,6 +320,7 @@ fn make_counter_entity() -> IREntity {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "inc".to_owned(),
             refs: vec![],
             params: vec![],
@@ -1505,6 +1506,7 @@ fn sygus_system_step_stages_top_level_exprstmt_updates() {
     system.actions = vec![IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "stage_root".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -1610,6 +1612,7 @@ fn sygus_system_step_supports_real_fields_and_arithmetic() {
     system.actions = vec![IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "deposit".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -1677,6 +1680,7 @@ fn sygus_system_step_supports_block_and_vardecl_rhs() {
     system.actions = vec![IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "bind_then_update".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -1754,6 +1758,7 @@ fn sygus_system_step_supports_finite_aggregate_rhs() {
     system.actions = vec![IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "aggregate_update".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -1851,6 +1856,7 @@ fn sygus_system_step_supports_payload_field_projection_rhs() {
     system.actions = vec![IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "copy_payload".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -2358,6 +2364,7 @@ fn sygus_system_step_supports_action_match_on_system_field() {
     system.actions = vec![IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "match_status".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -2797,6 +2804,7 @@ fn sygus_pooled_system_step_supports_root_field_exprstmt() {
     system.actions = vec![IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "bump_total".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -2854,6 +2862,7 @@ fn sygus_pooled_nested_exprstmt_updates_selected_entity_field() {
     system.actions = vec![IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "bump_selected".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -2931,6 +2940,7 @@ fn sygus_pooled_nested_exprstmt_sequences_update_selected_entity_fields() {
     system.actions = vec![IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "stage_selected".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -3032,6 +3042,7 @@ fn sygus_pooled_nested_mixed_sequences_preserve_later_target_updates() {
     system.actions = vec![IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "nested_then_update".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -3127,6 +3138,7 @@ fn sygus_pooled_multi_action_tracks_root_field_intermediates() {
     system.actions = vec![IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "bump_total_then_counter".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -3226,6 +3238,7 @@ fn sygus_pooled_system_step_supports_finite_choose_exprstmt_rhs() {
     system.actions = vec![IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "set_flag".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -3291,6 +3304,7 @@ fn sygus_pooled_system_step_supports_inline_lambda_application_rhs() {
     system.actions = vec![IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "set_flag".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -3360,6 +3374,7 @@ fn sygus_pooled_system_step_supports_block_and_vardecl_rhs() {
     system.actions = vec![IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "bind_then_update".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -3436,6 +3451,7 @@ fn sygus_pooled_system_step_supports_finite_aggregate_rhs() {
     system.actions = vec![IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "aggregate_update".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -3532,6 +3548,7 @@ fn sygus_pooled_system_step_supports_payload_field_projection_rhs() {
     system.actions = vec![IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "copy_payload".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -3874,6 +3891,7 @@ fn sygus_pooled_system_step_supports_action_match_on_system_field() {
     system.actions = vec![IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "match_status".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -3989,6 +4007,7 @@ fn sygus_pooled_nested_ops_support_match_on_selected_entity_field() {
     system.actions = vec![IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "match_selected_counter".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -4083,6 +4102,7 @@ fn sygus_pooled_nested_ops_support_forall_bindings_for_selected_entity_updates()
     system.actions = vec![IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "forall_selected_counter".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -4162,6 +4182,7 @@ fn sygus_pooled_action_match_guards_can_read_let_crosscall_locals() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "relay_match_guard".to_owned(),
             params: vec![],
             guard: bool_lit(true),
@@ -4255,6 +4276,7 @@ fn sygus_pooled_action_match_guards_can_read_let_crosscall_locals() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: bool_lit(true),
@@ -4521,6 +4543,7 @@ fn make_counter_system() -> IRSystem {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "inc".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -4587,6 +4610,7 @@ fn make_status_system() -> IRSystem {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "finish".to_owned(),
             params: vec![],
             guard: IRExpr::BinOp {
@@ -4653,6 +4677,7 @@ fn make_status_entity() -> IREntity {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "finish".to_owned(),
             refs: vec![],
             params: vec![],
@@ -4698,6 +4723,7 @@ fn make_bool_param_system() -> IRSystem {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "set_flag".to_owned(),
             params: vec![IRTransParam {
                 name: "next_flag".to_owned(),
@@ -4758,6 +4784,7 @@ fn make_bool_param_entity() -> IREntity {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "set_flag".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -4833,6 +4860,7 @@ fn make_match_status_system() -> IRSystem {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "normalize".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -4918,6 +4946,7 @@ fn make_pooled_counter_entity() -> IREntity {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "inc".to_owned(),
             refs: vec![],
             params: vec![],
@@ -4975,6 +5004,7 @@ fn make_pooled_counter_system() -> IRSystem {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -4992,6 +5022,7 @@ fn make_pooled_counter_system() -> IRSystem {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "inc_one".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -5054,6 +5085,7 @@ fn make_pooled_ticket_entity() -> IREntity {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "activate".to_owned(),
             refs: vec![],
             params: vec![],
@@ -5101,6 +5133,7 @@ fn make_pooled_ticket_system() -> IRSystem {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![IRTransParam {
                     name: "start_active".to_owned(),
@@ -5143,6 +5176,7 @@ fn make_pooled_ticket_system() -> IRSystem {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "activate_all".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -5191,6 +5225,7 @@ fn make_pooled_ref_counter_entity() -> IREntity {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "step_with_peer".to_owned(),
             refs: vec![crate::ir::types::IRTransRef {
                 name: "peer".to_owned(),
@@ -5263,6 +5298,7 @@ fn make_pooled_ref_counter_system() -> IRSystem {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -5280,6 +5316,7 @@ fn make_pooled_ref_counter_system() -> IRSystem {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "step_one".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -5333,6 +5370,7 @@ fn make_pooled_bool_param_counter_entity() -> IREntity {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "bump_if".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -5394,6 +5432,7 @@ fn make_pooled_bool_param_counter_system() -> IRSystem {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -5411,6 +5450,7 @@ fn make_pooled_bool_param_counter_system() -> IRSystem {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "bump_one".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -5482,6 +5522,7 @@ fn make_pooled_apply_chain_entity() -> IREntity {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "prepare".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -5524,6 +5565,7 @@ fn make_pooled_apply_chain_entity() -> IREntity {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "finalize".to_owned(),
                 refs: vec![],
                 params: vec![IRTransParam {
@@ -5593,6 +5635,7 @@ fn make_pooled_apply_chain_system() -> IRSystem {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_f".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -5610,6 +5653,7 @@ fn make_pooled_apply_chain_system() -> IRSystem {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "prep_and_finalize".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -5667,6 +5711,7 @@ fn make_pooled_create_then_inc_system() -> IRSystem {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "create_then_inc".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -5724,6 +5769,7 @@ fn make_pooled_store_counter_system() -> IRSystem {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -5741,6 +5787,7 @@ fn make_pooled_store_counter_system() -> IRSystem {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "inc_all".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -5790,6 +5837,7 @@ fn make_multi_pooled_entities() -> Vec<IREntity> {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "sync_from_marker".to_owned(),
                 refs: vec![crate::ir::types::IRTransRef {
                     name: "m".to_owned(),
@@ -5881,6 +5929,7 @@ fn make_multi_pooled_system() -> IRSystem {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -5898,6 +5947,7 @@ fn make_multi_pooled_system() -> IRSystem {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_marker".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -5915,6 +5965,7 @@ fn make_multi_pooled_system() -> IRSystem {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "sync_one".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -6509,6 +6560,7 @@ fn cvc5_sygus_pooled_system_safety_supports_nested_choose_ref_binding() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -6526,6 +6578,7 @@ fn cvc5_sygus_pooled_system_safety_supports_nested_choose_ref_binding() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "step_one_against_other".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -6622,6 +6675,7 @@ fn cvc5_sygus_pooled_system_safety_supports_forall_with_nested_choose_ref_bindin
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -6639,6 +6693,7 @@ fn cvc5_sygus_pooled_system_safety_supports_forall_with_nested_choose_ref_bindin
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "step_all_against_other".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -6950,6 +7005,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_crosscall_leaf_step() {
     root.actions[1] = IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "relay_inc".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -6973,6 +7029,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_crosscall_leaf_step() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "inc_one".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -7062,6 +7119,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_crosscall_step_args() {
     root.actions[1] = IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "relay_bump".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -7089,6 +7147,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_crosscall_step_args() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "bump_one".to_owned(),
             params: vec![IRTransParam {
                 name: "inc".to_owned(),
@@ -7185,6 +7244,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_nested_crosscall_chain() {
     root.actions[1] = IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "relay_inc".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -7208,6 +7268,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_nested_crosscall_chain() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "relay_to_leaf".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -7239,6 +7300,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_nested_crosscall_chain() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "inc_one".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -7328,6 +7390,7 @@ fn cvc5_sygus_multi_system_pooled_safety_returns_unknown_for_crosscall_cycle() {
     root.actions[1] = IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "relay_inc".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -7351,6 +7414,7 @@ fn cvc5_sygus_multi_system_pooled_safety_returns_unknown_for_crosscall_cycle() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "relay_back".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -7460,6 +7524,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_match_on_crosscall_result() {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "bump_if".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -7518,6 +7583,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_match_on_crosscall_result() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7535,6 +7601,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_match_on_crosscall_result() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "match_bump".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7620,6 +7687,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_match_on_crosscall_result() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -7723,6 +7791,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_let_crosscall_binding() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7740,6 +7809,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_let_crosscall_binding() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_bump".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7794,6 +7864,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_let_crosscall_binding() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -7894,6 +7965,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_match_on_let_crosscall_var() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7911,6 +7983,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_match_on_let_crosscall_var() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_match".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8002,6 +8075,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_match_on_let_crosscall_var() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -8087,6 +8161,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_callee_system_fields() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8104,6 +8179,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_callee_system_fields() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_bump".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8168,6 +8244,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_callee_system_fields() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Var {
@@ -8252,6 +8329,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_callee_store_params() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8269,6 +8347,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_callee_store_params() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_bump".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8328,6 +8407,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_callee_store_params() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Exists {
@@ -8457,6 +8537,7 @@ fn cvc5_sygus_multi_system_pooled_safety_ignores_unused_proc_metadata() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8474,6 +8555,7 @@ fn cvc5_sygus_multi_system_pooled_safety_ignores_unused_proc_metadata() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_bump".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8533,6 +8615,7 @@ fn cvc5_sygus_multi_system_pooled_safety_ignores_unused_proc_metadata() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Exists {
@@ -8733,6 +8816,7 @@ fn cvc5_sygus_multi_pooled_system_safety_supports_forall_cross_entity_ref_bindin
     system.actions[2] = IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "sync_all".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {

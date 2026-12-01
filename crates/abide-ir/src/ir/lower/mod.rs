@@ -96,11 +96,16 @@ fn lower_with_execution(er: &E::ElabResult, execution: bool) -> (IRProgram, Lowe
         .map(|s| (&s.name, &s.commands))
         .chain(er.externs.iter().map(|e| (&e.name, &e.commands)))
         .chain(er.interfaces.iter().map(|i| (&i.name, &i.commands)));
+    let defined: std::collections::HashSet<(&String, &String)> = er
+        .systems
+        .iter()
+        .flat_map(|s| s.actions.iter().map(move |a| (&s.name, &a.name)))
+        .collect();
     for (target, commands) in command_signatures {
         for command in commands {
             check_operation_capability(
                 command.body_kind,
-                !command.preconditions.is_empty(),
+                !command.preconditions.is_empty() && !defined.contains(&(target, &command.name)),
                 command.span,
                 &ctx,
             );
@@ -762,7 +767,7 @@ fn lower_field(ef: &E::EField, ctx: &LowerCtx<'_>) -> IRField {
 }
 
 fn lower_action(ea: &E::EAction, ctx: &LowerCtx<'_>) -> IRTransition {
-    check_operation_capability(ea.body_kind, !ea.preconditions.is_empty(), ea.span, ctx);
+    check_operation_capability(ea.body_kind, false, ea.span, ctx);
     // Extract refinement predicates from params and add to guard
     let refinement_reqs = extract_param_refinements(&ea.params);
     let mut all_requires: Vec<&E::EExpr> = refinement_reqs.iter().collect();
@@ -776,6 +781,7 @@ fn lower_action(ea: &E::EAction, ctx: &LowerCtx<'_>) -> IRTransition {
             .iter()
             .map(|e| lower_expr(e, ctx))
             .collect(),
+        param_domains: refinement_reqs.iter().map(|e| lower_expr(e, ctx)).collect(),
         name: ea.name.clone(),
         refs: ea
             .refs
@@ -1586,9 +1592,11 @@ fn lower_scene_action(
 #[cfg(test)]
 mod tests;
 
+/// Caller contracts of defined operations are verification obligations
+/// (abide-69cg.6); routes that cannot check them reject them themselves.
 fn check_operation_capability(
     kind: abide_core::operation::OperationBodyKind,
-    has_preconditions: bool,
+    unchecked_contracts: bool,
     span: Option<crate::span::Span>,
     ctx: &LowerCtx<'_>,
 ) {
@@ -1598,7 +1606,7 @@ fn check_operation_capability(
     if kind == abide_core::operation::OperationBodyKind::Process {
         ctx.push_error("interleavable process bodies are not yet supported; use `= { ... }` only if the operation is intended to be atomic".to_owned(), span);
     }
-    if has_preconditions {
-        ctx.push_error("operation caller contracts (`requires`) are not yet supported; an availability guard must use `when`".to_owned(), span);
+    if unchecked_contracts {
+        ctx.push_error("caller contracts (`requires`) on interface or extern command signatures are not yet supported".to_owned(), span);
     }
 }

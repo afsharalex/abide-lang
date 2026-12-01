@@ -3720,6 +3720,7 @@ entity Item { present: bool = true; }",
             actions: vec![IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "tick".to_owned(),
                 params: vec![],
                 guard: bool_lit(true),
@@ -4085,6 +4086,7 @@ entity Item { present: bool = true; }",
         let action = IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "checkout".to_owned(),
             params: vec![crate::ir::types::IRTransParam {
                 name: "copy".to_owned(),
@@ -4147,6 +4149,7 @@ entity Item { present: bool = true; }",
         let action = IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "set_one".to_owned(),
             params: vec![crate::ir::types::IRTransParam {
                 name: "next".to_owned(),

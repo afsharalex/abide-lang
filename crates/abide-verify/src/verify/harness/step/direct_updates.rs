@@ -71,6 +71,7 @@ pub(super) fn encode_bound_updates(
         process_body: None,
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "<direct-update>".to_owned(),
         refs: vec![],
         params: vec![],

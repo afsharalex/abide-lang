@@ -140,6 +140,12 @@ pub(super) fn install<'a>(
                         .cloned()
                         .map(&bind)
                         .collect::<Result<Vec<_>, _>>()?,
+                    param_domains: transition
+                        .param_domains
+                        .iter()
+                        .cloned()
+                        .map(&bind)
+                        .collect::<Result<Vec<_>, _>>()?,
                     name: transition.name.clone(),
                     params,
                     guard: bind(transition.guard.clone())?,

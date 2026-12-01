@@ -91,8 +91,10 @@ pub(in crate::verify::harness) fn required(
             IRAction::ExprStmt {
                 expr: IRExpr::BinOp { op, .. },
             } if op == "OpAssign" => true,
+            // Root framing reads top-level writes only; nested-block system
+            // writes need the staged relation (abide-qhln).
             IRAction::Choose { ops, .. } | IRAction::ForAll { ops, .. } => {
-                scan(ops, systems, entities, seen)
+                writes_system_fields(ops) || scan(ops, systems, entities, seen)
             }
             IRAction::CrossCall {
                 system, command, ..
@@ -108,11 +110,23 @@ pub(in crate::verify::harness) fn required(
                     IRActionMatchScrutinee::Var { .. } => false,
                 };
                 called
-                    || arms
-                        .iter()
-                        .any(|arm| scan(&arm.body, systems, entities, seen))
+                    || arms.iter().any(|arm| {
+                        writes_system_fields(&arm.body) || scan(&arm.body, systems, entities, seen)
+                    })
             }
             _ => false,
+        })
+    }
+    /// A callee's system-field write is an effect of the calling root. The
+    /// compact encoder frames system fields from the root body alone, so such
+    /// a call needs the staged relation (abide-qhln).
+    fn writes_system_fields(body: &[IRAction]) -> bool {
+        body.iter().any(|op| match op {
+            IRAction::Choose { ops, .. }
+            | IRAction::ForAll { ops, .. }
+            | IRAction::UpdateGroup { ops } => writes_system_fields(ops),
+            IRAction::Match { arms, .. } => arms.iter().any(|a| writes_system_fields(&a.body)),
+            _ => flat_update(op),
         })
     }
     fn call(
@@ -128,7 +142,7 @@ pub(in crate::verify::harness) fn required(
                 .filter(|s| s.name == system)
                 .flat_map(|s| &s.actions)
                 .filter(|a| a.name == command)
-                .any(|a| scan(&a.body, systems, entities, seen))
+                .any(|a| writes_system_fields(&a.body) || scan(&a.body, systems, entities, seen))
     }
     scan(body, systems, entities, &mut HashSet::new())
 }
@@ -213,9 +227,7 @@ pub(super) fn encode(
     event: &IRSystemAction,
     params: HashMap<String, SmtValue>,
 ) -> Result<Vec<MacroBranch>, String> {
-    event
-        .body_kind
-        .require_atomic(!event.preconditions.is_empty())?;
+    event.body_kind.require_atomic_body()?;
     encode_with_symbols(ctx, event, params, None)
 }
 
@@ -266,9 +278,7 @@ fn encode_with_symbols(
     params: HashMap<String, SmtValue>,
     symbols: Option<&RefCell<Vec<smt::Dynamic>>>,
 ) -> Result<Vec<MacroBranch>, String> {
-    event
-        .body_kind
-        .require_atomic(!event.preconditions.is_empty())?;
+    event.body_kind.require_atomic_body()?;
     validate_legacy_step_context(ctx)?;
     if let Some(reason) =
         crate::verify::find_unsupported_in_actions_inner(&event.body, Some(&ctx.vctx.defs))
@@ -281,6 +291,7 @@ fn encode_with_symbols(
         scope: step_scope_metadata(ctx.all_systems, event),
         params,
     };
+    record_event_call_obligations(ctx, event, &execution.params, &execution.scope)?;
     let initial = State {
         pool: ctx.pool.clone(),
         branch: MacroBranch {

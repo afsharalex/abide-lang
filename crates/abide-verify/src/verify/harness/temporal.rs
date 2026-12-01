@@ -504,6 +504,7 @@ fn try_encode_enabled_nonmacro_action(
     let temp_event = IRSystemAction {
         body_kind: encoding.event.body_kind,
         preconditions: encoding.event.preconditions.clone(),
+        param_domains: encoding.event.param_domains.clone(),
         name: encoding.event.name.clone(),
         params: encoding.event.params.clone(),
         guard: IRExpr::Lit {

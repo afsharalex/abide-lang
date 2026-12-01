@@ -561,7 +561,6 @@ fn imported_operation_categories_and_caller_contracts_cannot_become_atomic_guard
     assert_eq!(report["diagnostics"], serde_json::json!([]));
     for (definition, reason) in [
         ("system Worker { command step() { Worker::step(); } }", "process"),
-        ("system Worker { command step() requires false = {} }", "caller contracts"),
         ("entity Cell { value: int = 0; action advance() { value' = value + 1; } } system Worker(cells: Store<Cell>) { command step() = { choose c: Cell where true { c.advance(); } } }", "process"),
     ] {
         let (report, success) = verify(definition, main, "z3");
@@ -569,4 +568,23 @@ fn imported_operation_categories_and_caller_contracts_cannot_become_atomic_guard
         assert!(report["diagnostics"].to_string().contains(reason), "{report}");
         assert!(report["results"].as_array().unwrap().is_empty(), "{report}");
     }
+    // An imported caller contract is an obligation at the importing call
+    // site, never an atomic guard that hides the call (abide-69cg.6).
+    let checked = format!(
+        "{main} verify calls [depth: 2] {{ assume {{ let a = App {{}}; }} assert always true; }}"
+    );
+    let (report, success) = verify(
+        "system Worker { command step() requires false = {} }",
+        &checked,
+        "z3",
+    );
+    assert!(!success, "{report}");
+    assert_eq!(report["results"][0]["kind"], "unprovable", "{report}");
+    assert!(
+        report["results"][0]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("Worker::step' may not hold"),
+        "{report}"
+    );
 }

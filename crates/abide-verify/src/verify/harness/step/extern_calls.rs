@@ -191,6 +191,7 @@ mod tests {
         let outcome = IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "forward".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {

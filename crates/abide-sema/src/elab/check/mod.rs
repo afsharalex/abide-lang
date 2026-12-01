@@ -35,13 +35,15 @@ pub(crate) fn check_with_execution(env: &Env, execution: bool) -> (ElabResult, V
 
     // These categories are represented end-to-end before their execution route
     // is enabled. Never reinterpret a process or filter a caller obligation.
-    let mut operation = |kind, preconditions: &[EExpr], span, name: &str| {
+    // Caller contracts of defined operations are verification obligations;
+    // bodyless interface/extern signatures have no checked caller boundary.
+    let mut operation = |kind, preconditions: &[EExpr], span, name: &str, defined: bool| {
         let message = if execution {
             None
         } else if kind == abide_core::operation::OperationBodyKind::Process {
             Some("interleavable process bodies are not yet supported; use `= { ... }` only for an intentionally atomic operation")
-        } else if !preconditions.is_empty() {
-            Some("operation caller contracts (`requires`) are not yet supported; use `when` only for behavioral enabledness")
+        } else if !defined && !preconditions.is_empty() {
+            Some("caller contracts (`requires`) on interface or extern command signatures are not yet supported")
         } else {
             None
         };
@@ -58,6 +60,7 @@ pub(crate) fn check_with_execution(env: &Env, execution: bool) -> (ElabResult, V
                 &action.preconditions,
                 action.span,
                 &action.name,
+                true,
             );
         }
     }
@@ -68,6 +71,7 @@ pub(crate) fn check_with_execution(env: &Env, execution: bool) -> (ElabResult, V
                 &action.preconditions,
                 action.span,
                 &action.name,
+                true,
             );
         }
         for command in &system.commands {
@@ -76,6 +80,10 @@ pub(crate) fn check_with_execution(env: &Env, execution: bool) -> (ElabResult, V
                 &command.preconditions,
                 command.span,
                 &command.name,
+                system
+                    .actions
+                    .iter()
+                    .any(|action| action.name == command.name),
             );
         }
     }
@@ -86,6 +94,7 @@ pub(crate) fn check_with_execution(env: &Env, execution: bool) -> (ElabResult, V
                 &command.preconditions,
                 command.span,
                 &command.name,
+                false,
             );
         }
     }
@@ -96,6 +105,7 @@ pub(crate) fn check_with_execution(env: &Env, execution: bool) -> (ElabResult, V
                 &command.preconditions,
                 command.span,
                 &command.name,
+                false,
             );
         }
     }

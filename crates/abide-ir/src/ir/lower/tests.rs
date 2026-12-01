@@ -1978,9 +1978,19 @@ fn operation_metadata_survives_elaboration_and_lowering_without_becoming_guards(
         let source = format!("entity Item {{ value: int; action put() when true requires false {body} }} system S {{ value: int; command put() when true requires false {body} }} interface I {{ command put() requires false; }}");
         let ast = abide_syntax::parse::parse_string(&source).unwrap();
         let (typed, errors) = abide_sema::elab::elaborate(&ast);
+        // Defined-operation contracts are verification obligations; the
+        // interface signature has no checked caller boundary (abide-69cg.6).
         assert!(
-            !errors.is_empty(),
-            "unsupported contracts/processes must reject"
+            errors.iter().any(|error| error
+                .message
+                .contains("interface or extern command signatures")),
+            "unchecked signature contracts must reject: {errors:?}"
+        );
+        assert_eq!(
+            errors
+                .iter()
+                .any(|error| error.message.contains("process bodies")),
+            kind == OperationBodyKind::Process
         );
         assert_eq!(typed.entities[0].actions[0].body_kind, kind);
         assert_eq!(typed.entities[0].actions[0].guards.len(), 1);

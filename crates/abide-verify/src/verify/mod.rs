@@ -2290,7 +2290,9 @@ fn verify_all_inner(
     event_sink: &mut dyn FnMut(&VerificationStreamEvent),
     streaming: bool,
 ) -> Vec<VerificationResult> {
-    if let Err(hint) = ir.require_atomic_operations() {
+    // Defined operations' caller contracts are reached-prefix obligations;
+    // each route below either records them or rejects them itself.
+    if let Err(hint) = ir.require_atomic_operation_bodies() {
         let result = VerificationResult::Unprovable {
             name: "operation capabilities".to_owned(),
             hint,
@@ -3684,9 +3686,18 @@ fn check_verify_block_tiered(
 
     let mut domain_config;
     let config = if call_domains::needs_prefix_check(ir) {
-        if let Some(system) =
-            transition::TransitionSystemSpec::for_verify(ir, vctx, effective_block, defs)
-        {
+        let system = transition::TransitionSystemSpec::for_verify(ir, vctx, effective_block, defs);
+        if system.is_none() && call_domains::operation_contracts_present(ir) {
+            // Caller contracts cannot be skipped merely because no transition
+            // system could be built for their prefix check.
+            return verify_unprovable(
+                effective_block,
+                "operation caller contracts could not be checked for this verification scope"
+                    .to_owned(),
+                effective_block.span,
+            );
+        }
+        if let Some(system) = system {
             match call_domains::check_system(&system, config) {
                 Err(hint) => return verify_unprovable(effective_block, hint, effective_block.span),
                 Ok(call_domains::Scope::Bounded) => {

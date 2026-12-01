@@ -45,6 +45,7 @@ fn make_order_entity() -> IREntity {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "confirm".to_owned(),
             refs: vec![],
             params: vec![],
@@ -208,6 +209,7 @@ fn make_system_with_int_fields() -> IRSystem {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "handle".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -273,6 +275,7 @@ fn make_system_with_fsm_field() -> IRSystem {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "advance".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -844,6 +847,7 @@ fn fire_tracking_keeps_underscore_command_and_clause_identities_distinct() {
             actions: vec![IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: command.to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -921,6 +925,7 @@ fn fire_tracking_aggregates_multi_clause_commands_per_step() {
                 IRSystemAction {
                     body_kind: abide_core::operation::OperationBodyKind::Atomic,
                     preconditions: Vec::new(),
+                    param_domains: Vec::new(),
                     name: "tick".to_owned(),
                     params: vec![],
                     guard: IRExpr::Lit {
@@ -934,6 +939,7 @@ fn fire_tracking_aggregates_multi_clause_commands_per_step() {
                 IRSystemAction {
                     body_kind: abide_core::operation::OperationBodyKind::Atomic,
                     preconditions: Vec::new(),
+                    param_domains: Vec::new(),
                     name: "tick".to_owned(),
                     params: vec![],
                     guard: IRExpr::Lit {
@@ -977,6 +983,7 @@ fn fire_tracking_aggregates_multi_clause_commands_per_step() {
                 IRSystemAction {
                     body_kind: abide_core::operation::OperationBodyKind::Atomic,
                     preconditions: Vec::new(),
+                    param_domains: Vec::new(),
                     name: "tick".to_owned(),
                     params: vec![],
                     guard: IRExpr::Lit {
@@ -990,6 +997,7 @@ fn fire_tracking_aggregates_multi_clause_commands_per_step() {
                 IRSystemAction {
                     body_kind: abide_core::operation::OperationBodyKind::Atomic,
                     preconditions: Vec::new(),
+                    param_domains: Vec::new(),
                     name: "tick".to_owned(),
                     params: vec![],
                     guard: IRExpr::Lit {
@@ -1559,6 +1567,7 @@ fn make_account_entity() -> IREntity {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "deposit".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -1713,6 +1722,7 @@ fn test_forall_inactive_slot_framed() {
     let event = IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "deposit_all".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -1891,6 +1901,7 @@ fn apply_on_entity_param_ties_param_to_slot() {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "toggle".to_owned(),
             refs: vec![],
             params: vec![],
@@ -1923,6 +1934,7 @@ fn apply_on_entity_param_ties_param_to_slot() {
     let tick = IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "tick".to_owned(),
         params: vec![IRTransParam {
             name: "j".to_owned(),
@@ -2057,6 +2069,7 @@ fn enabled_for_apply_on_param_checks_action_guard() {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "toggle".to_owned(),
             refs: vec![],
             params: vec![],
@@ -2088,6 +2101,7 @@ fn enabled_for_apply_on_param_checks_action_guard() {
     let tick = IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "tick".to_owned(),
         params: vec![IRTransParam {
             name: "j".to_owned(),
@@ -2181,6 +2195,7 @@ fn enabled_and_step_both_reject_out_of_domain_enum_params() {
     let event = IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "tick".to_owned(),
         params: vec![IRTransParam {
             name: "mode".to_owned(),
@@ -2256,6 +2271,7 @@ fn enabled_for_apply_resolves_param_target_when_transition_name_is_shared() {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "toggle".to_owned(),
             refs: vec![],
             params: vec![],
@@ -2302,6 +2318,7 @@ fn enabled_for_apply_resolves_param_target_when_transition_name_is_shared() {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "toggle".to_owned(),
             refs: vec![],
             params: vec![],
@@ -2334,6 +2351,7 @@ fn enabled_for_apply_resolves_param_target_when_transition_name_is_shared() {
     let tick = IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "tick".to_owned(),
         params: vec![IRTransParam {
             name: "j".to_owned(),
@@ -2531,6 +2549,7 @@ fn try_build_apply_params_resolves_refs_from_params_and_pool_fields() {
         process_body: None,
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "apply".to_owned(),
         refs: vec![
             IRTransRef {
@@ -2592,6 +2611,7 @@ fn fairness_tuple_enumeration_covers_entity_params_and_rejects_non_entity() {
     let event = IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "tick".to_owned(),
         params: vec![
             IRTransParam {
@@ -2648,6 +2668,7 @@ fn fairness_constraints_expand_per_tuple_entity_events() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "tick".to_owned(),
             params: vec![IRTransParam {
                 name: "o".to_owned(),
@@ -3559,6 +3580,7 @@ fn try_encode_action_and_with_vars_enforce_fsm_tables() {
         process_body: None,
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "skip_to_shipped".to_owned(),
         refs: vec![],
         params: vec![],
@@ -3668,6 +3690,7 @@ fn transition_constraints_choose_apply_can_confirm_existing_entity() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "confirm_order".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {

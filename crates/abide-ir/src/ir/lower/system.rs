@@ -306,6 +306,7 @@ pub(super) fn lower_extern(ext: &E::EExtern, ctx: &LowerCtx<'_>) -> IRSystem {
             actions.push(IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: may.command.clone(),
                 params: params.clone(),
                 guard: crate::ir::types::IRExpr::Lit {
@@ -321,6 +322,7 @@ pub(super) fn lower_extern(ext: &E::EExtern, ctx: &LowerCtx<'_>) -> IRSystem {
             actions.push(IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: may.command.clone(),
                 params,
                 guard: crate::ir::types::IRExpr::Lit {
@@ -505,6 +507,7 @@ pub(super) fn synthesize_proc_entities(
                     process_body: None,
                     body_kind: abide_core::operation::OperationBodyKind::Atomic,
                     preconditions: Vec::new(),
+                    param_domains: Vec::new(),
                     name: proc_node_mark_transition_name(node),
                     refs: Vec::<IRTransRef>::new(),
                     params: Vec::new(),
@@ -521,6 +524,7 @@ pub(super) fn synthesize_proc_entities(
                             process_body: None,
                             body_kind: abide_core::operation::OperationBodyKind::Atomic,
                             preconditions: Vec::new(),
+                            param_domains: Vec::new(),
                             name: proc_node_outcome_transition_name(node, port),
                             refs: Vec::<IRTransRef>::new(),
                             params: Vec::new(),
@@ -597,6 +601,7 @@ fn synthesize_proc_workflow(
     ir_system.actions.push(IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: proc.name.clone(),
         params: proc_params.clone(),
         guard: proc_start_guard(proc, ctx),
@@ -638,6 +643,7 @@ fn synthesize_proc_workflow(
         ir_system.actions.push(IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: step_name,
             params: proc_params.clone(),
             guard: bool_lit_expr(true, proc.span),
@@ -1079,12 +1085,7 @@ pub(super) fn lower_system_action(
     aliases: &HashMap<String, String>,
     ctx: &LowerCtx<'_>,
 ) -> IRSystemAction {
-    super::check_operation_capability(
-        action.body_kind,
-        !action.preconditions.is_empty(),
-        action.span,
-        ctx,
-    );
+    super::check_operation_capability(action.body_kind, false, action.span, ctx);
     // Extract refinement predicates from params and add to guard
     let refinement_reqs = extract_param_refinements(&action.params);
     let mut all_requires: Vec<&E::EExpr> = refinement_reqs.iter().collect();
@@ -1096,6 +1097,7 @@ pub(super) fn lower_system_action(
             .iter()
             .map(|e| lower_expr(e, ctx))
             .collect(),
+        param_domains: refinement_reqs.iter().map(|e| lower_expr(e, ctx)).collect(),
         name: action.name.clone(),
         params: action
             .params

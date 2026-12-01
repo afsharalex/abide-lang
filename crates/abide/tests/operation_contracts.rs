@@ -310,3 +310,269 @@ verify safe [depth: 2] {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Nested writes are effects of the calling root (abide-qhln)
+// ---------------------------------------------------------------------------
+
+const NESTED_WRITES: &str = r"
+enum Outcome = Paid | Declined;
+system Wallet {
+  balance: int = 100;
+  frozen: int = 7;
+  command decline() = { balance' = balance - 1; }
+  command quote(amount: int) -> Outcome = { return @Declined; }
+}
+system Client {
+  hits: int = 0;
+  declines: int = 0;
+  command attempt(k: int) = { Wallet::decline(); }
+  command ask(k: int) = {
+    match Wallet::quote(500) {
+      Paid => { }
+      Declined => { declines' = declines + 1; }
+    }
+  }
+  command tally(k: int) = { Client::bump(); }
+  command bump() = { hits' = hits + 1; }
+}
+verify callee_write [depth: 3] {
+  assume { let c = Client {}; }
+  assert always balance == 100;
+}
+verify same_system_write [depth: 3] {
+  assume { let c = Client {}; }
+  assert always hits == 0;
+}
+verify arm_write [depth: 3] {
+  assume { let c = Client {}; }
+  assert always declines == 0;
+}
+verify untouched_callee_field [depth: 3] {
+  assume { let c = Client {}; }
+  assert always frozen == 7;
+}
+";
+
+#[test]
+fn nested_system_writes_are_not_framed_away_on_symbolic_routes() {
+    for solver in ["z3", "cvc5"] {
+        let (report, _) = run_verify(NESTED_WRITES, &["--bounded-only", "--solver", solver]);
+        assert_kind(&report, "callee_write", "counterexample");
+        assert_kind(&report, "same_system_write", "counterexample");
+        assert_kind(&report, "arm_write", "counterexample");
+        // Untouched callee fields keep their frame; the repair is no havoc.
+        assert_kind(&report, "untouched_callee_field", "checked");
+        let (report, _) = run_verify(NESTED_WRITES, &["--unbounded-only", "--solver", solver]);
+        assert_not_proved(&report, "callee_write");
+        assert_not_proved(&report, "same_system_write");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Caller obligations: domain, then requires, then when (abide-69cg.6 slice A)
+// ---------------------------------------------------------------------------
+
+const PAYMENTS: &str = r"
+type Pos = int { $ > 0 };
+enum Outcome = Paid | Declined;
+system Wallet {
+  balance: int = 100;
+  open: bool = true;
+  command pay(amount: int)
+    requires amount > 0
+    when open and balance >= amount
+  = { balance' = balance - amount; }
+  command try_pay(amount: int) -> Outcome
+    requires amount > 0
+    when amount <= balance
+  = { balance' = balance - amount; return @Paid; }
+  command try_pay(amount: int) -> Outcome
+    requires amount > 0
+    when amount > balance
+  = { return @Declined; }
+}
+system Vault {
+  open: bool = false;
+  reserve: int = 100;
+  command pay(amount: int)
+    requires amount > 0
+    when open and reserve >= amount
+  = { reserve' = reserve - amount; }
+}
+system Shop {
+  declines: int = 0;
+  command buy(n: Pos) = { Wallet::pay(n); }
+  command overspend() = { Wallet::pay(500); }
+  command attempt(n: Pos) = {
+    match Wallet::try_pay(n) {
+      Paid => { }
+      Declined => { declines' = declines + 1; }
+    }
+  }
+}
+system Refunds { command refund() = { Wallet::pay(-5); } }
+system Teller { command refund() = { Vault::pay(-5); } }
+system Ledger {
+  total: int = 0;
+  invariant non_negative { total >= 0 }
+  command post(amount: Pos)
+    requires total >= 0
+    when total < 1000
+  = { total' = total + amount; }
+}
+verify shop_safe [depth: 4] {
+  assume { let s = Shop {}; }
+  assert always balance >= 0;
+}
+verify declined_completes [depth: 3] {
+  assume { let s = Shop {}; }
+  assert always declines == 0;
+}
+verify refund_invalid [depth: 3] {
+  assume { let r = Refunds {}; }
+  assert always balance <= 100;
+}
+verify closed_refund_invalid [depth: 3] {
+  assume { let t = Teller {}; }
+  assert always reserve == 100;
+}
+verify ledger_root [depth: 4] {
+  assume { let l = Ledger {}; }
+  assert always total >= 0;
+}
+verify wallet_root_invalid [depth: 3] {
+  assume { let w = Wallet {}; }
+  assert always balance <= 100;
+}
+";
+
+fn assert_precondition_violation(report: &Value, name: &str, callee: &str) {
+    let result = result(report, name);
+    assert_eq!(result["kind"], "unprovable", "{report}");
+    let hint = result["hint"].as_str().unwrap();
+    assert!(
+        hint.contains("precondition") && hint.contains(callee),
+        "{name}: {report}"
+    );
+}
+
+#[test]
+fn caller_obligations_are_proved_not_filtered_into_enabledness() {
+    for solver in ["z3", "cvc5"] {
+        let (bounded, _) = run_verify(PAYMENTS, &["--bounded-only", "--solver", solver]);
+        // A valid wrapper and a positive insufficient-funds call (disabled).
+        assert_kind(&bounded, "shop_safe", "checked");
+        // A declared Declined outcome completes normally; it is not disabled.
+        assert_kind(&bounded, "declined_completes", "counterexample");
+        // Invalid nested amounts are violations; treating `requires` as a
+        // guard would hide them and report these safety claims as checked.
+        assert_precondition_violation(&bounded, "refund_invalid", "pay");
+        // A false guard does not excuse a failed requirement.
+        assert_precondition_violation(&bounded, "closed_refund_invalid", "pay");
+        // Strict root invocations: the environment may pass any int.
+        assert_precondition_violation(&bounded, "wallet_root_invalid", "pay");
+        assert_kind(&bounded, "ledger_root", "checked");
+
+        // System-field induction is a separate completeness limit
+        // (abide-1sgt); unbounded positives are covered by entity operations.
+        let (unbounded, _) = run_verify(PAYMENTS, &["--unbounded-only", "--solver", solver]);
+        for name in [
+            "refund_invalid",
+            "closed_refund_invalid",
+            "wallet_root_invalid",
+        ] {
+            assert_precondition_violation(&unbounded, name, "pay");
+        }
+    }
+}
+
+#[test]
+fn caller_obligations_cannot_be_authorized_by_unchecked_state() {
+    // Root requirement depends on reachable state: a body that breaks the
+    // maintained fact makes the next root call invalid, even when its guard
+    // still admits it.
+    let mutant = PAYMENTS.replace("total' = total + amount;", "total' = total - amount;");
+    for solver in ["z3", "cvc5"] {
+        let (report, _) = run_verify(&mutant, &["--bounded-only", "--solver", solver]);
+        assert_precondition_violation(&report, "ledger_root", "post");
+    }
+}
+
+const BANK: &str = r"
+type Pos = int { $ > 0 };
+entity Account {
+  balance: int = 100;
+  action debit(amount: int)
+    requires amount > 0
+    when balance >= amount
+  = { balance' = balance - amount; }
+  action credit(amount: Pos) = { balance' = balance + amount; }
+}
+system Bank(accounts: Store<Account>) {
+  command buy(n: Pos)
+    requires n > 0
+  = { choose a: Account where true { a.debit(n); } }
+}
+system Refunds(accounts: Store<Account>) {
+  command refund() = { choose a: Account where true { a.debit(-5); } }
+}
+system Gifts(accounts: Store<Account>) {
+  command gift(n: int) = { choose a: Account where n < 0 { a.credit(n); } }
+}
+verify bank_safe [depth: 4] {
+  assume { store accounts: Account[1]; let b = Bank { accounts: accounts }; }
+  assert always all a: Account in accounts | a.balance >= 0;
+}
+verify refunds_invalid [depth: 3] {
+  assume { store accounts: Account[1]; let r = Refunds { accounts: accounts }; }
+  assert always all a: Account in accounts | a.balance <= 100;
+}
+verify gifts_invalid [depth: 3] {
+  assume { store accounts: Account[1]; let g = Gifts { accounts: accounts }; }
+  assert always all a: Account in accounts | a.balance <= 100;
+}
+";
+
+#[test]
+fn valid_entity_caller_obligations_prove_and_invalid_domains_cannot() {
+    for solver in ["z3", "cvc5"] {
+        for mode in ["--bounded-only", "--unbounded-only"] {
+            let (report, _) = run_verify(BANK, &[mode, "--solver", solver]);
+            // Root domain implies the root requirement; the nested call
+            // establishes the entity action's requirement.
+            if mode == "--bounded-only" {
+                assert_kind(&report, "bank_safe", "checked");
+            } else if solver == "z3" {
+                assert_kind(&report, "bank_safe", "proved");
+            } else {
+                // CVC5 induction fails on this model even without contracts;
+                // contracts must not change that verdict or its reason.
+                let control = BANK
+                    .replace("    requires n > 0\n", "")
+                    .replace("    requires amount > 0\n", "");
+                let (control, _) = run_verify(&control, &[mode, "--solver", solver]);
+                assert_eq!(
+                    result(&report, "bank_safe")["hint"],
+                    result(&control, "bank_safe")["hint"]
+                );
+            }
+            assert_precondition_violation(&report, "refunds_invalid", "Account::debit");
+            // A nested call must establish the callee's declared domain; it is
+            // not a guard that filters the call (the selection makes n < 0).
+            let gifts = result(&report, "gifts_invalid");
+            assert_eq!(gifts["kind"], "unprovable", "{report}");
+            assert!(
+                gifts["hint"]
+                    .as_str()
+                    .unwrap()
+                    .contains("argument domain of Account::credit"),
+                "{report}"
+            );
+        }
+        // Strict root: without a domain the environment may pass any int.
+        let root = BANK.replace("command buy(n: Pos)", "command buy(n: int)");
+        let (report, _) = run_verify(&root, &["--unbounded-only", "--solver", solver]);
+        assert_precondition_violation(&report, "bank_safe", "Bank::buy");
+    }
+}

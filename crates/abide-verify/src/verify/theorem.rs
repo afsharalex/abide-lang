@@ -341,14 +341,24 @@ pub(super) fn check_theorem_block(
     // Well-definedness: a `show` that evaluates an integer `/` or `%` with a
     // reachable zero divisor must not be PROVED on the solver's total div/mod.
     // Checked before any proof technique so it cannot be proved around.
-    if ir
-        .functions
-        .iter()
-        .any(|function| !function.requires.is_empty())
+    let operation_contracts = super::call_domains::operation_contracts_present(ir);
+    if operation_contracts
+        || ir
+            .functions
+            .iter()
+            .any(|function| !function.requires.is_empty())
     {
-        if let Some(safety) =
-            super::transition::TransitionSafetySpec::for_theorem(ir, vctx, theorem, defs)
-        {
+        let safety = super::transition::TransitionSafetySpec::for_theorem(ir, vctx, theorem, defs);
+        if safety.is_none() && operation_contracts {
+            return VerificationResult::Unprovable {
+                name: theorem.name.clone(),
+                hint: "operation caller contracts could not be checked for this theorem scope"
+                    .to_owned(),
+                span: theorem.span,
+                file: theorem.file.clone(),
+            };
+        }
+        if let Some(safety) = safety {
             let hint = match super::call_domains::check_system(safety.system(), config) {
                 Ok(super::call_domains::Scope::Unbounded) => None,
                 Ok(super::call_domains::Scope::Bounded) => Some("call preconditions were established only within the bounded scope; theorem requires an unbounded call-domain proof".to_owned()),

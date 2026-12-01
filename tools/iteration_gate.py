@@ -88,7 +88,7 @@ def main():
                        build_jobs=int(env["CARGO_BUILD_JOBS"]), test_threads=int(threads))
         # Keep the complete workspace library feature graph, and include the
         # small native lifecycle, exact-computation and workflow acceptance binaries.
-        common = ["--workspace", "--lib", "--test", "cvc5_migration", "--test", "atomic_computation", "--test", "example_requirements", "--test", "process_execution", "--locked", "--ignore-default-filter",
+        common = ["--workspace", "--lib", "--test", "cvc5_migration", "--test", "atomic_computation", "--test", "example_requirements", "--test", "process_execution", "--test", "operation_contracts", "--locked", "--ignore-default-filter",
                   "--run-ignored", "default", "-E", manifest["filter"]]
 
         def run(label, command, capture=False):

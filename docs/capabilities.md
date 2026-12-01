@@ -144,8 +144,33 @@ acceptance uses complete explicit-state graphs instead.
 Entity actions written with `= { ... }` describe one atomic next-state relation.
 Plain `{ ... }` operation bodies are parsed as interleavable processes but are
 currently rejected by execution/verification. `when` is an enabledness guard;
-operation `requires` clauses are retained separately and rejected until caller
-obligations can be checked. Function `requires`/`ensures` remain supported.
+operation `requires` is a caller obligation. Function `requires`/`ensures`
+remain supported.
+
+Operation caller contracts are checked on `verify` and `theorem` before any
+proof route runs, at every reached call: declared argument domains, then
+`requires`, then `when`. A nested call (including one through an atomic
+wrapper) must establish the callee's declared parameter domain and its
+`requires`; root invocations are strict, so the environment may pass any value
+in a parameter's declared domain and a root `requires` that some such value
+violates is reported. A failed requirement is reported even when the guard is
+false; a valid request with a false guard is merely disabled, and a declared
+`Declined` outcome completes normally. A violation is reported as unprovable
+naming the callee (`precondition of 'Wallet::pay' ...` or `argument domain of
+Account::credit ...`). Unbounded results need an unbounded proof of every
+obligation (local guards or proved invariants); otherwise at most `CHECKED`.
+There is no syntax yet for assuming contract-respecting environment inputs.
+Contracts on interface/extern signatures are rejected; scenes and `abide run`
+report operation caller contracts as unsupported. The
+[caller-obligation regressions](../crates/abide/tests/operation_contracts.rs)
+cover valid wrappers, insufficient funds, negative amounts with false guards,
+strict roots, declined outcomes and a filter mutant on Z3 and CVC5.
+Unbounded proofs of system-field properties with integer parameters are a
+separate induction limitation; entity-field obligations prove unbounded on Z3.
+
+Calls into another operation are part of the calling root's transition on the
+symbolic routes, including callee writes to system fields and writes inside
+match arms or selection bodies; untouched fields keep their frame.
 
 An entity action `ensures` is a contract to check, never a transition
 constraint. Explicit-state exploration of finite models evaluates an unprimed

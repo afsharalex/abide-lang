@@ -104,15 +104,23 @@ fn atomic_swap_preserves_its_common_prestate_and_negative_control() {
 
 #[test]
 fn operation_requires_never_silently_disables_a_bad_call() {
-    let (report, success) = verify("system S { command go() requires false = {} } scene invocation { given { let s = S {}; } when { s.go(); } then { assert true; } }");
+    // Verification checks the caller obligation; scenes do not support caller
+    // contracts yet and must say so rather than pass (abide-69cg.6).
+    let (report, success) = verify("system S { done: bool = false; command go() requires false = { done' = true; } } verify never [depth: 2] { assume { let s = S {}; } assert always not done; } scene invocation { given { let s = S {}; } when { s.go(); } then { assert true; } }");
     assert!(!success, "{report}");
+    let results = report["results"].as_array().unwrap();
+    let never = results.iter().find(|r| r["name"] == "never").unwrap();
+    assert_eq!(never["kind"], "unprovable", "{report}");
     assert!(
-        report["diagnostics"]
-            .to_string()
-            .contains("caller contracts"),
+        never["hint"]
+            .as_str()
+            .unwrap()
+            .contains("precondition of 'S::go'"),
         "{report}"
     );
-    assert!(report["results"].as_array().unwrap().is_empty(), "{report}");
+    let scene = results.iter().find(|r| r["name"] == "invocation").unwrap();
+    assert_ne!(scene["kind"], "scene_pass", "{report}");
+    assert!(scene.to_string().contains("caller contracts"), "{report}");
 }
 
 #[test]

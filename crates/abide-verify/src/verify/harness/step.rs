@@ -121,6 +121,7 @@ mod tests {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "set_total".to_owned(),
                 refs: vec![],
                 params: vec![IRTransParam {
@@ -234,6 +235,7 @@ mod tests {
         let event = IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "tick".to_owned(),
             params: vec![
                 IRTransParam {
@@ -657,6 +659,7 @@ mod tests {
             actions: vec![IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "set_from_relay".to_owned(),
                 params: vec![IRTransParam {
                     name: "amount".to_owned(),
@@ -736,6 +739,7 @@ mod tests {
             actions: vec![IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "needs_arg".to_owned(),
                 params: vec![IRTransParam {
                     name: "amount".to_owned(),
@@ -808,6 +812,7 @@ mod tests {
             actions: vec![IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "decide".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -926,6 +931,7 @@ mod tests {
         let event = IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "mixed".to_owned(),
             params: if typed {
                 vec![IRTransParam {
@@ -1003,6 +1009,7 @@ mod tests {
         let event = IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "ship_all".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -1089,6 +1096,7 @@ mod tests {
                     process_body: None,
                     body_kind: abide_core::operation::OperationBodyKind::Atomic,
                     preconditions: Vec::new(),
+                    param_domains: Vec::new(),
                     name: "bump".to_owned(),
                     refs: vec![],
                     params: vec![],
@@ -1124,6 +1132,7 @@ mod tests {
                     process_body: None,
                     body_kind: abide_core::operation::OperationBodyKind::Atomic,
                     preconditions: Vec::new(),
+                    param_domains: Vec::new(),
                     name: "sync_from_marker".to_owned(),
                     refs: vec![IRTransRef {
                         name: "m".to_owned(),
@@ -1181,6 +1190,7 @@ mod tests {
         let event = IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "run".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -1310,6 +1320,7 @@ mod tests {
         let relay = make_shop_system(IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "relay".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -1403,6 +1414,7 @@ mod tests {
         let relay = make_shop_system(IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "relay".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -1475,6 +1487,7 @@ mod tests {
         let relay = make_shop_system(IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "relay_choose".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -1546,6 +1559,7 @@ mod tests {
         let system = make_shop_system(IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "bad_apply".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -1593,6 +1607,7 @@ mod tests {
         let relay = make_shop_system(IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "relay_match".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -1674,6 +1689,7 @@ mod tests {
         let relay = make_shop_system(IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "relay_err".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {

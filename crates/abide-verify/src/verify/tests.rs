@@ -186,6 +186,7 @@ fn make_order_ir(assert_expr: IRExpr, bound: usize) -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "confirm".to_owned(),
             refs: vec![],
             params: vec![],
@@ -232,6 +233,7 @@ fn make_order_ir(assert_expr: IRExpr, bound: usize) -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "confirm_order".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -491,6 +493,7 @@ fn make_system_field_counter_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "inc".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -619,6 +622,7 @@ fn make_system_field_enum_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "finish".to_owned(),
             params: vec![],
             guard: IRExpr::BinOp {
@@ -821,6 +825,7 @@ fn make_system_field_eventual_liveness_counterexample_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "hold".to_owned(),
                 params: vec![],
                 guard: IRExpr::BinOp {
@@ -855,6 +860,7 @@ fn make_system_field_eventual_liveness_counterexample_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "finish".to_owned(),
                 params: vec![],
                 guard: IRExpr::BinOp {
@@ -889,6 +895,7 @@ fn make_system_field_eventual_liveness_counterexample_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "stay_done".to_owned(),
                 params: vec![],
                 guard: IRExpr::BinOp {
@@ -1015,6 +1022,7 @@ fn make_system_field_bool_param_weak_fair_eventual_liveness_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "set_flag".to_owned(),
             params: vec![IRTransParam {
                 name: "next_flag".to_owned(),
@@ -1182,6 +1190,7 @@ fn make_system_field_enum_param_per_tuple_weak_fair_liveness_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "serve".to_owned(),
             params: vec![IRTransParam {
                 name: "side".to_owned(),
@@ -1446,6 +1455,7 @@ fn make_system_field_strong_fair_eventual_liveness_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "tick_to_b".to_owned(),
                 params: vec![],
                 guard: IRExpr::BinOp {
@@ -1480,6 +1490,7 @@ fn make_system_field_strong_fair_eventual_liveness_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "tick_to_a".to_owned(),
                 params: vec![],
                 guard: IRExpr::BinOp {
@@ -1514,6 +1525,7 @@ fn make_system_field_strong_fair_eventual_liveness_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "finish".to_owned(),
                 params: vec![],
                 guard: IRExpr::BinOp {
@@ -1548,6 +1560,7 @@ fn make_system_field_strong_fair_eventual_liveness_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "stay_done".to_owned(),
                 params: vec![],
                 guard: IRExpr::BinOp {
@@ -1761,6 +1774,7 @@ fn make_system_action_with_bare_expr_stmt_ir(name: &str, expr: IRExpr) -> IRProg
             actions: vec![IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: name.to_owned(),
                 params: vec![],
                 guard: bool_lit(true),
@@ -1858,6 +1872,7 @@ fn make_multi_system_field_counterexample_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "finish_left".to_owned(),
             params: vec![],
             guard: IRExpr::BinOp {
@@ -1927,6 +1942,7 @@ fn make_multi_system_field_counterexample_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "open_right".to_owned(),
             params: vec![],
             guard: IRExpr::BinOp {
@@ -2086,6 +2102,7 @@ fn make_explicit_entity_store_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "finish".to_owned(),
             refs: vec![],
             params: vec![],
@@ -2135,6 +2152,7 @@ fn make_explicit_entity_store_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -2152,6 +2170,7 @@ fn make_explicit_entity_store_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "finish_one".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -2518,6 +2537,7 @@ fn make_explicit_entity_store_transition_arg_counterexample_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "set_status".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -2564,6 +2584,7 @@ fn make_explicit_entity_store_transition_arg_counterexample_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -2581,6 +2602,7 @@ fn make_explicit_entity_store_transition_arg_counterexample_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "set_one".to_owned(),
                 params: vec![IRTransParam {
                     name: "next_status".to_owned(),
@@ -2734,6 +2756,7 @@ fn make_explicit_entity_store_ref_counterexample_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "finish_if_peer_pending".to_owned(),
             refs: vec![IRTransRef {
                 name: "peer".to_owned(),
@@ -2802,6 +2825,7 @@ fn make_explicit_entity_store_ref_counterexample_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -2819,6 +2843,7 @@ fn make_explicit_entity_store_ref_counterexample_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "finish_with_peer".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -3037,6 +3062,7 @@ fn make_explicit_entity_store_ref_cross_call_weak_fair_liveness_ir() -> IRProgra
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -3054,6 +3080,7 @@ fn make_explicit_entity_store_ref_cross_call_weak_fair_liveness_ir() -> IRProgra
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_finish_with_peer".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -3133,6 +3160,7 @@ fn make_explicit_entity_store_ref_param_per_tuple_weak_fair_liveness_ir() -> IRP
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "set_status_if_peer_pending".to_owned(),
             refs: vec![IRTransRef {
                 name: "peer".to_owned(),
@@ -3215,6 +3243,7 @@ fn make_explicit_entity_store_ref_param_per_tuple_weak_fair_liveness_ir() -> IRP
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -3232,6 +3261,7 @@ fn make_explicit_entity_store_ref_param_per_tuple_weak_fair_liveness_ir() -> IRP
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "set_one_with_peer".to_owned(),
                 params: vec![IRTransParam {
                     name: "next_status".to_owned(),
@@ -3415,6 +3445,7 @@ fn make_explicit_entity_store_ref_param_cross_call_per_tuple_weak_fair_liveness_
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -3432,6 +3463,7 @@ fn make_explicit_entity_store_ref_param_cross_call_per_tuple_weak_fair_liveness_
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_set_one_with_peer".to_owned(),
                 params: vec![IRTransParam {
                     name: "next_status".to_owned(),
@@ -3521,6 +3553,7 @@ fn make_explicit_entity_store_ref_result_cross_call_weak_fair_liveness_ir() -> I
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "decide_done".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -3554,6 +3587,7 @@ fn make_explicit_entity_store_ref_result_cross_call_weak_fair_liveness_ir() -> I
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -3571,6 +3605,7 @@ fn make_explicit_entity_store_ref_result_cross_call_weak_fair_liveness_ir() -> I
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_set_one_with_peer_from_call".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -3706,6 +3741,7 @@ fn make_explicit_entity_store_ref_result_per_tuple_weak_fair_liveness_ir() -> IR
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -3739,6 +3775,7 @@ fn make_explicit_entity_store_ref_result_per_tuple_weak_fair_liveness_ir() -> IR
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -3756,6 +3793,7 @@ fn make_explicit_entity_store_ref_result_per_tuple_weak_fair_liveness_ir() -> IR
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_set_one_with_peer_from_decision".to_owned(),
                 params: vec![IRTransParam {
                     name: "next_status".to_owned(),
@@ -3863,6 +3901,7 @@ fn make_explicit_entity_store_ref_result_nested_cross_call_weak_fair_liveness_ir
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -3880,6 +3919,7 @@ fn make_explicit_entity_store_ref_result_nested_cross_call_weak_fair_liveness_ir
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_set_one_with_peer_from_call_again".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -3949,6 +3989,7 @@ fn make_explicit_entity_store_ref_result_nested_cross_call_per_tuple_weak_fair_l
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -3966,6 +4007,7 @@ fn make_explicit_entity_store_ref_result_nested_cross_call_per_tuple_weak_fair_l
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_set_one_with_peer_from_decision_again".to_owned(),
                 params: vec![IRTransParam {
                     name: "next_status".to_owned(),
@@ -4051,6 +4093,7 @@ fn make_explicit_entity_store_ref_result_deep_nested_cross_call_per_tuple_weak_f
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -4068,6 +4111,7 @@ fn make_explicit_entity_store_ref_result_deep_nested_cross_call_per_tuple_weak_f
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_set_one_with_peer_from_decision_third".to_owned(),
                 params: vec![IRTransParam {
                     name: "next_status".to_owned(),
@@ -4174,6 +4218,7 @@ fn make_explicit_entity_store_ref_match_cross_call_weak_fair_liveness_ir() -> IR
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -4207,6 +4252,7 @@ fn make_explicit_entity_store_ref_match_cross_call_weak_fair_liveness_ir() -> IR
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -4224,6 +4270,7 @@ fn make_explicit_entity_store_ref_match_cross_call_weak_fair_liveness_ir() -> IR
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_set_one_with_peer_by_match".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -4400,6 +4447,7 @@ fn make_explicit_entity_store_ref_param_nested_cross_call_per_tuple_weak_fair_li
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -4417,6 +4465,7 @@ fn make_explicit_entity_store_ref_param_nested_cross_call_per_tuple_weak_fair_li
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_set_one_with_peer_again".to_owned(),
                 params: vec![IRTransParam {
                     name: "next_status".to_owned(),
@@ -4512,6 +4561,7 @@ fn make_explicit_multi_entity_store_counterexample_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "confirm".to_owned(),
             refs: vec![],
             params: vec![],
@@ -4564,6 +4614,7 @@ fn make_explicit_multi_entity_store_counterexample_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "pay".to_owned(),
             refs: vec![],
             params: vec![],
@@ -4621,6 +4672,7 @@ fn make_explicit_multi_entity_store_counterexample_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_order".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -4638,6 +4690,7 @@ fn make_explicit_multi_entity_store_counterexample_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_invoice".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -4655,6 +4708,7 @@ fn make_explicit_multi_entity_store_counterexample_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "confirm_one".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -4698,6 +4752,7 @@ fn make_explicit_multi_entity_store_counterexample_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "pay_one".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -4903,6 +4958,7 @@ fn make_explicit_bare_entity_apply_counterexample_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "close".to_owned(),
             refs: vec![],
             params: vec![],
@@ -4941,6 +4997,7 @@ fn make_explicit_bare_entity_apply_counterexample_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "close_any".to_owned(),
             params: vec![],
             guard: bool_lit(true),
@@ -5044,6 +5101,7 @@ fn make_explicit_system_cross_call_counterexample_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "open".to_owned(),
             params: vec![],
             guard: IRExpr::Var {
@@ -5100,6 +5158,7 @@ fn make_explicit_system_cross_call_counterexample_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "invoke".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -5258,6 +5317,7 @@ fn make_explicit_system_let_crosscall_counterexample_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "set_gate".to_owned(),
             params: vec![IRTransParam {
                 name: "value".to_owned(),
@@ -5307,6 +5367,7 @@ fn make_explicit_system_let_crosscall_counterexample_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -5348,6 +5409,7 @@ fn make_explicit_system_let_crosscall_counterexample_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "invoke".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -5489,6 +5551,7 @@ fn make_explicit_system_match_crosscall_counterexample_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "open".to_owned(),
                 params: vec![],
                 guard: IRExpr::Var {
@@ -5521,6 +5584,7 @@ fn make_explicit_system_match_crosscall_counterexample_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "hold".to_owned(),
                 params: vec![],
                 guard: IRExpr::Var {
@@ -5568,6 +5632,7 @@ fn make_explicit_system_match_crosscall_counterexample_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -5610,6 +5675,7 @@ fn make_explicit_system_match_crosscall_counterexample_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "invoke".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -5785,6 +5851,7 @@ fn make_explicit_entity_store_cross_call_weak_fair_liveness_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -5802,6 +5869,7 @@ fn make_explicit_entity_store_cross_call_weak_fair_liveness_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_finish".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -5864,6 +5932,7 @@ fn make_explicit_entity_store_nested_cross_call_weak_fair_liveness_ir() -> IRPro
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -5881,6 +5950,7 @@ fn make_explicit_entity_store_nested_cross_call_weak_fair_liveness_ir() -> IRPro
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_finish_again".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -5961,6 +6031,7 @@ fn make_explicit_entity_store_param_per_tuple_weak_fair_liveness_ir() -> IRProgr
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "set_status_when_done_arg".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -6019,6 +6090,7 @@ fn make_explicit_entity_store_param_per_tuple_weak_fair_liveness_ir() -> IRProgr
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -6036,6 +6108,7 @@ fn make_explicit_entity_store_param_per_tuple_weak_fair_liveness_ir() -> IRProgr
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "set_one".to_owned(),
                 params: vec![IRTransParam {
                     name: "next_status".to_owned(),
@@ -6198,6 +6271,7 @@ fn make_system_field_bool_param_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "set_flag".to_owned(),
             params: vec![IRTransParam {
                 name: "next_flag".to_owned(),
@@ -6324,6 +6398,7 @@ fn make_system_field_enum_param_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "set_mode".to_owned(),
             params: vec![IRTransParam {
                 name: "next_mode".to_owned(),
@@ -6462,6 +6537,7 @@ fn make_system_field_counter_with_invariant_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "inc".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -6597,6 +6673,7 @@ fn make_system_field_match_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "normalize".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -6766,6 +6843,7 @@ fn make_pooled_counter_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "inc".to_owned(),
             refs: vec![],
             params: vec![],
@@ -6808,6 +6886,7 @@ fn make_pooled_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -6825,6 +6904,7 @@ fn make_pooled_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "inc_one".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -6950,6 +7030,7 @@ fn make_pooled_ticket_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "activate".to_owned(),
             refs: vec![],
             params: vec![],
@@ -6994,6 +7075,7 @@ fn make_pooled_ticket_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_ticket".to_owned(),
                 params: vec![IRTransParam {
                     name: "start_active".to_owned(),
@@ -7036,6 +7118,7 @@ fn make_pooled_ticket_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "activate_all".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7155,6 +7238,7 @@ fn make_pooled_ref_counter_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "step_with_peer".to_owned(),
             refs: vec![IRTransRef {
                 name: "peer".to_owned(),
@@ -7220,6 +7304,7 @@ fn make_pooled_ref_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7237,6 +7322,7 @@ fn make_pooled_ref_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "step_one".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7356,6 +7442,7 @@ fn make_pooled_nested_ref_counter_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "step_with_peer".to_owned(),
             refs: vec![IRTransRef {
                 name: "peer".to_owned(),
@@ -7421,6 +7508,7 @@ fn make_pooled_nested_ref_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7438,6 +7526,7 @@ fn make_pooled_nested_ref_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "step_one_against_other".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7566,6 +7655,7 @@ fn make_pooled_forall_nested_ref_counter_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "step_with_peer".to_owned(),
             refs: vec![IRTransRef {
                 name: "peer".to_owned(),
@@ -7631,6 +7721,7 @@ fn make_pooled_forall_nested_ref_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7648,6 +7739,7 @@ fn make_pooled_forall_nested_ref_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "step_all_against_other".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7771,6 +7863,7 @@ fn make_pooled_arg_counter_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "bump_if".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -7829,6 +7922,7 @@ fn make_pooled_arg_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7846,6 +7940,7 @@ fn make_pooled_arg_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "bump_one".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -7956,6 +8051,7 @@ fn make_pooled_crosscall_arg_counter_ir() -> IRProgram {
     base.systems[0].actions[1] = IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "relay_bump".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -7985,6 +8081,7 @@ fn make_pooled_crosscall_arg_counter_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "bump_one".to_owned(),
             params: vec![IRTransParam {
                 name: "inc".to_owned(),
@@ -8066,6 +8163,7 @@ fn make_pooled_match_crosscall_counter_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "bump_if".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -8124,6 +8222,7 @@ fn make_pooled_match_crosscall_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8141,6 +8240,7 @@ fn make_pooled_match_crosscall_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "match_bump".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8226,6 +8326,7 @@ fn make_pooled_match_crosscall_counter_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -8355,6 +8456,7 @@ fn make_pooled_let_crosscall_counter_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "bump_if".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -8413,6 +8515,7 @@ fn make_pooled_let_crosscall_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8430,6 +8533,7 @@ fn make_pooled_let_crosscall_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_bump".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8484,6 +8588,7 @@ fn make_pooled_let_crosscall_counter_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -8612,6 +8717,7 @@ fn make_pooled_match_var_crosscall_counter_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "bump_if".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -8670,6 +8776,7 @@ fn make_pooled_match_var_crosscall_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8687,6 +8794,7 @@ fn make_pooled_match_var_crosscall_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_match".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8778,6 +8886,7 @@ fn make_pooled_match_var_crosscall_counter_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -8892,6 +9001,7 @@ fn make_pooled_let_crosscall_into_crosscall_arg_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "bump_if".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -8950,6 +9060,7 @@ fn make_pooled_let_crosscall_into_crosscall_arg_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -8967,6 +9078,7 @@ fn make_pooled_let_crosscall_into_crosscall_arg_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_bump".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -9011,6 +9123,7 @@ fn make_pooled_let_crosscall_into_crosscall_arg_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "bump".to_owned(),
             params: vec![IRTransParam {
                 name: "inc".to_owned(),
@@ -9059,6 +9172,7 @@ fn make_pooled_let_crosscall_into_crosscall_arg_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -9169,6 +9283,7 @@ fn make_pooled_callee_field_crosscall_counter_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "bump_if".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -9227,6 +9342,7 @@ fn make_pooled_callee_field_crosscall_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -9244,6 +9360,7 @@ fn make_pooled_callee_field_crosscall_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_bump".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -9308,6 +9425,7 @@ fn make_pooled_callee_field_crosscall_counter_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Var {
@@ -9418,6 +9536,7 @@ fn make_pooled_callee_store_crosscall_counter_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "bump_if".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -9476,6 +9595,7 @@ fn make_pooled_callee_store_crosscall_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -9493,6 +9613,7 @@ fn make_pooled_callee_store_crosscall_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_bump".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -9552,6 +9673,7 @@ fn make_pooled_callee_store_crosscall_counter_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Exists {
@@ -9714,6 +9836,7 @@ fn make_pooled_apply_chain_ir() -> IRProgram {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "prepare".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -9756,6 +9879,7 @@ fn make_pooled_apply_chain_ir() -> IRProgram {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "finalize".to_owned(),
                 refs: vec![],
                 params: vec![IRTransParam {
@@ -9822,6 +9946,7 @@ fn make_pooled_apply_chain_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_f".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -9839,6 +9964,7 @@ fn make_pooled_apply_chain_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "prep_and_finalize".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -10012,6 +10138,7 @@ fn make_pooled_create_then_inc_ir_with_create_fields(
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "inc".to_owned(),
             refs: vec![],
             params: vec![],
@@ -10063,6 +10190,7 @@ fn make_pooled_create_then_inc_ir_with_create_fields(
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "create_then_inc".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -10213,6 +10341,7 @@ fn make_pooled_store_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -10230,6 +10359,7 @@ fn make_pooled_store_counter_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "inc_all".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -10351,6 +10481,7 @@ fn make_pooled_crosscall_counter_ir() -> IRProgram {
     base.systems[0].actions[1] = IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "relay_inc".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -10376,6 +10507,7 @@ fn make_pooled_crosscall_counter_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "inc_one".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -10417,6 +10549,7 @@ fn make_pooled_nested_crosscall_counter_ir() -> IRProgram {
     base.systems[0].actions[1] = IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "relay_inc".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -10442,6 +10575,7 @@ fn make_pooled_nested_crosscall_counter_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "relay_to_leaf".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -10473,6 +10607,7 @@ fn make_pooled_nested_crosscall_counter_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "inc_one".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -10532,6 +10667,7 @@ fn make_multi_pooled_counter_marker_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "sync_from_marker".to_owned(),
             refs: vec![IRTransRef {
                 name: "m".to_owned(),
@@ -10615,6 +10751,7 @@ fn make_multi_pooled_counter_marker_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -10632,6 +10769,7 @@ fn make_multi_pooled_counter_marker_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_marker".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -10649,6 +10787,7 @@ fn make_multi_pooled_counter_marker_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "sync_one".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -10792,6 +10931,7 @@ fn make_multi_pooled_forall_counter_marker_ir() -> IRProgram {
     ir.systems[0].actions[2] = IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "sync_all".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -10831,6 +10971,7 @@ fn make_multi_pooled_arg_counter_marker_ir() -> IRProgram {
     ir.systems[0].actions[2] = IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "sync_one".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -11023,6 +11164,7 @@ fn bmc_counterexample_on_violation() {
     ir.systems[0].actions.push(IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "create_order".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -11242,6 +11384,7 @@ fn scene_reports_crosscall_arity_mismatch() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "start".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -11279,6 +11422,7 @@ fn scene_reports_crosscall_arity_mismatch() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "run".to_owned(),
             params: vec![
                 IRTransParam {
@@ -11400,6 +11544,7 @@ fn make_scene_test_ir(scene: IRScene) -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "lock".to_owned(),
             refs: vec![],
             params: vec![],
@@ -11446,6 +11591,7 @@ fn make_scene_test_ir(scene: IRScene) -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "lock_account".to_owned(),
             params: vec![IRTransParam {
                 name: "account_id".to_owned(),
@@ -11824,6 +11970,7 @@ fn theorem_unprovable_when_not_inductive() {
     ir.systems[0].actions.push(IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "create_order".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -11931,6 +12078,7 @@ fn theorem_step_obligation_finds_confirm_order_countermodel() {
     ir.systems[0].actions.push(IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "create_order".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -12054,6 +12202,7 @@ fn make_unreachable_ship_theorem_ir(show_expr: IRExpr) -> IRProgram {
         process_body: None,
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "ship".to_owned(),
         refs: vec![],
         params: vec![],
@@ -12087,6 +12236,7 @@ fn make_unreachable_ship_theorem_ir(show_expr: IRExpr) -> IRProgram {
     ir.systems[0].actions.push(IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "create_order".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -12114,6 +12264,7 @@ fn make_unreachable_ship_theorem_ir(show_expr: IRExpr) -> IRProgram {
     ir.systems[0].actions.push(IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "ship_order".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -12408,6 +12559,7 @@ fn make_dead_event_theorem_ir(invariants: Vec<IRExpr>, shows: Vec<IRExpr>) -> IR
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "dead".to_owned(),
             params: vec![],
             // requires false — never enabled
@@ -12823,6 +12975,7 @@ fn tiered_unbounded_only_returns_unknown_on_failure() {
     ir.systems[0].actions.push(IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "create_order".to_owned(),
         params: vec![],
         guard: IRExpr::Lit {
@@ -13008,6 +13161,7 @@ fn ic3_proves_property_induction_cannot() {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "step".to_owned(),
             refs: vec![],
             params: vec![],
@@ -13089,6 +13243,7 @@ fn ic3_proves_property_induction_cannot() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "tick".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -13383,6 +13538,7 @@ fn make_two_counter_ir_with_verify_hi(verify_hi: i64) -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "step".to_owned(),
             refs: vec![],
             params: vec![],
@@ -13464,6 +13620,7 @@ fn make_two_counter_ir_with_verify_hi(verify_hi: i64) -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "tick".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -13624,6 +13781,7 @@ fn make_single_entity_ir(hi: i64) -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "mk".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -13845,6 +14003,7 @@ fn compute_theorem_scope_follows_let_bindings_and_crosscalls() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "run".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -14443,6 +14602,7 @@ fn map_field_verify_index_after_update() {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "put".to_owned(),
             refs: vec![],
             params: vec![],
@@ -14501,6 +14661,7 @@ fn map_field_verify_index_after_update() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_store".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -14519,6 +14680,7 @@ fn map_field_verify_index_after_update() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "do_put".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -14741,6 +14903,7 @@ fn map_literal_in_property_encoding() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "create_m".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -14903,6 +15066,7 @@ fn primed_map_update_sugar_encoding() {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "set_key".to_owned(),
             refs: vec![],
             params: vec![],
@@ -14986,6 +15150,7 @@ fn primed_map_update_sugar_encoding() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_kv".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -15004,6 +15169,7 @@ fn primed_map_update_sugar_encoding() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "do_set".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -15150,6 +15316,7 @@ fn set_membership_via_index() {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "add_tag".to_owned(),
             refs: vec![],
             params: vec![],
@@ -15203,6 +15370,7 @@ fn set_membership_via_index() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_item".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -15221,6 +15389,7 @@ fn set_membership_via_index() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "do_add".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -15394,6 +15563,7 @@ fn set_literal_in_property() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "create_x".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -15555,6 +15725,7 @@ fn set_literal_cardinality() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "create_x".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -15707,6 +15878,7 @@ fn set_literal_cardinality_deduplicates() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "create_x".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -15869,6 +16041,7 @@ fn set_comprehension_simple_form() {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "activate".to_owned(),
             refs: vec![],
             params: vec![],
@@ -15916,6 +16089,7 @@ fn set_comprehension_simple_form() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_obj".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -15934,6 +16108,7 @@ fn set_comprehension_simple_form() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "do_activate".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -16114,6 +16289,7 @@ fn set_comprehension_membership_check() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "create_obj".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -16292,6 +16468,7 @@ fn set_comprehension_projection_form() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "create_obj".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -16736,6 +16913,7 @@ fn seq_literal_index_and_cardinality() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "create_x".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -16958,6 +17136,7 @@ fn seq_field_frame_across_transition() {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "inc".to_owned(),
             refs: vec![],
             params: vec![],
@@ -17005,6 +17184,7 @@ fn seq_field_frame_across_transition() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_q".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -17023,6 +17203,7 @@ fn seq_field_frame_across_transition() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "do_inc".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -17220,6 +17401,7 @@ fn card_set_comp_bounded_sum() {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "activate".to_owned(),
             refs: vec![],
             params: vec![],
@@ -17267,6 +17449,7 @@ fn card_set_comp_bounded_sum() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_obj".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -17285,6 +17468,7 @@ fn card_set_comp_bounded_sum() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "do_activate".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -17515,6 +17699,7 @@ fn prop_auto_verified_when_true() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "create_x".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -17644,6 +17829,7 @@ fn prop_skipped_when_covered_by_theorem() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "create_x".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -17814,6 +18000,7 @@ fn prop_auto_verified_when_false() {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "toggle".to_owned(),
             refs: vec![],
             params: vec![],
@@ -17848,6 +18035,7 @@ fn prop_auto_verified_when_false() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_switch".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -17866,6 +18054,7 @@ fn prop_auto_verified_when_false() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "do_toggle".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -18007,6 +18196,7 @@ fn make_delayed_prop_failure_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "inc".to_owned(),
             refs: vec![],
             params: vec![],
@@ -18051,6 +18241,7 @@ fn make_delayed_prop_failure_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_counter".to_owned(),
                 params: vec![],
                 guard: bool_lit(true),
@@ -18064,6 +18255,7 @@ fn make_delayed_prop_failure_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "inc_counter".to_owned(),
                 params: vec![],
                 guard: bool_lit(true),
@@ -18202,6 +18394,7 @@ fn multi_apply_sequential_chaining() {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "pack".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -18238,6 +18431,7 @@ fn multi_apply_sequential_chaining() {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "ship".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -18287,6 +18481,7 @@ fn multi_apply_sequential_chaining() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_f".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -18305,6 +18500,7 @@ fn multi_apply_sequential_chaining() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "pack_and_ship".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -18458,6 +18654,7 @@ fn multi_apply_scene_checks_final_state() {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "pack".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -18494,6 +18691,7 @@ fn multi_apply_scene_checks_final_state() {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "ship".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -18541,6 +18739,7 @@ fn multi_apply_scene_checks_final_state() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "pack_and_ship".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -18713,6 +18912,7 @@ fn multi_apply_ic3_proves_property() {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "pack".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -18749,6 +18949,7 @@ fn multi_apply_ic3_proves_property() {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "ship".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -18797,6 +18998,7 @@ fn multi_apply_ic3_proves_property() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_f".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -18815,6 +19017,7 @@ fn multi_apply_ic3_proves_property() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "pack_and_ship".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -18966,6 +19169,7 @@ fn multi_apply_step_scoping_no_intermediate_collision() {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "a".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -19002,6 +19206,7 @@ fn multi_apply_step_scoping_no_intermediate_collision() {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "b".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -19038,6 +19243,7 @@ fn multi_apply_step_scoping_no_intermediate_collision() {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "c".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -19086,6 +19292,7 @@ fn multi_apply_step_scoping_no_intermediate_collision() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_f".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -19105,6 +19312,7 @@ fn multi_apply_step_scoping_no_intermediate_collision() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "ab".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -19143,6 +19351,7 @@ fn multi_apply_step_scoping_no_intermediate_collision() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "bc".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -19300,6 +19509,7 @@ fn multi_apply_active_flag_preserved_in_chain() {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "pack".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -19336,6 +19546,7 @@ fn multi_apply_active_flag_preserved_in_chain() {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "ship".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -19384,6 +19595,7 @@ fn multi_apply_active_flag_preserved_in_chain() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_f".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -19402,6 +19614,7 @@ fn multi_apply_active_flag_preserved_in_chain() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "pack_and_ship".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -19614,6 +19827,7 @@ fn multi_apply_second_apply_args_depend_on_first_update() {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "prepare".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -19661,6 +19875,7 @@ fn multi_apply_second_apply_args_depend_on_first_update() {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "finalize".to_owned(),
                 refs: vec![],
                 params: vec![IRTransParam {
@@ -19737,6 +19952,7 @@ fn multi_apply_second_apply_args_depend_on_first_update() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_f".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -19755,6 +19971,7 @@ fn multi_apply_second_apply_args_depend_on_first_update() {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "prep_and_finalize".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -20042,6 +20259,7 @@ fn multi_apply_forall_scene_checks_final_state() {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "pack".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -20078,6 +20296,7 @@ fn multi_apply_forall_scene_checks_final_state() {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "ship".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -20125,6 +20344,7 @@ fn multi_apply_forall_scene_checks_final_state() {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "pack_all_and_ship".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -23275,6 +23495,7 @@ fn verify_all_with_cvc5_sygus_opt_in_keeps_recursive_cross_calls_as_boundary() {
     ir.systems[0].actions[1] = IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "relay_inc".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -23288,6 +23509,7 @@ fn verify_all_with_cvc5_sygus_opt_in_keeps_recursive_cross_calls_as_boundary() {
     ir.systems[1].actions[0] = IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
+        param_domains: Vec::new(),
         name: "relay_back".to_owned(),
         params: vec![],
         guard: bool_lit(true),
@@ -23716,6 +23938,7 @@ fn make_multi_system_duplicate_field_counterexample_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "finish_left".to_owned(),
             params: vec![],
             guard: IRExpr::BinOp {
@@ -23792,6 +24015,7 @@ fn make_multi_system_duplicate_field_counterexample_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "hold_right".to_owned(),
             params: vec![],
             guard: IRExpr::BinOp {
@@ -23921,6 +24145,7 @@ fn make_explicit_pooled_let_crosscall_counterexample_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "set_done".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -23956,6 +24181,7 @@ fn make_explicit_pooled_let_crosscall_counterexample_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_flag".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -23973,6 +24199,7 @@ fn make_explicit_pooled_let_crosscall_counterexample_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_set".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -24027,6 +24254,7 @@ fn make_explicit_pooled_let_crosscall_counterexample_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -24140,6 +24368,7 @@ fn make_explicit_pooled_match_crosscall_counterexample_ir() -> IRProgram {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "set_done".to_owned(),
             refs: vec![],
             params: vec![IRTransParam {
@@ -24175,6 +24404,7 @@ fn make_explicit_pooled_match_crosscall_counterexample_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_flag".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -24192,6 +24422,7 @@ fn make_explicit_pooled_match_crosscall_counterexample_ir() -> IRProgram {
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_match".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -24277,6 +24508,7 @@ fn make_explicit_pooled_match_crosscall_counterexample_ir() -> IRProgram {
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "decide".to_owned(),
             params: vec![],
             guard: IRExpr::Lit {
@@ -24384,6 +24616,7 @@ fn make_explicit_pooled_let_crosscall_into_crosscall_arg_counterexample_ir() -> 
         actions: vec![IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "set_flag".to_owned(),
             params: vec![IRTransParam {
                 name: "value".to_owned(),
@@ -24433,6 +24666,7 @@ fn make_explicit_pooled_let_crosscall_into_crosscall_arg_counterexample_ir() -> 
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "create_flag".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -24450,6 +24684,7 @@ fn make_explicit_pooled_let_crosscall_into_crosscall_arg_counterexample_ir() -> 
             IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "relay_set".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {

@@ -974,6 +974,7 @@ mod tests {
             process_body: None,
             body_kind: abide_ir::ir::types::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: name.to_owned(),
             refs: vec![],
             params: vec![],
@@ -1110,6 +1111,7 @@ mod tests {
             actions: vec![IRSystemAction {
                 body_kind: abide_ir::ir::types::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "submit_order".to_owned(),
                 params: vec![],
                 guard: IRExpr::Lit {
@@ -1224,6 +1226,7 @@ mod tests {
                 process_body: None,
                 body_kind: abide_ir::ir::types::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "activate".to_owned(),
                 refs: vec![],
                 params: vec![],
@@ -1272,6 +1275,7 @@ mod tests {
             actions: vec![IRSystemAction {
                 body_kind: abide_ir::ir::types::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "start".to_owned(),
                 params: vec![],
                 guard: IRExpr::BinOp {
@@ -1923,6 +1927,7 @@ mod tests {
                 process_body: None,
                 body_kind: abide_ir::ir::types::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "arm".to_owned(),
                 refs: vec![],
                 params: vec![],

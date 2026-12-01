@@ -30,9 +30,7 @@ pub fn try_encode_action(
     step: usize,
     params: &HashMap<String, SmtValue>,
 ) -> Result<Bool, String> {
-    action
-        .body_kind
-        .require_atomic(!action.preconditions.is_empty())?;
+    action.body_kind.require_atomic_body()?;
     // Symbolic relations neither check nor assume operation postconditions.
     if action.postcondition.is_some() {
         return Err(crate::messages::OPERATION_POSTCONDITION_UNCHECKED.to_owned());
@@ -71,6 +69,15 @@ pub fn try_encode_action(
         store_param_types: &empty_ept,
     };
 
+    // Entity actions are invoked by operations: domains, then requires.
+    crate::verify::call_domains::record_operation_contract(
+        &format!("{}::{}", entity.name, action.name),
+        true,
+        &action.param_domains,
+        &action.preconditions,
+        Vec::new(),
+        |expr| try_encode_slot_expr(&ctx, expr, step)?.to_bool(),
+    )?;
     let mut conjuncts = Vec::new();
 
     // Guard: encode the requires clause for this slot at this step
@@ -208,13 +215,19 @@ pub fn try_encode_action_with_vars(
     vctx: &VerifyContext,
     params: &HashMap<String, SmtValue>,
 ) -> Result<Bool, String> {
-    action
-        .body_kind
-        .require_atomic(!action.preconditions.is_empty())?;
+    action.body_kind.require_atomic_body()?;
     // Symbolic relations neither check nor assume operation postconditions.
     if action.postcondition.is_some() {
         return Err(crate::messages::OPERATION_POSTCONDITION_UNCHECKED.to_owned());
     }
+    crate::verify::call_domains::record_operation_contract(
+        &format!("{}::{}", entity.name, action.name),
+        true,
+        &action.param_domains,
+        &action.preconditions,
+        Vec::new(),
+        |expr| try_eval_expr_with_vars(expr, entity, read_vars, vctx, params)?.to_bool(),
+    )?;
     // Build a context that resolves field names from read_vars
     let mut conjuncts = Vec::new();
 

@@ -32,6 +32,53 @@ mod extern_parameter_tests {
         );
     }
 
+    /// abide-qhln: a callee's plain system-field write is an effect of the
+    /// calling root, never a frame that makes the root silently disappear.
+    #[test]
+    fn nested_system_writes_belong_to_the_calling_root_transition() {
+        let ir = crate::verify::tests::lower_source_file(
+            "nested_writes.ab",
+            "system Wallet { balance: int = 100; frozen: int = 7; command decline() = { balance' = balance - 1; } } \
+             system Client { command attempt(k: int) = { Wallet::decline(); } }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let pool = create_slot_pool_with_systems(&ir.entities, &HashMap::new(), 1, &ir.systems)
+            .expect("valid test encoding")
+            .with_scheduled_systems(&["Client".to_owned()]);
+        let assumptions = crate::ir::types::IRAssumptionSet::default_for_verify();
+        let relation = crate::verify::harness::try_transition_constraints(
+            &pool,
+            &vctx,
+            &ir.entities,
+            &ir.systems,
+            0,
+            &assumptions,
+        )
+        .expect("transition relation");
+        let field = |name: &str, step| pool.system_field_at("Wallet", name, step).unwrap().clone();
+        let solver = AbideSolver::new();
+        solver.assert(&relation);
+        solver.assert(&smt::smt_eq(&field("balance", 0), &smt::int_val(100)).unwrap());
+        solver.push();
+        solver.assert(&smt::smt_eq(&field("balance", 1), &smt::int_val(99)).unwrap());
+        assert_eq!(
+            solver.check(),
+            SatResult::Sat,
+            "the nested write must be reachable"
+        );
+        solver.pop();
+        // Untouched callee fields keep their frame (no havoc).
+        solver.assert(&smt::smt_eq(&field("frozen", 0), &smt::int_val(7)).unwrap());
+        solver.assert(&smt::bool_not(
+            &smt::smt_eq(&field("frozen", 1), &smt::int_val(7)).unwrap(),
+        ));
+        assert_eq!(
+            solver.check(),
+            SatResult::Unsat,
+            "untouched fields stay framed"
+        );
+    }
+
     #[test]
     fn mixed_enabledness_checks_all_stages_at_the_requested_state() {
         let base = include_str!("../../../../tests/fixtures/adversarial/mixed_entity_updates.ab");
@@ -524,9 +571,7 @@ pub(crate) fn try_encode_step_inner(
     step: usize,
     options: StepEncodingOptions,
 ) -> Result<(Bool, HashSet<(String, usize)>), String> {
-    event
-        .body_kind
-        .require_atomic(!event.preconditions.is_empty())?;
+    event.body_kind.require_atomic_body()?;
     let ctx = StepEncodingCtx {
         pool,
         vctx,
@@ -566,9 +611,7 @@ pub(crate) fn try_encode_step_inner_legacy(
     event: &IRSystemAction,
     override_params: Option<HashMap<String, SmtValue>>,
 ) -> Result<(Bool, HashSet<(String, usize)>), String> {
-    event
-        .body_kind
-        .require_atomic(!event.preconditions.is_empty())?;
+    event.body_kind.require_atomic_body()?;
     validate_legacy_step_context(ctx)?;
     let scope = step_scope_metadata(ctx.all_systems, event);
     let mut state = LegacyStepState::new(event, override_params, ctx.step, &scope);
@@ -687,21 +730,15 @@ struct LegacyBoundApply<'a> {
 fn validate_legacy_step_context(ctx: &StepEncodingCtx<'_>) -> Result<(), String> {
     for entity in ctx.entities {
         for action in &entity.transitions {
-            action
-                .body_kind
-                .require_atomic(!action.preconditions.is_empty())?;
+            action.body_kind.require_atomic_body()?;
         }
     }
     for system in ctx.all_systems {
         for action in &system.actions {
-            action
-                .body_kind
-                .require_atomic(!action.preconditions.is_empty())?;
+            action.body_kind.require_atomic_body()?;
         }
         for command in &system.commands {
-            command
-                .body_kind
-                .require_atomic(!command.preconditions.is_empty())?;
+            command.body_kind.require_atomic_body()?;
         }
     }
     if ctx.depth > 10 {
@@ -2069,9 +2106,7 @@ pub(super) fn try_encode_step_inner_branching(
     event: &IRSystemAction,
     override_params: Option<HashMap<String, SmtValue>>,
 ) -> Result<(Bool, HashSet<(String, usize)>), String> {
-    event
-        .body_kind
-        .require_atomic(!event.preconditions.is_empty())?;
+    event.body_kind.require_atomic_body()?;
     let branches = try_encode_step_branches_dispatch(ctx, event, override_params)?;
     let all_touched: HashSet<(String, usize)> = branches
         .iter()
@@ -2110,9 +2145,7 @@ pub(super) fn try_encode_step_branches_dispatch(
     event: &IRSystemAction,
     override_params: Option<HashMap<String, SmtValue>>,
 ) -> Result<Vec<MacroBranch>, String> {
-    event
-        .body_kind
-        .require_atomic(!event.preconditions.is_empty())?;
+    event.body_kind.require_atomic_body()?;
     validate_legacy_step_context(ctx)?;
     if ctx.depth == 0 {
         super::extern_calls::validate_extern_calls(
@@ -2224,11 +2257,33 @@ pub(in crate::verify::harness) fn event_fire_precondition_formula(
         let refs: Vec<&Bool> = parts.iter().collect();
         return Ok(smt::bool_and(&refs));
     }
-    let guard = if scope.owning_system_name.is_empty() {
+    parts.push(encode_event_predicate(
+        pool,
+        vctx,
+        &event.guard,
+        step,
+        step_params,
+        scope,
+    )?);
+    let refs: Vec<&Bool> = parts.iter().collect();
+    Ok(smt::bool_and(&refs))
+}
+
+/// Encode a header predicate (guard, domain or requirement) of an event in
+/// the same scope as its guard.
+fn encode_event_predicate(
+    pool: &SlotPool,
+    vctx: &VerifyContext,
+    expr: &IRExpr,
+    step: usize,
+    step_params: &HashMap<String, SmtValue>,
+    scope: &StepScopeMetadata,
+) -> Result<Bool, String> {
+    if scope.owning_system_name.is_empty() {
         try_encode_guard_expr(
             pool,
             vctx,
-            &event.guard,
+            expr,
             step_params,
             &scope.store_param_types,
             step,
@@ -2237,7 +2292,7 @@ pub(in crate::verify::harness) fn event_fire_precondition_formula(
         try_encode_guard_expr_for_system(
             pool,
             vctx,
-            &event.guard,
+            expr,
             step,
             SystemGuardScope {
                 step_params,
@@ -2246,10 +2301,25 @@ pub(in crate::verify::harness) fn event_fire_precondition_formula(
                 store_param_types: &scope.store_param_types,
             },
         )
-    }?;
-    parts.push(guard);
-    let refs: Vec<&Bool> = parts.iter().collect();
-    Ok(smt::bool_and(&refs))
+    }
+}
+
+/// Record `event`'s caller contract at the current reached prefix (before its
+/// guard is consulted). `nested` invocations must also establish its domains.
+pub(in crate::verify::harness) fn record_event_call_obligations(
+    ctx: &StepEncodingCtx<'_>,
+    event: &IRSystemAction,
+    step_params: &HashMap<String, SmtValue>,
+    scope: &StepScopeMetadata,
+) -> Result<(), String> {
+    crate::verify::call_domains::record_operation_contract(
+        &format!("{}::{}", scope.owning_system_name, event.name),
+        ctx.depth > 0,
+        &event.param_domains,
+        &event.preconditions,
+        step_param_domain_constraints(&event.params, step_params, ctx.vctx),
+        |expr| encode_event_predicate(ctx.pool, ctx.vctx, expr, ctx.step, step_params, scope),
+    )
 }
 
 fn attach_macro_return_values(

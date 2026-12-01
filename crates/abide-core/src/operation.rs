@@ -12,6 +12,12 @@ pub enum OperationBodyKind {
 impl OperationBodyKind {
     /// Admission for consumers that implement atomic relations only and do not
     /// yet check operation caller contracts. Never treat a contract as a guard.
+    /// An atomic route that records caller contracts as reached-prefix
+    /// obligations (and therefore never filters them into enabledness).
+    pub fn require_atomic_body(self) -> Result<(), String> {
+        self.require_atomic(false)
+    }
+
     pub fn require_atomic(self, has_caller_contracts: bool) -> Result<(), String> {
         if self == Self::Process {
             return Err(

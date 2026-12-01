@@ -4494,7 +4494,8 @@ status: TicketStatus = @Open;
         for (source, expected) in [
             ("system S { value: int = 0; command tick() when value < 2 = { value' = value + 1; } }", None),
             ("system S { command tick() {} }", Some("process")),
-            ("system S { command tick() requires false = {} }", Some("caller contracts")),
+            ("system S { command tick() requires false = {} }", None),
+            ("interface I { command tick() requires false; }", Some("caller contracts")),
             ("system S { value: int = 0 command tick() = {} }", Some("`;`")),
             ("fn answer(): int { 7; }", Some("type")),
         ] {

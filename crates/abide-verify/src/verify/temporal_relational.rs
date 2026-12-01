@@ -1545,6 +1545,7 @@ mod tests {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "pay".to_owned(),
                 refs: Vec::new(),
                 params: Vec::new(),
@@ -1572,6 +1573,7 @@ mod tests {
                 IRSystemAction {
                     body_kind: abide_core::operation::OperationBodyKind::Atomic,
                     preconditions: Vec::new(),
+                    param_domains: Vec::new(),
                     name: "open".to_owned(),
                     params: Vec::new(),
                     guard: bool_expr(true),
@@ -1588,6 +1590,7 @@ mod tests {
                 IRSystemAction {
                     body_kind: abide_core::operation::OperationBodyKind::Atomic,
                     preconditions: Vec::new(),
+                    param_domains: Vec::new(),
                     name: "pay".to_owned(),
                     params: Vec::new(),
                     guard: bool_expr(true),
@@ -2052,6 +2055,7 @@ mod tests {
                 process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "capture".to_owned(),
                 refs: Vec::new(),
                 params: Vec::new(),
@@ -2088,6 +2092,7 @@ mod tests {
             actions: vec![IRSystemAction {
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
+                param_domains: Vec::new(),
                 name: "settle".to_owned(),
                 params: Vec::new(),
                 guard: bool_expr(true),

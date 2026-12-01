@@ -445,7 +445,8 @@ impl<'a> ExplicitModel<'a> {
         initial_witness: Option<&op::State>,
     ) -> Result<Option<(Self, Vec<ExplicitState>)>, String> {
         let system = obligation.system();
-        system.ir.require_atomic_operations()?;
+        // Verify dispatch discharges caller contracts before this route runs.
+        system.ir.require_atomic_operation_bodies()?;
         let defs = defenv::DefEnv::from_ir(system.ir);
 
         let mut system_fields = Vec::new();
@@ -10033,6 +10034,7 @@ verify safety [depth: 3] {
         Box::leak(Box::new(IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: name.to_owned(),
             params,
             guard: bool_lit(true),
@@ -10978,6 +10980,7 @@ system Pair {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "close".to_owned(),
             refs: vec![],
             params: vec![],
@@ -11245,6 +11248,7 @@ system Pair {
         let record_step = Box::leak(Box::new(IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "record".to_owned(),
             params: vec![IRTransParam {
                 name: "flag".to_owned(),
@@ -11388,6 +11392,7 @@ system Pair {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "close".to_owned(),
             refs: vec![],
             params: vec![],
@@ -11507,6 +11512,7 @@ system Pair {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "mirror".to_owned(),
             refs: vec![IRTransRef {
                 name: "other".to_owned(),
@@ -11657,6 +11663,7 @@ system Pair {
             process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "close".to_owned(),
             refs: vec![],
             params: vec![],
@@ -11678,6 +11685,7 @@ system Pair {
         let pick_open: &'static IRSystemAction = Box::leak(Box::new(IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
+            param_domains: Vec::new(),
             name: "pick_open".to_owned(),
             params: vec![],
             guard: bool_lit(true),

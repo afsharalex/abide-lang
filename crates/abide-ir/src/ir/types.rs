@@ -1105,6 +1105,11 @@ pub struct IRTransition {
     pub body_kind: abide_core::operation::OperationBodyKind,
     /// Caller obligations, never part of enabledness.
     pub preconditions: Vec<IRExpr>,
+    /// Declared parameter-domain predicates (refinements), checked before
+    /// `preconditions` at every call. Root admission treats them as the
+    /// environment's input domain; nested calls must establish them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_domains: Vec<IRExpr>,
     pub name: std::string::String,
     pub refs: Vec<IRTransRef>,
     pub params: Vec<IRTransParam>,
@@ -1359,6 +1364,11 @@ pub struct IRSystemAction {
     pub body_kind: abide_core::operation::OperationBodyKind,
     /// Caller obligations, never part of enabledness.
     pub preconditions: Vec<IRExpr>,
+    /// Declared parameter-domain predicates (refinements), checked before
+    /// `preconditions` at every call. Root admission treats them as the
+    /// environment's input domain; nested calls must establish them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_domains: Vec<IRExpr>,
     pub name: std::string::String,
     pub params: Vec<IRTransParam>,
     pub guard: IRExpr,
@@ -1964,6 +1974,18 @@ impl IRProgram {
     /// Check operation metadata before entering a route implementing only the
     /// established atomic fragment. This also protects direct IR consumers.
     pub fn require_atomic_operations(&self) -> Result<(), std::string::String> {
+        self.require_atomic_fragment(false)
+    }
+
+    /// As [`Self::require_atomic_operations`], for a route that records caller
+    /// contracts of defined operations as reached-prefix obligations. Contracts
+    /// with no body to record them from (interfaces, bodyless commands) remain
+    /// unsupported.
+    pub fn require_atomic_operation_bodies(&self) -> Result<(), std::string::String> {
+        self.require_atomic_fragment(true)
+    }
+
+    fn require_atomic_fragment(&self, contracts_checked: bool) -> Result<(), std::string::String> {
         for entity in &self.entities {
             for action in &entity.transitions {
                 if action.process_body.is_some() {
@@ -1971,25 +1993,24 @@ impl IRProgram {
                 }
                 action
                     .body_kind
-                    .require_atomic(!action.preconditions.is_empty())?;
+                    .require_atomic(!contracts_checked && !action.preconditions.is_empty())?;
             }
         }
         for system in &self.systems {
             for action in &system.actions {
                 action
                     .body_kind
-                    .require_atomic(!action.preconditions.is_empty())?;
+                    .require_atomic(!contracts_checked && !action.preconditions.is_empty())?;
             }
             for command in &system.commands {
-                command
-                    .body_kind
-                    .require_atomic(!command.preconditions.is_empty())?;
-                if !command.guards.is_empty()
-                    && !system
-                        .actions
-                        .iter()
-                        .any(|action| action.name == command.name)
-                {
+                let defined = system
+                    .actions
+                    .iter()
+                    .any(|action| action.name == command.name);
+                command.body_kind.require_atomic(
+                    !(contracts_checked && defined) && !command.preconditions.is_empty(),
+                )?;
+                if !command.guards.is_empty() && !defined {
                     return Err(
                         "guards on bodyless commands are not supported by this route".to_owned(),
                     );
