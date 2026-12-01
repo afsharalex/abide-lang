@@ -891,6 +891,101 @@
       "binary": "abide-verify",
       "name": "verify::explicit::process::tests::command_postcondition_helpers_are_expanded_like_requires",
       "purpose": "Command ensures helpers are expanded in the process model"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "a_nested_atomic_fault_belongs_only_to_the_alternative_that_made_the_call",
+      "purpose": "Nested atomic precondition fault is attributed only to its own alternative; sibling completes, alt 2 absent, cap 1 Incomplete, cap 2 replayable Violation"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "an_all_safe_nested_atomic_choice_completes_each_arm_with_its_own_update",
+      "purpose": "All-safe nested atomic choice: each arm completes with its own update, alt 2 absent, cap 1 Incomplete, cap 2 Exhausted"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "a_process_resume_selects_the_nested_atomic_alternative_and_keeps_earlier_writes",
+      "purpose": "Process Resume selects the nested atomic alternative; earlier writes stay in the prefix and the failing call publishes nothing"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "a_depth_blocked_entity_call_discloses_call_depth_before_its_argument",
+      "purpose": "Entity and system nested process calls beyond call depth disclose CallDepth before evaluating arguments"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "an_eligible_entity_call_evaluates_its_argument_at_admission",
+      "purpose": "Eligible entity call evaluates its argument at admission (helper failure Unsupported; valid argument updates the receiver)"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "an_out_of_capacity_root_reference_is_an_input_error_at_the_root",
+      "purpose": "Out-of-capacity root references (also nested in tuples), wrong entity and shape are Input before exploration and at the supplied decision"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "an_in_range_reference_is_checked_for_activity_at_admission",
+      "purpose": "In-range inactive direct reference faults at admission; active direct and composite references complete with their arguments"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::a_sibling_alternative_fault_never_escapes_before_selection",
+      "purpose": "Atomic and process-frame alternatives keep their own failures through selection"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::entity_process_call_depth_is_checked_before_argument_evaluation",
+      "purpose": "Entity process call depth is checked before argument evaluation"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::root_references_are_validated_against_the_modeled_capacity",
+      "purpose": "Root references are validated against modeled capacity, including composites"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "a_root_atomic_admission_fault_is_alternative_zero_only",
+      "purpose": "Root atomic requires-false faults only at alternative 0; higher indices absent; satisfied deterministic body completes once; false when with failed requires faults, with satisfied requires is disabled"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "a_called_atomic_admission_fault_is_alternative_zero_only_and_keeps_earlier_writes",
+      "purpose": "Atomic admission fault called from a process Resume is alternative 0 only, keeps earlier writes and publishes no callee"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "a_receiver_atomic_admission_fault_is_alternative_zero_only",
+      "purpose": "Entity receiver atomic admission fault is alternative 0 only; satisfied receiver action completes"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::an_atomic_admission_failure_is_the_single_selectable_outcome",
+      "purpose": "Atomic admission failure is the single selectable outcome; branching bodies keep higher-index successes"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "an_unresolved_admission_leaves_every_atomic_index_unsupported",
+      "purpose": "Unevaluable admission is Unsupported at every atomic index; requires-true twin completes both outcomes and index 2 is absent"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "an_unresolved_nested_branch_never_lends_its_index_to_a_later_sibling_fault",
+      "purpose": "Unresolved nested branch makes indices 0-2 Unsupported; twin gives outcomes 1,2 then fail() fault at 2 and absence at 3"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "a_known_alternative_before_an_unresolved_branch_stays_selectable",
+      "purpose": "Known alternative before an unresolved branch completes; later indices Unsupported; explorer stops at index 1"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "a_process_resume_keeps_the_known_prefix_and_its_writes_before_an_unresolved_branch",
+      "purpose": "Process Resume: known prefix completes; unresolved indices Unsupported keep earlier writes and publish no callee"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::an_unresolved_branch_hides_every_later_index_but_not_a_known_prefix",
+      "purpose": "Selection: unresolved branch hides later indices but not a known prefix; fully known lists keep exact positions"
     }
   ]
 }

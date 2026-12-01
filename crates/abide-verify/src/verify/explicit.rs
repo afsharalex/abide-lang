@@ -4435,6 +4435,46 @@ fn entity_spec_for_binding_or_value_local<'a>(
     .and_then(|entity_index| entity_specs.get(entity_index))
 }
 
+/// One alternative of an operational action: the successor it reaches, or
+/// the error raised while computing that alternative. Once evaluation has
+/// branched, a failure belongs to the alternative that raised it, so a caller
+/// selecting one alternative never inherits a sibling's fault.
+type ExplicitBranch<T = ExplicitActionState> = Result<T, ExplicitError>;
+/// The alternatives of an action, in their stable order. The outer error is a
+/// failure before the action branched; it is common to every alternative.
+type ExplicitBranches<T = ExplicitActionState> = Result<Vec<ExplicitBranch<T>>, ExplicitError>;
+
+/// Append the alternatives computed inside one branch. A failure before they
+/// branched becomes a single failing alternative at this position.
+fn push_branches<T>(out: &mut Vec<ExplicitBranch<T>>, branches: ExplicitBranches<T>) {
+    match branches {
+        Ok(branches) => out.extend(branches),
+        Err(error) => out.push(Err(error)),
+    }
+}
+
+/// Prefix each successful alternative's evidence with `prefix`.
+fn prefixed_branches(
+    prefix: &ExplicitActionEvidence,
+    branches: ExplicitBranches,
+) -> ExplicitBranches {
+    branches.map(|branches| {
+        branches
+            .into_iter()
+            .map(|branch| {
+                branch.map(|(next, locals, mut later)| {
+                    let mut choices = prefix.clone();
+                    choices.append(&mut later);
+                    (next, locals, choices)
+                })
+            })
+            .collect()
+    })
+}
+
+/// Every successor of `actions`, or the first failing alternative in order.
+/// Routes that need all alternatives (system verification, atomic callees
+/// inside a single branch) keep this all-or-nothing view.
 fn execute_actions(
     model: &ExplicitModel<'_>,
     state: ExplicitState,
@@ -4443,12 +4483,33 @@ fn execute_actions(
     value_locals: &HashMap<String, ExplicitValue>,
     slot_locals: &HashMap<String, ExplicitSlotBinding>,
 ) -> Result<Vec<ExplicitActionState>, ExplicitError> {
+    execute_actions_branches(
+        model,
+        state,
+        current_system,
+        actions,
+        value_locals,
+        slot_locals,
+    )?
+    .into_iter()
+    .collect()
+}
+
+/// The alternatives of `actions`, each with its own successor or failure.
+fn execute_actions_branches(
+    model: &ExplicitModel<'_>,
+    state: ExplicitState,
+    current_system: &str,
+    actions: &[IRAction],
+    value_locals: &HashMap<String, ExplicitValue>,
+    slot_locals: &HashMap<String, ExplicitSlotBinding>,
+) -> ExplicitBranches {
     if actions.is_empty() {
-        return Ok(vec![(
+        return Ok(vec![Ok((
             state,
             value_locals.clone(),
             ExplicitActionEvidence::default(),
-        )]);
+        ))]);
     }
     if let Some(receiver) = actions[0].atomic_update_receiver() {
         let count = actions
@@ -4476,7 +4537,7 @@ fn execute_actions(
         let Some(next) = next else {
             return Ok(Vec::new());
         };
-        return execute_actions(
+        return execute_actions_branches(
             model,
             next,
             current_system,
@@ -4486,7 +4547,7 @@ fn execute_actions(
         );
     }
     let mut out = Vec::new();
-    for (next_state, next_locals, choices) in execute_action(
+    for branch in execute_action(
         model,
         state,
         current_system,
@@ -4494,18 +4555,22 @@ fn execute_actions(
         value_locals,
         slot_locals,
     )? {
-        for (later_state, later_locals, mut later_choices) in execute_actions(
+        let (next_state, next_locals, choices) = match branch {
+            Ok(branch) => branch,
+            Err(error) => {
+                out.push(Err(error));
+                continue;
+            }
+        };
+        let later = execute_actions_branches(
             model,
             next_state,
             current_system,
             &actions[1..],
             &next_locals,
             slot_locals,
-        )? {
-            let mut choices = choices.clone();
-            choices.append(&mut later_choices);
-            out.push((later_state, later_locals, choices.clone()));
-        }
+        );
+        push_branches(&mut out, prefixed_branches(&choices, later));
     }
     Ok(out)
 }
@@ -4819,7 +4884,7 @@ fn execute_action(
     action: &IRAction,
     value_locals: &HashMap<String, ExplicitValue>,
     slot_locals: &HashMap<String, ExplicitSlotBinding>,
-) -> Result<Vec<ExplicitActionState>, ExplicitError> {
+) -> ExplicitBranches {
     let local_ctx = ExplicitEvalCtx {
         state: &state,
         current_system: Some(current_system),
@@ -4834,7 +4899,7 @@ fn execute_action(
             if !IRAction::valid_update_group(ops) {
                 return Err("invalid atomic update group".into());
             }
-            execute_actions(model, state, current_system, ops, value_locals, slot_locals)
+            execute_actions_branches(model, state, current_system, ops, value_locals, slot_locals)
         }
 
         IRAction::ExprStmt {
@@ -4865,7 +4930,7 @@ fn execute_action(
                 )?;
                 locals.insert(binding.name.clone(), value);
             }
-            Ok(vec![(state, locals, ExplicitActionEvidence::default())])
+            Ok(vec![Ok((state, locals, ExplicitActionEvidence::default()))])
         }
         IRAction::ExprStmt {
             expr: IRExpr::VarDecl { name, ty, init, .. },
@@ -4882,7 +4947,7 @@ fn execute_action(
             check_operational_local_refinement(local_ctx, name, ty, &value)?;
             let mut locals = value_locals.clone();
             locals.insert(name.clone(), value);
-            Ok(vec![(state, locals, ExplicitActionEvidence::default())])
+            Ok(vec![Ok((state, locals, ExplicitActionEvidence::default()))])
         }
         IRAction::ExprStmt {
             expr: IRExpr::BinOp {
@@ -4907,7 +4972,7 @@ fn execute_action(
             check_operational_local_refinement(local_ctx, name, ty, &value)?;
             let mut locals = value_locals.clone();
             locals.insert(name.clone(), value);
-            Ok(vec![(state, locals, ExplicitActionEvidence::default())])
+            Ok(vec![Ok((state, locals, ExplicitActionEvidence::default()))])
         }
         IRAction::ExprStmt { expr } => {
             let mut next = state;
@@ -4920,11 +4985,11 @@ fn execute_action(
                 value_locals,
                 slot_locals,
             )?;
-            Ok(vec![(
+            Ok(vec![Ok((
                 next,
                 value_locals.clone(),
                 ExplicitActionEvidence::default(),
-            )])
+            ))])
         }
         IRAction::Create { entity, fields, .. } => {
             let Some(&entity_index) = model.entity_indices.get(entity) else {
@@ -4983,14 +5048,14 @@ fn execute_action(
                         active: true,
                         values,
                     };
-                    out.push((
+                    out.push(Ok((
                         next,
                         value_locals.clone(),
                         vec![op::Choice::Create {
                             created: op::EntitySlotRef::new(entity.clone(), slot),
                         }]
                         .into(),
-                    ));
+                    )));
                 }
             }
             Ok(out)
@@ -5013,7 +5078,8 @@ fn execute_action(
                 }
                 let mut nested_slots = slot_locals.clone();
                 nested_slots.insert(var.clone(), ExplicitSlotBinding { entity_index, slot });
-                if !eval_bool_with_locals(
+                // Each selectable slot is its own alternative.
+                match eval_bool_with_locals(
                     &state,
                     filter,
                     Some(current_system),
@@ -5021,24 +5087,32 @@ fn execute_action(
                     &model.entity_specs,
                     value_locals,
                     &nested_slots,
-                )? {
-                    continue;
+                ) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(error) => {
+                        out.push(Err(error.into()));
+                        continue;
+                    }
                 }
-                for (next, nested_locals, mut choices) in execute_actions(
-                    model,
-                    state.clone(),
-                    current_system,
-                    ops,
-                    value_locals,
-                    &nested_slots,
-                )? {
-                    let mut all_choices = ExplicitActionEvidence::from(vec![op::Choice::Choose {
-                        binder: var.clone(),
-                        selected: op::EntitySlotRef::new(entity.clone(), slot),
-                    }]);
-                    all_choices.append(&mut choices);
-                    out.push((next, nested_locals, all_choices));
-                }
+                let selected = ExplicitActionEvidence::from(vec![op::Choice::Choose {
+                    binder: var.clone(),
+                    selected: op::EntitySlotRef::new(entity.clone(), slot),
+                }]);
+                push_branches(
+                    &mut out,
+                    prefixed_branches(
+                        &selected,
+                        execute_actions_branches(
+                            model,
+                            state.clone(),
+                            current_system,
+                            ops,
+                            value_locals,
+                            &nested_slots,
+                        ),
+                    ),
+                );
             }
             Ok(out)
         }
@@ -5052,14 +5126,21 @@ fn execute_action(
                 .filter(|slot| state.entity_slots[entity_index][*slot].active)
                 .map(|slot| op::EntitySlotRef::new(entity.clone(), slot))
                 .collect::<Vec<_>>();
-            let mut frontier = vec![(
+            let mut frontier: Vec<ExplicitBranch> = vec![Ok((
                 state,
                 value_locals.clone(),
                 ExplicitActionEvidence::default(),
-            )];
+            ))];
             for selected in &iterated {
                 let mut next_frontier = Vec::new();
-                for (frontier_state, frontier_locals, frontier_choices) in frontier {
+                for branch in frontier {
+                    let (frontier_state, frontier_locals, frontier_choices) = match branch {
+                        Ok(branch) => branch,
+                        Err(error) => {
+                            next_frontier.push(Err(error));
+                            continue;
+                        }
+                    };
                     let mut nested_slots = slot_locals.clone();
                     nested_slots.insert(
                         var.clone(),
@@ -5068,65 +5149,61 @@ fn execute_action(
                             slot: selected.slot(),
                         },
                     );
-                    for (next, nested_locals, mut choices) in execute_actions(
-                        model,
-                        frontier_state,
-                        current_system,
-                        ops,
-                        &frontier_locals,
-                        &nested_slots,
-                    )? {
-                        let mut all_choices = frontier_choices.clone();
-                        all_choices.append(&mut choices);
-                        next_frontier.push((next, nested_locals, all_choices));
-                    }
+                    push_branches(
+                        &mut next_frontier,
+                        prefixed_branches(
+                            &frontier_choices,
+                            execute_actions_branches(
+                                model,
+                                frontier_state,
+                                current_system,
+                                ops,
+                                &frontier_locals,
+                                &nested_slots,
+                            ),
+                        ),
+                    );
                 }
                 frontier = next_frontier;
                 if frontier.is_empty() {
                     return Ok(Vec::new());
                 }
             }
-            Ok(frontier
-                .into_iter()
-                .map(|(next, locals, mut choices)| {
-                    let mut all_choices = ExplicitActionEvidence::from(vec![op::Choice::ForAll {
-                        binder: var.clone(),
-                        iterated: iterated.clone(),
-                    }]);
-                    all_choices.append(&mut choices);
-                    (next, locals, all_choices)
-                })
-                .collect())
+            let iterated = ExplicitActionEvidence::from(vec![op::Choice::ForAll {
+                binder: var.clone(),
+                iterated,
+            }]);
+            prefixed_branches(&iterated, Ok(frontier))
         }
         IRAction::LetCrossCall {
             name,
             system,
             command,
             args,
-        } => {
-            let mut out = Vec::new();
-            for (next, result, choices) in execute_cross_call_like_result(
-                model,
-                state,
-                ExplicitCrossCall {
-                    system,
-                    command,
-                    refs: &[],
-                    args,
-                    caller_system: Some(current_system),
-                },
-                value_locals,
-                slot_locals,
-            )? {
-                let Some(result) = result else {
-                    return Err("unsupported LetCrossCall in explicit-state fragment".into());
-                };
-                let mut locals = value_locals.clone();
-                locals.insert(name.clone(), result);
-                out.push((next, locals, choices));
-            }
-            Ok(out)
-        }
+        } => Ok(execute_cross_call_like_result(
+            model,
+            state,
+            ExplicitCrossCall {
+                system,
+                command,
+                refs: &[],
+                args,
+                caller_system: Some(current_system),
+            },
+            value_locals,
+            slot_locals,
+        )?
+        .into_iter()
+        .map(|branch| {
+            let (next, result, choices) = branch?;
+            let Some(result) = result else {
+                return Err("unsupported LetCrossCall in explicit-state fragment".into());
+            };
+            let mut locals = value_locals.clone();
+            locals.insert(name.clone(), result);
+            Ok((next, locals, choices))
+        })
+        .collect()),
         IRAction::Apply {
             target,
             transition,
@@ -5176,146 +5253,156 @@ fn execute_action(
 
             let mut out = Vec::new();
             for (binding, choices) in target_bindings {
-                let spec = &model.entity_specs[binding.entity_index];
-                let Some(trans) = spec.transitions.get(transition) else {
-                    return Err(ExplicitError::from(format!(
-                        "unknown explicit-state transition `{}::{transition}`",
-                        spec.name
-                    )));
-                };
-                if args.len() != trans.params.len() || refs.len() != trans.refs.len() {
-                    return Err("unsupported apply in explicit-state fragment".into());
-                }
-                let mut transition_slot_locals = slot_locals.clone();
-                for (ref_name, decl) in refs.iter().zip(&trans.refs) {
-                    let Some(ref_binding) = slot_locals.get(ref_name) else {
-                        let Some(ExplicitValue::SlotRef(selected)) = value_locals.get(ref_name)
-                        else {
-                            return Err("unsupported apply in explicit-state fragment".into());
+                // Each receiver binding is its own alternative.
+                let fired = (|| -> Result<Option<ExplicitActionState>, ExplicitError> {
+                    let spec = &model.entity_specs[binding.entity_index];
+                    let Some(trans) = spec.transitions.get(transition) else {
+                        return Err(ExplicitError::from(format!(
+                            "unknown explicit-state transition `{}::{transition}`",
+                            spec.name
+                        )));
+                    };
+                    if args.len() != trans.params.len() || refs.len() != trans.refs.len() {
+                        return Err("unsupported apply in explicit-state fragment".into());
+                    }
+                    let mut transition_slot_locals = slot_locals.clone();
+                    for (ref_name, decl) in refs.iter().zip(&trans.refs) {
+                        let Some(ref_binding) = slot_locals.get(ref_name) else {
+                            let Some(ExplicitValue::SlotRef(selected)) = value_locals.get(ref_name)
+                            else {
+                                return Err("unsupported apply in explicit-state fragment".into());
+                            };
+                            let ref_binding =
+                                explicit_slot_binding_for_ref(&model.entity_specs, selected)?;
+                            if model.entity_specs[ref_binding.entity_index].name != decl.entity {
+                                return Err("unsupported apply in explicit-state fragment".into());
+                            }
+                            transition_slot_locals.insert(decl.name.clone(), ref_binding);
+                            continue;
                         };
-                        let ref_binding =
-                            explicit_slot_binding_for_ref(&model.entity_specs, selected)?;
                         if model.entity_specs[ref_binding.entity_index].name != decl.entity {
                             return Err("unsupported apply in explicit-state fragment".into());
                         }
-                        transition_slot_locals.insert(decl.name.clone(), ref_binding);
-                        continue;
-                    };
-                    if model.entity_specs[ref_binding.entity_index].name != decl.entity {
-                        return Err("unsupported apply in explicit-state fragment".into());
+                        transition_slot_locals.insert(decl.name.clone(), *ref_binding);
                     }
-                    transition_slot_locals.insert(decl.name.clone(), *ref_binding);
-                }
-                let transition_args = trans
-                    .params
-                    .iter()
-                    .zip(args.iter())
-                    .map(|(param, arg)| {
-                        Ok::<_, String>((
-                            param.name.clone(),
-                            eval_expr(
-                                &state,
-                                arg,
-                                Some(current_system),
-                                &model.system_field_indices,
-                                &model.entity_specs,
-                                value_locals,
-                                &transition_slot_locals,
-                            )?,
-                        ))
-                    })
-                    .collect::<Result<HashMap<_, _>, _>>()?;
-                let transition_locals = transition_value_locals(
-                    value_locals,
-                    state.entity_slots[binding.entity_index][binding.slot]
-                        .values
-                        .as_slice(),
-                    spec,
-                    &transition_args,
-                );
-                if !eval_bool_with_locals(
-                    &state,
-                    &trans.guard,
-                    Some(current_system),
-                    &model.system_field_indices,
-                    &model.entity_specs,
-                    &transition_locals,
-                    &transition_slot_locals,
-                )? {
-                    continue;
-                }
-                let mut next = state.clone();
-                let update_values = trans
-                    .updates
-                    .iter()
-                    .map(|update| {
-                        let index = *spec.field_indices.get(&update.field).ok_or_else(|| {
-                            format!("unknown explicit-state field `{}`", update.field)
-                        })?;
-                        let value = eval_expr(
-                            &next,
-                            &update.value,
-                            Some(current_system),
-                            &model.system_field_indices,
-                            &model.entity_specs,
-                            &transition_locals,
-                            &transition_slot_locals,
-                        )?;
-                        Ok::<_, String>((index, value))
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                if !fsm_updates_are_allowed(
-                    spec,
-                    next.entity_slots[binding.entity_index][binding.slot]
-                        .values
-                        .as_slice(),
-                    &update_values,
-                ) {
-                    continue;
-                }
-                for (index, value) in update_values {
-                    next.entity_slots[binding.entity_index][binding.slot].values[index] = value;
-                }
-                if let Some(postcondition) = &trans.postcondition {
-                    // Two-state: bare fields read admission (`state`), primed
-                    // fields read this action's completion (`next`).
-                    let (postcondition, primed) =
-                        super::postconditions::split_states(postcondition)?;
-                    let mut post_locals = transition_locals.clone();
-                    let completion = &next.entity_slots[binding.entity_index][binding.slot].values;
-                    for field in primed {
-                        let index = *spec
-                            .field_indices
-                            .get(&field)
-                            .ok_or_else(|| format!("unknown explicit-state field `{field}`"))?;
-                        post_locals.insert(
-                            super::postconditions::post_local(&field),
-                            completion[index].clone(),
-                        );
-                    }
+                    let transition_args = trans
+                        .params
+                        .iter()
+                        .zip(args.iter())
+                        .map(|(param, arg)| {
+                            Ok::<_, String>((
+                                param.name.clone(),
+                                eval_expr(
+                                    &state,
+                                    arg,
+                                    Some(current_system),
+                                    &model.system_field_indices,
+                                    &model.entity_specs,
+                                    value_locals,
+                                    &transition_slot_locals,
+                                )?,
+                            ))
+                        })
+                        .collect::<Result<HashMap<_, _>, _>>()?;
+                    let transition_locals = transition_value_locals(
+                        value_locals,
+                        state.entity_slots[binding.entity_index][binding.slot]
+                            .values
+                            .as_slice(),
+                        spec,
+                        &transition_args,
+                    );
                     if !eval_bool_with_locals(
                         &state,
-                        &postcondition,
+                        &trans.guard,
                         Some(current_system),
                         &model.system_field_indices,
                         &model.entity_specs,
-                        &post_locals,
+                        &transition_locals,
                         &transition_slot_locals,
                     )? {
-                        // A fired transition violating its postcondition is a
-                        // contract failure, never a filtered successor.
-                        return Err(ExplicitError::fault(
-                            ContractFault::Postcondition,
-                            format!(
-                                "{}: {}::{}",
-                                crate::messages::OPERATION_POSTCONDITION_FAILED,
-                                spec.name,
-                                trans.name
-                            ),
-                        ));
+                        return Ok(None);
                     }
+                    let mut next = state.clone();
+                    let update_values = trans
+                        .updates
+                        .iter()
+                        .map(|update| {
+                            let index =
+                                *spec.field_indices.get(&update.field).ok_or_else(|| {
+                                    format!("unknown explicit-state field `{}`", update.field)
+                                })?;
+                            let value = eval_expr(
+                                &next,
+                                &update.value,
+                                Some(current_system),
+                                &model.system_field_indices,
+                                &model.entity_specs,
+                                &transition_locals,
+                                &transition_slot_locals,
+                            )?;
+                            Ok::<_, String>((index, value))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    if !fsm_updates_are_allowed(
+                        spec,
+                        next.entity_slots[binding.entity_index][binding.slot]
+                            .values
+                            .as_slice(),
+                        &update_values,
+                    ) {
+                        return Ok(None);
+                    }
+                    for (index, value) in update_values {
+                        next.entity_slots[binding.entity_index][binding.slot].values[index] = value;
+                    }
+                    if let Some(postcondition) = &trans.postcondition {
+                        // Two-state: bare fields read admission (`state`), primed
+                        // fields read this action's completion (`next`).
+                        let (postcondition, primed) =
+                            super::postconditions::split_states(postcondition)?;
+                        let mut post_locals = transition_locals.clone();
+                        let completion =
+                            &next.entity_slots[binding.entity_index][binding.slot].values;
+                        for field in primed {
+                            let index = *spec
+                                .field_indices
+                                .get(&field)
+                                .ok_or_else(|| format!("unknown explicit-state field `{field}`"))?;
+                            post_locals.insert(
+                                super::postconditions::post_local(&field),
+                                completion[index].clone(),
+                            );
+                        }
+                        if !eval_bool_with_locals(
+                            &state,
+                            &postcondition,
+                            Some(current_system),
+                            &model.system_field_indices,
+                            &model.entity_specs,
+                            &post_locals,
+                            &transition_slot_locals,
+                        )? {
+                            // A fired transition violating its postcondition is a
+                            // contract failure, never a filtered successor.
+                            return Err(ExplicitError::fault(
+                                ContractFault::Postcondition,
+                                format!(
+                                    "{}: {}::{}",
+                                    crate::messages::OPERATION_POSTCONDITION_FAILED,
+                                    spec.name,
+                                    trans.name
+                                ),
+                            ));
+                        }
+                    }
+                    Ok(Some((next, value_locals.clone(), choices.into())))
+                })();
+                match fired {
+                    Ok(Some(successor)) => out.push(Ok(successor)),
+                    Ok(None) => {}
+                    Err(error) => out.push(Err(error)),
                 }
-                out.push((next, value_locals.clone(), choices.into()));
             }
             Ok(out)
         }
@@ -5343,14 +5430,18 @@ fn execute_action(
                     let Some(value) = value_locals.get(name) else {
                         return Err("unsupported match in explicit-state fragment".into());
                     };
-                    branches.push((state, value.clone(), ExplicitActionEvidence::default()));
+                    branches.push(Ok((
+                        state,
+                        value.clone(),
+                        ExplicitActionEvidence::default(),
+                    )));
                 }
                 crate::ir::types::IRActionMatchScrutinee::CrossCall {
                     system,
                     command,
                     args,
                 } => {
-                    for (next, result, choices) in execute_cross_call_like_result(
+                    for branch in execute_cross_call_like_result(
                         model,
                         state,
                         ExplicitCrossCall {
@@ -5363,15 +5454,25 @@ fn execute_action(
                         value_locals,
                         slot_locals,
                     )? {
-                        let Some(result) = result else {
-                            return Err("unsupported match in explicit-state fragment".into());
-                        };
-                        branches.push((next, result, choices));
+                        branches.push(branch.and_then(|(next, result, choices)| {
+                            let Some(result) = result else {
+                                return Err("unsupported match in explicit-state fragment".into());
+                            };
+                            Ok((next, result, choices))
+                        }));
                     }
                 }
             }
             let mut out = Vec::new();
-            for (branch_state, scrutinee_value, branch_choices) in branches {
+            for branch in branches {
+                let (branch_state, scrutinee_value, branch_choices) = match branch {
+                    Ok(branch) => branch,
+                    Err(error) => {
+                        out.push(Err(error));
+                        continue;
+                    }
+                };
+                // Each selectable arm is its own alternative.
                 for arm in arms {
                     if !pattern_matches(&scrutinee_value, &arm.pattern) {
                         continue;
@@ -5379,7 +5480,7 @@ fn execute_action(
                     let arm_value_locals =
                         pattern_value_locals(value_locals, &arm.pattern, &scrutinee_value);
                     if let Some(guard) = &arm.guard {
-                        if !eval_bool_with_locals(
+                        match eval_bool_with_locals(
                             &branch_state,
                             guard,
                             Some(current_system),
@@ -5387,23 +5488,42 @@ fn execute_action(
                             &model.entity_specs,
                             &arm_value_locals,
                             slot_locals,
-                        )? {
-                            continue;
+                        ) {
+                            Ok(true) => {}
+                            Ok(false) => continue,
+                            Err(error) => {
+                                out.push(Err(error.into()));
+                                continue;
+                            }
                         }
                     }
-                    for (next, mut locals, mut choices) in execute_actions(
-                        model,
-                        branch_state.clone(),
-                        current_system,
-                        &arm.body,
-                        &arm_value_locals,
-                        slot_locals,
-                    )? {
-                        restore_pattern_value_locals(value_locals, &arm.pattern, &mut locals);
-                        let mut all_choices = branch_choices.clone();
-                        all_choices.append(&mut choices);
-                        out.push((next, locals, all_choices));
-                    }
+                    let arm_branches = prefixed_branches(
+                        &branch_choices,
+                        execute_actions_branches(
+                            model,
+                            branch_state.clone(),
+                            current_system,
+                            &arm.body,
+                            &arm_value_locals,
+                            slot_locals,
+                        ),
+                    )
+                    .map(|branches| {
+                        branches
+                            .into_iter()
+                            .map(|branch| {
+                                branch.map(|(next, mut locals, choices)| {
+                                    restore_pattern_value_locals(
+                                        value_locals,
+                                        &arm.pattern,
+                                        &mut locals,
+                                    );
+                                    (next, locals, choices)
+                                })
+                            })
+                            .collect()
+                    });
+                    push_branches(&mut out, arm_branches);
                 }
             }
             Ok(out)
@@ -5417,11 +5537,11 @@ fn execute_cross_call_like(
     call: ExplicitCrossCall<'_>,
     value_locals: &HashMap<String, ExplicitValue>,
     slot_locals: &HashMap<String, ExplicitSlotBinding>,
-) -> Result<Vec<ExplicitActionState>, ExplicitError> {
+) -> ExplicitBranches {
     Ok(
         execute_cross_call_like_result(model, state, call, value_locals, slot_locals)?
             .into_iter()
-            .map(|(state, _, choices)| (state, value_locals.clone(), choices))
+            .map(|branch| branch.map(|(state, _, choices)| (state, value_locals.clone(), choices)))
             .collect(),
     )
 }
@@ -5484,7 +5604,7 @@ fn execute_cross_call_like_result(
     call: ExplicitCrossCall<'_>,
     value_locals: &HashMap<String, ExplicitValue>,
     slot_locals: &HashMap<String, ExplicitSlotBinding>,
-) -> Result<Vec<(ExplicitState, Option<ExplicitValue>, ExplicitActionEvidence)>, ExplicitError> {
+) -> ExplicitBranches<(ExplicitState, Option<ExplicitValue>, ExplicitActionEvidence)> {
     let system = call.system;
     let command = call.command;
     let refs = call.refs;
@@ -5501,150 +5621,176 @@ fn execute_cross_call_like_result(
         {
             return Err("unsupported cross-call in explicit-state fragment".into());
         }
-        let callee_bindings = callee
-            .step
-            .params
-            .iter()
-            .zip(args.iter())
-            .map(|(param, arg)| {
-                Ok::<_, String>((
-                    param.name.clone(),
-                    eval_expr(
-                        &state,
-                        arg,
-                        caller_system,
-                        &model.system_field_indices,
-                        &model.entity_specs,
-                        value_locals,
-                        slot_locals,
-                    )?,
-                ))
-            })
-            .collect::<Result<HashMap<_, _>, _>>()?;
-        for param in &callee.step.params {
-            check_argument_domain(
-                &param.name,
-                &param.ty,
-                &callee_bindings[&param.name],
-                &mut |predicate, value| {
-                    let mut bindings = callee_bindings.clone();
-                    bindings.insert("$".into(), value.clone());
-                    eval_bool_with_locals(
-                        &state,
-                        predicate,
-                        Some(&callee.system),
-                        &model.system_field_indices,
-                        &model.entity_specs,
-                        &bindings,
-                        &HashMap::new(),
-                    )
-                },
-            )?;
-        }
-        for requirement in &callee.step.preconditions {
+        // Each callee is its own alternative: an admission failure belongs
+        // to the callee that raised it.
+        let admitted = (|| -> Result<Option<HashMap<String, ExplicitValue>>, ExplicitError> {
+            let callee_bindings = callee
+                .step
+                .params
+                .iter()
+                .zip(args.iter())
+                .map(|(param, arg)| {
+                    Ok::<_, String>((
+                        param.name.clone(),
+                        eval_expr(
+                            &state,
+                            arg,
+                            caller_system,
+                            &model.system_field_indices,
+                            &model.entity_specs,
+                            value_locals,
+                            slot_locals,
+                        )?,
+                    ))
+                })
+                .collect::<Result<HashMap<_, _>, _>>()?;
+            for param in &callee.step.params {
+                check_argument_domain(
+                    &param.name,
+                    &param.ty,
+                    &callee_bindings[&param.name],
+                    &mut |predicate, value| {
+                        let mut bindings = callee_bindings.clone();
+                        bindings.insert("$".into(), value.clone());
+                        eval_bool_with_locals(
+                            &state,
+                            predicate,
+                            Some(&callee.system),
+                            &model.system_field_indices,
+                            &model.entity_specs,
+                            &bindings,
+                            &HashMap::new(),
+                        )
+                    },
+                )?;
+            }
+            for requirement in &callee.step.preconditions {
+                if !eval_bool_with_locals(
+                    &state,
+                    requirement,
+                    Some(&callee.system),
+                    &model.system_field_indices,
+                    &model.entity_specs,
+                    &callee_bindings,
+                    &HashMap::new(),
+                )? {
+                    return Err(ExplicitError::fault(
+                        ContractFault::Precondition,
+                        format!("operation precondition failed: {system}::{command}"),
+                    ));
+                }
+            }
             if !eval_bool_with_locals(
                 &state,
-                requirement,
+                &callee.step.guard,
                 Some(&callee.system),
                 &model.system_field_indices,
                 &model.entity_specs,
                 &callee_bindings,
                 &HashMap::new(),
             )? {
-                return Err(ExplicitError::fault(
-                    ContractFault::Precondition,
-                    format!("operation precondition failed: {system}::{command}"),
-                ));
+                return Ok(None);
             }
-        }
-        if !eval_bool_with_locals(
-            &state,
-            &callee.step.guard,
-            Some(&callee.system),
-            &model.system_field_indices,
-            &model.entity_specs,
-            &callee_bindings,
-            &HashMap::new(),
-        )? {
-            continue;
-        }
-        for (next, callee_locals, mut choices) in execute_actions(
+            Ok(Some(callee_bindings))
+        })();
+        let callee_bindings = match admitted {
+            Ok(Some(bindings)) => bindings,
+            Ok(None) => continue,
+            Err(error) => {
+                out.push(Err(error));
+                continue;
+            }
+        };
+        let outcomes = match execute_actions_branches(
             model,
             state.clone(),
             &callee.system,
             &callee.step.body,
             &callee_bindings,
             &HashMap::new(),
-        )? {
-            let result = callee
-                .step
-                .return_expr
-                .as_ref()
-                .map(|expr| {
-                    match eval_expr(
-                        &next,
-                        expr,
-                        Some(&callee.system),
-                        &model.system_field_indices,
-                        &model.entity_specs,
-                        &callee_locals,
-                        &HashMap::new(),
-                    ) {
-                        Ok(value) => Ok(Some(value)),
-                        Err(err) if err == "empty explicit-state choose domain" => Ok(None),
-                        Err(err) => Err(err),
-                    }
-                })
-                .transpose()?
-                .flatten();
-            if callee.step.return_expr.is_some() && result.is_none() {
+        ) {
+            Ok(outcomes) => outcomes,
+            Err(error) => {
+                out.push(Err(error));
                 continue;
             }
-            check_operation_result(
-                callee.return_type.as_ref(),
-                result.as_ref(),
-                &mut |predicate, candidate| {
-                    let mut bindings = callee_locals.clone();
-                    bindings.insert("$".into(), candidate.clone());
-                    bindings.insert("result".into(), candidate.clone());
-                    eval_bool_with_locals(
-                        &next,
-                        predicate,
-                        Some(&callee.system),
-                        &model.system_field_indices,
-                        &model.entity_specs,
-                        &bindings,
-                        &HashMap::new(),
-                    )
-                },
-            )?;
-            check_command_postcondition(
-                model,
-                callee,
-                &state,
-                &next,
-                &callee_locals,
-                result.as_ref(),
-            )?;
-            if callee.external {
-                let args = callee
+        };
+        for branch in outcomes {
+            let completed = branch.and_then(|(next, callee_locals, mut choices)| {
+                let result = callee
                     .step
-                    .params
-                    .iter()
-                    .map(|param| witness_value(&callee_bindings[&param.name]))
-                    .collect::<Vec<_>>();
-                choices
-                    .observations
-                    .push(super::walkers::extern_call_observation(
-                        system, command, &args,
-                    ));
+                    .return_expr
+                    .as_ref()
+                    .map(|expr| {
+                        match eval_expr(
+                            &next,
+                            expr,
+                            Some(&callee.system),
+                            &model.system_field_indices,
+                            &model.entity_specs,
+                            &callee_locals,
+                            &HashMap::new(),
+                        ) {
+                            Ok(value) => Ok(Some(value)),
+                            Err(err) if err == "empty explicit-state choose domain" => Ok(None),
+                            Err(err) => Err(err),
+                        }
+                    })
+                    .transpose()?
+                    .flatten();
+                if callee.step.return_expr.is_some() && result.is_none() {
+                    return Ok(None);
+                }
+                check_operation_result(
+                    callee.return_type.as_ref(),
+                    result.as_ref(),
+                    &mut |predicate, candidate| {
+                        let mut bindings = callee_locals.clone();
+                        bindings.insert("$".into(), candidate.clone());
+                        bindings.insert("result".into(), candidate.clone());
+                        eval_bool_with_locals(
+                            &next,
+                            predicate,
+                            Some(&callee.system),
+                            &model.system_field_indices,
+                            &model.entity_specs,
+                            &bindings,
+                            &HashMap::new(),
+                        )
+                    },
+                )?;
+                check_command_postcondition(
+                    model,
+                    callee,
+                    &state,
+                    &next,
+                    &callee_locals,
+                    result.as_ref(),
+                )?;
+                if callee.external {
+                    let args = callee
+                        .step
+                        .params
+                        .iter()
+                        .map(|param| witness_value(&callee_bindings[&param.name]))
+                        .collect::<Vec<_>>();
+                    choices
+                        .observations
+                        .push(super::walkers::extern_call_observation(
+                            system, command, &args,
+                        ));
+                }
+                Ok(Some((next, result, choices)))
+            });
+            match completed {
+                Ok(Some(successor)) => out.push(Ok(successor)),
+                Ok(None) => {}
+                Err(error) => out.push(Err(error)),
             }
-            out.push((next, result, choices));
         }
     }
     Ok(out)
 }
-
 fn pattern_matches(value: &ExplicitValue, pattern: &crate::ir::types::IRPattern) -> bool {
     match pattern {
         crate::ir::types::IRPattern::PWild | crate::ir::types::IRPattern::PVar { .. } => true,
@@ -8745,10 +8891,10 @@ fn explicit_slot_binding_for_ref(
     let Some((entity_index, _)) = entity_specs
         .iter()
         .enumerate()
-        .find(|(_, spec)| spec.name == selected.entity())
+        .find(|(_, spec)| spec.name == selected.entity() && selected.slot() < spec.slot_count)
     else {
         return Err(format!(
-            "unknown explicit-state entity slot reference `{}#{}`",
+            "explicit-state entity slot reference `{}#{}` is not modeled",
             selected.entity(),
             selected.slot()
         ));

@@ -433,7 +433,11 @@ fn apply_decision(
                     ));
                 }
             }
-            check_admission(model, state, step, &locals)?;
+            // An atomic admission is part of its single-outcome selection
+            // (`execute_atomic`); a process admission is its own boundary.
+            if operation.step.body_kind == OperationBodyKind::Process {
+                check_admission(model, state, step, &locals)?;
+            }
             if operation.step.body_kind == OperationBodyKind::Atomic {
                 let (next, value) = execute_atomic(model, state, step, &locals, *alternative)?;
                 check_footprint(model, footprints, step, state, &next)?;
@@ -619,6 +623,18 @@ pub fn check_process_contracts(
                         &config,
                     );
                     if alternative == scope.max_alternatives {
+                        // An unresolved probe does not show a feasible
+                        // alternative: the search reached an unsupported
+                        // evaluation and makes no claim.
+                        let applied = match applied {
+                            Err(error) if error.kind == ProcessErrorKind::Unsupported => {
+                                return Err(error.into_execution(
+                                    Some(Box::new(successor.trace)),
+                                    Some(request),
+                                ));
+                            }
+                            applied => applied,
+                        };
                         // Budget probe: any outcome other than absence is a
                         // feasible alternative this search does not explore.
                         if !matches!(&applied, Err(e) if matches!(e.kind, ProcessErrorKind::NoTransition(_)))
@@ -857,8 +873,53 @@ fn root_invocation(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    for value in &values {
+        check_reference_capacity(model, value)?;
+    }
     let locals = bind_process_arguments(&model.steps[step].step.params, values)?;
     Ok((step, locals))
+}
+
+/// Every entity reference in a root argument, including those nested in
+/// composite values, must name a modeled slot. Slot existence is an input
+/// property; whether an existing slot is active is checked at admission.
+fn check_reference_capacity(
+    model: &ExplicitModel<'_>,
+    value: &ExplicitValue,
+) -> Result<(), DecisionError> {
+    match value {
+        ExplicitValue::SlotRef(slot) => {
+            let modeled = model
+                .entity_indices
+                .get(slot.entity())
+                .is_some_and(|index| slot.slot() < model.entity_specs[*index].slot_count);
+            if modeled {
+                Ok(())
+            } else {
+                Err(DecisionError::input(format!(
+                    "process argument reference `{}#{}` is outside the modeled entity capacity",
+                    slot.entity(),
+                    slot.slot()
+                )))
+            }
+        }
+        ExplicitValue::Tuple(values) | ExplicitValue::Seq(values) => values
+            .iter()
+            .try_for_each(|value| check_reference_capacity(model, value)),
+        ExplicitValue::Record(fields) => fields
+            .values()
+            .try_for_each(|value| check_reference_capacity(model, value)),
+        ExplicitValue::Enum { fields, .. } => fields
+            .iter()
+            .try_for_each(|(_, value)| check_reference_capacity(model, value)),
+        ExplicitValue::Int(_)
+        | ExplicitValue::BigInt(_)
+        | ExplicitValue::IntDomain(_)
+        | ExplicitValue::Real(_)
+        | ExplicitValue::Bool(_)
+        | ExplicitValue::Str(_)
+        | ExplicitValue::Identity(_) => Ok(()),
+    }
 }
 
 fn new_frame(
@@ -1105,6 +1166,52 @@ fn ensure_exact_state(state: &ExplicitState) -> Result<(), DecisionError> {
     Ok(())
 }
 
+/// The alternatives of an operational body. A failure before the body
+/// branched is its only alternative; a failure inside one branch is that
+/// branch's alternative alone, never a sibling's.
+fn alternatives<T>(
+    branches: Result<Vec<ExplicitBranch<T>>, ExplicitError>,
+) -> Vec<ExplicitBranch<T>> {
+    branches.unwrap_or_else(|error| vec![Err(error)])
+}
+
+/// The requested alternative: `None` if absent, otherwise its own successor
+/// or its own failure. A known fault occupies exactly its own index. An
+/// unresolved (unsupported) branch hides how many alternatives it
+/// contributes, so its own index and every later one are unsupported; only
+/// the earlier indices remain independently selectable.
+fn select<T, E: Into<DecisionError>>(
+    alternatives: Vec<Result<T, E>>,
+    alternative: usize,
+) -> Option<Result<T, DecisionError>> {
+    for (index, branch) in alternatives.into_iter().enumerate() {
+        match branch.map_err(Into::into) {
+            Err(error) if error.kind == ProcessErrorKind::Unsupported => return Some(Err(error)),
+            branch if index == alternative => return Some(branch),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A known failure before an atomic body branches (argument evaluation,
+/// binding, admission) is that invocation's only alternative: it is reported
+/// at index 0, and every higher index is absent. A guard that disables the
+/// call has no outcome at any index. An unsupported evaluation leaves the
+/// number of alternatives unknown, so every index is unsupported.
+fn single_outcome(error: DecisionError, alternative: usize) -> DecisionError {
+    if alternative == 0
+        || error.kind == ProcessErrorKind::Unsupported
+        || matches!(error.kind, ProcessErrorKind::NoTransition(_))
+    {
+        error
+    } else {
+        DecisionError::absent(
+            "requested atomic outcome is absent: the invocation failed before its body branched",
+        )
+    }
+}
+
 fn execute_atomic(
     model: &ExplicitModel<'_>,
     state: &ExplicitState,
@@ -1112,18 +1219,23 @@ fn execute_atomic(
     locals: &HashMap<String, ExplicitValue>,
     alternative: usize,
 ) -> Result<(ExplicitState, Option<ExplicitValue>), DecisionError> {
+    // Admission precedes the body: its failure is the single outcome.
+    check_admission(model, state, step, locals)
+        .map_err(|error| single_outcome(error, alternative))?;
     let operation = &model.steps[step];
-    let outcomes = execute_actions(
+    let outcomes = alternatives(execute_actions_branches(
         model,
         state.clone(),
         &operation.system,
         &operation.step.body,
         locals,
         &HashMap::new(),
-    )?;
-    let (next, locals, _) = outcomes.get(alternative).ok_or_else(|| {
+    ));
+    let (next, locals, _) = select(outcomes, alternative).ok_or_else(|| {
         DecisionError::absent("requested atomic outcome is disabled or its alternative is absent")
-    })?;
+    })??;
+    let next = &next;
+    let locals = &locals;
     ensure_exact_state(next)?;
     let value = outcome(model, next, step, locals)?;
     // An atomic fault publishes nothing: the caller keeps `state`.
@@ -1230,13 +1342,21 @@ fn advance(
                 }
             }
             let frame = stack.last_mut().ok_or("missing process frame")?;
-            let values = args
-                .iter()
-                .map(|expr| evaluate(model, state, frame.step, &frame.locals, expr))
-                .collect::<Result<Vec<_>, _>>()?;
-            let locals = bind_process_arguments(&model.steps[callee].step.params, values)
-                .map_err(DecisionError::nested_argument)?;
-            check_admission(model, state, callee, &locals)?;
+            // Arguments are evaluated at admission. For an atomic callee every
+            // failure before its body branches is its single outcome (index
+            // 0); a process callee reaches here only at index 0.
+            let locals = (|| {
+                let values = args
+                    .iter()
+                    .map(|expr| evaluate(model, state, frame.step, &frame.locals, expr))
+                    .collect::<Result<Vec<_>, _>>()?;
+                bind_process_arguments(&model.steps[callee].step.params, values)
+                    .map_err(DecisionError::nested_argument)
+            })()
+            .map_err(|error| single_outcome(error, alternative))?;
+            if process {
+                check_admission(model, state, callee, &locals)?;
+            }
             let bind = match &action {
                 IRAction::LetCrossCall { name, .. } => Some(name.clone()),
                 _ => None,
@@ -1367,6 +1487,8 @@ fn advance(
                 .locals
                 .get(name)
                 .ok_or("unbound process match value")?;
+            // Each selectable arm is its own alternative; an arm whose guard
+            // cannot be evaluated fails only when it is the one selected.
             let mut selected = Vec::new();
             for arm in arms {
                 if !pattern_matches(value, &arm.pattern) {
@@ -1374,15 +1496,24 @@ fn advance(
                 }
                 let locals = pattern_value_locals(&frame.locals, &arm.pattern, value);
                 if let Some(guard) = &arm.guard {
-                    if !expect_bool(evaluate(model, state, frame.step, &locals, guard)?)? {
-                        continue;
+                    match evaluate(model, state, frame.step, &locals, guard).and_then(expect_bool) {
+                        Ok(true) => {}
+                        Ok(false) => continue,
+                        Err(error) => {
+                            selected.push(Err(error));
+                            continue;
+                        }
                     }
                 }
-                selected.push((locals, process_boundaries(&arm.body), arm.pattern.clone()));
+                selected.push(Ok((
+                    locals,
+                    process_boundaries(&arm.body),
+                    arm.pattern.clone(),
+                )));
             }
-            let (locals, body, pattern) = selected.get(alternative).cloned().ok_or_else(|| {
+            let (locals, body, pattern) = select(selected, alternative).ok_or_else(|| {
                 DecisionError::absent("requested process match alternative is absent")
-            })?;
+            })??;
             let previous = std::mem::replace(&mut frame.locals, locals);
             frame.pending.pop_front();
             frame
@@ -1412,18 +1543,18 @@ fn advance(
                     var.clone(),
                     ExplicitValue::SlotRef(op::EntitySlotRef::new(entity.clone(), slot)),
                 );
-                if expect_bool(evaluate(model, state, frame.step, &locals, filter)?)? {
-                    choices.push(locals);
+                // Each selectable receiver is its own alternative.
+                match evaluate(model, state, frame.step, &locals, filter).and_then(expect_bool) {
+                    Ok(true) => choices.push(Ok(locals)),
+                    Ok(false) => {}
+                    Err(error) => choices.push(Err(error)),
                 }
             }
-            frame.locals = choices
-                .get(alternative)
-                .ok_or_else(|| {
-                    DecisionError::absent(
-                        "requested receiver selection is disabled or its alternative is absent",
-                    )
-                })?
-                .clone();
+            frame.locals = select(choices, alternative).ok_or_else(|| {
+                DecisionError::absent(
+                    "requested receiver selection is disabled or its alternative is absent",
+                )
+            })??;
             frame.pending.pop_front();
             for statement in process_boundaries(ops).into_iter().rev() {
                 frame.pending.push_front(Continuation::Action(statement));
@@ -1444,20 +1575,10 @@ fn advance(
                 return Err("process receiver is not an entity identity".into());
             };
             let callee = operation_index(model, &entities::scope_name(slot.entity()), transition)?;
-            let mut values = vec![receiver];
-            for name in refs {
-                values.push(
-                    frame
-                        .locals
-                        .get(name)
-                        .ok_or("unbound process reference argument")?
-                        .clone(),
-                );
-            }
-            for expr in args {
-                values.push(evaluate(model, state, frame.step, &frame.locals, expr)?);
-            }
             let process = model.steps[callee].step.body_kind == OperationBodyKind::Process;
+            // Eligibility of a nested process start precedes its arguments and
+            // contracts, exactly as for system calls: an out-of-scope call
+            // evaluates nothing.
             if process {
                 if alternative != 0 {
                     return Err(DecisionError::absent(
@@ -1471,9 +1592,29 @@ fn advance(
                     ));
                 }
             }
-            let locals = bind_process_arguments(&model.steps[callee].step.params, values)
-                .map_err(DecisionError::nested_argument)?;
-            check_admission(model, state, callee, &locals)?;
+            // As for system calls: an atomic receiver call's pre-body
+            // failure is its single outcome.
+            let locals = (|| {
+                let mut values = vec![receiver];
+                for name in refs {
+                    values.push(
+                        frame
+                            .locals
+                            .get(name)
+                            .ok_or("unbound process reference argument")?
+                            .clone(),
+                    );
+                }
+                for expr in args {
+                    values.push(evaluate(model, state, frame.step, &frame.locals, expr)?);
+                }
+                bind_process_arguments(&model.steps[callee].step.params, values)
+                    .map_err(DecisionError::nested_argument)
+            })()
+            .map_err(|error| single_outcome(error, alternative))?;
+            if process {
+                check_admission(model, state, callee, &locals)?;
+            }
             if process {
                 frame.pending.pop_front();
                 frame.boundary += 1;
@@ -1494,22 +1635,22 @@ fn advance(
             }
         }
         _ => {
-            let outcomes = execute_actions(
+            let outcomes = alternatives(execute_actions_branches(
                 model,
                 state.clone(),
                 &operation.system,
                 std::slice::from_ref(&action),
                 &frame.locals,
                 &HashMap::new(),
-            )?;
-            let (next, locals, _) = outcomes.get(alternative).ok_or_else(|| {
+            ));
+            let (next, locals, _) = select(outcomes, alternative).ok_or_else(|| {
                 DecisionError::absent(
                     "requested process outcome is disabled or its alternative is absent",
                 )
-            })?;
-            ensure_exact_state(next)?;
-            *state = next.clone();
-            frame.locals = locals.clone();
+            })??;
+            ensure_exact_state(&next)?;
+            *state = next;
+            frame.locals = locals;
             frame.pending.pop_front();
         }
     }
@@ -2130,6 +2271,218 @@ mod tests {
         assert_eq!(
             nested.kind,
             ProcessErrorKind::Fault(ContractFault::ArgumentDomain)
+        );
+    }
+
+    fn run_decisions(
+        ir: &IRProgram,
+        config: &ProcessExecutionConfig,
+        decisions: &[ProcessScheduleStep],
+    ) -> Option<ProcessErrorKind> {
+        let (model, state) = process_model_with_capacity(ir, config.slots_per_entity).unwrap();
+        let footprints = footprint::infer(&model);
+        let mut configuration = Configuration::initial(&model, state, config);
+        for (index, decision) in decisions.iter().enumerate() {
+            if let Err(error) = apply_decision(
+                &model,
+                &footprints,
+                &mut configuration,
+                index,
+                decision,
+                config,
+            ) {
+                assert_eq!(index + 1, decisions.len(), "failed early: {error:?}");
+                return Some(error.kind);
+            }
+        }
+        None
+    }
+
+    fn resume(alternative: usize) -> ProcessScheduleStep {
+        ProcessScheduleStep::Resume {
+            invocation: 0,
+            alternative,
+        }
+    }
+
+    #[test]
+    fn a_sibling_alternative_fault_never_escapes_before_selection() {
+        let ir = lower("fn dec(x: int): int requires x > 0 { x - 1 } system Counter { total: int = 0; \
+            command expect_positive(i: int) requires i > 0 = { total' = i; } \
+            command run() = { let d: bool = true; match d { _ => { Counter::expect_positive(1); } _ => { Counter::expect_positive(0); } } } \
+            command pick() { let d: bool = true; match d { _ => { total' = 1; } _ if dec(0) > 0 => { total' = 2; } } } }");
+        let (model, state) = process_model(&ir).unwrap();
+        let run = model.step_indices[&("Counter".to_owned(), "run".to_owned())];
+        let atomic = |alternative| {
+            execute_atomic(&model, &state, run, &HashMap::new(), alternative)
+                .err()
+                .map(|error| error.kind)
+        };
+        assert_eq!(atomic(0), None);
+        assert_eq!(
+            atomic(1),
+            Some(ProcessErrorKind::Fault(ContractFault::Precondition))
+        );
+        assert_eq!(
+            atomic(2),
+            Some(ProcessErrorKind::NoTransition(
+                NoTransition::AlternativeAbsent
+            ))
+        );
+        // A process-frame arm whose guard cannot be evaluated is that arm's
+        // outcome, not its sibling's.
+        let config = ProcessExecutionConfig::default();
+        let pick = |alternative| {
+            run_decisions(
+                &ir,
+                &config,
+                &[root("pick", 0), resume(0), resume(alternative)],
+            )
+        };
+        assert_eq!(pick(0), None);
+        assert_eq!(pick(1), Some(ProcessErrorKind::Unsupported));
+        // Whether that arm exists is unknown, so no later index is absent.
+        assert_eq!(pick(2), Some(ProcessErrorKind::Unsupported));
+    }
+
+    #[test]
+    fn an_atomic_admission_failure_is_the_single_selectable_outcome() {
+        let ir = lower("system Counter { total: int = 0; \
+            command refuse() requires false = { total' = 1; } \
+            command refuse_off() requires false when false = { total' = 1; } \
+            command accept_off() requires true when false = { total' = 1; } \
+            command branch() requires true = { let d: bool = true; match d { _ => { total' = 1; } _ => { total' = 2; } } } }");
+        let (model, state) = process_model(&ir).unwrap();
+        let kind = |command: &str, alternative| {
+            let step = model.step_indices[&("Counter".to_owned(), command.to_owned())];
+            execute_atomic(&model, &state, step, &HashMap::new(), alternative)
+                .err()
+                .map(|error| error.kind)
+        };
+        let fault = Some(ProcessErrorKind::Fault(ContractFault::Precondition));
+        let absent = Some(ProcessErrorKind::NoTransition(
+            NoTransition::AlternativeAbsent,
+        ));
+        for command in ["refuse", "refuse_off"] {
+            assert_eq!(kind(command, 0), fault, "{command}");
+            assert_eq!(kind(command, 1), absent, "{command}");
+            assert_eq!(kind(command, 2), absent, "{command}");
+        }
+        let disabled = Some(ProcessErrorKind::NoTransition(NoTransition::Disabled));
+        assert_eq!(kind("accept_off", 0), disabled);
+        // A branching body keeps its higher-index successes.
+        assert_eq!(kind("branch", 0), None);
+        assert_eq!(kind("branch", 1), None);
+        assert_eq!(kind("branch", 2), absent);
+    }
+
+    #[test]
+    fn an_unresolved_branch_hides_every_later_index_but_not_a_known_prefix() {
+        type Alt = Result<u8, DecisionError>;
+        let fault = || -> Alt { Err(DecisionError::fault(ContractFault::Precondition, "fail")) };
+        let unknown = || -> Alt { Err(DecisionError::from("unresolved".to_owned())) };
+        let kind = |alternatives: Vec<Alt>, index| {
+            select(alternatives, index).map(|branch| branch.map_err(|error| error.kind))
+        };
+        let unsupported = Some(Err(ProcessErrorKind::Unsupported));
+        // Known prefix, unresolved branch, then a known fault.
+        let mixed = || vec![Ok(1), unknown(), fault()];
+        assert_eq!(kind(mixed(), 0), Some(Ok(1)));
+        for index in [1, 2, 3] {
+            assert_eq!(kind(mixed(), index), unsupported, "index {index}");
+        }
+        // Fully known alternatives keep exact positions and absence.
+        let known = || vec![Ok(1), fault()];
+        assert_eq!(
+            kind(known(), 1),
+            Some(Err(ProcessErrorKind::Fault(ContractFault::Precondition)))
+        );
+        assert_eq!(kind(known(), 2), None);
+        // Composed through nested atomic evaluation.
+        let ir = lower("system Counter { total: int = 0; \
+            command pick() requires (all x: int | x == x) = { let d: bool = true; match d { _ => { total' = 1; } _ => { total' = 2; } } } \
+            command fail() requires false = { total' = 3; } \
+            command run() = { let d: bool = true; match d { _ => { Counter::pick(); } _ => { Counter::fail(); } } } }");
+        let (model, state) = process_model(&ir).unwrap();
+        let atomic = |command: &str, alternative| {
+            let step = model.step_indices[&("Counter".to_owned(), command.to_owned())];
+            execute_atomic(&model, &state, step, &HashMap::new(), alternative)
+                .err()
+                .map(|error| error.kind)
+        };
+        for alternative in [0, 1, 2] {
+            assert_eq!(
+                atomic("run", alternative),
+                Some(ProcessErrorKind::Unsupported)
+            );
+            assert_eq!(
+                atomic("pick", alternative),
+                Some(ProcessErrorKind::Unsupported)
+            );
+        }
+    }
+
+    #[test]
+    fn entity_process_call_depth_is_checked_before_argument_evaluation() {
+        let ir = lower("fn positive(n: int): int requires n > 0 { n } \
+            entity Cell { value: int = 0; action take(n: int) { value' = n; } } \
+            system Counter(cells: Store<Cell>) { command run() { create Cell in cells { value = 0; } \
+            choose c: Cell where true { c.take(positive(0)); } } }");
+        let schedule = [root("run", 0), resume(0), resume(0), resume(0)];
+        for (depth, expected) in [
+            (
+                1,
+                ProcessErrorKind::ScopeLimit(ProcessScopeLimit::CallDepth),
+            ),
+            (2, ProcessErrorKind::Unsupported),
+        ] {
+            let config = ProcessExecutionConfig {
+                slots_per_entity: 1,
+                max_call_depth: depth,
+                ..ProcessExecutionConfig::default()
+            };
+            assert_eq!(
+                run_decisions(&ir, &config, &schedule),
+                Some(expected),
+                "depth {depth}"
+            );
+        }
+    }
+
+    #[test]
+    fn root_references_are_validated_against_the_modeled_capacity() {
+        let ir = lower(
+            "entity Cell { value: int = 0; } system Counter(cells: Store<Cell>) { \
+            command run(c: Cell) = { } command pair(p: (Cell, int)) = { } }",
+        );
+        let (model, _) = process_model_with_capacity(&ir, 1).unwrap();
+        let cell = |slot| op::WitnessValue::SlotRef(op::EntitySlotRef::new("Cell", slot));
+        let kind = |command: &str, args: Vec<op::WitnessValue>| {
+            root_invocation(&model, "Counter", command, &args)
+                .err()
+                .map(|error| error.kind)
+        };
+        assert_eq!(kind("run", vec![cell(0)]), None);
+        assert_eq!(kind("run", vec![cell(1)]), Some(ProcessErrorKind::Input));
+        assert_eq!(
+            kind(
+                "pair",
+                vec![op::WitnessValue::Tuple(vec![
+                    cell(1),
+                    op::WitnessValue::Int(0)
+                ])]
+            ),
+            Some(ProcessErrorKind::Input)
+        );
+        assert_eq!(
+            kind(
+                "pair",
+                vec![op::WitnessValue::Tuple(vec![
+                    cell(0),
+                    op::WitnessValue::Int(0)
+                ])]
+            ),
+            None
         );
     }
 

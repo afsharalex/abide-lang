@@ -290,15 +290,38 @@ stated boundary depth), `Incomplete` (a feasible alternative beyond
 `max_alternatives` was not explored, so no claim is made; the result names a
 schedule reaching it) and `Violation` (a legal in-scope schedule that replays
 through the executor to the same typed fault and committed prefix).
+A fault belongs to the alternative that raised it: when one match arm of an
+atomic body calls an operation whose `requires` fails, only that arm's
+alternative is a fault; its siblings still complete, a nonexistent
+alternative is absent, and a violation selects the failing arm, whether the
+atomic body is a root or is called from a process step. A failure before an
+atomic body branches (its arguments or its admission, such as a failed
+`requires`) is that invocation's single alternative: it is reported at index 0
+and every higher index is absent, while a satisfied contract with a false
+`when` is disabled. When a branch cannot be evaluated (for example a
+`requires` the explicit evaluator cannot establish), the number of
+alternatives it contributes is unknown: its own index and every later index
+are unsupported, never absent and never a later sibling's fault, while earlier
+independently known alternatives remain selectable. The explorer then reports
+an unsupported result rather than exhaustion, a violation or an incomplete
+search.
 Scheduling eligibility precedes every contract: a start that the live-root or
-call-depth scope cannot admit evaluates no `requires`, both in the explorer
-and in supplied-schedule execution, while atomic operations still interleave
-with an occupied process slot. Every failure carries a typed category (a
+call-depth scope cannot admit evaluates no `requires`, and a nested system or
+entity process call beyond the call-depth scope evaluates neither its
+arguments nor its contracts, both in the explorer and in supplied-schedule
+execution, while atomic operations still interleave with an occupied process
+slot. Every failure carries a typed category (a
 contract fault and its kind, a disabled guard, an absent alternative, a scope
 limit, an input error or an unsupported construct) decided where it is
 detected; diagnostics and operation names never change a verdict. An unknown
 or malformed root, or a zero alternative budget, is an input error before any
-exploration. Pure helpers in command `ensures` are expanded as in `requires`;
+exploration. Capacity validation is also an input check: every entity
+reference in a root argument, whether passed directly or inside a tuple,
+sequence, record or enum payload, must name a slot within the modeled entity
+capacity. Activity is checked separately, at admission, and only for
+references passed directly as arguments: a direct reference to a modeled but
+inactive slot is a fault at admission. Admission does not yet check the
+activity of references nested inside composite arguments. Pure helpers in command `ensures` are expanded as in `requires`;
 a helper whose own precondition fails, like any unsupported evaluation, is
 neither a proof nor a refutation.
 An interleavable body is never collapsed into one

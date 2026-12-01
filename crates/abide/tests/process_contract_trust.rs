@@ -615,3 +615,825 @@ fn a_helper_whose_precondition_fails_never_authorizes_exhaustion() {
         "{result:?}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Second review: which execution failed
+// ---------------------------------------------------------------------------
+
+fn run_schedule(
+    ir: &abide::ir::types::IRProgram,
+    schedule: &[Step],
+    scope: &ProcessContractScope,
+) -> Result<ProcessTrace, ProcessExecutionError> {
+    execute_process_schedule_with_config(ir, schedule, &config(scope))
+}
+
+fn start_with(command: &str, args: Vec<WitnessValue>, alternative: usize) -> Step {
+    Step::Start {
+        system: "Counter".into(),
+        command: command.into(),
+        args,
+        alternative,
+    }
+}
+
+/// The independently expected failure of one supplied decision: its kind,
+/// that it is the last decision, and the committed prefix length.
+fn fails_at(
+    result: Result<ProcessTrace, ProcessExecutionError>,
+    kind: Kind,
+    schedule: &[Step],
+    committed_states: usize,
+) -> ProcessExecutionError {
+    let error = result.expect_err("the decision must fail");
+    assert_eq!(error.kind, kind, "{error:?}");
+    assert_eq!(
+        format!("{:?}", error.decision.as_ref()),
+        format!("{:?}", schedule.last()),
+        "reported at the failing decision"
+    );
+    let prefix = error.prefix.as_ref().expect("a committed prefix");
+    assert_eq!(prefix.states.len(), committed_states, "{error:?}");
+    error
+}
+
+// abide-69cg.6.6: a nested atomic fault belongs to the alternative that made
+// the call; a sibling arm's fault never escapes before selection.
+const SIBLINGS: &str = r"enum Decision = Yes | No;
+system Counter {
+  total: int = 0;
+  marks: int = 0;
+  command expect_positive(i: int) requires i > 0 = { total' = i; }
+  command run() = {
+    let decision: Decision = @Yes;
+    match decision {
+      _ => { Counter::expect_positive(1); }
+      _ => { Counter::expect_positive(0); }
+    }
+  }
+  command run_safe() = {
+    let decision: Decision = @Yes;
+    match decision {
+      _ => { Counter::expect_positive(1); }
+      _ => { Counter::expect_positive(2); }
+    }
+  }
+  command drive() { marks' = 7; Counter::run(); }
+  command drive_safe() { marks' = 7; Counter::run_safe(); }
+}";
+
+#[test]
+fn a_nested_atomic_fault_belongs_only_to_the_alternative_that_made_the_call() {
+    let ir = program(SIBLINGS);
+    let wide = scope(&["run"], Bounds { cap: 2, ..ONE });
+    // Alternative 0 calls expect_positive(1): a completion setting total to 1.
+    let trace = run_schedule(&ir, &[start("run", 0)], &wide).unwrap();
+    assert_eq!(trace.completed, vec![0]);
+    assert_eq!(last_field(&trace, "total"), WitnessValue::Int(1));
+    // Alternative 1 calls expect_positive(0): its precondition fails, and
+    // the atomic invocation publishes neither a state change nor a completion.
+    let schedule = [start("run", 1)];
+    let error = fails_at(
+        run_schedule(&ir, &schedule, &wide),
+        Kind::Fault(ContractFault::Precondition),
+        &schedule,
+        1,
+    );
+    assert!(
+        error.message.contains("Counter::expect_positive"),
+        "{error}"
+    );
+    let prefix = error.prefix.unwrap();
+    assert_eq!(last_field(&prefix, "total"), WitnessValue::Int(0));
+    assert!(prefix.completed.is_empty() && prefix.invocations.is_empty());
+    // There is no third alternative.
+    let schedule = [start("run", 2)];
+    fails_at(
+        run_schedule(&ir, &schedule, &wide),
+        Kind::NoTransition(NoTransition::AlternativeAbsent),
+        &schedule,
+        1,
+    );
+    // The explorer attributes the fault to alternative 1, never to arm 0.
+    let outcome = check(&ir, &scope(&["run"], ONE));
+    let Outcome::Incomplete { unexplored, .. } = &outcome else {
+        panic!("alternative 1 is beyond the cap: {outcome:?}");
+    };
+    assert_eq!(
+        format!("{unexplored:?}"),
+        format!("{:?}", vec![start("run", 1)])
+    );
+    let (schedule, error) = violation(&ir, &wide, check(&ir, &wide), ContractFault::Precondition);
+    assert_eq!(
+        format!("{schedule:?}"),
+        format!("{:?}", vec![start("run", 1)])
+    );
+    assert!(error.prefix.unwrap().completed.is_empty());
+}
+
+#[test]
+fn an_all_safe_nested_atomic_choice_completes_each_arm_with_its_own_update() {
+    let ir = program(SIBLINGS);
+    let wide = scope(&["run_safe"], Bounds { cap: 2, ..ONE });
+    for (alternative, total) in [(0, 1), (1, 2)] {
+        let trace = run_schedule(&ir, &[start("run_safe", alternative)], &wide).unwrap();
+        assert_eq!(trace.completed, vec![0], "alternative {alternative}");
+        assert_eq!(last_field(&trace, "total"), WitnessValue::Int(total));
+    }
+    let schedule = [start("run_safe", 2)];
+    fails_at(
+        run_schedule(&ir, &schedule, &wide),
+        Kind::NoTransition(NoTransition::AlternativeAbsent),
+        &schedule,
+        1,
+    );
+    let outcome = check(&ir, &scope(&["run_safe"], ONE));
+    let Outcome::Incomplete { unexplored, .. } = &outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(
+        format!("{unexplored:?}"),
+        format!("{:?}", vec![start("run_safe", 1)])
+    );
+    let outcome = check(&ir, &wide);
+    assert!(
+        matches!(&outcome, Outcome::Exhausted { scope_limits, .. } if scope_limits.is_empty()),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn a_process_resume_selects_the_nested_atomic_alternative_and_keeps_earlier_writes() {
+    let ir = program(SIBLINGS);
+    let wide = scope(&["drive"], Bounds { cap: 2, ..ONE });
+    // Admission, `marks' = 7`, then the atomic call with the selected arm.
+    let call = |alternative| vec![start("drive", 0), resume(0), resume(alternative)];
+    let trace = run_schedule(&ir, &call(0), &wide).unwrap();
+    assert_eq!(last_field(&trace, "total"), WitnessValue::Int(1));
+    assert_eq!(last_field(&trace, "marks"), WitnessValue::Int(7));
+    assert!(trace.invocations.iter().any(|i| i.command == "run"));
+    let schedule = call(1);
+    let error = fails_at(
+        run_schedule(&ir, &schedule, &wide),
+        Kind::Fault(ContractFault::Precondition),
+        &schedule,
+        3,
+    );
+    assert!(
+        error.message.contains("Counter::expect_positive"),
+        "{error}"
+    );
+    let prefix = error.prefix.unwrap();
+    assert_eq!(last_field(&prefix, "marks"), WitnessValue::Int(7));
+    assert_eq!(last_field(&prefix, "total"), WitnessValue::Int(0));
+    assert!(
+        prefix.invocations.iter().all(|i| i.command == "drive"),
+        "the failing atomic call publishes nothing"
+    );
+    let schedule = call(2);
+    fails_at(
+        run_schedule(&ir, &schedule, &wide),
+        Kind::NoTransition(NoTransition::AlternativeAbsent),
+        &schedule,
+        3,
+    );
+    let outcome = check(&ir, &scope(&["drive"], ONE));
+    let Outcome::Incomplete { unexplored, .. } = &outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(format!("{unexplored:?}"), format!("{:?}", call(1)));
+    let (schedule, _) = violation(&ir, &wide, check(&ir, &wide), ContractFault::Precondition);
+    assert_eq!(format!("{schedule:?}"), format!("{:?}", call(1)));
+    let safe = scope(&["drive_safe"], Bounds { cap: 2, ..ONE });
+    let outcome = check(&ir, &safe);
+    assert!(
+        matches!(&outcome, Outcome::Exhausted { scope_limits, .. }
+            if *scope_limits == limits(&[ProcessScopeLimit::LiveRoots])),
+        "{outcome:?}"
+    );
+}
+
+// abide-69cg.6.7: call-depth eligibility precedes entity-call arguments.
+const DEPTH: &str = r"fn positive(n: int): int requires n > 0 { n }
+entity Cell { value: int = 0; action take(n: int) { value' = n; } }
+system Counter(cells: Store<Cell>) {
+  command run() {
+    create Cell in cells { value = 0; }
+    choose c: Cell where true { c.take(positive(0)); }
+  }
+  command run_ok() {
+    create Cell in cells { value = 0; }
+    choose c: Cell where true { c.take(positive(5)); }
+  }
+  command sys_run() {
+    create Cell in cells { value = 0; }
+    choose c: Cell where true { Counter::inner(positive(0)); }
+  }
+  command inner(n: int) { let seen = n; }
+}";
+
+fn cell(trace: &ProcessTrace, state: usize) -> (bool, WitnessValue) {
+    let slot =
+        &trace.states[state].entity_slots()[&abide::witness::op::EntitySlotRef::new("Cell", 0)];
+    (slot.active(), slot.fields()["value"].clone())
+}
+
+#[test]
+fn a_depth_blocked_entity_call_discloses_call_depth_before_its_argument() {
+    let ir = program(DEPTH);
+    for command in ["run", "sys_run"] {
+        let shallow = scope(&[command], Bounds { depth: 1, ..ONE });
+        let outcome = check(&ir, &shallow);
+        assert!(
+            matches!(&outcome, Outcome::Exhausted { scope_limits, .. }
+                if scope_limits.contains(&ProcessScopeLimit::CallDepth)),
+            "{command}: {outcome:?}"
+        );
+        // Admission, create, selection, then the blocked call.
+        let schedule = [start(command, 0), resume(0), resume(0), resume(0)];
+        let error = fails_at(
+            run_schedule(&ir, &schedule, &shallow),
+            Kind::ScopeLimit(ProcessScopeLimit::CallDepth),
+            &schedule,
+            4,
+        );
+        let prefix = error.prefix.unwrap();
+        assert_eq!(cell(&prefix, 3), (true, WitnessValue::Int(0)), "{command}");
+    }
+}
+
+#[test]
+fn an_eligible_entity_call_evaluates_its_argument_at_admission() {
+    let ir = program(DEPTH);
+    let deep = scope(&["run"], Bounds { depth: 2, ..ONE });
+    // The call is eligible: the helper precondition is reached, unsupported.
+    let error = check_process_contracts(&ir, &deep).unwrap_err();
+    assert_eq!(error.kind, Kind::Unsupported, "{error:?}");
+    let schedule = [start("run", 0), resume(0), resume(0), resume(0)];
+    assert_eq!(
+        format!("{:?}", error.decision.as_ref()),
+        format!("{:?}", schedule.last())
+    );
+    fails_at(
+        run_schedule(&ir, &schedule, &deep),
+        Kind::Unsupported,
+        &schedule,
+        4,
+    );
+    // A valid argument completes and updates the selected receiver.
+    let deep = scope(&["run_ok"], Bounds { depth: 2, ..ONE });
+    let outcome = check(&ir, &deep);
+    assert!(matches!(outcome, Outcome::Exhausted { .. }), "{outcome:?}");
+    let schedule = [
+        start("run_ok", 0),
+        resume(0),
+        resume(0),
+        resume(0),
+        resume(0),
+        resume(0),
+        resume(0),
+    ];
+    let trace = run_schedule(&ir, &schedule, &deep).unwrap();
+    assert_eq!(trace.completed, vec![0]);
+    assert_eq!(
+        cell(&trace, trace.states.len() - 1),
+        (true, WitnessValue::Int(5))
+    );
+    let take = trace
+        .invocations
+        .iter()
+        .find(|i| i.command == "take")
+        .unwrap();
+    assert_eq!(
+        take.receiver,
+        Some(abide::witness::op::EntitySlotRef::new("Cell", 0))
+    );
+}
+
+// abide-69cg.6.8: root references are validated against modeled capacity.
+const REFERENCES: &str = r"entity Cell { value: int = 0; }
+entity Other { value: int = 0; }
+system Counter(cells: Store<Cell>) {
+  command run(c: Cell) = { }
+  command pair(p: (Cell, int)) = { }
+  command open() = { create Cell in cells { value = 1; } }
+  command bad() ensures false = { }
+}";
+
+fn slot(entity: &str, slot: usize) -> WitnessValue {
+    WitnessValue::SlotRef(abide::witness::op::EntitySlotRef::new(entity, slot))
+}
+
+#[test]
+fn an_out_of_capacity_root_reference_is_an_input_error_at_the_root() {
+    let ir = program(REFERENCES);
+    let malformed = [
+        root_with("run", vec![slot("Cell", 1)]),
+        root_with(
+            "pair",
+            vec![WitnessValue::Tuple(vec![
+                slot("Cell", 1),
+                WitnessValue::Int(0),
+            ])],
+        ),
+        root_with("run", vec![slot("Other", 0)]),
+        root_with("run", vec![WitnessValue::Int(0)]),
+    ];
+    for root in malformed {
+        // Even when an earlier configured root would yield a violation.
+        for roots in [
+            vec![root.clone()],
+            vec![root_with("bad", vec![]), root.clone()],
+        ] {
+            let error = check_process_contracts(&ir, &scope_of(roots, ONE)).unwrap_err();
+            assert_eq!(error.kind, Kind::Input, "{root:?}: {error:?}");
+            assert!(error.prefix.is_none(), "rejected before exploration");
+        }
+        let schedule = [start_with(&root.command, root.args.clone(), 0)];
+        let error = fails_at(
+            run_schedule(&ir, &schedule, &scope_of(vec![], ONE)),
+            Kind::Input,
+            &schedule,
+            1,
+        );
+        assert!(error.prefix.unwrap().invocations.is_empty());
+    }
+}
+
+#[test]
+fn an_in_range_reference_is_checked_for_activity_at_admission() {
+    let ir = program(REFERENCES);
+    let narrow = scope_of(vec![root_with("run", vec![slot("Cell", 0)])], ONE);
+    let (schedule, _) = violation(
+        &ir,
+        &narrow,
+        check(&ir, &narrow),
+        ContractFault::InactiveReference,
+    );
+    assert_eq!(
+        format!("{schedule:?}"),
+        format!("{:?}", vec![start_with("run", vec![slot("Cell", 0)], 0)])
+    );
+    let trace = run_schedule(
+        &ir,
+        &[
+            start("open", 0),
+            start_with("run", vec![slot("Cell", 0)], 0),
+        ],
+        &narrow,
+    )
+    .unwrap();
+    assert_eq!(trace.completed, vec![0, 1]);
+    // An active reference nested in a composite argument is admitted: the
+    // invocation completes with that argument and the cell keeps its state.
+    // (Activity of inactive nested references is not yet decided.)
+    let pair = WitnessValue::Tuple(vec![slot("Cell", 0), WitnessValue::Int(3)]);
+    let result = run_schedule(
+        &ir,
+        &[start("open", 0), start_with("pair", vec![pair.clone()], 0)],
+        &narrow,
+    );
+    completes(&result, "pair", std::slice::from_ref(&pair)).unwrap();
+    let trace = result.unwrap();
+    assert_eq!(
+        cell(&trace, trace.states.len() - 1),
+        (true, WitnessValue::Int(1))
+    );
+    // The same assertion rejects a fault in place of the completion.
+    let fault = run_schedule(&ir, &[start_with("run", vec![slot("Cell", 0)], 0)], &narrow);
+    assert!(completes(&fault, "run", &[slot("Cell", 0)]).is_err());
+}
+
+/// The named invocation completed with exactly `args`.
+fn completes(
+    result: &Result<ProcessTrace, ProcessExecutionError>,
+    command: &str,
+    args: &[WitnessValue],
+) -> Result<(), String> {
+    let trace = result.as_ref().map_err(|error| format!("{error:?}"))?;
+    let invocation = trace
+        .invocations
+        .iter()
+        .find(|i| i.command == command)
+        .ok_or_else(|| format!("no {command} invocation"))?;
+    if invocation.args != args {
+        return Err(format!("{command} args {:?}", invocation.args));
+    }
+    if invocation.completed_at.is_none() || !trace.completed.contains(&invocation.id) {
+        return Err(format!("{command} did not complete"));
+    }
+    Ok(())
+}
+
+// abide-69cg.6.6 (pre-milestone review): an atomic admission failure happens
+// before the body branches, so it is exactly one alternative: index 0.
+const ADMISSION: &str = r"entity Cell {
+  value: int = 0;
+  action poke() requires false = { value' = 1; }
+  action fine() requires true = { value' = 1; }
+}
+system Counter(cells: Store<Cell>) {
+  total: int = 0;
+  marks: int = 0;
+  command refuse() requires false = { total' = 1; }
+  command accept() requires true = { total' = 1; }
+  command refuse_off() requires false when false = { total' = 1; }
+  command accept_off() requires true when false = { total' = 1; }
+  command call_refuse() { marks' = 7; Counter::refuse(); }
+  command call_accept() { marks' = 7; Counter::accept(); }
+  command touch() {
+    create Cell in cells { value = 0; }
+    choose c: Cell where true { c.poke(); }
+  }
+  command touch_fine() {
+    create Cell in cells { value = 0; }
+    choose c: Cell where true { c.fine(); }
+  }
+}";
+
+#[test]
+fn a_root_atomic_admission_fault_is_alternative_zero_only() {
+    let ir = program(ADMISSION);
+    let narrow = scope(&["refuse"], ONE);
+    let schedule = [start("refuse", 0)];
+    let error = fails_at(
+        run_schedule(&ir, &schedule, &narrow),
+        Kind::Fault(ContractFault::Precondition),
+        &schedule,
+        1,
+    );
+    assert!(error.message.contains("Counter::refuse"), "{error}");
+    let prefix = error.prefix.unwrap();
+    assert_eq!(last_field(&prefix, "total"), WitnessValue::Int(0));
+    assert!(prefix.invocations.is_empty() && prefix.completed.is_empty());
+    for alternative in [1, 2] {
+        let schedule = [start("refuse", alternative)];
+        fails_at(
+            run_schedule(&ir, &schedule, &narrow),
+            Kind::NoTransition(NoTransition::AlternativeAbsent),
+            &schedule,
+            1,
+        );
+    }
+    // The same deterministic body with a satisfied contract completes once.
+    let trace = run_schedule(&ir, &[start("accept", 0)], &narrow).unwrap();
+    assert_eq!(trace.completed, vec![0]);
+    assert_eq!(last_field(&trace, "total"), WitnessValue::Int(1));
+    for alternative in [1, 2] {
+        let schedule = [start("accept", alternative)];
+        fails_at(
+            run_schedule(&ir, &schedule, &narrow),
+            Kind::NoTransition(NoTransition::AlternativeAbsent),
+            &schedule,
+            1,
+        );
+    }
+    // A failed `requires` is a fault even when `when` is false; a satisfied
+    // contract with a false guard is disabled.
+    let schedule = [start("refuse_off", 0)];
+    fails_at(
+        run_schedule(&ir, &schedule, &narrow),
+        Kind::Fault(ContractFault::Precondition),
+        &schedule,
+        1,
+    );
+    let schedule = [start("refuse_off", 1)];
+    fails_at(
+        run_schedule(&ir, &schedule, &narrow),
+        Kind::NoTransition(NoTransition::AlternativeAbsent),
+        &schedule,
+        1,
+    );
+    let schedule = [start("accept_off", 0)];
+    fails_at(
+        run_schedule(&ir, &schedule, &narrow),
+        Kind::NoTransition(NoTransition::Disabled),
+        &schedule,
+        1,
+    );
+    // The explorer finds the fault at index 0 and closes the safe command.
+    let (schedule, _) = violation(
+        &ir,
+        &narrow,
+        check(&ir, &narrow),
+        ContractFault::Precondition,
+    );
+    assert_eq!(
+        format!("{schedule:?}"),
+        format!("{:?}", vec![start("refuse", 0)])
+    );
+    let outcome = check(&ir, &scope(&["accept"], ONE));
+    assert!(
+        matches!(&outcome, Outcome::Exhausted { scope_limits, .. } if scope_limits.is_empty()),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn a_called_atomic_admission_fault_is_alternative_zero_only_and_keeps_earlier_writes() {
+    let ir = program(ADMISSION);
+    let narrow = scope(&["call_refuse"], ONE);
+    let call = |command: &str, alternative| vec![start(command, 0), resume(0), resume(alternative)];
+    let schedule = call("call_refuse", 0);
+    let error = fails_at(
+        run_schedule(&ir, &schedule, &narrow),
+        Kind::Fault(ContractFault::Precondition),
+        &schedule,
+        3,
+    );
+    assert!(error.message.contains("Counter::refuse"), "{error}");
+    let prefix = error.prefix.unwrap();
+    assert_eq!(last_field(&prefix, "marks"), WitnessValue::Int(7));
+    assert_eq!(last_field(&prefix, "total"), WitnessValue::Int(0));
+    assert!(
+        prefix
+            .invocations
+            .iter()
+            .all(|i| i.command == "call_refuse"),
+        "no fabricated callee invocation"
+    );
+    for alternative in [1, 2] {
+        let schedule = call("call_refuse", alternative);
+        let error = fails_at(
+            run_schedule(&ir, &schedule, &narrow),
+            Kind::NoTransition(NoTransition::AlternativeAbsent),
+            &schedule,
+            3,
+        );
+        assert_eq!(
+            last_field(&error.prefix.unwrap(), "marks"),
+            WitnessValue::Int(7)
+        );
+    }
+    let trace = run_schedule(&ir, &call("call_accept", 0), &narrow).unwrap();
+    assert_eq!(last_field(&trace, "total"), WitnessValue::Int(1));
+    assert_eq!(last_field(&trace, "marks"), WitnessValue::Int(7));
+    let schedule = call("call_accept", 1);
+    fails_at(
+        run_schedule(&ir, &schedule, &narrow),
+        Kind::NoTransition(NoTransition::AlternativeAbsent),
+        &schedule,
+        3,
+    );
+    let (schedule, _) = violation(
+        &ir,
+        &narrow,
+        check(&ir, &narrow),
+        ContractFault::Precondition,
+    );
+    assert_eq!(
+        format!("{schedule:?}"),
+        format!("{:?}", call("call_refuse", 0))
+    );
+}
+
+#[test]
+fn a_receiver_atomic_admission_fault_is_alternative_zero_only() {
+    let ir = program(ADMISSION);
+    let narrow = scope(&["touch"], ONE);
+    // Admission, create, selection, then the atomic action on the receiver.
+    let call = |command: &str, alternative| {
+        vec![start(command, 0), resume(0), resume(0), resume(alternative)]
+    };
+    let schedule = call("touch", 0);
+    let error = fails_at(
+        run_schedule(&ir, &schedule, &narrow),
+        Kind::Fault(ContractFault::Precondition),
+        &schedule,
+        4,
+    );
+    assert!(error.message.contains("poke"), "{error}");
+    let prefix = error.prefix.unwrap();
+    assert_eq!(cell(&prefix, 3), (true, WitnessValue::Int(0)));
+    assert!(prefix.invocations.iter().all(|i| i.command == "touch"));
+    for alternative in [1, 2] {
+        let schedule = call("touch", alternative);
+        fails_at(
+            run_schedule(&ir, &schedule, &narrow),
+            Kind::NoTransition(NoTransition::AlternativeAbsent),
+            &schedule,
+            4,
+        );
+    }
+    let trace = run_schedule(&ir, &call("touch_fine", 0), &narrow).unwrap();
+    assert_eq!(
+        cell(&trace, trace.states.len() - 1),
+        (true, WitnessValue::Int(1))
+    );
+    let schedule = call("touch_fine", 1);
+    fails_at(
+        run_schedule(&ir, &schedule, &narrow),
+        Kind::NoTransition(NoTransition::AlternativeAbsent),
+        &schedule,
+        4,
+    );
+    let (schedule, _) = violation(
+        &ir,
+        &narrow,
+        check(&ir, &narrow),
+        ContractFault::Precondition,
+    );
+    assert_eq!(format!("{schedule:?}"), format!("{:?}", call("touch", 0)));
+}
+
+// abide-69cg.6.6 (third review): an unresolved branch hides how many
+// alternatives it contributes. Every index at or after it is unsupported;
+// independently known earlier indices stay selectable. The `_ok` twins
+// replace only the unevaluable tautology with `requires true`, giving an
+// independent oracle for the ordering.
+const UNKNOWN: &str = r"enum Decision = Yes | No;
+system Counter {
+  total: int = 0;
+  marks: int = 0;
+  command pick() requires (all x: int | x == x) = {
+    let d: Decision = @Yes;
+    match d { _ => { total' = 1; } _ => { total' = 2; } }
+  }
+  command pick_ok() requires true = {
+    let d: Decision = @Yes;
+    match d { _ => { total' = 1; } _ => { total' = 2; } }
+  }
+  command fail() requires false = { total' = 3; }
+  command run() = {
+    let d: Decision = @Yes;
+    match d { _ => { Counter::pick(); } _ => { Counter::fail(); } }
+  }
+  command run_ok() = {
+    let d: Decision = @Yes;
+    match d { _ => { Counter::pick_ok(); } _ => { Counter::fail(); } }
+  }
+  command known() = {
+    let d: Decision = @Yes;
+    match d { _ => { total' = 5; } _ => { Counter::pick(); } _ => { Counter::fail(); } }
+  }
+  command known_ok() = {
+    let d: Decision = @Yes;
+    match d { _ => { total' = 5; } _ => { Counter::pick_ok(); } _ => { Counter::fail(); } }
+  }
+  command drive() { marks' = 7; Counter::known(); }
+  command drive_ok() { marks' = 7; Counter::known_ok(); }
+}";
+
+fn wide(command: &str, cap: usize) -> ProcessContractScope {
+    scope(&[command], Bounds { cap, ..ONE })
+}
+
+/// A root start completes with `total` set, publishing one completion.
+fn completes_root(ir: &abide::ir::types::IRProgram, command: &str, alternative: usize, total: i64) {
+    let trace = run_schedule(ir, &[start(command, alternative)], &wide(command, 1))
+        .unwrap_or_else(|error| panic!("{command} {alternative}: {error:?}"));
+    assert_eq!(trace.completed, vec![0], "{command} {alternative}");
+    assert_eq!(
+        last_field(&trace, "total"),
+        WitnessValue::Int(total),
+        "{command} {alternative}"
+    );
+}
+
+/// A root start is unsupported at that decision and publishes nothing.
+fn unsupported_root(ir: &abide::ir::types::IRProgram, command: &str, alternative: usize) {
+    let schedule = [start(command, alternative)];
+    let error = fails_at(
+        run_schedule(ir, &schedule, &wide(command, 1)),
+        Kind::Unsupported,
+        &schedule,
+        1,
+    );
+    let prefix = error.prefix.unwrap();
+    assert!(
+        prefix.invocations.is_empty() && prefix.completed.is_empty(),
+        "{command} {alternative}"
+    );
+    assert_eq!(last_field(&prefix, "total"), WitnessValue::Int(0));
+}
+
+#[test]
+fn an_unresolved_admission_leaves_every_atomic_index_unsupported() {
+    let ir = program(UNKNOWN);
+    for alternative in [0, 1, 2] {
+        unsupported_root(&ir, "pick", alternative);
+    }
+    // Independent oracle: the same body with a satisfied contract.
+    completes_root(&ir, "pick_ok", 0, 1);
+    completes_root(&ir, "pick_ok", 1, 2);
+    let schedule = [start("pick_ok", 2)];
+    fails_at(
+        run_schedule(&ir, &schedule, &wide("pick_ok", 1)),
+        Kind::NoTransition(NoTransition::AlternativeAbsent),
+        &schedule,
+        1,
+    );
+    // The explorer makes no claim, whatever the budget.
+    for cap in [1, 2, 3] {
+        let error = check_process_contracts(&ir, &wide("pick", cap)).unwrap_err();
+        assert_eq!(error.kind, Kind::Unsupported, "cap {cap}: {error:?}");
+        assert_eq!(
+            format!("{:?}", error.decision),
+            format!("{:?}", Some(start("pick", 0)))
+        );
+    }
+    let outcome = check(&ir, &wide("pick_ok", 2));
+    assert!(matches!(outcome, Outcome::Exhausted { .. }), "{outcome:?}");
+}
+
+#[test]
+fn an_unresolved_nested_branch_never_lends_its_index_to_a_later_sibling_fault() {
+    let ir = program(UNKNOWN);
+    for alternative in [0, 1, 2] {
+        unsupported_root(&ir, "run", alternative);
+    }
+    // Oracle: pick_ok's two outcomes, then fail()'s fault at index 2.
+    completes_root(&ir, "run_ok", 0, 1);
+    completes_root(&ir, "run_ok", 1, 2);
+    let schedule = [start("run_ok", 2)];
+    let error = fails_at(
+        run_schedule(&ir, &schedule, &wide("run_ok", 3)),
+        Kind::Fault(ContractFault::Precondition),
+        &schedule,
+        1,
+    );
+    assert!(error.message.contains("Counter::fail"), "{error}");
+    let schedule = [start("run_ok", 3)];
+    fails_at(
+        run_schedule(&ir, &schedule, &wide("run_ok", 3)),
+        Kind::NoTransition(NoTransition::AlternativeAbsent),
+        &schedule,
+        1,
+    );
+    for cap in [1, 2, 3] {
+        let error = check_process_contracts(&ir, &wide("run", cap)).unwrap_err();
+        assert_eq!(error.kind, Kind::Unsupported, "cap {cap}: {error:?}");
+    }
+    let outcome = check(&ir, &wide("run_ok", 2));
+    let Outcome::Incomplete { unexplored, .. } = &outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(
+        format!("{unexplored:?}"),
+        format!("{:?}", vec![start("run_ok", 2)])
+    );
+    let deep = wide("run_ok", 3);
+    let (schedule, _) = violation(&ir, &deep, check(&ir, &deep), ContractFault::Precondition);
+    assert_eq!(
+        format!("{schedule:?}"),
+        format!("{:?}", vec![start("run_ok", 2)])
+    );
+}
+
+#[test]
+fn a_known_alternative_before_an_unresolved_branch_stays_selectable() {
+    let ir = program(UNKNOWN);
+    // Index 0 is independently known; every later index depends on the
+    // unresolved count of `pick()`.
+    completes_root(&ir, "known", 0, 5);
+    for alternative in [1, 2, 3] {
+        unsupported_root(&ir, "known", alternative);
+    }
+    completes_root(&ir, "known_ok", 0, 5);
+    completes_root(&ir, "known_ok", 1, 1);
+    completes_root(&ir, "known_ok", 2, 2);
+    let schedule = [start("known_ok", 3)];
+    fails_at(
+        run_schedule(&ir, &schedule, &wide("known_ok", 4)),
+        Kind::Fault(ContractFault::Precondition),
+        &schedule,
+        1,
+    );
+    // The explorer explores index 0, then stops at the unresolved index 1.
+    let error = check_process_contracts(&ir, &wide("known", 4)).unwrap_err();
+    assert_eq!(error.kind, Kind::Unsupported, "{error:?}");
+    assert_eq!(
+        format!("{:?}", error.decision),
+        format!("{:?}", Some(start("known", 1)))
+    );
+}
+
+#[test]
+fn a_process_resume_keeps_the_known_prefix_and_its_writes_before_an_unresolved_branch() {
+    let ir = program(UNKNOWN);
+    let narrow = wide("drive", 1);
+    let call = |command: &str, alternative| vec![start(command, 0), resume(0), resume(alternative)];
+    let trace = run_schedule(&ir, &call("drive", 0), &narrow).unwrap();
+    assert_eq!(last_field(&trace, "total"), WitnessValue::Int(5));
+    assert_eq!(last_field(&trace, "marks"), WitnessValue::Int(7));
+    assert!(trace.invocations.iter().any(|i| i.command == "known"));
+    for alternative in [1, 2, 3] {
+        let schedule = call("drive", alternative);
+        let error = fails_at(
+            run_schedule(&ir, &schedule, &narrow),
+            Kind::Unsupported,
+            &schedule,
+            3,
+        );
+        let prefix = error.prefix.unwrap();
+        assert_eq!(last_field(&prefix, "marks"), WitnessValue::Int(7));
+        assert_eq!(last_field(&prefix, "total"), WitnessValue::Int(0));
+        assert!(
+            prefix.invocations.iter().all(|i| i.command == "drive"),
+            "no callee completion is published"
+        );
+    }
+    let trace = run_schedule(&ir, &call("drive_ok", 1), &wide("drive_ok", 1)).unwrap();
+    assert_eq!(last_field(&trace, "total"), WitnessValue::Int(1));
+    assert_eq!(last_field(&trace, "marks"), WitnessValue::Int(7));
+}
