@@ -48,6 +48,7 @@ pub use explicit::{
 use temporal::*;
 pub use temporal::{export_verify_temporal_formulas, TemporalFormulaExport, VerifyTemporalExport};
 mod recursive;
+mod summaries;
 mod walkers;
 #[allow(clippy::wildcard_imports)]
 use walkers::*;
@@ -2942,6 +2943,17 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
         scene_block: &crate::ir::types::IRScene,
         config: &VerifyConfig,
     ) -> VerificationResult {
+        if operation_postconditions_present(self.ir) {
+            return VerificationResult::SceneUnknown {
+                name: scene_block.name.clone(),
+                category: VerificationErrorCategory::Unsupported,
+                phase: VerificationPhase::Verification,
+                backend: "none".to_owned(),
+                reason: crate::messages::OPERATION_POSTCONDITION_UNCHECKED.to_owned(),
+                span: scene_block.span,
+                file: scene_block.file.clone(),
+            };
+        }
         if !call_domains::needs_prefix_check(self.ir) {
             if let Some(result) = relational::try_check_scene_block_relational(self.ir, scene_block)
             {
@@ -3598,6 +3610,15 @@ fn record_verify_assert_precondition_obligations(
 /// 4. **Tier 2:** Fall back to bounded model checking with `[0..N]` depth
 ///
 /// The user writes the same `verify` block regardless of which tier succeeds.
+/// Whether any operation declares a postcondition. Such contracts are checked
+/// only by explicit-state exploration; every other route must fail closed.
+pub(super) fn operation_postconditions_present(ir: &IRProgram) -> bool {
+    ir.entities
+        .iter()
+        .flat_map(|entity| &entity.transitions)
+        .any(|transition| transition.postcondition.is_some())
+}
+
 fn check_verify_block_tiered(
     ir: &IRProgram,
     vctx: &VerifyContext,
@@ -3856,6 +3877,17 @@ fn check_verify_block_tiered(
             }
             bounded_checked_result = Some(result);
         }
+    }
+
+    // Only explicit-state exploration checks operation postconditions. Its
+    // bounded result is retained; no later tier may ignore or assume them.
+    if operation_postconditions_present(ir) {
+        return bounded_checked_result.unwrap_or_else(|| VerificationResult::Unprovable {
+            name: effective_block.name.clone(),
+            hint: crate::messages::OPERATION_POSTCONDITION_UNCHECKED.to_owned(),
+            span: effective_block.span,
+            file: effective_block.file.clone(),
+        });
     }
 
     if effective_block.assumption_set.stutter && !has_liveness && !config.unbounded_only {

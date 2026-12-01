@@ -836,3 +836,151 @@ fn process_outcome_match_preserves_each_enabled_operational_alternative() {
         );
     }
 }
+
+#[test]
+fn atomic_postconditions_are_rejected_not_treated_as_disabled_calls() {
+    let ir = program(
+        r"entity Cell {
+        x: int = 0;
+        action bump() ensures x < 1 = { x' = x + 1; }
+    }
+    system Counter(cells: Store<Cell>) {
+        command make() = { create Cell in cells { x = 0; } }
+        command run() = { choose c: Cell where true { c.bump(); } }
+    }",
+    );
+    // Exact execution does not check operation postconditions yet; it must
+    // reject them explicitly rather than skip a successor as disabled.
+    let err = execute_process_schedule(&ir, &[start("make"), start("run")]).unwrap_err();
+    assert!(err.contains("contracts"), "{err}");
+    assert!(!err.contains("disabled"), "{err}");
+}
+
+#[test]
+fn nested_atomic_calls_check_argument_domains_before_partial_contracts() {
+    let ir = program(
+        r"system Gate {
+        hits: int = 0;
+        command accept(n: int { $ > 0 }) requires 1 / n > 0 when false = { hits' = hits + 1; }
+    }
+    system Counter {
+        command wrapper(n: int) = { Gate::accept(n); }
+        command run() { Counter::wrapper(0); }
+    }",
+    );
+    // Process -> atomic wrapper -> nested atomic call.
+    let nested = execute_process_schedule(&ir, &[start("run"), resume(0)]).unwrap_err();
+    // Root atomic wrapper -> nested atomic call.
+    let root = Step::Start {
+        system: "Counter".into(),
+        command: "wrapper".into(),
+        args: vec![WitnessValue::Int(0)],
+        alternative: 0,
+    };
+    let atomic = execute_process_schedule(&ir, &[root]).unwrap_err();
+    for err in [nested, atomic] {
+        assert!(
+            err.contains("domain"),
+            "domain failure must precede division: {err}"
+        );
+        assert!(!err.contains("disabled"), "{err}");
+    }
+}
+
+#[test]
+fn nested_atomic_calls_check_preconditions_before_disabled_guards() {
+    let ir = program(
+        r"system Gate {
+        hits: int = 0;
+        command accept(n: int) requires n > 0 when false = { hits' = hits + 1; }
+    }
+    system Counter {
+        command wrapper(n: int) = { Gate::accept(n); }
+        command run() { Counter::wrapper(0); }
+    }",
+    );
+    let err = execute_process_schedule(&ir, &[start("run"), resume(0)]).unwrap_err();
+    assert!(err.contains("precondition"), "{err}");
+    assert!(!err.contains("disabled"), "{err}");
+}
+
+#[test]
+fn nested_atomic_results_are_checked_against_declared_domains() {
+    let ir = program(
+        r"type Pos = int { $ > 0 };
+    system Gate {
+        command make() -> Pos = { return 0; }
+    }
+    system Counter {
+        seen: int = 7;
+        command run() { let r = Gate::make(); seen' = r; }
+    }",
+    );
+    let err = execute_process_schedule(&ir, &[start("run"), resume(0), resume(0)]).unwrap_err();
+    assert!(err.contains("domain"), "{err}");
+}
+
+fn seen_and_before(trace: &abide::verify::ProcessTrace) -> (WitnessValue, WitnessValue) {
+    let fields = trace.states.last().unwrap().system_fields();
+    (
+        fields["Counter"]["seen"].clone(),
+        fields["Counter"]["before"].clone(),
+    )
+}
+
+#[test]
+fn nested_atomic_results_through_atomic_wrappers_are_checked() {
+    let ir = program(
+        r"type Pos = int { $ > 0 };
+    system Gate {
+        command make() -> Pos = { return 0; }
+        command make_ok() -> Pos = { return 3; }
+    }
+    system Counter {
+        seen: int = 7;
+        before: int = 0;
+        command wrapper() = { let r = Gate::make(); seen' = r; }
+        command deep() = { Counter::wrapper(); }
+        command wrapper_ok() = { let r = Gate::make_ok(); seen' = r; }
+        command deep_ok() = { Counter::wrapper_ok(); }
+        command run() { before' = 1; Counter::wrapper(); }
+        command run_deep() { before' = 1; Counter::deep(); }
+    }",
+    );
+    // Root atomic wrappers, one and two levels deep: fault, publish nothing.
+    for root in ["wrapper", "deep"] {
+        let err = execute_process_schedule(&ir, &[start(root)]).unwrap_err();
+        assert!(err.contains("domain"), "{root}: {err}");
+        let prefix = err.prefix.expect("atomic fault identifies its entry state");
+        assert_eq!(
+            seen_and_before(&prefix),
+            (WitnessValue::Int(7), WitnessValue::Int(0)),
+            "{root}"
+        );
+        assert!(prefix.completed.is_empty(), "{root}");
+    }
+    // Processes reaching the same nested calls retain their committed prefix.
+    for root in ["run", "run_deep"] {
+        let err = execute_process_schedule(&ir, &[start(root), resume(0), resume(0)]).unwrap_err();
+        assert!(err.contains("domain"), "{root}: {err}");
+        let prefix = err
+            .prefix
+            .expect("process fault retains its committed prefix");
+        assert_eq!(
+            seen_and_before(&prefix),
+            (WitnessValue::Int(7), WitnessValue::Int(1)),
+            "{root}"
+        );
+        assert!(prefix.completed.is_empty(), "{root}");
+    }
+    // Valid results still execute through the same paths.
+    for root in ["wrapper_ok", "deep_ok"] {
+        let trace = execute_process_schedule(&ir, &[start(root)]).unwrap();
+        assert_eq!(
+            seen_and_before(&trace),
+            (WitnessValue::Int(3), WitnessValue::Int(0)),
+            "{root}"
+        );
+        assert_eq!(trace.completed, vec![0], "{root}");
+    }
+}

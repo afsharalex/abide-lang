@@ -421,63 +421,12 @@ fn check_parameter_domain(
     ty: &IRType,
     value: &ExplicitValue,
 ) -> Result<(), String> {
-    if let IRType::Refinement { base, predicate } = ty {
-        check_parameter_domain(model, state, step, locals, name, base, value)?;
+    super::check_argument_domain(name, ty, value, &mut |predicate, value| {
         let mut bindings = locals.clone();
         bindings.insert("$".into(), value.clone());
         bindings.insert(name.into(), value.clone());
-        if !expect_bool(evaluate(model, state, step, &bindings, predicate)?)? {
-            return Err(format!(
-                "process argument `{name}` is outside its declared domain"
-            ));
-        }
-        return Ok(());
-    }
-    match (ty, value) {
-        (IRType::Seq { element }, ExplicitValue::Seq(values)) => {
-            for value in values {
-                check_parameter_domain(model, state, step, locals, name, element, value)?;
-            }
-        }
-        (IRType::Tuple { elements }, ExplicitValue::Tuple(values)) => {
-            for (ty, value) in elements.iter().zip(values) {
-                check_parameter_domain(model, state, step, locals, name, ty, value)?;
-            }
-        }
-        (IRType::Record { fields, .. }, ExplicitValue::Record(values)) => {
-            for field in fields {
-                check_parameter_domain(
-                    model,
-                    state,
-                    step,
-                    locals,
-                    name,
-                    &field.ty,
-                    &values[&field.name],
-                )?;
-            }
-        }
-        (
-            IRType::Enum { variants, .. },
-            ExplicitValue::Enum {
-                variant, fields, ..
-            },
-        ) => {
-            let variant = variants
-                .iter()
-                .find(|v| v.name == *variant)
-                .ok_or("unknown result variant")?;
-            for field in &variant.fields {
-                let value = fields
-                    .iter()
-                    .find(|(n, _)| n == &field.name)
-                    .ok_or("missing result payload")?;
-                check_parameter_domain(model, state, step, locals, name, &field.ty, &value.1)?;
-            }
-        }
-        _ => {}
-    }
-    Ok(())
+        expect_bool(evaluate(model, state, step, &bindings, predicate)?)
+    })
 }
 
 fn outcome(
@@ -493,13 +442,20 @@ fn outcome(
         .as_ref()
         .map(|expr| evaluate(model, state, step, locals, expr))
         .transpose()?;
-    match (&operation.return_type, &value) {
-        (None, None) => {},
-        (Some(ty), Some(value)) if process_value_has_type(value, ty)? => {
-            check_parameter_domain(model, state, step, locals, "result", ty, value)?;
-        }
-        _ => return Err("operation completion is outside its declared result domain or is missing a required outcome".into()),
+    // Process completion additionally rejects an undeclared outcome value.
+    if operation.return_type.is_none() && value.is_some() {
+        return Err("operation completion is outside its declared result domain or is missing a required outcome".into());
     }
+    super::check_operation_result(
+        operation.return_type.as_ref(),
+        value.as_ref(),
+        &mut |predicate, candidate| {
+            let mut bindings = locals.clone();
+            bindings.insert("$".into(), candidate.clone());
+            bindings.insert("result".into(), candidate.clone());
+            expect_bool(evaluate(model, state, step, &bindings, predicate)?)
+        },
+    )?;
     Ok(value)
 }
 
@@ -1118,7 +1074,7 @@ fn bind_process_arguments(
     Ok(locals)
 }
 
-fn process_value_has_type(value: &ExplicitValue, ty: &IRType) -> Result<bool, String> {
+pub(super) fn process_value_has_type(value: &ExplicitValue, ty: &IRType) -> Result<bool, String> {
     Ok(match (value, explicit_runtime_type(ty)) {
         (ExplicitValue::Int(_) | ExplicitValue::BigInt(_), IRType::Int)
         | (ExplicitValue::Bool(_), IRType::Bool)

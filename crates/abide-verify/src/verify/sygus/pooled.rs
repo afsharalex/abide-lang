@@ -2269,40 +2269,9 @@ fn encode_pooled_transition_at_slot(
         &next_scoped,
         enum_catalog,
     )?);
-    if let Some(postcondition) = &trans.postcondition {
-        let mut post_scoped = scoped.clone();
-        for field in &entity.fields {
-            post_scoped.insert(
-                field.name.clone(),
-                slot_next
-                    .get(&pool_slot_field_key(&entity.name, slot, &field.name))
-                    .ok_or_else(|| format!("missing next pooled field `{}`", field.name))?
-                    .clone(),
-            );
-        }
-        for derived in &entity.derived_fields {
-            post_scoped.insert(
-                derived.name.clone(),
-                slot_next
-                    .get(&pool_slot_field_key(&entity.name, slot, &derived.name))
-                    .ok_or_else(|| format!("missing next pooled derived field `{}`", derived.name))?
-                    .clone(),
-            );
-        }
-        let next_pool_ctx = PooledSyGuSCtx {
-            slots_per_entity: pool_ctx.slots_per_entity,
-            active_vars: active_next,
-            slot_fields: slot_next,
-            store_param_types: pool_ctx.store_param_types,
-        };
-        conjuncts.push(encode_pooled_expr(
-            tm,
-            postcondition,
-            &post_scoped,
-            entity_bindings,
-            &next_pool_ctx,
-            enum_catalog,
-        )?);
+    // A postcondition is a contract to check, never a transition constraint.
+    if trans.postcondition.is_some() {
+        return Err(crate::messages::OPERATION_POSTCONDITION_UNCHECKED.to_owned());
     }
 
     mk_and(tm, &conjuncts)

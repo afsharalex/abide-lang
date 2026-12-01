@@ -439,6 +439,12 @@ pub(super) fn verify_fn_contracts(
                 }
             }
         }
+        // A checked contract becomes reusable only after its own complete proof.
+        // An unencodable signature publishes nothing: callers then report the
+        // missing summary instead of reusing an unchecked contract.
+        if !recursive && result.is_ok() && !has_assume && super::summaries::eligible(func, defs) {
+            let _unpublished_on_error = super::summaries::register(func, defs);
+        }
         if !recursive && result.is_ok() && !has_assume && remaining_budget_ms(deadline) != Some(0) {
             defs.register_checked_computation(&func.name);
             vctx.defs.register_checked_computation(&func.name);
@@ -2709,6 +2715,82 @@ fn bad(): int ensures result < 0 { countup(2) }",
             VerificationResult::FnContractFailed { name, .. } if name == "bad")),
             "{results:?}"
         );
+    }
+
+    fn contract_results(source: &str) -> Vec<VerificationResult> {
+        let ir = super::super::tests::lower_source_file("summaries.ab", source);
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let mut results = Vec::new();
+        verify_fn_contracts(
+            &ir,
+            &vctx,
+            &defs,
+            &VerifyConfig::default(),
+            None,
+            &mut |r| results.push(r),
+        );
+        results
+    }
+
+    const COUNTING_CALLEE: &str = r"fn count_positive(q: Seq<int>): int
+  ensures result >= 0 and result <= #q
+{ var n = 0; var i = 0;
+  while i < #q invariant i >= 0 and i <= #q invariant n >= 0 and n <= i decreases #q - i
+  { if q[i] > 0 { n = n + 1; } i = i + 1; }
+  n }
+";
+
+    #[test]
+    fn checked_imperative_contracts_compose_for_symbolic_arguments() {
+        let results = contract_results(&format!(
+            "{COUNTING_CALLEE}fn bounded(q: Seq<int>): int ensures result <= #q {{ count_positive(q) }}
+fn impossible(q: Seq<int>): int ensures result > #q {{ count_positive(q) }}"
+        ));
+        assert!(
+            results.iter().any(|r| matches!(r,
+            VerificationResult::FnContractProved { name, .. } if name == "bounded")),
+            "{results:?}"
+        );
+        // Every result admitted by the checked contract violates this claim.
+        assert!(
+            results.iter().any(|r| matches!(r,
+            VerificationResult::FnContractFailed { name, .. } if name == "impossible")),
+            "{results:?}"
+        );
+    }
+
+    #[test]
+    fn summaries_never_promote_weak_contracts_to_concrete_counterexamples() {
+        // The callee actually returns #q, but its contract does not say so.
+        let results = contract_results(&format!(
+            "{COUNTING_CALLEE}fn exact(q: Seq<int>): int ensures result == 0 {{ count_positive(q) }}"
+        ));
+        let exact = results
+            .iter()
+            .find(|r| r.name().ends_with("exact"))
+            .unwrap();
+        assert!(
+            matches!(exact, VerificationResult::Unprovable { .. }),
+            "{results:?}"
+        );
+    }
+
+    #[test]
+    fn unsummarized_imperative_callees_report_the_missing_checked_contract() {
+        let partial = COUNTING_CALLEE.replace(" decreases #q - i", "");
+        let results = contract_results(&format!(
+            "{partial}fn bounded(q: Seq<int>): int ensures result <= #q {{ count_positive(q) }}"
+        ));
+        let bounded = results
+            .iter()
+            .find(|r| r.name() == "fn_bounded")
+            .unwrap_or_else(|| panic!("{results:?}"));
+        let VerificationResult::Unprovable { hint, .. } = bounded else {
+            panic!("{results:?}");
+        };
+        assert!(hint.contains("count_positive"), "{hint}");
+        assert!(!hint.contains("loop invariant"), "{hint}");
     }
 
     #[test]

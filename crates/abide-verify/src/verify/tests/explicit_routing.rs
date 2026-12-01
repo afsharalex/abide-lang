@@ -157,3 +157,47 @@ fn bounded_integer_routing_preserves_initial_values_and_checks_properties() {
         }
     }
 }
+
+#[test]
+fn explicit_search_reports_reachable_postcondition_failures_instead_of_filtering() {
+    let source = r"
+entity Stage {
+  n: int = 0;
+  action advance()
+    when n < 5
+    ensures n < 4
+  = {
+    n' = n + 1;
+  }
+}
+system Line(stages: Store<Stage>) {
+  command step() = { choose s: Stage where true { s.advance(); } }
+}
+verify below_four [depth: 6] {
+  assume { store stages: Stage[1]; let l = Line { stages: stages }; }
+  assert always all s: Stage in stages | s.n < 4;
+}
+";
+    let ir = lower_source_file("postcondition_filter.ab", source);
+    let vctx = VerifyContext::from_ir(&ir);
+    let defs = defenv::DefEnv::from_ir(&ir);
+    for (bounded_only, unbounded_only) in [(true, false), (false, true)] {
+        let result = explicit::try_check_verify_block_explicit(
+            &ir,
+            &vctx,
+            &defs,
+            &ir.verifies[0],
+            &VerifyConfig {
+                bounded_only,
+                unbounded_only,
+                ..short_solver_regression_config()
+            },
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(2)),
+        );
+        assert!(
+            matches!(&result, Some(VerificationResult::Unprovable { hint, .. })
+                if hint.contains("postcondition") && hint.contains("Stage::advance")),
+            "a reachable postcondition failure must be reported, not filtered: {result:?}"
+        );
+    }
+}

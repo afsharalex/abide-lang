@@ -147,6 +147,18 @@ currently rejected by execution/verification. `when` is an enabledness guard;
 operation `requires` clauses are retained separately and rejected until caller
 obligations can be checked. Function `requires`/`ensures` remain supported.
 
+An entity action `ensures` is a contract to check, never a transition
+constraint. Explicit-state exploration of finite models evaluates an unprimed
+`ensures` on the state after each fired action. A violation on a reachable
+transition is reported as unprovable with the action named; the transition is
+never discarded. A primed `ensures` is not checked yet. Every other route
+(bounded and unbounded symbolic checking, invariant synthesis, theorems,
+scenes and exact execution) reports operation postconditions as unsupported
+instead of ignoring or assuming them. A clean result in such a file therefore
+comes only from explicit-state exploration, within its stated scope.
+[Operation contract regressions](../crates/abide/tests/operation_contracts.rs)
+compare a false postcondition with the same model without it on both solvers.
+
 Deterministic field-only atomic bodies support `var`, local assignments,
 statement `if` and terminating `while` computations. Contiguous primed updates
 read one shared snapshot. A local/control statement ends that update group;
@@ -218,8 +230,13 @@ result on child completion. Entity selection retains receiver identity. Root
 invocations may interleave on the same receiver without an implicit lock.
 Arguments are read when a call is admitted; an earlier explicit `let` captures
 instead. Parameter domains precede caller `requires`, which precede header
-`when`; a false requirement is a fault even if the guard is false. Header guards
-are not rechecked on subsequent body steps.
+`when`; a false requirement is a fault even if the guard is false. Nested
+atomic calls inside atomic bodies, including calls through atomic wrappers at
+any depth, follow the same order. A nested call's result is checked against
+its declared result type and domain before it is bound, even when the caller
+discards it; an invalid result is an atomic fault that publishes nothing, and
+a process reaching it keeps only its earlier committed steps. Header guards are
+not rechecked on subsequent body steps.
 
 [Process execution acceptance](../crates/abide/tests/process_execution.rs)
 compares split-read/write lost updates with atomic increments, exercises
@@ -328,6 +345,22 @@ plus accounting and termination mutation controls. Targeted function checks
 also verify their transitive prerequisites.
 The obligation inventory includes termination-only recursive prerequisites even
 when they have no `ensures` clause.
+
+Inside function-contract proofs, a call to a non-recursive function with a loop
+first tries exact execution of the actual body; literal arguments, such as a
+sequence literal, stay available for this. If a loop remains undetermined, the
+caller may use the callee's contract only after that contract was proved in the
+same run without admissions, with a non-wildcard `decreases` on every loop and
+no assignment to parameters. The caller still checks the callee's `requires`;
+the reused result is constrained only within that domain. A failed, admitted or
+partially correct callee is never reused, and the diagnostic names it. A
+reported counterexample through a reused contract means every result the
+contract admits violates the caller's claim; otherwise the result is
+inconclusive. System checks, scenes and replay never substitute a contract for
+a body. The [operation contract regressions](../crates/abide/tests/operation_contracts.rs)
+compose the original scheduler selector at an ordinary call site on Z3 and
+reject tie-breaking, affinity, termination and admission mutants. A loop
+without `decreases` is currently checked only for partial correctness.
 
 [Nested recursion regressions](../crates/abide/tests/nested_recursion.rs) prove
 Ackermann's nonnegative result and lexicographic termination on Z3/CVC5.

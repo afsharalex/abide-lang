@@ -33,6 +33,10 @@ pub fn try_encode_action(
     action
         .body_kind
         .require_atomic(!action.preconditions.is_empty())?;
+    // Symbolic relations neither check nor assume operation postconditions.
+    if action.postcondition.is_some() {
+        return Err(crate::messages::OPERATION_POSTCONDITION_UNCHECKED.to_owned());
+    }
     assert!(
         step < pool.bound,
         "step {step} out of bounds for bound {}",
@@ -207,6 +211,10 @@ pub fn try_encode_action_with_vars(
     action
         .body_kind
         .require_atomic(!action.preconditions.is_empty())?;
+    // Symbolic relations neither check nor assume operation postconditions.
+    if action.postcondition.is_some() {
+        return Err(crate::messages::OPERATION_POSTCONDITION_UNCHECKED.to_owned());
+    }
     // Build a context that resolves field names from read_vars
     let mut conjuncts = Vec::new();
 

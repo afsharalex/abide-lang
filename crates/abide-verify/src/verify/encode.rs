@@ -928,6 +928,13 @@ fn encode_pure_app(expr: &IRExpr, scope: PureEncodingScope<'_>) -> Result<SmtVal
                 let mut env = scope.env.clone();
                 let mut variables = Vec::new();
                 for (argument, (_, ty)) in args.iter().zip(&entry.params) {
+                    // Closed literal values have no evaluation obligations to
+                    // lose or move. Keeping them lets exact body execution
+                    // determine shapes such as a literal sequence's length.
+                    if is_closed_value(argument) {
+                        variables.push(argument.clone());
+                        continue;
+                    }
                     let value = encode_pure_expr_inner(
                         argument,
                         scope.env,
@@ -960,6 +967,22 @@ fn encode_pure_app(expr: &IRExpr, scope: PureEncodingScope<'_>) -> Result<SmtVal
     encode_pure_app_values(expr, scope)
 }
 
+/// Literal data built only from literals and literal constructors. Such a value
+/// is total: evaluating it has no definedness or call obligations.
+fn is_closed_value(expr: &IRExpr) -> bool {
+    match expr {
+        IRExpr::Lit { .. } => true,
+        IRExpr::SeqLit { elements, .. }
+        | IRExpr::SetLit { elements, .. }
+        | IRExpr::Tuple { elements, .. } => elements.iter().all(is_closed_value),
+        IRExpr::Ctor { args, .. } => args.iter().all(|(_, arg)| is_closed_value(arg)),
+        IRExpr::MapLit { entries, .. } => entries
+            .iter()
+            .all(|(key, value)| is_closed_value(key) && is_closed_value(value)),
+        _ => false,
+    }
+}
+
 fn encode_pure_app_values(expr: &IRExpr, scope: PureEncodingScope<'_>) -> Result<SmtValue, String> {
     verify_call_preconditions(expr, scope)?;
     if let Some(value) = encode_recursive_app(expr, scope)? {
@@ -972,6 +995,19 @@ fn encode_pure_app_values(expr: &IRExpr, scope: PureEncodingScope<'_>) -> Result
         return Ok(value);
     }
     if let Some(expanded) = scope.defs.expand_app(expr) {
+        // Prefer exact body execution. If a loop remains, a contract proof may
+        // reuse only the callee's checked summary; never its unchecked contract.
+        if scope.precheck.is_some() && super::summaries::contains_loop(&expanded) {
+            if let Some(value) = super::summaries::encode_call(expr, scope)? {
+                return Ok(value);
+            }
+            let name = defenv::decompose_app_chain_name(expr)
+                .ok_or("expanded call has no function name")?;
+            return Err(format!(
+                "called function '{name}' {}",
+                crate::messages::FN_CALL_IMPERATIVE_WITHOUT_SUMMARY
+            ));
+        }
         return encode_pure_expr_inner(
             &expanded,
             scope.env,

@@ -39,6 +39,11 @@ pub struct DefEnv {
     pub(super) recursive_functions: std::cell::RefCell<
         HashMap<String, std::rc::Rc<super::recursive::VerifiedRecursiveFunction>>,
     >,
+    /// Contracts of non-recursive imperative functions whose complete proof,
+    /// including loop termination, succeeded without admissions in this session.
+    /// Consulted only by function-contract proofs; never by execution or scenes.
+    pub(super) checked_summaries:
+        std::cell::RefCell<HashMap<String, std::rc::Rc<super::summaries::CheckedSummary>>>,
     /// per-entity derived field bodies.
     /// Key: entity name → derived field name → body.
     entity_derived: HashMap<String, HashMap<String, IRExpr>>,
@@ -68,6 +73,7 @@ impl DefEnv {
             exact_helpers: Default::default(),
             checked_computations: Default::default(),
             recursive_functions: Default::default(),
+            checked_summaries: Default::default(),
             entity_derived: HashMap::new(),
             entity_field_names: HashMap::new(),
         }
@@ -184,6 +190,7 @@ impl DefEnv {
             exact_helpers: Default::default(),
             checked_computations: Default::default(),
             recursive_functions: Default::default(),
+            checked_summaries: Default::default(),
             entity_derived,
             entity_field_names,
         }

@@ -2508,7 +2508,9 @@ fn sygus_core_accepts_initial_field_constraints_before_solver_setup() {
 }
 
 #[test]
-fn sygus_single_entity_transition_supports_postconditions() {
+// Conjoining a postcondition into the relation discards transitions that
+// violate it (abide-69cg.6.3). SyGuS cannot check it, so it must decline.
+fn sygus_single_entity_transition_declines_postconditions() {
     let tm = Cvc5Tm::new();
     let mut entity = make_counter_entity();
     entity.transitions[0].postcondition = Some(bin_expr(
@@ -2538,23 +2540,23 @@ fn sygus_single_entity_transition_supports_postconditions() {
         );
     }
 
-    encode_transition(
+    let err = encode_transition(
         &tm,
         &entity.transitions[0],
         SygusTransitionScope {
             fields: &entity.fields,
-            derived_fields: &entity.derived_fields,
             fsm_decls: &entity.fsm_decls,
             curr_vars: &curr_vars,
             next_vars: &next_vars,
             enum_catalog: &enum_catalog,
         },
     )
-    .unwrap_or_else(|err| panic!("single-entity transition postcondition should encode: {err}"));
+    .expect_err("a postcondition must not become a SyGuS transition constraint");
+    assert!(err.contains("postcondition"), "{err}");
 }
 
 #[test]
-fn sygus_pooled_transition_supports_postconditions() {
+fn sygus_pooled_transition_declines_postconditions() {
     let tm = Cvc5Tm::new();
     let mut entity = make_counter_entity();
     entity.transitions[0].postcondition = Some(bin_expr(
@@ -2569,12 +2571,18 @@ fn sygus_pooled_transition_supports_postconditions() {
     ));
     let enum_catalog = build_enum_catalog(&tm, &entity.fields).expect("enum catalog should build");
 
-    encode_pooled_transition_at_slot_for_test(&tm, &entity.transitions[0], &entity, &enum_catalog)
-        .unwrap_or_else(|err| panic!("pooled transition postcondition should encode: {err}"));
+    let err = encode_pooled_transition_at_slot_for_test(
+        &tm,
+        &entity.transitions[0],
+        &entity,
+        &enum_catalog,
+    )
+    .expect_err("a postcondition must not become a pooled SyGuS transition constraint");
+    assert!(err.contains("postcondition"), "{err}");
 }
 
 #[test]
-fn sygus_pooled_transition_supports_derived_field_guards_and_postconditions() {
+fn sygus_pooled_transition_supports_derived_guards_and_declines_postconditions() {
     let tm = Cvc5Tm::new();
     let mut entity = make_counter_entity();
     entity.derived_fields.push(nonnegative_derived_field());
@@ -2583,18 +2591,25 @@ fn sygus_pooled_transition_supports_derived_field_guards_and_postconditions() {
         ty: IRType::Bool,
         span: None,
     };
+    let enum_catalog = build_enum_catalog_with_derived(&tm, &entity.fields, &entity.derived_fields)
+        .expect("enum catalog should build");
+
+    encode_pooled_transition_at_slot_for_test(&tm, &entity.transitions[0], &entity, &enum_catalog)
+        .unwrap_or_else(|err| panic!("pooled transition derived guard should encode: {err}"));
+
     entity.transitions[0].postcondition = Some(IRExpr::Var {
         name: "nonnegative".to_owned(),
         ty: IRType::Bool,
         span: None,
     });
-    let enum_catalog = build_enum_catalog_with_derived(&tm, &entity.fields, &entity.derived_fields)
-        .expect("enum catalog should build");
-
-    encode_pooled_transition_at_slot_for_test(&tm, &entity.transitions[0], &entity, &enum_catalog)
-        .unwrap_or_else(|err| {
-            panic!("pooled transition derived guard/postcondition should encode: {err}")
-        });
+    let err = encode_pooled_transition_at_slot_for_test(
+        &tm,
+        &entity.transitions[0],
+        &entity,
+        &enum_catalog,
+    )
+    .expect_err("a derived-field postcondition must not become a transition constraint");
+    assert!(err.contains("postcondition"), "{err}");
 }
 
 #[test]
@@ -2624,7 +2639,6 @@ fn sygus_single_entity_transition_supports_fsm_constraints() {
         &entity.transitions[0],
         SygusTransitionScope {
             fields: &entity.fields,
-            derived_fields: &entity.derived_fields,
             fsm_decls: &entity.fsm_decls,
             curr_vars: &curr_vars,
             next_vars: &next_vars,

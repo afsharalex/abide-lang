@@ -31,7 +31,6 @@ pub(super) struct PayloadAccessorInfo {
 #[cfg(test)]
 pub(super) struct SygusTransitionScope<'a> {
     pub(super) fields: &'a [IRField],
-    pub(super) derived_fields: &'a [IRDerivedField],
     pub(super) fsm_decls: &'a [IRFsm],
     pub(super) curr_vars: &'a HashMap<String, Cvc5Term>,
     pub(super) next_vars: &'a HashMap<String, Cvc5Term>,
@@ -422,7 +421,6 @@ pub(super) fn try_cvc5_sygus_single_entity_inner(
                 trans,
                 SygusTransitionScope {
                     fields: &entity.fields,
-                    derived_fields: &entity.derived_fields,
                     fsm_decls: &entity.fsm_decls,
                     curr_vars: &curr_vars,
                     next_vars: &next_vars,
@@ -1190,7 +1188,6 @@ pub(super) fn encode_transition(
     scope: SygusTransitionScope<'_>,
 ) -> Result<Cvc5Term, String> {
     let fields = scope.fields;
-    let derived_fields = scope.derived_fields;
     let fsm_decls = scope.fsm_decls;
     let curr_vars = scope.curr_vars;
     let next_vars = scope.next_vars;
@@ -1235,16 +1232,9 @@ pub(super) fn encode_transition(
             next_vars,
             enum_catalog,
         )?);
-        if let Some(postcondition) = &trans.postcondition {
-            let mut post_scoped = next_vars.clone();
-            extend_with_derived_fields(tm, &mut post_scoped, derived_fields, enum_catalog)?;
-            post_scoped.extend(
-                scoped
-                    .iter()
-                    .filter(|(name, _)| !curr_vars.contains_key(*name))
-                    .map(|(name, term)| (name.clone(), term.clone())),
-            );
-            conjuncts.push(encode_expr(tm, postcondition, &post_scoped, enum_catalog)?);
+        // A postcondition is a contract to check, never a transition constraint.
+        if trans.postcondition.is_some() {
+            return Err(crate::messages::OPERATION_POSTCONDITION_UNCHECKED.to_owned());
         }
         param_branches.push(mk_and(tm, &conjuncts)?);
     }

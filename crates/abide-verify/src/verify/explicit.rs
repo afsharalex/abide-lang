@@ -2573,6 +2573,18 @@ pub(super) fn try_check_verify_block_explicit(
 
         let step_successors = match model.step_successors(&node.state) {
             Ok(successors) => successors,
+            Err(error) if error.starts_with(crate::messages::OPERATION_POSTCONDITION_FAILED) => {
+                return Some(VerificationResult::Unprovable {
+                    name: verify_block.name.clone(),
+                    hint: format!(
+                        "{error} on a transition from a reachable state at depth {}; \
+                         the contract is violated and its transition is not discarded",
+                        depths[index]
+                    ),
+                    span: verify_block.span,
+                    file: verify_block.file.clone(),
+                });
+            }
             Err(_) => return None,
         };
 
@@ -4611,6 +4623,87 @@ fn check_operational_local_refinement(
     Ok(())
 }
 
+/// Check a call argument against its declared (refined) parameter type before
+/// the callee's `requires` or `when` is evaluated. Shared by process admission
+/// and nested atomic calls so one domain-before-contract policy applies.
+/// `holds` evaluates a refinement predicate with `$` bound to the value.
+fn check_argument_domain(
+    name: &str,
+    ty: &IRType,
+    value: &ExplicitValue,
+    holds: &mut dyn FnMut(&IRExpr, &ExplicitValue) -> Result<bool, String>,
+) -> Result<(), String> {
+    if let IRType::Refinement { base, predicate } = ty {
+        check_argument_domain(name, base, value, holds)?;
+        if !holds(predicate, value)? {
+            return Err(format!("argument `{name}` is outside its declared domain"));
+        }
+        return Ok(());
+    }
+    match (ty, value) {
+        (IRType::Seq { element }, ExplicitValue::Seq(values)) => {
+            for value in values {
+                check_argument_domain(name, element, value, holds)?;
+            }
+        }
+        (IRType::Tuple { elements }, ExplicitValue::Tuple(values)) => {
+            for (ty, value) in elements.iter().zip(values) {
+                check_argument_domain(name, ty, value, holds)?;
+            }
+        }
+        (IRType::Record { fields, .. }, ExplicitValue::Record(values)) => {
+            for field in fields {
+                let value = values
+                    .get(&field.name)
+                    .ok_or("record argument is missing a declared field")?;
+                check_argument_domain(name, &field.ty, value, holds)?;
+            }
+        }
+        (
+            IRType::Enum { variants, .. },
+            ExplicitValue::Enum {
+                variant, fields, ..
+            },
+        ) => {
+            let variant = variants
+                .iter()
+                .find(|v| v.name == *variant)
+                .ok_or("unknown argument variant")?;
+            for field in &variant.fields {
+                let value = fields
+                    .iter()
+                    .find(|(n, _)| n == &field.name)
+                    .ok_or("enum argument is missing a declared payload")?;
+                check_argument_domain(name, &field.ty, &value.1, holds)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Validate an operation outcome against its declared result type and domain.
+/// Shared by process completion and nested atomic calls, so an invalid result
+/// cannot be published merely because an atomic wrapper discards it.
+fn check_operation_result(
+    return_type: Option<&IRType>,
+    value: Option<&ExplicitValue>,
+    holds: &mut dyn FnMut(&IRExpr, &ExplicitValue) -> Result<bool, String>,
+) -> Result<(), String> {
+    match (return_type, value) {
+        // Nothing is declared, so there is no result domain to violate.
+        (None, _) => Ok(()),
+        (Some(ty), Some(value)) if process::process_value_has_type(value, ty)? => {
+            check_argument_domain("result", ty, value, holds)
+        }
+        (Some(_), _) => Err(
+            "operation completion is outside its declared result domain \
+                             or is missing a required outcome"
+                .into(),
+        ),
+    }
+}
+
 fn execute_action(
     model: &ExplicitModel<'_>,
     state: ExplicitState,
@@ -5084,7 +5177,14 @@ fn execute_action(
                         &post_locals,
                         &transition_slot_locals,
                     )? {
-                        continue;
+                        // A fired transition violating its postcondition is a
+                        // contract failure, never a filtered successor.
+                        return Err(format!(
+                            "{}: {}::{}",
+                            crate::messages::OPERATION_POSTCONDITION_FAILED,
+                            spec.name,
+                            trans.name
+                        ));
                     }
                 }
                 out.push((next, value_locals.clone(), choices.into()));
@@ -5241,6 +5341,26 @@ fn execute_cross_call_like_result(
                 ))
             })
             .collect::<Result<HashMap<_, _>, _>>()?;
+        for param in &callee.step.params {
+            check_argument_domain(
+                &param.name,
+                &param.ty,
+                &callee_bindings[&param.name],
+                &mut |predicate, value| {
+                    let mut bindings = callee_bindings.clone();
+                    bindings.insert("$".into(), value.clone());
+                    eval_bool_with_locals(
+                        &state,
+                        predicate,
+                        Some(&callee.system),
+                        &model.system_field_indices,
+                        &model.entity_specs,
+                        &bindings,
+                        &HashMap::new(),
+                    )
+                },
+            )?;
+        }
         for requirement in &callee.step.preconditions {
             if !eval_bool_with_locals(
                 &state,
@@ -5299,6 +5419,24 @@ fn execute_cross_call_like_result(
             if callee.step.return_expr.is_some() && result.is_none() {
                 continue;
             }
+            check_operation_result(
+                callee.return_type.as_ref(),
+                result.as_ref(),
+                &mut |predicate, candidate| {
+                    let mut bindings = callee_locals.clone();
+                    bindings.insert("$".into(), candidate.clone());
+                    bindings.insert("result".into(), candidate.clone());
+                    eval_bool_with_locals(
+                        &next,
+                        predicate,
+                        Some(&callee.system),
+                        &model.system_field_indices,
+                        &model.entity_specs,
+                        &bindings,
+                        &HashMap::new(),
+                    )
+                },
+            )?;
             if callee.external {
                 let args = callee
                     .step
@@ -12845,5 +12983,36 @@ system Pair {
         assert!(fairness
             .iter()
             .all(|analysis| analysis.status == FairnessStatus::EnabledAndFired));
+    }
+}
+
+#[cfg(test)]
+mod operation_result_tests {
+    use super::*;
+
+    #[test]
+    fn declared_result_domains_are_checked_and_undeclared_results_are_not_invented() {
+        let positive = IRType::Refinement {
+            base: Box::new(IRType::Int),
+            predicate: Box::new(IRExpr::Lit {
+                ty: IRType::Bool,
+                value: crate::ir::types::LitVal::Bool { value: true },
+                span: None,
+            }),
+        };
+        let mut holds = |_: &IRExpr, value: &ExplicitValue| {
+            Ok(matches!(value, ExplicitValue::Int(n) if *n > 0))
+        };
+        let zero = ExplicitValue::Int(0);
+        let three = ExplicitValue::Int(3);
+        assert!(check_operation_result(Some(&positive), Some(&zero), &mut holds).is_err());
+        assert!(check_operation_result(Some(&positive), Some(&three), &mut holds).is_ok());
+        assert!(check_operation_result(Some(&positive), None, &mut holds).is_err());
+        assert!(
+            check_operation_result(Some(&IRType::Bool), Some(&three), &mut holds).is_err(),
+            "a value of the wrong shape is not a declared result"
+        );
+        assert!(check_operation_result(None, Some(&three), &mut holds).is_ok());
+        assert!(check_operation_result(None, None, &mut holds).is_ok());
     }
 }

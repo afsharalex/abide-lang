@@ -519,6 +519,24 @@ pub const FN_LOOP_NO_INVARIANT: &str =
     "while loop in function with ensures requires at least one loop invariant — \
      add 'invariant <expr>' to the while loop";
 
+/// A function-contract proof called an imperative function whose loop cannot
+/// be executed exactly at this call site and which has no reusable checked
+/// contract. Formatted with the callee name.
+/// An operation postcondition evaluated false on a transition that fires.
+/// Formatted with `Entity::action`. Never used to discard the transition.
+pub const OPERATION_POSTCONDITION_FAILED: &str = "operation postcondition failed";
+
+/// A route that cannot check operation postconditions must not ignore them or
+/// use them as transition constraints.
+pub const OPERATION_POSTCONDITION_UNCHECKED: &str =
+    "operation postconditions (`ensures`) are checked only by explicit-state exploration \
+     of finite models; this route cannot check them and does not assume them";
+
+pub const FN_CALL_IMPERATIVE_WITHOUT_SUMMARY: &str =
+    "has a loop that cannot be executed exactly at this call site and no reusable \
+     checked contract — reuse requires its ensures to be proved without admissions, \
+     a non-wildcard decreases measure on every loop, and no assignment to parameters";
+
 /// Function call precondition not satisfied at call site.
 pub const FN_CALL_PRECONDITION_FAILED: &str =
     "precondition of called function may not hold at this call site";

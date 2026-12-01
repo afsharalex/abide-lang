@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "filter": "package(abide-core) | package(abide-syntax) | package(abide-sema) | package(abide-ir) | package(sequent-core) | test(verify::solver::) | test(verify::finite_bmc::engine::tests::) | test(verify::call_domains::tests::) | test(verify::collections::tests::) | test(backend_failures::) | test(revalidate_backend_failures) | test(shared_unsupported_ir_corpus) | test(verify::tests::fn_contract_) | test(verify::tests::verify_all_explicit_state_) | test(verify::smt::tests::) | test(verify::property::tests::) | test(verify::harness::tests::) | test(verify::recursive::tests::) | test(verify::scene::tests::) | package(abide) | package(abide-qa) | package(abide-witness) | test(verify::fn_verify::fn_contract_residual_mutation_tests::) | test(verify::tests::witness_replay::) | test(finite_route_rejects_process_and_caller_contract_ir_instead_of_proving_it) | test(relational_scene_cannot_accept_process_or_caller_contract_ir_as_atomic) | test(verify::fn_verify::exact_helper_tests::) | package(abide-native-lifecycle) | test(verify::computation::tests::) | test(explicit_flat_atomic_groups_read_one_prestate_and_reject_conflicts) | test(explicit_direct_atomic) | test(explicit_computations_keep) | test(atomic_body_without_postcondition) | test(verify::explicit::process::tests::) | test(verify::encode::operational_scope_tests::)",
+  "filter": "package(abide-core) | package(abide-syntax) | package(abide-sema) | package(abide-ir) | package(sequent-core) | test(verify::solver::) | test(verify::finite_bmc::engine::tests::) | test(verify::call_domains::tests::) | test(verify::collections::tests::) | test(backend_failures::) | test(revalidate_backend_failures) | test(shared_unsupported_ir_corpus) | test(verify::tests::fn_contract_) | test(verify::tests::verify_all_explicit_state_) | test(verify::smt::tests::) | test(verify::property::tests::) | test(verify::harness::tests::) | test(verify::recursive::tests::) | test(verify::scene::tests::) | package(abide) | package(abide-qa) | package(abide-witness) | test(verify::fn_verify::fn_contract_residual_mutation_tests::) | test(verify::tests::witness_replay::) | test(finite_route_rejects_process_and_caller_contract_ir_instead_of_proving_it) | test(relational_scene_cannot_accept_process_or_caller_contract_ir_as_atomic) | test(verify::fn_verify::exact_helper_tests::) | package(abide-native-lifecycle) | test(verify::computation::tests::) | test(explicit_flat_atomic_groups_read_one_prestate_and_reject_conflicts) | test(explicit_direct_atomic) | test(explicit_computations_keep) | test(atomic_body_without_postcondition) | test(verify::explicit::process::tests::) | test(verify::encode::operational_scope_tests::) | test(explicit_search_reports_reachable_postcondition_failures_instead_of_filtering) | test(verify::explicit::operation_result_tests::)",
   "required": [
     {
       "binary": "abide-core",
@@ -651,6 +651,31 @@
       "binary": "abide::atomic_computation",
       "name": "atomic_match_scope_false_claim_has_replayed_finite_counterexample",
       "purpose": "Both solver counterexamples independently replay after lexical scope repair"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::fn_verify::fn_contract_residual_mutation_tests::checked_imperative_contracts_compose_for_symbolic_arguments",
+      "purpose": "Checked imperative contracts compose; impossible callers fail genuinely"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::fn_verify::fn_contract_residual_mutation_tests::summaries_never_promote_weak_contracts_to_concrete_counterexamples",
+      "purpose": "Weak summaries never yield concrete counterexamples"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::fn_verify::fn_contract_residual_mutation_tests::unsummarized_imperative_callees_report_the_missing_checked_contract",
+      "purpose": "Unterminated callees cannot be reused and are diagnosed precisely"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::explicit_routing::explicit_search_reports_reachable_postcondition_failures_instead_of_filtering",
+      "purpose": "Operation postconditions are checked, never used to discard transitions"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::operation_result_tests::declared_result_domains_are_checked_and_undeclared_results_are_not_invented",
+      "purpose": "Shared result-domain validation for process completion and nested atomic calls"
     }
   ]
 }

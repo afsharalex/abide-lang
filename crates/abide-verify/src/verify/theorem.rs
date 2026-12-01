@@ -303,6 +303,14 @@ pub(super) fn check_theorem_block(
     if let Some(result) = admit_theorem_by_external_artifact(ir, theorem, &start) {
         return result;
     }
+    if super::operation_postconditions_present(ir) {
+        return VerificationResult::Unprovable {
+            name: theorem.name.clone(),
+            hint: crate::messages::OPERATION_POSTCONDITION_UNCHECKED.to_owned(),
+            span: theorem.span,
+            file: theorem.file.clone(),
+        };
+    }
 
     let (scope, system_names, store_ranges) = match theorem_scope(ir, theorem, defs) {
         Ok(scope) => scope,
