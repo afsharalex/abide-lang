@@ -26,7 +26,19 @@ pub fn elaborate(program: &Program) -> (ElabResult, Vec<ElabError>) {
 ///
 /// Used by the multi-file loader which handles collection (Pass 1) itself,
 /// then hands off the merged Env for resolution and checking.
-pub fn elaborate_env(mut env: env::Env) -> (ElabResult, Vec<ElabError>) {
+pub fn elaborate_env(env: env::Env) -> (ElabResult, Vec<ElabError>) {
+    elaborate_env_with_execution(env, false)
+}
+
+/// Resolve and type-check for exact execution, without admitting temporal proofs.
+pub fn elaborate_env_for_execution(env: env::Env) -> (ElabResult, Vec<ElabError>) {
+    elaborate_env_with_execution(env, true)
+}
+
+fn elaborate_env_with_execution(
+    mut env: env::Env,
+    execution: bool,
+) -> (ElabResult, Vec<ElabError>) {
     let collect_errors = env.take_errors();
 
     // Build bare-name working namespace from module-qualified semantic maps.
@@ -39,7 +51,7 @@ pub fn elaborate_env(mut env: env::Env) -> (ElabResult, Vec<ElabError>) {
     let resolve_errors = env.take_errors();
 
     // Pass 3: Type-check and validate well-formedness
-    let (result, check_errors) = check::check(&env);
+    let (result, check_errors) = check::check_with_execution(&env, execution);
 
     // Tag untagged errors with file context.
     // Resolve/check errors have spans but may lack file tags since those passes

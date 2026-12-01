@@ -32,6 +32,7 @@ fn name(value: &mut String, names: &Names) {
 }
 
 struct Scope {
+    process: bool,
     next: usize,
     mutable: HashSet<String>,
     errors: Vec<ElabError>,
@@ -96,8 +97,80 @@ impl Scope {
         }
     }
 
+    fn process_statement(&mut self, expr: &mut EExpr, names: &mut Names) {
+        match expr {
+            EExpr::Block(items, _) => {
+                let mut nested = names.clone();
+                for item in items {
+                    self.process_statement(item, &mut nested);
+                }
+            }
+            EExpr::VarDecl(local, ty, init, rest, _) => {
+                self.value(init, names);
+                self.bind(local, names);
+                self.mutable.insert(local.clone());
+                if let Some(ty) = ty {
+                    self.annotation(ty, names);
+                }
+                self.process_statement(rest, &mut names.clone());
+            }
+            EExpr::Let(bindings, body, _) => {
+                for (local, ty, init) in bindings {
+                    self.value(init, names);
+                    self.bind(local, names);
+                    if let Some(ty) = ty {
+                        self.annotation(ty, names);
+                    }
+                }
+                self.process_statement(body, &mut names.clone());
+            }
+            EExpr::While(cond, contracts, body, _) => {
+                self.value(cond, names);
+                for contract in contracts {
+                    use crate::elab::types::EContract;
+                    match contract {
+                        EContract::Requires(e)
+                        | EContract::Ensures(e)
+                        | EContract::Invariant(e) => self.value(e, names),
+                        EContract::Decreases { measures, .. } => {
+                            for e in measures {
+                                self.value(e, names);
+                            }
+                        }
+                    }
+                }
+                self.process_statement(body, &mut names.clone());
+            }
+            EExpr::IfElse(cond, yes, no, _) => {
+                self.value(cond, names);
+                self.process_statement(yes, &mut names.clone());
+                if let Some(no) = no {
+                    self.process_statement(no, &mut names.clone());
+                }
+            }
+            EExpr::Assert(_, inner, _) => self.value(inner, names),
+            _ => {
+                // Reuse the immutable-binding and pure-value checks for a
+                // simple statement; only enclosing control creates boundaries.
+                let mut action = [EEventAction::Expr(expr.clone())];
+                self.process = false;
+                self.actions(&mut action, names);
+                self.process = true;
+                if let [EEventAction::Expr(checked)] = action {
+                    *expr = checked;
+                }
+            }
+        }
+    }
+
     fn actions(&mut self, actions: &mut [EEventAction], names: &mut Names) {
         for action in actions {
+            if self.process {
+                if let EEventAction::Expr(expr) = action {
+                    self.process_statement(expr, names);
+                    continue;
+                }
+            }
             match action {
                 EEventAction::Expr(EExpr::VarDecl(local, ty, init, _, _)) => {
                     self.value(init, names);
@@ -202,11 +275,14 @@ pub(super) fn has_local(body: &[EEventAction]) -> bool {
 }
 
 pub(super) fn resolve(action: &mut ESystemAction) -> Vec<ElabError> {
-    if !has_local(&action.body) {
+    if !has_local(&action.body)
+        && action.body_kind != abide_core::operation::OperationBodyKind::Process
+    {
         return Vec::new();
     }
     let mut names = Names::new();
     let mut scope = Scope {
+        process: action.body_kind == abide_core::operation::OperationBodyKind::Process,
         next: 0,
         mutable: HashSet::new(),
         errors: Vec::new(),
@@ -216,4 +292,39 @@ pub(super) fn resolve(action: &mut ESystemAction) -> Vec<ElabError> {
         scope.value(result, &names);
     }
     scope.errors
+}
+
+/// Entity process statements use the same lexical storage identities as system
+/// processes; field reads remain live unless captured by an explicit binding.
+pub(super) fn resolve_entity(action: &mut crate::elab::types::EAction) -> Vec<ElabError> {
+    for expr in &mut action.body {
+        if let EExpr::VarDecl(_, _, _, rest, span) = expr {
+            **rest = EExpr::TupleLit(Ty::Tuple(vec![]), vec![], *span);
+        }
+    }
+    let mut wrapped = ESystemAction {
+        body_kind: action.body_kind,
+        preconditions: action.preconditions.clone(),
+        name: action.name.clone(),
+        params: action.params.clone(),
+        guards: action.guards.clone(),
+        body: action
+            .body
+            .iter()
+            .cloned()
+            .map(EEventAction::Expr)
+            .collect(),
+        return_expr: None,
+        span: action.span,
+    };
+    let errors = resolve(&mut wrapped);
+    action.body = wrapped
+        .body
+        .into_iter()
+        .map(|action| match action {
+            EEventAction::Expr(expr) => expr,
+            _ => unreachable!("entity statement normalization does not manufacture event actions"),
+        })
+        .collect();
+    errors
 }

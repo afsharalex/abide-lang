@@ -1098,6 +1098,10 @@ pub struct IRField {
 /// `ensures` clause.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRTransition {
+    /// Original process statements, preserved for generated continuations.
+    /// Atomic transitions must leave this absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_body: Option<Vec<IRExpr>>,
     pub body_kind: abide_core::operation::OperationBodyKind,
     /// Caller obligations, never part of enabledness.
     pub preconditions: Vec<IRExpr>,
@@ -1962,6 +1966,9 @@ impl IRProgram {
     pub fn require_atomic_operations(&self) -> Result<(), std::string::String> {
         for entity in &self.entities {
             for action in &entity.transitions {
+                if action.process_body.is_some() {
+                    return Err("entity process bodies cannot enter an atomic route".into());
+                }
                 action
                     .body_kind
                     .require_atomic(!action.preconditions.is_empty())?;

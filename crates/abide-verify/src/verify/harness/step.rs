@@ -118,6 +118,7 @@ mod tests {
                 initial_constraint: None,
             }],
             transitions: vec![IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "set_total".to_owned(),
@@ -1085,6 +1086,7 @@ mod tests {
             }],
             transitions: vec![
                 IRTransition {
+                    process_body: None,
                     body_kind: abide_core::operation::OperationBodyKind::Atomic,
                     preconditions: Vec::new(),
                     name: "bump".to_owned(),
@@ -1119,6 +1121,7 @@ mod tests {
                     postcondition: None,
                 },
                 IRTransition {
+                    process_body: None,
                     body_kind: abide_core::operation::OperationBodyKind::Atomic,
                     preconditions: Vec::new(),
                     name: "sync_from_marker".to_owned(),

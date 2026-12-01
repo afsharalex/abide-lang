@@ -2012,3 +2012,46 @@ fn operation_metadata_survives_elaboration_and_lowering_without_becoming_guards(
         assert_eq!(ir.interfaces[0].commands[0].preconditions.len(), 1);
     }
 }
+
+#[test]
+fn lower_process_entity_retains_local_statements_instead_of_atomic_updates() {
+    let ast = abide_syntax::parse::parse_string(
+        "entity Cell { total: int = 0; action add() { var saved = total; total' = saved + 1; } }",
+    )
+    .unwrap();
+    let (typed, _) =
+        abide_sema::elab::elaborate_env_for_execution(abide_sema::elab::collect::collect(&ast));
+    // Collection currently rejects this shape; test preservation independently
+    // of that semantic capability gate, rather than accepting a parser failure.
+    assert_eq!(typed.entities[0].actions[0].body.len(), 2);
+    let (ir, _) = super::lower_for_execution(&typed);
+    let transition = &ir.entities[0].transitions[0];
+    assert!(matches!(
+        transition.process_body.as_deref(),
+        Some([IRExpr::VarDecl { .. }, IRExpr::BinOp { .. }])
+    ));
+    assert!(
+        transition.updates.is_empty(),
+        "a process is not also an atomic update relation"
+    );
+}
+
+#[test]
+fn lower_process_execution_preserves_parameter_domain_before_contracts() {
+    let ast = abide_syntax::parse::parse_string(
+        "system S { command run(n: int { $ > 0 }) requires 1 / n > 0 { } }",
+    )
+    .unwrap();
+    let (env, errors) =
+        abide_sema::elab::elaborate_env_for_execution(abide_sema::elab::collect::collect(&ast));
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, diagnostics) = super::lower_for_execution(&env);
+    assert!(!diagnostics.has_errors());
+    assert!(
+        matches!(
+            ir.systems[0].actions[0].params[0].ty,
+            crate::ir::types::IRType::Refinement { .. }
+        ),
+        "execution must retain the domain before requires/when"
+    );
+}

@@ -1,0 +1,838 @@
+//! Source-to-execution acceptance for generated process continuations.
+use abide::witness::op::WitnessValue;
+use abide::{
+    driver,
+    verify::{execute_process_schedule, ProcessScheduleStep as Step},
+};
+
+fn start(command: &str) -> Step {
+    Step::Start {
+        system: "Counter".into(),
+        command: command.into(),
+        args: vec![],
+        alternative: 0,
+    }
+}
+fn resume(invocation: usize) -> Step {
+    Step::Resume {
+        invocation,
+        alternative: 0,
+    }
+}
+
+#[test]
+fn process_two_worker_lost_update_and_atomic_control() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("totaler.ab");
+    std::fs::write(
+        &path,
+        r"
+        system Counter {
+            total: int = 0;
+            frame: int = 41;
+            command split() { let saved = total; total' = saved + 1; }
+            command indivisible() = { total' = total + 1; }
+        }
+    ",
+    )
+    .unwrap();
+    let lowered = driver::lower_files_for_execution(&[path]).unwrap();
+    assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+    let trace = execute_process_schedule(
+        &lowered.ir_program,
+        &[
+            start("split"),
+            start("split"),
+            resume(0),
+            resume(1),
+            resume(0),
+            resume(1),
+            resume(0),
+            resume(1),
+        ],
+    )
+    .expect("valid interleaving must execute, not be collapsed or rejected");
+    assert_eq!(trace.states.len(), 9);
+    let fields = trace.states.last().unwrap().system_fields();
+    assert_eq!(fields["Counter"]["total"], WitnessValue::Int(1));
+    assert_eq!(fields["Counter"]["frame"], WitnessValue::Int(41));
+    assert_eq!(trace.completed, vec![0, 1]);
+    let atomic = execute_process_schedule(
+        &lowered.ir_program,
+        &[start("indivisible"), start("indivisible")],
+    )
+    .unwrap();
+    assert_eq!(
+        atomic.states.last().unwrap().system_fields()["Counter"]["total"],
+        WitnessValue::Int(2)
+    );
+    assert_eq!(atomic.completed, vec![0, 1]);
+}
+
+fn program(source: &str) -> abide::ir::types::IRProgram {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("process.ab");
+    std::fs::write(&path, source).unwrap();
+    let lowered = driver::lower_files_for_execution(&[path]).unwrap();
+    assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+    lowered.ir_program
+}
+fn invoke(system: &str, command: &str) -> Step {
+    Step::Start {
+        system: system.into(),
+        command: command.into(),
+        args: vec![],
+        alternative: 0,
+    }
+}
+
+#[test]
+fn process_admission_guard_is_not_rechecked_and_idle_retains_locals() {
+    let ir = program(
+        r"system Counter {
+        total: int = 0; ready: bool = true;
+        command split() when ready { let saved = total; total' = saved + 1; }
+        command close() = { ready' = false; }
+    }",
+    );
+    let trace = execute_process_schedule(
+        &ir,
+        &[
+            start("split"),
+            resume(0),
+            start("close"),
+            Step::Idle,
+            resume(0),
+            resume(0),
+        ],
+    )
+    .unwrap();
+    assert_eq!(trace.states.len(), 7);
+    assert_eq!(
+        trace.states.last().unwrap().system_fields()["Counter"]["total"],
+        WitnessValue::Int(1)
+    );
+    assert_eq!(trace.completed, vec![1, 0]);
+    assert!(
+        execute_process_schedule(&ir, &[start("close"), start("split")])
+            .unwrap_err()
+            .contains("disabled")
+    );
+}
+
+#[test]
+fn process_adjacent_writes_observe_separate_snapshots() {
+    let ir = program(
+        r"system Counter {
+        first: int = 0; second: int = 0;
+        command split() { let saved = first; first' = saved + 1; second' = first; }
+        command indivisible() = { first' = first + 1; second' = first; }
+    }",
+    );
+    let trace = execute_process_schedule(
+        &ir,
+        &[start("split"), resume(0), resume(0), resume(0), resume(0)],
+    )
+    .unwrap();
+    assert_eq!(
+        trace.states[2].system_fields()["Counter"]["first"],
+        WitnessValue::Int(0)
+    );
+    assert_eq!(
+        trace.states[3].system_fields()["Counter"]["first"],
+        WitnessValue::Int(1)
+    );
+    assert_eq!(
+        trace.states[3].system_fields()["Counter"]["second"],
+        WitnessValue::Int(0)
+    );
+    assert_eq!(
+        trace.states[4].system_fields()["Counter"]["second"],
+        WitnessValue::Int(1)
+    );
+    let atomic = execute_process_schedule(&ir, &[start("indivisible")]).unwrap();
+    assert_eq!(
+        atomic.states[1].system_fields()["Counter"]["second"],
+        WitnessValue::Int(0)
+    );
+}
+
+#[test]
+fn process_nested_calls_keep_captured_locals_and_return_on_completion() {
+    let ir = program(
+        r"
+        system Leaf {
+            total: int = 0;
+            command add() -> int { let saved = total; total' = saved + 1; return saved; }
+        }
+        system Caller {
+            answer: int = 99;
+            command run() { let value = Leaf::add(); answer' = value; }
+        }
+    ",
+    );
+    let trace = execute_process_schedule(
+        &ir,
+        &[
+            invoke("Caller", "run"),
+            invoke("Caller", "run"),
+            resume(0),
+            resume(1), // child admissions
+            resume(0),
+            resume(1), // both capture zero
+            resume(0),
+            resume(1), // both publish one
+            resume(0),
+            resume(1), // child return binds value
+            resume(0),
+            resume(1), // parent writes
+            resume(0),
+            resume(1), // parent completions
+        ],
+    )
+    .unwrap();
+    let fields = trace.states.last().unwrap().system_fields();
+    assert_eq!(fields["Leaf"]["total"], WitnessValue::Int(1));
+    assert_eq!(fields["Caller"]["answer"], WitnessValue::Int(0));
+    assert_eq!(trace.states.len(), 15);
+}
+
+#[test]
+fn process_loop_tests_and_statements_remain_individual_boundaries() {
+    let ir = program(
+        r"system Counter {
+        total: int = 0;
+        command repeat() {
+            var i = 0;
+            while i < 2 { i = i + 1; total' = total + 1; }
+        }
+    }",
+    );
+    let mut schedule = vec![start("repeat")];
+    schedule.extend((0..9).map(|_| resume(0)));
+    let trace = execute_process_schedule(&ir, &schedule).unwrap();
+    let values: Vec<_> = trace
+        .states
+        .iter()
+        .map(|state| state.system_fields()["Counter"]["total"].clone())
+        .collect();
+    assert_eq!(
+        values,
+        [0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2].map(WitnessValue::Int)
+    );
+    assert_eq!(trace.completed, vec![0]);
+}
+
+#[test]
+fn process_cannot_be_hidden_by_an_atomic_wrapper_or_recursive_call_graph() {
+    let wrapped = program(
+        r"system Counter {
+        total: int = 0;
+        command split() { total' = total + 1; }
+        command wrapper() = { Counter::split(); }
+    }",
+    );
+    let error = execute_process_schedule(&wrapped, &[start("wrapper")]).unwrap_err();
+    assert!(
+        error.contains("atomic") && error.contains("process"),
+        "{error}"
+    );
+    let recursive = program(
+        r"system Counter {
+        command left() { Counter::right(); }
+        command right() { Counter::left(); }
+    }",
+    );
+    let error = execute_process_schedule(&recursive, &[]).unwrap_err();
+    assert!(error.contains("recurs"), "{error}");
+}
+
+#[test]
+fn process_calls_check_preconditions_before_disabled_guards() {
+    let ir = program(
+        r"system Gate {
+        command accept(n: int) requires n > 0 when false { }
+    }
+    system Counter { command run() { Gate::accept(0); } }",
+    );
+    let error = execute_process_schedule(&ir, &[start("run"), resume(0)]).unwrap_err();
+    assert!(error.contains("precondition"), "{error}");
+    assert!(!error.contains("disabled"), "{error}");
+}
+
+#[test]
+fn process_blocked_calls_read_live_arguments_and_explicit_captures_differ() {
+    let ir = program(
+        r"
+        system Gate {
+            ready: bool = false; received: int = 0;
+            command open() = { ready' = true; }
+            command accept(n: int) when ready = { received' = n; }
+        }
+        system Counter {
+            latest: int = 1;
+            command change() = { latest' = 2; }
+            command live() { Gate::accept(latest); }
+            command captured() { let saved = latest; Gate::accept(saved); }
+        }
+    ",
+    );
+    assert!(execute_process_schedule(&ir, &[start("live"), resume(0)])
+        .unwrap_err()
+        .contains("disabled"));
+    let live = execute_process_schedule(
+        &ir,
+        &[
+            start("live"),
+            start("change"),
+            invoke("Gate", "open"),
+            resume(0),
+            resume(0),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        live.states.last().unwrap().system_fields()["Gate"]["received"],
+        WitnessValue::Int(2)
+    );
+    let captured = execute_process_schedule(
+        &ir,
+        &[
+            start("captured"),
+            resume(0),
+            start("change"),
+            invoke("Gate", "open"),
+            resume(0),
+            resume(0),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        captured.states.last().unwrap().system_fields()["Gate"]["received"],
+        WitnessValue::Int(1)
+    );
+}
+
+#[test]
+fn process_entity_actions_preserve_receiver_identity_during_interference() {
+    let ir = program(
+        r"
+        entity Cell {
+            total: int = 0; frame: int = 41;
+            action split() { var saved = total; total' = saved + 1; }
+        }
+        system Counter(cells: Store<Cell>) {
+            command seed() = { create Cell in cells { total = 0; frame = 41; } }
+            command run() { choose c: Cell where true { c.split(); } }
+        }
+    ",
+    );
+    let trace = execute_process_schedule(
+        &ir,
+        &[
+            start("seed"),
+            start("run"),
+            start("run"),
+            resume(1),
+            resume(2), // receiver selection
+            resume(1),
+            resume(2), // entity child admission
+            resume(1),
+            resume(2), // captured read
+            resume(1),
+            resume(2), // publish
+            resume(1),
+            resume(2), // child completion
+            resume(1),
+            resume(2), // root completion
+        ],
+    )
+    .unwrap();
+    let state = trace.states.last().unwrap();
+    let active: Vec<_> = state
+        .entity_slots()
+        .values()
+        .filter(|slot| slot.active())
+        .collect();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].fields()["total"], WitnessValue::Int(1));
+    assert_eq!(active[0].fields()["frame"], WitnessValue::Int(41));
+}
+
+#[test]
+fn process_nested_cross_receiver_calls_preserve_each_entity_and_frame() {
+    let ir = program(
+        r"
+        entity Cell {
+            id: int = 0; total: int = 0; frame: int = 0;
+            action split() { var saved = total; total' = saved + 1; }
+        }
+        system Counter(cells: Store<Cell>) {
+            command seed() = {
+                create Cell in cells { id = 1; total = 0; frame = 41; }
+                create Cell in cells { id = 2; total = 0; frame = 73; }
+            }
+            command run(which: int) { choose c: Cell where c.id == which { c.split(); } }
+            command bundle() { Counter::run(1); Counter::run(2); }
+        }
+    ",
+    );
+    let trace = execute_process_schedule(
+        &ir,
+        &[
+            start("seed"),
+            start("bundle"),
+            Step::Start {
+                system: "Counter".into(),
+                command: "run".into(),
+                args: vec![WitnessValue::Int(2)],
+                alternative: 0,
+            },
+            resume(1),
+            resume(2), // admit run(1); select cell 2
+            resume(1),
+            resume(2), // select cell 1; admit cell 2 child
+            resume(1), // admit cell 1 child
+            resume(1),
+            resume(2), // captures
+            resume(1),
+            resume(2), // independent writes
+            resume(1),
+            resume(2), // entity completions
+            resume(1),
+            resume(2), // run(1) returns to bundle; run(2) root completes
+            resume(1),
+            resume(1),
+            resume(1), // admit run(2), select cell 2, admit child
+            resume(1),
+            resume(1),
+            resume(1), // capture, write, child completion
+            resume(1),
+            resume(1), // nested run(2), then bundle completes
+        ],
+    )
+    .unwrap();
+    let state = trace.states.last().unwrap();
+    let active: Vec<_> = state
+        .entity_slots()
+        .values()
+        .filter(|slot| slot.active())
+        .collect();
+    assert_eq!(active.len(), 2);
+    for slot in active {
+        match slot.fields()["id"] {
+            WitnessValue::Int(1) => {
+                assert_eq!(slot.fields()["total"], WitnessValue::Int(1));
+                assert_eq!(slot.fields()["frame"], WitnessValue::Int(41));
+            }
+            WitnessValue::Int(2) => {
+                assert_eq!(slot.fields()["total"], WitnessValue::Int(2));
+                assert_eq!(slot.fields()["frame"], WitnessValue::Int(73));
+            }
+            ref other => panic!("receiver identity changed: {other:?}"),
+        }
+    }
+    assert_eq!(trace.completed, vec![0, 2, 1]);
+}
+
+#[test]
+fn process_trace_records_admission_entry_completion_and_nested_outcome() {
+    use abide::verify::ProcessEventKind as Kind;
+    let ir = program("system Child { command done() -> int { return 7; } } system Counter { command run() { let r = Child::done(); } }");
+    let trace =
+        execute_process_schedule(&ir, &[start("run"), resume(0), resume(0), resume(0)]).unwrap();
+    assert_eq!(trace.invocations.len(), 2);
+    assert_eq!(
+        trace
+            .events
+            .iter()
+            .map(|event| event.kind)
+            .collect::<Vec<_>>(),
+        [
+            Kind::Admission,
+            Kind::Admission,
+            Kind::Completion,
+            Kind::Completion
+        ]
+    );
+    assert_eq!(trace.invocations[0].id, 0);
+    assert_eq!(trace.invocations[1].parent, Some(0));
+    assert_eq!(trace.invocations[1].entry_state, 1);
+    assert_eq!(trace.invocations[1].completed_at, Some(3));
+    assert_eq!(trace.invocations[1].result, Some(WitnessValue::Int(7)));
+    assert_eq!(trace.invocations[0].completed_at, Some(4));
+}
+
+#[test]
+fn process_fault_retains_committed_prefix_while_atomic_fault_publishes_nothing() {
+    let ir = program(
+        r"system Counter {
+        total: int = 0;
+        command split() { total' = 1; let invalid = 1 / 0; }
+        command indivisible() = { total' = 1; var invalid = 1 / 0; }
+    }",
+    );
+    let process =
+        execute_process_schedule(&ir, &[start("split"), resume(0), resume(0)]).unwrap_err();
+    assert!(process.contains("zero"), "{process}");
+    let prefix = process
+        .prefix
+        .expect("fault must retain the committed prefix");
+    assert_eq!(
+        prefix.states.last().unwrap().system_fields()["Counter"]["total"],
+        WitnessValue::Int(1)
+    );
+    assert!(prefix.completed.is_empty());
+    let atomic = execute_process_schedule(&ir, &[start("indivisible")]).unwrap_err();
+    let prefix = atomic
+        .prefix
+        .expect("atomic failure must identify its unchanged entry state");
+    assert_eq!(
+        prefix.states.last().unwrap().system_fields()["Counter"]["total"],
+        WitnessValue::Int(0)
+    );
+    assert!(prefix.completed.is_empty());
+}
+
+#[test]
+fn process_resource_limits_are_not_disabledness_or_proofs() {
+    use abide::verify::{execute_process_schedule_with_config, ProcessExecutionConfig};
+    let ir = program("system Counter { command split() { } }");
+    let bounded = ProcessExecutionConfig {
+        max_boundaries: 1,
+        ..Default::default()
+    };
+    let error = execute_process_schedule_with_config(&ir, &[start("split"), resume(0)], &bounded)
+        .unwrap_err();
+    assert!(
+        error.contains("limit") && !error.contains("disabled"),
+        "{error}"
+    );
+    let bounded = ProcessExecutionConfig {
+        max_live_roots: 1,
+        ..Default::default()
+    };
+    let error =
+        execute_process_schedule_with_config(&ir, &[start("split"), start("split")], &bounded)
+            .unwrap_err();
+    assert!(
+        error.contains("limit") && !error.contains("disabled"),
+        "{error}"
+    );
+}
+
+#[test]
+fn process_replay_rejects_altered_intermediate_states_and_completions() {
+    use abide::verify::replay_process_schedule;
+    let ir = program("system Counter { total: int = 0; command split() { total' = 1; } }");
+    let schedule = [start("split"), resume(0), resume(0)];
+    let trace = execute_process_schedule(&ir, &schedule).unwrap();
+    replay_process_schedule(&ir, &schedule, &trace).unwrap();
+    let mut changed = trace.clone();
+    changed.states.swap(1, 2);
+    assert!(replay_process_schedule(&ir, &schedule, &changed).is_err());
+    let mut changed = trace;
+    changed.completed.clear();
+    assert!(replay_process_schedule(&ir, &schedule, &changed).is_err());
+}
+
+#[test]
+fn process_entity_statement_let_is_immutable_and_captures_one_step() {
+    let source = "entity Cell { total: int = 0; action split() { let saved = total; total' = saved + 1; } } system Counter(cells: Store<Cell>) { command seed() = { create Cell in cells { total = 0; } } command run() { choose c: Cell where true { c.split(); } } }";
+    let ir = program(source);
+    let trace = execute_process_schedule(
+        &ir,
+        &[
+            start("seed"),
+            start("run"),
+            resume(1),
+            resume(1),
+            resume(1),
+            resume(1),
+            resume(1),
+            resume(1),
+        ],
+    )
+    .unwrap();
+    assert_eq!(trace.completed, vec![0, 1]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("immutable.ab");
+    std::fs::write(
+        &path,
+        source.replace("total' = saved + 1;", "saved = 2; total' = saved; "),
+    )
+    .unwrap();
+    assert!(
+        driver::lower_files_for_execution(&[path]).is_err(),
+        "mutation of an immutable process binding must fail"
+    );
+}
+
+#[test]
+fn process_assertions_are_boundaries_and_failures_are_not_disabledness() {
+    let ir = program(
+        "system Counter { command good() { assert true; } command bad() { assert false; } }",
+    );
+    let trace = execute_process_schedule(&ir, &[start("good"), resume(0), resume(0)]).unwrap();
+    assert_eq!(trace.states.len(), 4);
+    assert_eq!(trace.completed, vec![0]);
+    let error = execute_process_schedule(&ir, &[start("bad"), resume(0)]).unwrap_err();
+    assert!(
+        error.contains("assertion") && !error.contains("disabled"),
+        "{error}"
+    );
+    assert!(error.prefix.unwrap().completed.is_empty());
+}
+
+#[test]
+fn process_scheduler_choose_commit_retry_finish_preserves_steps() {
+    let ir = program(
+        r"
+        enum Decision = Retry | Commit;
+        entity Job { ticket: int = 0; finished: bool = false; frame: int = 41;
+            action finish() { let saved = ticket; ticket' = saved + 1; finished' = true; }
+        }
+        system Scheduler(jobs: Store<Job>) {
+            epoch: int = 0; retries: int = 0;
+            command create_job() = { create Job in jobs { ticket = 0; } }
+            command interfere() = { epoch' = epoch + 1; }
+            command decide(saved: int) -> Decision { return if saved == epoch { @Commit } else { @Retry }; }
+            command dispatch() {
+                let saved = epoch;
+                choose j: Job where not j.finished {
+                    match Scheduler::decide(saved) {
+                        Retry => { retries' = retries + 1; }
+                        Commit => { j.finish(); }
+                    }
+                }
+            }
+        }
+    ",
+    );
+    let first = vec![
+        invoke("Scheduler", "create_job"),
+        invoke("Scheduler", "dispatch"),
+        resume(1),
+        resume(1),
+        invoke("Scheduler", "interfere"),
+        resume(1),
+        resume(1),
+        resume(1),
+        resume(1),
+        resume(1),
+    ];
+    let retry =
+        execute_process_schedule(&ir, &first).expect("a stale selection returns Retry normally");
+    assert_eq!(retry.completed, vec![0, 2, 1]);
+    assert_eq!(
+        retry.states.last().unwrap().system_fields()["Scheduler"]["retries"],
+        WitnessValue::Int(1)
+    );
+    let mut schedule = first;
+    schedule.push(invoke("Scheduler", "dispatch")); // root 4; child 3 already completed
+    schedule.extend((0..11).map(|_| resume(4))); // includes entity and root completions
+    let trace = execute_process_schedule(&ir, &schedule).unwrap();
+    let state = trace.states.last().unwrap();
+    let job = &state.entity_slots()[&abide::witness::op::EntitySlotRef::new("Job", 0)];
+    assert_eq!(job.fields()["ticket"], WitnessValue::Int(1));
+    assert_eq!(job.fields()["finished"], WitnessValue::Bool(true));
+    assert_eq!(job.fields()["frame"], WitnessValue::Int(41));
+    assert_eq!(trace.completed, vec![0, 2, 1, 4]);
+    assert!(trace
+        .invocations
+        .iter()
+        .any(|i| i.parent == Some(4) && i.command == "finish"));
+}
+
+#[test]
+fn process_argument_domain_is_checked_before_partial_contract() {
+    let ir = program(
+        r"system Counter {
+        command run(n: int { $ > 0 }) requires 1 / n > 0 when false { }
+    }",
+    );
+    let call = Step::Start {
+        system: "Counter".into(),
+        command: "run".into(),
+        args: vec![WitnessValue::Int(0)],
+        alternative: 0,
+    };
+    let err = execute_process_schedule(&ir, &[call]).unwrap_err();
+    assert!(
+        err.contains("domain"),
+        "domain failure must precede division: {err}"
+    );
+}
+
+#[test]
+fn process_execution_rejects_ambiguous_store_wiring_and_invented_outcomes() {
+    let ir = program(
+        r"entity Cell { value: int = 0; }
+        system Counter(left: Store<Cell>, right: Store<Cell>) {
+            command run() { create Cell in left { value = 1; } }
+        }",
+    );
+    assert!(
+        execute_process_schedule(&ir, &[start("run")]).is_err(),
+        "unwired distinct stores must not be collapsed into one entity pool"
+    );
+    let mut ir = program("system Counter { command run() -> int { return 1; } }");
+    ir.systems[0].actions[0].return_expr = None;
+    assert!(
+        execute_process_schedule(&ir, &[start("run"), resume(0)]).is_err(),
+        "nonvoid process must not fabricate a void completion"
+    );
+}
+
+#[test]
+fn process_nested_statement_let_retains_lexical_scope() {
+    let ir = program(
+        r"system Counter {
+        total: int = 0;
+        command run() {
+            let saved = 7;
+            if true { let saved = 3; total' = saved; }
+            total' = total + saved;
+        }
+    }",
+    );
+    let mut steps = vec![start("run")];
+    steps.extend((0..6).map(|_| resume(0)));
+    let trace = execute_process_schedule(&ir, &steps).unwrap();
+    assert_eq!(
+        trace.states[5].system_fields()["Counter"]["total"],
+        WitnessValue::Int(3)
+    );
+    assert_eq!(
+        trace.states.last().unwrap().system_fields()["Counter"]["total"],
+        WitnessValue::Int(10)
+    );
+}
+
+#[test]
+fn process_exact_execution_does_not_invent_an_initial_integer() {
+    let ir = program("system Counter { total: int where $ >= 0; command run() { } }");
+    assert!(
+        execute_process_schedule(&ir, &[start("run")]).is_err(),
+        "an abstract integer region is not an exact initial state"
+    );
+}
+
+#[test]
+fn process_match_payload_cannot_overwrite_outer_parameter() {
+    let ir = program(
+        r"enum Answer = Got { value: int }; system Counter {
+        total: int = 0;
+        command run(saved: int) {
+            let answer: Answer = @Got { value: 3 };
+            match answer { Got { value: saved } => { total' = saved; } }
+            total' = total + saved;
+        }
+    }",
+    );
+    let mut schedule = vec![Step::Start {
+        system: "Counter".into(),
+        command: "run".into(),
+        args: vec![WitnessValue::Int(7)],
+        alternative: 0,
+    }];
+    schedule.extend((0..5).map(|_| resume(0)));
+    let trace = execute_process_schedule(&ir, &schedule).unwrap();
+    assert_eq!(
+        trace.states[4].system_fields()["Counter"]["total"],
+        WitnessValue::Int(3)
+    );
+    assert_eq!(
+        trace.states.last().unwrap().system_fields()["Counter"]["total"],
+        WitnessValue::Int(10)
+    );
+}
+
+#[test]
+fn process_rejected_abstract_creation_cannot_fabricate_completion() {
+    let ir = program(
+        r"entity Cell { total: int where $ >= 0; }
+        system Counter(cells: Store<Cell>) { command run() = { create Cell in cells { } } }",
+    );
+    let err = execute_process_schedule(&ir, &[start("run")]).unwrap_err();
+    let prefix = err.prefix.unwrap();
+    assert_eq!(prefix.states.len(), 1);
+    assert!(prefix.completed.is_empty());
+    assert!(prefix.events.is_empty());
+    assert!(prefix.invocations.is_empty());
+}
+
+#[test]
+fn atomic_match_payload_scope_control_uses_the_same_lexical_identities() {
+    let ir = program(
+        r"enum Answer = Got { value: int }; system Counter {
+        total: int = 0;
+        command run(saved: int) = {
+            let answer: Answer = @Got { value: 3 };
+            match answer { Got { value: saved } => { total' = saved; } }
+            total' = total + saved;
+        }
+    }",
+    );
+    let trace = execute_process_schedule(
+        &ir,
+        &[Step::Start {
+            system: "Counter".into(),
+            command: "run".into(),
+            args: vec![WitnessValue::Int(7)],
+            alternative: 0,
+        }],
+    )
+    .unwrap();
+    assert_eq!(
+        trace.states.last().unwrap().system_fields()["Counter"]["total"],
+        WitnessValue::Int(10)
+    );
+}
+
+#[test]
+fn process_outcome_match_preserves_each_enabled_operational_alternative() {
+    let source = r"enum Decision = Yes | No; system Counter {
+        total: int = 0;
+        command run() {
+            let decision: Decision = @Yes;
+            match decision { _ => { total' = 1; } _ => { total' = 2; } }
+        }
+    }";
+    let ir = program(source);
+    for (alternative, expected) in [(0, 1), (1, 2)] {
+        let trace = execute_process_schedule(
+            &ir,
+            &[
+                start("run"),
+                resume(0),
+                Step::Resume {
+                    invocation: 0,
+                    alternative,
+                },
+                resume(0),
+                resume(0),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            trace.states.last().unwrap().system_fields()["Counter"]["total"],
+            WitnessValue::Int(expected)
+        );
+        let atomic = program(&source.replace("command run() {", "command run() = {"));
+        let trace = execute_process_schedule(
+            &atomic,
+            &[Step::Start {
+                system: "Counter".into(),
+                command: "run".into(),
+                args: vec![],
+                alternative,
+            }],
+        )
+        .unwrap();
+        assert_eq!(
+            trace.states.last().unwrap().system_fields()["Counter"]["total"],
+            WitnessValue::Int(expected)
+        );
+    }
+}

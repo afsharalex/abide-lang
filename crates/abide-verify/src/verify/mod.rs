@@ -35,6 +35,11 @@ mod temporal;
 #[cfg_attr(not(test), allow(dead_code))]
 mod temporal_relational;
 pub mod transition;
+pub use explicit::process::{
+    execute_process_schedule, execute_process_schedule_with_config, replay_process_schedule,
+    ProcessEvent, ProcessEventKind, ProcessExecutionConfig, ProcessExecutionError,
+    ProcessInvocation, ProcessScheduleStep, ProcessTrace,
+};
 pub use explicit::{
     explore_verify_state_space, ExplicitStateSpace, ExplicitStateSpaceStoreBound,
     ExplicitStateSpaceTransition,

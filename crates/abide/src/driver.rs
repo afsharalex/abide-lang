@@ -128,6 +128,13 @@ pub fn read_sources_for_diagnostics(paths: &[PathBuf]) -> SourceMap {
 }
 
 pub fn load_and_elaborate(paths: &[PathBuf]) -> Result<ElaboratedFiles, Vec<Diagnostic>> {
+    load_and_elaborate_mode(paths, false)
+}
+
+fn load_and_elaborate_mode(
+    paths: &[PathBuf],
+    execution: bool,
+) -> Result<ElaboratedFiles, Vec<Diagnostic>> {
     let mut sources = read_sources_for_diagnostics(paths);
     let (env, load_errors, all_paths) = loader::load_files(paths);
 
@@ -146,7 +153,11 @@ pub fn load_and_elaborate(paths: &[PathBuf]) -> Result<ElaboratedFiles, Vec<Diag
 
     let include_load_errors = env.include_load_errors.clone();
     let had_include_errors = !include_load_errors.is_empty();
-    let (result, mut errors) = elab::elaborate_env(env);
+    let (result, mut errors) = if execution {
+        elab::elaborate_env_for_execution(env)
+    } else {
+        elab::elaborate_env(env)
+    };
     if had_include_errors {
         errors.push(crate::elab::error::ElabError::new(
             crate::elab::error::ErrorKind::UndefinedRef,
@@ -171,11 +182,25 @@ pub fn load_and_elaborate(paths: &[PathBuf]) -> Result<ElaboratedFiles, Vec<Diag
 }
 
 pub fn lower_files(paths: &[PathBuf]) -> Result<LoweredFiles, Vec<Diagnostic>> {
-    let elaborated = load_and_elaborate(paths)?;
+    lower_files_mode(paths, false)
+}
+
+/// Compile for supplied-schedule execution, not verification. The execution
+/// engine must still validate its supported fragment before taking any step.
+pub fn lower_files_for_execution(paths: &[PathBuf]) -> Result<LoweredFiles, Vec<Diagnostic>> {
+    lower_files_mode(paths, true)
+}
+
+fn lower_files_mode(paths: &[PathBuf], execution: bool) -> Result<LoweredFiles, Vec<Diagnostic>> {
+    let elaborated = load_and_elaborate_mode(paths, execution)?;
     if has_error_diagnostics(&elaborated.diagnostics) {
         return Err(elaborated.diagnostics);
     }
-    let (ir_program, lower_diagnostics) = ir::lower(&elaborated.result);
+    let (ir_program, lower_diagnostics) = if execution {
+        ir::lower::lower_for_execution(&elaborated.result)
+    } else {
+        ir::lower(&elaborated.result)
+    };
     let mut diagnostics = DiagnosticSink::new();
     diagnostics.extend(elaborated.diagnostics.iter().cloned());
     diagnostics.extend(lower_diagnostics.diagnostics.iter().cloned());

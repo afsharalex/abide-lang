@@ -386,6 +386,13 @@ pub(super) fn check_system(env: &Env, system: &ESystem) -> Vec<ElabError> {
                             step_span,
                         ));
                     }
+                } else if step.body_kind == abide_core::operation::OperationBodyKind::Process {
+                    errors.extend(super::functions::check_operation_value(
+                        ret_expr,
+                        &Ty::Enum(enum_name.clone(), variants.clone()),
+                        &sys_ctx,
+                        Some(step_span),
+                    ));
                 } else {
                     // Return expression is not a constructor — invalid for
                     // an enum return type.
@@ -2747,5 +2754,17 @@ mod operational_local_tests {
         .unwrap();
         let (_, errors) = crate::elab::elaborate(&ast);
         assert!(!errors.is_empty(), "mismatched local annotation accepted");
+    }
+    #[test]
+    fn process_return_accepts_typed_conditional_enum_and_rejects_wrong_branch() {
+        let good = "enum Decision = Retry | Commit; system S { command decide(b: bool) -> Decision { return if b { @Commit } else { @Retry }; } }";
+        let ast = crate::parse::parse_string(good).unwrap();
+        let (_, errors) =
+            crate::elab::elaborate_env_for_execution(crate::elab::collect::collect(&ast));
+        assert!(errors.is_empty(), "{errors:?}");
+        let ast = crate::parse::parse_string(&good.replace("@Retry };", "42 }; ")).unwrap();
+        let (_, errors) =
+            crate::elab::elaborate_env_for_execution(crate::elab::collect::collect(&ast));
+        assert!(!errors.is_empty(), "wrong result branch must be rejected");
     }
 }

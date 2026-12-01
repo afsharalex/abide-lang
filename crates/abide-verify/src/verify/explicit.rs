@@ -2,6 +2,8 @@
 
 #![allow(clippy::type_complexity)]
 
+pub mod process;
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::time::Instant;
@@ -5161,7 +5163,7 @@ fn execute_action(
                             continue;
                         }
                     }
-                    for (next, locals, mut choices) in execute_actions(
+                    for (next, mut locals, mut choices) in execute_actions(
                         model,
                         branch_state.clone(),
                         current_system,
@@ -5169,6 +5171,7 @@ fn execute_action(
                         &arm_value_locals,
                         slot_locals,
                     )? {
+                        restore_pattern_value_locals(value_locals, &arm.pattern, &mut locals);
                         let mut all_choices = branch_choices.clone();
                         all_choices.append(&mut choices);
                         out.push((next, locals, all_choices));
@@ -5238,6 +5241,21 @@ fn execute_cross_call_like_result(
                 ))
             })
             .collect::<Result<HashMap<_, _>, _>>()?;
+        for requirement in &callee.step.preconditions {
+            if !eval_bool_with_locals(
+                &state,
+                requirement,
+                Some(&callee.system),
+                &model.system_field_indices,
+                &model.entity_specs,
+                &callee_bindings,
+                &HashMap::new(),
+            )? {
+                return Err(format!(
+                    "operation precondition failed: {system}::{command}"
+                ));
+            }
+        }
         if !eval_bool_with_locals(
             &state,
             &callee.step.guard,
@@ -5356,6 +5374,14 @@ fn collect_pattern_value_local_names(
         }
         crate::ir::types::IRPattern::PWild => {}
     }
+}
+
+fn restore_pattern_value_locals(
+    previous: &HashMap<String, ExplicitValue>,
+    pattern: &crate::ir::types::IRPattern,
+    current: &mut HashMap<String, ExplicitValue>,
+) {
+    super::encode::restore_pattern_bindings(previous, pattern, current);
 }
 
 fn pattern_value_locals(
@@ -10811,6 +10837,7 @@ system Pair {
     #[test]
     fn explicit_state_bare_entity_apply_targets_active_slots() {
         let close: &'static IRTransition = Box::leak(Box::new(IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "close".to_owned(),
@@ -11220,6 +11247,7 @@ system Pair {
             initial_constraint: None,
         };
         let close: &'static IRTransition = Box::leak(Box::new(IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "close".to_owned(),
@@ -11338,6 +11366,7 @@ system Pair {
             initial_constraint: None,
         };
         let mirror: &'static IRTransition = Box::leak(Box::new(IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "mirror".to_owned(),
@@ -11487,6 +11516,7 @@ system Pair {
             initial_constraint: None,
         };
         let close: &'static IRTransition = Box::leak(Box::new(IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "close".to_owned(),

@@ -971,6 +971,7 @@ mod tests {
             },
         };
         IRTransition {
+            process_body: None,
             body_kind: abide_ir::ir::types::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: name.to_owned(),
@@ -1220,6 +1221,7 @@ mod tests {
             name: "Ticket".to_owned(),
             fields: vec![make_bool_field("ready", false)],
             transitions: vec![IRTransition {
+                process_body: None,
                 body_kind: abide_ir::ir::types::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "activate".to_owned(),
@@ -1918,6 +1920,7 @@ mod tests {
             name: "Workflow".to_owned(),
             fields: vec![make_payload_enum_field("mode", false)],
             transitions: vec![IRTransition {
+                process_body: None,
                 body_kind: abide_ir::ir::types::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "arm".to_owned(),

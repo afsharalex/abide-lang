@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "filter": "package(abide-core) | package(abide-syntax) | package(abide-sema) | package(abide-ir) | package(sequent-core) | test(verify::solver::) | test(verify::finite_bmc::engine::tests::) | test(verify::call_domains::tests::) | test(verify::collections::tests::) | test(backend_failures::) | test(revalidate_backend_failures) | test(shared_unsupported_ir_corpus) | test(verify::tests::fn_contract_) | test(verify::tests::verify_all_explicit_state_) | test(verify::smt::tests::) | test(verify::property::tests::) | test(verify::harness::tests::) | test(verify::recursive::tests::) | test(verify::scene::tests::) | package(abide) | package(abide-qa) | package(abide-witness) | test(verify::fn_verify::fn_contract_residual_mutation_tests::) | test(verify::tests::witness_replay::) | test(finite_route_rejects_process_and_caller_contract_ir_instead_of_proving_it) | test(relational_scene_cannot_accept_process_or_caller_contract_ir_as_atomic) | test(verify::fn_verify::exact_helper_tests::) | package(abide-native-lifecycle) | test(verify::computation::tests::) | test(explicit_flat_atomic_groups_read_one_prestate_and_reject_conflicts) | test(explicit_direct_atomic) | test(explicit_computations_keep) | test(atomic_body_without_postcondition)",
+  "filter": "package(abide-core) | package(abide-syntax) | package(abide-sema) | package(abide-ir) | package(sequent-core) | test(verify::solver::) | test(verify::finite_bmc::engine::tests::) | test(verify::call_domains::tests::) | test(verify::collections::tests::) | test(backend_failures::) | test(revalidate_backend_failures) | test(shared_unsupported_ir_corpus) | test(verify::tests::fn_contract_) | test(verify::tests::verify_all_explicit_state_) | test(verify::smt::tests::) | test(verify::property::tests::) | test(verify::harness::tests::) | test(verify::recursive::tests::) | test(verify::scene::tests::) | package(abide) | package(abide-qa) | package(abide-witness) | test(verify::fn_verify::fn_contract_residual_mutation_tests::) | test(verify::tests::witness_replay::) | test(finite_route_rejects_process_and_caller_contract_ir_instead_of_proving_it) | test(relational_scene_cannot_accept_process_or_caller_contract_ir_as_atomic) | test(verify::fn_verify::exact_helper_tests::) | package(abide-native-lifecycle) | test(verify::computation::tests::) | test(explicit_flat_atomic_groups_read_one_prestate_and_reject_conflicts) | test(explicit_direct_atomic) | test(explicit_computations_keep) | test(atomic_body_without_postcondition) | test(verify::explicit::process::tests::) | test(verify::encode::operational_scope_tests::)",
   "required": [
     {
       "binary": "abide-core",
@@ -551,6 +551,106 @@
       "binary": "abide-verify",
       "name": "verify::scene::tests::scene_prepared_commands_keep_distinct_receivers",
       "purpose": "Prepared command copies retain their explicit declaring receiver"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "process_two_worker_lost_update_and_atomic_control",
+      "purpose": "Split scheduling admits lost update while atomic increments exclude it"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "process_admission_guard_is_not_rechecked_and_idle_retains_locals",
+      "purpose": "Admission guard timing and idle preservation"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "process_adjacent_writes_observe_separate_snapshots",
+      "purpose": "Adjacent process writes remain separate shared snapshots"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "process_nested_calls_keep_captured_locals_and_return_on_completion",
+      "purpose": "Nested synchronous process calls retain child boundaries and results"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "process_loop_tests_and_statements_remain_individual_boundaries",
+      "purpose": "True and false loop tests count as explicit boundaries"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::process_continuation_preserves_local_and_adjacent_write_boundaries",
+      "purpose": "Generated continuation preserves local and write boundaries"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "process_scheduler_choose_commit_retry_finish_preserves_steps",
+      "purpose": "Scheduler retry, selected receiver and completion boundaries"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "process_cannot_be_hidden_by_an_atomic_wrapper_or_recursive_call_graph",
+      "purpose": "Reject false atomic wrapping and recursive process calls"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "process_nested_cross_receiver_calls_preserve_each_entity_and_frame",
+      "purpose": "Nested receiver identities and untouched frames"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "process_argument_domain_is_checked_before_partial_contract",
+      "purpose": "Domain checks precede partial caller contracts"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "process_fault_retains_committed_prefix_while_atomic_fault_publishes_nothing",
+      "purpose": "Fault-prefix and atomic publication guarantees"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "process_replay_rejects_altered_intermediate_states_and_completions",
+      "purpose": "Replay mutation controls"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "process_resource_limits_are_not_disabledness_or_proofs",
+      "purpose": "Resource cutoffs remain non-proving failures"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "process_match_payload_cannot_overwrite_outer_parameter",
+      "purpose": "Pattern lexical storage cannot clobber outer parameters"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "process_exact_execution_does_not_invent_an_initial_integer",
+      "purpose": "No abstract initial region presented as exact"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "process_rejected_abstract_creation_cannot_fabricate_completion",
+      "purpose": "Rejected atomic outcome has no completion evidence"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "process_assertions_are_boundaries_and_failures_are_not_disabledness",
+      "purpose": "Assertions are reached faults, not path filters"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "process_outcome_match_preserves_each_enabled_operational_alternative",
+      "purpose": "Keep all existing operational match alternatives"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "atomic_match_payload_scope_agrees_in_both_solvers_and_replay",
+      "purpose": "Reject false successful proofs caused by pattern scope leakage"
+    },
+    {
+      "binary": "abide::atomic_computation",
+      "name": "atomic_match_scope_false_claim_has_replayed_finite_counterexample",
+      "purpose": "Both solver counterexamples independently replay after lexical scope repair"
     }
   ]
 }

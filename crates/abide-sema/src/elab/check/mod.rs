@@ -27,12 +27,18 @@ use crate::messages;
 /// Type-check the resolved environment.
 /// Returns an `ElabResult` with all elaborated declarations + any errors.
 pub fn check(env: &Env) -> (ElabResult, Vec<ElabError>) {
+    check_with_execution(env, false)
+}
+
+pub(crate) fn check_with_execution(env: &Env, execution: bool) -> (ElabResult, Vec<ElabError>) {
     let mut errors = Vec::new();
 
     // These categories are represented end-to-end before their execution route
     // is enabled. Never reinterpret a process or filter a caller obligation.
     let mut operation = |kind, preconditions: &[EExpr], span, name: &str| {
-        let message = if kind == abide_core::operation::OperationBodyKind::Process {
+        let message = if execution {
+            None
+        } else if kind == abide_core::operation::OperationBodyKind::Process {
             Some("interleavable process bodies are not yet supported; use `= { ... }` only for an intentionally atomic operation")
         } else if !preconditions.is_empty() {
             Some("operation caller contracts (`requires`) are not yet supported; use `when` only for behavioral enabledness")

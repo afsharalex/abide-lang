@@ -720,33 +720,39 @@ impl Parser {
             return Ok(None);
         }
         let (body_kind, body_span) = self.operation_body_start()?;
-        let mut items = Vec::new();
-        let mut return_expr = None;
-        while !matches!(self.peek(), Some(Token::RBrace)) && !self.at_end() {
-            if self.eat(&Token::Return).is_some() {
-                if !matches!(self.peek(), Some(Token::Semi)) {
-                    return_expr = Some(self.expr()?);
+        let previous = self.process_body;
+        self.process_body = body_kind == crate::ast::OperationBodyKind::Process;
+        let result = (|| {
+            let mut items = Vec::new();
+            let mut return_expr = None;
+            while !matches!(self.peek(), Some(Token::RBrace)) && !self.at_end() {
+                if self.eat(&Token::Return).is_some() {
+                    if !matches!(self.peek(), Some(Token::Semi)) {
+                        return_expr = Some(self.expr()?);
+                    }
+                    self.terminator()?;
+                    break;
                 }
-                self.terminator()?;
-                break;
-            }
-            match self.event_item() {
-                Ok(item) => items.push(item),
-                Err(err) if self.recovering => {
-                    self.push_recovery_error(err);
-                    items.push(EventItem::Error(self.recover_to_event_item()));
+                match self.event_item() {
+                    Ok(item) => items.push(item),
+                    Err(err) if self.recovering => {
+                        self.push_recovery_error(err);
+                        items.push(EventItem::Error(self.recover_to_event_item()));
+                    }
+                    Err(err) => return Err(err),
                 }
-                Err(err) => return Err(err),
             }
-        }
-        let end = self.expect(&Token::RBrace)?;
-        Ok(Some(CommandBodyDecl {
-            body_kind,
-            body_span,
-            items,
-            return_expr,
-            span: body_span.merge(end),
-        }))
+            let end = self.expect(&Token::RBrace)?;
+            Ok(Some(CommandBodyDecl {
+                body_kind,
+                body_span,
+                items,
+                return_expr,
+                span: body_span.merge(end),
+            }))
+        })();
+        self.process_body = previous;
+        result
     }
 
     fn system_action_decl(&mut self) -> Result<SystemActionDecl, ParseError> {
@@ -933,6 +939,7 @@ impl Parser {
                 self.cur_span(),
                 crate::messages::HINT_EVENT_BODY,
             )),
+            Some(Token::Assert) if self.process_body => Ok(EventItem::Expr(self.block_item()?)),
             Some(Token::Assert) => Err(ParseError::expected_with_help(
                 "command/action body item",
                 "`assert`",

@@ -317,6 +317,7 @@ fn make_counter_entity() -> IREntity {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "inc".to_owned(),
@@ -4635,6 +4636,7 @@ fn make_status_entity() -> IREntity {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "finish".to_owned(),
@@ -4739,6 +4741,7 @@ fn make_bool_param_entity() -> IREntity {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "set_flag".to_owned(),
@@ -4898,6 +4901,7 @@ fn make_pooled_counter_entity() -> IREntity {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "inc".to_owned(),
@@ -5033,6 +5037,7 @@ fn make_pooled_ticket_entity() -> IREntity {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "activate".to_owned(),
@@ -5169,6 +5174,7 @@ fn make_pooled_ref_counter_entity() -> IREntity {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "step_with_peer".to_owned(),
@@ -5310,6 +5316,7 @@ fn make_pooled_bool_param_counter_entity() -> IREntity {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "bump_if".to_owned(),
@@ -5458,6 +5465,7 @@ fn make_pooled_apply_chain_entity() -> IREntity {
         ],
         transitions: vec![
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "prepare".to_owned(),
@@ -5499,6 +5507,7 @@ fn make_pooled_apply_chain_entity() -> IREntity {
                 postcondition: None,
             },
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "finalize".to_owned(),
@@ -5764,6 +5773,7 @@ fn make_multi_pooled_entities() -> Vec<IREntity> {
                 initial_constraint: None,
             }],
             transitions: vec![IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "sync_from_marker".to_owned(),
@@ -7433,6 +7443,7 @@ fn cvc5_sygus_multi_system_pooled_safety_supports_match_on_crosscall_result() {
             },
         ],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "bump_if".to_owned(),

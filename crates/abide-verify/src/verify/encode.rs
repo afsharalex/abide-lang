@@ -2141,6 +2141,23 @@ pub(super) fn bind_pattern_vars(
     }
 }
 
+/// Restore lexical pattern bindings without reverting unrelated mutations.
+pub(super) fn restore_pattern_bindings<T: Clone>(
+    previous: &HashMap<String, T>,
+    pattern: &crate::ir::types::IRPattern,
+    current: &mut HashMap<String, T>,
+) {
+    let mut names = HashSet::new();
+    collect_pattern_binders(pattern, &mut names);
+    for name in names {
+        if let Some(value) = previous.get(&name) {
+            current.insert(name, value.clone());
+        } else {
+            current.remove(&name);
+        }
+    }
+}
+
 /// Collect variable names bound by a pattern (for binder-aware traversal).
 pub(super) fn collect_pattern_binders(
     pat: &crate::ir::types::IRPattern,
@@ -2786,5 +2803,41 @@ mod tests {
         let err = encode_pure_expr_checked(&app, &env, &vctx, &defs, &precheck)
             .expect_err("falsifiable precondition should be rejected");
         assert_eq!(err, crate::messages::FN_CALL_PRECONDITION_FAILED);
+    }
+}
+
+#[cfg(test)]
+mod operational_scope_tests {
+    use super::*;
+    #[test]
+    fn typed_match_scope_restores_shadowed_and_removes_fresh_bindings() {
+        let previous = HashMap::from([("saved".into(), 7), ("outer".into(), 1)]);
+        let mut current = HashMap::from([
+            ("saved".into(), 3),
+            ("outer".into(), 2),
+            ("fresh".into(), 9),
+        ]);
+        let pattern = crate::ir::types::IRPattern::PCtor {
+            name: "Got".into(),
+            fields: vec![
+                crate::ir::types::IRFieldPat {
+                    name: "value".into(),
+                    pattern: crate::ir::types::IRPattern::PVar {
+                        name: "saved".into(),
+                    },
+                },
+                crate::ir::types::IRFieldPat {
+                    name: "extra".into(),
+                    pattern: crate::ir::types::IRPattern::PVar {
+                        name: "fresh".into(),
+                    },
+                },
+            ],
+        };
+        restore_pattern_bindings(&previous, &pattern, &mut current);
+        assert_eq!(
+            current,
+            HashMap::from([("saved".into(), 7), ("outer".into(), 2)])
+        );
     }
 }

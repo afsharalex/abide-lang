@@ -71,6 +71,11 @@ pub(super) fn collect_entity(env: &mut Env, ed: &ast::EntityDecl) {
         _ => None,
     });
     for (source, action) in sources.zip(&mut actions) {
+        if action.body_kind == abide_core::operation::OperationBodyKind::Process {
+            env.errors
+                .extend(super::atomic_locals::resolve_entity(action));
+            continue;
+        }
         match super::atomic_body::compile(env, ed, source, &fields, action) {
             Ok(_) => check_action_bodies_supported(env, name, std::slice::from_ref(action)),
             Err(reason) => env.errors.push(ElabError::with_span(

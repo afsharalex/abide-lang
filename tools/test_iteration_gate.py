@@ -151,6 +151,7 @@ class IterationGateAcceptance(unittest.TestCase):
             targets = [command[i + 1] for i, arg in enumerate(command) if arg == "--test"]
             self.assertIn("atomic_computation", targets)
             self.assertIn("example_requirements", targets)
+            self.assertIn("process_execution", targets)
 
     def test_discovery_and_execution_failures_replace_stale_success(self):
         for fail in ["nextest list", "nextest run"]:

@@ -42,6 +42,7 @@ fn make_order_entity() -> IREntity {
             },
         ],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "confirm".to_owned(),
@@ -1555,6 +1556,7 @@ fn make_account_entity() -> IREntity {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "deposit".to_owned(),
@@ -1886,6 +1888,7 @@ fn apply_on_entity_param_ties_param_to_slot() {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "toggle".to_owned(),
@@ -2051,6 +2054,7 @@ fn enabled_for_apply_on_param_checks_action_guard() {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "toggle".to_owned(),
@@ -2249,6 +2253,7 @@ fn enabled_for_apply_resolves_param_target_when_transition_name_is_shared() {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "toggle".to_owned(),
@@ -2294,6 +2299,7 @@ fn enabled_for_apply_resolves_param_target_when_transition_name_is_shared() {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "toggle".to_owned(),
@@ -2522,6 +2528,7 @@ fn try_build_apply_params_resolves_refs_from_params_and_pool_fields() {
         store_param_types: &store_param_types,
     };
     let action = IRTransition {
+        process_body: None,
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
         name: "apply".to_owned(),
@@ -3549,6 +3556,7 @@ fn try_encode_action_and_with_vars_enforce_fsm_tables() {
         }],
     }];
     let illegal = IRTransition {
+        process_body: None,
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
         name: "skip_to_shipped".to_owned(),

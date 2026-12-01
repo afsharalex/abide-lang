@@ -2911,6 +2911,7 @@ extern Gateway { command notify(key: identity); may notify {} }",
                 initial_constraint: None,
             }],
             transitions: vec![IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "confirm".to_owned(),

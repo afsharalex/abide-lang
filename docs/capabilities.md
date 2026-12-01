@@ -198,11 +198,52 @@ value choices and repeated writes in one computed group. The staged system
 route does not add arbitrary imperative loops or nested effect forms: supported
 pure computation can be supplied by the same checked helper used in proofs.
 The field-only computation route rejects bare Boolean expression statements.
-Process execution
-and operation caller contracts remain separate capability limits. The legacy
-`simulate` path rejects explicit operational groups; exact verification/replay
-uses the operational executor. Unsupported combinations do not become partial
-transitions.
+The legacy `simulate` path rejects explicit operational groups; exact atomic
+verification/replay uses the operational executor. Unsupported combinations do
+not become partial transitions.
+
+The library now has an explicit supplied-schedule process execution route:
+`driver::lower_files_for_execution`, `execute_process_schedule_with_config`, and
+`replay_process_schedule`. This is exact execution evidence, **not** model
+checking, a contract proof, or a claim that all invocations terminate. Ordinary
+CLI verification, scenes and proof routes still reject process bodies; they do
+not silently treat them as atomic.
+
+A process body `{ ... }` generates private locals and call continuations from
+its own source. Admission, each local/shared statement, assertion, statement
+`if`/`while` test, system outcome match and completion are separate boundaries. Calls to `= { ... }` bodies
+remain indivisible. Operational outcome matches preserve every enabled arm as
+an explicit selectable alternative. Nested process calls suspend the parent and bind their
+result on child completion. Entity selection retains receiver identity. Root
+invocations may interleave on the same receiver without an implicit lock.
+Arguments are read when a call is admitted; an earlier explicit `let` captures
+instead. Parameter domains precede caller `requires`, which precede header
+`when`; a false requirement is a fault even if the guard is false. Header guards
+are not rechecked on subsequent body steps.
+
+[Process execution acceptance](../crates/abide/tests/process_execution.rs)
+compares split-read/write lost updates with atomic increments, exercises
+scheduler retry/finish and nested receivers, and checks fault prefixes and
+mutated replay evidence. Traces distinguish admission from completion and
+retain parent, receiver, arguments, entry state and results. A failed process
+statement preserves earlier committed effects; an atomic failure publishes no
+successor. A disabled requested admission is reported separately in the error
+message and makes no transition; supplied idle decisions permit waiting without
+implying fairness.
+
+This initial route uses one system instance per declaration, one entity pool
+per entity type and a configured slot capacity. Multiple same-type store
+parameters/instance wiring, external systems, system FSMs, derived fields,
+workflow `proc` composition, universal entity iteration, entity-body statement
+matches, field-shadowing entity parameters, early returns and
+recursive operation calls are unsupported. Initial system values must be
+unique and concrete. Mathematical integers and exact rational real values are
+supported; float, set, map and function arguments are not admitted. Loop
+invariants are checked at reached tests; loop decreases and entity completion
+contracts await contract integration. Completion evidence is not a reusable
+proof of interference stability. Boundary, live-root and call-depth cutoffs are
+resource failures, distinct from modeled entity capacity, disabledness and
+proof results. None supplies a default fairness or termination guarantee.
 
 Ordinary function bodies support sequential variables, conditionals and loops;
 [the exact VM run proof](../crates/abide/tests/fixtures/vm/full_run.ab) connects

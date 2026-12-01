@@ -181,6 +181,7 @@ fn make_simple_entity() -> (IREntity, Vec<IRTypeEntry>) {
         ],
         transitions: vec![
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "confirm".to_owned(),
@@ -216,6 +217,7 @@ fn make_simple_entity() -> (IREntity, Vec<IRTypeEntry>) {
                 postcondition: None,
             },
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "ship".to_owned(),
@@ -1650,6 +1652,7 @@ fn ic3_returns_unknown_for_nonlinear_nonconstructive_int_choose() {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "bump".to_owned(),
@@ -3599,6 +3602,7 @@ fn ic3_system_proves_multi_entity_safety() {
             },
         ],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "confirm".to_owned(),
@@ -4462,6 +4466,7 @@ fn build_system_chc_supports_payload_field_projection_in_transition_updates() {
             },
         ],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "copy_code".to_owned(),
@@ -4563,6 +4568,7 @@ fn build_system_chc_supports_payload_field_projection_in_transition_updates() {
 fn build_system_chc_supports_div_mod_in_transition_updates() {
     let (mut entity, tys) = make_simple_entity();
     entity.transitions.push(IRTransition {
+        process_body: None,
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
         name: "rebalance".to_owned(),
@@ -4780,6 +4786,7 @@ fn build_multi_slot_chc_supports_payload_field_projection_in_transition_updates(
             },
         ],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "copy_code".to_owned(),
@@ -5421,6 +5428,7 @@ fn make_system_program() -> (IRProgram, IRExpr) {
         ],
         transitions: vec![
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "confirm".to_owned(),
@@ -5456,6 +5464,7 @@ fn make_system_program() -> (IRProgram, IRExpr) {
                 postcondition: None,
             },
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "ship".to_owned(),

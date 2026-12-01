@@ -183,6 +183,7 @@ fn make_order_ir(assert_expr: IRExpr, bound: usize) -> IRProgram {
             },
         ],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "confirm".to_owned(),
@@ -2082,6 +2083,7 @@ fn make_explicit_entity_store_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "finish".to_owned(),
@@ -2513,6 +2515,7 @@ fn make_explicit_entity_store_transition_arg_counterexample_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "set_status".to_owned(),
@@ -2728,6 +2731,7 @@ fn make_explicit_entity_store_ref_counterexample_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "finish_if_peer_pending".to_owned(),
@@ -3126,6 +3130,7 @@ fn make_explicit_entity_store_ref_param_per_tuple_weak_fair_liveness_ir() -> IRP
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "set_status_if_peer_pending".to_owned(),
@@ -4504,6 +4509,7 @@ fn make_explicit_multi_entity_store_counterexample_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "confirm".to_owned(),
@@ -4555,6 +4561,7 @@ fn make_explicit_multi_entity_store_counterexample_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "pay".to_owned(),
@@ -4893,6 +4900,7 @@ fn make_explicit_bare_entity_apply_counterexample_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "close".to_owned(),
@@ -5950,6 +5958,7 @@ fn make_explicit_entity_store_param_per_tuple_weak_fair_liveness_ir() -> IRProgr
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "set_status_when_done_arg".to_owned(),
@@ -6754,6 +6763,7 @@ fn make_pooled_counter_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "inc".to_owned(),
@@ -6937,6 +6947,7 @@ fn make_pooled_ticket_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "activate".to_owned(),
@@ -7141,6 +7152,7 @@ fn make_pooled_ref_counter_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "step_with_peer".to_owned(),
@@ -7341,6 +7353,7 @@ fn make_pooled_nested_ref_counter_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "step_with_peer".to_owned(),
@@ -7550,6 +7563,7 @@ fn make_pooled_forall_nested_ref_counter_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "step_with_peer".to_owned(),
@@ -7754,6 +7768,7 @@ fn make_pooled_arg_counter_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "bump_if".to_owned(),
@@ -8048,6 +8063,7 @@ fn make_pooled_match_crosscall_counter_ir() -> IRProgram {
             },
         ],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "bump_if".to_owned(),
@@ -8336,6 +8352,7 @@ fn make_pooled_let_crosscall_counter_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "bump_if".to_owned(),
@@ -8592,6 +8609,7 @@ fn make_pooled_match_var_crosscall_counter_ir() -> IRProgram {
             },
         ],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "bump_if".to_owned(),
@@ -8871,6 +8889,7 @@ fn make_pooled_let_crosscall_into_crosscall_arg_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "bump_if".to_owned(),
@@ -9147,6 +9166,7 @@ fn make_pooled_callee_field_crosscall_counter_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "bump_if".to_owned(),
@@ -9395,6 +9415,7 @@ fn make_pooled_callee_store_crosscall_counter_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "bump_if".to_owned(),
@@ -9690,6 +9711,7 @@ fn make_pooled_apply_chain_ir() -> IRProgram {
         ],
         transitions: vec![
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "prepare".to_owned(),
@@ -9731,6 +9753,7 @@ fn make_pooled_apply_chain_ir() -> IRProgram {
                 postcondition: None,
             },
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "finalize".to_owned(),
@@ -9986,6 +10009,7 @@ fn make_pooled_create_then_inc_ir_with_create_fields(
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "inc".to_owned(),
@@ -10505,6 +10529,7 @@ fn make_multi_pooled_counter_marker_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "sync_from_marker".to_owned(),
@@ -11372,6 +11397,7 @@ fn make_scene_test_ir(scene: IRScene) -> IRProgram {
             },
         ],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "lock".to_owned(),
@@ -12025,6 +12051,7 @@ fn make_unreachable_ship_theorem_ir(show_expr: IRExpr) -> IRProgram {
     ir.verifies.clear();
     ir.systems[0].actions.clear();
     ir.entities[0].transitions.push(IRTransition {
+        process_body: None,
         body_kind: abide_core::operation::OperationBodyKind::Atomic,
         preconditions: Vec::new(),
         name: "ship".to_owned(),
@@ -12978,6 +13005,7 @@ fn ic3_proves_property_induction_cannot() {
             },
         ],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "step".to_owned(),
@@ -13352,6 +13380,7 @@ fn make_two_counter_ir_with_verify_hi(verify_hi: i64) -> IRProgram {
             },
         ],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "step".to_owned(),
@@ -14411,6 +14440,7 @@ fn map_field_verify_index_after_update() {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "put".to_owned(),
@@ -14870,6 +14900,7 @@ fn primed_map_update_sugar_encoding() {
             },
         ],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "set_key".to_owned(),
@@ -15116,6 +15147,7 @@ fn set_membership_via_index() {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "add_tag".to_owned(),
@@ -15834,6 +15866,7 @@ fn set_comprehension_simple_form() {
             },
         ],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "activate".to_owned(),
@@ -16922,6 +16955,7 @@ fn seq_field_frame_across_transition() {
             },
         ],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "inc".to_owned(),
@@ -17183,6 +17217,7 @@ fn card_set_comp_bounded_sum() {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "activate".to_owned(),
@@ -17776,6 +17811,7 @@ fn prop_auto_verified_when_false() {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "toggle".to_owned(),
@@ -17968,6 +18004,7 @@ fn make_delayed_prop_failure_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "inc".to_owned(),
@@ -18162,6 +18199,7 @@ fn multi_apply_sequential_chaining() {
         }],
         transitions: vec![
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "pack".to_owned(),
@@ -18197,6 +18235,7 @@ fn multi_apply_sequential_chaining() {
                 postcondition: None,
             },
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "ship".to_owned(),
@@ -18416,6 +18455,7 @@ fn multi_apply_scene_checks_final_state() {
         }],
         transitions: vec![
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "pack".to_owned(),
@@ -18451,6 +18491,7 @@ fn multi_apply_scene_checks_final_state() {
                 postcondition: None,
             },
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "ship".to_owned(),
@@ -18669,6 +18710,7 @@ fn multi_apply_ic3_proves_property() {
         }],
         transitions: vec![
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "pack".to_owned(),
@@ -18704,6 +18746,7 @@ fn multi_apply_ic3_proves_property() {
                 postcondition: None,
             },
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "ship".to_owned(),
@@ -18920,6 +18963,7 @@ fn multi_apply_step_scoping_no_intermediate_collision() {
         }],
         transitions: vec![
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "a".to_owned(),
@@ -18955,6 +18999,7 @@ fn multi_apply_step_scoping_no_intermediate_collision() {
                 postcondition: None,
             },
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "b".to_owned(),
@@ -18990,6 +19035,7 @@ fn multi_apply_step_scoping_no_intermediate_collision() {
                 postcondition: None,
             },
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "c".to_owned(),
@@ -19251,6 +19297,7 @@ fn multi_apply_active_flag_preserved_in_chain() {
         }],
         transitions: vec![
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "pack".to_owned(),
@@ -19286,6 +19333,7 @@ fn multi_apply_active_flag_preserved_in_chain() {
                 postcondition: None,
             },
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "ship".to_owned(),
@@ -19563,6 +19611,7 @@ fn multi_apply_second_apply_args_depend_on_first_update() {
         ],
         transitions: vec![
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "prepare".to_owned(),
@@ -19609,6 +19658,7 @@ fn multi_apply_second_apply_args_depend_on_first_update() {
                 postcondition: None,
             },
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "finalize".to_owned(),
@@ -19989,6 +20039,7 @@ fn multi_apply_forall_scene_checks_final_state() {
         }],
         transitions: vec![
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "pack".to_owned(),
@@ -20024,6 +20075,7 @@ fn multi_apply_forall_scene_checks_final_state() {
                 postcondition: None,
             },
             IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "ship".to_owned(),
@@ -23866,6 +23918,7 @@ fn make_explicit_pooled_let_crosscall_counterexample_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "set_done".to_owned(),
@@ -24084,6 +24137,7 @@ fn make_explicit_pooled_match_crosscall_counterexample_ir() -> IRProgram {
             initial_constraint: None,
         }],
         transitions: vec![IRTransition {
+            process_body: None,
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
             name: "set_done".to_owned(),

@@ -1542,6 +1542,7 @@ mod tests {
             name: "Order".to_owned(),
             fields: vec![bool_field("paid")],
             transitions: vec![IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "pay".to_owned(),
@@ -2048,6 +2049,7 @@ mod tests {
             name: "Payment".to_owned(),
             fields: vec![bool_field("captured")],
             transitions: vec![IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "capture".to_owned(),

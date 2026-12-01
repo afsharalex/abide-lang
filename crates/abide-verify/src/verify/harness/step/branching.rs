@@ -3248,6 +3248,9 @@ fn macro_match_arm_branches(
     })();
     crate::verify::property::pop_harness_div_guard();
     arm_branches = body_result?;
+    for outcome in &mut arm_branches {
+        encode::restore_pattern_bindings(&branch.locals, &arm.pattern, &mut outcome.locals);
+    }
     Ok(arm_branches)
 }
 

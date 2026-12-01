@@ -763,7 +763,15 @@ impl Execution<'_> {
                     condition = and_all(vec![condition, checked?.to_bool()?]);
                 }
                 next.branch.formula = and_all(vec![next.branch.formula, condition]);
-                result.extend(self.body(&arm.body, vec![next], bindings)?);
+                let mut outcomes = self.body(&arm.body, vec![next], bindings)?;
+                for outcome in &mut outcomes {
+                    encode::restore_pattern_bindings(
+                        &state.branch.locals,
+                        &arm.pattern,
+                        &mut outcome.branch.locals,
+                    );
+                }
+                result.extend(outcomes);
             }
         }
         Ok(result)

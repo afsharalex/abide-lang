@@ -1684,6 +1684,7 @@ verify check {{ assume {{ let s = Signal {{}}; stutter; }} assert {claim}; }}"
                 initial_constraint: None,
             }],
             transitions: vec![IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "inc".to_owned(),
@@ -1757,6 +1758,7 @@ verify check {{ assume {{ let s = Signal {{}}; stutter; }} assert {claim}; }}"
                 initial_constraint: None,
             }],
             transitions: vec![IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "inc".to_owned(),
@@ -1977,6 +1979,7 @@ verify check {{ assume {{ let s = Signal {{}}; stutter; }} assert {claim}; }}"
                 initial_constraint: None,
             }],
             transitions: vec![IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "noop".to_owned(),
@@ -2263,6 +2266,7 @@ verify check {{ assume {{ let s = Signal {{}}; stutter; }} assert {claim}; }}"
                 initial_constraint: None,
             }],
             transitions: vec![IRTransition {
+                process_body: None,
                 body_kind: abide_core::operation::OperationBodyKind::Atomic,
                 preconditions: Vec::new(),
                 name: "noop".to_owned(),

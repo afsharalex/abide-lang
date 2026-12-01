@@ -3900,7 +3900,7 @@ fn scene_body_contextual_help() {
 
 #[test]
 fn action_body_assert_instead_of_requires() {
-    let err = try_parse("system S { action e() { assert true } }").unwrap_err();
+    let err = try_parse("system S { action e() = { assert true; } }").unwrap_err();
     let help = extract_help(&err).expect("should have help");
     assert!(help.contains("when"), "help should suggest 'when': {help}");
 }
@@ -5229,4 +5229,30 @@ fn statement_conditionals_discard_both_branch_values_but_value_tails_do_not() {
 fn operational_let_accepts_a_typed_pure_initializer() {
     let source = "system S { command run() = { let saved: int = 2 + 3; } }";
     assert!(super::parse_string(source).is_ok());
+}
+
+#[test]
+fn process_statement_let_and_assert_have_contextual_parser_support() {
+    assert!(super::parse_string("entity E { action run() { let saved = 1; } }").is_ok());
+    assert!(super::parse_string("system S { command run() { assert true; } }").is_ok());
+    assert!(super::parse_string("system S { command run() = { assert true; } }").is_err());
+    assert!(super::parse_string("fn f(): int { let x = 1 in x }").is_ok());
+}
+
+#[test]
+fn process_nested_statement_let_parser_keeps_pure_let_in() {
+    for source in [
+        "system S { command run() { if true { let saved = 3; } } }",
+        "entity E { n: int = 0; action run() { while false { let saved = 3; n' = saved; } } }",
+        "fn f(): int = let saved = 3 in saved;",
+    ] {
+        assert!(super::parse_string(source).is_ok(), "{source}");
+    }
+}
+
+#[test]
+fn process_nested_statement_let_requires_terminator() {
+    assert!(
+        super::parse_string("system S { command run() { if true { let saved = 3 } } }").is_err()
+    );
 }

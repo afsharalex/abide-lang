@@ -502,6 +502,7 @@ pub(super) fn synthesize_proc_entities(
             let mut transitions = Vec::new();
             for node in &proc.nodes {
                 transitions.push(IRTransition {
+                    process_body: None,
                     body_kind: abide_core::operation::OperationBodyKind::Atomic,
                     preconditions: Vec::new(),
                     name: proc_node_mark_transition_name(node),
@@ -517,6 +518,7 @@ pub(super) fn synthesize_proc_entities(
                 if let Some(ports) = outcome_ports.get(&node.name) {
                     for port in ports {
                         transitions.push(IRTransition {
+                            process_body: None,
                             body_kind: abide_core::operation::OperationBodyKind::Atomic,
                             preconditions: Vec::new(),
                             name: proc_node_outcome_transition_name(node, port),
@@ -1105,7 +1107,7 @@ pub(super) fn lower_system_action(
                 };
                 IRTransParam {
                     name: pn.clone(),
-                    ty: lower_ty(base_ty, ctx),
+                    ty: lower_ty(if ctx.execution { pt } else { base_ty }, ctx),
                 }
             })
             .collect(),

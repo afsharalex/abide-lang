@@ -916,3 +916,86 @@ fn direct_atomic_loops_and_group_snapshots_are_exact() {
         }
     }
 }
+
+#[test]
+fn atomic_match_payload_scope_agrees_in_both_solvers_and_replay() {
+    let source = r"
+        enum Answer = Got { value: int };
+        system Counter {
+            total: int = 0;
+            command run(saved: int) when saved == 7 = {
+                let answer: Answer = @Got { value: 3 };
+                match answer { Got { value: saved } => { total' = saved; } }
+                total' = total + saved;
+            }
+        }
+        verify no_clobber [depth: 2] {
+            assume { let c = Counter {}; stutter; }
+            assert always (total == 0 or total == 10);
+        }
+        verify wrong_claim [depth: 2] {
+            assume { let c = Counter {}; stutter; }
+            assert always (total == 0 or total == 6);
+        }
+        scene exact {
+            given { let c = Counter {}; }
+            when { c.run(7); }
+            then { assert c.total == 10; }
+        }
+    ";
+    let reports: Vec<_> = ["z3", "cvc5"]
+        .into_iter()
+        .map(|solver| (solver, verify(source, solver)))
+        .collect();
+    for (solver, report) in &reports {
+        eprintln!("{solver}: {report}");
+    }
+    for (_, report) in reports {
+        assert_kind(&report, "wrong_claim", "counterexample");
+        assert_kind(&report, "no_clobber", "checked");
+        assert_kind(&report, "exact", "scene_pass");
+    }
+}
+
+#[test]
+fn atomic_match_scope_false_claim_has_replayed_finite_counterexample() {
+    let source = r"
+        enum Answer = Got { value: bool };
+        system Counter {
+            total: bool = false; ran: bool = false;
+            command invoke() = { Counter::run(true); }
+            command run(saved: bool) when saved = {
+                let answer: Answer = @Got { value: false };
+                match answer { Got { value: saved } => { total' = saved; } }
+                total' = saved; ran' = true;
+            }
+        }
+        verify no_clobber [depth: 2] {
+            assume { let c = Counter {}; stutter; }
+            assert always (not ran or total);
+        }
+        verify wrong_claim [depth: 2] {
+            assume { let c = Counter {}; stutter; }
+            assert always not total;
+        }
+        scene exact {
+            given { let c = Counter {}; }
+            when { c.invoke(); }
+            then { assert c.total and c.ran; }
+        }
+    ";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        assert_kind(&report, "wrong_claim", "counterexample");
+        assert_kind(&report, "no_clobber", "checked");
+        assert_kind(&report, "exact", "scene_pass");
+        let result = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "wrong_claim")
+            .unwrap();
+        assert_eq!(result["replay"]["checked"], true, "{report}");
+        assert_eq!(result["replay"]["property_violated"], true, "{report}");
+    }
+}

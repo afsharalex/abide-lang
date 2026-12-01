@@ -286,6 +286,7 @@ pub struct Parser {
     /// (see [`MAX_EXPR_DEPTH`]).
     expr_depth: usize,
     operation_header: bool,
+    process_body: bool,
 }
 
 impl Parser {
@@ -299,6 +300,7 @@ impl Parser {
             no_in: false,
             expr_depth: 0,
             operation_header: false,
+            process_body: false,
         }
     }
 
@@ -1165,30 +1167,36 @@ impl Parser {
         }
 
         let (body_kind, body_span) = self.operation_body_start()?;
-        let mut body = Vec::new();
-        while !matches!(self.peek(), Some(Token::RBrace)) {
-            let expr = self.block_item()?;
-            if !matches!(
-                expr.kind,
-                ExprKind::IfElse { .. } | ExprKind::Match(..) | ExprKind::While { .. }
-            ) {
-                self.terminator()?;
+        let previous = self.process_body;
+        self.process_body = body_kind == crate::ast::OperationBodyKind::Process;
+        let result = (|| {
+            let mut body = Vec::new();
+            while !matches!(self.peek(), Some(Token::RBrace)) {
+                let expr = self.block_item()?;
+                if !matches!(
+                    expr.kind,
+                    ExprKind::IfElse { .. } | ExprKind::Match(..) | ExprKind::While { .. }
+                ) {
+                    self.terminator()?;
+                }
+                body.push(expr);
             }
-            body.push(expr);
-        }
-        let end = self.expect(&Token::RBrace)?;
+            let end = self.expect(&Token::RBrace)?;
 
-        Ok(EntityAction {
-            body_kind,
-            body_span,
-            guards,
-            name,
-            ref_params,
-            params,
-            contracts,
-            body,
-            span: start.merge(end),
-        })
+            Ok(EntityAction {
+                body_kind,
+                body_span,
+                guards,
+                name,
+                ref_params,
+                params,
+                contracts,
+                body,
+                span: start.merge(end),
+            })
+        })();
+        self.process_body = previous;
+        result
     }
 
     fn param(&mut self) -> Result<Param, ParseError> {
@@ -1306,7 +1314,10 @@ impl Parser {
                 ExprKind::While { .. } | ExprKind::IfElse { .. } | ExprKind::Match(..)
             );
             let needs_terminator = matches!(item.kind, ExprKind::VarDecl { .. })
-                || matches!(&item.kind, ExprKind::Assign(..));
+                || matches!(&item.kind, ExprKind::Assign(..))
+                || (self.process_body
+                    && matches!(&item.kind, ExprKind::Let(_, body)
+                    if matches!(&body.kind, ExprKind::TupleLit(items) if items.is_empty())));
             discarded = false;
             if complete_block {
                 // Complete controls used as statements discard their results.
@@ -1394,8 +1405,25 @@ impl Parser {
         }
     }
 
+    fn operation_let_statement(&mut self) -> Result<Expr, ParseError> {
+        let start = self.expect(&Token::Let)?;
+        let binding = self.let_bind()?;
+        let span = start.merge(binding.span);
+        Ok(Expr {
+            kind: ExprKind::Let(
+                vec![binding],
+                Box::new(Expr {
+                    kind: ExprKind::TupleLit(vec![]),
+                    span,
+                }),
+            ),
+            span,
+        })
+    }
+
     fn block_item(&mut self) -> Result<Expr, ParseError> {
         match self.peek() {
+            Some(Token::Let) if self.process_body => self.operation_let_statement(),
             Some(Token::Var) => self.parse_var_decl(),
             Some(Token::While) => self.parse_while(),
             _ => self.expr(),
