@@ -278,13 +278,30 @@ Given candidate root invocations, it explores every interleaving of their
 admissions and boundaries and checks every contract the executor checks at its
 own boundary: argument domains, `requires`, result domains, two-state
 `ensures` (admission to actual completion), assertions, loop invariants and
-loop measures. Its outcomes are distinct: `Exhausted` (the reachable
-configuration graph closed: the checked contracts hold for every schedule of
-those roots with at most the configured number of live process roots, within
-entity capacity and call depth; `scope_limited` records whether such a limit
-blocked a decision), `Checked` (no fault up to the stated boundary depth) and
-`Violation` (a concrete schedule that replays through the executor to the same
-fault and committed prefix). An interleavable body is never collapsed into one
+loop measures. Every feasible alternative of a decision (atomic outcomes,
+match arms, selections) is explored up to `max_alternatives`, which must be at
+least 1. Its outcomes are distinct: `Exhausted` (the reachable configuration
+graph closed with every feasible alternative explored: the checked contracts
+hold for every schedule of those roots with at most the configured number of
+live process roots, within entity capacity and call depth; `scope_limits`
+names the live-root or call-depth scope that blocked an eligible decision, and
+the claim then holds for that scope only), `Checked` (no fault up to the
+stated boundary depth), `Incomplete` (a feasible alternative beyond
+`max_alternatives` was not explored, so no claim is made; the result names a
+schedule reaching it) and `Violation` (a legal in-scope schedule that replays
+through the executor to the same typed fault and committed prefix).
+Scheduling eligibility precedes every contract: a start that the live-root or
+call-depth scope cannot admit evaluates no `requires`, both in the explorer
+and in supplied-schedule execution, while atomic operations still interleave
+with an occupied process slot. Every failure carries a typed category (a
+contract fault and its kind, a disabled guard, an absent alternative, a scope
+limit, an input error or an unsupported construct) decided where it is
+detected; diagnostics and operation names never change a verdict. An unknown
+or malformed root, or a zero alternative budget, is an input error before any
+exploration. Pure helpers in command `ensures` are expanded as in `requires`;
+a helper whose own precondition fails, like any unsupported evaluation, is
+neither a proof nor a refutation.
+An interleavable body is never collapsed into one
 atomic edge: an atomic withdrawal's `balance' == balance - 10` is exhausted,
 while the same process withdrawal is refuted by a deposit between its last
 write and its completion (completion 95), and the stable

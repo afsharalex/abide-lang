@@ -786,6 +786,111 @@
       "binary": "abide::process_execution",
       "name": "process_loop_invariants_must_survive_actual_interference",
       "purpose": "Process loop invariants checked under interference"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "a_genuinely_singleton_choice_closes_at_cap_one",
+      "purpose": "Genuinely singleton choice is exhausted at alternative cap 1"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "all_safe_atomic_and_process_choices_close_only_once_every_outcome_is_explored",
+      "purpose": "Safe multi-outcome Start/Resume choices are Incomplete below the cap, Exhausted at it"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "an_atomic_bad_outcome_beyond_the_cap_is_incomplete_then_a_replayable_violation",
+      "purpose": "Atomic bad outcome beyond the cap is Incomplete, then a replayed Postcondition violation"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "a_process_resume_choice_beyond_the_cap_is_incomplete_then_a_replayable_violation",
+      "purpose": "Process match arm beyond the cap is Incomplete, then a replayed violation with prefix"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "a_zero_alternative_budget_is_an_input_error_before_exploration",
+      "purpose": "Alternative cap 0 is an input error"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "an_occupied_live_slot_discloses_the_scope_and_evaluates_no_contract",
+      "purpose": "Occupied live slot is a disclosed scope limit in explorer and executor, never a requires fault"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "a_second_eligible_start_refutes_requires_and_replays",
+      "purpose": "Eligible second start refutes requires (also under a false when) and replays"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "atomic_interference_continues_while_the_process_slot_is_occupied",
+      "purpose": "Atomic interference continues while the process slot is occupied"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "nested_process_call_depth_is_eligibility_on_both_sides_of_the_boundary",
+      "purpose": "Nested process call depth gates requires on both sides of the boundary"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "a_postcondition_fault_is_the_same_verdict_whatever_the_operation_is_called",
+      "purpose": "Operation names never change a postcondition verdict"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "unknown_and_malformed_roots_are_input_errors_before_exploration",
+      "purpose": "Unknown or malformed roots are input errors before exploration"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "disabled_guards_and_absent_alternatives_are_not_transitions",
+      "purpose": "Disabled guard, absent alternative and non-live resume are typed non-transitions"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "a_genuinely_unsupported_expression_is_unsupported_whatever_the_operation_is_called",
+      "purpose": "Unsupported expression stays Unsupported whatever the operation name"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "helper_postconditions_hold_for_atomic_commands_parameters_and_results",
+      "purpose": "Pure helpers in ensures hold with fields, parameters and results"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "helper_postconditions_refute_mutated_bodies_and_expectations",
+      "purpose": "Mutated bodies or helper expectations are Postcondition violations"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "helper_postconditions_relate_the_admission_snapshot_to_the_actual_completion",
+      "purpose": "Helper ensures read admission for bare names and actual completion for primes under interference"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "a_helper_whose_precondition_fails_never_authorizes_exhaustion",
+      "purpose": "A helper whose precondition fails never authorizes exhaustion"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::decision_alternatives_close_at_the_first_absent_index_and_the_cap_is_not_closure",
+      "purpose": "First absent alternative closes a decision; the cap does not"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::an_occupied_live_slot_blocks_a_process_start_before_requires",
+      "purpose": "Live-root eligibility precedes requires in apply_decision"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::decision_categories_come_from_the_detecting_site_not_the_diagnostic_text",
+      "purpose": "Decision categories are typed at the detecting site"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::command_postcondition_helpers_are_expanded_like_requires",
+      "purpose": "Command ensures helpers are expanded in the process model"
     }
   ]
 }

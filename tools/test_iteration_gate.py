@@ -152,6 +152,7 @@ class IterationGateAcceptance(unittest.TestCase):
             self.assertIn("atomic_computation", targets)
             self.assertIn("example_requirements", targets)
             self.assertIn("process_execution", targets)
+            self.assertIn("process_contract_trust", targets)
 
     def test_discovery_and_execution_failures_replace_stale_success(self):
         for fail in ["nextest list", "nextest run"]:

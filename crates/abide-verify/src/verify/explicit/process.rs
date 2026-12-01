@@ -10,6 +10,7 @@ pub use footprint::{FieldRef, Footprint};
 use super::*;
 use crate::ir::types::IRActionMatchScrutinee;
 use abide_core::operation::OperationBodyKind;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug)]
 pub enum ProcessScheduleStep {
@@ -84,13 +85,127 @@ pub struct ProcessEvent {
     pub boundary: usize,
 }
 
+/// Why a requested decision has no successor. The category is decided at the
+/// site that detects it, never recovered from diagnostic text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ProcessErrorKind {
+    /// A contract fault on a legal, in-scope decision: a refutation.
+    Fault(ContractFault),
+    /// The decision is not a transition of the language semantics.
+    NoTransition(NoTransition),
+    /// An analysis scope blocked an otherwise eligible decision. The scope
+    /// is not semantic disabledness and no contract of the blocked
+    /// invocation is evaluated.
+    ScopeLimit(ProcessScopeLimit),
+    /// The request is malformed: unknown operation, argument arity, shape
+    /// or base type, or an invalid search scope.
+    Input,
+    /// Outside this executor's capability; never a proof or a refutation.
+    Unsupported,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NoTransition {
+    /// The admission guard (`when`) is false after `requires` held.
+    Disabled,
+    /// No alternative with this index exists at this boundary.
+    AlternativeAbsent,
+    /// The resumed root invocation is not live.
+    NotLive,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ProcessScopeLimit {
+    /// Concurrently live root process invocations.
+    LiveRoots,
+    /// Live process frames per root, including suspended parents.
+    CallDepth,
+    /// Boundaries per supplied schedule.
+    Boundaries,
+}
+
 #[derive(Clone, Debug)]
 pub struct ProcessExecutionError {
+    pub kind: ProcessErrorKind,
     pub message: String,
     /// Committed prefix, including earlier process writes. No fault successor
     /// or completion is fabricated. Unsupported setup has no prefix.
     pub prefix: Option<Box<ProcessTrace>>,
     pub decision: Option<ProcessScheduleStep>,
+}
+
+/// Internal decision failure: a typed kind plus a readable diagnostic.
+/// Untyped evaluator errors convert to `Unsupported`; typed contract faults
+/// from shared operation semantics keep their fault kind.
+#[derive(Clone, Debug)]
+struct DecisionError {
+    kind: ProcessErrorKind,
+    message: String,
+}
+
+impl DecisionError {
+    fn new(kind: ProcessErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+    fn fault(kind: ContractFault, message: impl Into<String>) -> Self {
+        Self::new(ProcessErrorKind::Fault(kind), message)
+    }
+    fn absent(message: impl Into<String>) -> Self {
+        Self::new(
+            ProcessErrorKind::NoTransition(NoTransition::AlternativeAbsent),
+            message,
+        )
+    }
+    fn scope(limit: ProcessScopeLimit, message: impl Into<String>) -> Self {
+        Self::new(ProcessErrorKind::ScopeLimit(limit), message)
+    }
+    fn input(message: impl Into<String>) -> Self {
+        Self::new(ProcessErrorKind::Input, message)
+    }
+    /// Arguments of a nested call are computed by the caller, so a value
+    /// outside the callee's declared parameter type is the caller's fault.
+    fn nested_argument(self) -> Self {
+        match self.kind {
+            ProcessErrorKind::Input => Self::fault(ContractFault::ArgumentDomain, self.message),
+            _ => self,
+        }
+    }
+    fn into_execution(
+        self,
+        prefix: Option<Box<ProcessTrace>>,
+        decision: Option<ProcessScheduleStep>,
+    ) -> ProcessExecutionError {
+        ProcessExecutionError {
+            kind: self.kind,
+            message: self.message,
+            prefix,
+            decision,
+        }
+    }
+}
+
+impl From<String> for DecisionError {
+    fn from(message: String) -> Self {
+        Self::new(ProcessErrorKind::Unsupported, message)
+    }
+}
+
+impl From<&str> for DecisionError {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
+impl From<ExplicitError> for DecisionError {
+    fn from(error: ExplicitError) -> Self {
+        match error.fault {
+            Some(fault) => Self::fault(fault, error.message),
+            None => Self::new(ProcessErrorKind::Unsupported, error.message),
+        }
+    }
 }
 impl std::ops::Deref for ProcessExecutionError {
     type Target = str;
@@ -117,18 +232,12 @@ pub fn execute_process_schedule_with_config(
     schedule: &[ProcessScheduleStep],
     config: &ProcessExecutionConfig,
 ) -> Result<ProcessTrace, ProcessExecutionError> {
-    let (model, state) =
-        process_model_with_capacity(ir, config.slots_per_entity).map_err(|message| {
-            ProcessExecutionError {
-                message,
-                prefix: None,
-                decision: None,
-            }
-        })?;
+    let (model, state) = process_model_with_capacity(ir, config.slots_per_entity)
+        .map_err(|message| DecisionError::from(message).into_execution(None, None))?;
     let footprints = footprint::infer(&model);
     let mut configuration = Configuration::initial(&model, state, config);
     for (index, decision) in schedule.iter().enumerate() {
-        if let Err(message) = apply_decision(
+        if let Err(error) = apply_decision(
             &model,
             &footprints,
             &mut configuration,
@@ -136,11 +245,9 @@ pub fn execute_process_schedule_with_config(
             decision,
             config,
         ) {
-            return Err(ProcessExecutionError {
-                message,
-                prefix: Some(Box::new(configuration.trace)),
-                decision: Some(decision.clone()),
-            });
+            return Err(
+                error.into_execution(Some(Box::new(configuration.trace)), Some(decision.clone()))
+            );
         }
     }
     Ok(configuration.trace)
@@ -197,7 +304,7 @@ fn check_loop_measure(
     frame: &mut Frame,
     loop_key: &str,
     decreases: &crate::ir::types::IRDecreases,
-) -> Result<(), String> {
+) -> Result<(), DecisionError> {
     if decreases.star {
         return Err(
             "process loop `decreases *` establishes no progress and is not supported".into(),
@@ -210,7 +317,10 @@ fn check_loop_measure(
             .as_integer()
             .ok_or("process loop measures other than integers are not supported")?;
         if integer < 0.into() {
-            return Err("process loop measure is negative at its loop head".into());
+            return Err(DecisionError::fault(
+                ContractFault::LoopMeasure,
+                "process loop measure is negative at its loop head",
+            ));
         }
         values.push(value);
     }
@@ -222,7 +332,10 @@ fn check_loop_measure(
             .find(|ordering| ordering.is_ne())
             == Some(std::cmp::Ordering::Less);
         if !smaller {
-            return Err("process loop measure does not decrease between loop-head visits".into());
+            return Err(DecisionError::fault(
+                ContractFault::LoopMeasure,
+                "process loop measure does not decrease between loop-head visits",
+            ));
         }
     }
     frame.measures.insert(loop_key.to_owned(), values);
@@ -237,12 +350,15 @@ fn check_footprint(
     step: usize,
     before: &ExplicitState,
     after: &ExplicitState,
-) -> Result<(), String> {
+) -> Result<(), DecisionError> {
     match footprint::outside(model, &footprints[step], before, after) {
         None => Ok(()),
-        Some(field) => Err(format!(
-            "write to {field} lies outside the inferred footprint of {}::{}",
-            model.steps[step].system, model.steps[step].step.name
+        Some(field) => Err(DecisionError::fault(
+            ContractFault::Footprint,
+            format!(
+                "write to {field} lies outside the inferred footprint of {}::{}",
+                model.steps[step].system, model.steps[step].step.name
+            ),
         )),
     }
 }
@@ -270,14 +386,17 @@ fn apply_decision(
     index: usize,
     decision: &ProcessScheduleStep,
     config: &ProcessExecutionConfig,
-) -> Result<(), String> {
+) -> Result<(), DecisionError> {
     let Configuration {
         state,
         stacks,
         trace,
     } = configuration;
     if index >= config.max_boundaries {
-        return Err("process execution boundary limit reached".into());
+        return Err(DecisionError::scope(
+            ProcessScopeLimit::Boundaries,
+            "process execution boundary limit reached",
+        ));
     }
     match decision {
         ProcessScheduleStep::Idle => trace.events.push(ProcessEvent {
@@ -291,16 +410,29 @@ fn apply_decision(
             args,
             alternative,
         } => {
-            let step = operation_index(model, system, command)?;
+            let (step, locals) = root_invocation(model, system, command, args)?;
             let operation = &model.steps[step];
-            let values = args
-                .iter()
-                .map(|arg| {
-                    witness_to_explicit_value(arg)
-                        .ok_or_else(|| "unsupported process argument representation".to_owned())
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let locals = bind_process_arguments(&operation.step.params, values)?;
+            // Scheduling eligibility precedes every contract: a start the
+            // scope cannot admit is never evaluated against `requires`.
+            if operation.step.body_kind == OperationBodyKind::Process {
+                if *alternative != 0 {
+                    return Err(DecisionError::absent(
+                        "process admission has no alternative at this boundary",
+                    ));
+                }
+                if stacks.values().filter(|s| !s.is_empty()).count() >= config.max_live_roots {
+                    return Err(DecisionError::scope(
+                        ProcessScopeLimit::LiveRoots,
+                        "process live invocation limit reached",
+                    ));
+                }
+                if config.max_call_depth == 0 {
+                    return Err(DecisionError::scope(
+                        ProcessScopeLimit::CallDepth,
+                        "process call depth limit reached",
+                    ));
+                }
+            }
             check_admission(model, state, step, &locals)?;
             if operation.step.body_kind == OperationBodyKind::Atomic {
                 let (next, value) = execute_atomic(model, state, step, &locals, *alternative)?;
@@ -311,14 +443,6 @@ fn apply_decision(
                 stacks.insert(id, vec![]);
                 trace.completed.push(id);
             } else {
-                if *alternative != 0 {
-                    return Err("process admission has no alternative at this boundary".into());
-                }
-                if stacks.values().filter(|s| !s.is_empty()).count() >= config.max_live_roots
-                    || config.max_call_depth == 0
-                {
-                    return Err("process live invocation limit reached".into());
-                }
                 let id = record_invocation(model, trace, step, &locals, None);
                 trace.events.push(ProcessEvent {
                     invocation: Some(id),
@@ -335,7 +459,12 @@ fn apply_decision(
             let stack = stacks
                 .get_mut(invocation)
                 .filter(|stack| !stack.is_empty())
-                .ok_or_else(|| format!("root invocation {invocation} is not live"))?;
+                .ok_or_else(|| {
+                    DecisionError::new(
+                        ProcessErrorKind::NoTransition(NoTransition::NotLive),
+                        format!("root invocation {invocation} is not live"),
+                    )
+                })?;
             // Writes of this boundary belong to the deepest live frame (its
             // footprint includes its callees'); never to suspended invocations.
             let executing = stack.last().map(|frame| frame.step);
@@ -365,7 +494,9 @@ pub struct ProcessRoot {
     pub args: Vec<op::WitnessValue>,
 }
 
-/// Analysis scope. Every limit is a scope, never semantic disabledness.
+/// Analysis scope. Live roots, call depth and entity capacity are modeled
+/// scopes, disclosed when they block an eligible decision; the alternative
+/// cap is a search budget and never redefines the language's choices.
 #[derive(Clone, Debug)]
 pub struct ProcessContractScope {
     pub roots: Vec<ProcessRoot>,
@@ -376,24 +507,42 @@ pub struct ProcessContractScope {
     pub max_call_depth: usize,
     /// Modeled entity capacity.
     pub slots_per_entity: usize,
-    /// Alternatives tried per decision (atomic outcomes, match arms).
+    /// Alternatives explored per decision (atomic outcomes, match arms,
+    /// selections). Must be at least 1. When a decision has a feasible
+    /// alternative beyond the cap the result is `Incomplete`.
     pub max_alternatives: usize,
 }
 
 #[derive(Clone, Debug)]
 pub enum ProcessContractOutcome {
-    /// The reachable configuration graph closed: every schedule of the given
-    /// roots, with at most `max_live_roots` live process roots and within
-    /// entity capacity and call depth, satisfies every checked contract.
-    /// `scope_limited` records whether a live-root/call-depth limit blocked a
-    /// decision (the claim is then for that scope only).
+    /// The reachable configuration graph closed with every feasible
+    /// alternative explored: every schedule of the given roots, with at most
+    /// `max_live_roots` live process roots and within entity capacity and
+    /// call depth, satisfies every checked contract. `scope_limits` lists the
+    /// modeled scopes that blocked an eligible decision; the claim then holds
+    /// for that scope only.
     Exhausted {
         configurations: usize,
-        scope_limited: bool,
+        scope_limits: BTreeSet<ProcessScopeLimit>,
     },
     /// No violation within `depth` boundaries; the frontier did not close.
-    Checked { depth: usize, configurations: usize },
-    /// A concrete fault (contract, domain, assertion, invariant, measure).
+    Checked {
+        depth: usize,
+        configurations: usize,
+        scope_limits: BTreeSet<ProcessScopeLimit>,
+    },
+    /// No violation among the explored schedules, but a feasible alternative
+    /// beyond `max_alternatives` was not explored, so no universal claim is
+    /// made even within `depth`. `unexplored` is a schedule whose last
+    /// decision selects the first such alternative.
+    Incomplete {
+        configurations: usize,
+        unexplored: Vec<ProcessScheduleStep>,
+        scope_limits: BTreeSet<ProcessScopeLimit>,
+    },
+    /// A contract fault on a legal, in-scope schedule; `error.kind` is
+    /// `ProcessErrorKind::Fault` and the schedule replays through the
+    /// supplied-schedule executor.
     Violation {
         schedule: Vec<ProcessScheduleStep>,
         error: ProcessExecutionError,
@@ -402,135 +551,181 @@ pub enum ProcessContractOutcome {
 
 /// Explore every schedule of `scope.roots` within the scope and check every
 /// contract the executor checks (domains, requires, results, postconditions,
-/// assertions, loop invariants and measures) at its own boundary.
+/// assertions, loop invariants and measures) at its own boundary. Malformed
+/// roots or scopes are `ProcessErrorKind::Input` errors before exploration;
+/// a reached unsupported construct is a `ProcessErrorKind::Unsupported`
+/// error with its prefix. Neither is a proof or a refutation.
 pub fn check_process_contracts(
     ir: &IRProgram,
     scope: &ProcessContractScope,
-) -> Result<ProcessContractOutcome, String> {
+) -> Result<ProcessContractOutcome, ProcessExecutionError> {
     let config = ProcessExecutionConfig {
         slots_per_entity: scope.slots_per_entity,
         max_boundaries: scope.max_boundaries,
         max_live_roots: scope.max_live_roots,
         max_call_depth: scope.max_call_depth,
     };
-    let (model, state) = process_model_with_capacity(ir, scope.slots_per_entity)?;
+    if scope.max_alternatives == 0 {
+        return Err(DecisionError::input(
+            "process contract scope must explore at least one alternative per decision",
+        )
+        .into_execution(None, None));
+    }
+    let (model, state) = process_model_with_capacity(ir, scope.slots_per_entity)
+        .map_err(|message| DecisionError::from(message).into_execution(None, None))?;
+    for root in &scope.roots {
+        root_invocation(&model, &root.system, &root.command, &root.args).map_err(|error| {
+            let decision = root_step(root, 0);
+            error.into_execution(None, Some(decision))
+        })?;
+    }
     let footprints = footprint::infer(&model);
     let initial = Configuration::initial(&model, state, &config);
     let mut seen = HashSet::from([initial.key()]);
     let mut frontier = vec![(initial, Vec::<ProcessScheduleStep>::new())];
-    let mut scope_limited = false;
+    let mut scope_limits = BTreeSet::new();
+    let mut unexplored: Option<Vec<ProcessScheduleStep>> = None;
     let mut depth = 0;
     while !frontier.is_empty() {
         if depth == scope.max_boundaries {
-            return Ok(ProcessContractOutcome::Checked {
-                depth,
-                configurations: seen.len(),
+            return Ok(match unexplored {
+                Some(unexplored) => ProcessContractOutcome::Incomplete {
+                    configurations: seen.len(),
+                    unexplored,
+                    scope_limits,
+                },
+                None => ProcessContractOutcome::Checked {
+                    depth,
+                    configurations: seen.len(),
+                    scope_limits,
+                },
             });
         }
         let mut next_frontier = Vec::new();
         for (configuration, schedule) in frontier {
-            for decision in candidate_decisions(&configuration, scope) {
-                let mut successor = configuration.clone();
-                match apply_decision(
-                    &model,
-                    &footprints,
-                    &mut successor,
-                    depth,
-                    &decision,
-                    &config,
-                ) {
-                    Ok(()) => {
-                        if seen.insert(successor.key()) {
-                            let mut extended = schedule.clone();
-                            extended.push(decision);
-                            next_frontier.push((successor, extended));
+            for decision in decision_sites(&configuration, scope) {
+                // Alternatives are indices into the executor's ordered outcome
+                // list, so the first absent index closes the decision.
+                let mut alternative = 0;
+                loop {
+                    let request = decision.with_alternative(alternative);
+                    let mut successor = configuration.clone();
+                    let applied = apply_decision(
+                        &model,
+                        &footprints,
+                        &mut successor,
+                        depth,
+                        &request,
+                        &config,
+                    );
+                    if alternative == scope.max_alternatives {
+                        // Budget probe: any outcome other than absence is a
+                        // feasible alternative this search does not explore.
+                        if !matches!(&applied, Err(e) if matches!(e.kind, ProcessErrorKind::NoTransition(_)))
+                            && unexplored.is_none()
+                        {
+                            let mut witness = schedule.clone();
+                            witness.push(request);
+                            unexplored = Some(witness);
                         }
+                        break;
                     }
-                    Err(message) => match classify_decision_error(&message) {
-                        DecisionError::NoTransition => {}
-                        DecisionError::ScopeLimit => scope_limited = true,
-                        DecisionError::Unsupported => return Err(message),
-                        DecisionError::Fault => {
-                            let mut schedule = schedule.clone();
-                            schedule.push(decision.clone());
-                            return Ok(ProcessContractOutcome::Violation {
-                                schedule,
-                                error: ProcessExecutionError {
-                                    message,
-                                    prefix: Some(Box::new(successor.trace)),
-                                    decision: Some(decision),
-                                },
-                            });
+                    match applied {
+                        Ok(()) => {
+                            if seen.insert(successor.key()) {
+                                let mut extended = schedule.clone();
+                                extended.push(request);
+                                next_frontier.push((successor, extended));
+                            }
                         }
-                    },
+                        Err(error) => match error.kind {
+                            ProcessErrorKind::NoTransition(_) => break,
+                            ProcessErrorKind::ScopeLimit(limit) => {
+                                scope_limits.insert(limit);
+                                break;
+                            }
+                            ProcessErrorKind::Fault(_) => {
+                                let mut schedule = schedule.clone();
+                                schedule.push(request.clone());
+                                return Ok(ProcessContractOutcome::Violation {
+                                    schedule,
+                                    error: error.into_execution(
+                                        Some(Box::new(successor.trace)),
+                                        Some(request),
+                                    ),
+                                });
+                            }
+                            ProcessErrorKind::Input | ProcessErrorKind::Unsupported => {
+                                return Err(error.into_execution(
+                                    Some(Box::new(successor.trace)),
+                                    Some(request),
+                                ));
+                            }
+                        },
+                    }
+                    alternative += 1;
                 }
             }
         }
         frontier = next_frontier;
         depth += 1;
     }
-    Ok(ProcessContractOutcome::Exhausted {
-        configurations: seen.len(),
-        scope_limited,
+    Ok(match unexplored {
+        Some(unexplored) => ProcessContractOutcome::Incomplete {
+            configurations: seen.len(),
+            unexplored,
+            scope_limits,
+        },
+        None => ProcessContractOutcome::Exhausted {
+            configurations: seen.len(),
+            scope_limits,
+        },
     })
 }
 
-/// Live continuations first (so suspended invocations resume before new
-/// interference is admitted at the same depth), then admissions.
-fn candidate_decisions(
+fn root_step(root: &ProcessRoot, alternative: usize) -> ProcessScheduleStep {
+    ProcessScheduleStep::Start {
+        system: root.system.clone(),
+        command: root.command.clone(),
+        args: root.args.clone(),
+        alternative,
+    }
+}
+
+impl ProcessScheduleStep {
+    fn with_alternative(&self, alternative: usize) -> Self {
+        let mut step = self.clone();
+        match &mut step {
+            ProcessScheduleStep::Start {
+                alternative: slot, ..
+            }
+            | ProcessScheduleStep::Resume {
+                alternative: slot, ..
+            } => *slot = alternative,
+            ProcessScheduleStep::Idle => {}
+        }
+        step
+    }
+}
+
+/// Decision sites of a configuration: live continuations first (so suspended
+/// invocations resume before new interference is admitted at the same
+/// depth), then admissions. Alternatives are enumerated by the explorer.
+fn decision_sites(
     configuration: &Configuration,
     scope: &ProcessContractScope,
 ) -> Vec<ProcessScheduleStep> {
-    let alternatives = scope.max_alternatives.max(1);
     let mut decisions = Vec::new();
     for (invocation, stack) in &configuration.stacks {
         if !stack.is_empty() {
-            decisions.extend(
-                (0..alternatives).map(|alternative| ProcessScheduleStep::Resume {
-                    invocation: *invocation,
-                    alternative,
-                }),
-            );
+            decisions.push(ProcessScheduleStep::Resume {
+                invocation: *invocation,
+                alternative: 0,
+            });
         }
     }
-    for root in &scope.roots {
-        decisions.extend(
-            (0..alternatives).map(|alternative| ProcessScheduleStep::Start {
-                system: root.system.clone(),
-                command: root.command.clone(),
-                args: root.args.clone(),
-                alternative,
-            }),
-        );
-    }
+    decisions.extend(scope.roots.iter().map(|root| root_step(root, 0)));
     decisions
-}
-
-enum DecisionError {
-    /// Disabled guard, absent alternative or a non-live invocation.
-    NoTransition,
-    /// An analysis scope (live roots, call depth) blocked the decision.
-    ScopeLimit,
-    /// A capability outside this checker; never a proof or a refutation.
-    Unsupported,
-    /// Every other failure is a fault at this boundary.
-    Fault,
-}
-
-fn classify_decision_error(message: &str) -> DecisionError {
-    if message.contains("unsupported") || message.contains("not supported") {
-        DecisionError::Unsupported
-    } else if message.contains("limit reached") {
-        DecisionError::ScopeLimit
-    } else if message.contains("is disabled")
-        || message.contains("has no alternative")
-        || message.contains("alternative is absent")
-        || message.contains("is not live")
-    {
-        DecisionError::NoTransition
-    } else {
-        DecisionError::Fault
-    }
 }
 
 /// Re-execute every supplied boundary and compare complete evidence. This is
@@ -542,6 +737,7 @@ pub fn replay_process_schedule(
 ) -> Result<(), ProcessExecutionError> {
     let actual = execute_process_schedule_with_config(ir, schedule, &expected.config)?;
     compare_process_traces(expected, &actual).map_err(|message| ProcessExecutionError {
+        kind: ProcessErrorKind::Input,
         message,
         prefix: Some(Box::new(actual)),
         decision: None,
@@ -631,12 +827,38 @@ fn operation_index(
     model: &ExplicitModel<'_>,
     system: &str,
     command: &str,
-) -> Result<usize, String> {
+) -> Result<usize, DecisionError> {
     model
         .step_indices
         .get(&(system.into(), command.into()))
         .copied()
-        .ok_or_else(|| format!("unknown process operation {system}::{command}"))
+        .ok_or_else(|| {
+            DecisionError::input(format!("unknown process operation {system}::{command}"))
+        })
+}
+
+/// Resolve a requested root invocation: the operation must exist and its
+/// supplied arguments must match the declared arity and base types. Every
+/// failure here is an input error, independent of the reachable state.
+fn root_invocation(
+    model: &ExplicitModel<'_>,
+    system: &str,
+    command: &str,
+    args: &[op::WitnessValue],
+) -> Result<(usize, HashMap<String, ExplicitValue>), DecisionError> {
+    let step = operation_index(model, system, command)?;
+    let values = args
+        .iter()
+        .map(|arg| {
+            witness_to_explicit_value(arg).ok_or_else(|| {
+                DecisionError::input(format!(
+                    "unsupported argument representation for {system}::{command}"
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let locals = bind_process_arguments(&model.steps[step].step.params, values)?;
+    Ok((step, locals))
 }
 
 fn new_frame(
@@ -712,13 +934,16 @@ fn check_admission(
     state: &ExplicitState,
     step: usize,
     locals: &HashMap<String, ExplicitValue>,
-) -> Result<(), String> {
+) -> Result<(), DecisionError> {
     let operation = &model.steps[step];
     for value in locals.values() {
         if let ExplicitValue::SlotRef(slot) = value {
             let binding = explicit_slot_binding_for_ref(&model.entity_specs, slot)?;
             if !state.entity_slots[binding.entity_index][binding.slot].active {
-                return Err("process receiver/argument is inactive".into());
+                return Err(DecisionError::fault(
+                    ContractFault::InactiveReference,
+                    "process receiver/argument is inactive",
+                ));
             }
         }
     }
@@ -735,16 +960,22 @@ fn check_admission(
     }
     for requirement in &operation.step.preconditions {
         if !expect_bool(evaluate(model, state, step, locals, requirement)?)? {
-            return Err(format!(
-                "operation precondition failed: {}::{}",
-                operation.system, operation.step.name
+            return Err(DecisionError::fault(
+                ContractFault::Precondition,
+                format!(
+                    "operation precondition failed: {}::{}",
+                    operation.system, operation.step.name
+                ),
             ));
         }
     }
     if !expect_bool(evaluate(model, state, step, locals, &operation.step.guard)?)? {
-        return Err(format!(
-            "requested admission is disabled: {}::{}",
-            operation.system, operation.step.name
+        return Err(DecisionError::new(
+            ProcessErrorKind::NoTransition(NoTransition::Disabled),
+            format!(
+                "requested admission is disabled: {}::{}",
+                operation.system, operation.step.name
+            ),
         ));
     }
     Ok(())
@@ -758,13 +989,18 @@ fn check_parameter_domain(
     name: &str,
     ty: &IRType,
     value: &ExplicitValue,
-) -> Result<(), String> {
-    super::check_argument_domain(name, ty, value, &mut |predicate, value| {
-        let mut bindings = locals.clone();
-        bindings.insert("$".into(), value.clone());
-        bindings.insert(name.into(), value.clone());
-        expect_bool(evaluate(model, state, step, &bindings, predicate)?)
-    })
+) -> Result<(), DecisionError> {
+    Ok(super::check_argument_domain(
+        name,
+        ty,
+        value,
+        &mut |predicate, value| {
+            let mut bindings = locals.clone();
+            bindings.insert("$".into(), value.clone());
+            bindings.insert(name.into(), value.clone());
+            expect_bool(evaluate(model, state, step, &bindings, predicate)?)
+        },
+    )?)
 }
 
 fn outcome(
@@ -772,7 +1008,7 @@ fn outcome(
     state: &ExplicitState,
     step: usize,
     locals: &HashMap<String, ExplicitValue>,
-) -> Result<Option<ExplicitValue>, String> {
+) -> Result<Option<ExplicitValue>, DecisionError> {
     let operation = &model.steps[step];
     let value = operation
         .step
@@ -782,7 +1018,10 @@ fn outcome(
         .transpose()?;
     // Process completion additionally rejects an undeclared outcome value.
     if operation.return_type.is_none() && value.is_some() {
-        return Err("operation completion is outside its declared result domain or is missing a required outcome".into());
+        return Err(DecisionError::fault(
+            ContractFault::ResultDomain,
+            "operation completion is outside its declared result domain or is missing a required outcome",
+        ));
     }
     super::check_operation_result(
         operation.return_type.as_ref(),
@@ -807,15 +1046,15 @@ fn check_completion_contract(
     completion: &ExplicitState,
     locals: &HashMap<String, ExplicitValue>,
     result: Option<&ExplicitValue>,
-) -> Result<(), String> {
+) -> Result<(), DecisionError> {
     let operation = &model.steps[step];
     let Some(postcondition) = &operation.step.postcondition else {
         return Ok(());
     };
     let Some(entity) = operation.system.strip_prefix("$entity::") else {
-        return super::check_command_postcondition(
+        return Ok(super::check_command_postcondition(
             model, operation, admission, completion, locals, result,
-        );
+        )?);
     };
     // Entity steps carry pre-split postconditions; primed receiver fields are
     // the `post_local` names, read from the receiver at completion.
@@ -837,16 +1076,19 @@ fn check_completion_contract(
     if expect_bool(evaluate(model, admission, step, &bindings, postcondition)?)? {
         Ok(())
     } else {
-        Err(format!(
-            "{}: {}::{}",
-            crate::messages::OPERATION_POSTCONDITION_FAILED,
-            entity,
-            operation.step.name
+        Err(DecisionError::fault(
+            ContractFault::Postcondition,
+            format!(
+                "{}: {}::{}",
+                crate::messages::OPERATION_POSTCONDITION_FAILED,
+                entity,
+                operation.step.name
+            ),
         ))
     }
 }
 
-fn ensure_exact_state(state: &ExplicitState) -> Result<(), String> {
+fn ensure_exact_state(state: &ExplicitState) -> Result<(), DecisionError> {
     if state
         .system_values
         .iter()
@@ -869,7 +1111,7 @@ fn execute_atomic(
     step: usize,
     locals: &HashMap<String, ExplicitValue>,
     alternative: usize,
-) -> Result<(ExplicitState, Option<ExplicitValue>), String> {
+) -> Result<(ExplicitState, Option<ExplicitValue>), DecisionError> {
     let operation = &model.steps[step];
     let outcomes = execute_actions(
         model,
@@ -879,9 +1121,9 @@ fn execute_atomic(
         locals,
         &HashMap::new(),
     )?;
-    let (next, locals, _) = outcomes
-        .get(alternative)
-        .ok_or("requested atomic outcome is disabled or its alternative is absent")?;
+    let (next, locals, _) = outcomes.get(alternative).ok_or_else(|| {
+        DecisionError::absent("requested atomic outcome is disabled or its alternative is absent")
+    })?;
     ensure_exact_state(next)?;
     let value = outcome(model, next, step, locals)?;
     // An atomic fault publishes nothing: the caller keeps `state`.
@@ -896,7 +1138,7 @@ fn advance(
     alternative: usize,
     trace: &mut ProcessTrace,
     config: &ProcessExecutionConfig,
-) -> Result<bool, String> {
+) -> Result<bool, DecisionError> {
     let depth = stack.len();
     let frame = stack.last_mut().ok_or("missing process frame")?;
     settle_scopes(frame);
@@ -910,7 +1152,9 @@ fn advance(
     };
     let Some(action) = action else {
         if alternative != 0 {
-            return Err("process completion has no alternative".into());
+            return Err(DecisionError::absent(
+                "process completion has no alternative",
+            ));
         }
         let value = outcome(model, state, frame.step, &frame.locals)?;
         // Process completion: relate the admission snapshot to the actual
@@ -925,7 +1169,10 @@ fn advance(
         )?;
         let bind = frame.bind_result.clone();
         if bind.is_some() && value.is_none() {
-            return Err("called operation did not return a value".into());
+            return Err(DecisionError::fault(
+                ContractFault::ResultDomain,
+                "called operation did not return a value",
+            ));
         }
         complete_invocation(
             trace,
@@ -939,7 +1186,12 @@ fn advance(
             if let Some(bind) = bind {
                 parent.locals.insert(
                     bind,
-                    value.ok_or("called operation did not return a value")?,
+                    value.ok_or_else(|| {
+                        DecisionError::fault(
+                            ContractFault::ResultDomain,
+                            "called operation did not return a value",
+                        )
+                    })?,
                 );
             }
             settle_scopes(parent);
@@ -959,26 +1211,37 @@ fn advance(
             ..
         } => {
             let callee = operation_index(model, system, command)?;
+            let process = model.steps[callee].step.body_kind == OperationBodyKind::Process;
+            // Eligibility of a nested process start precedes its contracts.
+            if process {
+                if alternative != 0 {
+                    return Err(DecisionError::absent(
+                        "process admission has no alternative",
+                    ));
+                }
+                if depth >= config.max_call_depth {
+                    return Err(DecisionError::scope(
+                        ProcessScopeLimit::CallDepth,
+                        "process call depth limit reached",
+                    ));
+                }
+                if stack.iter().any(|frame| frame.step == callee) {
+                    return Err("recursive process calls are unsupported".into());
+                }
+            }
+            let frame = stack.last_mut().ok_or("missing process frame")?;
             let values = args
                 .iter()
                 .map(|expr| evaluate(model, state, frame.step, &frame.locals, expr))
                 .collect::<Result<Vec<_>, _>>()?;
-            let locals = bind_process_arguments(&model.steps[callee].step.params, values)?;
+            let locals = bind_process_arguments(&model.steps[callee].step.params, values)
+                .map_err(DecisionError::nested_argument)?;
             check_admission(model, state, callee, &locals)?;
             let bind = match &action {
                 IRAction::LetCrossCall { name, .. } => Some(name.clone()),
                 _ => None,
             };
-            if model.steps[callee].step.body_kind == OperationBodyKind::Process {
-                if alternative != 0 {
-                    return Err("process admission has no alternative".into());
-                }
-                if depth >= config.max_call_depth {
-                    return Err("process call depth limit reached".into());
-                }
-                if stack.iter().any(|frame| frame.step == callee) {
-                    return Err("recursive process calls are unsupported".into());
-                }
+            if process {
                 let caller = stack.last_mut().ok_or("missing caller frame")?;
                 caller.pending.pop_front();
                 caller.boundary += 1;
@@ -994,9 +1257,12 @@ fn advance(
                 if let Some(bind) = bind {
                     frame.locals.insert(
                         bind,
-                        result
-                            .clone()
-                            .ok_or("called operation did not return a value")?,
+                        result.clone().ok_or_else(|| {
+                            DecisionError::fault(
+                                ContractFault::ResultDomain,
+                                "called operation did not return a value",
+                            )
+                        })?,
                     );
                 }
                 let id = record_invocation(model, trace, callee, &locals, Some(current_id));
@@ -1010,10 +1276,15 @@ fn advance(
             expr: IRExpr::Assert { expr, .. },
         } => {
             if alternative != 0 {
-                return Err("process assertion has no alternative".into());
+                return Err(DecisionError::absent(
+                    "process assertion has no alternative",
+                ));
             }
             if !expect_bool(evaluate(model, state, frame.step, &frame.locals, expr)?)? {
-                return Err("process assertion failed".into());
+                return Err(DecisionError::fault(
+                    ContractFault::Assertion,
+                    "process assertion failed",
+                ));
             }
             frame.pending.pop_front();
         }
@@ -1028,7 +1299,9 @@ fn advance(
                 },
         } => {
             if alternative != 0 {
-                return Err("process loop test has no alternative".into());
+                return Err(DecisionError::absent(
+                    "process loop test has no alternative",
+                ));
             }
             // Invariants are checked at every loop-head visit, against the
             // current shared state after any interference.
@@ -1040,7 +1313,10 @@ fn advance(
                     &frame.locals,
                     invariant,
                 )?)? {
-                    return Err("process loop invariant failed".into());
+                    return Err(DecisionError::fault(
+                        ContractFault::LoopInvariant,
+                        "process loop invariant failed",
+                    ));
                 }
             }
             let loop_key = format!("{:?}", action);
@@ -1067,7 +1343,9 @@ fn advance(
                 },
         } => {
             if alternative != 0 {
-                return Err("process branch test has no alternative".into());
+                return Err(DecisionError::absent(
+                    "process branch test has no alternative",
+                ));
             }
             let branch = if expect_bool(evaluate(model, state, frame.step, &frame.locals, cond)?)? {
                 Some(then_body.as_ref())
@@ -1102,10 +1380,9 @@ fn advance(
                 }
                 selected.push((locals, process_boundaries(&arm.body), arm.pattern.clone()));
             }
-            let (locals, body, pattern) = selected
-                .get(alternative)
-                .cloned()
-                .ok_or("requested process match alternative is absent")?;
+            let (locals, body, pattern) = selected.get(alternative).cloned().ok_or_else(|| {
+                DecisionError::absent("requested process match alternative is absent")
+            })?;
             let previous = std::mem::replace(&mut frame.locals, locals);
             frame.pending.pop_front();
             frame
@@ -1141,7 +1418,11 @@ fn advance(
             }
             frame.locals = choices
                 .get(alternative)
-                .ok_or("requested receiver selection is disabled or its alternative is absent")?
+                .ok_or_else(|| {
+                    DecisionError::absent(
+                        "requested receiver selection is disabled or its alternative is absent",
+                    )
+                })?
                 .clone();
             frame.pending.pop_front();
             for statement in process_boundaries(ops).into_iter().rev() {
@@ -1176,15 +1457,24 @@ fn advance(
             for expr in args {
                 values.push(evaluate(model, state, frame.step, &frame.locals, expr)?);
             }
-            let locals = bind_process_arguments(&model.steps[callee].step.params, values)?;
-            check_admission(model, state, callee, &locals)?;
-            if model.steps[callee].step.body_kind == OperationBodyKind::Process {
+            let process = model.steps[callee].step.body_kind == OperationBodyKind::Process;
+            if process {
                 if alternative != 0 {
-                    return Err("entity process admission has no alternative".into());
+                    return Err(DecisionError::absent(
+                        "entity process admission has no alternative",
+                    ));
                 }
                 if depth >= config.max_call_depth {
-                    return Err("process call depth limit reached".into());
+                    return Err(DecisionError::scope(
+                        ProcessScopeLimit::CallDepth,
+                        "process call depth limit reached",
+                    ));
                 }
+            }
+            let locals = bind_process_arguments(&model.steps[callee].step.params, values)
+                .map_err(DecisionError::nested_argument)?;
+            check_admission(model, state, callee, &locals)?;
+            if process {
                 frame.pending.pop_front();
                 frame.boundary += 1;
                 let id = record_invocation(model, trace, callee, &locals, Some(current_id));
@@ -1212,9 +1502,11 @@ fn advance(
                 &frame.locals,
                 &HashMap::new(),
             )?;
-            let (next, locals, _) = outcomes
-                .get(alternative)
-                .ok_or("requested process outcome is disabled or its alternative is absent")?;
+            let (next, locals, _) = outcomes.get(alternative).ok_or_else(|| {
+                DecisionError::absent(
+                    "requested process outcome is disabled or its alternative is absent",
+                )
+            })?;
             ensure_exact_state(next)?;
             *state = next.clone();
             frame.locals = locals.clone();
@@ -1383,6 +1675,11 @@ fn process_model_with_capacity(
             if let Some(result) = &mut expanded.return_expr {
                 expand_entity_state_expr(result, &defs)?;
             }
+            // Same sound helper expansion as `requires`: helper preconditions
+            // become assertions evaluated at the completion check.
+            if let Some(postcondition) = &mut expanded.postcondition {
+                expand_entity_state_expr(postcondition, &defs)?;
+            }
             validate_straight_line(&expanded.body)?;
             let key = (system.name.clone(), action.name.clone());
             if model.step_indices.insert(key, model.steps.len()).is_some() {
@@ -1461,17 +1758,17 @@ fn validate_straight_line(actions: &[IRAction]) -> Result<(), String> {
 fn bind_process_arguments(
     params: &[IRTransParam],
     values: Vec<ExplicitValue>,
-) -> Result<HashMap<String, ExplicitValue>, String> {
+) -> Result<HashMap<String, ExplicitValue>, DecisionError> {
     if params.len() != values.len() {
-        return Err("process argument arity mismatch".into());
+        return Err(DecisionError::input("process argument arity mismatch"));
     }
     let mut locals = HashMap::new();
     for (param, value) in params.iter().zip(values) {
         if !process_value_has_type(&value, &param.ty)? {
-            return Err(format!(
-                "process argument `{}` is outside its declared domain",
+            return Err(DecisionError::input(format!(
+                "process argument `{}` is outside its declared type",
                 param.name
-            ));
+            )));
         }
         locals.insert(param.name.clone(), value);
     }
@@ -1620,7 +1917,7 @@ fn validate_call_graph(model: &ExplicitModel<'_>) -> Result<(), String> {
         }
         calls(model, &operation.step.body, &scope, &mut targets)?;
         for (system, command) in targets {
-            let target = operation_index(model, &system, &command)?;
+            let target = operation_index(model, &system, &command).map_err(|e| e.message)?;
             if operation.step.body_kind == OperationBodyKind::Atomic
                 && model.steps[target].step.body_kind == OperationBodyKind::Process
             {
@@ -1688,6 +1985,161 @@ mod tests {
             process_boundaries(&parent.step.body).as_slice(),
             [IRAction::LetCrossCall { .. }]
         ));
+    }
+
+    fn lower(source: &str) -> IRProgram {
+        let ast = abide_syntax::parse::parse_string(source).unwrap();
+        let (elaborated, errors) =
+            abide_sema::elab::elaborate_env_for_execution(abide_sema::elab::collect::collect(&ast));
+        assert!(errors.is_empty(), "{errors:?}");
+        let (ir, diagnostics) = abide_ir::ir::lower::lower_for_execution(&elaborated);
+        assert!(!diagnostics.has_errors(), "{diagnostics:?}");
+        ir
+    }
+
+    fn root(command: &str, alternative: usize) -> ProcessScheduleStep {
+        ProcessScheduleStep::Start {
+            system: "Counter".into(),
+            command: command.into(),
+            args: vec![],
+            alternative,
+        }
+    }
+
+    fn red_scope(command: &str, cap: usize) -> ProcessContractScope {
+        ProcessContractScope {
+            roots: vec![ProcessRoot {
+                system: "Counter".into(),
+                command: command.into(),
+                args: vec![],
+            }],
+            max_boundaries: 8,
+            max_live_roots: 1,
+            max_call_depth: 4,
+            slots_per_entity: 1,
+            max_alternatives: cap,
+        }
+    }
+
+    fn kind_of(result: Result<(), DecisionError>) -> Option<ProcessErrorKind> {
+        result.err().map(|error| error.kind)
+    }
+
+    #[test]
+    fn decision_alternatives_close_at_the_first_absent_index_and_the_cap_is_not_closure() {
+        let ir = lower("system Counter { total: int = 0; command run() ensures total' == 1 = { let d: bool = true; match d { _ => { total' = 1; } _ => { total' = 2; } } } }");
+        let (model, state) = process_model(&ir).unwrap();
+        let footprints = footprint::infer(&model);
+        let config = ProcessExecutionConfig::default();
+        let initial = Configuration::initial(&model, state, &config);
+        let apply = |alternative| {
+            let mut successor = initial.clone();
+            kind_of(apply_decision(
+                &model,
+                &footprints,
+                &mut successor,
+                0,
+                &root("run", alternative),
+                &config,
+            ))
+        };
+        assert_eq!(apply(0), None);
+        assert_eq!(
+            apply(1),
+            Some(ProcessErrorKind::Fault(ContractFault::Postcondition))
+        );
+        assert_eq!(
+            apply(2),
+            Some(ProcessErrorKind::NoTransition(
+                NoTransition::AlternativeAbsent
+            ))
+        );
+        let outcome = check_process_contracts(&ir, &red_scope("run", 1)).unwrap();
+        assert!(
+            matches!(&outcome, ProcessContractOutcome::Incomplete { unexplored, .. }
+                if matches!(unexplored.as_slice(), [ProcessScheduleStep::Start { alternative: 1, .. }])),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn an_occupied_live_slot_blocks_a_process_start_before_requires() {
+        let ir = lower("system Counter { busy: bool = false; command run() requires not busy { busy' = true; busy' = false; } }");
+        let (model, state) = process_model(&ir).unwrap();
+        let footprints = footprint::infer(&model);
+        for (live, expected) in [
+            (
+                1,
+                ProcessErrorKind::ScopeLimit(ProcessScopeLimit::LiveRoots),
+            ),
+            (2, ProcessErrorKind::Fault(ContractFault::Precondition)),
+        ] {
+            let config = ProcessExecutionConfig {
+                max_live_roots: live,
+                ..ProcessExecutionConfig::default()
+            };
+            let mut configuration = Configuration::initial(&model, state.clone(), &config);
+            for (index, decision) in [
+                root("run", 0),
+                ProcessScheduleStep::Resume {
+                    invocation: 0,
+                    alternative: 0,
+                },
+            ]
+            .iter()
+            .enumerate()
+            {
+                apply_decision(
+                    &model,
+                    &footprints,
+                    &mut configuration,
+                    index,
+                    decision,
+                    &config,
+                )
+                .unwrap();
+            }
+            let result = apply_decision(
+                &model,
+                &footprints,
+                &mut configuration,
+                2,
+                &root("run", 0),
+                &config,
+            );
+            assert_eq!(kind_of(result), Some(expected), "live roots {live}");
+        }
+    }
+
+    #[test]
+    fn decision_categories_come_from_the_detecting_site_not_the_diagnostic_text() {
+        let fault = DecisionError::from(ExplicitError::fault(
+            ContractFault::Postcondition,
+            "operation postcondition failed: Counter::unsupported_payment",
+        ));
+        assert_eq!(
+            fault.kind,
+            ProcessErrorKind::Fault(ContractFault::Postcondition)
+        );
+        // Text that looks like a fault never upgrades an untyped error.
+        let untyped =
+            DecisionError::from("operation postcondition failed: Counter::bad".to_owned());
+        assert_eq!(untyped.kind, ProcessErrorKind::Unsupported);
+        let nested = DecisionError::input("process argument `n` is outside its declared type")
+            .nested_argument();
+        assert_eq!(
+            nested.kind,
+            ProcessErrorKind::Fault(ContractFault::ArgumentDomain)
+        );
+    }
+
+    #[test]
+    fn command_postcondition_helpers_are_expanded_like_requires() {
+        let ir = lower("fn add_one(x: int): int = x + 1; system Counter { total: int = 0; command post() ensures total' == add_one(0) = { total' = 1; } }");
+        let (model, _) = process_model(&ir).unwrap();
+        let post = model.step_by_key("Counter", "post").unwrap();
+        let text = format!("{:?}", post.step.postcondition);
+        assert!(!text.contains("App"), "{text}");
     }
 
     #[test]

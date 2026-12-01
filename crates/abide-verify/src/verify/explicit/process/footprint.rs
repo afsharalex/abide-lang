@@ -265,7 +265,8 @@ mod tests {
                 index,
                 decision,
                 &config,
-            )?;
+            )
+            .map_err(|error| error.message)?;
         }
         Ok(())
     }

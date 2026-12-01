@@ -4442,7 +4442,7 @@ fn execute_actions(
     actions: &[IRAction],
     value_locals: &HashMap<String, ExplicitValue>,
     slot_locals: &HashMap<String, ExplicitSlotBinding>,
-) -> Result<Vec<ExplicitActionState>, String> {
+) -> Result<Vec<ExplicitActionState>, ExplicitError> {
     if actions.is_empty() {
         return Ok(vec![(
             state,
@@ -4632,12 +4632,81 @@ fn execute_selected_update_group(
     Ok(Some(next))
 }
 
+/// Contract fault raised by exact operation semantics. Faults are typed at
+/// the site that detects them so a diagnostic's wording (or a user-chosen
+/// operation name inside it) can never change how a verdict is classified.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ContractFault {
+    ArgumentDomain,
+    Precondition,
+    ResultDomain,
+    Postcondition,
+    LocalRefinement,
+    Assertion,
+    LoopInvariant,
+    LoopMeasure,
+    Footprint,
+    InactiveReference,
+}
+
+/// Error of exact operation execution. `fault` is `Some` only for a contract
+/// fault detected by operation semantics; every other error (an unsupported
+/// construct, a partial evaluation) carries `None` and is never a refutation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ExplicitError {
+    pub(crate) message: String,
+    pub(crate) fault: Option<ContractFault>,
+}
+
+impl ExplicitError {
+    pub(crate) fn fault(kind: ContractFault, message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            fault: Some(kind),
+        }
+    }
+}
+
+impl From<String> for ExplicitError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            fault: None,
+        }
+    }
+}
+
+impl From<&str> for ExplicitError {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
+impl From<ExplicitError> for String {
+    fn from(error: ExplicitError) -> Self {
+        error.message
+    }
+}
+
+impl std::ops::Deref for ExplicitError {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.message
+    }
+}
+
+impl std::fmt::Display for ExplicitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
 fn check_operational_local_refinement(
     ctx: ExplicitEvalCtx<'_, '_>,
     name: &str,
     mut ty: &IRType,
     value: &ExplicitValue,
-) -> Result<(), String> {
+) -> Result<(), ExplicitError> {
     let mut locals = ctx.value_locals.clone();
     locals.insert("$".into(), value.clone());
     locals.insert(name.into(), value.clone());
@@ -4649,7 +4718,10 @@ fn check_operational_local_refinement(
             },
             predicate,
         )? {
-            return Err("local refinement is not satisfied".into());
+            return Err(ExplicitError::fault(
+                ContractFault::LocalRefinement,
+                "local refinement is not satisfied",
+            ));
         }
         ty = base;
     }
@@ -4665,11 +4737,14 @@ fn check_argument_domain(
     ty: &IRType,
     value: &ExplicitValue,
     holds: &mut dyn FnMut(&IRExpr, &ExplicitValue) -> Result<bool, String>,
-) -> Result<(), String> {
+) -> Result<(), ExplicitError> {
     if let IRType::Refinement { base, predicate } = ty {
         check_argument_domain(name, base, value, holds)?;
         if !holds(predicate, value)? {
-            return Err(format!("argument `{name}` is outside its declared domain"));
+            return Err(ExplicitError::fault(
+                ContractFault::ArgumentDomain,
+                format!("argument `{name}` is outside its declared domain"),
+            ));
         }
         return Ok(());
     }
@@ -4722,18 +4797,18 @@ fn check_operation_result(
     return_type: Option<&IRType>,
     value: Option<&ExplicitValue>,
     holds: &mut dyn FnMut(&IRExpr, &ExplicitValue) -> Result<bool, String>,
-) -> Result<(), String> {
+) -> Result<(), ExplicitError> {
     match (return_type, value) {
         // Nothing is declared, so there is no result domain to violate.
         (None, _) => Ok(()),
         (Some(ty), Some(value)) if process::process_value_has_type(value, ty)? => {
             check_argument_domain("result", ty, value, holds)
         }
-        (Some(_), _) => Err(
+        (Some(_), _) => Err(ExplicitError::fault(
+            ContractFault::ResultDomain,
             "operation completion is outside its declared result domain \
-                             or is missing a required outcome"
-                .into(),
-        ),
+                             or is missing a required outcome",
+        )),
     }
 }
 
@@ -4744,7 +4819,7 @@ fn execute_action(
     action: &IRAction,
     value_locals: &HashMap<String, ExplicitValue>,
     slot_locals: &HashMap<String, ExplicitSlotBinding>,
-) -> Result<Vec<ExplicitActionState>, String> {
+) -> Result<Vec<ExplicitActionState>, ExplicitError> {
     let local_ctx = ExplicitEvalCtx {
         state: &state,
         current_system: Some(current_system),
@@ -4853,12 +4928,17 @@ fn execute_action(
         }
         IRAction::Create { entity, fields, .. } => {
             let Some(&entity_index) = model.entity_indices.get(entity) else {
-                return Err(format!("unknown explicit-state entity `{entity}`"));
+                return Err(ExplicitError::from(format!(
+                    "unknown explicit-state entity `{entity}`"
+                )));
             };
             let spec = &model.entity_specs[entity_index];
             for field in fields {
                 if !spec.field_indices.contains_key(&field.name) {
-                    return Err(format!("unknown explicit-state field `{}`", field.name));
+                    return Err(ExplicitError::from(format!(
+                        "unknown explicit-state field `{}`",
+                        field.name
+                    )));
                 }
             }
             let mut out = Vec::new();
@@ -4922,7 +5002,9 @@ fn execute_action(
             ops,
         } => {
             let Some(&entity_index) = model.entity_indices.get(entity) else {
-                return Err(format!("unknown explicit-state entity `{entity}`"));
+                return Err(ExplicitError::from(format!(
+                    "unknown explicit-state entity `{entity}`"
+                )));
             };
             let mut out = Vec::new();
             for slot in 0..model.entity_specs[entity_index].slot_count {
@@ -4962,7 +5044,9 @@ fn execute_action(
         }
         IRAction::ForAll { var, entity, ops } => {
             let Some(&entity_index) = model.entity_indices.get(entity) else {
-                return Err(format!("unknown explicit-state entity `{entity}`"));
+                return Err(ExplicitError::from(format!(
+                    "unknown explicit-state entity `{entity}`"
+                )));
             };
             let iterated = (0..model.entity_specs[entity_index].slot_count)
                 .filter(|slot| state.entity_slots[entity_index][*slot].active)
@@ -5035,7 +5119,7 @@ fn execute_action(
                 slot_locals,
             )? {
                 let Some(result) = result else {
-                    return Err("unsupported LetCrossCall in explicit-state fragment".to_owned());
+                    return Err("unsupported LetCrossCall in explicit-state fragment".into());
                 };
                 let mut locals = value_locals.clone();
                 locals.insert(name.clone(), result);
@@ -5087,38 +5171,38 @@ fn execute_action(
                     })
                     .collect::<Vec<_>>()
             } else {
-                return Err("unsupported apply in explicit-state fragment".to_owned());
+                return Err("unsupported apply in explicit-state fragment".into());
             };
 
             let mut out = Vec::new();
             for (binding, choices) in target_bindings {
                 let spec = &model.entity_specs[binding.entity_index];
                 let Some(trans) = spec.transitions.get(transition) else {
-                    return Err(format!(
+                    return Err(ExplicitError::from(format!(
                         "unknown explicit-state transition `{}::{transition}`",
                         spec.name
-                    ));
+                    )));
                 };
                 if args.len() != trans.params.len() || refs.len() != trans.refs.len() {
-                    return Err("unsupported apply in explicit-state fragment".to_owned());
+                    return Err("unsupported apply in explicit-state fragment".into());
                 }
                 let mut transition_slot_locals = slot_locals.clone();
                 for (ref_name, decl) in refs.iter().zip(&trans.refs) {
                     let Some(ref_binding) = slot_locals.get(ref_name) else {
                         let Some(ExplicitValue::SlotRef(selected)) = value_locals.get(ref_name)
                         else {
-                            return Err("unsupported apply in explicit-state fragment".to_owned());
+                            return Err("unsupported apply in explicit-state fragment".into());
                         };
                         let ref_binding =
                             explicit_slot_binding_for_ref(&model.entity_specs, selected)?;
                         if model.entity_specs[ref_binding.entity_index].name != decl.entity {
-                            return Err("unsupported apply in explicit-state fragment".to_owned());
+                            return Err("unsupported apply in explicit-state fragment".into());
                         }
                         transition_slot_locals.insert(decl.name.clone(), ref_binding);
                         continue;
                     };
                     if model.entity_specs[ref_binding.entity_index].name != decl.entity {
-                        return Err("unsupported apply in explicit-state fragment".to_owned());
+                        return Err("unsupported apply in explicit-state fragment".into());
                     }
                     transition_slot_locals.insert(decl.name.clone(), *ref_binding);
                 }
@@ -5220,11 +5304,14 @@ fn execute_action(
                     )? {
                         // A fired transition violating its postcondition is a
                         // contract failure, never a filtered successor.
-                        return Err(format!(
-                            "{}: {}::{}",
-                            crate::messages::OPERATION_POSTCONDITION_FAILED,
-                            spec.name,
-                            trans.name
+                        return Err(ExplicitError::fault(
+                            ContractFault::Postcondition,
+                            format!(
+                                "{}: {}::{}",
+                                crate::messages::OPERATION_POSTCONDITION_FAILED,
+                                spec.name,
+                                trans.name
+                            ),
                         ));
                     }
                 }
@@ -5254,7 +5341,7 @@ fn execute_action(
             match scrutinee {
                 crate::ir::types::IRActionMatchScrutinee::Var { name } => {
                     let Some(value) = value_locals.get(name) else {
-                        return Err("unsupported match in explicit-state fragment".to_owned());
+                        return Err("unsupported match in explicit-state fragment".into());
                     };
                     branches.push((state, value.clone(), ExplicitActionEvidence::default()));
                 }
@@ -5277,7 +5364,7 @@ fn execute_action(
                         slot_locals,
                     )? {
                         let Some(result) = result else {
-                            return Err("unsupported match in explicit-state fragment".to_owned());
+                            return Err("unsupported match in explicit-state fragment".into());
                         };
                         branches.push((next, result, choices));
                     }
@@ -5330,7 +5417,7 @@ fn execute_cross_call_like(
     call: ExplicitCrossCall<'_>,
     value_locals: &HashMap<String, ExplicitValue>,
     slot_locals: &HashMap<String, ExplicitSlotBinding>,
-) -> Result<Vec<ExplicitActionState>, String> {
+) -> Result<Vec<ExplicitActionState>, ExplicitError> {
     Ok(
         execute_cross_call_like_result(model, state, call, value_locals, slot_locals)?
             .into_iter()
@@ -5349,7 +5436,7 @@ fn check_command_postcondition(
     completion: &ExplicitState,
     locals: &HashMap<String, ExplicitValue>,
     result: Option<&ExplicitValue>,
-) -> Result<(), String> {
+) -> Result<(), ExplicitError> {
     let Some(postcondition) = &step.step.postcondition else {
         return Ok(());
     };
@@ -5379,11 +5466,14 @@ fn check_command_postcondition(
     )? {
         Ok(())
     } else {
-        Err(format!(
-            "{}: {}::{}",
-            crate::messages::OPERATION_POSTCONDITION_FAILED,
-            step.system,
-            step.step.name
+        Err(ExplicitError::fault(
+            ContractFault::Postcondition,
+            format!(
+                "{}: {}::{}",
+                crate::messages::OPERATION_POSTCONDITION_FAILED,
+                step.system,
+                step.step.name
+            ),
         ))
     }
 }
@@ -5394,7 +5484,7 @@ fn execute_cross_call_like_result(
     call: ExplicitCrossCall<'_>,
     value_locals: &HashMap<String, ExplicitValue>,
     slot_locals: &HashMap<String, ExplicitSlotBinding>,
-) -> Result<Vec<(ExplicitState, Option<ExplicitValue>, ExplicitActionEvidence)>, String> {
+) -> Result<Vec<(ExplicitState, Option<ExplicitValue>, ExplicitActionEvidence)>, ExplicitError> {
     let system = call.system;
     let command = call.command;
     let refs = call.refs;
@@ -5402,14 +5492,14 @@ fn execute_cross_call_like_result(
     let caller_system = call.caller_system;
     let callees = model.steps_by_key(system, command);
     if callees.is_empty() {
-        return Err("unsupported cross-call in explicit-state fragment".to_owned());
+        return Err("unsupported cross-call in explicit-state fragment".into());
     }
     let mut out = Vec::new();
     for callee in callees {
         if args.len() != callee.step.params.len()
             || (!refs.is_empty() && refs.len() != callee.store_param_count)
         {
-            return Err("unsupported cross-call in explicit-state fragment".to_owned());
+            return Err("unsupported cross-call in explicit-state fragment".into());
         }
         let callee_bindings = callee
             .step
@@ -5461,8 +5551,9 @@ fn execute_cross_call_like_result(
                 &callee_bindings,
                 &HashMap::new(),
             )? {
-                return Err(format!(
-                    "operation precondition failed: {system}::{command}"
+                return Err(ExplicitError::fault(
+                    ContractFault::Precondition,
+                    format!("operation precondition failed: {system}::{command}"),
                 ));
             }
         }
