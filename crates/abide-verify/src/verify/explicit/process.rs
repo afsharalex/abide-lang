@@ -4,6 +4,8 @@
 //! boundary, including admission and void completion. Unsupported execution is
 //! an error, never a proof or an implicit atomic replacement.
 mod entities;
+mod footprint;
+pub use footprint::{FieldRef, Footprint};
 
 use super::*;
 use crate::ir::types::IRActionMatchScrutinee;
@@ -115,7 +117,7 @@ pub fn execute_process_schedule_with_config(
     schedule: &[ProcessScheduleStep],
     config: &ProcessExecutionConfig,
 ) -> Result<ProcessTrace, ProcessExecutionError> {
-    let (model, mut state) =
+    let (model, state) =
         process_model_with_capacity(ir, config.slots_per_entity).map_err(|message| {
             ProcessExecutionError {
                 message,
@@ -123,97 +125,412 @@ pub fn execute_process_schedule_with_config(
                 decision: None,
             }
         })?;
-    let mut stacks: BTreeMap<usize, Vec<Frame>> = BTreeMap::new();
-    let mut trace = ProcessTrace {
-        states: vec![model.witness_state(&state)],
-        completed: vec![],
-        invocations: vec![],
-        events: vec![],
-        config: config.clone(),
-    };
+    let footprints = footprint::infer(&model);
+    let mut configuration = Configuration::initial(&model, state, config);
     for (index, decision) in schedule.iter().enumerate() {
-        let result = (|| -> Result<(), String> {
-            if index >= config.max_boundaries {
-                return Err("process execution boundary limit reached".into());
-            }
-            match decision {
-                ProcessScheduleStep::Idle => trace.events.push(ProcessEvent {
-                    invocation: None,
-                    kind: ProcessEventKind::Idle,
-                    boundary: 0,
-                }),
-                ProcessScheduleStep::Start {
-                    system,
-                    command,
-                    args,
-                    alternative,
-                } => {
-                    let step = operation_index(&model, system, command)?;
-                    let operation = &model.steps[step];
-                    let values = args
-                        .iter()
-                        .map(|arg| {
-                            witness_to_explicit_value(arg).ok_or_else(|| {
-                                "unsupported process argument representation".to_owned()
-                            })
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let locals = bind_process_arguments(&operation.step.params, values)?;
-                    check_admission(&model, &state, step, &locals)?;
-                    if operation.step.body_kind == OperationBodyKind::Atomic {
-                        let (next, value) =
-                            execute_atomic(&model, &state, step, &locals, *alternative)?;
-                        let id = record_invocation(&model, &mut trace, step, &locals, None);
-                        complete_invocation(&mut trace, id, value, ProcessEventKind::Atomic, 0);
-                        state = next;
-                        stacks.insert(id, vec![]);
-                        trace.completed.push(id);
-                    } else {
-                        if *alternative != 0 {
-                            return Err(
-                                "process admission has no alternative at this boundary".into()
-                            );
-                        }
-                        if stacks.values().filter(|s| !s.is_empty()).count()
-                            >= config.max_live_roots
-                            || config.max_call_depth == 0
-                        {
-                            return Err("process live invocation limit reached".into());
-                        }
-                        let id = record_invocation(&model, &mut trace, step, &locals, None);
-                        trace.events.push(ProcessEvent {
-                            invocation: Some(id),
-                            kind: ProcessEventKind::Admission,
-                            boundary: 0,
-                        });
-                        stacks.insert(id, vec![new_frame(&model, step, locals, None, id, &state)]);
-                    }
-                }
-                ProcessScheduleStep::Resume {
-                    invocation,
-                    alternative,
-                } => {
-                    let stack = stacks
-                        .get_mut(invocation)
-                        .filter(|stack| !stack.is_empty())
-                        .ok_or_else(|| format!("root invocation {invocation} is not live"))?;
-                    if advance(&model, &mut state, stack, *alternative, &mut trace, config)? {
-                        trace.completed.push(*invocation);
-                    }
-                }
-            }
-            Ok(())
-        })();
-        if let Err(message) = result {
+        if let Err(message) = apply_decision(
+            &model,
+            &footprints,
+            &mut configuration,
+            index,
+            decision,
+            config,
+        ) {
             return Err(ProcessExecutionError {
                 message,
-                prefix: Some(Box::new(trace)),
+                prefix: Some(Box::new(configuration.trace)),
                 decision: Some(decision.clone()),
             });
         }
-        trace.states.push(model.witness_state(&state));
     }
-    Ok(trace)
+    Ok(configuration.trace)
+}
+
+/// Shared state, live invocation stacks and the evidence recorded so far.
+#[derive(Clone)]
+struct Configuration {
+    state: ExplicitState,
+    stacks: BTreeMap<usize, Vec<Frame>>,
+    trace: ProcessTrace,
+}
+
+impl Configuration {
+    fn initial(
+        model: &ExplicitModel<'_>,
+        state: ExplicitState,
+        config: &ProcessExecutionConfig,
+    ) -> Self {
+        let trace = ProcessTrace {
+            states: vec![model.witness_state(&state)],
+            completed: vec![],
+            invocations: vec![],
+            events: vec![],
+            config: config.clone(),
+        };
+        Self {
+            state,
+            stacks: BTreeMap::new(),
+            trace,
+        }
+    }
+
+    /// Identity of the configuration for exploration: shared state and every
+    /// live frame, independent of invocation numbering and history.
+    fn key(&self) -> String {
+        let frames = self
+            .stacks
+            .values()
+            .filter(|stack| !stack.is_empty())
+            .map(|stack| stack.iter().map(Frame::key).collect::<Vec<_>>().join(">"))
+            .collect::<Vec<_>>();
+        format!("{:?}|{}", self.state, frames.join("|"))
+    }
+}
+
+/// Local progress of one loop instance: at every head visit that enters an
+/// iteration the measure is a non-negative integer tuple, lexicographically
+/// smaller than at the previous visit. This is local progress only; it
+/// supplies no scheduling fairness and does not show the invocation completes.
+fn check_loop_measure(
+    model: &ExplicitModel<'_>,
+    state: &ExplicitState,
+    frame: &mut Frame,
+    loop_key: &str,
+    decreases: &crate::ir::types::IRDecreases,
+) -> Result<(), String> {
+    if decreases.star {
+        return Err(
+            "process loop `decreases *` establishes no progress and is not supported".into(),
+        );
+    }
+    let mut values = Vec::with_capacity(decreases.measures.len());
+    for measure in &decreases.measures {
+        let value = evaluate(model, state, frame.step, &frame.locals, measure)?;
+        let integer = value
+            .as_integer()
+            .ok_or("process loop measures other than integers are not supported")?;
+        if integer < 0.into() {
+            return Err("process loop measure is negative at its loop head".into());
+        }
+        values.push(value);
+    }
+    if let Some(previous) = frame.measures.get(loop_key) {
+        let smaller = values
+            .iter()
+            .zip(previous)
+            .map(|(now, before)| now.as_integer().cmp(&before.as_integer()))
+            .find(|ordering| ordering.is_ne())
+            == Some(std::cmp::Ordering::Less);
+        if !smaller {
+            return Err("process loop measure does not decrease between loop-head visits".into());
+        }
+    }
+    frame.measures.insert(loop_key.to_owned(), values);
+    Ok(())
+}
+
+/// The executing invocation's changes must stay inside its inferred
+/// footprint. A violation is an inference fault, never filtered.
+fn check_footprint(
+    model: &ExplicitModel<'_>,
+    footprints: &[Footprint],
+    step: usize,
+    before: &ExplicitState,
+    after: &ExplicitState,
+) -> Result<(), String> {
+    match footprint::outside(model, &footprints[step], before, after) {
+        None => Ok(()),
+        Some(field) => Err(format!(
+            "write to {field} lies outside the inferred footprint of {}::{}",
+            model.steps[step].system, model.steps[step].step.name
+        )),
+    }
+}
+
+/// Inferred write footprint of every operation, keyed `System::operation`
+/// (entity actions as `$entity::Entity::action`).
+pub fn operation_footprints(ir: &IRProgram) -> Result<BTreeMap<String, Footprint>, String> {
+    let (model, _) =
+        process_model_with_capacity(ir, ProcessExecutionConfig::default().slots_per_entity)?;
+    let footprints = footprint::infer(&model);
+    Ok(model
+        .steps
+        .iter()
+        .zip(footprints)
+        .map(|(step, footprint)| (format!("{}::{}", step.system, step.step.name), footprint))
+        .collect())
+}
+
+/// Apply one scheduler decision. On error the configuration keeps the
+/// committed prefix (no fault successor is fabricated).
+fn apply_decision(
+    model: &ExplicitModel<'_>,
+    footprints: &[Footprint],
+    configuration: &mut Configuration,
+    index: usize,
+    decision: &ProcessScheduleStep,
+    config: &ProcessExecutionConfig,
+) -> Result<(), String> {
+    let Configuration {
+        state,
+        stacks,
+        trace,
+    } = configuration;
+    if index >= config.max_boundaries {
+        return Err("process execution boundary limit reached".into());
+    }
+    match decision {
+        ProcessScheduleStep::Idle => trace.events.push(ProcessEvent {
+            invocation: None,
+            kind: ProcessEventKind::Idle,
+            boundary: 0,
+        }),
+        ProcessScheduleStep::Start {
+            system,
+            command,
+            args,
+            alternative,
+        } => {
+            let step = operation_index(model, system, command)?;
+            let operation = &model.steps[step];
+            let values = args
+                .iter()
+                .map(|arg| {
+                    witness_to_explicit_value(arg)
+                        .ok_or_else(|| "unsupported process argument representation".to_owned())
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let locals = bind_process_arguments(&operation.step.params, values)?;
+            check_admission(model, state, step, &locals)?;
+            if operation.step.body_kind == OperationBodyKind::Atomic {
+                let (next, value) = execute_atomic(model, state, step, &locals, *alternative)?;
+                check_footprint(model, footprints, step, state, &next)?;
+                let id = record_invocation(model, trace, step, &locals, None);
+                complete_invocation(trace, id, value, ProcessEventKind::Atomic, 0);
+                *state = next;
+                stacks.insert(id, vec![]);
+                trace.completed.push(id);
+            } else {
+                if *alternative != 0 {
+                    return Err("process admission has no alternative at this boundary".into());
+                }
+                if stacks.values().filter(|s| !s.is_empty()).count() >= config.max_live_roots
+                    || config.max_call_depth == 0
+                {
+                    return Err("process live invocation limit reached".into());
+                }
+                let id = record_invocation(model, trace, step, &locals, None);
+                trace.events.push(ProcessEvent {
+                    invocation: Some(id),
+                    kind: ProcessEventKind::Admission,
+                    boundary: 0,
+                });
+                stacks.insert(id, vec![new_frame(model, step, locals, None, id, state)]);
+            }
+        }
+        ProcessScheduleStep::Resume {
+            invocation,
+            alternative,
+        } => {
+            let stack = stacks
+                .get_mut(invocation)
+                .filter(|stack| !stack.is_empty())
+                .ok_or_else(|| format!("root invocation {invocation} is not live"))?;
+            // Writes of this boundary belong to the deepest live frame (its
+            // footprint includes its callees'); never to suspended invocations.
+            let executing = stack.last().map(|frame| frame.step);
+            let before = state.clone();
+            let completed = advance(model, state, stack, *alternative, trace, config)?;
+            if let Some(step) = executing {
+                check_footprint(model, footprints, step, &before, state)?;
+            }
+            if completed {
+                trace.completed.push(*invocation);
+            }
+        }
+    }
+    trace.states.push(model.witness_state(state));
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Exhaustive process-contract exploration (abide-69cg.6 slice C).
+// ---------------------------------------------------------------------------
+
+/// One candidate root invocation the environment may start.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProcessRoot {
+    pub system: String,
+    pub command: String,
+    pub args: Vec<op::WitnessValue>,
+}
+
+/// Analysis scope. Every limit is a scope, never semantic disabledness.
+#[derive(Clone, Debug)]
+pub struct ProcessContractScope {
+    pub roots: Vec<ProcessRoot>,
+    /// Transition depth (boundaries per schedule).
+    pub max_boundaries: usize,
+    /// Concurrently live root process invocations.
+    pub max_live_roots: usize,
+    pub max_call_depth: usize,
+    /// Modeled entity capacity.
+    pub slots_per_entity: usize,
+    /// Alternatives tried per decision (atomic outcomes, match arms).
+    pub max_alternatives: usize,
+}
+
+#[derive(Clone, Debug)]
+pub enum ProcessContractOutcome {
+    /// The reachable configuration graph closed: every schedule of the given
+    /// roots, with at most `max_live_roots` live process roots and within
+    /// entity capacity and call depth, satisfies every checked contract.
+    /// `scope_limited` records whether a live-root/call-depth limit blocked a
+    /// decision (the claim is then for that scope only).
+    Exhausted {
+        configurations: usize,
+        scope_limited: bool,
+    },
+    /// No violation within `depth` boundaries; the frontier did not close.
+    Checked { depth: usize, configurations: usize },
+    /// A concrete fault (contract, domain, assertion, invariant, measure).
+    Violation {
+        schedule: Vec<ProcessScheduleStep>,
+        error: ProcessExecutionError,
+    },
+}
+
+/// Explore every schedule of `scope.roots` within the scope and check every
+/// contract the executor checks (domains, requires, results, postconditions,
+/// assertions, loop invariants and measures) at its own boundary.
+pub fn check_process_contracts(
+    ir: &IRProgram,
+    scope: &ProcessContractScope,
+) -> Result<ProcessContractOutcome, String> {
+    let config = ProcessExecutionConfig {
+        slots_per_entity: scope.slots_per_entity,
+        max_boundaries: scope.max_boundaries,
+        max_live_roots: scope.max_live_roots,
+        max_call_depth: scope.max_call_depth,
+    };
+    let (model, state) = process_model_with_capacity(ir, scope.slots_per_entity)?;
+    let footprints = footprint::infer(&model);
+    let initial = Configuration::initial(&model, state, &config);
+    let mut seen = HashSet::from([initial.key()]);
+    let mut frontier = vec![(initial, Vec::<ProcessScheduleStep>::new())];
+    let mut scope_limited = false;
+    let mut depth = 0;
+    while !frontier.is_empty() {
+        if depth == scope.max_boundaries {
+            return Ok(ProcessContractOutcome::Checked {
+                depth,
+                configurations: seen.len(),
+            });
+        }
+        let mut next_frontier = Vec::new();
+        for (configuration, schedule) in frontier {
+            for decision in candidate_decisions(&configuration, scope) {
+                let mut successor = configuration.clone();
+                match apply_decision(
+                    &model,
+                    &footprints,
+                    &mut successor,
+                    depth,
+                    &decision,
+                    &config,
+                ) {
+                    Ok(()) => {
+                        if seen.insert(successor.key()) {
+                            let mut extended = schedule.clone();
+                            extended.push(decision);
+                            next_frontier.push((successor, extended));
+                        }
+                    }
+                    Err(message) => match classify_decision_error(&message) {
+                        DecisionError::NoTransition => {}
+                        DecisionError::ScopeLimit => scope_limited = true,
+                        DecisionError::Unsupported => return Err(message),
+                        DecisionError::Fault => {
+                            let mut schedule = schedule.clone();
+                            schedule.push(decision.clone());
+                            return Ok(ProcessContractOutcome::Violation {
+                                schedule,
+                                error: ProcessExecutionError {
+                                    message,
+                                    prefix: Some(Box::new(successor.trace)),
+                                    decision: Some(decision),
+                                },
+                            });
+                        }
+                    },
+                }
+            }
+        }
+        frontier = next_frontier;
+        depth += 1;
+    }
+    Ok(ProcessContractOutcome::Exhausted {
+        configurations: seen.len(),
+        scope_limited,
+    })
+}
+
+/// Live continuations first (so suspended invocations resume before new
+/// interference is admitted at the same depth), then admissions.
+fn candidate_decisions(
+    configuration: &Configuration,
+    scope: &ProcessContractScope,
+) -> Vec<ProcessScheduleStep> {
+    let alternatives = scope.max_alternatives.max(1);
+    let mut decisions = Vec::new();
+    for (invocation, stack) in &configuration.stacks {
+        if !stack.is_empty() {
+            decisions.extend(
+                (0..alternatives).map(|alternative| ProcessScheduleStep::Resume {
+                    invocation: *invocation,
+                    alternative,
+                }),
+            );
+        }
+    }
+    for root in &scope.roots {
+        decisions.extend(
+            (0..alternatives).map(|alternative| ProcessScheduleStep::Start {
+                system: root.system.clone(),
+                command: root.command.clone(),
+                args: root.args.clone(),
+                alternative,
+            }),
+        );
+    }
+    decisions
+}
+
+enum DecisionError {
+    /// Disabled guard, absent alternative or a non-live invocation.
+    NoTransition,
+    /// An analysis scope (live roots, call depth) blocked the decision.
+    ScopeLimit,
+    /// A capability outside this checker; never a proof or a refutation.
+    Unsupported,
+    /// Every other failure is a fault at this boundary.
+    Fault,
+}
+
+fn classify_decision_error(message: &str) -> DecisionError {
+    if message.contains("unsupported") || message.contains("not supported") {
+        DecisionError::Unsupported
+    } else if message.contains("limit reached") {
+        DecisionError::ScopeLimit
+    } else if message.contains("is disabled")
+        || message.contains("has no alternative")
+        || message.contains("alternative is absent")
+        || message.contains("is not live")
+    {
+        DecisionError::NoTransition
+    } else {
+        DecisionError::Fault
+    }
 }
 
 /// Re-execute every supplied boundary and compare complete evidence. This is
@@ -231,7 +548,7 @@ pub fn replay_process_schedule(
     })
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 enum Continuation {
     Action(IRAction),
     RestorePattern {
@@ -240,6 +557,7 @@ enum Continuation {
     },
 }
 
+#[derive(Clone)]
 struct Frame {
     id: usize,
     boundary: usize,
@@ -249,6 +567,8 @@ struct Frame {
     bind_result: Option<String>,
     /// Shared state at admission: the entry snapshot `ensures` relates to.
     entry: ExplicitState,
+    /// Last measure of each active loop instance at its head (local progress).
+    measures: BTreeMap<String, Vec<ExplicitValue>>,
 }
 
 fn record_invocation(
@@ -329,6 +649,7 @@ fn new_frame(
 ) -> Frame {
     Frame {
         entry: entry.clone(),
+        measures: BTreeMap::new(),
         id,
         boundary: 1,
         step,
@@ -338,6 +659,19 @@ fn new_frame(
             .collect(),
         locals,
         bind_result,
+    }
+}
+
+impl Frame {
+    /// Exploration identity: everything that determines future behavior, but
+    /// not the invocation number or the evidence boundary counter.
+    fn key(&self) -> String {
+        let mut locals: Vec<_> = self.locals.iter().collect();
+        locals.sort_by(|a, b| a.0.cmp(b.0));
+        format!(
+            "{}:{:?}:{:?}:{:?}:{:?}:{:?}",
+            self.step, self.pending, locals, self.bind_result, self.entry, self.measures
+        )
     }
 }
 
@@ -696,9 +1030,8 @@ fn advance(
             if alternative != 0 {
                 return Err("process loop test has no alternative".into());
             }
-            if decreases.is_some() {
-                return Err("process loop decrease checking is not supported yet".into());
-            }
+            // Invariants are checked at every loop-head visit, against the
+            // current shared state after any interference.
             for invariant in invariants {
                 if !expect_bool(evaluate(
                     model,
@@ -710,12 +1043,17 @@ fn advance(
                     return Err("process loop invariant failed".into());
                 }
             }
+            let loop_key = format!("{:?}", action);
             if expect_bool(evaluate(model, state, frame.step, &frame.locals, cond)?)? {
+                if let Some(decreases) = decreases {
+                    check_loop_measure(model, state, frame, &loop_key, decreases)?;
+                }
                 let body = expression_boundaries(body);
                 for statement in body.into_iter().rev() {
                     frame.pending.push_front(Continuation::Action(statement));
                 }
             } else {
+                frame.measures.remove(&loop_key);
                 frame.pending.pop_front();
             }
         }

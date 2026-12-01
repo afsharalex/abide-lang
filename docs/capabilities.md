@@ -272,6 +272,46 @@ discards it; an invalid result is an atomic fault that publishes nothing, and
 a process reaching it keeps only its earlier committed steps. Header guards are
 not rechecked on subsequent body steps.
 
+Process contracts under interference are checked by the library-level
+`check_process_contracts` explorer (not yet by `verify` blocks, scenes or QA).
+Given candidate root invocations, it explores every interleaving of their
+admissions and boundaries and checks every contract the executor checks at its
+own boundary: argument domains, `requires`, result domains, two-state
+`ensures` (admission to actual completion), assertions, loop invariants and
+loop measures. Its outcomes are distinct: `Exhausted` (the reachable
+configuration graph closed: the checked contracts hold for every schedule of
+those roots with at most the configured number of live process roots, within
+entity capacity and call depth; `scope_limited` records whether such a limit
+blocked a decision), `Checked` (no fault up to the stated boundary depth) and
+`Violation` (a concrete schedule that replays through the executor to the same
+fault and committed prefix). An interleavable body is never collapsed into one
+atomic edge: an atomic withdrawal's `balance' == balance - 10` is exhausted,
+while the same process withdrawal is refuted by a deposit between its last
+write and its completion (completion 95), and the stable
+`balance' >= balance - 10` is exhausted under the same deposits. A successful
+supplied schedule is never a universal proof.
+
+Each operation has a conservative inferred write footprint (its own and
+transitive writes, applied entity actions at entity-type granularity, which
+covers every receiver and alias, and allocations), available from
+`operation_footprints`. The executor checks on every boundary that the
+executing invocation's changes stay inside its footprint. Writes by other
+invocations while it is suspended are never attributed to it, so a footprint
+is not a lock and does not make an environment-writable field stable. A
+footprint does not show that the author intended a smaller one; user-written
+`modifies` is not available.
+
+Process loop invariants are checked at every loop-head visit against the
+current shared state, so interference that breaks one is a fault. A process
+loop `decreases` measure must be a non-negative integer (tuple) at each head
+visit that enters an iteration and lexicographically smaller than at the
+previous visit of the same loop instance; `decreases *` is unsupported. This
+establishes local progress of that loop only: it supplies no scheduling
+fairness and does not show that the invocation, or a suspended caller,
+completes. Exhaustion of a loop without a measure claims the checked contracts,
+not termination. An early `return` inside a process loop is rejected; a return
+after the loop completes with its value.
+
 [Process execution acceptance](../crates/abide/tests/process_execution.rs)
 compares split-read/write lost updates with atomic increments, exercises
 scheduler retry/finish and nested receivers, and checks fault prefixes and

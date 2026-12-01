@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "filter": "package(abide-core) | package(abide-syntax) | package(abide-sema) | package(abide-ir) | package(sequent-core) | test(verify::solver::) | test(verify::finite_bmc::engine::tests::) | test(verify::call_domains::tests::) | test(verify::collections::tests::) | test(backend_failures::) | test(revalidate_backend_failures) | test(shared_unsupported_ir_corpus) | test(verify::tests::fn_contract_) | test(verify::tests::verify_all_explicit_state_) | test(verify::smt::tests::) | test(verify::property::tests::) | test(verify::harness::tests::) | test(verify::recursive::tests::) | test(verify::scene::tests::) | package(abide) | package(abide-qa) | package(abide-witness) | test(verify::fn_verify::fn_contract_residual_mutation_tests::) | test(verify::tests::witness_replay::) | test(finite_route_rejects_process_and_caller_contract_ir_instead_of_proving_it) | test(relational_scene_cannot_accept_process_or_caller_contract_ir_as_atomic) | test(verify::fn_verify::exact_helper_tests::) | package(abide-native-lifecycle) | test(verify::computation::tests::) | test(explicit_flat_atomic_groups_read_one_prestate_and_reject_conflicts) | test(explicit_direct_atomic) | test(explicit_computations_keep) | test(atomic_body_without_postcondition) | test(verify::explicit::process::tests::) | test(verify::encode::operational_scope_tests::) | test(explicit_search_reports_reachable_postcondition_failures_instead_of_filtering) | test(verify::explicit::operation_result_tests::) | test(nested_system_writes) | test(caller_obligations) | test(valid_entity_caller_obligations) | test(two_state_postconditions) | test(postcondition_failures_are_faults) | test(process_postconditions_relate) | test(nested_postconditions_use) | test(verify::postconditions::) | test(explicit_search_checks_two_state)",
+  "filter": "package(abide-core) | package(abide-syntax) | package(abide-sema) | package(abide-ir) | package(sequent-core) | test(verify::solver::) | test(verify::finite_bmc::engine::tests::) | test(verify::call_domains::tests::) | test(verify::collections::tests::) | test(backend_failures::) | test(revalidate_backend_failures) | test(shared_unsupported_ir_corpus) | test(verify::tests::fn_contract_) | test(verify::tests::verify_all_explicit_state_) | test(verify::smt::tests::) | test(verify::property::tests::) | test(verify::harness::tests::) | test(verify::recursive::tests::) | test(verify::scene::tests::) | package(abide) | package(abide-qa) | package(abide-witness) | test(verify::fn_verify::fn_contract_residual_mutation_tests::) | test(verify::tests::witness_replay::) | test(finite_route_rejects_process_and_caller_contract_ir_instead_of_proving_it) | test(relational_scene_cannot_accept_process_or_caller_contract_ir_as_atomic) | test(verify::fn_verify::exact_helper_tests::) | package(abide-native-lifecycle) | test(verify::computation::tests::) | test(explicit_flat_atomic_groups_read_one_prestate_and_reject_conflicts) | test(explicit_direct_atomic) | test(explicit_computations_keep) | test(atomic_body_without_postcondition) | test(verify::explicit::process::tests::) | test(verify::encode::operational_scope_tests::) | test(explicit_search_reports_reachable_postcondition_failures_instead_of_filtering) | test(verify::explicit::operation_result_tests::) | test(nested_system_writes) | test(caller_obligations) | test(valid_entity_caller_obligations) | test(two_state_postconditions) | test(postcondition_failures_are_faults) | test(process_postconditions_relate) | test(nested_postconditions_use) | test(verify::postconditions::) | test(explicit_search_checks_two_state) | test(withdrawal_contract_holds) | test(unstable_process_contract) | test(stable_process_contract_holds) | test(entity_process_contract_counterexamples) | test(inferred_footprints_cover) | test(frames_constrain_own) | test(verify::explicit::process::footprint::) | test(process_loop_) | test(a_process_loop_then_return) | test(early_returns_from_process_loops)",
   "required": [
     {
       "binary": "abide-core",
@@ -741,6 +741,51 @@
       "binary": "abide-verify",
       "name": "verify::tests::explicit_routing::explicit_search_checks_two_state_command_postconditions",
       "purpose": "Explicit search agrees on two-state command postconditions"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "unstable_process_contract_is_refuted_by_a_replayable_interleaving",
+      "purpose": "Unstable process contract refuted by a replayable interleaving, never proved"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "stable_process_contract_holds_under_the_same_interference",
+      "purpose": "Stable process contract exhausted under the same interference"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "atomic_withdrawal_contract_holds_under_every_schedule",
+      "purpose": "Atomic withdrawal contract exhausted (no atomic-edge collapse of processes)"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "entity_process_contract_counterexamples_keep_the_receiver",
+      "purpose": "Entity process counterexample replays with receiver and snapshots"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::footprint::tests::footprints_are_transitive_and_omitting_a_nested_write_is_detected",
+      "purpose": "Omitted nested write in a footprint is detected"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::footprint::tests::environment_writes_during_suspension_are_not_attributed_or_locked",
+      "purpose": "Footprints frame own writes only, not a lock"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "frames_constrain_own_writes_but_not_environment_writes",
+      "purpose": "Frames do not stabilize environment-writable fields"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "process_loop_measures_check_local_progress_at_loop_heads",
+      "purpose": "Process loop measures checked at loop heads; non-decreasing mutant refuted"
+    },
+    {
+      "binary": "abide::process_execution",
+      "name": "process_loop_invariants_must_survive_actual_interference",
+      "purpose": "Process loop invariants checked under interference"
     }
   ]
 }

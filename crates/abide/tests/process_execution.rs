@@ -1054,3 +1054,340 @@ fn nested_atomic_results_through_atomic_wrappers_are_checked() {
         assert_eq!(trace.completed, vec![0], "{root}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Process contracts under legal interference (abide-69cg.6 slice C)
+// ---------------------------------------------------------------------------
+
+const WITHDRAWALS: &str = r"system Counter {
+    balance: int = 100;
+    command deposit() when balance < 110 = { balance' = balance + 5; }
+    command withdraw_atomic() when balance >= 90 ensures balance' == balance - 10 = { balance' = balance - 10; }
+    command withdraw() when balance >= 90 ensures balance' == balance - 10 { balance' = balance - 10; }
+    command withdraw_floor() when balance >= 90 ensures balance' >= balance - 10 { balance' = balance - 10; }
+}";
+
+fn scope(roots: &[&str]) -> abide::verify::ProcessContractScope {
+    abide::verify::ProcessContractScope {
+        roots: roots
+            .iter()
+            .map(|command| abide::verify::ProcessRoot {
+                system: "Counter".into(),
+                command: (*command).into(),
+                args: vec![],
+            })
+            .collect(),
+        max_boundaries: 64,
+        max_live_roots: 1,
+        max_call_depth: 4,
+        slots_per_entity: 1,
+        max_alternatives: 4,
+    }
+}
+
+#[test]
+fn atomic_withdrawal_contract_holds_under_every_schedule() {
+    let ir = program(WITHDRAWALS);
+    let outcome =
+        abide::verify::check_process_contracts(&ir, &scope(&["withdraw_atomic", "deposit"]))
+            .unwrap();
+    assert!(
+        matches!(
+            outcome,
+            abide::verify::ProcessContractOutcome::Exhausted { .. }
+        ),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn unstable_process_contract_is_refuted_by_a_replayable_interleaving() {
+    let ir = program(WITHDRAWALS);
+    // A successful supplied schedule is not a universal proof.
+    let quiet = [start("withdraw"), resume(0), resume(0)];
+    assert!(execute_process_schedule(&ir, &quiet).is_ok());
+    let outcome =
+        abide::verify::check_process_contracts(&ir, &scope(&["withdraw", "deposit"])).unwrap();
+    let abide::verify::ProcessContractOutcome::Violation { schedule, error } = outcome else {
+        panic!("the interleaving must refute the contract: {outcome:?}");
+    };
+    assert!(
+        error.contains("postcondition") && error.contains("Counter::withdraw"),
+        "{error}"
+    );
+    // Replay the reported witness against the executor: same fault, same
+    // committed prefix, and the completion boundary is the failing decision.
+    let replay = execute_process_schedule(&ir, &schedule).unwrap_err();
+    assert_eq!(replay.message, error.message);
+    let prefix = replay.prefix.unwrap();
+    let withdraw = prefix
+        .invocations
+        .iter()
+        .find(|invocation| invocation.command == "withdraw")
+        .unwrap();
+    assert_eq!(withdraw.completed_at, None, "a fault is not a completion");
+    assert_eq!(
+        prefix.states[withdraw.entry_state].system_fields()["Counter"]["balance"],
+        WitnessValue::Int(100)
+    );
+    assert_eq!(
+        prefix.states.last().unwrap().system_fields()["Counter"]["balance"],
+        WitnessValue::Int(95)
+    );
+    assert!(
+        matches!(replay.decision, Some(Step::Resume { invocation, .. }) if invocation == withdraw.id)
+    );
+    // The user's schedule: admit at 100, withdraw 10, deposit 5 after the last
+    // write and before completion; completion is 95, not 90.
+    let late = [start("withdraw"), resume(0), start("deposit"), resume(0)];
+    let late = execute_process_schedule(&ir, &late).unwrap_err();
+    assert!(late.contains("postcondition"), "{late}");
+}
+
+#[test]
+fn stable_process_contract_holds_under_the_same_interference() {
+    let ir = program(WITHDRAWALS);
+    let outcome =
+        abide::verify::check_process_contracts(&ir, &scope(&["withdraw_floor", "deposit"]))
+            .unwrap();
+    assert!(
+        matches!(
+            outcome,
+            abide::verify::ProcessContractOutcome::Exhausted { .. }
+        ),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn entity_process_contract_counterexamples_keep_the_receiver() {
+    let ir = program(
+        r"entity Wallet {
+        balance: int = 100;
+        action withdraw() when balance >= 90 ensures balance' == balance - 10 { balance' = balance - 10; }
+        action deposit() when balance < 110 = { balance' = balance + 5; }
+    }
+    system Counter(wallets: Store<Wallet>) {
+        command make() = { create Wallet in wallets { balance = 100; } }
+        command take() { choose w: Wallet where true { w.withdraw(); } }
+        command give() = { choose w: Wallet where true { w.deposit(); } }
+    }",
+    );
+    let outcome =
+        abide::verify::check_process_contracts(&ir, &scope(&["make", "take", "give"])).unwrap();
+    let abide::verify::ProcessContractOutcome::Violation { schedule, error } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(
+        error.contains("postcondition") && error.contains("Wallet::withdraw"),
+        "{error}"
+    );
+    let replay = execute_process_schedule(&ir, &schedule).unwrap_err();
+    assert_eq!(replay.message, error.message);
+    let prefix = replay.prefix.unwrap();
+    let child = prefix
+        .invocations
+        .iter()
+        .find(|invocation| invocation.command == "withdraw")
+        .unwrap();
+    let receiver = child
+        .receiver
+        .clone()
+        .expect("entity invocation keeps its receiver");
+    assert_eq!(
+        receiver,
+        abide::witness::op::EntitySlotRef::new("Wallet", 0)
+    );
+    assert_eq!(child.completed_at, None);
+    let balance = |state: &abide::witness::op::State| {
+        state.entity_slots()[&receiver].fields()["balance"].clone()
+    };
+    assert_eq!(
+        balance(&prefix.states[child.entry_state]),
+        WitnessValue::Int(100)
+    );
+    assert_ne!(
+        balance(prefix.states.last().unwrap()),
+        WitnessValue::Int(90)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Inferred write footprints (abide-69cg.6 slice D)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn inferred_footprints_cover_direct_transitive_receiver_and_allocation_writes() {
+    let ir = program(
+        r"entity Cell { x: int = 0; y: int = 0; action bump() = { x' = x + 1; } }
+    system Counter(cells: Store<Cell>) {
+        a: int = 0;
+        b: int = 0;
+        command own() = { a' = 1; }
+        command via() { Counter::own(); }
+        command touch() = { choose c: Cell where true { c.bump(); } }
+        command make() = { create Cell in cells { x = 0; } }
+    }",
+    );
+    let footprints = abide::verify::operation_footprints(&ir).unwrap();
+    let system = |op: &str| footprints[&format!("Counter::{op}")].system_fields.clone();
+    let entity = |op: &str| footprints[&format!("Counter::{op}")].entity_fields.clone();
+    let field = |owner: &str, name: &str| (owner.to_owned(), name.to_owned());
+    assert!(system("own").contains(&field("Counter", "a")));
+    assert!(system("via").contains(&field("Counter", "a")), "transitive");
+    assert!(!system("via").contains(&field("Counter", "b")));
+    assert!(
+        entity("touch").contains(&field("Cell", "x")),
+        "any selected receiver"
+    );
+    assert!(!entity("touch").contains(&field("Cell", "y")));
+    assert!(
+        entity("make").contains(&field("Cell", "y")),
+        "allocation initializes every field"
+    );
+}
+
+#[test]
+fn frames_constrain_own_writes_but_not_environment_writes() {
+    let source = r"entity Wallet {
+        balance: int = 100;
+        hold: int = 0;
+        action spend() when balance > 98 ensures true { balance' = balance - 1; }
+        action poke() when hold < 2 = { balance' = balance + 1; hold' = hold + 1; }
+    }
+    system Counter(wallets: Store<Wallet>) {
+        command make() = { create Wallet in wallets { balance = 100; } }
+        command take() { choose w: Wallet where true { w.spend(); } }
+        command nudge() = { choose w: Wallet where true { w.poke(); } }
+    }";
+    let ir = program(source);
+    // Environment writes to the same receiver (an alias of the suspended
+    // invocation's receiver), inside and outside its footprint, are allowed.
+    let schedule = [
+        start("make"),
+        start("take"),
+        resume(1),
+        start("nudge"),
+        resume(1),
+        resume(1),
+    ];
+    execute_process_schedule(&ir, &schedule).unwrap();
+    // A frame does not make an environment-writable field stable: the claim
+    // that `hold` is unchanged across `spend` is refuted by interference.
+    let unstable = program(&source.replace("ensures true", "ensures hold' == hold"));
+    assert_ne!(
+        source,
+        source.replace("ensures true", "ensures hold' == hold")
+    );
+    let outcome =
+        abide::verify::check_process_contracts(&unstable, &scope(&["make", "take", "nudge"]))
+            .unwrap();
+    assert!(
+        matches!(&outcome, abide::verify::ProcessContractOutcome::Violation { error, .. } if error.contains("Wallet::spend")),
+        "{outcome:?}"
+    );
+    // Without that interference the same claim holds.
+    let quiet =
+        abide::verify::check_process_contracts(&unstable, &scope(&["make", "take"])).unwrap();
+    assert!(
+        matches!(
+            quiet,
+            abide::verify::ProcessContractOutcome::Exhausted { .. }
+        ),
+        "{quiet:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Process loop invariants and measures (abide-69cg.6 slice E)
+// ---------------------------------------------------------------------------
+
+const LOOPS: &str = r"system Counter {
+    total: int = 0;
+    command reset() = { total' = 0; }
+    command countdown() { var n = 3; while n > 0 decreases n { n = n - 1; } }
+    command fill() when total == 0 {
+        var i = 0;
+        while i < 2 invariant total >= i decreases 2 - i { total' = total + 1; i = i + 1; }
+    }
+    command drain() -> int {
+        var n = 3;
+        while n > 0 decreases n { n = n - 1; }
+        return n;
+    }
+}";
+
+fn exhausted(outcome: &abide::verify::ProcessContractOutcome) -> bool {
+    matches!(
+        outcome,
+        abide::verify::ProcessContractOutcome::Exhausted { .. }
+    )
+}
+
+fn violation(outcome: &abide::verify::ProcessContractOutcome, text: &str) -> bool {
+    matches!(outcome, abide::verify::ProcessContractOutcome::Violation { error, .. } if error.contains(text))
+}
+
+#[test]
+fn process_loop_measures_check_local_progress_at_loop_heads() {
+    let ir = program(LOOPS);
+    let outcome = abide::verify::check_process_contracts(&ir, &scope(&["countdown"])).unwrap();
+    assert!(exhausted(&outcome), "{outcome:?}");
+    // A measure that does not decrease is a fault at the next head visit.
+    let stuck = program(&LOOPS.replace("decreases n { n = n - 1; }", "decreases n { n = n; }"));
+    let outcome = abide::verify::check_process_contracts(&stuck, &scope(&["countdown"])).unwrap();
+    assert!(violation(&outcome, "does not decrease"), "{outcome:?}");
+    // Without a measure the same non-terminating loop has no reachable fault:
+    // exhaustion claims the checked contracts, not progress or completion.
+    let unmeasured = program(&LOOPS.replace("decreases n { n = n - 1; }", "{ n = n; }"));
+    let outcome =
+        abide::verify::check_process_contracts(&unmeasured, &scope(&["countdown"])).unwrap();
+    assert!(exhausted(&outcome), "{outcome:?}");
+}
+
+#[test]
+fn process_loop_invariants_must_survive_actual_interference() {
+    let ir = program(LOOPS);
+    let quiet = abide::verify::check_process_contracts(&ir, &scope(&["fill"])).unwrap();
+    assert!(exhausted(&quiet), "{quiet:?}");
+    let outcome = abide::verify::check_process_contracts(&ir, &scope(&["fill", "reset"])).unwrap();
+    let abide::verify::ProcessContractOutcome::Violation { schedule, error } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(error.contains("loop invariant"), "{error}");
+    let replay = execute_process_schedule(&ir, &schedule).unwrap_err();
+    assert_eq!(replay.message, error.message);
+}
+
+#[test]
+fn a_process_loop_then_return_completes_with_its_result() {
+    let ir = program(LOOPS);
+    let outcome = abide::verify::check_process_contracts(&ir, &scope(&["drain"])).unwrap();
+    assert!(exhausted(&outcome), "{outcome:?}");
+    // Admission, initializer, four loop tests (the last one false), three
+    // body steps and the returning completion.
+    let schedule: Vec<_> = std::iter::once(start("drain"))
+        .chain((0..9).map(|_| resume(0)))
+        .collect();
+    let trace = execute_process_schedule(&ir, &schedule).unwrap();
+    assert_eq!(trace.completed, vec![0]);
+    assert_eq!(trace.invocations[0].result, Some(WitnessValue::Int(0)));
+}
+
+#[test]
+fn early_returns_from_process_loops_are_rejected_not_approximated() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("early.ab");
+    std::fs::write(
+        &path,
+        "system Counter { command first() -> int { var n = 3; while n > 0 decreases n { if n == 2 { return n; } n = n - 1; } return 0; } }",
+    )
+    .unwrap();
+    let Err(error) = driver::lower_files_for_execution(&[path]) else {
+        panic!("an early return inside a process loop must be rejected");
+    };
+    assert!(
+        format!("{error:?}").contains("early or nested function returns"),
+        "{error:?}"
+    );
+}
