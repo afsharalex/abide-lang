@@ -1735,3 +1735,200 @@ fn an_unresolved_entity_requirement_leaves_every_receiver_index_unsupported() {
         format!("{:?}", Some(start("pair_vague", 0)))
     );
 }
+
+// abide-69cg.6.10 (review of the repair): the caller determines the values it
+// passes. Renaming a callee formal preserves the verdict, selected receiver,
+// state changes and fault boundary.
+const SCOPES: &str = r"entity Source { value: int = 5; }
+entity Cell {
+  value: int = 0;
+  action copy[other: Source](n: int) requires n > 0 = { value' = n; }
+  action copy_renamed[witness: Source](n: int) requires n > 0 = { value' = n; }
+  action take[other: Source]() requires other.value > 0 = { value' = other.value; }
+  action take_renamed[witness: Source]() requires witness.value > 0 = { value' = witness.value; }
+}
+system Counter(cells: Store<Cell>, sources: Store<Source>) {
+  command bad() = {
+    create Cell in cells { value = 0; }
+    create Source in sources { value = 5; }
+    choose other: Cell where true { choose s: Source where true { other.copy[s](other.value); } }
+  }
+  command bad_renamed() = {
+    create Cell in cells { value = 0; }
+    create Source in sources { value = 5; }
+    choose other: Cell where true { choose s: Source where true { other.copy_renamed[s](other.value); } }
+  }
+  command good() = {
+    create Cell in cells { value = 7; }
+    create Source in sources { value = 0; }
+    choose other: Cell where true { choose s: Source where true { other.copy[s](other.value); } }
+  }
+  command good_renamed() = {
+    create Cell in cells { value = 7; }
+    create Source in sources { value = 0; }
+    choose other: Cell where true { choose s: Source where true { other.copy_renamed[s](other.value); } }
+  }
+  command bad_proc() {
+    create Cell in cells { value = 0; }
+    create Source in sources { value = 5; }
+    choose other: Cell where true { choose s: Source where true { other.copy[s](other.value); } }
+  }
+  command take_good() = {
+    create Cell in cells { value = 0; }
+    create Source in sources { value = 5; }
+    choose other: Cell where true { choose s: Source where true { other.take[s](); } }
+  }
+  command take_good_renamed() = {
+    create Cell in cells { value = 0; }
+    create Source in sources { value = 5; }
+    choose other: Cell where true { choose s: Source where true { other.take_renamed[s](); } }
+  }
+  command take_bad() = {
+    create Cell in cells { value = 7; }
+    create Source in sources { value = 0; }
+    choose other: Cell where true { choose s: Source where true { other.take[s](); } }
+  }
+  command take_bad_renamed() = {
+    create Cell in cells { value = 7; }
+    create Source in sources { value = 0; }
+    choose other: Cell where true { choose s: Source where true { other.take_renamed[s](); } }
+  }
+}";
+
+/// `(active, value)` of `entity#0` in one state.
+fn slot0(trace: &ProcessTrace, state: usize, entity: &str) -> (bool, WitnessValue) {
+    let slot =
+        &trace.states[state].entity_slots()[&abide::witness::op::EntitySlotRef::new(entity, 0)];
+    (slot.active(), slot.fields()["value"].clone())
+}
+
+/// The atomic call faults at `Start(command, 0)` on both routes, naming
+/// `operation`; nothing is published, both creates roll back.
+fn scoped_fault(ir: &abide::ir::types::IRProgram, command: &str, operation: &str) {
+    for cap in [1, 2] {
+        let narrow = scope(&[command], Bounds { cap, ..ONE });
+        let (schedule, error) =
+            violation(ir, &narrow, check(ir, &narrow), ContractFault::Precondition);
+        assert_eq!(
+            format!("{schedule:?}"),
+            format!("{:?}", vec![start(command, 0)]),
+            "{command} cap {cap}"
+        );
+        assert!(error.message.contains(operation), "{command}: {error}");
+    }
+    let narrow = scope(&[command], ONE);
+    let schedule = [start(command, 0)];
+    let error = fails_at(
+        run_schedule(ir, &schedule, &narrow),
+        Kind::Fault(ContractFault::Precondition),
+        &schedule,
+        1,
+    );
+    let prefix = error.prefix.unwrap();
+    assert_eq!(
+        slot0(&prefix, 0, "Cell"),
+        (false, WitnessValue::Int(0)),
+        "{command}"
+    );
+    assert_eq!(
+        slot0(&prefix, 0, "Source"),
+        (false, WitnessValue::Int(0)),
+        "{command}"
+    );
+    assert!(
+        prefix.invocations.is_empty() && prefix.completed.is_empty(),
+        "{command}"
+    );
+}
+
+/// The atomic call completes once: the receiver `Cell#0` holds `cell`, the
+/// source holds `source`, and the explorer closes the command.
+fn scoped_completion(ir: &abide::ir::types::IRProgram, command: &str, cell: i64, source: i64) {
+    let narrow = scope(&[command], Bounds { cap: 2, ..ONE });
+    let outcome = check(ir, &narrow);
+    assert!(
+        matches!(&outcome, Outcome::Exhausted { scope_limits, .. } if scope_limits.is_empty()),
+        "{command}: {outcome:?}"
+    );
+    let result = run_schedule(ir, &[start(command, 0)], &narrow);
+    completes(&result, command, &[]).unwrap();
+    let trace = result.unwrap();
+    let last = trace.states.len() - 1;
+    assert_eq!(
+        slot0(&trace, last, "Cell"),
+        (true, WitnessValue::Int(cell)),
+        "{command}"
+    );
+    assert_eq!(
+        slot0(&trace, last, "Source"),
+        (true, WitnessValue::Int(source)),
+        "{command}"
+    );
+    let schedule = [start(command, 1)];
+    fails_at(
+        run_schedule(ir, &schedule, &narrow),
+        Kind::NoTransition(NoTransition::AlternativeAbsent),
+        &schedule,
+        1,
+    );
+}
+
+#[test]
+fn an_invalid_caller_argument_faults_whatever_the_callee_formal_is_called() {
+    let ir = program(SCOPES);
+    // The caller passes its own `other.value` (the Cell's 0): a fault, with or
+    // without a callee reference formal of the same name.
+    scoped_fault(&ir, "bad", "Cell::copy");
+    scoped_fault(&ir, "bad_renamed", "Cell::copy_renamed");
+}
+
+#[test]
+fn a_valid_caller_argument_completes_whatever_the_callee_formal_is_called() {
+    let ir = program(SCOPES);
+    // The Cell's 7 is valid even though the passed Source holds 0.
+    scoped_completion(&ir, "good", 7, 0);
+    scoped_completion(&ir, "good_renamed", 7, 0);
+}
+
+#[test]
+fn a_process_caller_passes_its_own_binding_and_keeps_its_committed_creates() {
+    let ir = program(SCOPES);
+    let narrow = scope(&["bad_proc"], ONE);
+    let (schedule, error) = violation(
+        &ir,
+        &narrow,
+        check(&ir, &narrow),
+        ContractFault::Precondition,
+    );
+    // Admission, two creates, two selections, then the refused call.
+    let expected = [
+        start("bad_proc", 0),
+        resume(0),
+        resume(0),
+        resume(0),
+        resume(0),
+        resume(0),
+    ];
+    assert_eq!(format!("{schedule:?}"), format!("{expected:?}"));
+    assert!(error.message.contains("Cell::copy"), "{error}");
+    let error = fails_at(
+        run_schedule(&ir, &expected, &narrow),
+        Kind::Fault(ContractFault::Precondition),
+        &expected,
+        6,
+    );
+    let prefix = error.prefix.unwrap();
+    assert_eq!(slot0(&prefix, 5, "Cell"), (true, WitnessValue::Int(0)));
+    assert_eq!(slot0(&prefix, 5, "Source"), (true, WitnessValue::Int(5)));
+}
+
+#[test]
+fn a_callee_reads_its_own_reference_formal() {
+    let ir = program(SCOPES);
+    // `requires other.value > 0` and `value' = other.value` read the passed
+    // Source, never the caller's Cell named `other`.
+    scoped_completion(&ir, "take_good", 5, 5);
+    scoped_completion(&ir, "take_good_renamed", 5, 5);
+    scoped_fault(&ir, "take_bad", "Cell::take");
+    scoped_fault(&ir, "take_bad_renamed", "Cell::take_renamed");
+}

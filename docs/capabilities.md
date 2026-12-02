@@ -296,7 +296,9 @@ alternative is a fault; its siblings still complete, a nonexistent
 alternative is absent, and a violation selects the failing arm, whether the
 atomic body is a root or is called from a process step. An entity action
 called from an atomic body is checked on the receiver each alternative
-selects, with arguments evaluated by the caller: declared parameter domains
+selects. The receiver and every reference and value argument are resolved in
+the caller's scope, then bound to the action's formals, so renaming a formal
+never changes a result. The checks then run in order: declared parameter domains
 first, then `requires` in order, then `when`. A failed domain or `requires` is
 a fault of that receiver's alternative and rolls back the whole atomic
 command, including entities it created earlier; it is never treated as a

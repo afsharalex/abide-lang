@@ -1018,6 +1018,31 @@
       "purpose": "Unevaluable entity requires leaves every receiver index Unsupported; explorer Unsupported at Start 0"
     },
     {
+      "binary": "abide::process_contract_trust",
+      "name": "an_invalid_caller_argument_faults_whatever_the_callee_formal_is_called",
+      "purpose": "Caller other.value (0) faults at Start 0 with rollback whether or not the callee reference formal is also named other"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "a_valid_caller_argument_completes_whatever_the_callee_formal_is_called",
+      "purpose": "Caller other.value (7) completes with Cell 7 and Source 0 whether or not the callee formal collides; explorer Exhausted"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "a_process_caller_passes_its_own_binding_and_keeps_its_committed_creates",
+      "purpose": "Process caller passes its own other.value; fault after committed creates of Cell and Source"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "a_callee_reads_its_own_reference_formal",
+      "purpose": "Callee requires/update read its own reference formal (the Source), with and without a colliding caller name"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::caller_arguments_read_caller_bindings_and_the_callee_reads_its_formals",
+      "purpose": "Entity application: arguments in caller scope, reference formals in callee scope"
+    },
+    {
       "binary": "abide-verify",
       "name": "verify::explicit::process::tests::an_atomic_entity_application_checks_its_contract_on_the_selected_receiver",
       "purpose": "Entity application: receiver-field requires per receiver, domain before partial requires, requires before when"

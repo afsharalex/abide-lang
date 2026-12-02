@@ -4111,7 +4111,9 @@ fn validate_action(
             if args.len() != trans.params.len() || refs.len() != trans.refs.len() {
                 return Err("unsupported apply in explicit-state fragment".to_owned());
             }
-            let mut transition_slot_locals = slot_locals.clone();
+            // As at execution: actual arguments are checked in the caller's
+            // scope, and the action's scope holds only its reference formals.
+            let mut transition_slot_locals = HashMap::new();
             for (ref_name, decl) in refs.iter().zip(&trans.refs) {
                 let Some(entity_index) = entity_index_for_binding_or_value_local(
                     entity_specs,
@@ -4140,10 +4142,10 @@ fn validate_action(
                         arg,
                         Some(current_system),
                         system_fields,
-                        &transition_field_types,
+                        system_field_types,
                         entity_specs,
                         value_locals,
-                        &transition_slot_locals,
+                        slot_locals,
                     )
                 {
                     return Err("unsupported apply in explicit-state fragment".to_owned());
@@ -5268,7 +5270,11 @@ fn execute_action(
                     if args.len() != trans.params.len() || refs.len() != trans.refs.len() {
                         return Err("unsupported apply in explicit-state fragment".into());
                     }
-                    let mut transition_slot_locals = slot_locals.clone();
+                    // Actual references and arguments resolve against the
+                    // caller's unchanged bindings; the action's scope holds
+                    // only its own reference formals, so a formal never
+                    // captures a same-named caller binding.
+                    let mut transition_slot_locals = HashMap::new();
                     for (ref_name, decl) in refs.iter().zip(&trans.refs) {
                         let Some(ref_binding) = slot_locals.get(ref_name) else {
                             let Some(ExplicitValue::SlotRef(selected)) = value_locals.get(ref_name)
@@ -5302,7 +5308,7 @@ fn execute_action(
                                     &model.system_field_indices,
                                     &model.entity_specs,
                                     value_locals,
-                                    &transition_slot_locals,
+                                    slot_locals,
                                 )?,
                             ))
                         })

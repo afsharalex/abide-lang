@@ -2458,6 +2458,75 @@ mod tests {
         assert_eq!(entity_application(&ir, "off_good"), vec![]);
     }
 
+    /// The atomic body of `command` with active `Cell#0 = cell` and
+    /// `Source#0 = source`: per alternative, the final `(Cell, Source)` values
+    /// or the typed fault (`None` for an untyped error).
+    fn scoped_application(
+        ir: &IRProgram,
+        command: &str,
+        cell: i64,
+        source: i64,
+    ) -> Vec<Result<(ExplicitValue, ExplicitValue), Option<ContractFault>>> {
+        let (model, mut state) = process_model_with_capacity(ir, 1).unwrap();
+        let mut index = |entity: &str, value: i64| {
+            let entity = model.entity_indices[entity];
+            let field = model.entity_specs[entity].field_indices["value"];
+            state.entity_slots[entity][0].active = true;
+            state.entity_slots[entity][0].values[field] = ExplicitValue::Int(value);
+            (entity, field)
+        };
+        let (cells, cell_field) = index("Cell", cell);
+        let (sources, source_field) = index("Source", source);
+        let step = model.step_indices[&("Counter".to_owned(), command.to_owned())];
+        execute_actions_branches(
+            &model,
+            state,
+            "Counter",
+            &model.steps[step].step.body,
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .unwrap()
+        .into_iter()
+        .map(|branch| {
+            branch
+                .map(|(next, _, _)| {
+                    (
+                        next.entity_slots[cells][0].values[cell_field].clone(),
+                        next.entity_slots[sources][0].values[source_field].clone(),
+                    )
+                })
+                .map_err(|error| error.fault)
+        })
+        .collect()
+    }
+
+    #[test]
+    fn caller_arguments_read_caller_bindings_and_the_callee_reads_its_formals() {
+        let ir = lower("entity Source { value: int = 0; } \
+            entity Cell { value: int = 0; \
+            action copy[other: Source](n: int) requires n > 0 = { value' = n; } \
+            action take[other: Source]() requires other.value > 0 = { value' = other.value; } } \
+            system Counter(cells: Store<Cell>, sources: Store<Source>) { \
+            command pass() = { choose other: Cell where true { choose s: Source where true { other.copy[s](other.value); } } } \
+            command read() = { choose other: Cell where true { choose s: Source where true { other.take[s](); } } } }");
+        let int = ExplicitValue::Int;
+        let fault = Err(Some(ContractFault::Precondition));
+        // The caller's `other.value` is the Cell's value, never the callee
+        // formal `other: Source`.
+        assert_eq!(scoped_application(&ir, "pass", 0, 5), vec![fault.clone()]);
+        assert_eq!(
+            scoped_application(&ir, "pass", 7, 0),
+            vec![Ok((int(7), int(0)))]
+        );
+        // Inside the action, `other` is its own reference formal: the Source.
+        assert_eq!(
+            scoped_application(&ir, "read", 0, 5),
+            vec![Ok((int(5), int(5)))]
+        );
+        assert_eq!(scoped_application(&ir, "read", 7, 0), vec![fault]);
+    }
+
     #[test]
     fn an_unresolved_branch_hides_every_later_index_but_not_a_known_prefix() {
         type Alt = Result<u8, DecisionError>;
