@@ -1415,3 +1415,56 @@ scene admitted { given { let j = Job {}; } when { j.run(); } then { assert j.sta
         );
     }
 }
+
+// ── abide-69cg.7.4: structural QA keeps conditional system writes ──
+
+/// A conditional write: `run` moves Queued to Started or Done depending on
+/// `flag`. `{body}` is `{` (interleavable) or `= {` (atomic).
+fn branch_model(body: &str) -> String {
+    format!(
+        "enum Status = Queued | Started | Done;\n\
+         system Job {{\n    status: Status = @Queued;\n    flag: bool = true;\n    \
+         command run() when status == @Queued {body} status' = if flag {{ @Started }} else {{ @Done }}; }}\n}}\n\
+         entity Cell {{\n    status: Status = @Queued;\n    flag: bool = true;\n    \
+         action advance() when status == @Queued {body} status' = if flag {{ @Started }} else {{ @Done }}; }}\n}}\n\
+         scene actual {{ given {{ let j = Job {{}}; }} when {{ j.run(); }} then {{ assert j.status == @Started; }} }}\n"
+    )
+}
+
+#[test]
+fn structural_qa_keeps_both_alternatives_of_a_conditional_write() {
+    for body in ["{", "= {"] {
+        let model = branch_model(body);
+        // The scene replays a run reaching Started.
+        let report = verify(&model, "z3");
+        assert_eq!(
+            result(&report, "actual")["kind"],
+            "scene_pass",
+            "{body}: {report}"
+        );
+        for owner in ["Job", "Cell"] {
+            let script = format!(
+                "ask transitions from {owner}.status == @Queued\n\
+                 explain path {owner}.status @Queued -> @Started\n\
+                 explain path {owner}.status @Queued -> @Done\n\
+                 assert reachable {owner}.status -> @Started\n\
+                 assert reachable {owner}.status -> @Done\n"
+            );
+            let (success, output) = qa(&model, &script);
+            assert!(success, "{body} {owner}: {output}");
+            assert!(!output.contains("(no path)"), "{body} {owner}: {output}");
+            assert!(
+                output.contains("@Started") && output.contains("@Done"),
+                "{body} {owner}: {output}"
+            );
+            // Neither alternative may be claimed absent.
+            for state in ["@Started", "@Done"] {
+                let (success, output) = qa(
+                    &model,
+                    &format!("assert not reachable {owner}.status -> {state}\n"),
+                );
+                assert!(!success, "{body} {owner} {state}: {output}");
+            }
+        }
+    }
+}

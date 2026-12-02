@@ -280,15 +280,12 @@ fn extract_entity_graphs(entity: &IREntity) -> Vec<StateGraph> {
             // Check if this transition updates this field
             for update in &transition.updates {
                 if update.field == field.name {
-                    let Some(to) = extract_finite_state_name(&update.value, &field.ty) else {
-                        continue;
+                    let write = match written_states(&update.value, &field.ty) {
+                        Some(states) => Write::States(states),
+                        None => Write::Unanalyzed,
                     };
                     let from = extract_guard_state(&transition.guard, &field.name, &field.ty);
-                    transitions.push(TransitionEdge {
-                        action: transition.name.clone(),
-                        from,
-                        to,
-                    });
+                    push_write(&mut transitions, &transition.name, from, write, field);
                 }
             }
         }
@@ -334,11 +331,21 @@ fn extract_system_graphs(system: &IRSystem) -> Vec<StateGraph> {
                         &boundary_label(&step.name, index + 1, total),
                         &mut edges,
                     );
-                    for mut edge in edges {
-                        edge.from.clone_from(&previous);
-                        previous = Some(edge.to.clone());
-                        transitions.push(edge);
+                    if edges.is_empty() {
+                        continue;
                     }
+                    // Alternatives of this boundary all start where the
+                    // previous boundary left the field.
+                    for edge in &mut edges {
+                        if !edge.action.ends_with(UNANALYZED) {
+                            edge.from.clone_from(&previous);
+                        }
+                    }
+                    previous = match edges.as_slice() {
+                        [only] if !only.action.ends_with(UNANALYZED) => Some(only.to.clone()),
+                        _ => None,
+                    };
+                    transitions.extend(edges);
                 }
                 continue;
             }
@@ -387,22 +394,109 @@ fn process_entity_edges(
     let mut previous = extract_guard_state(guard, &field.name, &field.ty);
     for (index, statement) in statements.iter().enumerate() {
         let label = boundary_label(action, index + 1, total);
-        if let Some(to) = extract_system_field_update(statement, &field.name, &field.ty) {
-            out.push(TransitionEdge {
-                action: label,
-                from: previous.take(),
-                to: to.clone(),
-            });
-            previous = Some(to);
-        } else if writes_field(statement, &field.name) {
+        let write = field_write(statement, field);
+        if !matches!(write, Write::Absent) {
+            previous = push_write(out, &label, previous, write, field);
+        }
+    }
+}
+
+/// Suffix of the edges of a write QA cannot analyze.
+const UNANALYZED: &str = "[unanalyzed write]";
+
+/// What a statement does to one finite field.
+enum Write {
+    /// It does not write the field.
+    Absent,
+    /// It stores one of these states (alternatives of a conditional).
+    States(Vec<String>),
+    /// It writes the field in a form QA cannot read.
+    Unanalyzed,
+}
+
+fn field_write(statement: &IRExpr, field: &IRField) -> Write {
+    if let IRExpr::BinOp {
+        op, left, right, ..
+    } = statement
+    {
+        if op == "OpEq"
+            && matches!(left.as_ref(), IRExpr::Prime { expr, .. }
+                if matches!(expr.as_ref(), IRExpr::Var { name, .. } if *name == field.name))
+        {
+            return match written_states(right, &field.ty) {
+                Some(states) => Write::States(states),
+                None => Write::Unanalyzed,
+            };
+        }
+    }
+    if writes_field(statement, &field.name) {
+        Write::Unanalyzed
+    } else {
+        Write::Absent
+    }
+}
+
+/// The states a written value may take: a finite literal, or each arm of a
+/// conditional or `match` whose arms are all analyzable. `None` when QA
+/// cannot tell.
+fn written_states(value: &IRExpr, field_ty: &IRType) -> Option<Vec<String>> {
+    if let Some(state) = extract_finite_state_name(value, field_ty) {
+        return Some(vec![state]);
+    }
+    let arms: Vec<&IRExpr> = match value {
+        IRExpr::IfElse {
+            then_body,
+            else_body: Some(else_body),
+            ..
+        } => vec![then_body, else_body],
+        IRExpr::Match { arms, .. } => arms.iter().map(|arm| &arm.body).collect(),
+        _ => return None,
+    };
+    let mut states = Vec::new();
+    for arm in arms {
+        for state in written_states(arm, field_ty)? {
+            if !states.contains(&state) {
+                states.push(state);
+            }
+        }
+    }
+    Some(states)
+}
+
+/// Record a write as edges and return the field's state after it, when it
+/// is known: one edge per alternative from `from`, or an edge to every state
+/// from any state when the write is unanalyzed (never dropped).
+fn push_write(
+    out: &mut Vec<TransitionEdge>,
+    action: &str,
+    from: Option<String>,
+    write: Write,
+    field: &IRField,
+) -> Option<String> {
+    match write {
+        Write::Absent => from,
+        Write::States(states) => {
+            for to in &states {
+                out.push(TransitionEdge {
+                    action: action.to_owned(),
+                    from: from.clone(),
+                    to: to.clone(),
+                });
+            }
+            match states.as_slice() {
+                [only] => Some(only.clone()),
+                _ => None,
+            }
+        }
+        Write::Unanalyzed => {
             for state in finite_field_states(&field.ty).unwrap_or_default() {
                 out.push(TransitionEdge {
-                    action: format!("{label} [unanalyzed write]"),
+                    action: format!("{action} {UNANALYZED}"),
                     from: None,
                     to: state,
                 });
             }
-            previous = None;
+            None
         }
     }
 }
@@ -429,13 +523,8 @@ fn collect_system_field_transitions(
     for action in body {
         match action {
             IRAction::ExprStmt { expr } => {
-                if let Some(to) = extract_system_field_update(expr, &field.name, &field.ty) {
-                    out.push(TransitionEdge {
-                        action: action_name.to_owned(),
-                        from: extract_guard_state(guard, &field.name, &field.ty),
-                        to,
-                    });
-                }
+                let from = extract_guard_state(guard, &field.name, &field.ty);
+                push_write(out, action_name, from, field_write(expr, field), field);
             }
             IRAction::Choose { ops, .. }
             | IRAction::ForAll { ops, .. }
@@ -452,27 +541,6 @@ fn collect_system_field_transitions(
             | IRAction::Apply { .. }
             | IRAction::CrossCall { .. } => {}
         }
-    }
-}
-
-fn extract_system_field_update(
-    expr: &IRExpr,
-    field_name: &str,
-    field_ty: &IRType,
-) -> Option<String> {
-    match expr {
-        IRExpr::BinOp {
-            op, left, right, ..
-        } if op == "OpEq" => match left.as_ref() {
-            IRExpr::Prime { expr, .. } => match expr.as_ref() {
-                IRExpr::Var { name, .. } if name == field_name => {
-                    extract_finite_state_name(right, field_ty)
-                }
-                _ => None,
-            },
-            _ => None,
-        },
-        _ => None,
     }
 }
 
@@ -1464,7 +1532,7 @@ mod tests {
     }
 
     #[test]
-    fn extract_system_field_update_requires_equality_to_the_target_field() {
+    fn field_write_requires_equality_to_the_target_field() {
         let assignment = IRExpr::BinOp {
             op: "OpEq".to_owned(),
             left: Box::new(IRExpr::Prime {
@@ -1483,14 +1551,13 @@ mod tests {
             ty: IRType::Bool,
             span: None,
         };
-        assert_eq!(
-            extract_system_field_update(&assignment, "running", &IRType::Bool),
-            Some("true".to_owned())
-        );
-        assert_eq!(
-            extract_system_field_update(&assignment, "paused", &IRType::Bool),
-            None
-        );
+        let running = make_bool_field("running", false);
+        let paused = make_bool_field("paused", false);
+        assert!(matches!(
+            field_write(&assignment, &running),
+            Write::States(states) if states == ["true"]
+        ));
+        assert!(matches!(field_write(&assignment, &paused), Write::Absent));
 
         let wrong_op = match assignment.clone() {
             IRExpr::BinOp {
@@ -1508,10 +1575,13 @@ mod tests {
             },
             _ => unreachable!("assignment fixture is a binary expression"),
         };
-        assert_eq!(
-            extract_system_field_update(&wrong_op, "running", &IRType::Bool),
-            None
-        );
+        // Not an assignment QA can read, but it constrains the next value of
+        // `running`: visible as an unanalyzed write, never dropped.
+        assert!(matches!(
+            field_write(&wrong_op, &running),
+            Write::Unanalyzed
+        ));
+        assert!(matches!(field_write(&wrong_op, &paused), Write::Absent));
     }
 
     #[test]
@@ -2019,13 +2089,70 @@ entity Cell {
     }
 
     #[test]
+    fn a_conditional_write_contributes_each_alternative() {
+        for body in ["{", "= {"] {
+            let model = model_of(&format!(
+                "enum Status = Queued | Started | Done;
+system Job {{
+    status: Status = @Queued;
+    flag: bool = true;
+    command run() when status == @Queued {body} status' = if flag {{ @Started }} else {{ @Done }}; }}
+}}
+entity Cell {{
+    status: Status = @Queued;
+    flag: bool = true;
+    action advance() when status == @Queued {body} status' = if flag {{ @Started }} else {{ @Done }}; }}
+}}"
+            ));
+            for owner in ["Job", "Cell"] {
+                let found = edges(&model, owner);
+                let targets: Vec<_> = found
+                    .iter()
+                    .filter(|(_, from, _)| from.as_deref() == Some("Queued"))
+                    .map(|(_, _, to)| to.as_str())
+                    .collect();
+                assert!(
+                    targets.contains(&"Started") && targets.contains(&"Done"),
+                    "{body} {owner}: {found:?}"
+                );
+                // Alternatives, not an unanalyzed write.
+                assert!(
+                    found.iter().all(|(a, _, _)| !a.contains("unanalyzed")),
+                    "{body} {owner}: {found:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_unanalyzed_atomic_system_write_reaches_every_state() {
+        let model = model_of(
+            "enum Status = Queued | Started | Done;
+system Job {
+    status: Status = @Queued;
+    other: Status = @Done;
+    command run() when status == @Queued = { status' = other; }
+}",
+        );
+        let found = edges(&model, "Job");
+        for state in ["Queued", "Started", "Done"] {
+            assert!(
+                found
+                    .iter()
+                    .any(|(a, _, to)| a.contains("unanalyzed") && to == state),
+                "{found:?}"
+            );
+        }
+    }
+
+    #[test]
     fn an_unanalyzed_process_write_reaches_every_state() {
         let model = model_of(
             "enum Status = Queued | Started | Done;
 entity Cell {
     status: Status = @Queued;
-    flag: bool = true;
-    action advance() when status == @Queued { status' = if flag { @Started } else { @Done }; }
+    other: Status = @Done;
+    action advance() when status == @Queued { status' = other; }
 }",
         );
         let found = edges(&model, "Cell");

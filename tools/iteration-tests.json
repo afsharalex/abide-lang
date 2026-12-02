@@ -1266,6 +1266,26 @@
       "binary": "abide::process_verification",
       "name": "a_flag_claim_is_not_evidence_of_return",
       "purpose": "69cg.7.3: flag claim CHECKED while the admitted invocation blocks after the flag write"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "structural_qa_keeps_both_alternatives_of_a_conditional_write",
+      "purpose": "69cg.7.4: ask/explain/reachable show both alternatives; neither may be claimed unreachable (system+entity, both categories)"
+    },
+    {
+      "binary": "abide-qa",
+      "name": "qa::extract::tests::a_conditional_write_contributes_each_alternative",
+      "purpose": "69cg.7.4: conditional writes are alternatives"
+    },
+    {
+      "binary": "abide-qa",
+      "name": "qa::extract::tests::an_unanalyzed_atomic_system_write_reaches_every_state",
+      "purpose": "69cg.7.4: unreadable atomic system write is never dropped"
+    },
+    {
+      "binary": "abide-qa",
+      "name": "qa::extract::tests::field_write_requires_equality_to_the_target_field",
+      "purpose": "69cg.7.4: write classification"
     }
   ]
 }
