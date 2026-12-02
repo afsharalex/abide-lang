@@ -1059,13 +1059,23 @@ fn scenes_distinguish_guard_and_contract_roles_for_every_definition() {
         for (body, mixed) in [("= {", ""), ("{", ""), ("{", "pay deposit")] {
             let report = verify(&roles(body, mixed), solver);
             let case = format!("{solver} body `{body}` atomic [{mixed}]");
+            // A disabled call has no witness and is never a contract fault.
+            // `disabled` reaches no contract, so atomic definitions check it
+            // on the symbolic route (abide-69cg.7.5), whose reason does not
+            // name the guard; the process route names it.
             let disabled = result(&report, "disabled");
             assert_eq!(disabled["kind"], "scene_fail", "{case}: {report}");
-            assert!(
-                reason(disabled).contains("never admitted"),
+            assert_ne!(
+                disabled["category"], "contract_violation",
                 "{case}: {report}"
             );
-            assert!(reason(disabled).contains("`when`"), "{case}: {report}");
+            if body == "{" {
+                assert!(
+                    reason(disabled).contains("never admitted"),
+                    "{case}: {report}"
+                );
+                assert!(reason(disabled).contains("`when`"), "{case}: {report}");
+            }
             for (name, contract, operation) in [
                 ("invalid", "precondition", "Bank::pay"),
                 ("broken", "postcondition", "Bank::bad"),
@@ -1466,5 +1476,51 @@ fn structural_qa_keeps_both_alternatives_of_a_conditional_write() {
                 assert!(!success, "{body} {owner} {state}: {output}");
             }
         }
+    }
+}
+
+// ── abide-69cg.7.5: scenes route by the operations they reach ──
+
+#[test]
+fn scenes_route_by_their_reachable_operations() {
+    let maybe = "system First { bit: bool = false; command ping() = { bit' = true; } }\n\
+                 scene maybe { given { let j = First {}; } when { let x = j.ping(){lone}; } then { assert j.bit; } }\n";
+    // A wholly unrelated contract does not change the scene's route.
+    let other = format!("{maybe}system Other {{ command unrelated() requires true = {{ }} }}\n");
+    // The root has no contract; its callee's `requires` is reachable.
+    let chain = |valid: bool| {
+        format!(
+            "system Inner {{ n: int = 0; command pay(full: bool) requires full = {{ n' = n + 1; }} }}\n\
+             system Outer {{ command go() = {{ Inner::pay({valid}); }} }}\n\
+             scene called {{ given {{ let o = Outer {{}}; let i = Inner {{}}; }} when {{ o.go(); }} then {{ assert i.n == 1; }} }}\n"
+        )
+    };
+    for solver in ["z3", "cvc5"] {
+        for source in [maybe.to_owned(), other.clone()] {
+            let report = verify(&source, solver);
+            let passed = result(&report, "maybe");
+            assert_eq!(passed["kind"], "scene_pass", "{solver}: {report}");
+            assert!(
+                !behavior(passed)["transitions"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty(),
+                "{solver}: {report}"
+            );
+        }
+        let report = verify(&chain(false), solver);
+        let invalid = result(&report, "called");
+        assert_eq!(invalid["kind"], "scene_unknown", "{solver}: {report}");
+        assert_eq!(
+            invalid["category"], "contract_violation",
+            "{solver}: {report}"
+        );
+        assert!(reason(invalid).contains("Inner::pay"), "{solver}: {report}");
+        let report = verify(&chain(true), solver);
+        assert_eq!(
+            result(&report, "called")["kind"],
+            "scene_pass",
+            "{solver}: {report}"
+        );
     }
 }

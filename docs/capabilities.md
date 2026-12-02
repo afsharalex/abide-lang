@@ -163,13 +163,16 @@ Account::credit ...`). Unbounded results need an unbounded proof of every
 obligation (local guards or proved invariants); otherwise at most `CHECKED`.
 There is no syntax yet for assuming contract-respecting environment inputs.
 Contracts on interface/extern signatures are rejected, and `abide run` reports
-operation caller contracts as unsupported. A scene over a program whose
-operations state `requires` or `ensures` runs on the process interpreter for
-atomic definitions too (an atomic body is one transition). It reports a false
-`when` as never admitted (no witness), and an invalid call or a broken
-postcondition as a `contract_violation` that names the operation. Such scenes
-have that route's limits: literal arguments, cardinality `one`, no entity
-givens, and only `->` and `||` orderings. The
+operation caller contracts as unsupported. A scene that can reach an operation
+stating `requires` or `ensures` (one of its events, or anything they call,
+transitively) runs on the process interpreter for atomic definitions too,
+where an atomic body is one transition. It reports a false `when` as never
+admitted (no witness), and an invalid call or a broken postcondition as a
+`contract_violation` that names the operation. Such scenes have that route's
+limits: literal arguments, cardinality `one`, no entity givens, and only `->`
+and `||` orderings. A scene that reaches no contract keeps the symbolic route
+whatever else the program declares; a disabled call there is also a scene
+failure, though its reason does not name the guard. The
 [caller-obligation regressions](../crates/abide/tests/operation_contracts.rs)
 cover valid wrappers, insufficient funds, negative amounts with false guards,
 strict roots, declined outcomes and a filter mutant on Z3 and CVC5.

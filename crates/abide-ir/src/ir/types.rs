@@ -2153,6 +2153,9 @@ impl IRExpr {
     }
 }
 
+/// An operation: `(system, command)` or `("entity Name", action)`.
+pub type OperationKey = (std::string::String, std::string::String);
+
 impl IRProgram {
     /// Check operation metadata before entering a route implementing only the
     /// established atomic fragment. This also protects direct IR consumers.
@@ -2233,11 +2236,15 @@ impl IRProgram {
         errors
     }
 
-    pub fn process_call_errors(&self) -> Vec<(String, String, String)> {
-        use abide_core::operation::OperationBodyKind;
+    /// The operations each system operation calls directly: system commands
+    /// as `(system, command)` and entity actions as `("entity Name", action)`.
+    pub fn operation_calls(&self) -> std::collections::BTreeMap<OperationKey, Vec<OperationKey>> {
         use std::collections::HashMap;
-        type Key = (String, String);
-        fn walk(actions: &[IRAction], scope: &HashMap<String, String>, out: &mut Vec<Key>) {
+        fn walk(
+            actions: &[IRAction],
+            scope: &HashMap<String, String>,
+            out: &mut Vec<OperationKey>,
+        ) {
             for action in actions {
                 match action {
                     IRAction::CrossCall {
@@ -2277,20 +2284,9 @@ impl IRProgram {
                 }
             }
         }
-        let mut kinds: HashMap<Key, OperationBodyKind> = HashMap::new();
-        let mut edges: Vec<(Key, Vec<Key>)> = Vec::new();
-        for entity in &self.entities {
-            for transition in &entity.transitions {
-                kinds.insert(
-                    (format!("entity {}", entity.name), transition.name.clone()),
-                    transition.body_kind,
-                );
-            }
-        }
+        let mut calls = std::collections::BTreeMap::new();
         for system in &self.systems {
             for action in &system.actions {
-                let key = (system.name.clone(), action.name.clone());
-                kinds.insert(key.clone(), action.body_kind);
                 let scope = action
                     .params
                     .iter()
@@ -2301,9 +2297,74 @@ impl IRProgram {
                     .collect();
                 let mut targets = Vec::new();
                 walk(&action.body, &scope, &mut targets);
-                edges.push((key, targets));
+                calls.insert((system.name.clone(), action.name.clone()), targets);
             }
         }
+        calls
+    }
+
+    /// `roots` and every operation they call, transitively.
+    pub fn reachable_operations(
+        &self,
+        roots: impl IntoIterator<Item = OperationKey>,
+    ) -> std::collections::BTreeSet<OperationKey> {
+        let calls = self.operation_calls();
+        let mut reached = std::collections::BTreeSet::new();
+        let mut work: Vec<OperationKey> = roots.into_iter().collect();
+        while let Some(key) = work.pop() {
+            if reached.insert(key.clone()) {
+                if let Some(targets) = calls.get(&key) {
+                    work.extend(targets.iter().cloned());
+                }
+            }
+        }
+        reached
+    }
+
+    /// Whether operation `key` states `requires` or `ensures`.
+    pub fn operation_has_contract(&self, (owner, name): &OperationKey) -> bool {
+        if let Some(entity) = owner.strip_prefix("entity ") {
+            return self
+                .entities
+                .iter()
+                .filter(|e| e.name == entity)
+                .flat_map(|e| &e.transitions)
+                .any(|t| {
+                    t.name == *name && (!t.preconditions.is_empty() || t.postcondition.is_some())
+                });
+        }
+        self.systems
+            .iter()
+            .filter(|s| s.name == *owner)
+            .any(|system| {
+                system.actions.iter().any(|a| {
+                    a.name == *name && (!a.preconditions.is_empty() || a.postcondition.is_some())
+                }) || system
+                    .commands
+                    .iter()
+                    .any(|c| c.name == *name && !c.preconditions.is_empty())
+            })
+    }
+
+    pub fn process_call_errors(&self) -> Vec<(String, String, String)> {
+        use abide_core::operation::OperationBodyKind;
+        use std::collections::HashMap;
+        type Key = OperationKey;
+        let mut kinds: HashMap<Key, OperationBodyKind> = HashMap::new();
+        for entity in &self.entities {
+            for transition in &entity.transitions {
+                kinds.insert(
+                    (format!("entity {}", entity.name), transition.name.clone()),
+                    transition.body_kind,
+                );
+            }
+        }
+        for system in &self.systems {
+            for action in &system.actions {
+                kinds.insert((system.name.clone(), action.name.clone()), action.body_kind);
+            }
+        }
+        let edges: Vec<(Key, Vec<Key>)> = self.operation_calls().into_iter().collect();
         let process = |key: &Key| kinds.get(key) == Some(&OperationBodyKind::Process);
         let display = |(owner, name): &Key| {
             format!("{}::{name}", owner.strip_prefix("entity ").unwrap_or(owner))
@@ -2393,6 +2454,28 @@ impl IRProgram {
         contracts_checked: bool,
         processes_routed: bool,
     ) -> Result<(), std::string::String> {
+        self.require_atomic_fragment_within(contracts_checked, processes_routed, None)
+    }
+
+    /// As [`Self::require_atomic_operations`], for a route that only ever
+    /// runs `reachable` operations (a scene runs its events and their
+    /// callees): operations it never reaches are not checked.
+    pub fn require_atomic_operations_for(
+        &self,
+        reachable: &std::collections::BTreeSet<OperationKey>,
+    ) -> Result<(), std::string::String> {
+        self.require_atomic_fragment_within(false, false, Some(reachable))
+    }
+
+    fn require_atomic_fragment_within(
+        &self,
+        contracts_checked: bool,
+        processes_routed: bool,
+        only: Option<&std::collections::BTreeSet<OperationKey>>,
+    ) -> Result<(), std::string::String> {
+        let checked = |owner: &str, name: &str| {
+            only.is_none_or(|reachable| reachable.contains(&(owner.to_owned(), name.to_owned())))
+        };
         let category = |kind: abide_core::operation::OperationBodyKind, unchecked: bool| {
             if processes_routed && kind == abide_core::operation::OperationBodyKind::Process {
                 abide_core::operation::OperationBodyKind::Atomic.require_atomic(unchecked)
@@ -2402,6 +2485,9 @@ impl IRProgram {
         };
         for entity in &self.entities {
             for action in &entity.transitions {
+                if !checked(&format!("entity {}", entity.name), &action.name) {
+                    continue;
+                }
                 if action.process_body.is_some() && !processes_routed {
                     return Err("entity process bodies cannot enter an atomic route".into());
                 }
@@ -2413,12 +2499,18 @@ impl IRProgram {
         }
         for system in &self.systems {
             for action in &system.actions {
+                if !checked(&system.name, &action.name) {
+                    continue;
+                }
                 category(
                     action.body_kind,
                     !contracts_checked && !action.preconditions.is_empty(),
                 )?;
             }
             for command in &system.commands {
+                if !checked(&system.name, &command.name) {
+                    continue;
+                }
                 let defined = system
                     .actions
                     .iter()
@@ -2436,6 +2528,9 @@ impl IRProgram {
         }
         for interface in &self.interfaces {
             for command in &interface.commands {
+                if !checked(&interface.name, &command.name) {
+                    continue;
+                }
                 command
                     .body_kind
                     .require_atomic(!command.preconditions.is_empty())?;

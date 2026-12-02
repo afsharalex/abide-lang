@@ -3026,10 +3026,7 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
         // (an atomic body is one transition) and checks `requires` and
         // `ensures` at their own boundaries, so it distinguishes a disabled
         // call from an invalid call and a broken postcondition.
-        if self.processes
-            || operation_postconditions_present(self.ir)
-            || operation_caller_contracts_present(self.ir)
-        {
+        if self.processes || scene_reaches_operation_contracts(self.ir, scene_block) {
             return explicit::process::verify::check_scene(self.ir, scene_block)
                 .with_source(scene_block.span, scene_block.file.clone());
         }
@@ -3709,22 +3706,30 @@ fn record_verify_assert_precondition_obligations(
 /// Whether any operation declares a postcondition. Postconditions are
 /// reached-completion obligations discharged before any verify/theorem route
 /// runs; routes without that check (scenes, SyGuS) must fail closed.
-/// Whether any defined operation states a caller contract (`requires`).
-pub(super) fn operation_caller_contracts_present(ir: &IRProgram) -> bool {
-    ir.entities
+/// Whether an operation the scene can reach (its events and their callees,
+/// transitively) states `requires` or `ensures`.
+pub(super) fn scene_reaches_operation_contracts(
+    ir: &IRProgram,
+    scene: &crate::ir::types::IRScene,
+) -> bool {
+    scene_operations(ir, scene)
         .iter()
-        .flat_map(|entity| &entity.transitions)
-        .any(|transition| !transition.preconditions.is_empty())
-        || ir.systems.iter().any(|system| {
-            system
-                .actions
-                .iter()
-                .any(|action| !action.preconditions.is_empty())
-                || system
-                    .commands
-                    .iter()
-                    .any(|command| !command.preconditions.is_empty())
-        })
+        .any(|operation| ir.operation_has_contract(operation))
+}
+
+/// The operations a scene can run: its events and their callees.
+pub(super) fn scene_operations(
+    ir: &IRProgram,
+    scene: &crate::ir::types::IRScene,
+) -> std::collections::BTreeSet<crate::ir::types::OperationKey> {
+    ir.reachable_operations(scene.events.iter().map(|event| {
+        let system = scene
+            .system_aliases
+            .get(&event.system)
+            .cloned()
+            .unwrap_or_else(|| event.system.clone());
+        (system, event.event.clone())
+    }))
 }
 
 pub(super) fn operation_postconditions_present(ir: &IRProgram) -> bool {

@@ -830,7 +830,8 @@ pub(super) fn check_scene_block(
     config: &VerifyConfig,
     deadline: Option<Instant>,
 ) -> VerificationResult {
-    if let Err(reason) = ir.require_atomic_operations() {
+    // A scene runs only its events and their callees.
+    if let Err(reason) = ir.require_atomic_operations_for(&super::scene_operations(ir, scene)) {
         return *scene_encoding_error(scene, reason, scene.span);
     }
     if let Some(result) = unsupported_activation_routing(ir, scene) {

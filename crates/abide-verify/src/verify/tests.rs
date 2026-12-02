@@ -33788,8 +33788,43 @@ fn caller_contracts_are_detected_on_every_operation_kind() {
             ),
         )
     };
-    for item in ["entity", "action", "command"] {
-        assert!(operation_caller_contracts_present(&program(item)), "{item}");
+    let keys = [
+        ("entity", ("entity Cell", "bump")),
+        ("action", ("S", "step")),
+        ("command", ("S", "tick")),
+    ];
+    for (item, _) in keys {
+        let ir = program(item);
+        for (owner, (system, name)) in keys {
+            let key = (system.to_owned(), name.to_owned());
+            assert_eq!(
+                ir.operation_has_contract(&key),
+                owner == item,
+                "{item}: {key:?}"
+            );
+        }
     }
-    assert!(!operation_caller_contracts_present(&program("none")));
+}
+
+#[test]
+fn scenes_reach_contracts_only_through_their_events_and_callees() {
+    let ir = lower_source_file(
+        "routing.ab",
+        "entity Cell { n: int = 0; action bump() requires n >= 0 = { n' = n + 1; } }
+system Inner { n: int = 0; command pay() requires n >= 0 = { n' = n + 1; } }
+system Cells(cells: Store<Cell>) { command touch() = { choose c: Cell where true { c.bump(); } } }
+system Outer { command go() = { Inner::pay(); } command idle() = { } }
+system Other { command unrelated() ensures true = { } }
+scene direct { given { let i = Inner {}; } when { i.pay(); } then { assert true; } }
+scene transitive { given { let o = Outer {}; } when { o.go(); } then { assert true; } }
+scene plain { given { let o = Outer {}; } when { o.idle(); } then { assert true; } }
+scene applied { given { store cells: Cell[1]; let s = Cells { cells: cells }; } when { s.touch(); } then { assert true; } }
+",
+    );
+    let scene = |name: &str| ir.scenes.iter().find(|s| s.name == name).unwrap();
+    assert!(scene_reaches_operation_contracts(&ir, scene("direct")));
+    assert!(scene_reaches_operation_contracts(&ir, scene("transitive")));
+    assert!(scene_reaches_operation_contracts(&ir, scene("applied")));
+    // `Other::unrelated` states a contract but `idle` never reaches it.
+    assert!(!scene_reaches_operation_contracts(&ir, scene("plain")));
 }
