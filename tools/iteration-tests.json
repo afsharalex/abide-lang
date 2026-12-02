@@ -1046,6 +1046,21 @@
       "binary": "abide-verify",
       "name": "verify::explicit::process::tests::an_atomic_entity_application_checks_its_contract_on_the_selected_receiver",
       "purpose": "Entity application: receiver-field requires per receiver, domain before partial requires, requires before when"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "aliased_entity_refs_cannot_satisfy_distinctness_via_a_caller_value",
+      "purpose": "Aliased action references fail a distinctness precondition under either caller parameter name"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "aliased_entity_refs_keep_their_identity_under_a_caller_value_rename",
+      "purpose": "Aliased action references satisfy equality and commit the exact receiver update under either caller parameter name"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::entity_action_validation_cannot_borrow_an_unbound_caller_value",
+      "purpose": "A receiver field validates and a caller-only value in the action guard is refused"
     }
   ]
 }

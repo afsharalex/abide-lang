@@ -1932,3 +1932,38 @@ fn a_callee_reads_its_own_reference_formal() {
     scoped_fault(&ir, "take_bad", "Cell::take");
     scoped_fault(&ir, "take_bad_renamed", "Cell::take_renamed");
 }
+
+/// Both reference formals receive Source#0. An unused caller integer named
+/// like a formal must not change the identity comparison in the action.
+fn alias_contract_program(comparison: &str, caller_parameter: &str) -> abide::ir::types::IRProgram {
+    program(&format!(
+        r"
+entity Source {{ value: int = 5; }}
+entity Cell {{
+  value: int = 0;
+  action mark[peer: Source, second: Source]() requires peer {comparison} second = {{ value' = 9; }}
+}}
+system Counter(cells: Store<Cell>, sources: Store<Source>) {{
+  command outer({caller_parameter}: int) = {{
+    create Cell in cells {{ value = 0; }}
+    create Source in sources {{ value = 5; }}
+    choose c: Cell where true {{ choose s: Source where true {{ c.mark[s, s](); }} }}
+  }}
+  command run() = {{ Counter::outer(7); }}
+}}"
+    ))
+}
+
+#[test]
+fn aliased_entity_refs_cannot_satisfy_distinctness_via_a_caller_value() {
+    for name in ["unused", "peer"] {
+        scoped_fault(&alias_contract_program("!=", name), "run", "Cell::mark");
+    }
+}
+
+#[test]
+fn aliased_entity_refs_keep_their_identity_under_a_caller_value_rename() {
+    for name in ["unused", "peer"] {
+        scoped_completion(&alias_contract_program("==", name), "run", 9, 5);
+    }
+}

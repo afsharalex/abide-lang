@@ -348,18 +348,19 @@ fn field_types_with_params(
     out
 }
 
-fn field_types_with_params_and_fields(
-    base: &HashMap<String, IRType>,
+fn entity_action_value_types(
     params: &[IRTransParam],
     fields: &[IRField],
 ) -> HashMap<String, IRType> {
-    let mut out = field_types_with_params(base, params);
-    out.extend(
-        fields
-            .iter()
-            .map(|field| (field.name.clone(), field.ty.clone())),
-    );
-    out
+    params
+        .iter()
+        .map(|param| (param.name.clone(), param.ty.clone()))
+        .chain(
+            fields
+                .iter()
+                .map(|field| (field.name.clone(), field.ty.clone())),
+        )
+        .collect()
 }
 
 fn infer_fieldless_enum_return_type(expr: Option<&IRExpr>, vctx: &VerifyContext) -> Option<IRType> {
@@ -4103,11 +4104,9 @@ fn validate_action(
                     spec.name
                 ));
             };
-            let mut transition_value_locals = value_locals.clone();
-            transition_value_locals.extend(trans.params.iter().map(|param| param.name.clone()));
-            transition_value_locals.extend(spec.fields.iter().map(|field| field.name.clone()));
-            let transition_field_types =
-                field_types_with_params_and_fields(system_field_types, &trans.params, &spec.fields);
+            let transition_field_types = entity_action_value_types(&trans.params, &spec.fields);
+            let transition_value_locals: HashSet<_> =
+                transition_field_types.keys().cloned().collect();
             if args.len() != trans.params.len() || refs.len() != trans.refs.len() {
                 return Err("unsupported apply in explicit-state fragment".to_owned());
             }
@@ -5314,7 +5313,6 @@ fn execute_action(
                         })
                         .collect::<Result<HashMap<_, _>, _>>()?;
                     let transition_locals = transition_value_locals(
-                        value_locals,
                         state.entity_slots[binding.entity_index][binding.slot]
                             .values
                             .as_slice(),
@@ -6004,13 +6002,11 @@ fn fsm_updates_are_allowed(
 }
 
 fn transition_value_locals(
-    value_locals: &HashMap<String, ExplicitValue>,
     slot_values: &[ExplicitValue],
     spec: &ExplicitEntitySpec<'_>,
     transition_args: &HashMap<String, ExplicitValue>,
 ) -> HashMap<String, ExplicitValue> {
-    let mut locals = value_locals.clone();
-    locals.extend(transition_args.clone());
+    let mut locals = transition_args.clone();
     for (field, value) in spec.fields.iter().zip(slot_values.iter()) {
         locals.insert(field.name.clone(), value.clone());
     }

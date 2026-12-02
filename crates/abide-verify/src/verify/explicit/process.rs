@@ -2502,6 +2502,52 @@ mod tests {
     }
 
     #[test]
+    fn entity_action_validation_cannot_borrow_an_unbound_caller_value() {
+        let ir = lower(
+            "entity Cell { permitted: bool = true;
+            action mark() when permitted = { permitted' = false; } }
+            system Counter(cells: Store<Cell>) { command run(caller_only: bool) = {
+            choose c: Cell where true { c.mark(); } } }",
+        );
+        let (mut model, _) = process_model_with_capacity(&ir, 1).unwrap();
+        let validate = |model: &ExplicitModel<'_>| {
+            let action = model.step_by_key("Counter", "run").unwrap();
+            validate_actions(
+                &action.step.body,
+                &ExplicitValidationCtx {
+                    current_system: "Counter",
+                    system_fields: &model.system_field_indices,
+                    entity_specs: &model.entity_specs,
+                    steps: &model.steps,
+                    step_indices: &model.step_indices,
+                },
+                ExplicitValidationScope {
+                    system_field_types: &HashMap::from([("caller_only".into(), IRType::Bool)]),
+                    value_locals: &HashSet::from(["caller_only".into()]),
+                    slot_locals: &HashMap::new(),
+                },
+                &mut HashSet::new(),
+            )
+        };
+        validate(&model).expect("the receiver field is bound");
+        // Substitute a caller-only name into the guard to test the IR validator.
+        model.entity_specs[0]
+            .transitions
+            .get_mut("mark")
+            .unwrap()
+            .to_mut()
+            .guard = IRExpr::Var {
+            name: "caller_only".into(),
+            ty: IRType::Bool,
+            span: None,
+        };
+        assert_eq!(
+            validate(&model).unwrap_err(),
+            "unsupported transition guard in explicit-state fragment"
+        );
+    }
+
+    #[test]
     fn caller_arguments_read_caller_bindings_and_the_callee_reads_its_formals() {
         let ir = lower("entity Source { value: int = 0; } \
             entity Cell { value: int = 0; \
