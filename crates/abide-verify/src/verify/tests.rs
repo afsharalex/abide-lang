@@ -33761,3 +33761,35 @@ verify safety {{
             "duplicated valid executable domains must share solver work: one={single_queries}, repeated={repeated_queries}");
     }
 }
+
+#[test]
+fn caller_contracts_are_detected_on_every_operation_kind() {
+    let program = |item: &str| {
+        lower_source_file(
+            "contracts.ab",
+            &format!(
+                "entity Cell {{\n    n: int = 0;\n    {}\n}}\n\
+                 system S {{\n    n: int = 0;\n    {}\n    {}\n}}\n",
+                if item == "entity" {
+                    "action bump() requires n >= 0 = { n' = n + 1; }"
+                } else {
+                    "action bump() = { n' = n + 1; }"
+                },
+                if item == "action" {
+                    "action step() requires n >= 0 = { n' = n + 1; }"
+                } else {
+                    "action step() = { n' = n + 1; }"
+                },
+                if item == "command" {
+                    "command tick() requires n >= 0 = { n' = n + 1; }"
+                } else {
+                    "command tick() = { n' = n + 1; }"
+                },
+            ),
+        )
+    };
+    for item in ["entity", "action", "command"] {
+        assert!(operation_caller_contracts_present(&program(item)), "{item}");
+    }
+    assert!(!operation_caller_contracts_present(&program("none")));
+}

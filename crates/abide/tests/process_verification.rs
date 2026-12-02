@@ -1023,3 +1023,66 @@ fn qa_shows_each_boundary_of_an_interleavable_operation() {
     );
     assert!(!output.contains("structural summary"), "{output}");
 }
+
+// ── Slice 6: guard and contract roles in scenes over atomic definitions ──
+
+/// `closed` is disabled by its guard, `pay` has a caller contract, `bad`
+/// breaks its postcondition and `deposit` has no contract at all. The
+/// operations of `{mixed}` are atomic; the rest use `{body}`.
+fn roles(body: &str, mixed: &str) -> String {
+    let of = |name: &str| if mixed.contains(name) { "= {" } else { body };
+    format!(
+        "system Bank {{\n    a: int = 100;\n    b: int = 0;\n    \
+         command closed() when a > 1000 {} a' = a - 10; }}\n    \
+         command pay(full: bool) requires full when a >= 10 {} a' = a - 10; b' = b + 10; }}\n    \
+         command bad() ensures a' == a {} a' = a - 1; }}\n    \
+         command deposit() {} a' = a + 1; }}\n}}\n\
+         scene disabled {{ given {{ let k = Bank {{}}; }} when {{ k.closed(); }} then {{ assert true; }} }}\n\
+         scene invalid {{ given {{ let k = Bank {{}}; }} when {{ k.pay(false); }} then {{ assert true; }} }}\n\
+         scene broken {{ given {{ let k = Bank {{}}; }} when {{ k.bad(); }} then {{ assert true; }} }}\n\
+         scene paid {{ given {{ let k = Bank {{}}; }} when {{ k.pay(true); }} then {{ assert k.a == 90 and k.b == 10; }} }}\n\
+         scene deposited {{ given {{ let k = Bank {{}}; }} when {{ k.deposit(); }} then {{ assert k.a == 101; }} }}\n",
+        of("closed"),
+        of("pay"),
+        of("bad"),
+        of("deposit"),
+    )
+}
+
+#[test]
+fn scenes_distinguish_guard_and_contract_roles_for_every_definition() {
+    for solver in ["z3", "cvc5"] {
+        for (body, mixed) in [("= {", ""), ("{", ""), ("{", "pay deposit")] {
+            let report = verify(&roles(body, mixed), solver);
+            let case = format!("{solver} body `{body}` atomic [{mixed}]");
+            let disabled = result(&report, "disabled");
+            assert_eq!(disabled["kind"], "scene_fail", "{case}: {report}");
+            assert!(
+                reason(disabled).contains("never admitted"),
+                "{case}: {report}"
+            );
+            assert!(reason(disabled).contains("`when`"), "{case}: {report}");
+            for (name, contract, operation) in [
+                ("invalid", "precondition", "Bank::pay"),
+                ("broken", "postcondition", "Bank::bad"),
+            ] {
+                let fault = result(&report, name);
+                assert_eq!(fault["kind"], "scene_unknown", "{case} {name}: {report}");
+                assert_eq!(
+                    fault["category"], "contract_violation",
+                    "{case} {name}: {report}"
+                );
+                assert!(reason(fault).contains(contract), "{case} {name}: {report}");
+                assert!(reason(fault).contains(operation), "{case} {name}: {report}");
+            }
+            // A contract elsewhere in the program never hides a witness.
+            for name in ["paid", "deposited"] {
+                assert_eq!(
+                    result(&report, name)["kind"],
+                    "scene_pass",
+                    "{case} {name}: {report}"
+                );
+            }
+        }
+    }
+}

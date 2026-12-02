@@ -118,8 +118,8 @@ fn atomic_swap_preserves_its_common_prestate_and_negative_control() {
 
 #[test]
 fn operation_requires_never_silently_disables_a_bad_call() {
-    // Verification checks the caller obligation; scenes do not support caller
-    // contracts yet and must say so rather than pass (abide-69cg.6).
+    // Verification checks the caller obligation; a scene reports the invalid
+    // call as a contract fault, never as a disabled call or a pass.
     let (report, success) = verify("system S { done: bool = false; command go() requires false = { done' = true; } } verify never [depth: 2] { assume { let s = S {}; } assert always not done; } scene invocation { given { let s = S {}; } when { s.go(); } then { assert true; } }");
     assert!(!success, "{report}");
     let results = report["results"].as_array().unwrap();
@@ -133,8 +133,13 @@ fn operation_requires_never_silently_disables_a_bad_call() {
         "{report}"
     );
     let scene = results.iter().find(|r| r["name"] == "invocation").unwrap();
-    assert_ne!(scene["kind"], "scene_pass", "{report}");
-    assert!(scene.to_string().contains("caller contracts"), "{report}");
+    assert_eq!(scene["kind"], "scene_unknown", "{report}");
+    assert_eq!(scene["category"], "contract_violation", "{report}");
+    let reason = scene["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("precondition") && reason.contains("S::go"),
+        "{report}"
+    );
 }
 
 #[test]

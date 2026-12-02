@@ -162,8 +162,14 @@ naming the callee (`precondition of 'Wallet::pay' ...` or `argument domain of
 Account::credit ...`). Unbounded results need an unbounded proof of every
 obligation (local guards or proved invariants); otherwise at most `CHECKED`.
 There is no syntax yet for assuming contract-respecting environment inputs.
-Contracts on interface/extern signatures are rejected; scenes and `abide run`
-report operation caller contracts as unsupported. The
+Contracts on interface/extern signatures are rejected, and `abide run` reports
+operation caller contracts as unsupported. A scene over a program whose
+operations state `requires` or `ensures` runs on the process interpreter for
+atomic definitions too (an atomic body is one transition). It reports a false
+`when` as never admitted (no witness), and an invalid call or a broken
+postcondition as a `contract_violation` that names the operation. Such scenes
+have that route's limits: literal arguments, cardinality `one`, no entity
+givens, and only `->` and `||` orderings. The
 [caller-obligation regressions](../crates/abide/tests/operation_contracts.rs)
 cover valid wrappers, insufficient funds, negative amounts with false guards,
 strict roots, declined outcomes and a filter mutant on Z3 and CVC5.

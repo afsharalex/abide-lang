@@ -3021,20 +3021,17 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
         scene_block: &crate::ir::types::IRScene,
         config: &VerifyConfig,
     ) -> VerificationResult {
-        if self.processes {
+        // The symbolic scene encoding neither checks nor assumes operation
+        // contracts. The process interpreter executes every operation exactly
+        // (an atomic body is one transition) and checks `requires` and
+        // `ensures` at their own boundaries, so it distinguishes a disabled
+        // call from an invalid call and a broken postcondition.
+        if self.processes
+            || operation_postconditions_present(self.ir)
+            || operation_caller_contracts_present(self.ir)
+        {
             return explicit::process::verify::check_scene(self.ir, scene_block)
                 .with_source(scene_block.span, scene_block.file.clone());
-        }
-        if operation_postconditions_present(self.ir) {
-            return VerificationResult::SceneUnknown {
-                name: scene_block.name.clone(),
-                category: VerificationErrorCategory::Unsupported,
-                phase: VerificationPhase::Verification,
-                backend: "none".to_owned(),
-                reason: crate::messages::OPERATION_POSTCONDITION_UNCHECKED.to_owned(),
-                span: scene_block.span,
-                file: scene_block.file.clone(),
-            };
         }
         if !call_domains::needs_prefix_check(self.ir) {
             if let Some(result) = relational::try_check_scene_block_relational(self.ir, scene_block)
@@ -3712,6 +3709,24 @@ fn record_verify_assert_precondition_obligations(
 /// Whether any operation declares a postcondition. Postconditions are
 /// reached-completion obligations discharged before any verify/theorem route
 /// runs; routes without that check (scenes, SyGuS) must fail closed.
+/// Whether any defined operation states a caller contract (`requires`).
+pub(super) fn operation_caller_contracts_present(ir: &IRProgram) -> bool {
+    ir.entities
+        .iter()
+        .flat_map(|entity| &entity.transitions)
+        .any(|transition| !transition.preconditions.is_empty())
+        || ir.systems.iter().any(|system| {
+            system
+                .actions
+                .iter()
+                .any(|action| !action.preconditions.is_empty())
+                || system
+                    .commands
+                    .iter()
+                    .any(|command| !command.preconditions.is_empty())
+        })
+}
+
 pub(super) fn operation_postconditions_present(ir: &IRProgram) -> bool {
     ir.entities
         .iter()
