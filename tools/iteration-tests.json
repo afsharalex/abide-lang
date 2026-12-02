@@ -1166,6 +1166,31 @@
       "binary": "abide-syntax",
       "name": "parse::tests::verify_assume_parses_process_fairness_targets",
       "purpose": "fair admit / strong fair continue parse as process fairness; admit as a leading path segment stays an ordinary path"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "scenes_take_boolean_literal_arguments_and_system_queries_on_both_routes",
+      "purpose": "Boolean scene arguments, bare system fields and alias query calls witness on atomic and process routes; a wrong query value fails"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "process_scenes_sequence_or_interleave_several_invocations",
+      "purpose": "-> admits after completion, || overlaps admissions (overdraft witness only for the process body), textual order is sequence; witness replays"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "unsupported_process_scene_forms_stay_unknown",
+      "purpose": "Same-step and non-one cardinality process scenes are unsupported scene_unknown"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::scene_search_orders_events_and_lets_unordered_ones_overlap",
+      "purpose": "Scene search predecessor sets and overlap; query calls inlined at lowering"
+    },
+    {
+      "binary": "abide-syntax",
+      "name": "parse::tests::invocation_boolean_arguments_are_expressions",
+      "purpose": "true/false/not start scene invocation arguments"
     }
   ]
 }

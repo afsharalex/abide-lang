@@ -1010,40 +1010,72 @@ pub(crate) enum SceneSearch {
     /// No witness, and a run was cut by a scope or the alternative budget.
     Incomplete { reason: String },
     /// Every run was explored: none completes with the assertions true.
-    /// `completed` counts the complete runs; `admitted` is false when the
-    /// invocation never starts (a false `when`); `blocked` names a reached
-    /// boundary where the admitted invocation waits at a disabled call.
+    /// `completed` counts the complete runs; `never_admitted` lists events
+    /// that start in no run (a false `when`, or a predecessor that never
+    /// completes); `blocked` names a reached boundary where an admitted
+    /// invocation waits at a disabled call.
     Unwitnessed {
         completed: usize,
-        admitted: bool,
+        never_admitted: Vec<usize>,
         blocked: Option<String>,
     },
 }
 
+/// Search the runs of a scene's invocations until all of them complete.
+/// `after[i]` lists the events that must complete before event `i` is
+/// admitted (`a -> b`); unrelated events interleave freely (`a || b`). No
+/// other invocation runs. A run witnesses the scene when every event has
+/// completed and `assertions` hold. Configurations are identified by their
+/// key together with each event's status and frames, so a run repeated in
+/// another order is explored once.
 pub(crate) fn find_scene_run(
     ir: &IRProgram,
-    root: &ProcessRoot,
+    events: &[ProcessRoot],
+    after: &[Vec<usize>],
     config: &ProcessExecutionConfig,
     max_alternatives: usize,
     assertions: &[IRExpr],
 ) -> Result<SceneSearch, ProcessExecutionError> {
     let (model, state) = process_model_with_capacity(ir, config.slots_per_entity)
         .map_err(|message| DecisionError::from(message).into_execution(None, None))?;
-    root_invocation(&model, &root.system, &root.command, &root.args)
-        .map_err(|error| error.into_execution(None, Some(root_step(root, 0))))?;
+    for event in events {
+        root_invocation(&model, &event.system, &event.command, &event.args)
+            .map_err(|error| error.into_execution(None, Some(root_step(event, 0))))?;
+    }
     let footprints = footprint::infer(&model);
     let properties = StateProperties::new(&model, assertions);
+    let initial = Configuration::initial(&model, state, config);
     let mut stack = vec![(
-        Configuration::initial(&model, state, config),
+        initial,
         Vec::<ProcessScheduleStep>::new(),
+        vec![None::<usize>; events.len()],
     )];
+    let mut seen = HashSet::new();
     let mut fault = None;
     let mut incomplete = None;
     let mut completed = 0;
-    let mut admitted = false;
+    let mut admitted = vec![false; events.len()];
     let mut blocked = None;
-    while let Some((configuration, schedule)) = stack.pop() {
-        if configuration.trace.completed.contains(&0) {
+    while let Some((configuration, schedule, handles)) = stack.pop() {
+        let finished = |handle: &Option<usize>| {
+            handle.is_some_and(|handle| configuration.trace.completed.contains(&handle))
+        };
+        let status: Vec<String> = handles
+            .iter()
+            .map(|handle| match handle {
+                None => "-".to_owned(),
+                Some(_) if finished(handle) => "done".to_owned(),
+                Some(handle) => configuration.stacks[handle]
+                    .iter()
+                    .map(Frame::key)
+                    .collect::<Vec<_>>()
+                    .join(">"),
+            })
+            .collect();
+        if !seen.insert((configuration.key(), status)) {
+            continue;
+        }
+        if handles.iter().all(finished) {
             completed += 1;
             let holds = properties.holds(&configuration.state).map_err(|error| {
                 error.into_execution(Some(Box::new(configuration.trace.clone())), None)
@@ -1056,70 +1088,100 @@ pub(crate) fn find_scene_run(
             }
             continue;
         }
-        let decision = if schedule.is_empty() {
-            root_step(root, 0)
-        } else {
-            ProcessScheduleStep::Resume {
-                invocation: 0,
-                alternative: 0,
+        let mut decisions = Vec::new();
+        for (index, handle) in handles.iter().enumerate() {
+            match handle {
+                None if after[index]
+                    .iter()
+                    .all(|before| finished(&handles[*before])) =>
+                {
+                    decisions.push((index, root_step(&events[index], 0)));
+                }
+                Some(invocation) if !finished(handle) => decisions.push((
+                    index,
+                    ProcessScheduleStep::Resume {
+                        invocation: *invocation,
+                        alternative: 0,
+                    },
+                )),
+                _ => {}
             }
-        };
+        }
         let mut successors = Vec::new();
-        for alternative in 0..=max_alternatives {
-            let request = decision.with_alternative(alternative);
-            let mut successor = configuration.clone();
-            let applied = apply_decision(
-                &model,
-                &footprints,
-                &mut successor,
-                schedule.len(),
-                &request,
-                config,
-            );
-            let mut extended = schedule.clone();
-            extended.push(request.clone());
-            match applied {
-                Ok(()) if alternative == max_alternatives => {
-                    incomplete.get_or_insert_with(|| {
-                        format!("a decision has more than {max_alternatives} alternatives")
-                    });
-                    break;
-                }
-                Ok(()) => {
-                    admitted = true;
-                    successors.push((successor, extended));
-                }
-                Err(error) => match error.kind {
-                    ProcessErrorKind::NoTransition(_) => {
-                        if alternative == 0 && !schedule.is_empty() {
-                            blocked.get_or_insert(error.message);
-                        }
-                        break;
-                    }
-                    ProcessErrorKind::ScopeLimit(limit) => {
+        for (index, decision) in decisions {
+            let starting = matches!(decision, ProcessScheduleStep::Start { .. });
+            for alternative in 0..=max_alternatives {
+                let request = decision.with_alternative(alternative);
+                let mut successor = configuration.clone();
+                let applied = apply_decision(
+                    &model,
+                    &footprints,
+                    &mut successor,
+                    schedule.len(),
+                    &request,
+                    config,
+                );
+                let mut extended = schedule.clone();
+                extended.push(request.clone());
+                match applied {
+                    Ok(()) if alternative == max_alternatives => {
                         incomplete.get_or_insert_with(|| {
-                            format!("a run reached the {limit:?} scope before completing")
+                            format!("a decision has more than {max_alternatives} alternatives")
                         });
                         break;
                     }
-                    ProcessErrorKind::Fault(_) => {
-                        if fault.is_none() {
-                            fault = Some((
-                                extended,
-                                error
-                                    .into_execution(Some(Box::new(successor.trace)), Some(request)),
-                            ));
+                    Ok(()) => {
+                        let mut next = handles.clone();
+                        if starting {
+                            admitted[index] = true;
+                            let id = successor
+                                .trace
+                                .invocations
+                                .iter()
+                                .rev()
+                                .find(|invocation| invocation.parent.is_none())
+                                .map(|invocation| invocation.id)
+                                .ok_or_else(|| {
+                                    DecisionError::from("an admission recorded no invocation")
+                                        .into_execution(None, Some(request.clone()))
+                                })?;
+                            next[index] = Some(id);
                         }
+                        successors.push((successor, extended, next));
                     }
-                    ProcessErrorKind::Input | ProcessErrorKind::Unsupported => {
-                        return Err(
-                            error.into_execution(Some(Box::new(successor.trace)), Some(request))
-                        );
-                    }
-                },
+                    Err(error) => match error.kind {
+                        ProcessErrorKind::NoTransition(_) => {
+                            if alternative == 0 && !starting {
+                                blocked.get_or_insert(error.message);
+                            }
+                            break;
+                        }
+                        ProcessErrorKind::ScopeLimit(limit) => {
+                            incomplete.get_or_insert_with(|| {
+                                format!("a run reached the {limit:?} scope before completing")
+                            });
+                            break;
+                        }
+                        ProcessErrorKind::Fault(_) => {
+                            if fault.is_none() {
+                                fault = Some((
+                                    extended,
+                                    error.into_execution(
+                                        Some(Box::new(successor.trace)),
+                                        Some(request),
+                                    ),
+                                ));
+                            }
+                        }
+                        ProcessErrorKind::Input | ProcessErrorKind::Unsupported => {
+                            return Err(error
+                                .into_execution(Some(Box::new(successor.trace)), Some(request)));
+                        }
+                    },
+                }
             }
         }
-        // Depth-first in alternative order.
+        // Depth-first in decision and alternative order.
         stack.extend(successors.into_iter().rev());
     }
     Ok(if let Some((schedule, error)) = fault {
@@ -1129,7 +1191,7 @@ pub(crate) fn find_scene_run(
     } else {
         SceneSearch::Unwitnessed {
             completed,
-            admitted,
+            never_admitted: (0..events.len()).filter(|&i| !admitted[i]).collect(),
             blocked,
         }
     })
@@ -3653,21 +3715,22 @@ mod tests {
         let blocked_ir = lower(GATED);
         let Ok(SceneSearch::Unwitnessed {
             completed: 0,
-            admitted: true,
+            never_admitted,
             blocked: Some(reason),
-        }) = find_scene_run(&blocked_ir, &go_root(), &config, 8, &[])
+        }) = find_scene_run(&blocked_ir, &[go_root()], &[vec![]], &config, 8, &[])
         else {
             panic!("the admitted invocation must block at Inner::pass");
         };
         assert!(reason.contains("Inner::pass"));
+        assert!(never_admitted.is_empty());
         let never = lower(&GATED.replace("started: bool = false", "started: bool = true"));
         assert!(matches!(
-            find_scene_run(&never, &go_root(), &config, 8, &[]),
+            find_scene_run(&never, &[go_root()], &[vec![]], &config, 8, &[]),
             Ok(SceneSearch::Unwitnessed {
                 completed: 0,
-                admitted: false,
+                ref never_admitted,
                 blocked: None,
-            })
+            }) if never_admitted == &[0]
         ));
     }
 
@@ -3795,5 +3858,63 @@ mod tests {
             job_liveness_with("{ done' = true; }", 1, &[(Admit, false)]),
             Outcome::Checked { .. }
         ));
+    }
+
+    #[test]
+    fn scene_search_orders_events_and_lets_unordered_ones_overlap() {
+        let ir = lower(
+            "system Bank { a: int = 10; b: int = 0;
+               command transfer() when a >= 10 { a' = a - 10; b' = b + 10; }
+               query total() = a + b; }
+             scene s { given { let k = Bank {}; } when { k.transfer(); } then { assert k.total() == 0; } }",
+        );
+        let transfer = || ProcessRoot {
+            system: "Bank".into(),
+            command: "transfer".into(),
+            args: vec![],
+        };
+        let config = ProcessExecutionConfig {
+            slots_per_entity: 1,
+            max_boundaries: 64,
+            max_live_roots: 2,
+            max_call_depth: 64,
+        };
+        let overdrawn = [IRExpr::BinOp {
+            op: "OpEq".into(),
+            left: Box::new(IRExpr::Var {
+                name: "a".into(),
+                ty: IRType::Int,
+                span: None,
+            }),
+            right: Box::new(IRExpr::Lit {
+                ty: IRType::Int,
+                value: LitVal::Int { value: -10 },
+                span: None,
+            }),
+            ty: IRType::Bool,
+            span: None,
+        }];
+        let events = [transfer(), transfer()];
+        // In sequence the second admission sees the first debit: disabled.
+        assert!(matches!(
+            find_scene_run(&ir, &events, &[vec![], vec![0]], &config, 8, &overdrawn),
+            Ok(SceneSearch::Unwitnessed { completed: 0, ref never_admitted, .. })
+                if never_admitted == &[1]
+        ));
+        // Unordered, both are admitted before either debits.
+        let Ok(SceneSearch::Witness { trace, .. }) =
+            find_scene_run(&ir, &events, &[vec![], vec![]], &config, 8, &overdrawn)
+        else {
+            panic!("overlapping admissions must witness the overdraft");
+        };
+        assert_eq!(trace.completed.len(), 2);
+        // The scene's `k.total()` was inlined to the query body over the
+        // alias's fields; no field named `total` remains.
+        let assertion = format!("{:?}", ir.scenes[0].assertions[0]);
+        assert!(!assertion.contains("\"total\""), "{assertion}");
+        assert!(
+            assertion.contains("\"a\"") && assertion.contains("\"b\""),
+            "{assertion}"
+        );
     }
 }

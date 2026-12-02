@@ -5096,6 +5096,18 @@ fn invocation_integer_arguments_are_exact_expressions() {
     }
 }
 
+/// Boolean literals and negation are scene invocation arguments, as they are
+/// command call arguments (`c.run(true)` was rejected before).
+#[test]
+fn invocation_boolean_arguments_are_expressions() {
+    for text in ["true", "false", "not true"] {
+        let mut parser = Parser::new(lex::lex(text).unwrap());
+        let arg = parser.invoc_arg().expect("Boolean argument");
+        assert!(parser.at_end(), "{text}");
+        assert!(matches!(arg, InvocArg::Expr { .. }), "{text}: {arg:?}");
+    }
+}
+
 #[test]
 fn operation_process_category_is_explicit_in_ast() {
     let ast = super::parse_string("system Runner { command tick() {} }").unwrap();

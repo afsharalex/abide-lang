@@ -654,6 +654,16 @@ domain), separately from stuttering and other assumptions. `CHECKED` covers ever
 the stated entity capacity. A decision with more alternatives than the search
 explores is unprovable, never a pass.
 
+A scene may invoke several operations. `assume x -> y` admits `y` only after
+`x` has completed; `assume x || y` lets them interleave, so two transfers
+from an account holding 10 can both be admitted before either debits, which
+an atomic definition cannot do. Events without an ordering run in their
+textual order (`->`), as on the other routes. Same-step `&`, `|`, `^|` and
+other cardinalities are unsupported on this route. Scene arguments may be
+Boolean literals (`k.pay(true)`), and a scene assertion may read a system
+through its alias, including a parameterless query (`k.total()` stands for
+the query body over that system's fields) on every route.
+
 Liveness claims (`eventually P`, `always eventually P`,
 `always (P implies eventually Q)`) are checked over the same configurations.
 There is no default fairness, and a bare `fair X` on an interleavable
@@ -690,7 +700,8 @@ never `PROVED`.
 This route is still deliberately narrow. Root command parameters must be
 unrefined `bool` (other types are not enumerated), and fairness on a
 parameterized operation is unsupported (it would be per argument tuple);
-scenes take exactly one event with literal arguments and no entity givens.
+scene events take literal arguments and cardinality `one`, and scenes take no
+entity givens.
 Quantified and `eventually always` liveness patterns, store ranges,
 activations and initial constraints are reported as unsupported, as are
 `theorem` blocks and props over such programs. QA, the language server and

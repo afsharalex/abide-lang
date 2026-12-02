@@ -809,6 +809,67 @@ fn deadlock_result(
             }
 }
 
+/// Predecessor sets of a scene's events from its ordering: `a -> b` admits
+/// every event of `b` only after every event of `a` has completed; `a || b`
+/// leaves them free to interleave. Same-step `&` and the unordered and
+/// exclusive choices are not defined for processes here.
+fn scene_order(scene: &IRScene) -> Result<Vec<Vec<usize>>, String> {
+    fn events_of(
+        expr: &IRExpr,
+        vars: &BTreeMap<&str, usize>,
+        after: &mut Vec<Vec<usize>>,
+    ) -> Result<Vec<usize>, String> {
+        match expr {
+            IRExpr::Var { name, .. } => vars
+                .get(name.as_str())
+                .map(|index| vec![*index])
+                .ok_or_else(|| format!("scene ordering names `{name}`, which is not an event")),
+            IRExpr::BinOp {
+                op, left, right, ..
+            } if op == "OpSeq" || op == "OpConc" => {
+                let first = events_of(left, vars, after)?;
+                let second = events_of(right, vars, after)?;
+                if op == "OpSeq" {
+                    for event in &second {
+                        after[*event].extend(first.iter().copied());
+                    }
+                }
+                Ok(first.into_iter().chain(second).collect())
+            }
+            IRExpr::BinOp { op, .. } => Err(format!(
+                "scene ordering `{op}` is not yet supported on the process route (only `->` and `||`)"
+            )),
+            _ => Err("scene ordering other than `->` and `||` over events is not yet supported on the process route".into()),
+        }
+    }
+    let vars: BTreeMap<&str, usize> = scene
+        .events
+        .iter()
+        .enumerate()
+        .map(|(index, event)| (event.var.as_str(), index))
+        .collect();
+    let mut after = vec![Vec::new(); scene.events.len()];
+    match scene.ordering.as_slice() {
+        [] => {}
+        [ordering] => {
+            let mut mentioned = events_of(ordering, &vars, &mut after)?;
+            mentioned.sort_unstable();
+            if mentioned != (0..scene.events.len()).collect::<Vec<_>>() {
+                return Err(
+                    "a process scene ordering must mention every event exactly once".into(),
+                );
+            }
+        }
+        _ => {
+            return Err(
+                "several scene ordering constraints are not yet supported on the process route"
+                    .into(),
+            )
+        }
+    }
+    Ok(after)
+}
+
 /// `alias.field` of a scene system alias denotes that system's field.
 fn resolve_scene_aliases(expr: &IRExpr, aliases: &BTreeMap<String, String>) -> IRExpr {
     let mut expr = expr.clone();
@@ -885,49 +946,63 @@ pub(crate) fn check_scene(ir: &IRProgram, scene: &IRScene) -> VerificationResult
             "scene entity givens, constraints, activations and stores are not yet supported on the process route".into(),
         );
     }
-    let [event] = scene.events.as_slice() else {
-        return unsupported(
-            "scenes with other than exactly one event are not yet supported on the process route"
-                .into(),
-        );
-    };
-    if !scene.ordering.is_empty()
-        || !matches!(
+    if scene.events.is_empty() {
+        return unsupported("a scene without events is not checked on the process route".into());
+    }
+    let mut events = Vec::with_capacity(scene.events.len());
+    for event in &scene.events {
+        if !matches!(
             &event.cardinality,
             crate::ir::types::Cardinality::Named(named) if named == "one"
-        )
-    {
-        return unsupported(
-            "scene event ordering and cardinalities other than `one` are not yet supported on the process route".into(),
-        );
+        ) {
+            return unsupported(
+                "scene event cardinalities other than `one` are not yet supported on the process route".into(),
+            );
+        }
+        let Some(args) = event
+            .args
+            .iter()
+            .map(literal_argument)
+            .collect::<Option<Vec<_>>>()
+        else {
+            return unsupported(
+                "scene event arguments other than integer and Boolean literals are not yet supported on the process route".into(),
+            );
+        };
+        events.push(ProcessRoot {
+            system: event.system.clone(),
+            command: event.event.clone(),
+            args,
+        });
     }
-    let Some(args) = event
-        .args
-        .iter()
-        .map(literal_argument)
-        .collect::<Option<Vec<_>>>()
-    else {
-        return unsupported(
-            "scene event arguments other than integer and Boolean literals are not yet supported on the process route".into(),
-        );
+    let after = match scene_order(scene) {
+        Ok(after) => after,
+        Err(reason) => return unsupported(reason),
     };
     let assertions: Vec<IRExpr> = scene
         .assertions
         .iter()
         .map(|assertion| resolve_scene_aliases(assertion, &scene.system_aliases))
         .collect();
-    let root = ProcessRoot {
-        system: event.system.clone(),
-        command: event.event.clone(),
-        args,
-    };
     let config = ProcessExecutionConfig {
         slots_per_entity: 1,
         max_boundaries: SCENE_BOUNDARIES,
-        max_live_roots: 1,
+        max_live_roots: events.len(),
         max_call_depth: SCENE_BOUNDARIES,
     };
-    match find_scene_run(ir, &root, &config, MAX_ALTERNATIVES, &assertions) {
+    let label = |index: usize| {
+        let event = &events[index];
+        if events.len() == 1 {
+            format!("{}::{}", event.system, event.command)
+        } else {
+            format!(
+                "{}::{} (event `{}`)",
+                event.system, event.command, scene.events[index].var
+            )
+        }
+    };
+    let all = (0..events.len()).map(label).collect::<Vec<_>>().join(", ");
+    match find_scene_run(ir, &events, &after, &config, MAX_ALTERNATIVES, &assertions) {
         Err(error) => unsupported(error.message),
         Ok(SceneSearch::Witness { schedule, trace }) => {
             let replayed = replay_with_properties(ir, &schedule, &config, &assertions)
@@ -978,30 +1053,23 @@ pub(crate) fn check_scene(ir: &IRProgram, scene: &IRScene) -> VerificationResult
         Ok(SceneSearch::Incomplete { reason }) => unsupported(reason),
         Ok(SceneSearch::Unwitnessed {
             completed,
-            admitted,
+            never_admitted,
             blocked,
         }) => VerificationResult::SceneFail {
             name: name.to_owned(),
-            reason: if completed == 0 && !admitted {
+            reason: if let (0, Some(first)) = (completed, never_admitted.first()) {
                 format!(
-                    "{}::{} is never admitted: its `when` guard (or a guard its atomic body depends on) is false in the initial state",
-                    root.system, root.command
+                    "{} is never admitted: its `when` guard (or a guard its atomic body depends on) is false whenever its predecessors allow it to start",
+                    label(*first)
                 )
             } else if let (0, Some(blocked)) = (completed, &blocked) {
                 format!(
-                    "{}::{} is admitted but blocks before completing ({blocked}); a disabled call waits and the invocation never completes",
-                    root.system, root.command
+                    "{all}: an admitted invocation blocks before completing ({blocked}); a disabled call waits and the invocation never completes"
                 )
             } else if completed == 0 {
-                format!(
-                    "{}::{} is admitted but never completes",
-                    root.system, root.command
-                )
+                format!("{all}: the admitted invocations never all complete")
             } else {
-                format!(
-                    "none of the {completed} complete runs of {}::{} satisfies the scene assertions",
-                    root.system, root.command
-                )
+                format!("none of the {completed} complete runs of {all} satisfies the scene assertions")
             },
             span: scene.span,
             file: scene.file.clone(),

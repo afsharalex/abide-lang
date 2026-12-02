@@ -2538,6 +2538,9 @@ impl Parser {
             }
             Some(
                 Token::IntLit(_)
+                | Token::True
+                | Token::False
+                | Token::Not
                 | Token::Minus
                 | Token::LParen
                 | Token::Choose

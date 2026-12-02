@@ -167,7 +167,7 @@ fn lower_with_mode(er: &E::ElabResult, mode: CompileMode) -> (IRProgram, LowerDi
             .iter()
             .flat_map(|s| synthesize_proc_entities(s, a, &ctx)),
     );
-    let program = IRProgram {
+    let mut program = IRProgram {
         types: er.types.iter().map(|t| lower_type(t, &ctx)).collect(),
         constants: er.consts.iter().map(|c| lower_const(c, &ctx)).collect(),
         functions,
@@ -198,6 +198,9 @@ fn lower_with_mode(er: &E::ElabResult, mode: CompileMode) -> (IRProgram, LowerDi
         scenes: er.scenes.iter().map(|s| lower_scene(s, a, &ctx)).collect(),
     };
 
+    for scene in &mut program.scenes {
+        inline_scene_queries(scene, &program.systems);
+    }
     for (block, message) in program.fairness_target_errors() {
         let span = program
             .verifies
@@ -1588,6 +1591,102 @@ fn lower_scene(
         span: es.span,
         file: es.file.clone(),
     }
+}
+
+/// `alias.q()` in a scene assertion (lowered as a field access) where the
+/// alias's system declares no field `q` but a parameterless query `q` without
+/// preconditions denotes the query body, with the system's fields read
+/// through the alias. Bodies outside literals, fields and operators are left
+/// alone, so the verifier still rejects them rather than misreading them.
+fn inline_scene_queries(scene: &mut IRScene, systems: &[crate::ir::types::IRSystem]) {
+    let aliases = scene.system_aliases.clone();
+    for assertion in &mut scene.assertions {
+        inline_queries(assertion, &aliases, systems);
+    }
+}
+
+fn inline_queries(
+    expr: &mut IRExpr,
+    aliases: &std::collections::BTreeMap<String, String>,
+    systems: &[crate::ir::types::IRSystem],
+) {
+    if let IRExpr::Field {
+        expr: target,
+        field,
+        ..
+    } = expr
+    {
+        if let IRExpr::Var { name, .. } = target.as_ref() {
+            if let Some(system) = aliases
+                .get(name)
+                .and_then(|system| systems.iter().find(|s| s.name == *system))
+            {
+                let query = system
+                    .queries
+                    .iter()
+                    .find(|q| q.name == *field && q.params.is_empty() && q.requires.is_empty());
+                if let (false, Some(query)) =
+                    (system.fields.iter().any(|f| f.name == *field), query)
+                {
+                    if let Some(body) = through_alias(&query.body, target, system) {
+                        *expr = body;
+                    }
+                }
+                return;
+            }
+        }
+    }
+    match expr {
+        IRExpr::BinOp { left, right, .. } => {
+            inline_queries(left, aliases, systems);
+            inline_queries(right, aliases, systems);
+        }
+        IRExpr::UnOp { operand, .. } => inline_queries(operand, aliases, systems),
+        _ => {}
+    }
+}
+
+fn through_alias(
+    body: &IRExpr,
+    alias: &IRExpr,
+    system: &crate::ir::types::IRSystem,
+) -> Option<IRExpr> {
+    Some(match body {
+        IRExpr::Var { name, ty, span } if system.fields.iter().any(|f| f.name == *name) => {
+            IRExpr::Field {
+                expr: Box::new(alias.clone()),
+                field: name.clone(),
+                ty: ty.clone(),
+                span: *span,
+            }
+        }
+        IRExpr::Lit { .. } => body.clone(),
+        IRExpr::BinOp {
+            op,
+            left,
+            right,
+            ty,
+            span,
+        } => IRExpr::BinOp {
+            op: op.clone(),
+            left: Box::new(through_alias(left, alias, system)?),
+            right: Box::new(through_alias(right, alias, system)?),
+            ty: ty.clone(),
+            span: *span,
+        },
+        IRExpr::UnOp {
+            op,
+            operand,
+            ty,
+            span,
+        } => IRExpr::UnOp {
+            op: op.clone(),
+            operand: Box::new(through_alias(operand, alias, system)?),
+            ty: ty.clone(),
+            span: *span,
+        },
+        _ => return None,
+    })
 }
 
 fn lower_scene_textual_ordering(events: &[IRSceneEvent]) -> Option<IRExpr> {

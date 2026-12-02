@@ -808,3 +808,136 @@ fn verify_with_diagnostics(source: &str) -> (Value, String) {
     let diagnostics = report["diagnostics"].to_string();
     (report, diagnostics)
 }
+
+// ── Slice 4: scene arguments, system queries and several process events ──
+
+fn scene_source(body: &str, initial_a: i64, scenes: &str) -> String {
+    format!(
+        "system Bank {{\n    a: int = {initial_a};\n    b: int = 0;\n    \
+         command transfer() when a >= 10 {body} a' = a - 10; b' = b + 10; }}\n    \
+         command pay(full: bool) when a >= 10 {body} a' = a - 10; b' = b + 10; }}\n    \
+         query total() = a + b;\n}}\n{scenes}"
+    )
+}
+
+#[test]
+fn scenes_take_boolean_literal_arguments_and_system_queries_on_both_routes() {
+    let scenes = r"
+scene paid { given { let k = Bank {}; } when { k.pay(true); } then { assert k.a == 90; } }
+scene queried { given { let k = Bank {}; } when { k.transfer(); } then { assert k.total() == 100; } }
+scene misqueried { given { let k = Bank {}; } when { k.transfer(); } then { assert k.total() == 90; } }
+scene bare { given { let k = Bank {}; } when { k.transfer(); } then { assert a == 90 and b == 10; } }
+";
+    for solver in ["z3", "cvc5"] {
+        for body in ["{", "= {"] {
+            let report = verify(&scene_source(body, 100, scenes), solver);
+            for name in ["paid", "queried", "bare"] {
+                assert_eq!(
+                    result(&report, name)["kind"],
+                    "scene_pass",
+                    "{body} {name}: {report}"
+                );
+            }
+            assert_eq!(
+                result(&report, "misqueried")["kind"],
+                "scene_fail",
+                "{body}: {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn process_scenes_sequence_or_interleave_several_invocations() {
+    let scenes = r"
+scene in_turn { given { let k = Bank {}; } when { let x = k.transfer(); let y = k.transfer(); assume x -> y; } then { assert k.a == -10; } }
+scene together { given { let k = Bank {}; } when { let x = k.transfer(); let y = k.transfer(); assume x || y; } then { assert k.a == -10 and k.b == 20; } }
+scene textual { given { let k = Bank {}; } when { k.transfer(); k.transfer(); } then { assert k.a == -10; } }
+";
+    for solver in ["z3", "cvc5"] {
+        // With 10 in the account, both transfers complete only when the second
+        // is admitted before the first debits: that needs overlap.
+        let report = verify(&scene_source("{", 10, scenes), solver);
+        let together = result(&report, "together");
+        assert_eq!(together["kind"], "scene_pass", "{report}");
+        let steps = boundaries_any(behavior(together));
+        let completion0 = steps
+            .iter()
+            .position(|s| *s == ("completion".into(), Some(0)))
+            .unwrap();
+        let admission1 = steps
+            .iter()
+            .position(|s| *s == ("admission".into(), Some(1)))
+            .unwrap();
+        assert!(
+            admission1 < completion0,
+            "the second admission overlaps the first: {report}"
+        );
+        // In sequence the second transfer is never admitted.
+        for name in ["in_turn", "textual"] {
+            let fail = result(&report, name);
+            assert_eq!(fail["kind"], "scene_fail", "{name}: {report}");
+            assert!(reason(fail).contains("never admitted"), "{name}: {report}");
+        }
+        // Atomic definitions cannot overlap: the second is disabled.
+        let report = verify(&scene_source("= {", 10, scenes), solver);
+        assert_eq!(
+            result(&report, "together")["kind"],
+            "scene_fail",
+            "{report}"
+        );
+        // In sequence with enough money, the second admission follows the first
+        // completion and the witness replays.
+        let report = verify(
+            &scene_source("{", 100, &scenes.replace("-10", "80")),
+            solver,
+        );
+        let in_turn = result(&report, "in_turn");
+        assert_eq!(in_turn["kind"], "scene_pass", "{report}");
+        let steps = boundaries_any(behavior(in_turn));
+        let completion0 = steps
+            .iter()
+            .position(|s| *s == ("completion".into(), Some(0)))
+            .unwrap();
+        let admission1 = steps
+            .iter()
+            .position(|s| *s == ("admission".into(), Some(1)))
+            .unwrap();
+        assert!(completion0 < admission1, "{report}");
+        let ir = execution_ir(&scene_source("{", 100, ""));
+        let trace = execute_process_schedule(&ir, &reported_schedule(behavior(in_turn))).unwrap();
+        assert_eq!(trace.completed, vec![0, 1], "{report}");
+    }
+}
+
+#[test]
+fn unsupported_process_scene_forms_stay_unknown() {
+    let scenes = r"
+scene same { given { let k = Bank {}; } when { let x = k.transfer(); let y = k.transfer(); assume x & y; } then { assert true; } }
+scene maybe { given { let k = Bank {}; } when { let x = k.transfer(){lone}; } then { assert true; } }
+";
+    let report = verify(&scene_source("{", 100, scenes), "z3");
+    for name in ["same", "maybe"] {
+        let unknown = result(&report, name);
+        assert_eq!(unknown["kind"], "scene_unknown", "{name}: {report}");
+        assert_eq!(unknown["category"], "unsupported", "{name}: {report}");
+    }
+}
+
+/// `(step_name, invocation)` of every transition, for any operation.
+fn boundaries_any(behavior: &Value) -> Vec<(String, Option<i64>)> {
+    behavior["transitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|transition| {
+            (
+                transition["atomic_steps"][0]["step_name"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                observation(transition, "invocation"),
+            )
+        })
+        .collect()
+}
