@@ -242,14 +242,14 @@ fn validate_embedded_abide_block(
         env = elab::collect::collect(&parsed.program);
     }
 
-    let (result, elab_errors) = elab::elaborate_env(env);
+    let (result, elab_errors) = elab::elaborate_env_for_verification(env);
     let mut diagnostics = elab_errors
         .into_iter()
         .filter(|error| !matches!(error.severity, elab::error::Severity::Warning))
         .map(|error| map_embedded_diagnostic(error.to_diagnostic(), block, script_file))
         .collect::<Vec<_>>();
 
-    let (_ir_program, lower_diagnostics) = ir::lower(&result);
+    let (_ir_program, lower_diagnostics) = ir::lower::lower_for_verification(&result);
     diagnostics.extend(
         lower_diagnostics
             .diagnostics
@@ -272,7 +272,7 @@ fn build_base_env_from_paths<P: loader::SourceProvider>(
         env.module_name = None;
     }
 
-    let (_result, elab_errors) = elab::elaborate_env(env.clone());
+    let (_result, elab_errors) = elab::elaborate_env_for_verification(env.clone());
     if elab_errors
         .iter()
         .any(|error| !matches!(error.severity, elab::error::Severity::Warning))
@@ -473,7 +473,7 @@ fn build_flow_model_from_paths_with_provider<P: loader::SourceProvider>(
         env.module_name = None;
     }
 
-    let (result, elab_errors) = elab::elaborate_env(env);
+    let (result, elab_errors) = elab::elaborate_env_for_verification(env);
     let errors = elab_errors
         .iter()
         .filter(|error| !matches!(error.severity, elab::error::Severity::Warning))
@@ -483,7 +483,7 @@ fn build_flow_model_from_paths_with_provider<P: loader::SourceProvider>(
         return Err(errors);
     }
 
-    let (ir_program, lower_diagnostics) = ir::lower(&result);
+    let (ir_program, lower_diagnostics) = ir::lower::lower_for_verification(&result);
     if lower_diagnostics.has_errors() {
         return Err(lower_diagnostics
             .diagnostics

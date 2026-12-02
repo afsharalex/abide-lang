@@ -941,3 +941,85 @@ fn boundaries_any(behavior: &Value) -> Vec<(String, Option<i64>)> {
         })
         .collect()
 }
+
+// ── Slice 5: QA over interleavable operations ──
+
+fn qa(model: &str, script: &str) -> (bool, String) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("model.ab"), model).unwrap();
+    let path = dir.path().join("check.qa");
+    std::fs::write(&path, format!("load \"model.ab\"\n{script}")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("qa")
+        .arg(&path)
+        .output()
+        .unwrap();
+    (
+        output.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ),
+    )
+}
+
+/// The interleavable body writes Started then Done at separate boundaries;
+/// the atomic one moves from Queued to Done in one step.
+fn status_job(body: &str) -> String {
+    let writes = if body == "{" {
+        "status' = @Started; status' = @Done;"
+    } else {
+        "status' = @Done;"
+    };
+    format!(
+        "enum Status = Queued | Started | Done;\n\
+         system Job {{\n    status: Status = @Queued;\n    \
+         command run() when status == @Queued {body} {writes} }}\n}}\n\
+         entity Cell {{\n    status: Status = @Queued;\n    \
+         action advance() when status == @Queued {body} {writes} }}\n}}\n"
+    )
+}
+
+#[test]
+fn qa_shows_each_boundary_of_an_interleavable_operation() {
+    let script = "ask transitions from Job.status == @Queued\n\
+                  explain path Job.status @Queued -> @Done\n\
+                  assert reachable Job.status -> @Started\n\
+                  assert reachable Cell.status -> @Done\n\
+                  assert reachable Cell.status -> @Started\n";
+    let (success, output) = qa(&status_job("{"), script);
+    assert!(success, "{output}");
+    assert!(!output.contains("E006"), "{output}");
+    // One call is two boundary edges, never one atomic Queued -> Done edge.
+    assert!(
+        output.contains("@Queued -> run (interleavable, boundary 1/2) -> @Started"),
+        "{output}"
+    );
+    assert!(!output.contains("@Queued -> run -> @Done"), "{output}");
+    assert!(
+        output.contains("run (interleavable, boundary 2/2) -> @Done"),
+        "{output}"
+    );
+    assert!(output.contains("structural summary"), "{output}");
+    // The atomic definitions never expose Started.
+    let (success, output) = qa(
+        &status_job("= {"),
+        "assert reachable Job.status -> @Started\n",
+    );
+    assert!(!success, "{output}");
+    let (success, output) = qa(
+        &status_job("= {"),
+        "assert reachable Cell.status -> @Started\n",
+    );
+    assert!(!success, "{output}");
+    let (_, output) = qa(
+        &status_job("= {"),
+        "explain path Job.status @Queued -> @Done\n",
+    );
+    assert!(
+        output.contains("@Queued -> run -> @Done") || output.contains("run -> @Done"),
+        "{output}"
+    );
+    assert!(!output.contains("structural summary"), "{output}");
+}

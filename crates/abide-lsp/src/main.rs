@@ -4493,7 +4493,8 @@ status: TicketStatus = @Open;
     fn lsp_operation_syntax_reports_capabilities_and_missing_terminators() {
         for (source, expected) in [
             ("system S { value: int = 0; command tick() when value < 2 = { value' = value + 1; } }", None),
-            ("system S { command tick() {} }", Some("process")),
+            // Interleavable bodies are admitted: the editor sees the verified program.
+            ("system S { value: int = 0; command tick() when value < 2 { value' = value + 1; } }", None),
             ("system S { command tick() requires false = {} }", None),
             ("interface I { command tick() requires false; }", Some("caller contracts")),
             ("system S { value: int = 0 command tick() = {} }", Some("`;`")),

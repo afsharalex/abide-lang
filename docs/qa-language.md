@@ -244,6 +244,8 @@ QA is its own small language. Query statements (`ask`/`explain`/`assert`), load/
 
 Structural QA queries execute against a FlowModel — a precomputed graph of state transitions extracted from the IR. Bounded temporal assertions with explicit scopes use semantic verification and disclose the effective finite bounds in their result mode.
 
+**Interleavable operations are structural summaries.** An atomic operation (`= { ... }`) is one edge. An interleavable operation (a plain `{ ... }` body) is one edge per statement boundary that writes the field, labelled `run (interleavable, boundary k/n)`. The first boundary starts from the guard's state, and each later one from the operation's own previous write. A write QA cannot read is shown as `[unanalyzed write]` edges to every state. Other invocations may interleave between boundaries, and this graph does not model that, so `explain` paths through such edges carry a `structural summary` note. `abide verify` checks the exact interleavings.
+
 **`explain` over `why_not`.** One keyword for both positive and negative diagnostics. `explain reachable ...` tells you why something is reachable. `explain not reachable ...` tells you why not.
 
 **`--format json` for CI.** Machine-readable output for automated pipelines. Each result is a JSON object.

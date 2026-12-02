@@ -1131,7 +1131,7 @@ fn evaluate_temporal_query_semantic(
     let mut synthetic_env = env.clone();
     synthetic_env.verifies.push(verify);
 
-    let (result, elab_errors) = abide_sema::elab::elaborate_env(synthetic_env);
+    let (result, elab_errors) = abide_sema::elab::elaborate_env_for_verification(synthetic_env);
     let semantic_errors: Vec<String> = elab_errors
         .iter()
         .filter(|e| is_hard_elab_severity(&e.severity))
@@ -1145,7 +1145,7 @@ fn evaluate_temporal_query_semantic(
         ));
     }
 
-    let (ir_program, lower_diag) = ir::lower(&result);
+    let (ir_program, lower_diag) = ir::lower::lower_for_verification(&result);
     if lower_diag.has_errors() {
         let details = lower_diag
             .diagnostics
@@ -3546,13 +3546,13 @@ mod tests {
             "include load errors: {:?}",
             env.include_load_errors
         );
-        let (result, elab_errors) = abide_sema::elab::elaborate_env(env.clone());
+        let (result, elab_errors) = abide_sema::elab::elaborate_env_for_verification(env.clone());
         let hard_errors: Vec<_> = elab_errors
             .into_iter()
             .filter(|e| !matches!(e.severity, abide_sema::elab::error::Severity::Warning))
             .collect();
         assert!(hard_errors.is_empty(), "elab errors: {hard_errors:?}");
-        let (ir_program, _lower_diag) = ir::lower(&result);
+        let (ir_program, _lower_diag) = ir::lower::lower_for_verification(&result);
         if path.exists() {
             let _ = std::fs::remove_file(&path);
         }

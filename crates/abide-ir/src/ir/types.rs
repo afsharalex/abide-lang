@@ -1998,6 +1998,161 @@ pub struct IRTypeEntry {
     pub ty: IRType,
 }
 
+impl IRExpr {
+    /// Visit every direct subexpression.
+    pub fn for_each_child<'a>(&'a self, visit: &mut dyn FnMut(&'a IRExpr)) {
+        match self {
+            IRExpr::Lit { .. }
+            | IRExpr::Var { .. }
+            | IRExpr::Sorry { .. }
+            | IRExpr::Todo { .. } => {}
+            IRExpr::Ctor { args, .. } => args.iter().for_each(|(_, arg)| visit(arg)),
+            IRExpr::BinOp { left, right, .. }
+            | IRExpr::Until { left, right, .. }
+            | IRExpr::Since { left, right, .. } => {
+                visit(left);
+                visit(right);
+            }
+            IRExpr::UnOp { operand: e, .. }
+            | IRExpr::Lam { body: e, .. }
+            | IRExpr::Forall { body: e, .. }
+            | IRExpr::Exists { body: e, .. }
+            | IRExpr::One { body: e, .. }
+            | IRExpr::Lone { body: e, .. }
+            | IRExpr::Field { expr: e, .. }
+            | IRExpr::Prime { expr: e, .. }
+            | IRExpr::Always { body: e, .. }
+            | IRExpr::Eventually { body: e, .. }
+            | IRExpr::Historically { body: e, .. }
+            | IRExpr::Once { body: e, .. }
+            | IRExpr::Previously { body: e, .. }
+            | IRExpr::Card { expr: e, .. }
+            | IRExpr::Assert { expr: e, .. }
+            | IRExpr::Assume { expr: e, .. } => visit(e),
+            IRExpr::App { func, arg, .. } => {
+                visit(func);
+                visit(arg);
+            }
+            IRExpr::Let { bindings, body, .. } => {
+                bindings.iter().for_each(|binding| visit(&binding.expr));
+                visit(body);
+            }
+            IRExpr::Aggregate {
+                body, in_filter, ..
+            } => {
+                visit(body);
+                if let Some(filter) = in_filter {
+                    visit(filter);
+                }
+            }
+            IRExpr::Saw { args, .. } => args.iter().flatten().for_each(|arg| visit(arg)),
+            IRExpr::Match {
+                scrutinee, arms, ..
+            } => {
+                visit(scrutinee);
+                for arm in arms {
+                    if let Some(guard) = &arm.guard {
+                        visit(guard);
+                    }
+                    visit(&arm.body);
+                }
+            }
+            IRExpr::Choose { predicate, .. } => {
+                if let Some(predicate) = predicate {
+                    visit(predicate);
+                }
+            }
+            IRExpr::MapUpdate {
+                map, key, value, ..
+            } => {
+                visit(map);
+                visit(key);
+                visit(value);
+            }
+            IRExpr::Index { map, key, .. } => {
+                visit(map);
+                visit(key);
+            }
+            IRExpr::SetLit { elements, .. }
+            | IRExpr::SeqLit { elements, .. }
+            | IRExpr::Tuple { elements, .. }
+            | IRExpr::Block {
+                exprs: elements, ..
+            } => {
+                for element in elements {
+                    visit(element);
+                }
+            }
+            IRExpr::MapLit { entries, .. } => entries.iter().for_each(|(key, value)| {
+                visit(key);
+                visit(value);
+            }),
+            IRExpr::SetComp {
+                source,
+                filter,
+                projection,
+                ..
+            } => {
+                if let Some(source) = source {
+                    visit(source);
+                }
+                visit(filter);
+                if let Some(projection) = projection {
+                    visit(projection);
+                }
+            }
+            IRExpr::RelComp {
+                projection,
+                bindings,
+                filter,
+                ..
+            } => {
+                visit(projection);
+                for binding in bindings {
+                    if let Some(source) = &binding.source {
+                        visit(source);
+                    }
+                }
+                visit(filter);
+            }
+            IRExpr::VarDecl { init, rest, .. } => {
+                visit(init);
+                visit(rest);
+            }
+            IRExpr::While {
+                cond,
+                invariants,
+                decreases,
+                body,
+                ..
+            } => {
+                visit(cond);
+                for invariant in invariants {
+                    visit(invariant);
+                }
+                if let Some(dec) = decreases {
+                    for measure in &dec.measures {
+                        visit(measure);
+                    }
+                }
+                visit(body);
+            }
+            IRExpr::IfElse {
+                cond,
+                then_body,
+                else_body,
+                ..
+            } => {
+                visit(cond);
+                visit(then_body);
+                if let Some(other) = else_body {
+                    visit(other);
+                }
+            }
+        }
+    }
+}
+
 impl IRProgram {
     /// Check operation metadata before entering a route implementing only the
     /// established atomic fragment. This also protects direct IR consumers.

@@ -262,7 +262,9 @@ impl CompilerWorkspace {
 
                 let include_load_errors = env.include_load_errors.clone();
                 let had_include_errors = !include_load_errors.is_empty();
-                let (result, mut errors) = crate::elab::elaborate_env(env);
+                // Interleavable bodies are part of the language; editors and
+                // verification see the same admitted program.
+                let (result, mut errors) = crate::elab::elaborate_env_for_verification(env);
                 if had_include_errors {
                     errors.push(crate::elab::error::ElabError::new(
                         crate::elab::error::ErrorKind::UndefinedRef,
@@ -342,7 +344,8 @@ impl CompilerWorkspace {
         }
 
         let elaborated = self.elaborate(file_id)?;
-        let (ir_program, lower_diagnostics) = crate::ir::lower(&elaborated.result);
+        let (ir_program, lower_diagnostics) =
+            crate::ir::lower::lower_for_verification(&elaborated.result);
         let mut diagnostics = DiagnosticSink::new();
         diagnostics.extend(elaborated.diagnostics.iter().cloned());
         diagnostics.extend(lower_diagnostics.diagnostics.iter().cloned());

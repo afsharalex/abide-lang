@@ -274,7 +274,8 @@ a process reaching it keeps only its earlier committed steps. Header guards are
 not rechecked on subsequent body steps.
 
 Process contracts under interference are checked by the library-level
-`check_process_contracts` explorer, and by `verify` blocks as described below (not yet by QA).
+`check_process_contracts` explorer, and by `verify` blocks as described below.
+QA graphs show each boundary as its own edge but are structural summaries, not exact interleavings.
 Given candidate root invocations, it explores every interleaving of their
 admissions and boundaries and checks every contract the executor checks at its
 own boundary: argument domains, `requires`, result domains, two-state
@@ -704,8 +705,12 @@ scene events take literal arguments and cardinality `one`, and scenes take no
 entity givens.
 Quantified and `eventually always` liveness patterns, store ranges,
 activations and initial constraints are reported as unsupported, as are
-`theorem` blocks and props over such programs. QA, the language server and
-`abide run` still reject interleavable bodies. The
+`theorem` blocks and props over such programs. `abide run` still rejects
+interleavable bodies. Structural QA and the language server accept them: QA
+shows one edge per statement boundary and marks `explain` paths through them
+as a structural summary, and hover states whether an operation is atomic (one
+transition) or interleavable (separately scheduled admission, boundaries and
+completion). The
 [process verification acceptance](../crates/abide/tests/process_verification.rs)
 covers the four definitions on both solvers, the race, the domain fault,
 guard and contract roles, deadlock, fair and unfair completion, replay of

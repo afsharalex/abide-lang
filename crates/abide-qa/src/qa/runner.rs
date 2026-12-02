@@ -1676,7 +1676,7 @@ fn load_and_build_model(
     }
 
     let base_env = env.clone();
-    let (result, elab_errors) = crate::elab::elaborate_env(env);
+    let (result, elab_errors) = crate::elab::elaborate_env_for_verification(env);
 
     let has_errors = elab_errors
         .iter()
@@ -1690,7 +1690,7 @@ fn load_and_build_model(
         return Err(errors);
     }
 
-    let (ir_program, _lower_diag) = ir::lower(&result);
+    let (ir_program, _lower_diag) = ir::lower::lower_for_verification(&result);
     Ok((base_env, extract::extract(&ir_program)))
 }
 
@@ -1770,7 +1770,7 @@ fn rebuild_model(env: &crate::elab::env::Env) -> Result<FlowModel, Vec<String>> 
 }
 
 fn rebuild_ir_program(env: &crate::elab::env::Env) -> Result<ir::types::IRProgram, Vec<String>> {
-    let (result, elab_errors) = crate::elab::elaborate_env(env.clone());
+    let (result, elab_errors) = crate::elab::elaborate_env_for_verification(env.clone());
     let has_errors = elab_errors
         .iter()
         .any(|e| !matches!(e.severity, crate::elab::error::Severity::Warning));
@@ -1781,7 +1781,7 @@ fn rebuild_ir_program(env: &crate::elab::env::Env) -> Result<ir::types::IRProgra
             .map(|e| format!("{e}"))
             .collect());
     }
-    let (ir_program, _lower_diag) = ir::lower(&result);
+    let (ir_program, _lower_diag) = ir::lower::lower_for_verification(&result);
     Ok(ir_program)
 }
 

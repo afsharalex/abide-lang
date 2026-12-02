@@ -41,6 +41,15 @@ pub fn format_result(verb: Verb, result: &QueryResult) -> String {
         QueryResult::Path(steps) => {
             if steps.is_empty() {
                 "(no path)".to_owned()
+            } else if verb == Verb::Explain
+                && steps
+                    .iter()
+                    .any(|(action, _)| action.contains("(interleavable,"))
+            {
+                format!(
+                    "{}\nnote: structural summary. Interleavable operations appear once per statement boundary; other invocations may interleave between boundaries and are not modeled here. `abide verify` checks the exact interleavings.",
+                    format_path(steps)
+                )
             } else {
                 format_path(steps)
             }

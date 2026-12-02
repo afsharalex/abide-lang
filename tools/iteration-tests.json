@@ -1191,6 +1191,26 @@
       "binary": "abide-syntax",
       "name": "parse::tests::invocation_boolean_arguments_are_expressions",
       "purpose": "true/false/not start scene invocation arguments"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "qa_shows_each_boundary_of_an_interleavable_operation",
+      "purpose": "QA admits interleavable bodies: one edge per boundary, structural-summary note, atomic stays one edge"
+    },
+    {
+      "binary": "abide-qa",
+      "name": "qa::extract::tests::interleavable_operations_contribute_one_edge_per_boundary",
+      "purpose": "Boundary edges for system commands and entity actions"
+    },
+    {
+      "binary": "abide-qa",
+      "name": "qa::extract::tests::an_unanalyzed_process_write_reaches_every_state",
+      "purpose": "An unreadable process write is never dropped"
+    },
+    {
+      "binary": "abide",
+      "name": "ide::tests::hover_detail_states_whether_an_operation_is_atomic_or_interleavable",
+      "purpose": "Hover distinguishes atomic and interleavable operations; workspace admits process bodies"
     }
   ]
 }

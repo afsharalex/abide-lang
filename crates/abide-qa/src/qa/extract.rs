@@ -267,6 +267,16 @@ fn extract_entity_graphs(entity: &IREntity) -> Vec<StateGraph> {
 
         let mut transitions = Vec::new();
         for transition in &entity.transitions {
+            if let Some(statements) = &transition.process_body {
+                process_entity_edges(
+                    statements,
+                    &transition.guard,
+                    field,
+                    &transition.name,
+                    &mut transitions,
+                );
+                continue;
+            }
             // Check if this transition updates this field
             for update in &transition.updates {
                 if update.field == field.name {
@@ -312,6 +322,26 @@ fn extract_system_graphs(system: &IRSystem) -> Vec<StateGraph> {
 
         let mut transitions = Vec::new();
         for step in &system.actions {
+            if step.body_kind == abide_ir::ir::types::OperationBodyKind::Process {
+                let total = step.body.len();
+                let mut previous = extract_guard_state(&step.guard, &field.name, &field.ty);
+                for (index, statement) in step.body.iter().enumerate() {
+                    let mut edges = Vec::new();
+                    collect_system_field_transitions(
+                        std::slice::from_ref(statement),
+                        &step.guard,
+                        field,
+                        &boundary_label(&step.name, index + 1, total),
+                        &mut edges,
+                    );
+                    for mut edge in edges {
+                        edge.from.clone_from(&previous);
+                        previous = Some(edge.to.clone());
+                        transitions.push(edge);
+                    }
+                }
+                continue;
+            }
             collect_system_field_transitions(
                 &step.body,
                 &step.guard,
@@ -332,6 +362,61 @@ fn extract_system_graphs(system: &IRSystem) -> Vec<StateGraph> {
     }
 
     graphs
+}
+
+/// Label of the edge a process boundary contributes. An interleavable
+/// operation is never one edge: each statement boundary is its own step,
+/// and other invocations may interleave between them.
+fn boundary_label(action: &str, boundary: usize, total: usize) -> String {
+    format!("{action} (interleavable, boundary {boundary}/{total})")
+}
+
+/// Edges of an interleavable entity action: one per statement writing the
+/// field. The first starts from the guard state; a later write starts from
+/// the operation's own previous write (the structural summary does not model
+/// interference between boundaries). A write QA cannot read is recorded as
+/// an edge to every state, never dropped.
+fn process_entity_edges(
+    statements: &[IRExpr],
+    guard: &IRExpr,
+    field: &IRField,
+    action: &str,
+    out: &mut Vec<TransitionEdge>,
+) {
+    let total = statements.len();
+    let mut previous = extract_guard_state(guard, &field.name, &field.ty);
+    for (index, statement) in statements.iter().enumerate() {
+        let label = boundary_label(action, index + 1, total);
+        if let Some(to) = extract_system_field_update(statement, &field.name, &field.ty) {
+            out.push(TransitionEdge {
+                action: label,
+                from: previous.take(),
+                to: to.clone(),
+            });
+            previous = Some(to);
+        } else if writes_field(statement, &field.name) {
+            for state in finite_field_states(&field.ty).unwrap_or_default() {
+                out.push(TransitionEdge {
+                    action: format!("{label} [unanalyzed write]"),
+                    from: None,
+                    to: state,
+                });
+            }
+            previous = None;
+        }
+    }
+}
+
+/// Whether `expr` contains a primed read of `field` (a write QA may not parse).
+fn writes_field(expr: &IRExpr, field: &str) -> bool {
+    if let IRExpr::Prime { expr: target, .. } = expr {
+        if matches!(target.as_ref(), IRExpr::Var { name, .. } if name == field) {
+            return true;
+        }
+    }
+    let mut found = false;
+    expr.for_each_child(&mut |child| found = found || writes_field(child, field));
+    found
 }
 
 fn collect_system_field_transitions(
@@ -1870,6 +1955,90 @@ mod tests {
             }),
             "saw Commerce::ship(order, _)"
         );
+    }
+
+    fn model_of(source: &str) -> FlowModel {
+        let program = crate::parse::parse_string(source).expect("parse");
+        let env = crate::elab::collect::collect(&program);
+        let (result, errors) = crate::elab::elaborate_env_for_verification(env);
+        assert!(
+            errors
+                .iter()
+                .all(|e| matches!(e.severity, crate::elab::error::Severity::Warning)),
+            "{errors:?}"
+        );
+        let (ir, _) = crate::ir::lower::lower_for_verification(&result);
+        extract(&ir)
+    }
+
+    fn edges(model: &FlowModel, owner: &str) -> Vec<(String, Option<String>, String)> {
+        model.state_graphs[&(owner.to_owned(), "status".to_owned())]
+            .transitions
+            .iter()
+            .map(|e| (e.action.clone(), e.from.clone(), e.to.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn interleavable_operations_contribute_one_edge_per_boundary() {
+        let model = model_of(
+            "enum Status = Queued | Started | Done;
+system Job {
+    status: Status = @Queued;
+    command run() when status == @Queued { status' = @Started; status' = @Done; }
+    command skip() when status == @Queued = { status' = @Done; }
+}
+entity Cell {
+    status: Status = @Queued;
+    action advance() when status == @Queued { status' = @Started; status' = @Done; }
+}",
+        );
+        let some = |s: &str| Some(s.to_owned());
+        for (owner, name) in [("Job", "run"), ("Cell", "advance")] {
+            let found = edges(&model, owner);
+            assert!(
+                found.contains(&(
+                    format!("{name} (interleavable, boundary 1/2)"),
+                    some("Queued"),
+                    "Started".into()
+                )),
+                "{found:?}"
+            );
+            assert!(
+                found.contains(&(
+                    format!("{name} (interleavable, boundary 2/2)"),
+                    some("Started"),
+                    "Done".into()
+                )),
+                "{found:?}"
+            );
+            assert!(!found.iter().any(|(a, _, _)| a == name), "{found:?}");
+        }
+        // The atomic command stays one edge.
+        assert!(edges(&model, "Job").contains(&("skip".into(), some("Queued"), "Done".into())));
+    }
+
+    #[test]
+    fn an_unanalyzed_process_write_reaches_every_state() {
+        let model = model_of(
+            "enum Status = Queued | Started | Done;
+entity Cell {
+    status: Status = @Queued;
+    flag: bool = true;
+    action advance() when status == @Queued { status' = if flag { @Started } else { @Done }; }
+}",
+        );
+        let found = edges(&model, "Cell");
+        for state in ["Queued", "Started", "Done"] {
+            assert!(
+                found.contains(&(
+                    "advance (interleavable, boundary 1/1) [unanalyzed write]".into(),
+                    None,
+                    state.into()
+                )),
+                "{found:?}"
+            );
+        }
     }
 
     #[test]

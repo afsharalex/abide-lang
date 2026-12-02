@@ -1020,6 +1020,7 @@ impl SymbolCollector<'_> {
                         Some(&decl.name),
                         IdeVisibility::Public,
                     );
+                    self.note_category(action.body_kind);
                 }
                 EntityItem::Derived(derived) => {
                     self.symbol_with(
@@ -1112,6 +1113,9 @@ impl SymbolCollector<'_> {
                         Some(&decl.name),
                         IdeVisibility::Public,
                     );
+                    if let Some(body) = &command.body {
+                        self.note_category(body.body_kind);
+                    }
                 }
                 SystemItem::Action(action) => {
                     self.symbol_with(
@@ -1121,6 +1125,7 @@ impl SymbolCollector<'_> {
                         Some(&decl.name),
                         IdeVisibility::Public,
                     );
+                    self.note_category(action.body_kind);
                 }
                 SystemItem::Query(query) => {
                     self.symbol_with(
@@ -1232,6 +1237,14 @@ impl SymbolCollector<'_> {
         }
     }
 
+    /// Append the operation category to the symbol just collected.
+    fn note_category(&mut self, kind: crate::ast::OperationBodyKind) {
+        if let Some(symbol) = self.out.last_mut() {
+            symbol.detail.push('\n');
+            symbol.detail.push_str(category_note(kind));
+        }
+    }
+
     fn symbol_with(
         &mut self,
         span: Span,
@@ -1251,6 +1264,17 @@ impl SymbolCollector<'_> {
                 owner: owner.map(str::to_owned),
                 visibility,
             });
+        }
+    }
+}
+
+/// The operation category stated on hover: one transition, or separately
+/// scheduled admission, statement boundaries and completion.
+fn category_note(kind: crate::ast::OperationBodyKind) -> &'static str {
+    match kind {
+        crate::ast::OperationBodyKind::Atomic => "// atomic operation: one transition",
+        crate::ast::OperationBodyKind::Process => {
+            "// interleavable operation: admission, each statement boundary and completion are separate steps; other invocations may interleave between them"
         }
     }
 }
@@ -1569,6 +1593,40 @@ abide {
             AbideCursorContext::EntityBody {
                 name: Some("Order".to_owned())
             }
+        );
+    }
+
+    #[test]
+    fn hover_detail_states_whether_an_operation_is_atomic_or_interleavable() {
+        let mut workspace = CompilerWorkspace::with_root_dir("/tmp");
+        let root_id = workspace.set_file_source(
+            "spec.ab",
+            r"system Bank {
+    a: int = 100;
+    command transfer() when a >= 10 { a' = a - 10; }
+    command settle() = { a' = a; }
+}",
+        );
+        let index = build_workspace_index(&mut workspace).expect("index");
+        let detail = |name: &str| index.symbols_named(name)[0].detail.clone();
+        assert!(
+            detail("transfer").contains("interleavable operation"),
+            "{}",
+            detail("transfer")
+        );
+        assert!(detail("transfer").contains("separate steps"));
+        assert!(
+            detail("settle").contains("atomic operation"),
+            "{}",
+            detail("settle")
+        );
+        // Interleavable bodies are admitted: no "not yet supported" error.
+        let diagnostics = workspace.diagnostics(root_id).expect("diagnostics");
+        assert!(
+            diagnostics
+                .iter()
+                .all(|d| !d.message.contains("not yet supported")),
+            "{diagnostics:?}"
         );
     }
 
