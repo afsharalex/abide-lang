@@ -2967,6 +2967,17 @@ fn render_trusted_assumption(assumption: &verify::TrustedAssumption) -> String {
         verify::TrustedAssumption::FiniteEntityScope { entity, slots } => {
             format!("finite entity scope: {entity}={slots}")
         }
+        verify::TrustedAssumption::ProcessScope {
+            transition_depth,
+            live_roots,
+            call_depth,
+            entity_slots,
+            roots,
+            root_arguments,
+        } => format!(
+            "process scope: transition depth {transition_depth}, live roots ≤ {live_roots}, call depth ≤ {call_depth}, entity slots {entity_slots}, roots {}, {root_arguments}",
+            roots.join(", ")
+        ),
         verify::TrustedAssumption::FiniteStoreScope {
             store,
             entity,

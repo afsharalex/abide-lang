@@ -592,7 +592,10 @@ pub fn check_process_contracts(
         initial,
         &scope.roots,
         &config,
-        scope.max_alternatives,
+        Search {
+            max_alternatives: scope.max_alternatives,
+            deadlock: false,
+        },
         &mut |_| Ok(true),
     )?;
     Ok(match exploration {
@@ -632,7 +635,7 @@ pub fn check_process_contracts(
         Exploration::Fault { schedule, error } => {
             ProcessContractOutcome::Violation { schedule, error }
         }
-        Exploration::Observed { .. } => {
+        Exploration::Deadlocked { .. } | Exploration::Observed { .. } => {
             return Err(DecisionError::from(
                 "process contract exploration observed no state property",
             )
@@ -649,6 +652,16 @@ pub(crate) struct ProcessSafetyScope<'p> {
     pub max_alternatives: usize,
     /// State predicates over shared fields, checked at every configuration.
     pub properties: &'p [IRExpr],
+    /// Without stuttering, a configuration with no transition is a deadlock.
+    pub deadlock: bool,
+}
+
+/// A decision site with no transition in a deadlocked configuration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BlockedSite {
+    pub system: String,
+    pub command: String,
+    pub reason: String,
 }
 
 /// Outcome of checking state properties at every reached configuration,
@@ -665,6 +678,12 @@ pub(crate) enum ProcessSafetyOutcome {
     Fault {
         schedule: Vec<ProcessScheduleStep>,
         error: ProcessExecutionError,
+    },
+    /// Without stuttering, no decision of a reached configuration moves.
+    Deadlocked {
+        schedule: Vec<ProcessScheduleStep>,
+        trace: Box<ProcessTrace>,
+        blocked: Vec<BlockedSite>,
     },
     /// The configuration graph closed: the properties hold at every reached
     /// configuration within entity capacity and the disclosed scope limits.
@@ -712,7 +731,10 @@ pub(crate) fn check_process_safety(
         initial,
         &scope.roots,
         &scope.config,
-        scope.max_alternatives,
+        Search {
+            max_alternatives: scope.max_alternatives,
+            deadlock: scope.deadlock,
+        },
         &mut holds,
     )?;
     Ok(match exploration {
@@ -749,6 +771,15 @@ pub(crate) fn check_process_safety(
             scope_limits,
         },
         Exploration::Fault { schedule, error } => ProcessSafetyOutcome::Fault { schedule, error },
+        Exploration::Deadlocked {
+            schedule,
+            trace,
+            blocked,
+        } => ProcessSafetyOutcome::Deadlocked {
+            schedule,
+            trace,
+            blocked,
+        },
         Exploration::Observed { schedule, trace } => {
             ProcessSafetyOutcome::Violated { schedule, trace }
         }
@@ -843,6 +874,102 @@ pub(crate) fn replay_with_properties(
     Ok((configuration.trace, holds))
 }
 
+/// Re-execute a reported deadlock: the schedule must replay and every
+/// decision site of the reached configuration must have no transition.
+pub(crate) fn replay_deadlock(
+    ir: &IRProgram,
+    schedule: &[ProcessScheduleStep],
+    config: &ProcessExecutionConfig,
+    roots: &[ProcessRoot],
+) -> Result<(ProcessTrace, Vec<BlockedSite>), ProcessExecutionError> {
+    let (model, state) = process_model_with_capacity(ir, config.slots_per_entity)
+        .map_err(|message| DecisionError::from(message).into_execution(None, None))?;
+    let footprints = footprint::infer(&model);
+    let mut configuration = Configuration::initial(&model, state, config);
+    for (index, decision) in schedule.iter().enumerate() {
+        if let Err(error) = apply_decision(
+            &model,
+            &footprints,
+            &mut configuration,
+            index,
+            decision,
+            config,
+        ) {
+            return Err(
+                error.into_execution(Some(Box::new(configuration.trace)), Some(decision.clone()))
+            );
+        }
+    }
+    let blocked = deadlock_sites(
+        &model,
+        &footprints,
+        &configuration,
+        roots,
+        config,
+        schedule.len(),
+    )
+    .map_err(|message| {
+        DecisionError::from(message)
+            .into_execution(Some(Box::new(configuration.trace.clone())), None)
+    })?;
+    Ok((configuration.trace, blocked))
+}
+
+/// Every decision site of `configuration`, when none has a transition. Any
+/// site that moves, is cut by an analysis scope, faults or is unsupported
+/// is an error: such a configuration is not a deadlock.
+fn deadlock_sites(
+    model: &ExplicitModel<'_>,
+    footprints: &[Footprint],
+    configuration: &Configuration,
+    roots: &[ProcessRoot],
+    config: &ProcessExecutionConfig,
+    index: usize,
+) -> Result<Vec<BlockedSite>, String> {
+    let mut blocked = Vec::new();
+    for decision in decision_sites(configuration, roots) {
+        let mut probe = configuration.clone();
+        // Alternatives are ordered indices: an absent first one closes it.
+        let error = match apply_decision(model, footprints, &mut probe, index, &decision, config) {
+            Ok(()) => return Err("a decision site of the configuration moves".into()),
+            Err(error) => error,
+        };
+        if !matches!(error.kind, ProcessErrorKind::NoTransition(_)) {
+            return Err(format!(
+                "a decision site of the configuration is not disabled: {}",
+                error.message
+            ));
+        }
+        blocked.push(match &decision {
+            ProcessScheduleStep::Start {
+                system, command, ..
+            } => BlockedSite {
+                system: system.clone(),
+                command: command.clone(),
+                reason: format!("not admitted: {}", error.message),
+            },
+            ProcessScheduleStep::Resume { invocation, .. } => {
+                let root = configuration
+                    .trace
+                    .invocations
+                    .iter()
+                    .find(|candidate| candidate.id == *invocation)
+                    .ok_or("a live invocation has no record")?;
+                BlockedSite {
+                    system: root.system.clone(),
+                    command: root.command.clone(),
+                    reason: format!(
+                        "invocation {invocation} of {}::{} is blocked: {}",
+                        root.system, root.command, error.message
+                    ),
+                }
+            }
+            ProcessScheduleStep::Idle => continue,
+        });
+    }
+    Ok(blocked)
+}
+
 /// Compare two traces of the same schedule (states, invocations, events).
 pub(crate) fn same_process_trace(
     expected: &ProcessTrace,
@@ -868,8 +995,14 @@ pub(crate) enum SceneSearch {
     /// No witness, and a run was cut by a scope or the alternative budget.
     Incomplete { reason: String },
     /// Every run was explored: none completes with the assertions true.
-    /// `completed` counts the complete runs (0 when the call is disabled).
-    Unwitnessed { completed: usize },
+    /// `completed` counts the complete runs; `admitted` is false when the
+    /// invocation never starts (a false `when`); `blocked` names a reached
+    /// boundary where the admitted invocation waits at a disabled call.
+    Unwitnessed {
+        completed: usize,
+        admitted: bool,
+        blocked: Option<String>,
+    },
 }
 
 pub(crate) fn find_scene_run(
@@ -892,6 +1025,8 @@ pub(crate) fn find_scene_run(
     let mut fault = None;
     let mut incomplete = None;
     let mut completed = 0;
+    let mut admitted = false;
+    let mut blocked = None;
     while let Some((configuration, schedule)) = stack.pop() {
         if configuration.trace.completed.contains(&0) {
             completed += 1;
@@ -935,9 +1070,17 @@ pub(crate) fn find_scene_run(
                     });
                     break;
                 }
-                Ok(()) => successors.push((successor, extended)),
+                Ok(()) => {
+                    admitted = true;
+                    successors.push((successor, extended));
+                }
                 Err(error) => match error.kind {
-                    ProcessErrorKind::NoTransition(_) => break,
+                    ProcessErrorKind::NoTransition(_) => {
+                        if alternative == 0 && !schedule.is_empty() {
+                            blocked.get_or_insert(error.message);
+                        }
+                        break;
+                    }
                     ProcessErrorKind::ScopeLimit(limit) => {
                         incomplete.get_or_insert_with(|| {
                             format!("a run reached the {limit:?} scope before completing")
@@ -969,7 +1112,11 @@ pub(crate) fn find_scene_run(
     } else if let Some(reason) = incomplete {
         SceneSearch::Incomplete { reason }
     } else {
-        SceneSearch::Unwitnessed { completed }
+        SceneSearch::Unwitnessed {
+            completed,
+            admitted,
+            blocked,
+        }
     })
 }
 
@@ -994,12 +1141,30 @@ enum Exploration {
         schedule: Vec<ProcessScheduleStep>,
         error: ProcessExecutionError,
     },
+    /// Without stuttering, a reached configuration where no decision has a
+    /// transition and no scope blocked one. `blocked` explains every site.
+    Deadlocked {
+        schedule: Vec<ProcessScheduleStep>,
+        trace: Box<ProcessTrace>,
+        blocked: Vec<BlockedSite>,
+    },
     /// The observer rejected a reached configuration. `trace` is that
     /// schedule's complete committed evidence.
     Observed {
         schedule: Vec<ProcessScheduleStep>,
         trace: Box<ProcessTrace>,
     },
+}
+
+/// Per-search options of [`explore`].
+#[derive(Clone, Copy)]
+struct Search {
+    /// Alternatives explored per decision; a further feasible one is
+    /// reported unexplored.
+    max_alternatives: usize,
+    /// Report a configuration with no transition (and no scope cut) as a
+    /// deadlock: the no-stutter trace policy.
+    deadlock: bool,
 }
 
 /// Explore every schedule of `roots` breadth-first: live continuations and
@@ -1014,9 +1179,13 @@ fn explore(
     initial: Configuration,
     roots: &[ProcessRoot],
     config: &ProcessExecutionConfig,
-    max_alternatives: usize,
+    search: Search,
     observe: &mut dyn FnMut(&ExplicitState) -> Result<bool, DecisionError>,
 ) -> Result<Exploration, ProcessExecutionError> {
+    let Search {
+        max_alternatives,
+        deadlock,
+    } = search;
     let observed = |configuration: &Configuration,
                     schedule: &[ProcessScheduleStep],
                     observe: &mut dyn FnMut(&ExplicitState) -> Result<bool, DecisionError>|
@@ -1052,6 +1221,11 @@ fn explore(
         }
         let mut next_frontier = Vec::new();
         for (configuration, schedule) in frontier {
+            // Any transition (even to a seen configuration) or feasible
+            // alternative is progress; a scope cut is not semantic
+            // disabledness, so it never yields a deadlock.
+            let mut moves = false;
+            let mut scope_cut = false;
             for decision in decision_sites(&configuration, roots) {
                 // Alternatives are indices into the executor's ordered outcome
                 // list, so the first absent index closes the decision.
@@ -1077,6 +1251,10 @@ fn explore(
                         // Budget probe: any outcome other than absence is a
                         // feasible alternative this search does not explore.
                         if !matches!(&applied, Err(e) if matches!(e.kind, ProcessErrorKind::NoTransition(_)))
+                        {
+                            moves = true;
+                        }
+                        if !matches!(&applied, Err(e) if matches!(e.kind, ProcessErrorKind::NoTransition(_)))
                             && unexplored.is_none()
                         {
                             let mut witness = schedule.clone();
@@ -1087,6 +1265,7 @@ fn explore(
                     }
                     match applied {
                         Ok(()) => {
+                            moves = true;
                             if seen.insert(successor.key()) {
                                 let mut extended = schedule.clone();
                                 extended.push(request);
@@ -1100,6 +1279,7 @@ fn explore(
                             ProcessErrorKind::NoTransition(_) => break,
                             ProcessErrorKind::ScopeLimit(limit) => {
                                 scope_limits.insert(limit);
+                                scope_cut = true;
                                 break;
                             }
                             ProcessErrorKind::Fault(_) => {
@@ -1123,6 +1303,21 @@ fn explore(
                     }
                     alternative += 1;
                 }
+            }
+            if deadlock && !moves && !scope_cut {
+                let blocked =
+                    deadlock_sites(model, footprints, &configuration, roots, config, depth)
+                        .map_err(|message| {
+                            DecisionError::from(message).into_execution(
+                                Some(Box::new(configuration.trace.clone())),
+                                schedule.last().cloned(),
+                            )
+                        })?;
+                return Ok(Exploration::Deadlocked {
+                    schedule,
+                    trace: Box::new(configuration.trace),
+                    blocked,
+                });
             }
         }
         frontier = next_frontier;
@@ -3313,6 +3508,7 @@ mod tests {
                 },
                 max_alternatives: 8,
                 properties: &properties,
+                deadlock: false,
             },
         )
         .unwrap()
@@ -3353,6 +3549,110 @@ mod tests {
             bank_safety(&["atomic"], 16),
             ProcessSafetyOutcome::Exhausted { configurations: 11, ref scope_limits }
                 if scope_limits.is_empty()
+        ));
+    }
+
+    const GATED: &str = "system Inner { open: bool = false; command pass() when open = { } }
+         system Outer { started: bool = false; done: bool = false;
+           command go() when not started { started' = true; Inner::pass(); done' = true; } }";
+
+    fn go_root() -> ProcessRoot {
+        ProcessRoot {
+            system: "Outer".into(),
+            command: "go".into(),
+            args: vec![],
+        }
+    }
+
+    fn gated_safety(source: &str, live_roots: usize, deadlock: bool) -> ProcessSafetyOutcome {
+        let ir = lower(source);
+        check_process_safety(
+            &ir,
+            &ProcessSafetyScope {
+                roots: vec![go_root()],
+                config: ProcessExecutionConfig {
+                    slots_per_entity: 1,
+                    max_boundaries: 8,
+                    max_live_roots: live_roots,
+                    max_call_depth: 8,
+                },
+                max_alternatives: 8,
+                properties: &[],
+                deadlock,
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn without_stuttering_a_blocked_frame_deadlocks_but_a_scope_cut_never_does() {
+        let ProcessSafetyOutcome::Deadlocked {
+            schedule,
+            trace,
+            blocked,
+        } = gated_safety(GATED, 8, true)
+        else {
+            panic!("the frame waiting at the disabled call must deadlock");
+        };
+        // Admitted, `started` written, then the call waits forever.
+        assert_eq!(schedule.len(), 2);
+        assert!(trace.completed.is_empty());
+        assert_eq!(blocked.len(), 2);
+        assert!(blocked
+            .iter()
+            .any(|site| site.reason.contains("blocked") && site.reason.contains("Inner::pass")));
+        assert!(blocked
+            .iter()
+            .any(|site| site.reason.contains("not admitted") && site.reason.contains("Outer::go")));
+        // With stuttering the same configuration idles; it is no deadlock.
+        assert!(!matches!(
+            gated_safety(GATED, 8, false),
+            ProcessSafetyOutcome::Deadlocked { .. }
+        ));
+        // A live-root scope that cuts an otherwise eligible admission is not
+        // semantic disabledness: guard-free roots never deadlock.
+        let unguarded = GATED.replace("go() when not started", "go()");
+        assert!(!matches!(
+            gated_safety(&unguarded, 1, true),
+            ProcessSafetyOutcome::Deadlocked { .. }
+        ));
+        // Open, the invocation completes; only then does the system end.
+        let ProcessSafetyOutcome::Deadlocked { trace, .. } = gated_safety(
+            &GATED.replace("open: bool = false", "open: bool = true"),
+            8,
+            true,
+        ) else {
+            panic!("the completed system has nothing left to do");
+        };
+        assert_eq!(trace.completed, vec![0]);
+    }
+
+    #[test]
+    fn scene_search_tells_a_never_admitted_call_from_one_blocked_at_a_disabled_call() {
+        let config = ProcessExecutionConfig {
+            slots_per_entity: 1,
+            max_boundaries: 64,
+            max_live_roots: 1,
+            max_call_depth: 64,
+        };
+        let blocked_ir = lower(GATED);
+        let Ok(SceneSearch::Unwitnessed {
+            completed: 0,
+            admitted: true,
+            blocked: Some(reason),
+        }) = find_scene_run(&blocked_ir, &go_root(), &config, 8, &[])
+        else {
+            panic!("the admitted invocation must block at Inner::pass");
+        };
+        assert!(reason.contains("Inner::pass"));
+        let never = lower(&GATED.replace("started: bool = false", "started: bool = true"));
+        assert!(matches!(
+            find_scene_run(&never, &go_root(), &config, 8, &[]),
+            Ok(SceneSearch::Unwitnessed {
+                completed: 0,
+                admitted: false,
+                blocked: None,
+            })
         ));
     }
 }

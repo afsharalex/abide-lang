@@ -220,6 +220,18 @@ pub enum TrustedAssumption {
     },
     /// Trusted assumption declared on a reachable extern boundary.
     ExternAssume { external: String, detail: String },
+    /// Scope of a process-interleaving search: transition depth (admission,
+    /// every statement boundary and completion count), concurrently live
+    /// root invocations, live frames per root, entity slots, the root
+    /// operations the environment invokes and their argument domain.
+    ProcessScope {
+        transition_depth: usize,
+        live_roots: usize,
+        call_depth: usize,
+        entity_slots: usize,
+        roots: Vec<String>,
+        root_arguments: String,
+    },
 }
 
 /// Build the comprehensive list of assumptions in scope for a verification site.
@@ -573,6 +585,10 @@ pub enum VerificationErrorCategory {
     #[default]
     SolverUnknown,
     BackendFailure,
+    /// A legal execution violates a caller obligation (`requires`, a
+    /// declared parameter domain) or an `ensures`: a fault, never a
+    /// disabled call and never a capability gap.
+    ContractViolation,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

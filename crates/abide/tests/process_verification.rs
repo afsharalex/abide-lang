@@ -338,10 +338,6 @@ fn undecidable_process_claims_stay_unsupported() {
             "live",
         ),
         (
-            "verify strict [depth: 6] { assume { let k = Bank {}; no stutter; } assert always a + b <= 100; }",
-            "strict",
-        ),
-        (
             "verify fair_run [depth: 6] { assume { let k = Bank {}; stutter; fair Bank::transfer; } assert always a + b <= 100; }",
             "fair_run",
         ),
@@ -406,6 +402,240 @@ verify bounded_total [depth: 6] {
             result(&valid, "bounded_total")["kind"],
             "checked",
             "{valid}"
+        );
+    }
+}
+
+// ── Slice 2: guard and contract roles, deadlock and scope disclosure ──
+
+/// A two-system program: `Outer::go` is interleavable and calls `Inner::pass`.
+fn nested(inner_header: &str, open: bool, claims: &str) -> String {
+    format!(
+        "system Inner {{\n    open: bool = {open};\n    command pass(){inner_header} = {{ }}\n}}\n\
+         system Outer {{\n    started: bool = false;\n    done: bool = false;\n    \
+         command go() when not started {{ started' = true; Inner::pass(); done' = true; }}\n}}\n{claims}"
+    )
+}
+
+const NESTED_CLAIMS: &str = r"
+verify never [depth: 5] { assume { let o = Outer {}; stutter; } assert always not done; }
+scene went { given { let o = Outer {}; } when { o.go(); } then { assert o.done; } }
+";
+
+fn reason(result: &Value) -> String {
+    result["reason"]
+        .as_str()
+        .or_else(|| result["hint"].as_str())
+        .unwrap_or_else(|| panic!("no reason: {result}"))
+        .to_owned()
+}
+
+#[test]
+fn a_false_when_disables_while_invalid_calls_and_broken_ensures_are_faults() {
+    for solver in ["z3", "cvc5"] {
+        // Root guard false: the invocation is never admitted. Nothing is
+        // faulted; the claim holds and the scene has no witness.
+        let gate = |header: &str, open: bool| {
+            format!(
+                "system Gate {{\n    open: bool = {open};\n    done: bool = false;\n    \
+                 command go(){header} {{ done' = true; }}\n}}\n\
+                 verify never [depth: 4] {{ assume {{ let g = Gate {{}}; stutter; }} assert always not done; }}\n\
+                 scene went {{ given {{ let g = Gate {{}}; }} when {{ g.go(); }} then {{ assert g.done; }} }}\n"
+            )
+        };
+        let report = verify(&gate(" when open", false), solver);
+        assert_eq!(result(&report, "never")["kind"], "checked", "{report}");
+        let went = result(&report, "went");
+        assert_eq!(went["kind"], "scene_fail", "{report}");
+        assert!(reason(went).contains("never admitted"), "{report}");
+        assert!(reason(went).contains("`when`"), "{report}");
+        // Control: the same guard true admits and completes the invocation.
+        let report = verify(&gate(" when open", true), solver);
+        assert_eq!(
+            result(&report, "never")["kind"],
+            "counterexample",
+            "{report}"
+        );
+        assert_eq!(result(&report, "went")["kind"], "scene_pass", "{report}");
+
+        // Root `requires` false: an invalid call, never a disabled one.
+        let report = verify(&gate(" requires open", false), solver);
+        for name in ["never", "went"] {
+            let invalid = result(&report, name);
+            assert_ne!(invalid["kind"], "checked", "{report}");
+            assert_ne!(invalid["kind"], "scene_fail", "{report}");
+            assert!(reason(invalid).contains("precondition"), "{report}");
+            assert!(reason(invalid).contains("Gate::go"), "{report}");
+        }
+        assert_eq!(
+            result(&report, "went")["category"],
+            "contract_violation",
+            "{report}"
+        );
+
+        // A nested disabled call blocks the admitted process at the call.
+        let report = verify(&nested(" when open", false, NESTED_CLAIMS), solver);
+        assert_eq!(result(&report, "never")["kind"], "checked", "{report}");
+        let went = result(&report, "went");
+        assert_eq!(went["kind"], "scene_fail", "{report}");
+        assert!(reason(went).contains("blocks"), "{report}");
+        assert!(reason(went).contains("Inner::pass"), "{report}");
+        assert!(!reason(went).contains("never admitted"), "{report}");
+        let report = verify(&nested(" when open", true, NESTED_CLAIMS), solver);
+        assert_eq!(result(&report, "went")["kind"], "scene_pass", "{report}");
+
+        // A nested invalid call is a fault of the admitted process.
+        let report = verify(&nested(" requires open", false, NESTED_CLAIMS), solver);
+        for name in ["never", "went"] {
+            let invalid = result(&report, name);
+            assert!(reason(invalid).contains("precondition"), "{report}");
+            assert!(reason(invalid).contains("Inner::pass"), "{report}");
+        }
+
+        // `ensures` relates admission to completion and is checked there.
+        let broken = source(INTERLEAVED).replace(
+            "transfer() when a >= 10 {",
+            "transfer() when a >= 10 ensures a' + b' == a + b + 1 {",
+        );
+        let report = verify(&broken, solver);
+        // `conserved` already fails at the deficit, before any completion.
+        for name in ["bounded_total", "moved"] {
+            let fault = result(&report, name);
+            assert!(reason(fault).contains("postcondition"), "{report}");
+            assert!(reason(fault).contains("Bank::transfer"), "{report}");
+        }
+        // Relating the whole total to admission fails under interference: a
+        // concurrent debit lands between this invocation's admission and
+        // completion. The fault is genuine, not a broken checker.
+        let interfered = source(INTERLEAVED).replace(
+            "transfer() when a >= 10 {",
+            "transfer() when a >= 10 ensures a' + b' == a + b {",
+        );
+        let report = verify(&interfered, solver);
+        assert!(
+            reason(result(&report, "bounded_total")).contains("postcondition"),
+            "{report}"
+        );
+        // Its own credit is never undone by interference.
+        let kept = source(INTERLEAVED).replace(
+            "transfer() when a >= 10 {",
+            "transfer() when a >= 10 ensures b' >= b + 10 {",
+        );
+        let report = verify(&kept, solver);
+        assert_eq!(
+            result(&report, "bounded_total")["kind"],
+            "checked",
+            "{report}"
+        );
+        assert_eq!(result(&report, "moved")["kind"], "scene_pass", "{report}");
+    }
+}
+
+const DEADLOCK_CLAIM: &str = r"
+verify progress [depth: 8] { assume { let o = Outer {}; no stutter; } assert always true; }
+";
+
+#[test]
+fn without_stutter_a_blocked_invocation_is_a_replayable_deadlock() {
+    for solver in ["z3", "cvc5"] {
+        let report = verify(&nested(" when open", false, DEADLOCK_CLAIM), solver);
+        let blocked = result(&report, "progress");
+        assert_eq!(blocked["kind"], "deadlock", "{report}");
+        assert!(reason(blocked).contains("Inner::pass"), "{report}");
+        assert!(reason(blocked).contains("replayed"), "{report}");
+        let diagnostics = blocked["event_diagnostics"].to_string();
+        assert!(diagnostics.contains("blocked"), "{report}");
+        // The deadlock state still holds the unfinished invocation.
+        let cx = behavior(blocked);
+        let last = cx["states"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!(
+            last["system_fields"]["Outer"]["done"]["value"], false,
+            "{report}"
+        );
+        assert_eq!(
+            last["system_fields"]["Outer"]["started"]["value"], true,
+            "{report}"
+        );
+        let kinds: Vec<_> = cx["transitions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                t["atomic_steps"][0]["step_name"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        assert!(!kinds.contains(&"completion".to_owned()), "{report}");
+        // Rebuilt from the reported transitions alone, the schedule re-executes
+        // to the same blocked state, and the frame still cannot move.
+        let ir = execution_ir(&nested(" when open", false, DEADLOCK_CLAIM));
+        let schedule = reported_schedule(cx);
+        let trace = execute_process_schedule(&ir, &schedule).unwrap();
+        assert_eq!(trace.completed, Vec::<usize>::new(), "{report}");
+        let mut extended = schedule.clone();
+        extended.push(Step::Resume {
+            invocation: 0,
+            alternative: 0,
+        });
+        assert!(
+            execute_process_schedule(&ir, &extended).is_err(),
+            "the blocked frame moved: {report}"
+        );
+
+        // Control: the open call completes; the system then ends, which is the
+        // established finite-trace deadlock, reached only after completion.
+        let report = verify(&nested(" when open", true, DEADLOCK_CLAIM), solver);
+        let ended = result(&report, "progress");
+        assert_eq!(ended["kind"], "deadlock", "{report}");
+        let cx = behavior(ended);
+        let last = cx["states"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!(
+            last["system_fields"]["Outer"]["done"]["value"], true,
+            "{report}"
+        );
+        // Control: with stuttering the same blocked program has no deadlock.
+        let stutter = nested(
+            " when open",
+            false,
+            &DEADLOCK_CLAIM.replace("no stutter", "stutter"),
+        );
+        assert_eq!(
+            result(&verify(&stutter, solver), "progress")["kind"],
+            "checked"
+        );
+    }
+}
+
+#[test]
+fn process_results_disclose_scope_separately_from_assumptions() {
+    let report = verify(&source(INTERLEAVED), "z3");
+    for name in ["conserved", "bounded_total"] {
+        let assumptions = result(&report, name)["assumptions"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let scope = assumptions
+            .iter()
+            .find(|a| a["kind"] == "process_scope")
+            .unwrap_or_else(|| panic!("{name} lacks a process scope: {report}"));
+        assert_eq!(scope["transition_depth"], 6, "{report}");
+        assert_eq!(scope["live_roots"], 6, "{report}");
+        assert_eq!(scope["call_depth"], 6, "{report}");
+        assert_eq!(
+            scope["roots"],
+            serde_json::json!(["Bank::transfer"]),
+            "{report}"
+        );
+        assert!(
+            scope["root_arguments"].as_str().unwrap().contains("bool"),
+            "{report}"
+        );
+        assert!(scope["entity_slots"].is_u64(), "{report}");
+        assert!(
+            assumptions.iter().any(|a| a["kind"] == "stutter"),
+            "{report}"
         );
     }
 }

@@ -10,9 +10,14 @@ use super::*;
 use crate::ir::types::{IRScene, IRVerify, LitVal};
 use crate::verify::transition::TransitionVerifyObligation;
 use crate::verify::{
-    build_assumptions_for_system_scope, CounterexampleReplayReport, VerificationErrorCategory,
-    VerificationPhase, VerificationResult, VerifyConfig,
+    build_assumptions_for_system_scope, CounterexampleReplayReport, DeadlockEventDiag,
+    TrustedAssumption, VerificationErrorCategory, VerificationPhase, VerificationResult,
+    VerifyConfig,
 };
+
+/// The environment's root argument domain on this route.
+const ROOT_ARGUMENTS: &str =
+    "root arguments: every unrefined `bool` parameter over {false, true}; other parameter types are unsupported";
 
 pub(crate) const ENGINE: &str = "process-interpreter";
 /// Alternatives explored per decision. A larger choice is reported
@@ -241,12 +246,6 @@ pub(crate) fn check_verify_block(
             "fairness assumptions are not yet supported on the process route".into(),
         );
     }
-    if !system.assumptions().stutter() {
-        return unsupported(
-            "`no stutter` (deadlock-sensitive checking) is not yet supported on the process route"
-                .into(),
-        );
-    }
     if !system.store_ranges().is_empty()
         || !system.activations().is_empty()
         || !system.initial_constraints().is_empty()
@@ -299,8 +298,23 @@ pub(crate) fn check_verify_block(
         max_call_depth: depth.max(1),
     };
     let properties = obligation.safety().step_properties().to_vec();
-    let assumptions =
+    let mut assumptions =
         build_assumptions_for_system_scope(ir, system.system_names(), &block.assumption_set, &[]);
+    let mut root_names: Vec<String> = roots
+        .iter()
+        .map(|root| format!("{}::{}", root.system, root.command))
+        .collect();
+    root_names.dedup();
+    assumptions.push(TrustedAssumption::ProcessScope {
+        transition_depth: depth,
+        live_roots: process_config.max_live_roots,
+        call_depth: process_config.max_call_depth,
+        entity_slots: slots,
+        roots: root_names,
+        root_arguments: ROOT_ARGUMENTS.to_owned(),
+    });
+    let deadlock = !system.assumptions().stutter();
+    let replay_roots = roots.clone();
     let scope = format!(
         "transition depth {depth} (admission, each statement boundary and completion count), live roots ≤ {depth}, call depth ≤ {depth}, entity slots {slots}, roots {}, idle steps permitted",
         describe_roots(&roots)
@@ -313,6 +327,7 @@ pub(crate) fn check_verify_block(
             config: process_config.clone(),
             max_alternatives: MAX_ALTERNATIVES,
             properties: &properties,
+            deadlock,
         },
     );
     match outcome {
@@ -379,6 +394,61 @@ pub(crate) fn check_verify_block(
                 evidence,
                 replay: Some(replay),
                 evidence_extraction_error,
+                assumptions,
+                span: block.span,
+                file: block.file.clone(),
+            }
+        }
+        Ok(ProcessSafetyOutcome::Deadlocked {
+            schedule,
+            trace,
+            blocked,
+        }) => {
+            let replayed = replay_deadlock(ir, &schedule, &process_config, &replay_roots)
+                .map_err(|error| error.message)
+                .and_then(|(actual, sites)| {
+                    same_process_trace(&trace, &actual)?;
+                    if sites == blocked {
+                        Ok(())
+                    } else {
+                        Err("the replayed configuration is blocked differently".into())
+                    }
+                });
+            if let Err(error) = replayed {
+                return VerificationResult::VerificationError {
+                    name: name.to_owned(),
+                    category: VerificationErrorCategory::Internal,
+                    phase: VerificationPhase::Verification,
+                    backend: ENGINE.to_owned(),
+                    reason: format!("a process deadlock did not replay: {error}"),
+                    completed_results: vec![],
+                    span: block.span,
+                    file: block.file.clone(),
+                };
+            }
+            let (evidence, evidence_extraction_error) = match evidence(ir, &schedule, &trace) {
+                Ok(evidence) => (Some(evidence), None),
+                Err(error) => (None, Some(error)),
+            };
+            let reasons: Vec<String> = blocked.iter().map(|site| site.reason.clone()).collect();
+            VerificationResult::Deadlock {
+                name: name.to_owned(),
+                evidence,
+                evidence_extraction_error,
+                step: schedule.len(),
+                reason: format!(
+                    "no operation can move after {} process boundaries without stuttering: {} (replayed through the process interpreter)",
+                    schedule.len(),
+                    reasons.join("; ")
+                ),
+                event_diagnostics: blocked
+                    .into_iter()
+                    .map(|site| DeadlockEventDiag {
+                        system: site.system,
+                        event: site.command,
+                        reason: site.reason,
+                    })
+                    .collect(),
                 assumptions,
                 span: block.span,
                 file: block.file.clone(),
@@ -600,17 +670,39 @@ pub(crate) fn check_scene(ir: &IRProgram, scene: &IRScene) -> VerificationResult
                 Err(error) => unsupported(format!("scene witness evidence failed: {error}")),
             }
         }
-        Ok(SceneSearch::Fault { schedule, error }) => unsupported(format!(
-            "{} after {} boundaries; a reachable contract fault leaves the scene undecided",
-            error.message,
-            schedule.len()
-        )),
-        Ok(SceneSearch::Incomplete { reason }) => unsupported(reason),
-        Ok(SceneSearch::Unwitnessed { completed }) => VerificationResult::SceneFail {
+        Ok(SceneSearch::Fault { schedule, error }) => VerificationResult::SceneUnknown {
             name: name.to_owned(),
-            reason: if completed == 0 {
+            category: VerificationErrorCategory::ContractViolation,
+            phase: VerificationPhase::Verification,
+            backend: ENGINE.to_owned(),
+            reason: format!(
+                "{} after {} boundaries: a contract fault (an invalid call or a broken `ensures`), not a disabled call; no legal run witnesses the scene",
+                error.message,
+                schedule.len()
+            ),
+            span: scene.span,
+            file: scene.file.clone(),
+        },
+        Ok(SceneSearch::Incomplete { reason }) => unsupported(reason),
+        Ok(SceneSearch::Unwitnessed {
+            completed,
+            admitted,
+            blocked,
+        }) => VerificationResult::SceneFail {
+            name: name.to_owned(),
+            reason: if completed == 0 && !admitted {
                 format!(
-                    "{}::{} never completes from the initial state",
+                    "{}::{} is never admitted: its `when` guard (or a guard its atomic body depends on) is false in the initial state",
+                    root.system, root.command
+                )
+            } else if let (0, Some(blocked)) = (completed, &blocked) {
+                format!(
+                    "{}::{} is admitted but blocks before completing ({blocked}); a disabled call waits and the invocation never completes",
+                    root.system, root.command
+                )
+            } else if completed == 0 {
+                format!(
+                    "{}::{} is admitted but never completes",
                     root.system, root.command
                 )
             } else {

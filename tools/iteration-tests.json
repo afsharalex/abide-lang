@@ -1116,6 +1116,31 @@
       "binary": "abide::module_declaration_scope",
       "name": "imported_operation_categories_and_caller_contracts_cannot_become_atomic_guards",
       "purpose": "Imported recursive or process callees of an atomic caller are diagnostics in verification mode; imported caller contracts stay obligations"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "a_false_when_disables_while_invalid_calls_and_broken_ensures_are_faults",
+      "purpose": "Never-admitted and blocked calls are scene failures with distinct reasons; requires/domain/ensures faults are unprovable or contract_violation, including an ensures broken by genuine interference"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "without_stutter_a_blocked_invocation_is_a_replayable_deadlock",
+      "purpose": "No-stutter process checking reports a blocked invocation as a deadlock that re-executes from the reported transitions; completion-then-end and stutter controls"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "process_results_disclose_scope_separately_from_assumptions",
+      "purpose": "Process results carry a structured process_scope (depth, live roots, call depth, entity slots, roots, argument domain) beside stuttering"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::without_stuttering_a_blocked_frame_deadlocks_but_a_scope_cut_never_does",
+      "purpose": "Explorer deadlock detection: blocked frame deadlocks, stutter and live-root scope cuts never do, completion-then-end deadlocks"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::scene_search_tells_a_never_admitted_call_from_one_blocked_at_a_disabled_call",
+      "purpose": "Scene search records admission and the disabled call where an admitted invocation blocks"
     }
   ]
 }

@@ -626,12 +626,29 @@ argument outside a callee's declared domain, is reported as unprovable with
 the fault and its boundary; the schedule is not discarded and the call does
 not silently block.
 
+A false `when` and an invalid call are different results. A root whose
+`when` is false is never admitted; a scene invoking it fails with "never
+admitted". An admitted invocation that reaches a call whose `when` is false
+waits there with no retry step; a scene invoking it fails with "admitted but
+blocks", naming the call. A false `requires`, an argument outside a declared
+domain or a broken `ensures` at completion is a contract fault: `verify`
+reports it as unprovable and a scene as unknown with category
+`contract_violation`, never as a disabled or impossible call. With
+`assume { no stutter; }` a reached configuration where no root can be admitted
+and every live invocation is blocked is a `DEADLOCK`, with the blocked call
+and the disabled admissions listed and the schedule replayed; a configuration
+cut by an analysis scope is never a deadlock, and with stuttering a blocked
+invocation idles instead.
+
 The environment invokes the commands of the systems the block selects, any
 number of times; called systems run only through their callers. Results
 state their scope: the transition depth counts admissions, statement
 boundaries and completions; live roots and call depth are at most the depth,
 so neither cuts the search; entity stores share one fixed capacity; idle
-steps are permitted. `CHECKED` covers every schedule within that depth. With
+steps are permitted unless `no stutter` is assumed. Each result lists this
+scope as a `process_scope` entry of its assumptions (transition depth, live
+roots, call depth, entity slots, root operations and the root argument
+domain), separately from stuttering and other assumptions. `CHECKED` covers every schedule within that depth. With
 `--bounded-only` a closed configuration graph is still reported as
 `CHECKED`; otherwise a closed graph with no scope limit is `PROVED`, scoped to
 the stated entity capacity. A decision with more alternatives than the search
@@ -640,7 +657,7 @@ explores is unprovable, never a pass.
 This first route is deliberately narrow. Root command parameters must be
 unrefined `bool` (other types are not enumerated); scenes take exactly one
 event with literal arguments and no entity givens. Liveness and other
-non-state temporal assertions, fairness assumptions, `no stutter`, store
+non-state temporal assertions, fairness assumptions, store
 ranges, activations and initial constraints are reported as unsupported, as
 are `theorem` blocks and props over such programs. QA, the language server
 and `abide run` still reject interleavable bodies. The
