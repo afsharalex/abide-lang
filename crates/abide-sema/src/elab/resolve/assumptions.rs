@@ -184,6 +184,15 @@ pub(super) fn resolve_assumption_sets(env: &mut Env) {
                 })
                 .collect();
         }
+        set.process_fair = std::mem::take(&mut set.process_fair)
+            .into_iter()
+            .map(|mut fair| {
+                if let Some(system) = env.aliases.get(&fair.event.system) {
+                    fair.event.system.clone_from(system);
+                }
+                fair
+            })
+            .collect();
         set.normalize();
     };
     for verify in &mut env.verifies {
@@ -221,6 +230,8 @@ pub(super) struct AssumeDelta {
     /// Subset of `weak_fair ∪ strong_fair` whose events are
     /// parameterized. See `AssumptionSet::per_tuple`.
     per_tuple: std::collections::BTreeSet<crate::elab::types::EventRef>,
+    /// Resolved process fairness assumptions.
+    process_fair: Vec<crate::elab::types::ProcessFairRef>,
 }
 
 impl AssumeDelta {
@@ -271,6 +282,7 @@ pub(super) fn build_assume_delta_with_bindings(
         weak_fair: Vec::new(),
         strong_fair: Vec::new(),
         per_tuple: std::collections::BTreeSet::new(),
+        process_fair: Vec::new(),
     };
     for item in &block.items {
         match item {
@@ -310,6 +322,27 @@ pub(super) fn build_assume_delta_with_bindings(
                     delta.strong_fair.push((ev_ref, *span));
                 }
             }
+            AssumeItem::ProcessFair {
+                target,
+                strong,
+                path,
+                span,
+            } => {
+                if let Some((event, _)) = super::resolve_event_path(
+                    path,
+                    scope,
+                    system_events,
+                    let_bindings,
+                    errors,
+                    *span,
+                ) {
+                    delta.process_fair.push(crate::elab::types::ProcessFairRef {
+                        event,
+                        target: *target,
+                        strong: *strong,
+                    });
+                }
+            }
             // Store, Let, Proc, activation, and initial constraints are handled during
             // collection, not during assumption set resolution.
             AssumeItem::Store(_)
@@ -344,6 +377,9 @@ pub(super) fn merge_delta_into(delta: &AssumeDelta, set: &mut crate::elab::types
     }
     for ev in &delta.per_tuple {
         set.per_tuple.insert(ev.clone());
+    }
+    for fair in &delta.process_fair {
+        set.process_fair.insert(fair.clone());
     }
 }
 
@@ -686,6 +722,27 @@ pub(super) fn populate_assumption_set_from_items(
                     set.strong_fair.insert(ev_ref);
                 }
             }
+            AssumeItem::ProcessFair {
+                target,
+                strong,
+                path,
+                span,
+            } => {
+                if let Some((event, _)) = super::resolve_event_path(
+                    path,
+                    scope,
+                    system_events,
+                    let_bindings,
+                    errors,
+                    *span,
+                ) {
+                    set.process_fair.insert(crate::elab::types::ProcessFairRef {
+                        event,
+                        target: *target,
+                        strong: *strong,
+                    });
+                }
+            }
             // Store, Let, Proc, and initial constraints are handled during collection.
             AssumeItem::Store(_)
             | AssumeItem::Let(_)
@@ -926,6 +983,7 @@ mod tests {
             weak_fair: vec![(EventRef::new("S", "tick"), span(31))],
             strong_fair: vec![],
             per_tuple: Default::default(),
+            process_fair: vec![],
         };
         let mut errors = Vec::new();
 

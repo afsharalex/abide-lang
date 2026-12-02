@@ -1751,6 +1751,40 @@ fn lemma_decl() {
 
 // ── assume { } blocks on verify/theorem/lemma ──────────
 
+/// `fair admit` / `fair continue` select a process scheduling predicate;
+/// the words stay ordinary path segments when no path follows them.
+#[test]
+fn verify_assume_parses_process_fairness_targets() {
+    use abide_core::operation::FairTarget;
+    let src = r"verify v {
+  assume {
+fair admit Job::run;
+strong fair continue Job::run;
+fair admit::run;
+  }
+  assert always true;
+}";
+    let prog = parse_program(src);
+    let TopDecl::Verify(v) = &prog.decls[0] else {
+        panic!("expected Verify");
+    };
+    let items = &v.assume_block.as_ref().expect("assume block").items;
+    assert!(matches!(
+        &items[0],
+        AssumeItem::ProcessFair { target: FairTarget::Admit, strong: false, path, .. }
+            if path.segments == ["Job", "run"]
+    ));
+    assert!(matches!(
+        &items[1],
+        AssumeItem::ProcessFair { target: FairTarget::Continue, strong: true, path, .. }
+            if path.segments == ["Job", "run"]
+    ));
+    assert!(matches!(
+        &items[2],
+        AssumeItem::Fair { path, .. } if path.segments == ["admit", "run"]
+    ));
+}
+
 /// A `verify` block with an `assume { fair X; strong fair Y }` block
 /// parses into a `VerifyDecl` with `assume_block: Some(AssumeBlock {... })`.
 #[test]

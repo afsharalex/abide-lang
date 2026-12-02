@@ -1141,6 +1141,31 @@
       "binary": "abide-verify",
       "name": "verify::explicit::process::tests::scene_search_tells_a_never_admitted_call_from_one_blocked_at_a_disabled_call",
       "purpose": "Scene search records admission and the disabled call where an admitted invocation blocks"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "fair_admission_and_continuation_complete_an_invocation_that_unfair_schedules_starve",
+      "purpose": "fair admit + fair continue check eventual completion; admission-only starves a pending invocation, continuation-only never admits, no fairness stutters, a blocked continuation stays a violation"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "the_reported_lasso_replays_through_the_process_interpreter",
+      "purpose": "A process liveness lasso rebuilt from reported transitions re-executes; its cycle closes on the loop-start state"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "process_fairness_targets_are_explicit_and_match_the_operation_category",
+      "purpose": "Bare fair on a process and fair continue on an atomic operation are diagnostics; atomic fair keeps the atomic route"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::fair_continuation_rules_out_a_starving_cycle_but_not_a_blocked_one",
+      "purpose": "Liveness explorer with weak and strong admission/continuation fairness: starving, unadmitted and blocked lassos"
+    },
+    {
+      "binary": "abide-syntax",
+      "name": "parse::tests::verify_assume_parses_process_fairness_targets",
+      "purpose": "fair admit / strong fair continue parse as process fairness; admit as a leading path segment stays an ordinary path"
     }
   ]
 }

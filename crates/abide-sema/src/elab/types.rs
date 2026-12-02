@@ -593,6 +593,15 @@ impl EventRef {
     }
 }
 
+/// `[strong] fair admit|continue Sys::op`: fairness of one scheduling
+/// predicate of an interleavable operation.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ProcessFairRef {
+    pub event: EventRef,
+    pub target: abide_core::operation::FairTarget,
+    pub strong: bool,
+}
+
 impl std::fmt::Display for EventRef {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}::{}", self.system, self.command)
@@ -635,6 +644,9 @@ pub struct AssumptionSet {
     /// state space, not for the event as a whole. The verifier uses this to
     /// choose the correct lasso-BMC encoding.
     pub per_tuple: std::collections::BTreeSet<EventRef>,
+    /// Process fairness assumptions with explicit admission or
+    /// continuation targets.
+    pub process_fair: std::collections::BTreeSet<ProcessFairRef>,
 }
 
 impl Default for AssumptionSet {
@@ -654,6 +666,7 @@ impl AssumptionSet {
             weak_fair: std::collections::BTreeSet::new(),
             strong_fair: std::collections::BTreeSet::new(),
             per_tuple: std::collections::BTreeSet::new(),
+            process_fair: std::collections::BTreeSet::new(),
         }
     }
 
@@ -667,6 +680,7 @@ impl AssumptionSet {
             weak_fair: std::collections::BTreeSet::new(),
             strong_fair: std::collections::BTreeSet::new(),
             per_tuple: std::collections::BTreeSet::new(),
+            process_fair: std::collections::BTreeSet::new(),
         }
     }
 
@@ -679,6 +693,18 @@ impl AssumptionSet {
     pub fn normalize(&mut self) {
         for ev in &self.strong_fair {
             self.weak_fair.remove(ev);
+        }
+        let strong: Vec<ProcessFairRef> = self
+            .process_fair
+            .iter()
+            .filter(|fair| fair.strong)
+            .cloned()
+            .collect();
+        for fair in strong {
+            self.process_fair.remove(&ProcessFairRef {
+                strong: false,
+                ..fair
+            });
         }
     }
 

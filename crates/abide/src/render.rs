@@ -2967,6 +2967,16 @@ fn render_trusted_assumption(assumption: &verify::TrustedAssumption) -> String {
         verify::TrustedAssumption::FiniteEntityScope { entity, slots } => {
             format!("finite entity scope: {entity}={slots}")
         }
+        verify::TrustedAssumption::ProcessFairness {
+            system,
+            command,
+            target,
+            strong,
+        } => format!(
+            "{} {} {system}::{command}",
+            if *strong { "SF" } else { "WF" },
+            target.keyword()
+        ),
         verify::TrustedAssumption::ProcessScope {
             transition_depth,
             live_roots,

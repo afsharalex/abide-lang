@@ -2731,6 +2731,7 @@ fn fairness_constraints_expand_per_tuple_entity_events() {
             system: "Shop".to_owned(),
             command: "tick".to_owned(),
         }],
+        process_fair: Vec::new(),
     };
 
     let constraints = super::fairness::try_fairness_constraints(

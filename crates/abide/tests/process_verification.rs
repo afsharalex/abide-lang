@@ -88,8 +88,14 @@ fn result<'a>(report: &'a Value, name: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("missing {name}: {report}"))
 }
 
+/// The reported behavior; deadlock and liveness witnesses wrap it.
 fn behavior(result: &Value) -> &Value {
-    &result["evidence"]["payload"]["payload"]["payload"]["payload"]["behavior"]
+    let payload = &result["evidence"]["payload"]["payload"]["payload"]["payload"];
+    if payload["behavior"].is_null() {
+        &payload["witness"]["behavior"]
+    } else {
+        &payload["behavior"]
+    }
 }
 
 /// `(a, b)` of every reported state.
@@ -334,12 +340,8 @@ fn undecidable_process_claims_stay_unsupported() {
             "total",
         ),
         (
-            "verify live [depth: 6] { assume { let k = Bank {}; stutter; } assert always (a < 100 implies eventually b > 0); }",
-            "live",
-        ),
-        (
-            "verify fair_run [depth: 6] { assume { let k = Bank {}; stutter; fair Bank::transfer; } assert always a + b <= 100; }",
-            "fair_run",
+            "verify settles [depth: 6] { assume { let k = Bank {}; stutter; } assert eventually always b > 0; }",
+            "settles",
         ),
     ];
     for (claim, name) in checks {
@@ -638,4 +640,171 @@ fn process_results_disclose_scope_separately_from_assumptions() {
             "{report}"
         );
     }
+}
+
+// ── Slice 3: liveness with explicit process fairness targets ──
+
+/// One job: admitted while not started; its first boundary marks it
+/// started, its second finishes it. `{middle}` is spliced between them.
+fn job(middle: &str, assumptions: &str) -> String {
+    format!(
+        "system Gate {{\n    open: bool = true;\n    command pass() when open = {{ }}\n}}\n\
+         system Job {{\n    started: bool = false;\n    done: bool = false;\n    \
+         command run() when not started {{ started' = true; {middle}done' = true; }}\n}}\n\
+         verify finishes [depth: 10] {{ assume {{ let j = Job {{}}; stutter; {assumptions} }} assert eventually done; }}\n"
+    )
+}
+
+fn lasso_states(result: &Value) -> (Vec<(bool, bool)>, usize) {
+    let states = behavior(result)["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|state| {
+            let job = &state["system_fields"]["Job"];
+            (
+                job["started"]["value"].as_bool().unwrap(),
+                job["done"]["value"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    (
+        states,
+        usize::try_from(result["loop_start"].as_u64().unwrap()).unwrap(),
+    )
+}
+
+#[test]
+fn fair_admission_and_continuation_complete_an_invocation_that_unfair_schedules_starve() {
+    for solver in ["z3", "cvc5"] {
+        // Both targets fair: every fair run admits the job and finishes it.
+        let both = verify(
+            &job("", "fair admit Job::run; fair continue Job::run;"),
+            solver,
+        );
+        let finishes = result(&both, "finishes");
+        assert_eq!(finishes["kind"], "checked", "{both}");
+        let assumptions = finishes["assumptions"].to_string();
+        assert!(assumptions.contains("process_fairness"), "{both}");
+        assert!(assumptions.contains("continue"), "{both}");
+        assert!(assumptions.contains("admit"), "{both}");
+
+        // Admission alone: a reachable pending invocation idles forever.
+        let report = verify(&job("", "fair admit Job::run;"), solver);
+        let starved = result(&report, "finishes");
+        assert_eq!(starved["kind"], "liveness_violation", "{report}");
+        let (states, loop_start) = lasso_states(starved);
+        assert_eq!(states[loop_start], (true, false), "{report}");
+        assert!(states[loop_start..].iter().all(|s| !s.1), "{report}");
+        let analysis = starved["fairness_analysis"].to_string();
+        assert!(
+            analysis.contains("never_enabled") || analysis.contains("enabled_and_fired"),
+            "{report}"
+        );
+
+        // Continuation alone: the job is never admitted.
+        let report = verify(&job("", "fair continue Job::run;"), solver);
+        let unstarted = result(&report, "finishes");
+        assert_eq!(unstarted["kind"], "liveness_violation", "{report}");
+        let (states, loop_start) = lasso_states(unstarted);
+        assert_eq!(states[loop_start], (false, false), "{report}");
+
+        // No fairness at all: stuttering from the start violates it.
+        let report = verify(&job("", ""), solver);
+        assert_eq!(
+            result(&report, "finishes")["kind"],
+            "liveness_violation",
+            "{report}"
+        );
+
+        // A continuation blocked at a disabled call is not enabled, so
+        // fairness cannot make it return.
+        let blocked = job(
+            "Gate::pass(); ",
+            "fair admit Job::run; fair continue Job::run;",
+        )
+        .replace("open: bool = true", "open: bool = false");
+        let report = verify(&blocked, solver);
+        let stuck = result(&report, "finishes");
+        assert_eq!(stuck["kind"], "liveness_violation", "{report}");
+        let (states, loop_start) = lasso_states(stuck);
+        assert_eq!(states[loop_start], (true, false), "{report}");
+        // The same call open completes under the same fairness.
+        let open = job(
+            "Gate::pass(); ",
+            "fair admit Job::run; fair continue Job::run;",
+        );
+        assert_eq!(
+            result(&verify(&open, solver), "finishes")["kind"],
+            "checked"
+        );
+    }
+}
+
+#[test]
+fn the_reported_lasso_replays_through_the_process_interpreter() {
+    let source = job("", "fair admit Job::run;");
+    let report = verify(&source, "z3");
+    let starved = result(&report, "finishes");
+    let schedule = reported_schedule(behavior(starved));
+    let ir = execution_ir(&source);
+    let trace = execute_process_schedule(&ir, &schedule).unwrap();
+    let (states, loop_start) = lasso_states(starved);
+    assert_eq!(trace.states.len(), states.len(), "{report}");
+    // The cycle closes: its last state is its first.
+    assert_eq!(states.last(), Some(&states[loop_start]), "{report}");
+    assert!(
+        trace.completed.is_empty(),
+        "the starved invocation completed: {report}"
+    );
+}
+
+#[test]
+fn process_fairness_targets_are_explicit_and_match_the_operation_category() {
+    // A bare fairness assumption on an interleavable operation is ambiguous.
+    let source = job("", "fair Job::run;");
+    let (report, diagnostics) = verify_with_diagnostics(&source);
+    assert!(
+        diagnostics.contains("fair admit") && diagnostics.contains("fair continue"),
+        "{report}"
+    );
+    assert!(report["results"].as_array().unwrap().is_empty(), "{report}");
+    // An atomic operation has no separate admission or continuation.
+    let atomic = job("", "fair continue Job::run;").replace(
+        "command run() when not started {",
+        "command run() when not started = {",
+    );
+    let (report, diagnostics) = verify_with_diagnostics(&atomic);
+    assert!(diagnostics.contains("atomic"), "{report}");
+    assert!(report["results"].as_array().unwrap().is_empty(), "{report}");
+    // Its own spelling stays `fair`, checked on the atomic route.
+    let atomic = job("", "fair Job::run;").replace(
+        "command run() when not started {",
+        "command run() when not started = {",
+    );
+    let report = verify(&atomic, "z3");
+    assert_ne!(
+        result(&report, "finishes")["kind"],
+        "liveness_violation",
+        "{report}"
+    );
+}
+
+fn verify_with_diagnostics(source: &str) -> (Value, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bank.ab");
+    std::fs::write(&path, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("verify")
+        .arg(&path)
+        .args(["--bounded-only", "--solver", "z3", "--report", "json"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let text = std::fs::read_to_string(dir.path().join("bank.report.json"))
+        .unwrap_or_else(|error| panic!("{error}: {output:?}"));
+    let report: Value = serde_json::from_str(&text).unwrap();
+    let diagnostics = report["diagnostics"].to_string();
+    (report, diagnostics)
 }

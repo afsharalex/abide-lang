@@ -908,6 +908,14 @@ pub struct AssumeBlock {
 pub enum AssumeItem {
     /// `fair Sys::event` — weak fairness on the named event.
     Fair { path: EventPath, span: Span },
+    /// `[strong] fair admit|continue Sys::event` — fairness of one
+    /// scheduling predicate of an interleavable operation.
+    ProcessFair {
+        target: abide_core::operation::FairTarget,
+        strong: bool,
+        path: EventPath,
+        span: Span,
+    },
     /// `strong fair Sys::event` — strong fairness on the named event.
     StrongFair { path: EventPath, span: Span },
     /// `stutter` — explicit stutter marker for this verification site.

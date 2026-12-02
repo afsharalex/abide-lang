@@ -5,6 +5,7 @@
 //! an error, never a proof or an implicit atomic replacement.
 mod entities;
 mod footprint;
+pub(crate) mod liveness;
 pub(crate) mod verify;
 pub use footprint::{FieldRef, Footprint};
 
@@ -813,6 +814,20 @@ impl<'m, 'ir> StateProperties<'m, 'ir> {
             fields,
             properties,
         }
+    }
+
+    /// Evaluate property  alone.
+    fn holds_one(&self, index: usize, state: &ExplicitState) -> Result<bool, DecisionError> {
+        let property = self
+            .properties
+            .get(index)
+            .ok_or_else(|| DecisionError::from("a monitor names a missing property"))?;
+        Self {
+            model: self.model,
+            fields: self.fields.clone(),
+            properties: std::slice::from_ref(property),
+        }
+        .holds(state)
     }
 
     fn holds(&self, state: &ExplicitState) -> Result<bool, DecisionError> {
@@ -3653,6 +3668,132 @@ mod tests {
                 admitted: false,
                 blocked: None,
             })
+        ));
+    }
+
+    fn job_liveness(
+        middle: &str,
+        fairness: &[(liveness::FairTarget, bool)],
+    ) -> liveness::ProcessLivenessOutcome {
+        job_liveness_with(
+            &format!("when not started {{ started' = true; {middle}done' = true; }}"),
+            2,
+            fairness,
+        )
+    }
+
+    fn job_liveness_with(
+        header_and_body: &str,
+        live_roots: usize,
+        fairness: &[(liveness::FairTarget, bool)],
+    ) -> liveness::ProcessLivenessOutcome {
+        let ir = lower(&format!(
+            "system Gate {{ open: bool = false; command pass() when open = {{ }} }}
+             system Job {{ started: bool = false; done: bool = false;
+               command run() {header_and_body} }}"
+        ));
+        let done = IRExpr::Var {
+            name: "done".into(),
+            ty: IRType::Bool,
+            span: None,
+        };
+        let monitors = [liveness::LivenessMonitor {
+            trigger: IRExpr::Lit {
+                ty: IRType::Bool,
+                value: LitVal::Bool { value: true },
+                span: None,
+            },
+            response: done,
+            oneshot: true,
+        }];
+        let fairness: Vec<liveness::ProcessFairness> = fairness
+            .iter()
+            .map(|(target, strong)| liveness::ProcessFairness {
+                system: "Job".into(),
+                command: "run".into(),
+                target: *target,
+                strong: *strong,
+            })
+            .collect();
+        liveness::check_process_liveness(
+            &ir,
+            &liveness::ProcessLivenessScope {
+                roots: vec![ProcessRoot {
+                    system: "Job".into(),
+                    command: "run".into(),
+                    args: vec![],
+                }],
+                config: ProcessExecutionConfig {
+                    slots_per_entity: 1,
+                    max_boundaries: 8,
+                    max_live_roots: live_roots,
+                    max_call_depth: 8,
+                },
+                max_alternatives: 8,
+                properties: &[],
+                monitors: &monitors,
+                fairness: &fairness,
+                stutter: true,
+            },
+        )
+        .unwrap()
+    }
+
+    fn job_flags(trace: &ProcessTrace, index: usize) -> (op::WitnessValue, op::WitnessValue) {
+        let job = &trace.states[index].system_fields()["Job"];
+        (job["started"].clone(), job["done"].clone())
+    }
+
+    #[test]
+    fn fair_continuation_rules_out_a_starving_cycle_but_not_a_blocked_one() {
+        use liveness::{FairTarget::*, ProcessLivenessOutcome as Outcome};
+        let flag = op::WitnessValue::Bool;
+        for strong in [false, true] {
+            // Both targets fair: no fair cycle keeps `done` false.
+            assert!(
+                matches!(
+                    job_liveness("", &[(Admit, strong), (Continue, strong)]),
+                    Outcome::Checked { .. } | Outcome::Exhausted { .. }
+                ),
+                "strong={strong}"
+            );
+            // Fair admission alone: the started invocation idles forever.
+            let Outcome::Violated {
+                schedule,
+                trace,
+                loop_start,
+                fairness,
+            } = job_liveness("", &[(Admit, strong)])
+            else {
+                panic!("the pending invocation must starve, strong={strong}");
+            };
+            assert_eq!(job_flags(&trace, loop_start), (flag(true), flag(false)));
+            assert_eq!(trace.states.len(), schedule.len() + 1);
+            assert!(trace.completed.is_empty());
+            assert!(!fairness[0].enabled && !fairness[0].taken);
+            // Fair continuation alone: nothing is ever admitted.
+            let Outcome::Violated {
+                trace, loop_start, ..
+            } = job_liveness("", &[(Continue, strong)])
+            else {
+                panic!("an unadmitted job must violate, strong={strong}");
+            };
+            assert_eq!(job_flags(&trace, loop_start), (flag(false), flag(false)));
+            // Blocked at a disabled call, the continuation is not enabled.
+            let Outcome::Violated {
+                trace, loop_start, ..
+            } = job_liveness("Gate::pass(); ", &[(Admit, strong), (Continue, strong)])
+            else {
+                panic!("fairness must not make a blocked call return, strong={strong}");
+            };
+            assert_eq!(job_flags(&trace, loop_start), (flag(true), flag(false)));
+        }
+        // One live root: once a run is admitted, further admissions are cut
+        // by the scope, not disabled. The only pending cycles pass through
+        // those cut configurations, so no lasso is reported.
+        assert!(matches!(
+            job_liveness_with("{ done' = true; }", 1, &[(Admit, false)]),
+            Outcome::Checked { .. }
         ));
     }
 }

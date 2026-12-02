@@ -1621,6 +1621,15 @@ pub struct IRCommandRef {
     pub command: std::string::String,
 }
 
+/// `[strong] fair admit|continue Sys::op` on an interleavable operation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IRProcessFairness {
+    pub system: std::string::String,
+    pub command: std::string::String,
+    pub target: abide_core::operation::FairTarget,
+    pub strong: bool,
+}
+
 /// Source of the stutter setting in an assumption set.
 ///
 /// Distinguishing `Default` from an explicit choice matters for
@@ -1661,6 +1670,9 @@ pub struct IRAssumptionSet {
     /// fairness; this flag selects the lasso-BMC encoding
     /// (per-event vs per-(event, args)-tuple).
     pub per_tuple: Vec<IRCommandRef>,
+    /// Process fairness with explicit admission or continuation targets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub process_fair: Vec<IRProcessFairness>,
 }
 
 impl IRAssumptionSet {
@@ -1688,6 +1700,16 @@ impl IRAssumptionSet {
             weak_fair: set.weak_fair.iter().map(to_ref).collect(),
             strong_fair: set.strong_fair.iter().map(to_ref).collect(),
             per_tuple: set.per_tuple.iter().map(to_ref).collect(),
+            process_fair: set
+                .process_fair
+                .iter()
+                .map(|fair| IRProcessFairness {
+                    system: fair.event.system.clone(),
+                    command: fair.event.command.clone(),
+                    target: fair.target,
+                    strong: fair.strong,
+                })
+                .collect(),
         }
     }
 
@@ -1702,6 +1724,7 @@ impl IRAssumptionSet {
             weak_fair: Vec::new(),
             strong_fair: Vec::new(),
             per_tuple: Vec::new(),
+            process_fair: Vec::new(),
         }
     }
 
@@ -1716,6 +1739,7 @@ impl IRAssumptionSet {
             weak_fair: Vec::new(),
             strong_fair: Vec::new(),
             per_tuple: Vec::new(),
+            process_fair: Vec::new(),
         }
     }
 
@@ -1723,7 +1747,7 @@ impl IRAssumptionSet {
     /// Used by the verifier to short-circuit dispatch.
     #[must_use]
     pub fn has_fair_events(&self) -> bool {
-        !self.weak_fair.is_empty() || !self.strong_fair.is_empty()
+        !self.weak_fair.is_empty() || !self.strong_fair.is_empty() || !self.process_fair.is_empty()
     }
 }
 
@@ -2004,6 +2028,56 @@ impl IRProgram {
     /// entry is `(system, operation, message)` naming the offending caller.
     /// Receivers whose entity type is not statically known are skipped here;
     /// the execution route rejects them.
+    /// Fairness assumptions whose target does not match the operation's
+    /// category: a bare `fair` on an interleavable operation is ambiguous
+    /// between admission and continuation, and an atomic operation has no
+    /// separate admission or continuation. Each entry is
+    /// `(block name, message)`.
+    pub fn fairness_target_errors(&self) -> Vec<(String, String)> {
+        use abide_core::operation::OperationBodyKind;
+        let kind = |system: &str, command: &str| {
+            self.systems
+                .iter()
+                .find(|s| s.name == system)
+                .and_then(|s| s.actions.iter().find(|a| a.name == command))
+                .map(|a| a.body_kind)
+        };
+        let sets = self
+            .verifies
+            .iter()
+            .map(|v| (&v.name, &v.assumption_set))
+            .chain(self.theorems.iter().map(|t| (&t.name, &t.assumption_set)))
+            .chain(self.lemmas.iter().map(|l| (&l.name, &l.assumption_set)));
+        let mut errors = Vec::new();
+        for (name, set) in sets {
+            for fair in set.weak_fair.iter().chain(&set.strong_fair) {
+                if kind(&fair.system, &fair.command) == Some(OperationBodyKind::Process) {
+                    errors.push((
+                        name.clone(),
+                        format!(
+                            "`fair {0}::{1}` is ambiguous for the interleavable operation {0}::{1}; write `fair admit {0}::{1}` (starting new invocations) or `fair continue {0}::{1}` (advancing started ones)",
+                            fair.system, fair.command
+                        ),
+                    ));
+                }
+            }
+            for fair in &set.process_fair {
+                if kind(&fair.system, &fair.command) == Some(OperationBodyKind::Atomic) {
+                    errors.push((
+                        name.clone(),
+                        format!(
+                            "`fair {0} {1}::{2}` targets the atomic operation {1}::{2}, which has no separate admission or continuation; write `fair {1}::{2}`",
+                            fair.target.keyword(),
+                            fair.system,
+                            fair.command
+                        ),
+                    ));
+                }
+            }
+        }
+        errors
+    }
+
     pub fn process_call_errors(&self) -> Vec<(String, String, String)> {
         use abide_core::operation::OperationBodyKind;
         use std::collections::HashMap;

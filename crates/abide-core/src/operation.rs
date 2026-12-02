@@ -13,6 +13,26 @@ pub enum OperationBodyKind {
 /// elaborating; verification admits them for the process route, which runs
 /// every operation with the exact execution semantics; supplied-schedule
 /// execution admits them as well.
+/// The scheduling predicate a process fairness assumption constrains.
+/// Completion is never scheduled on its own, so it is not a target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FairTarget {
+    /// `fair admit X`: starting a new root invocation of `X`.
+    Admit,
+    /// `fair continue X`: the next enabled boundary of each live invocation.
+    Continue,
+}
+
+impl FairTarget {
+    pub fn keyword(self) -> &'static str {
+        match self {
+            Self::Admit => "admit",
+            Self::Continue => "continue",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompileMode {
     Atomic,

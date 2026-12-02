@@ -220,6 +220,14 @@ pub enum TrustedAssumption {
     },
     /// Trusted assumption declared on a reachable extern boundary.
     ExternAssume { external: String, detail: String },
+    /// `[strong] fair admit|continue Sys::op`: fairness of one scheduling
+    /// predicate of an interleavable operation.
+    ProcessFairness {
+        system: String,
+        command: String,
+        target: abide_core::operation::FairTarget,
+        strong: bool,
+    },
     /// Scope of a process-interleaving search: transition depth (admission,
     /// every statement boundary and completion count), concurrently live
     /// root invocations, live frames per root, entity slots, the root
@@ -312,6 +320,14 @@ pub fn build_assumptions_with_axioms(
                 command: per_tuple.command.clone(),
             });
         }
+    }
+    for fair in &set.process_fair {
+        out.push(TrustedAssumption::ProcessFairness {
+            system: fair.system.clone(),
+            command: fair.command.clone(),
+            target: fair.target,
+            strong: fair.strong,
+        });
     }
     for lemma in by_lemmas {
         out.push(TrustedAssumption::Lemma {

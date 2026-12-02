@@ -47,6 +47,7 @@ pub struct TransitionAssumptions {
     weak_fair_event_keys: Vec<(String, String)>,
     strong_fair_event_keys: Vec<(String, String)>,
     per_tuple_fair_event_keys: Vec<(String, String)>,
+    process_fair: Vec<crate::ir::types::IRProcessFairness>,
     extern_assume_exprs: Vec<IRExpr>,
 }
 
@@ -70,6 +71,7 @@ impl TransitionAssumptions {
                 .iter()
                 .map(|event| (event.system.clone(), event.command.clone()))
                 .collect(),
+            process_fair: set.process_fair.clone(),
             extern_assume_exprs: Vec::new(),
         }
     }
@@ -143,6 +145,10 @@ impl TransitionAssumptions {
         }
     }
 
+    pub fn process_fair(&self) -> &[crate::ir::types::IRProcessFairness] {
+        &self.process_fair
+    }
+
     pub fn as_ir_assumption_set(&self) -> IRAssumptionSet {
         IRAssumptionSet {
             stutter: self.stutter,
@@ -171,6 +177,7 @@ impl TransitionAssumptions {
                     command: command.clone(),
                 })
                 .collect(),
+            process_fair: self.process_fair.clone(),
         }
     }
 
@@ -1839,6 +1846,7 @@ verify check {{ assume {{ let s = Signal {{}}; stutter; }} assert {claim}; }}"
                 system: "Sys".to_owned(),
                 command: "other".to_owned(),
             }],
+            process_fair: Vec::new(),
         });
 
         assert!(!assumptions.stutter());

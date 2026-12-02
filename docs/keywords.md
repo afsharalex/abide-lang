@@ -60,6 +60,7 @@ verification option. The table covers the specification language; the
 | `assume` | Verification assumption block, external-system assumptions, scene execution constraints, or an assumption expression. |
 | `fair` | Weak fairness assumption on a command; appears at the verification site or in external assumptions. |
 | `strong` | Modifier in `strong fair`, requiring progress under repeated enabling rather than continuous enabling. |
+| `admit` / `continue` | Contextual words after `fair` naming the scheduling predicate of an interleavable operation: `fair admit X` (starting invocations) or `fair continue X` (advancing started ones). Ordinary names elsewhere. |
 | `stutter` | Permit unchanged-state steps in verification assumptions; `no stutter` opts out. |
 | `store` | Declare a bounded entity store in verification assumptions or a scene's `given` block. |
 | `activate` | Activate named initial instances in a store: `activate {a, b} in items`. Accepted in initial scope declarations. |

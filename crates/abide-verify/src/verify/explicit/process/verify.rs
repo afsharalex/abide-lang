@@ -6,6 +6,11 @@
 //! their scope; a counterexample or scene witness is replayed through the
 //! supplied-schedule executor before it is reported. Unsupported forms are
 //! capability errors, never proofs, refutations or impossible scenes.
+use super::super::WitnessKind;
+use super::liveness::{
+    check_process_liveness, FairTarget, LivenessMonitor, ProcessFairness, ProcessLivenessOutcome,
+    ProcessLivenessScope,
+};
 use super::*;
 use crate::ir::types::{IRScene, IRVerify, LitVal};
 use crate::verify::transition::TransitionVerifyObligation;
@@ -215,11 +220,60 @@ fn evidence(
     schedule: &[ProcessScheduleStep],
     trace: &ProcessTrace,
 ) -> Result<EvidenceEnvelope, String> {
+    evidence_of(ir, schedule, trace, WitnessKind::Counterexample)
+}
+
+fn evidence_of(
+    ir: &IRProgram,
+    schedule: &[ProcessScheduleStep],
+    trace: &ProcessTrace,
+    kind: WitnessKind,
+) -> Result<EvidenceEnvelope, String> {
     let behavior = process_behavior(ir, schedule, trace)?;
-    super::super::operational_evidence_from_behavior(
-        behavior,
-        super::super::WitnessKind::Counterexample,
-    )
+    super::super::operational_evidence_from_behavior(behavior, kind)
+}
+
+/// Fairness assumptions of a process check. Explicit targets are taken as
+/// written; a plain `fair X` on an atomic operation constrains its
+/// admission, which is its occurrence. Per-argument fairness is not yet
+/// supported here.
+fn process_fairness(
+    ir: &IRProgram,
+    set: &crate::ir::types::IRAssumptionSet,
+) -> Result<Vec<ProcessFairness>, String> {
+    let parameterized = |system: &str, command: &str| {
+        ir.systems
+            .iter()
+            .find(|s| s.name == system)
+            .and_then(|s| s.actions.iter().find(|a| a.name == command))
+            .is_some_and(|a| !a.params.is_empty())
+    };
+    let mut out = Vec::new();
+    for (events, strong) in [(&set.weak_fair, false), (&set.strong_fair, true)] {
+        for event in events {
+            out.push(ProcessFairness {
+                system: event.system.clone(),
+                command: event.command.clone(),
+                target: FairTarget::Admit,
+                strong,
+            });
+        }
+    }
+    for fair in &set.process_fair {
+        out.push(ProcessFairness {
+            system: fair.system.clone(),
+            command: fair.command.clone(),
+            target: fair.target,
+            strong: fair.strong,
+        });
+    }
+    if let Some(fair) = out.iter().find(|f| parameterized(&f.system, &f.command)) {
+        return Err(format!(
+            "fairness of the parameterized operation {}::{} is per argument tuple, which is not yet supported on the process route",
+            fair.system, fair.command
+        ));
+    }
+    Ok(out)
 }
 
 /// Check one `verify` block of a program with interleavable operations.
@@ -235,17 +289,7 @@ pub(crate) fn check_verify_block(
     let Some(obligation) = TransitionVerifyObligation::for_verify(ir, vctx, block, defs) else {
         return unsupported("the verify block has no system scope".into());
     };
-    if obligation.has_liveness() {
-        return unsupported(
-            "liveness and other non-state temporal assertions are not yet checked over interleavable bodies; fair completion is never inferred".into(),
-        );
-    }
     let system = obligation.system();
-    if !obligation.fair_event_keys().is_empty() {
-        return unsupported(
-            "fairness assumptions are not yet supported on the process route".into(),
-        );
-    }
     if !system.store_ranges().is_empty()
         || !system.activations().is_empty()
         || !system.initial_constraints().is_empty()
@@ -319,7 +363,205 @@ pub(crate) fn check_verify_block(
         "transition depth {depth} (admission, each statement boundary and completion count), live roots ≤ {depth}, call depth ≤ {depth}, entity slots {slots}, roots {}, idle steps permitted",
         describe_roots(&roots)
     );
+    let fairness = match process_fairness(ir, &block.assumption_set) {
+        Ok(fairness) => fairness,
+        Err(reason) => return unsupported(reason),
+    };
     let started = std::time::Instant::now();
+    if obligation.has_liveness() {
+        let Some(liveness) = obligation.liveness() else {
+            return unsupported(
+                "this temporal assertion shape is not supported on the process route".into(),
+            );
+        };
+        let true_lit = IRExpr::Lit {
+            ty: IRType::Bool,
+            value: LitVal::Bool { value: true },
+            span: None,
+        };
+        let mut monitors = Vec::new();
+        for recipe in liveness.recipes() {
+            if recipe.is_quantified() || recipe.is_persistence() {
+                return unsupported(
+                    "quantified and persistence (`eventually always`) liveness patterns are not yet supported on the process route".into(),
+                );
+            }
+            monitors.push(LivenessMonitor {
+                trigger: recipe.trigger(&true_lit).clone(),
+                response: recipe.response().clone(),
+                oneshot: recipe.is_oneshot(),
+            });
+        }
+        // The block's step properties include the liveness formulas; only
+        // its safety obligations are state properties here.
+        let mut safety = Vec::new();
+        // As on the explicit atomic route: an invariant `always P` checks P
+        // at every configuration; other temporal forms reach the evaluator
+        // and are rejected there.
+        safety.extend(liveness.safety_obligations().iter().map(|expr| match expr {
+            IRExpr::Always { body, .. } => body.as_ref().clone(),
+            other => other.clone(),
+        }));
+        let outcome = check_process_liveness(
+            ir,
+            &ProcessLivenessScope {
+                roots,
+                config: process_config.clone(),
+                max_alternatives: MAX_ALTERNATIVES,
+                properties: &safety,
+                monitors: &monitors,
+                fairness: &fairness,
+                stutter: !deadlock,
+            },
+        );
+        let execution = |error: ProcessExecutionError| match error.kind {
+            ProcessErrorKind::Input => VerificationResult::VerificationError {
+                name: name.to_owned(),
+                category: VerificationErrorCategory::InvalidInput,
+                phase: VerificationPhase::Verification,
+                backend: ENGINE.to_owned(),
+                reason: error.message,
+                completed_results: vec![],
+                span: block.span,
+                file: block.file.clone(),
+            },
+            _ => unsupported(error.message),
+        };
+        return match outcome {
+            Err(error) => execution(error),
+            Ok(ProcessLivenessOutcome::SafetyViolated { schedule, trace }) => violated_result(
+                ir,
+                block,
+                &schedule,
+                &trace,
+                &process_config,
+                &safety,
+                assumptions,
+            ),
+            Ok(ProcessLivenessOutcome::Deadlocked {
+                schedule,
+                trace,
+                blocked,
+            }) => deadlock_result(
+                ir,
+                block,
+                &schedule,
+                &trace,
+                blocked,
+                &process_config,
+                &replay_roots,
+                assumptions,
+            ),
+            Ok(ProcessLivenessOutcome::Violated {
+                schedule,
+                trace,
+                loop_start,
+                fairness,
+            }) => {
+                let (evidence, evidence_extraction_error) =
+                    match evidence_of(ir, &schedule, &trace, WitnessKind::Liveness { loop_start }) {
+                        Ok(evidence) => (Some(evidence), None),
+                        Err(error) => (None, Some(error)),
+                    };
+                VerificationResult::LivenessViolation {
+                    name: name.to_owned(),
+                    evidence,
+                    evidence_extraction_error,
+                    loop_start,
+                    fairness_analysis: fairness
+                        .into_iter()
+                        .map(|cycle| crate::verify::FairnessEventAnalysis {
+                            system: cycle.fairness.system,
+                            event: format!(
+                                "{} ({})",
+                                cycle.fairness.command,
+                                cycle.fairness.target.keyword()
+                            ),
+                            kind: if cycle.fairness.strong {
+                                crate::verify::FairnessKind::Strong
+                            } else {
+                                crate::verify::FairnessKind::Weak
+                            },
+                            status: if cycle.taken {
+                                crate::verify::FairnessStatus::EnabledAndFired
+                            } else if cycle.enabled {
+                                crate::verify::FairnessStatus::EnabledButStarved
+                            } else {
+                                crate::verify::FairnessStatus::NeverEnabled
+                            },
+                        })
+                        .collect(),
+                    assumptions,
+                    span: block.span,
+                    file: block.file.clone(),
+                }
+            }
+            Ok(ProcessLivenessOutcome::Fault { schedule, error }) => VerificationResult::Unprovable {
+                name: name.to_owned(),
+                hint: format!(
+                    "{} after {} process boundaries ({scope}); the contract is violated on a legal schedule and the schedule is not discarded",
+                    error.message,
+                    schedule.len()
+                ),
+                span: block.span,
+                file: block.file.clone(),
+            },
+            Ok(ProcessLivenessOutcome::Incomplete { configurations }) => {
+                VerificationResult::Unprovable {
+                    name: name.to_owned(),
+                    hint: format!(
+                        "a decision has more than {MAX_ALTERNATIVES} alternatives; the liveness search makes no claim ({configurations} configurations, {scope})"
+                    ),
+                    span: block.span,
+                    file: block.file.clone(),
+                }
+            }
+            Ok(ProcessLivenessOutcome::Exhausted { configurations }) if !config.bounded_only => {
+                VerificationResult::Proved {
+                    name: name.to_owned(),
+                    method: format!(
+                        "process liveness exhaustive search: no fair cycle avoids the response among {configurations} configurations, {scope}"
+                    ),
+                    time_ms: started.elapsed().as_millis() as u64,
+                    assumptions,
+                    span: block.span,
+                    file: block.file.clone(),
+                }
+                .with_finite_entity_scope(system.slots_per_entity())
+            }
+            Ok(ProcessLivenessOutcome::Exhausted { configurations }) => {
+                VerificationResult::Checked {
+                    name: name.to_owned(),
+                    depth,
+                    method: Some(format!(
+                        "process liveness search: no fair cycle avoids the response among {configurations} configurations (closed), {scope}"
+                    )),
+                    time_ms: started.elapsed().as_millis() as u64,
+                    assumptions,
+                    backend_diagnostics: vec![],
+                    span: block.span,
+                    file: block.file.clone(),
+                }
+            }
+            Ok(ProcessLivenessOutcome::Checked {
+                configurations,
+                unexpanded,
+                scope_limits,
+            }) => VerificationResult::Checked {
+                name: name.to_owned(),
+                depth,
+                method: Some(format!(
+                    "process liveness bounded search: no fair cycle avoids the response among {configurations} configurations; {unexpanded} configurations at the depth or cut by a scope are excluded from cycles, so this is no proof; {scope}{}",
+                    describe_limits(&scope_limits)
+                )),
+                time_ms: started.elapsed().as_millis() as u64,
+                assumptions,
+                backend_diagnostics: vec![],
+                span: block.span,
+                file: block.file.clone(),
+            },
+        };
+    }
     let outcome = check_process_safety(
         ir,
         &ProcessSafetyScope {
@@ -344,116 +586,29 @@ pub(crate) fn check_verify_block(
             },
             _ => unsupported(error.message),
         },
-        Ok(ProcessSafetyOutcome::Violated { schedule, trace }) => {
-            let replay = match replay_with_properties(ir, &schedule, &process_config, &properties) {
-                Ok((actual, holds)) => match same_process_trace(&trace, &actual) {
-                    Ok(()) => CounterexampleReplayReport {
-                        checked: true,
-                        steps: schedule.len(),
-                        property_violated: !holds,
-                        engine: ENGINE.to_owned(),
-                        error: None,
-                    },
-                    Err(error) => CounterexampleReplayReport {
-                        checked: false,
-                        steps: schedule.len(),
-                        property_violated: false,
-                        engine: ENGINE.to_owned(),
-                        error: Some(error),
-                    },
-                },
-                Err(error) => CounterexampleReplayReport {
-                    checked: false,
-                    steps: schedule.len(),
-                    property_violated: false,
-                    engine: ENGINE.to_owned(),
-                    error: Some(error.message),
-                },
-            };
-            if !replay.checked || !replay.property_violated {
-                return VerificationResult::VerificationError {
-                    name: name.to_owned(),
-                    category: VerificationErrorCategory::Internal,
-                    phase: VerificationPhase::Verification,
-                    backend: ENGINE.to_owned(),
-                    reason: format!(
-                        "a process counterexample did not replay: {}",
-                        replay.error.unwrap_or_else(|| "property holds on replay".into())
-                    ),
-                    completed_results: vec![],
-                    span: block.span,
-                    file: block.file.clone(),
-                };
-            }
-            let (evidence, evidence_extraction_error) = match evidence(ir, &schedule, &trace) {
-                Ok(evidence) => (Some(evidence), None),
-                Err(error) => (None, Some(error)),
-            };
-            VerificationResult::Counterexample {
-                name: name.to_owned(),
-                evidence,
-                replay: Some(replay),
-                evidence_extraction_error,
-                assumptions,
-                span: block.span,
-                file: block.file.clone(),
-            }
-        }
+        Ok(ProcessSafetyOutcome::Violated { schedule, trace }) => violated_result(
+            ir,
+            block,
+            &schedule,
+            &trace,
+            &process_config,
+            &properties,
+            assumptions,
+        ),
         Ok(ProcessSafetyOutcome::Deadlocked {
             schedule,
             trace,
             blocked,
-        }) => {
-            let replayed = replay_deadlock(ir, &schedule, &process_config, &replay_roots)
-                .map_err(|error| error.message)
-                .and_then(|(actual, sites)| {
-                    same_process_trace(&trace, &actual)?;
-                    if sites == blocked {
-                        Ok(())
-                    } else {
-                        Err("the replayed configuration is blocked differently".into())
-                    }
-                });
-            if let Err(error) = replayed {
-                return VerificationResult::VerificationError {
-                    name: name.to_owned(),
-                    category: VerificationErrorCategory::Internal,
-                    phase: VerificationPhase::Verification,
-                    backend: ENGINE.to_owned(),
-                    reason: format!("a process deadlock did not replay: {error}"),
-                    completed_results: vec![],
-                    span: block.span,
-                    file: block.file.clone(),
-                };
-            }
-            let (evidence, evidence_extraction_error) = match evidence(ir, &schedule, &trace) {
-                Ok(evidence) => (Some(evidence), None),
-                Err(error) => (None, Some(error)),
-            };
-            let reasons: Vec<String> = blocked.iter().map(|site| site.reason.clone()).collect();
-            VerificationResult::Deadlock {
-                name: name.to_owned(),
-                evidence,
-                evidence_extraction_error,
-                step: schedule.len(),
-                reason: format!(
-                    "no operation can move after {} process boundaries without stuttering: {} (replayed through the process interpreter)",
-                    schedule.len(),
-                    reasons.join("; ")
-                ),
-                event_diagnostics: blocked
-                    .into_iter()
-                    .map(|site| DeadlockEventDiag {
-                        system: site.system,
-                        event: site.command,
-                        reason: site.reason,
-                    })
-                    .collect(),
-                assumptions,
-                span: block.span,
-                file: block.file.clone(),
-            }
-        }
+        }) => deadlock_result(
+            ir,
+            block,
+            &schedule,
+            &trace,
+            blocked,
+            &process_config,
+            &replay_roots,
+            assumptions,
+        ),
         Ok(ProcessSafetyOutcome::Fault { schedule, error }) => VerificationResult::Unprovable {
             name: name.to_owned(),
             hint: format!(
@@ -515,6 +670,143 @@ pub(crate) fn check_verify_block(
             file: block.file.clone(),
         },
     }
+}
+
+/// A state-property violation, reported only after its schedule replays
+/// through the executor to the same trace with the property false.
+fn violated_result(
+    ir: &IRProgram,
+    block: &IRVerify,
+    schedule: &[ProcessScheduleStep],
+    trace: &ProcessTrace,
+    process_config: &ProcessExecutionConfig,
+    properties: &[IRExpr],
+    assumptions: Vec<TrustedAssumption>,
+) -> VerificationResult {
+    let name = block.name.as_str();
+
+    let replay = match replay_with_properties(ir, schedule, process_config, properties) {
+        Ok((actual, holds)) => match same_process_trace(trace, &actual) {
+            Ok(()) => CounterexampleReplayReport {
+                checked: true,
+                steps: schedule.len(),
+                property_violated: !holds,
+                engine: ENGINE.to_owned(),
+                error: None,
+            },
+            Err(error) => CounterexampleReplayReport {
+                checked: false,
+                steps: schedule.len(),
+                property_violated: false,
+                engine: ENGINE.to_owned(),
+                error: Some(error),
+            },
+        },
+        Err(error) => CounterexampleReplayReport {
+            checked: false,
+            steps: schedule.len(),
+            property_violated: false,
+            engine: ENGINE.to_owned(),
+            error: Some(error.message),
+        },
+    };
+    if !replay.checked || !replay.property_violated {
+        return VerificationResult::VerificationError {
+            name: name.to_owned(),
+            category: VerificationErrorCategory::Internal,
+            phase: VerificationPhase::Verification,
+            backend: ENGINE.to_owned(),
+            reason: format!(
+                "a process counterexample did not replay: {}",
+                replay
+                    .error
+                    .unwrap_or_else(|| "property holds on replay".into())
+            ),
+            completed_results: vec![],
+            span: block.span,
+            file: block.file.clone(),
+        };
+    }
+    let (evidence, evidence_extraction_error) = match evidence(ir, schedule, trace) {
+        Ok(evidence) => (Some(evidence), None),
+        Err(error) => (None, Some(error)),
+    };
+    VerificationResult::Counterexample {
+        name: name.to_owned(),
+        evidence,
+        replay: Some(replay),
+        evidence_extraction_error,
+        assumptions,
+        span: block.span,
+        file: block.file.clone(),
+    }
+}
+
+/// A no-stutter deadlock, reported only after its schedule replays to a
+/// configuration with the same blocked sites.
+#[allow(clippy::too_many_arguments)]
+fn deadlock_result(
+    ir: &IRProgram,
+    block: &IRVerify,
+    schedule: &[ProcessScheduleStep],
+    trace: &ProcessTrace,
+    blocked: Vec<BlockedSite>,
+    process_config: &ProcessExecutionConfig,
+    roots: &[ProcessRoot],
+    assumptions: Vec<TrustedAssumption>,
+) -> VerificationResult {
+    let name = block.name.as_str();
+
+    let replayed = replay_deadlock(ir, schedule, process_config, roots)
+        .map_err(|error| error.message)
+        .and_then(|(actual, sites)| {
+            same_process_trace(trace, &actual)?;
+            if sites == blocked {
+                Ok(())
+            } else {
+                Err("the replayed configuration is blocked differently".into())
+            }
+        });
+    if let Err(error) = replayed {
+        return VerificationResult::VerificationError {
+            name: name.to_owned(),
+            category: VerificationErrorCategory::Internal,
+            phase: VerificationPhase::Verification,
+            backend: ENGINE.to_owned(),
+            reason: format!("a process deadlock did not replay: {error}"),
+            completed_results: vec![],
+            span: block.span,
+            file: block.file.clone(),
+        };
+    }
+    let (evidence, evidence_extraction_error) =
+        match evidence_of(ir, schedule, trace, WitnessKind::Deadlock) {
+            Ok(evidence) => (Some(evidence), None),
+            Err(error) => (None, Some(error)),
+        };
+    let reasons: Vec<String> = blocked.iter().map(|site| site.reason.clone()).collect();
+    VerificationResult::Deadlock {
+                name: name.to_owned(),
+                evidence,
+                evidence_extraction_error,
+                step: schedule.len(),
+                reason: format!(
+                    "no operation can move after {} process boundaries without stuttering: {} (replayed through the process interpreter)",
+                    schedule.len(),
+                    reasons.join("; ")
+                ),
+                event_diagnostics: blocked
+                    .into_iter()
+                    .map(|site| DeadlockEventDiag {
+                        system: site.system,
+                        event: site.command,
+                        reason: site.reason,
+                    })
+                    .collect(),
+                assumptions,
+                span: block.span,
+                file: block.file.clone(),
+            }
 }
 
 /// `alias.field` of a scene system alias denotes that system's field.

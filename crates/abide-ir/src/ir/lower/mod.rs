@@ -198,6 +198,28 @@ fn lower_with_mode(er: &E::ElabResult, mode: CompileMode) -> (IRProgram, LowerDi
         scenes: er.scenes.iter().map(|s| lower_scene(s, a, &ctx)).collect(),
     };
 
+    for (block, message) in program.fairness_target_errors() {
+        let span = program
+            .verifies
+            .iter()
+            .find(|v| v.name == block)
+            .and_then(|v| v.span)
+            .or_else(|| {
+                program
+                    .theorems
+                    .iter()
+                    .find(|t| t.name == block)
+                    .and_then(|t| t.span)
+            })
+            .or_else(|| {
+                program
+                    .lemmas
+                    .iter()
+                    .find(|l| l.name == block)
+                    .and_then(|l| l.span)
+            });
+        ctx.push_error(message, span);
+    }
     if mode == CompileMode::Verification {
         for (system, operation, message) in program.process_call_errors() {
             let span = er.systems.iter().find(|s| s.name == system).and_then(|s| {

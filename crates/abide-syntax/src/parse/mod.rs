@@ -1598,15 +1598,33 @@ impl Parser {
                 Some(Token::Strong) => {
                     let s = self.advance().1;
                     self.expect(&Token::Fair)?;
+                    let target = self.process_fair_target();
                     let path = self.event_path()?;
                     let span = s.merge(path.span);
-                    AssumeItem::StrongFair { path, span }
+                    match target {
+                        Some(target) => AssumeItem::ProcessFair {
+                            target,
+                            strong: true,
+                            path,
+                            span,
+                        },
+                        None => AssumeItem::StrongFair { path, span },
+                    }
                 }
                 Some(Token::Fair) => {
                     let s = self.advance().1;
+                    let target = self.process_fair_target();
                     let path = self.event_path()?;
                     let span = s.merge(path.span);
-                    AssumeItem::Fair { path, span }
+                    match target {
+                        Some(target) => AssumeItem::ProcessFair {
+                            target,
+                            strong: false,
+                            path,
+                            span,
+                        },
+                        None => AssumeItem::Fair { path, span },
+                    }
                 }
                 Some(Token::Stutter) => {
                     let s = self.advance().1;
@@ -1740,6 +1758,25 @@ impl Parser {
             fields,
             span: start.merge(end),
         })
+    }
+
+    /// Optional process fairness target after `fair`: the contextual words
+    /// `admit` and `continue` when an event path follows. A path whose first
+    /// segment is spelled that way (`fair admit::x`, `fair admit;`) stays an
+    /// ordinary path.
+    fn process_fair_target(&mut self) -> Option<abide_core::operation::FairTarget> {
+        use abide_core::operation::FairTarget;
+        let target = match self.peek() {
+            Some(Token::Name(word)) if word == "admit" => FairTarget::Admit,
+            Some(Token::Name(word)) if word == "continue" => FairTarget::Continue,
+            _ => return None,
+        };
+        if matches!(self.peek_at(1), Some(Token::Name(_))) {
+            self.advance();
+            Some(target)
+        } else {
+            None
+        }
     }
 
     /// Parse an event path for use inside `assume { fair PATH }`. PATH is

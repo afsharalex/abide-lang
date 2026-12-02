@@ -654,16 +654,51 @@ domain), separately from stuttering and other assumptions. `CHECKED` covers ever
 the stated entity capacity. A decision with more alternatives than the search
 explores is unprovable, never a pass.
 
-This first route is deliberately narrow. Root command parameters must be
-unrefined `bool` (other types are not enumerated); scenes take exactly one
-event with literal arguments and no entity givens. Liveness and other
-non-state temporal assertions, fairness assumptions, store
-ranges, activations and initial constraints are reported as unsupported, as
-are `theorem` blocks and props over such programs. QA, the language server
-and `abide run` still reject interleavable bodies. The
+Liveness claims (`eventually P`, `always eventually P`,
+`always (P implies eventually Q)`) are checked over the same configurations.
+There is no default fairness, and a bare `fair X` on an interleavable
+operation is rejected as ambiguous. Name the scheduling predicate instead:
+
+```abide
+verify finishes [depth: 10] {
+    assume {
+        let j = Job {};
+        stutter;
+        fair admit Job::run;     // a startable run is eventually started
+        fair continue Job::run;  // each started run eventually takes its next step
+    }
+    assert eventually done;
+}
+```
+
+`fair admit X` constrains starting new invocations of `X`; `fair continue X`
+constrains the next enabled boundary of every live invocation of `X`. Either
+may be prefixed by `strong`. Completion is not a separate target: it follows
+from continuation. A continuation waiting at a call whose `when` is false is
+not enabled, so fairness never makes it return. An atomic operation keeps the
+plain `fair X` (its admission is its occurrence); `fair admit` or
+`fair continue` on it is rejected. A violation is a `liveness_violation` with
+a lasso: the stem and one traversal of the cycle replay through the
+supplied-schedule executor, the cycle returns to its first configuration, and
+`fairness_analysis` reports each assumption on the cycle. Invocations with
+identical frames are interchangeable, so a cycle that resumes one of them
+stands for a schedule that resumes each in turn. Configurations at the depth
+or cut by a scope never form a cycle: when any exist, a claim with no fair
+violating cycle is `CHECKED` (the method states how many were excluded),
+never `PROVED`.
+
+This route is still deliberately narrow. Root command parameters must be
+unrefined `bool` (other types are not enumerated), and fairness on a
+parameterized operation is unsupported (it would be per argument tuple);
+scenes take exactly one event with literal arguments and no entity givens.
+Quantified and `eventually always` liveness patterns, store ranges,
+activations and initial constraints are reported as unsupported, as are
+`theorem` blocks and props over such programs. QA, the language server and
+`abide run` still reject interleavable bodies. The
 [process verification acceptance](../crates/abide/tests/process_verification.rs)
 covers the four definitions on both solvers, the race, the domain fault,
-replay of reported witnesses and these unsupported cases.
+guard and contract roles, deadlock, fair and unfair completion, replay of
+reported witnesses and these unsupported cases.
 
 ## VM guarantee coverage
 
