@@ -1978,7 +1978,7 @@ impl IRProgram {
     /// Check operation metadata before entering a route implementing only the
     /// established atomic fragment. This also protects direct IR consumers.
     pub fn require_atomic_operations(&self) -> Result<(), std::string::String> {
-        self.require_atomic_fragment(false)
+        self.require_atomic_fragment(false, false)
     }
 
     /// As [`Self::require_atomic_operations`], for a route that records caller
@@ -1986,32 +1986,216 @@ impl IRProgram {
     /// with no body to record them from (interfaces, bodyless commands) remain
     /// unsupported.
     pub fn require_atomic_operation_bodies(&self) -> Result<(), std::string::String> {
-        self.require_atomic_fragment(true)
+        self.require_atomic_fragment(true, false)
     }
 
-    fn require_atomic_fragment(&self, contracts_checked: bool) -> Result<(), std::string::String> {
-        for entity in &self.entities {
-            for action in &entity.transitions {
-                if action.process_body.is_some() {
-                    return Err("entity process bodies cannot enter an atomic route".into());
+    /// As [`Self::require_atomic_operation_bodies`], admitting interleavable
+    /// bodies for a dispatcher that sends every check of such a program to the
+    /// process route (or rejects it there).
+    pub fn require_checked_operation_bodies(&self) -> Result<(), std::string::String> {
+        self.require_atomic_fragment(true, true)
+    }
+
+    /// Whether any operation has an interleavable process body.
+    /// Violations of the operation call rules that hold whatever is checked:
+    /// an atomic operation cannot call an interleavable process, and a cycle
+    /// of calls through a process is rejected until bounded process stacks
+    /// exist. Pure/atomic recursion is left to its own obligations. Each
+    /// entry is `(system, operation, message)` naming the offending caller.
+    /// Receivers whose entity type is not statically known are skipped here;
+    /// the execution route rejects them.
+    pub fn process_call_errors(&self) -> Vec<(String, String, String)> {
+        use abide_core::operation::OperationBodyKind;
+        use std::collections::HashMap;
+        type Key = (String, String);
+        fn walk(actions: &[IRAction], scope: &HashMap<String, String>, out: &mut Vec<Key>) {
+            for action in actions {
+                match action {
+                    IRAction::CrossCall {
+                        system, command, ..
+                    }
+                    | IRAction::LetCrossCall {
+                        system, command, ..
+                    } => out.push((system.clone(), command.clone())),
+                    IRAction::Apply {
+                        target, transition, ..
+                    } => {
+                        if let Some(entity) = scope.get(target) {
+                            out.push((format!("entity {entity}"), transition.clone()));
+                        }
+                    }
+                    IRAction::UpdateGroup { ops } => walk(ops, scope, out),
+                    IRAction::Choose {
+                        var, entity, ops, ..
+                    }
+                    | IRAction::ForAll { var, entity, ops } => {
+                        let mut nested = scope.clone();
+                        nested.insert(var.clone(), entity.clone());
+                        walk(ops, &nested, out);
+                    }
+                    IRAction::Match { scrutinee, arms } => {
+                        if let IRActionMatchScrutinee::CrossCall {
+                            system, command, ..
+                        } = scrutinee
+                        {
+                            out.push((system.clone(), command.clone()));
+                        }
+                        for arm in arms {
+                            walk(&arm.body, scope, out);
+                        }
+                    }
+                    IRAction::Create { .. } | IRAction::ExprStmt { .. } => {}
                 }
-                action
-                    .body_kind
-                    .require_atomic(!contracts_checked && !action.preconditions.is_empty())?;
+            }
+        }
+        let mut kinds: HashMap<Key, OperationBodyKind> = HashMap::new();
+        let mut edges: Vec<(Key, Vec<Key>)> = Vec::new();
+        for entity in &self.entities {
+            for transition in &entity.transitions {
+                kinds.insert(
+                    (format!("entity {}", entity.name), transition.name.clone()),
+                    transition.body_kind,
+                );
             }
         }
         for system in &self.systems {
             for action in &system.actions {
-                action
-                    .body_kind
-                    .require_atomic(!contracts_checked && !action.preconditions.is_empty())?;
+                let key = (system.name.clone(), action.name.clone());
+                kinds.insert(key.clone(), action.body_kind);
+                let scope = action
+                    .params
+                    .iter()
+                    .filter_map(|param| match &param.ty {
+                        IRType::Entity { name } => Some((param.name.clone(), name.clone())),
+                        _ => None,
+                    })
+                    .collect();
+                let mut targets = Vec::new();
+                walk(&action.body, &scope, &mut targets);
+                edges.push((key, targets));
+            }
+        }
+        let process = |key: &Key| kinds.get(key) == Some(&OperationBodyKind::Process);
+        let display = |(owner, name): &Key| {
+            format!("{}::{name}", owner.strip_prefix("entity ").unwrap_or(owner))
+        };
+        let mut errors = Vec::new();
+        for (caller, targets) in &edges {
+            if kinds.get(caller) != Some(&OperationBodyKind::Atomic) {
+                continue;
+            }
+            for target in targets.iter().filter(|target| process(target)) {
+                errors.push((
+                    caller.0.clone(),
+                    caller.1.clone(),
+                    format!(
+                        "atomic operation `{}` cannot call the interleavable process `{}`; make the caller interleavable or the callee atomic with `= {{ ... }}`",
+                        display(caller),
+                        display(target)
+                    ),
+                ));
+            }
+        }
+        let graph: HashMap<&Key, &Vec<Key>> = edges.iter().map(|(k, t)| (k, t)).collect();
+        fn cycle<'a>(
+            node: &'a Key,
+            graph: &HashMap<&'a Key, &'a Vec<Key>>,
+            stack: &mut Vec<&'a Key>,
+            done: &mut std::collections::HashSet<&'a Key>,
+            found: &mut Vec<Vec<Key>>,
+        ) {
+            if done.contains(node) {
+                return;
+            }
+            if let Some(start) = stack.iter().position(|n| *n == node) {
+                found.push(stack[start..].iter().map(|k| (*k).clone()).collect());
+                return;
+            }
+            stack.push(node);
+            if let Some(targets) = graph.get(node) {
+                for target in targets.iter() {
+                    cycle(target, graph, stack, done, found);
+                }
+            }
+            stack.pop();
+            done.insert(node);
+        }
+        let mut found = Vec::new();
+        let mut done = std::collections::HashSet::new();
+        for (key, _) in &edges {
+            cycle(key, &graph, &mut Vec::new(), &mut done, &mut found);
+        }
+        for path in found.into_iter().filter(|path| path.iter().any(process)) {
+            let names = path.iter().map(display).collect::<Vec<_>>().join(" -> ");
+            errors.push((
+                path[0].0.clone(),
+                path[0].1.clone(),
+                format!(
+                    "recursive calls through an interleavable process are not yet supported: {names} -> {}",
+                    display(&path[0])
+                ),
+            ));
+        }
+        errors
+    }
+
+    pub fn has_process_bodies(&self) -> bool {
+        let process = |kind: abide_core::operation::OperationBodyKind| {
+            kind == abide_core::operation::OperationBodyKind::Process
+        };
+        self.entities
+            .iter()
+            .flat_map(|entity| &entity.transitions)
+            .any(|action| process(action.body_kind) || action.process_body.is_some())
+            || self.systems.iter().any(|system| {
+                system
+                    .actions
+                    .iter()
+                    .any(|action| process(action.body_kind))
+                    || system
+                        .commands
+                        .iter()
+                        .any(|command| process(command.body_kind))
+            })
+    }
+
+    fn require_atomic_fragment(
+        &self,
+        contracts_checked: bool,
+        processes_routed: bool,
+    ) -> Result<(), std::string::String> {
+        let category = |kind: abide_core::operation::OperationBodyKind, unchecked: bool| {
+            if processes_routed && kind == abide_core::operation::OperationBodyKind::Process {
+                abide_core::operation::OperationBodyKind::Atomic.require_atomic(unchecked)
+            } else {
+                kind.require_atomic(unchecked)
+            }
+        };
+        for entity in &self.entities {
+            for action in &entity.transitions {
+                if action.process_body.is_some() && !processes_routed {
+                    return Err("entity process bodies cannot enter an atomic route".into());
+                }
+                category(
+                    action.body_kind,
+                    !contracts_checked && !action.preconditions.is_empty(),
+                )?;
+            }
+        }
+        for system in &self.systems {
+            for action in &system.actions {
+                category(
+                    action.body_kind,
+                    !contracts_checked && !action.preconditions.is_empty(),
+                )?;
             }
             for command in &system.commands {
                 let defined = system
                     .actions
                     .iter()
                     .any(|action| action.name == command.name);
-                command.body_kind.require_atomic(
+                category(
+                    command.body_kind,
                     !(contracts_checked && defined) && !command.preconditions.is_empty(),
                 )?;
                 if !command.guards.is_empty() && !defined {

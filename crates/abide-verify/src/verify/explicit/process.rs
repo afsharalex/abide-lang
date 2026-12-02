@@ -5,6 +5,7 @@
 //! an error, never a proof or an implicit atomic replacement.
 mod entities;
 mod footprint;
+pub(crate) mod verify;
 pub use footprint::{FieldRef, Footprint};
 
 use super::*;
@@ -585,44 +586,482 @@ pub fn check_process_contracts(
     }
     let footprints = footprint::infer(&model);
     let initial = Configuration::initial(&model, state, &config);
+    let exploration = explore(
+        &model,
+        &footprints,
+        initial,
+        &scope.roots,
+        &config,
+        scope.max_alternatives,
+        &mut |_| Ok(true),
+    )?;
+    Ok(match exploration {
+        Exploration::Closed {
+            configurations,
+            scope_limits,
+            unexplored: Some(unexplored),
+        }
+        | Exploration::DepthReached {
+            configurations,
+            scope_limits,
+            unexplored: Some(unexplored),
+            ..
+        } => ProcessContractOutcome::Incomplete {
+            configurations,
+            unexplored,
+            scope_limits,
+        },
+        Exploration::Closed {
+            configurations,
+            scope_limits,
+            unexplored: None,
+        } => ProcessContractOutcome::Exhausted {
+            configurations,
+            scope_limits,
+        },
+        Exploration::DepthReached {
+            depth,
+            configurations,
+            scope_limits,
+            unexplored: None,
+        } => ProcessContractOutcome::Checked {
+            depth,
+            configurations,
+            scope_limits,
+        },
+        Exploration::Fault { schedule, error } => {
+            ProcessContractOutcome::Violation { schedule, error }
+        }
+        Exploration::Observed { .. } => {
+            return Err(DecisionError::from(
+                "process contract exploration observed no state property",
+            )
+            .into_execution(None, None))
+        }
+    })
+}
+
+/// Scope of a state-property check over every schedule of `roots`.
+pub(crate) struct ProcessSafetyScope<'p> {
+    pub roots: Vec<ProcessRoot>,
+    pub config: ProcessExecutionConfig,
+    /// Alternatives explored per decision; at least 1.
+    pub max_alternatives: usize,
+    /// State predicates over shared fields, checked at every configuration.
+    pub properties: &'p [IRExpr],
+}
+
+/// Outcome of checking state properties at every reached configuration,
+/// including those between the boundaries of an interleavable invocation.
+#[derive(Debug)]
+pub(crate) enum ProcessSafetyOutcome {
+    /// A reached configuration falsifies a property; the schedule replays
+    /// through the supplied-schedule executor to `trace`.
+    Violated {
+        schedule: Vec<ProcessScheduleStep>,
+        trace: Box<ProcessTrace>,
+    },
+    /// A contract fault on a legal, in-scope schedule.
+    Fault {
+        schedule: Vec<ProcessScheduleStep>,
+        error: ProcessExecutionError,
+    },
+    /// The configuration graph closed: the properties hold at every reached
+    /// configuration within entity capacity and the disclosed scope limits.
+    Exhausted {
+        configurations: usize,
+        scope_limits: BTreeSet<ProcessScopeLimit>,
+    },
+    /// No violation within the configured transition depth; the frontier
+    /// did not close.
+    Checked {
+        configurations: usize,
+        scope_limits: BTreeSet<ProcessScopeLimit>,
+    },
+    /// A feasible alternative beyond the budget was not explored: no claim.
+    Incomplete {
+        configurations: usize,
+        unexplored: Vec<ProcessScheduleStep>,
+        scope_limits: BTreeSet<ProcessScopeLimit>,
+    },
+}
+
+pub(crate) fn check_process_safety(
+    ir: &IRProgram,
+    scope: &ProcessSafetyScope<'_>,
+) -> Result<ProcessSafetyOutcome, ProcessExecutionError> {
+    if scope.max_alternatives == 0 {
+        return Err(DecisionError::input(
+            "process safety scope must explore at least one alternative per decision",
+        )
+        .into_execution(None, None));
+    }
+    let (model, state) = process_model_with_capacity(ir, scope.config.slots_per_entity)
+        .map_err(|message| DecisionError::from(message).into_execution(None, None))?;
+    for root in &scope.roots {
+        root_invocation(&model, &root.system, &root.command, &root.args)
+            .map_err(|error| error.into_execution(None, Some(root_step(root, 0))))?;
+    }
+    let footprints = footprint::infer(&model);
+    let initial = Configuration::initial(&model, state, &scope.config);
+    let properties = StateProperties::new(&model, scope.properties);
+    let mut holds = |state: &ExplicitState| properties.holds(state);
+    let exploration = explore(
+        &model,
+        &footprints,
+        initial,
+        &scope.roots,
+        &scope.config,
+        scope.max_alternatives,
+        &mut holds,
+    )?;
+    Ok(match exploration {
+        Exploration::Closed {
+            configurations,
+            scope_limits,
+            unexplored: Some(unexplored),
+        }
+        | Exploration::DepthReached {
+            configurations,
+            scope_limits,
+            unexplored: Some(unexplored),
+            ..
+        } => ProcessSafetyOutcome::Incomplete {
+            configurations,
+            unexplored,
+            scope_limits,
+        },
+        Exploration::Closed {
+            configurations,
+            scope_limits,
+            unexplored: None,
+        } => ProcessSafetyOutcome::Exhausted {
+            configurations,
+            scope_limits,
+        },
+        Exploration::DepthReached {
+            configurations,
+            scope_limits,
+            unexplored: None,
+            ..
+        } => ProcessSafetyOutcome::Checked {
+            configurations,
+            scope_limits,
+        },
+        Exploration::Fault { schedule, error } => ProcessSafetyOutcome::Fault { schedule, error },
+        Exploration::Observed { schedule, trace } => {
+            ProcessSafetyOutcome::Violated { schedule, trace }
+        }
+    })
+}
+
+/// State predicates of a system-level claim. A field name unique among the
+/// systems resolves without an owner, as in the atomic routes; operation
+/// bodies keep resolving against their own system. Evaluation failure is
+/// unsupported, never a pass.
+struct StateProperties<'m, 'ir> {
+    model: &'m ExplicitModel<'ir>,
+    fields: HashMap<String, usize>,
+    properties: &'m [IRExpr],
+}
+
+impl<'m, 'ir> StateProperties<'m, 'ir> {
+    fn new(model: &'m ExplicitModel<'ir>, properties: &'m [IRExpr]) -> Self {
+        let mut fields = model.system_field_indices.clone();
+        let mut owners: HashMap<&str, usize> = HashMap::new();
+        for field in &model.system_fields {
+            *owners.entry(field.field.as_str()).or_default() += 1;
+        }
+        for (index, field) in model.system_fields.iter().enumerate() {
+            if owners[field.field.as_str()] == 1 {
+                fields.insert(field.field.clone(), index);
+            }
+        }
+        Self {
+            model,
+            fields,
+            properties,
+        }
+    }
+
+    fn holds(&self, state: &ExplicitState) -> Result<bool, DecisionError> {
+        for property in self.properties {
+            let value = eval_expr_with_store_ranges(
+                ExplicitEvalCtx {
+                    state,
+                    current_system: None,
+                    system_fields: &self.fields,
+                    entity_specs: &self.model.entity_specs,
+                    store_ranges: &self.model.store_ranges,
+                    value_locals: &HashMap::new(),
+                    slot_locals: &HashMap::new(),
+                },
+                property,
+            )?;
+            match value {
+                ExplicitValue::Bool(true) => {}
+                ExplicitValue::Bool(false) => return Ok(false),
+                other => {
+                    return Err(format!("a state property evaluated to {other:?}").into());
+                }
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// Re-execute `schedule` through the supplied-schedule executor and evaluate
+/// `properties` on its final state: the independent replay of a reported
+/// behavior. Returns the executed trace and whether the properties hold.
+pub(crate) fn replay_with_properties(
+    ir: &IRProgram,
+    schedule: &[ProcessScheduleStep],
+    config: &ProcessExecutionConfig,
+    properties: &[IRExpr],
+) -> Result<(ProcessTrace, bool), ProcessExecutionError> {
+    let (model, state) = process_model_with_capacity(ir, config.slots_per_entity)
+        .map_err(|message| DecisionError::from(message).into_execution(None, None))?;
+    let footprints = footprint::infer(&model);
+    let mut configuration = Configuration::initial(&model, state, config);
+    for (index, decision) in schedule.iter().enumerate() {
+        if let Err(error) = apply_decision(
+            &model,
+            &footprints,
+            &mut configuration,
+            index,
+            decision,
+            config,
+        ) {
+            return Err(
+                error.into_execution(Some(Box::new(configuration.trace)), Some(decision.clone()))
+            );
+        }
+    }
+    let holds = StateProperties::new(&model, properties)
+        .holds(&configuration.state)
+        .map_err(|error| error.into_execution(Some(Box::new(configuration.trace.clone())), None))?;
+    Ok((configuration.trace, holds))
+}
+
+/// Compare two traces of the same schedule (states, invocations, events).
+pub(crate) fn same_process_trace(
+    expected: &ProcessTrace,
+    actual: &ProcessTrace,
+) -> Result<(), String> {
+    compare_process_traces(expected, actual)
+}
+
+/// Search for one scene run: `root` is admitted and every boundary of that
+/// invocation runs until it completes, with no other invocation; the run
+/// witnesses the scene when `assertions` hold at completion.
+#[derive(Debug)]
+pub(crate) enum SceneSearch {
+    Witness {
+        schedule: Vec<ProcessScheduleStep>,
+        trace: Box<ProcessTrace>,
+    },
+    /// No witness; a legal run reaches this contract fault.
+    Fault {
+        schedule: Vec<ProcessScheduleStep>,
+        error: ProcessExecutionError,
+    },
+    /// No witness, and a run was cut by a scope or the alternative budget.
+    Incomplete { reason: String },
+    /// Every run was explored: none completes with the assertions true.
+    /// `completed` counts the complete runs (0 when the call is disabled).
+    Unwitnessed { completed: usize },
+}
+
+pub(crate) fn find_scene_run(
+    ir: &IRProgram,
+    root: &ProcessRoot,
+    config: &ProcessExecutionConfig,
+    max_alternatives: usize,
+    assertions: &[IRExpr],
+) -> Result<SceneSearch, ProcessExecutionError> {
+    let (model, state) = process_model_with_capacity(ir, config.slots_per_entity)
+        .map_err(|message| DecisionError::from(message).into_execution(None, None))?;
+    root_invocation(&model, &root.system, &root.command, &root.args)
+        .map_err(|error| error.into_execution(None, Some(root_step(root, 0))))?;
+    let footprints = footprint::infer(&model);
+    let properties = StateProperties::new(&model, assertions);
+    let mut stack = vec![(
+        Configuration::initial(&model, state, config),
+        Vec::<ProcessScheduleStep>::new(),
+    )];
+    let mut fault = None;
+    let mut incomplete = None;
+    let mut completed = 0;
+    while let Some((configuration, schedule)) = stack.pop() {
+        if configuration.trace.completed.contains(&0) {
+            completed += 1;
+            let holds = properties.holds(&configuration.state).map_err(|error| {
+                error.into_execution(Some(Box::new(configuration.trace.clone())), None)
+            })?;
+            if holds {
+                return Ok(SceneSearch::Witness {
+                    schedule,
+                    trace: Box::new(configuration.trace),
+                });
+            }
+            continue;
+        }
+        let decision = if schedule.is_empty() {
+            root_step(root, 0)
+        } else {
+            ProcessScheduleStep::Resume {
+                invocation: 0,
+                alternative: 0,
+            }
+        };
+        let mut successors = Vec::new();
+        for alternative in 0..=max_alternatives {
+            let request = decision.with_alternative(alternative);
+            let mut successor = configuration.clone();
+            let applied = apply_decision(
+                &model,
+                &footprints,
+                &mut successor,
+                schedule.len(),
+                &request,
+                config,
+            );
+            let mut extended = schedule.clone();
+            extended.push(request.clone());
+            match applied {
+                Ok(()) if alternative == max_alternatives => {
+                    incomplete.get_or_insert_with(|| {
+                        format!("a decision has more than {max_alternatives} alternatives")
+                    });
+                    break;
+                }
+                Ok(()) => successors.push((successor, extended)),
+                Err(error) => match error.kind {
+                    ProcessErrorKind::NoTransition(_) => break,
+                    ProcessErrorKind::ScopeLimit(limit) => {
+                        incomplete.get_or_insert_with(|| {
+                            format!("a run reached the {limit:?} scope before completing")
+                        });
+                        break;
+                    }
+                    ProcessErrorKind::Fault(_) => {
+                        if fault.is_none() {
+                            fault = Some((
+                                extended,
+                                error
+                                    .into_execution(Some(Box::new(successor.trace)), Some(request)),
+                            ));
+                        }
+                    }
+                    ProcessErrorKind::Input | ProcessErrorKind::Unsupported => {
+                        return Err(
+                            error.into_execution(Some(Box::new(successor.trace)), Some(request))
+                        );
+                    }
+                },
+            }
+        }
+        // Depth-first in alternative order.
+        stack.extend(successors.into_iter().rev());
+    }
+    Ok(if let Some((schedule, error)) = fault {
+        SceneSearch::Fault { schedule, error }
+    } else if let Some(reason) = incomplete {
+        SceneSearch::Incomplete { reason }
+    } else {
+        SceneSearch::Unwitnessed { completed }
+    })
+}
+
+/// Result of one breadth-first exploration of the reachable configurations.
+enum Exploration {
+    /// The configuration graph closed. `unexplored` names a schedule
+    /// reaching a feasible alternative beyond the alternative budget.
+    Closed {
+        configurations: usize,
+        scope_limits: BTreeSet<ProcessScopeLimit>,
+        unexplored: Option<Vec<ProcessScheduleStep>>,
+    },
+    /// The transition depth was reached with an open frontier.
+    DepthReached {
+        depth: usize,
+        configurations: usize,
+        scope_limits: BTreeSet<ProcessScopeLimit>,
+        unexplored: Option<Vec<ProcessScheduleStep>>,
+    },
+    /// A contract fault on a legal, in-scope schedule.
+    Fault {
+        schedule: Vec<ProcessScheduleStep>,
+        error: ProcessExecutionError,
+    },
+    /// The observer rejected a reached configuration. `trace` is that
+    /// schedule's complete committed evidence.
+    Observed {
+        schedule: Vec<ProcessScheduleStep>,
+        trace: Box<ProcessTrace>,
+    },
+}
+
+/// Explore every schedule of `roots` breadth-first: live continuations and
+/// admissions at every configuration, every feasible alternative up to
+/// `max_alternatives`, shortest schedules first. `observe` sees the shared
+/// state of every distinct configuration when it is first reached (the
+/// initial one included); returning `false` stops with that schedule.
+/// Unsupported or malformed decisions are errors, never results.
+fn explore(
+    model: &ExplicitModel<'_>,
+    footprints: &[Footprint],
+    initial: Configuration,
+    roots: &[ProcessRoot],
+    config: &ProcessExecutionConfig,
+    max_alternatives: usize,
+    observe: &mut dyn FnMut(&ExplicitState) -> Result<bool, DecisionError>,
+) -> Result<Exploration, ProcessExecutionError> {
+    let observed = |configuration: &Configuration,
+                    schedule: &[ProcessScheduleStep],
+                    observe: &mut dyn FnMut(&ExplicitState) -> Result<bool, DecisionError>|
+     -> Result<Option<Exploration>, ProcessExecutionError> {
+        match observe(&configuration.state) {
+            Ok(true) => Ok(None),
+            Ok(false) => Ok(Some(Exploration::Observed {
+                schedule: schedule.to_vec(),
+                trace: Box::new(configuration.trace.clone()),
+            })),
+            Err(error) => Err(error.into_execution(
+                Some(Box::new(configuration.trace.clone())),
+                schedule.last().cloned(),
+            )),
+        }
+    };
+    if let Some(found) = observed(&initial, &[], observe)? {
+        return Ok(found);
+    }
     let mut seen = HashSet::from([initial.key()]);
     let mut frontier = vec![(initial, Vec::<ProcessScheduleStep>::new())];
     let mut scope_limits = BTreeSet::new();
     let mut unexplored: Option<Vec<ProcessScheduleStep>> = None;
     let mut depth = 0;
     while !frontier.is_empty() {
-        if depth == scope.max_boundaries {
-            return Ok(match unexplored {
-                Some(unexplored) => ProcessContractOutcome::Incomplete {
-                    configurations: seen.len(),
-                    unexplored,
-                    scope_limits,
-                },
-                None => ProcessContractOutcome::Checked {
-                    depth,
-                    configurations: seen.len(),
-                    scope_limits,
-                },
+        if depth == config.max_boundaries {
+            return Ok(Exploration::DepthReached {
+                depth,
+                configurations: seen.len(),
+                scope_limits,
+                unexplored,
             });
         }
         let mut next_frontier = Vec::new();
         for (configuration, schedule) in frontier {
-            for decision in decision_sites(&configuration, scope) {
+            for decision in decision_sites(&configuration, roots) {
                 // Alternatives are indices into the executor's ordered outcome
                 // list, so the first absent index closes the decision.
                 let mut alternative = 0;
                 loop {
                     let request = decision.with_alternative(alternative);
                     let mut successor = configuration.clone();
-                    let applied = apply_decision(
-                        &model,
-                        &footprints,
-                        &mut successor,
-                        depth,
-                        &request,
-                        &config,
-                    );
-                    if alternative == scope.max_alternatives {
+                    let applied =
+                        apply_decision(model, footprints, &mut successor, depth, &request, config);
+                    if alternative == max_alternatives {
                         // An unresolved probe does not show a feasible
                         // alternative: the search reached an unsupported
                         // evaluation and makes no claim.
@@ -651,6 +1090,9 @@ pub fn check_process_contracts(
                             if seen.insert(successor.key()) {
                                 let mut extended = schedule.clone();
                                 extended.push(request);
+                                if let Some(found) = observed(&successor, &extended, observe)? {
+                                    return Ok(found);
+                                }
                                 next_frontier.push((successor, extended));
                             }
                         }
@@ -663,7 +1105,7 @@ pub fn check_process_contracts(
                             ProcessErrorKind::Fault(_) => {
                                 let mut schedule = schedule.clone();
                                 schedule.push(request.clone());
-                                return Ok(ProcessContractOutcome::Violation {
+                                return Ok(Exploration::Fault {
                                     schedule,
                                     error: error.into_execution(
                                         Some(Box::new(successor.trace)),
@@ -686,16 +1128,10 @@ pub fn check_process_contracts(
         frontier = next_frontier;
         depth += 1;
     }
-    Ok(match unexplored {
-        Some(unexplored) => ProcessContractOutcome::Incomplete {
-            configurations: seen.len(),
-            unexplored,
-            scope_limits,
-        },
-        None => ProcessContractOutcome::Exhausted {
-            configurations: seen.len(),
-            scope_limits,
-        },
+    Ok(Exploration::Closed {
+        configurations: seen.len(),
+        scope_limits,
+        unexplored,
     })
 }
 
@@ -729,7 +1165,7 @@ impl ProcessScheduleStep {
 /// depth), then admissions. Alternatives are enumerated by the explorer.
 fn decision_sites(
     configuration: &Configuration,
-    scope: &ProcessContractScope,
+    roots: &[ProcessRoot],
 ) -> Vec<ProcessScheduleStep> {
     let mut decisions = Vec::new();
     for (invocation, stack) in &configuration.stacks {
@@ -740,7 +1176,7 @@ fn decision_sites(
             });
         }
     }
-    decisions.extend(scope.roots.iter().map(|root| root_step(root, 0)));
+    decisions.extend(roots.iter().map(|root| root_step(root, 0)));
     decisions
 }
 
@@ -2845,5 +3281,78 @@ mod tests {
             3,
             "process local and both writes must be separate boundaries"
         );
+    }
+
+    fn bank_safety(roots: &[&str], depth: usize) -> ProcessSafetyOutcome {
+        let ir = lower(
+            "system Bank { a: int = 100; b: int = 0;
+               command transfer() when a >= 10 { a' = a - 10; b' = b + 10; }
+               command atomic() when a >= 10 = { a' = a - 10; b' = b + 10; } }
+             verify conserved [depth: 4] { assume { let k = Bank {}; stutter; } assert always a + b == 100; }",
+        );
+        let IRExpr::Always { body, .. } = &ir.verifies[0].asserts[0] else {
+            panic!("expected an invariant");
+        };
+        let properties = [body.as_ref().clone()];
+        check_process_safety(
+            &ir,
+            &ProcessSafetyScope {
+                roots: roots
+                    .iter()
+                    .map(|command| ProcessRoot {
+                        system: "Bank".into(),
+                        command: (*command).into(),
+                        args: vec![],
+                    })
+                    .collect(),
+                config: ProcessExecutionConfig {
+                    slots_per_entity: 1,
+                    max_boundaries: depth,
+                    max_live_roots: depth,
+                    max_call_depth: depth,
+                },
+                max_alternatives: 8,
+                properties: &properties,
+            },
+        )
+        .unwrap()
+    }
+
+    fn bank_balances(trace: &ProcessTrace) -> Vec<(op::WitnessValue, op::WitnessValue)> {
+        trace
+            .states
+            .iter()
+            .map(|state| {
+                let bank = &state.system_fields()["Bank"];
+                (bank["a"].clone(), bank["b"].clone())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_state_property_is_checked_between_the_writes_of_an_interleaved_invocation() {
+        let ProcessSafetyOutcome::Violated { schedule, trace } = bank_safety(&["transfer"], 6)
+        else {
+            panic!("the deficit after the debit must falsify the invariant");
+        };
+        assert!(matches!(
+            schedule.as_slice(),
+            [
+                ProcessScheduleStep::Start { command, alternative: 0, .. },
+                ProcessScheduleStep::Resume { invocation: 0, alternative: 0 },
+            ] if command == "transfer"
+        ));
+        let int = op::WitnessValue::Int;
+        assert_eq!(
+            bank_balances(&trace),
+            vec![(int(100), int(0)), (int(100), int(0)), (int(90), int(0))]
+        );
+        // The atomic definition of the same writes closes its graph: ten
+        // transfers, then the guard disables it.
+        assert!(matches!(
+            bank_safety(&["atomic"], 16),
+            ProcessSafetyOutcome::Exhausted { configurations: 11, ref scope_limits }
+                if scope_limits.is_empty()
+        ));
     }
 }

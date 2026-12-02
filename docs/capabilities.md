@@ -142,8 +142,10 @@ acceptance uses complete explicit-state graphs instead.
 ## Atomic actions and imperative functions
 
 Entity actions written with `= { ... }` describe one atomic next-state relation.
-Plain `{ ... }` operation bodies are parsed as interleavable processes but are
-currently rejected by execution/verification. `when` is an enabledness guard;
+Plain `{ ... }` operation bodies are interleavable processes. Bounded `verify`
+safety checks and single-call scenes run them with their exact process
+semantics (see [system verification with interleavable operations](#system-verification-with-interleavable-operations));
+other routes reject them. `when` is an enabledness guard;
 operation `requires` is a caller obligation. Function `requires`/`ensures`
 remain supported.
 
@@ -251,9 +253,8 @@ not become partial transitions.
 The library now has an explicit supplied-schedule process execution route:
 `driver::lower_files_for_execution`, `execute_process_schedule_with_config`, and
 `replay_process_schedule`. This is exact execution evidence, **not** model
-checking, a contract proof, or a claim that all invocations terminate. Ordinary
-CLI verification, scenes and proof routes still reject process bodies; they do
-not silently treat them as atomic.
+checking, a contract proof, or a claim that all invocations terminate. No route
+silently treats a process body as atomic.
 
 A process body `{ ... }` generates private locals and call continuations from
 its own source. Admission, each local/shared statement, assertion, statement
@@ -273,7 +274,7 @@ a process reaching it keeps only its earlier committed steps. Header guards are
 not rechecked on subsequent body steps.
 
 Process contracts under interference are checked by the library-level
-`check_process_contracts` explorer (not yet by `verify` blocks, scenes or QA).
+`check_process_contracts` explorer, and by `verify` blocks as described below (not yet by QA).
 Given candidate root invocations, it explores every interleaving of their
 admissions and boundaries and checks every contract the executor checks at its
 own boundary: argument domains, `requires`, result domains, two-state
@@ -583,6 +584,69 @@ inconclusive scheduling keeps the complete encoding, with unchanged bounds.
 [System record execution](../crates/abide/tests/system_record_runtime.rs)
 covers interleaved whole-record and field assignments with consistent trace
 values and atomic reads of the pre-state.
+
+### System verification with interleavable operations
+
+When a program contains an interleavable body, `abide verify` checks its
+`verify` blocks and scenes with the process interpreter instead of the atomic
+routes. Every operation keeps its own semantics: an atomic `= { ... }` body is
+one transition, and an interleavable body is admitted, runs each statement as
+a separate boundary and completes at its own boundary. The same system-level
+assertion therefore holds for declarative, atomic imperative and mixed
+definitions of an operation, and is checked at every state between the
+boundaries of an interleaved one:
+
+```abide
+system Bank {
+    a: int = 100;
+    b: int = 0;
+    command transfer() when a >= 10 { a' = a - 10; b' = b + 10; }
+}
+verify conserved [depth: 6] {
+    assume { let k = Bank {}; stutter; }
+    assert always a + b == 100;
+}
+```
+
+With `transfer() when a >= 10 = { a' = a - 10; b' = b + 10; }` the claim is
+`CHECKED`. With the interleaved body above it is a counterexample: admission
+leaves `100/0`, the debit leaves `90/0`, and that state violates the claim
+before the credit runs. Two admitted transfers can both debit first, reaching
+`80/0`. A scene `when { k.transfer(); }` denotes the call's completion; its
+witness lists the admission, both writes and the completion (`100/0`, `100/0`,
+`90/0`, `90/10`, `90/10`) before the final assertions are checked.
+
+Every reported counterexample and scene witness is replayed through the
+supplied-schedule executor before it is reported (`replay.engine` is
+`process-interpreter`). Each witness transition carries the invocation, its
+root invocation, the selected alternative and the boundary, and names its kind
+(`admission`, `step`, `completion` or `atomic`), so one call is never shown as
+one atomic occurrence. A contract fault on a legal schedule, such as an
+argument outside a callee's declared domain, is reported as unprovable with
+the fault and its boundary; the schedule is not discarded and the call does
+not silently block.
+
+The environment invokes the commands of the systems the block selects, any
+number of times; called systems run only through their callers. Results
+state their scope: the transition depth counts admissions, statement
+boundaries and completions; live roots and call depth are at most the depth,
+so neither cuts the search; entity stores share one fixed capacity; idle
+steps are permitted. `CHECKED` covers every schedule within that depth. With
+`--bounded-only` a closed configuration graph is still reported as
+`CHECKED`; otherwise a closed graph with no scope limit is `PROVED`, scoped to
+the stated entity capacity. A decision with more alternatives than the search
+explores is unprovable, never a pass.
+
+This first route is deliberately narrow. Root command parameters must be
+unrefined `bool` (other types are not enumerated); scenes take exactly one
+event with literal arguments and no entity givens. Liveness and other
+non-state temporal assertions, fairness assumptions, `no stutter`, store
+ranges, activations and initial constraints are reported as unsupported, as
+are `theorem` blocks and props over such programs. QA, the language server
+and `abide run` still reject interleavable bodies. The
+[process verification acceptance](../crates/abide/tests/process_verification.rs)
+covers the four definitions on both solvers, the race, the domain fault,
+replay of reported witnesses and these unsupported cases.
 
 ## VM guarantee coverage
 

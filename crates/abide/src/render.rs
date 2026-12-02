@@ -336,14 +336,24 @@ fn render_transition_event_label(
     transition: &op::Transition,
     system_count: usize,
 ) -> Option<String> {
+    let process_boundary = transition
+        .observations()
+        .iter()
+        .any(|observation| observation.name() == "invocation");
     let labels: Vec<String> = transition
         .atomic_steps()
         .iter()
         .map(|atomic_step| {
-            if system_count == 1 {
+            let operation = if system_count == 1 {
                 atomic_step.command().to_owned()
             } else {
                 format!("{}::{}", atomic_step.system(), atomic_step.command())
+            };
+            // A process boundary names its kind, so one invocation's
+            // admission, internal steps and completion stay distinct.
+            match atomic_step.step_name() {
+                Some(kind) if process_boundary => format!("{operation} ({kind})"),
+                _ => operation,
             }
         })
         .collect();

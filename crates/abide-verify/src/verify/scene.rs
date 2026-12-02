@@ -34,7 +34,7 @@ use super::walkers::{
 };
 use super::{
     clamp_timeout_to_deadline, collect_var_refs_in_expr, expand_through_defs, expr_span,
-    find_unsupported_in_actions, strip_assert_assume,
+    find_unsupported_in_actions_with_defs, strip_assert_assume,
 };
 use super::{VerificationResult, VerifyConfig};
 
@@ -1728,7 +1728,7 @@ fn resolve_scene_event_steps<'a>(
     }
     validate_scene_event_arity(scene, scene_event, matching_steps[0])?;
     validate_scene_event_args(scene, defs, scene_event)?;
-    validate_scene_event_steps(scene, relevant_systems, scene_event, &matching_steps)?;
+    validate_scene_event_steps(scene, defs, relevant_systems, scene_event, &matching_steps)?;
     Ok(matching_steps)
 }
 
@@ -1776,6 +1776,7 @@ fn validate_scene_event_args(
 
 fn validate_scene_event_steps(
     scene: &IRScene,
+    defs: &defenv::DefEnv,
     relevant_systems: &[IRSystem],
     scene_event: &IRSceneEvent,
     steps: &[&IRSystemAction],
@@ -1784,7 +1785,7 @@ fn validate_scene_event_steps(
         if let Err(reason) = validate_crosscall_arities(&step.body, relevant_systems, 0) {
             return Err(scene_input_error(scene, reason, None));
         }
-        if let Some(kind) = find_unsupported_in_actions(&step.body) {
+        if let Some(kind) = find_unsupported_in_actions_with_defs(&step.body, defs) {
             return Err(scene_encoding_error(
                 scene,
                 format!(

@@ -14,6 +14,7 @@ use system::{lower_extern, lower_system, synthesize_proc_entities};
 
 use crate::elab::types as E;
 use abide_core::diagnostic::{Diagnostic, DiagnosticSink};
+use abide_core::operation::CompileMode;
 
 use super::types::{
     IRAxiom, IRConst, IRDecreases, IREntity, IRExpr, IRField, IRFunction, IRInterface,
@@ -57,16 +58,44 @@ impl LowerDiagnostics {
 }
 
 pub fn lower(er: &E::ElabResult) -> (IRProgram, LowerDiagnostics) {
-    lower_with_execution(er, false)
+    lower_with_mode(er, CompileMode::Atomic)
 }
 
 /// Preserve process operations for exact execution. Atomic verification entry
 /// points still reject their category via `require_atomic_operations`.
 pub fn lower_for_execution(er: &E::ElabResult) -> (IRProgram, LowerDiagnostics) {
-    lower_with_execution(er, true)
+    lower_with_mode(er, CompileMode::Execution)
 }
 
-fn lower_with_execution(er: &E::ElabResult, execution: bool) -> (IRProgram, LowerDiagnostics) {
+/// Lower for verification. A program without interleavable bodies lowers
+/// exactly as [`lower`]. One with them is consumed only by the process route,
+/// which runs every operation with the execution semantics, so it keeps the
+/// execution parameter typing (declared domains stay faults, never guards).
+pub fn lower_for_verification(er: &E::ElabResult) -> (IRProgram, LowerDiagnostics) {
+    lower_with_mode(er, CompileMode::Verification)
+}
+
+fn has_process_body(er: &E::ElabResult) -> bool {
+    let process = |kind: abide_core::operation::OperationBodyKind| {
+        kind == abide_core::operation::OperationBodyKind::Process
+    };
+    er.entities
+        .iter()
+        .flat_map(|entity| &entity.actions)
+        .any(|action| process(action.body_kind))
+        || er.systems.iter().any(|system| {
+            system
+                .actions
+                .iter()
+                .any(|action| process(action.body_kind))
+                || system
+                    .commands
+                    .iter()
+                    .any(|command| process(command.body_kind))
+        })
+}
+
+fn lower_with_mode(er: &E::ElabResult, mode: CompileMode) -> (IRProgram, LowerDiagnostics) {
     let a = &er.aliases;
 
     // Build variant info map from elaborated types so that lower_ty can
@@ -84,7 +113,9 @@ fn lower_with_execution(er: &E::ElabResult, execution: bool) -> (IRProgram, Lowe
         .map(|t| t.name.clone())
         .collect();
     let mut ctx = LowerCtx::new(&variant_info, newtypes);
-    ctx.execution = execution;
+    ctx.mode = mode;
+    ctx.refined_params = mode == CompileMode::Execution
+        || (mode == CompileMode::Verification && has_process_body(er));
     // Index system AND extern command result types so body-level `match` over a
     // command result can lower its arm patterns type-directed. Externs are
     // included because a cross-call scrutinee can target an extern boundary
@@ -166,6 +197,24 @@ fn lower_with_execution(er: &E::ElabResult, execution: bool) -> (IRProgram, Lowe
         lemmas: er.lemmas.iter().map(|l| lower_lemma(l, &ctx)).collect(),
         scenes: er.scenes.iter().map(|s| lower_scene(s, a, &ctx)).collect(),
     };
+
+    if mode == CompileMode::Verification {
+        for (system, operation, message) in program.process_call_errors() {
+            let span = er.systems.iter().find(|s| s.name == system).and_then(|s| {
+                s.actions
+                    .iter()
+                    .find(|a| a.name == operation)
+                    .and_then(|a| a.span)
+                    .or_else(|| {
+                        s.commands
+                            .iter()
+                            .find(|c| c.name == operation)
+                            .and_then(|c| c.span)
+                    })
+            });
+            ctx.push_error(message, span);
+        }
+    }
 
     (program, ctx.take_diagnostics())
 }
@@ -263,7 +312,9 @@ type VariantInfo<'a> = std::collections::HashMap<String, &'a [E::EVariant]>;
 pub type CommandReturns<'a> = std::collections::HashMap<(String, String), &'a E::Ty>;
 
 pub struct LowerCtx<'a> {
-    execution: bool,
+    mode: CompileMode,
+    /// Parameters keep their refinement types (execution typing).
+    refined_params: bool,
     pub variants: &'a VariantInfo<'a>,
     /// Names of newtype declarations. Used to detect newtype constructor
     /// calls during lowering and make them transparent (identity).
@@ -279,7 +330,8 @@ pub struct LowerCtx<'a> {
 impl<'a> LowerCtx<'a> {
     fn new(variants: &'a VariantInfo<'a>, newtypes: std::collections::HashSet<String>) -> Self {
         Self {
-            execution: false,
+            mode: CompileMode::Atomic,
+            refined_params: false,
             variants,
             newtypes,
             command_returns: CommandReturns::new(),
@@ -801,7 +853,7 @@ fn lower_action(ea: &E::EAction, ctx: &LowerCtx<'_>) -> IRTransition {
                 };
                 IRTransParam {
                     name: pn.clone(),
-                    ty: lower_ty(if ctx.execution { pt } else { base_ty }, ctx),
+                    ty: lower_ty(if ctx.refined_params { pt } else { base_ty }, ctx),
                 }
             })
             .collect(),
@@ -1600,10 +1652,12 @@ fn check_operation_capability(
     span: Option<crate::span::Span>,
     ctx: &LowerCtx<'_>,
 ) {
-    if ctx.execution {
+    if ctx.mode == CompileMode::Execution {
         return;
     }
-    if kind == abide_core::operation::OperationBodyKind::Process {
+    if kind == abide_core::operation::OperationBodyKind::Process
+        && !ctx.mode.admits_process_bodies()
+    {
         ctx.push_error("interleavable process bodies are not yet supported; use `= { ... }` only if the operation is intended to be atomic".to_owned(), span);
     }
     if unchecked_contracts {

@@ -37,13 +37,27 @@ fn terminated_value_cannot_silently_satisfy_a_function_result_contract() {
 
 #[test]
 fn process_body_is_never_accepted_as_an_atomic_definition() {
-    let (report, success) = verify("system Runner { command tick() { } }");
-    assert!(
-        !success,
-        "process silently accepted by atomic-only route: {report}"
+    // Verification runs interleavable bodies on the process route. The claim
+    // holds at every atomic boundary, so only a collapsed reading checks it.
+    let process = "system Runner { a: int = 0; b: int = 0; command tick() { a' = 1; b' = 1; } } verify paired [depth: 3] { assume { let r = Runner {}; stutter; } assert always a == b; }";
+    let (report, success) = verify(process);
+    assert!(!success, "process silently accepted as atomic: {report}");
+    assert_eq!(report["results"][0]["kind"], "counterexample", "{report}");
+    assert_eq!(
+        report["results"][0]["replay"]["engine"], "process-interpreter",
+        "{report}"
     );
+    let (report, success) = verify(&process.replace("tick() {", "tick() = {"));
+    assert!(success, "atomic control: {report}");
+    assert_eq!(report["results"][0]["kind"], "proved", "{report}");
+    // An atomic caller can never absorb a process callee into its own step.
+    let (report, success) =
+        verify("system Runner { command tick() { } command run() = { Runner::tick(); } }");
+    assert!(!success, "{report}");
     assert!(
-        report["diagnostics"].to_string().contains("process"),
+        report["diagnostics"]
+            .to_string()
+            .contains("cannot call the interleavable process"),
         "{report}"
     );
     assert!(report["results"].as_array().unwrap().is_empty(), "{report}");

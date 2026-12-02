@@ -1,0 +1,626 @@
+//! `verify` blocks and scenes of programs with interleavable operations.
+//!
+//! Every operation runs with the exact process semantics (atomic bodies stay
+//! one transition), over the reachable configurations of the process
+//! interpreter: shared state plus live invocation frames. Results disclose
+//! their scope; a counterexample or scene witness is replayed through the
+//! supplied-schedule executor before it is reported. Unsupported forms are
+//! capability errors, never proofs, refutations or impossible scenes.
+use super::*;
+use crate::ir::types::{IRScene, IRVerify, LitVal};
+use crate::verify::transition::TransitionVerifyObligation;
+use crate::verify::{
+    build_assumptions_for_system_scope, CounterexampleReplayReport, VerificationErrorCategory,
+    VerificationPhase, VerificationResult, VerifyConfig,
+};
+
+pub(crate) const ENGINE: &str = "process-interpreter";
+/// Alternatives explored per decision. A larger choice is reported
+/// incomplete, never assumed absent.
+const MAX_ALTERNATIVES: usize = 64;
+/// Boundaries of one scene run before it is reported as cut by scope.
+const SCENE_BOUNDARIES: usize = 4096;
+
+fn capability(
+    name: &str,
+    reason: impl Into<String>,
+    span: Option<crate::span::Span>,
+    file: Option<String>,
+) -> VerificationResult {
+    VerificationResult::VerificationError {
+        name: name.to_owned(),
+        category: VerificationErrorCategory::Unsupported,
+        phase: VerificationPhase::Verification,
+        backend: ENGINE.to_owned(),
+        reason: format!(
+            "{} (programs with interleavable process bodies are checked by the process route)",
+            reason.into()
+        ),
+        completed_results: vec![],
+        span,
+        file,
+    }
+}
+
+/// Root arguments the environment may pass. Only finite parameter domains
+/// are enumerated; others are a capability gap, never a sampled subset.
+fn root_arguments(
+    params: &[IRTransParam],
+    operation: &str,
+) -> Result<Vec<Vec<op::WitnessValue>>, String> {
+    let mut combinations = vec![Vec::new()];
+    for param in params {
+        let values = match &param.ty {
+            IRType::Bool => vec![op::WitnessValue::Bool(false), op::WitnessValue::Bool(true)],
+            _ => {
+                return Err(format!(
+                    "root arguments are enumerated only over unrefined `bool` parameters; parameter `{}` of {operation} is not enumerable",
+                    param.name
+                ))
+            }
+        };
+        combinations = combinations
+            .into_iter()
+            .flat_map(|prefix: Vec<op::WitnessValue>| {
+                values.iter().map(move |value| {
+                    let mut next = prefix.clone();
+                    next.push(value.clone());
+                    next
+                })
+            })
+            .collect();
+    }
+    Ok(combinations)
+}
+
+fn describe_roots(roots: &[ProcessRoot]) -> String {
+    let mut names: Vec<String> = roots
+        .iter()
+        .map(|root| format!("{}::{}", root.system, root.command))
+        .collect();
+    names.dedup();
+    names.join(", ")
+}
+
+fn describe_limits(limits: &BTreeSet<ProcessScopeLimit>) -> String {
+    if limits.is_empty() {
+        String::new()
+    } else {
+        let names: Vec<String> = limits.iter().map(|limit| format!("{limit:?}")).collect();
+        format!("; scope limits reached: {}", names.join(", "))
+    }
+}
+
+/// Parameter names of an operation, for witness bindings.
+fn param_names(ir: &IRProgram, system: &str, command: &str) -> Result<Vec<String>, String> {
+    let params = if let Some(entity) = system.strip_prefix("$entity::") {
+        ir.entities
+            .iter()
+            .find(|e| e.name == entity)
+            .and_then(|e| e.transitions.iter().find(|t| t.name == command))
+            .map(|t| t.params.clone())
+    } else {
+        ir.systems
+            .iter()
+            .find(|s| s.name == system)
+            .and_then(|s| s.actions.iter().find(|a| a.name == command))
+            .map(|a| a.params.clone())
+    };
+    params
+        .map(|params| params.into_iter().map(|param| param.name).collect())
+        .ok_or_else(|| format!("process evidence names unknown operation {system}::{command}"))
+}
+
+fn decision_alternative(decision: &ProcessScheduleStep) -> usize {
+    match decision {
+        ProcessScheduleStep::Start { alternative, .. }
+        | ProcessScheduleStep::Resume { alternative, .. } => *alternative,
+        ProcessScheduleStep::Idle => 0,
+    }
+}
+
+/// One witness transition per boundary. The step names the invocation's
+/// operation; observations carry the invocation identity, its root handle,
+/// the selected alternative and the boundary kind, so admission, internal
+/// steps and completion of one call remain distinct.
+fn process_behavior(
+    ir: &IRProgram,
+    schedule: &[ProcessScheduleStep],
+    trace: &ProcessTrace,
+) -> Result<op::Behavior, String> {
+    if trace.events.len() != schedule.len() || trace.states.len() != schedule.len() + 1 {
+        return Err("process trace does not align with its schedule".into());
+    }
+    let int = |value: usize| op::WitnessValue::Int(value as i64);
+    let observation = |name: &str, value: op::WitnessValue| {
+        op::TransitionObservation::new(name, value).map_err(|error| error.to_string())
+    };
+    let mut transitions = Vec::with_capacity(schedule.len());
+    for (index, (event, decision)) in trace.events.iter().zip(schedule).enumerate() {
+        let Some(id) = event.invocation else {
+            transitions.push(
+                op::Transition::builder()
+                    .build()
+                    .map_err(|error| error.to_string())?,
+            );
+            continue;
+        };
+        let invocation = trace
+            .invocations
+            .get(id)
+            .ok_or("process event names an unknown invocation")?;
+        let mut root = invocation;
+        while let Some(parent) = root.parent {
+            root = trace
+                .invocations
+                .get(parent)
+                .ok_or("process invocation names an unknown parent")?;
+        }
+        let step_name = match event.kind {
+            ProcessEventKind::Admission => "admission",
+            ProcessEventKind::Statement => "step",
+            ProcessEventKind::Completion => "completion",
+            ProcessEventKind::Atomic => "atomic",
+            ProcessEventKind::Idle => "idle",
+        };
+        let step_id = op::AtomicStepId::new(format!(
+            "{}::{}@{}#{index}",
+            invocation.system, invocation.command, invocation.id
+        ))
+        .map_err(|error| error.to_string())?;
+        let mut step = op::AtomicStep::builder(step_id, &invocation.system, &invocation.command)
+            .step_name(step_name);
+        let names = param_names(ir, &invocation.system, &invocation.command)?;
+        if names.len() != invocation.args.len() {
+            return Err(format!(
+                "process evidence for {}::{} has {} arguments for {} parameters",
+                invocation.system,
+                invocation.command,
+                invocation.args.len(),
+                names.len()
+            ));
+        }
+        for (name, value) in names.into_iter().zip(&invocation.args) {
+            step = step.param(op::Binding::new(name, value.clone()).map_err(|e| e.to_string())?);
+        }
+        if event.kind == ProcessEventKind::Completion || event.kind == ProcessEventKind::Atomic {
+            if let Some(result) = &invocation.result {
+                step = step.result(result.clone());
+            }
+        }
+        let mut transition = op::Transition::builder()
+            .atomic_step(step.build().map_err(|error| error.to_string())?)
+            .observation(observation("invocation", int(invocation.id))?)
+            .observation(observation("root", int(root.id))?)
+            .observation(observation(
+                "alternative",
+                int(decision_alternative(decision)),
+            )?)
+            .observation(observation("boundary", int(event.boundary))?);
+        if let Some(parent) = invocation.parent {
+            transition = transition.observation(observation("parent", int(parent))?);
+        }
+        transitions.push(transition.build().map_err(|error| error.to_string())?);
+    }
+    op::Behavior::from_parts(trace.states.clone(), transitions).map_err(|error| error.to_string())
+}
+
+fn evidence(
+    ir: &IRProgram,
+    schedule: &[ProcessScheduleStep],
+    trace: &ProcessTrace,
+) -> Result<EvidenceEnvelope, String> {
+    let behavior = process_behavior(ir, schedule, trace)?;
+    super::super::operational_evidence_from_behavior(
+        behavior,
+        super::super::WitnessKind::Counterexample,
+    )
+}
+
+/// Check one `verify` block of a program with interleavable operations.
+pub(crate) fn check_verify_block(
+    ir: &IRProgram,
+    vctx: &VerifyContext,
+    defs: &defenv::DefEnv,
+    block: &IRVerify,
+    config: &VerifyConfig,
+) -> VerificationResult {
+    let name = block.name.as_str();
+    let unsupported = |reason: String| capability(name, reason, block.span, block.file.clone());
+    let Some(obligation) = TransitionVerifyObligation::for_verify(ir, vctx, block, defs) else {
+        return unsupported("the verify block has no system scope".into());
+    };
+    if obligation.has_liveness() {
+        return unsupported(
+            "liveness and other non-state temporal assertions are not yet checked over interleavable bodies; fair completion is never inferred".into(),
+        );
+    }
+    let system = obligation.system();
+    if !obligation.fair_event_keys().is_empty() {
+        return unsupported(
+            "fairness assumptions are not yet supported on the process route".into(),
+        );
+    }
+    if !system.assumptions().stutter() {
+        return unsupported(
+            "`no stutter` (deadlock-sensitive checking) is not yet supported on the process route"
+                .into(),
+        );
+    }
+    if !system.store_ranges().is_empty()
+        || !system.activations().is_empty()
+        || !system.initial_constraints().is_empty()
+    {
+        return unsupported(
+            "store ranges, activations and initial constraints are not yet supported on the process route".into(),
+        );
+    }
+    let mut capacities: Vec<usize> = system.slots_per_entity().values().copied().collect();
+    capacities.sort_unstable();
+    capacities.dedup();
+    let slots = match capacities.as_slice() {
+        [] => 1,
+        [slots] => *slots,
+        _ => {
+            return unsupported(
+                "entity stores of different sizes are not yet supported on the process route"
+                    .into(),
+            )
+        }
+    };
+    let mut roots = Vec::new();
+    // As on the atomic routes, the environment invokes the selected systems'
+    // commands; called systems run only through their callers.
+    for ir_system in &ir.systems {
+        if !system.selected_system_names().contains(&ir_system.name) {
+            continue;
+        }
+        for command in &ir_system.commands {
+            let Some(action) = ir_system.actions.iter().find(|a| a.name == command.name) else {
+                continue;
+            };
+            let operation = format!("{}::{}", ir_system.name, command.name);
+            match root_arguments(&action.params, &operation) {
+                Ok(arguments) => roots.extend(arguments.into_iter().map(|args| ProcessRoot {
+                    system: ir_system.name.clone(),
+                    command: command.name.clone(),
+                    args,
+                })),
+                Err(reason) => return unsupported(reason),
+            }
+        }
+    }
+    let depth = system.bound();
+    let process_config = ProcessExecutionConfig {
+        slots_per_entity: slots,
+        max_boundaries: depth,
+        // Each admission is a boundary: these never cut within `depth`.
+        max_live_roots: depth.max(1),
+        max_call_depth: depth.max(1),
+    };
+    let properties = obligation.safety().step_properties().to_vec();
+    let assumptions =
+        build_assumptions_for_system_scope(ir, system.system_names(), &block.assumption_set, &[]);
+    let scope = format!(
+        "transition depth {depth} (admission, each statement boundary and completion count), live roots ≤ {depth}, call depth ≤ {depth}, entity slots {slots}, roots {}, idle steps permitted",
+        describe_roots(&roots)
+    );
+    let started = std::time::Instant::now();
+    let outcome = check_process_safety(
+        ir,
+        &ProcessSafetyScope {
+            roots,
+            config: process_config.clone(),
+            max_alternatives: MAX_ALTERNATIVES,
+            properties: &properties,
+        },
+    );
+    match outcome {
+        Err(error) => match error.kind {
+            ProcessErrorKind::Input => VerificationResult::VerificationError {
+                name: name.to_owned(),
+                category: VerificationErrorCategory::InvalidInput,
+                phase: VerificationPhase::Verification,
+                backend: ENGINE.to_owned(),
+                reason: error.message,
+                completed_results: vec![],
+                span: block.span,
+                file: block.file.clone(),
+            },
+            _ => unsupported(error.message),
+        },
+        Ok(ProcessSafetyOutcome::Violated { schedule, trace }) => {
+            let replay = match replay_with_properties(ir, &schedule, &process_config, &properties) {
+                Ok((actual, holds)) => match same_process_trace(&trace, &actual) {
+                    Ok(()) => CounterexampleReplayReport {
+                        checked: true,
+                        steps: schedule.len(),
+                        property_violated: !holds,
+                        engine: ENGINE.to_owned(),
+                        error: None,
+                    },
+                    Err(error) => CounterexampleReplayReport {
+                        checked: false,
+                        steps: schedule.len(),
+                        property_violated: false,
+                        engine: ENGINE.to_owned(),
+                        error: Some(error),
+                    },
+                },
+                Err(error) => CounterexampleReplayReport {
+                    checked: false,
+                    steps: schedule.len(),
+                    property_violated: false,
+                    engine: ENGINE.to_owned(),
+                    error: Some(error.message),
+                },
+            };
+            if !replay.checked || !replay.property_violated {
+                return VerificationResult::VerificationError {
+                    name: name.to_owned(),
+                    category: VerificationErrorCategory::Internal,
+                    phase: VerificationPhase::Verification,
+                    backend: ENGINE.to_owned(),
+                    reason: format!(
+                        "a process counterexample did not replay: {}",
+                        replay.error.unwrap_or_else(|| "property holds on replay".into())
+                    ),
+                    completed_results: vec![],
+                    span: block.span,
+                    file: block.file.clone(),
+                };
+            }
+            let (evidence, evidence_extraction_error) = match evidence(ir, &schedule, &trace) {
+                Ok(evidence) => (Some(evidence), None),
+                Err(error) => (None, Some(error)),
+            };
+            VerificationResult::Counterexample {
+                name: name.to_owned(),
+                evidence,
+                replay: Some(replay),
+                evidence_extraction_error,
+                assumptions,
+                span: block.span,
+                file: block.file.clone(),
+            }
+        }
+        Ok(ProcessSafetyOutcome::Fault { schedule, error }) => VerificationResult::Unprovable {
+            name: name.to_owned(),
+            hint: format!(
+                "{} after {} process boundaries ({scope}); the contract is violated on a legal schedule and the schedule is not discarded",
+                error.message,
+                schedule.len()
+            ),
+            span: block.span,
+            file: block.file.clone(),
+        },
+        Ok(ProcessSafetyOutcome::Incomplete {
+            configurations,
+            unexplored,
+            scope_limits,
+        }) => VerificationResult::Unprovable {
+            name: name.to_owned(),
+            hint: format!(
+                "a decision reached after {} boundaries has more than {MAX_ALTERNATIVES} alternatives; the process search makes no claim ({configurations} configurations, {scope}{})",
+                unexplored.len().saturating_sub(1),
+                describe_limits(&scope_limits)
+            ),
+            span: block.span,
+            file: block.file.clone(),
+        },
+        Ok(ProcessSafetyOutcome::Exhausted {
+            configurations,
+            scope_limits,
+        }) if scope_limits.is_empty() && !config.bounded_only => VerificationResult::Proved {
+            name: name.to_owned(),
+            method: format!(
+                "process interleaving exhaustive search: {configurations} configurations, {scope}"
+            ),
+            time_ms: started.elapsed().as_millis() as u64,
+            assumptions,
+            span: block.span,
+            file: block.file.clone(),
+        }
+        .with_finite_entity_scope(system.slots_per_entity()),
+        Ok(
+            ProcessSafetyOutcome::Exhausted {
+                configurations,
+                scope_limits,
+            }
+            | ProcessSafetyOutcome::Checked {
+                configurations,
+                scope_limits,
+            },
+        ) => VerificationResult::Checked {
+            name: name.to_owned(),
+            depth,
+            method: Some(format!(
+                "process interleaving bounded search: {configurations} configurations, {scope}{}",
+                describe_limits(&scope_limits)
+            )),
+            time_ms: started.elapsed().as_millis() as u64,
+            assumptions,
+            backend_diagnostics: vec![],
+            span: block.span,
+            file: block.file.clone(),
+        },
+    }
+}
+
+/// `alias.field` of a scene system alias denotes that system's field.
+fn resolve_scene_aliases(expr: &IRExpr, aliases: &BTreeMap<String, String>) -> IRExpr {
+    let mut expr = expr.clone();
+    rewrite_alias_fields(&mut expr, aliases);
+    expr
+}
+
+fn rewrite_alias_fields(expr: &mut IRExpr, aliases: &BTreeMap<String, String>) {
+    if let IRExpr::Field {
+        expr: target,
+        field,
+        ty,
+        span,
+    } = expr
+    {
+        if let IRExpr::Var { name, .. } = target.as_ref() {
+            if let Some(system) = aliases.get(name) {
+                *expr = IRExpr::Var {
+                    name: qualified_system_field_name(system, field),
+                    ty: ty.clone(),
+                    span: *span,
+                };
+                return;
+            }
+        }
+    }
+    match expr {
+        IRExpr::BinOp { left, right, .. } => {
+            rewrite_alias_fields(left, aliases);
+            rewrite_alias_fields(right, aliases);
+        }
+        IRExpr::UnOp { operand, .. } => rewrite_alias_fields(operand, aliases),
+        IRExpr::Field { expr, .. } => rewrite_alias_fields(expr, aliases),
+        _ => {}
+    }
+}
+
+fn literal_argument(expr: &IRExpr) -> Option<op::WitnessValue> {
+    match expr {
+        IRExpr::Lit {
+            value: LitVal::Int { value },
+            ..
+        } => Some(op::WitnessValue::Int(*value)),
+        IRExpr::Lit {
+            value: LitVal::Bool { value },
+            ..
+        } => Some(op::WitnessValue::Bool(*value)),
+        _ => None,
+    }
+}
+
+/// Check one scene of a program with interleavable operations. A bare call
+/// denotes its completion: the run replays the invocation's admission, every
+/// intervening boundary and its completion before the final assertions.
+pub(crate) fn check_scene(ir: &IRProgram, scene: &IRScene) -> VerificationResult {
+    let name = scene.name.as_str();
+    let unsupported = |reason: String| VerificationResult::SceneUnknown {
+        name: name.to_owned(),
+        category: VerificationErrorCategory::Unsupported,
+        phase: VerificationPhase::Verification,
+        backend: ENGINE.to_owned(),
+        reason: format!(
+            "{reason} (programs with interleavable process bodies are checked by the process route)"
+        ),
+        span: scene.span,
+        file: scene.file.clone(),
+    };
+    if !scene.givens.is_empty()
+        || !scene.given_constraints.is_empty()
+        || !scene.activations.is_empty()
+        || !scene.stores.is_empty()
+    {
+        return unsupported(
+            "scene entity givens, constraints, activations and stores are not yet supported on the process route".into(),
+        );
+    }
+    let [event] = scene.events.as_slice() else {
+        return unsupported(
+            "scenes with other than exactly one event are not yet supported on the process route"
+                .into(),
+        );
+    };
+    if !scene.ordering.is_empty()
+        || !matches!(
+            &event.cardinality,
+            crate::ir::types::Cardinality::Named(named) if named == "one"
+        )
+    {
+        return unsupported(
+            "scene event ordering and cardinalities other than `one` are not yet supported on the process route".into(),
+        );
+    }
+    let Some(args) = event
+        .args
+        .iter()
+        .map(literal_argument)
+        .collect::<Option<Vec<_>>>()
+    else {
+        return unsupported(
+            "scene event arguments other than integer and Boolean literals are not yet supported on the process route".into(),
+        );
+    };
+    let assertions: Vec<IRExpr> = scene
+        .assertions
+        .iter()
+        .map(|assertion| resolve_scene_aliases(assertion, &scene.system_aliases))
+        .collect();
+    let root = ProcessRoot {
+        system: event.system.clone(),
+        command: event.event.clone(),
+        args,
+    };
+    let config = ProcessExecutionConfig {
+        slots_per_entity: 1,
+        max_boundaries: SCENE_BOUNDARIES,
+        max_live_roots: 1,
+        max_call_depth: SCENE_BOUNDARIES,
+    };
+    match find_scene_run(ir, &root, &config, MAX_ALTERNATIVES, &assertions) {
+        Err(error) => unsupported(error.message),
+        Ok(SceneSearch::Witness { schedule, trace }) => {
+            let replayed = replay_with_properties(ir, &schedule, &config, &assertions)
+                .map_err(|error| error.message)
+                .and_then(|(actual, holds)| {
+                    same_process_trace(&trace, &actual)?;
+                    if holds {
+                        Ok(())
+                    } else {
+                        Err("scene assertions fail on replay".into())
+                    }
+                });
+            if let Err(error) = replayed {
+                return VerificationResult::SceneUnknown {
+                    name: name.to_owned(),
+                    category: VerificationErrorCategory::Internal,
+                    phase: VerificationPhase::Verification,
+                    backend: ENGINE.to_owned(),
+                    reason: format!("a process scene witness did not replay: {error}"),
+                    span: scene.span,
+                    file: scene.file.clone(),
+                };
+            }
+            match evidence(ir, &schedule, &trace) {
+                Ok(evidence) => VerificationResult::ScenePass {
+                    name: name.to_owned(),
+                    time_ms: 0,
+                    evidence: Some(evidence),
+                    span: scene.span,
+                    file: scene.file.clone(),
+                },
+                Err(error) => unsupported(format!("scene witness evidence failed: {error}")),
+            }
+        }
+        Ok(SceneSearch::Fault { schedule, error }) => unsupported(format!(
+            "{} after {} boundaries; a reachable contract fault leaves the scene undecided",
+            error.message,
+            schedule.len()
+        )),
+        Ok(SceneSearch::Incomplete { reason }) => unsupported(reason),
+        Ok(SceneSearch::Unwitnessed { completed }) => VerificationResult::SceneFail {
+            name: name.to_owned(),
+            reason: if completed == 0 {
+                format!(
+                    "{}::{} never completes from the initial state",
+                    root.system, root.command
+                )
+            } else {
+                format!(
+                    "none of the {completed} complete runs of {}::{} satisfies the scene assertions",
+                    root.system, root.command
+                )
+            },
+            span: scene.span,
+            file: scene.file.clone(),
+        },
+    }
+}

@@ -1,0 +1,411 @@
+//! One system-level claim over declarative, atomic imperative, mixed and
+//! interleavable definitions of the same public operation. Atomic bodies are
+//! one transition; an interleavable body exposes its genuine intermediate
+//! states to ordinary `verify` and scenes, and every reported behavior replays
+//! through the process interpreter.
+use abide::witness::op::WitnessValue;
+use abide::{
+    driver,
+    verify::{execute_process_schedule, ProcessScheduleStep as Step},
+};
+use serde_json::Value;
+use std::process::Command;
+
+const STATE: &str = "system Bank {\n    a: int = 100;\n    b: int = 0;\n";
+
+/// Identical claims, bounds, assumptions and scene for every definition.
+const CLAIMS: &str = r"
+verify conserved [depth: 6] {
+    assume { let k = Bank {}; stutter; }
+    assert always a + b == 100;
+}
+verify bounded_total [depth: 6] {
+    assume { let k = Bank {}; stutter; }
+    assert always a + b <= 100;
+}
+scene moved {
+    given { let k = Bank {}; }
+    when { k.transfer(); }
+    then { assert k.a == 90 and k.b == 10; }
+}
+";
+
+const DECLARATIVE: &str = "    command transfer() when a >= 10 = { a' = a - 10; b' = b + 10; }\n";
+const IMPERATIVE: &str = "    command transfer() when a >= 10 = {
+        var amount = 10;
+        a' = a - amount;
+        var credited = b + amount;
+        b' = credited;
+    }\n";
+/// Imperative local computation feeding one simultaneous update group.
+const MIXED: &str = "    command transfer() when a >= 10 = {
+        var amount = 10;
+        a' = a - amount;
+        b' = b + amount;
+    }\n";
+/// The same writes as separately scheduled process boundaries.
+const INTERLEAVED: &str = "    command transfer() when a >= 10 {
+        a' = a - 10;
+        b' = b + 10;
+    }\n";
+
+fn source(definition: &str) -> String {
+    format!("{STATE}{definition}}}\n{CLAIMS}")
+}
+
+fn verify(source: &str, solver: &str) -> Value {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bank.ab");
+    std::fs::write(&path, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("verify")
+        .arg(&path)
+        .args([
+            "--bounded-only",
+            "--solver",
+            solver,
+            "--timeout",
+            "15",
+            "--report",
+            "json",
+        ])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    let text = std::fs::read_to_string(dir.path().join("bank.report.json"))
+        .unwrap_or_else(|error| panic!("{error}: {output:?}"));
+    let report: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+    report
+}
+
+fn result<'a>(report: &'a Value, name: &str) -> &'a Value {
+    report["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|result| result["name"] == name)
+        .unwrap_or_else(|| panic!("missing {name}: {report}"))
+}
+
+fn behavior(result: &Value) -> &Value {
+    &result["evidence"]["payload"]["payload"]["payload"]["payload"]["behavior"]
+}
+
+/// `(a, b)` of every reported state.
+fn balances(behavior: &Value) -> Vec<(i64, i64)> {
+    behavior["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|state| {
+            let bank = &state["system_fields"]["Bank"];
+            (
+                bank["a"]["value"].as_i64().unwrap(),
+                bank["b"]["value"].as_i64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn observation(transition: &Value, name: &str) -> Option<i64> {
+    transition["observations"]
+        .as_array()?
+        .iter()
+        .find(|o| o["name"] == name)
+        .and_then(|o| o["value"]["value"].as_i64())
+}
+
+/// `(step_name, invocation)` of every reported transition.
+fn boundaries(behavior: &Value) -> Vec<(String, Option<i64>)> {
+    behavior["transitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|transition| {
+            let step = &transition["atomic_steps"][0];
+            assert_eq!(step["system"], "Bank", "{transition}");
+            assert_eq!(step["command"], "transfer", "{transition}");
+            (
+                step["step_name"].as_str().unwrap().to_owned(),
+                observation(transition, "invocation"),
+            )
+        })
+        .collect()
+}
+
+fn execution_ir(source: &str) -> abide::ir::types::IRProgram {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bank.ab");
+    std::fs::write(&path, source).unwrap();
+    let lowered = driver::lower_files_for_execution(&[path]).unwrap();
+    assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+    lowered.ir_program
+}
+
+fn trace_balances(trace: &abide::verify::ProcessTrace) -> Vec<(i64, i64)> {
+    trace
+        .states
+        .iter()
+        .map(|state| {
+            let bank = &state.system_fields()["Bank"];
+            let int = |name: &str| match &bank[name] {
+                WitnessValue::Int(value) => *value,
+                other => panic!("{other:?}"),
+            };
+            (int("a"), int("b"))
+        })
+        .collect()
+}
+
+/// Rebuild the supplied schedule from reported transitions alone.
+fn reported_schedule(behavior: &Value) -> Vec<Step> {
+    behavior["transitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|transition| {
+            let Some(step) = transition["atomic_steps"].get(0) else {
+                return Step::Idle;
+            };
+            let alternative =
+                usize::try_from(observation(transition, "alternative").unwrap()).unwrap();
+            if step["step_name"] == "admission" || step["step_name"] == "atomic" {
+                Step::Start {
+                    system: step["system"].as_str().unwrap().into(),
+                    command: step["command"].as_str().unwrap().into(),
+                    args: vec![],
+                    alternative,
+                }
+            } else {
+                Step::Resume {
+                    invocation: usize::try_from(observation(transition, "root").unwrap()).unwrap(),
+                    alternative,
+                }
+            }
+        })
+        .collect()
+}
+
+/// The distinguishing schedule, established without the verifier: admitted
+/// and debited, the total is 90; the credit restores it at the next boundary.
+#[test]
+fn process_api_exposes_the_deficit_between_debit_and_credit() {
+    let ir = execution_ir(&source(INTERLEAVED));
+    let resume = || Step::Resume {
+        invocation: 0,
+        alternative: 0,
+    };
+    let start = Step::Start {
+        system: "Bank".into(),
+        command: "transfer".into(),
+        args: vec![],
+        alternative: 0,
+    };
+    let trace = execute_process_schedule(&ir, &[start, resume(), resume(), resume()]).unwrap();
+    assert_eq!(
+        trace_balances(&trace),
+        vec![(100, 0), (100, 0), (90, 0), (90, 10), (90, 10)]
+    );
+    assert_eq!(trace.completed, vec![0]);
+}
+
+#[test]
+fn atomic_transfer_definitions_conserve_the_total_and_complete() {
+    for (label, definition) in [
+        ("declarative", DECLARATIVE),
+        ("imperative", IMPERATIVE),
+        ("mixed", MIXED),
+    ] {
+        for solver in ["z3", "cvc5"] {
+            let report = verify(&source(definition), solver);
+            assert_eq!(result(&report, "conserved")["kind"], "checked", "{label}");
+            assert_eq!(
+                result(&report, "bounded_total")["kind"],
+                "checked",
+                "{label}"
+            );
+            assert_eq!(result(&report, "moved")["kind"], "scene_pass", "{label}");
+            let unmoved =
+                source(definition).replace("k.a == 90 and k.b == 10", "k.a == 90 and k.b == 0");
+            let report = verify(&unmoved, solver);
+            assert_eq!(result(&report, "moved")["kind"], "scene_fail", "{label}");
+        }
+    }
+}
+
+#[test]
+fn interleaved_transfer_exposes_the_deficit_to_the_identical_claim() {
+    for solver in ["z3", "cvc5"] {
+        let report = verify(&source(INTERLEAVED), solver);
+        let conserved = result(&report, "conserved");
+        assert_eq!(conserved["kind"], "counterexample", "{report}");
+        let cx = behavior(conserved);
+        assert_eq!(balances(cx), vec![(100, 0), (100, 0), (90, 0)], "{report}");
+        assert_eq!(
+            boundaries(cx),
+            vec![("admission".into(), Some(0)), ("step".into(), Some(0))],
+            "{report}"
+        );
+        assert_eq!(conserved["replay"]["checked"], true, "{report}");
+        assert_eq!(conserved["replay"]["property_violated"], true, "{report}");
+        assert_eq!(
+            conserved["replay"]["engine"], "process-interpreter",
+            "{report}"
+        );
+
+        let stable = result(&report, "bounded_total");
+        assert_eq!(stable["kind"], "checked", "{report}");
+        assert_eq!(stable["depth"], 6, "{report}");
+
+        let moved = result(&report, "moved");
+        assert_eq!(moved["kind"], "scene_pass", "{report}");
+        let witness = behavior(moved);
+        assert_eq!(
+            balances(witness),
+            vec![(100, 0), (100, 0), (90, 0), (90, 10), (90, 10)],
+            "{report}"
+        );
+        assert_eq!(
+            boundaries(witness),
+            vec![
+                ("admission".into(), Some(0)),
+                ("step".into(), Some(0)),
+                ("step".into(), Some(0)),
+                ("completion".into(), Some(0)),
+            ],
+            "{report}"
+        );
+
+        let unmoved =
+            source(INTERLEAVED).replace("k.a == 90 and k.b == 10", "k.a == 90 and k.b == 0");
+        let report = verify(&unmoved, solver);
+        assert_eq!(result(&report, "moved")["kind"], "scene_fail", "{report}");
+    }
+}
+
+#[test]
+fn reported_counterexample_and_scene_replay_through_the_process_interpreter() {
+    let source = source(INTERLEAVED);
+    let ir = execution_ir(&source);
+    let report = verify(&source, "z3");
+    for name in ["conserved", "moved"] {
+        let reported = behavior(result(&report, name));
+        let trace = execute_process_schedule(&ir, &reported_schedule(reported))
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        assert_eq!(trace_balances(&trace), balances(reported), "{name}");
+    }
+}
+
+/// Two admitted transfers may both debit before either credits: the
+/// interleaved total reaches 80, which no atomic definition can expose.
+#[test]
+fn concurrent_interleaved_transfers_race_while_atomic_ones_cannot() {
+    let claim = "verify floor [depth: 6] {
+    assume { let k = Bank {}; stutter; }
+    assert always a + b >= 90;
+}\n";
+    for solver in ["z3", "cvc5"] {
+        let interleaved = format!("{STATE}{INTERLEAVED}}}\n{claim}");
+        let report = verify(&interleaved, solver);
+        let floor = result(&report, "floor");
+        assert_eq!(floor["kind"], "counterexample", "{report}");
+        let cx = behavior(floor);
+        assert_eq!(balances(cx).last(), Some(&(80, 0)), "{report}");
+        let invocations: std::collections::BTreeSet<_> = boundaries(cx)
+            .into_iter()
+            .filter_map(|(_, id)| id)
+            .collect();
+        assert_eq!(invocations.len(), 2, "{report}");
+        assert_eq!(floor["replay"]["property_violated"], true, "{report}");
+
+        let atomic = format!("{STATE}{DECLARATIVE}}}\n{claim}");
+        assert_eq!(result(&verify(&atomic, solver), "floor")["kind"], "checked");
+    }
+}
+
+/// Claims the process route cannot yet decide are capability errors, never
+/// a proof, a pass or an empty behavior.
+#[test]
+fn undecidable_process_claims_stay_unsupported() {
+    let checks = [
+        (
+            "theorem total for Bank { show always a + b <= 100; }",
+            "total",
+        ),
+        (
+            "verify live [depth: 6] { assume { let k = Bank {}; stutter; } assert always (a < 100 implies eventually b > 0); }",
+            "live",
+        ),
+        (
+            "verify strict [depth: 6] { assume { let k = Bank {}; no stutter; } assert always a + b <= 100; }",
+            "strict",
+        ),
+        (
+            "verify fair_run [depth: 6] { assume { let k = Bank {}; stutter; fair Bank::transfer; } assert always a + b <= 100; }",
+            "fair_run",
+        ),
+    ];
+    for (claim, name) in checks {
+        let source = format!("{STATE}{INTERLEAVED}}}\n{claim}\n");
+        let report = verify(&source, "z3");
+        let outcome = result(&report, name);
+        assert_eq!(outcome["kind"], "verification_error", "{name}: {report}");
+        assert_eq!(outcome["category"], "unsupported", "{name}: {report}");
+    }
+    let parameterized = format!(
+        "{STATE}    command transfer(n: int) when a >= n {{ a' = a - n; b' = b + n; }}\n}}\n{CLAIMS}"
+    );
+    let report = verify(&parameterized, "z3");
+    let conserved = result(&report, "conserved");
+    assert_eq!(conserved["kind"], "verification_error", "{report}");
+    assert!(
+        conserved["reason"]
+            .as_str()
+            .unwrap()
+            .contains("not enumerable"),
+        "{report}"
+    );
+}
+
+/// A process step passing a value outside the callee's declared domain is a
+/// caller fault on a legal schedule, never a call that silently blocks.
+#[test]
+fn an_invalid_callee_argument_is_a_fault_not_a_blocked_call() {
+    let source = r"
+system Ledger {
+    posted: int = 0;
+    command post(n: int { $ > 0 }) = { posted' = posted + n; }
+}
+system Bank {
+    a: int = 100;
+    b: int = 0;
+    command transfer() when a >= 10 {
+        a' = a - 10;
+        Ledger::post(0);
+        b' = b + 10;
+    }
+}
+verify bounded_total [depth: 6] {
+    assume { let k = Bank {}; stutter; }
+    assert always a + b <= 100;
+}
+";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        let outcome = result(&report, "bounded_total");
+        assert_eq!(outcome["kind"], "unprovable", "{report}");
+        let hint = outcome["hint"].as_str().unwrap();
+        assert!(
+            hint.contains("argument `n` is outside its declared domain")
+                && hint.contains("after 3 process boundaries"),
+            "{report}"
+        );
+        let valid = verify(&source.replace("post(0)", "post(1)"), solver);
+        assert_eq!(
+            result(&valid, "bounded_total")["kind"],
+            "checked",
+            "{valid}"
+        );
+    }
+}

@@ -9,6 +9,23 @@ pub enum OperationBodyKind {
     Process,
 }
 
+/// What a compilation is for. Atomic routes reject interleavable bodies when
+/// elaborating; verification admits them for the process route, which runs
+/// every operation with the exact execution semantics; supplied-schedule
+/// execution admits them as well.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompileMode {
+    Atomic,
+    Verification,
+    Execution,
+}
+
+impl CompileMode {
+    pub fn admits_process_bodies(self) -> bool {
+        self != Self::Atomic
+    }
+}
+
 impl OperationBodyKind {
     /// Admission for consumers that implement atomic relations only and do not
     /// yet check operation caller contracts. Never treat a contract as a guard.

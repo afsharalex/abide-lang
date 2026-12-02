@@ -27,10 +27,13 @@ use crate::messages;
 /// Type-check the resolved environment.
 /// Returns an `ElabResult` with all elaborated declarations + any errors.
 pub fn check(env: &Env) -> (ElabResult, Vec<ElabError>) {
-    check_with_execution(env, false)
+    check_with_mode(env, abide_core::operation::CompileMode::Atomic)
 }
 
-pub(crate) fn check_with_execution(env: &Env, execution: bool) -> (ElabResult, Vec<ElabError>) {
+pub(crate) fn check_with_mode(
+    env: &Env,
+    mode: abide_core::operation::CompileMode,
+) -> (ElabResult, Vec<ElabError>) {
     let mut errors = Vec::new();
 
     // These categories are represented end-to-end before their execution route
@@ -38,9 +41,11 @@ pub(crate) fn check_with_execution(env: &Env, execution: bool) -> (ElabResult, V
     // Caller contracts of defined operations are verification obligations;
     // bodyless interface/extern signatures have no checked caller boundary.
     let mut operation = |kind, preconditions: &[EExpr], span, name: &str, defined: bool| {
-        let message = if execution {
+        let message = if mode == abide_core::operation::CompileMode::Execution {
             None
-        } else if kind == abide_core::operation::OperationBodyKind::Process {
+        } else if kind == abide_core::operation::OperationBodyKind::Process
+            && !mode.admits_process_bodies()
+        {
             Some("interleavable process bodies are not yet supported; use `= { ... }` only for an intentionally atomic operation")
         } else if !defined && !preconditions.is_empty() {
             Some("caller contracts (`requires`) on interface or extern command signatures are not yet supported")

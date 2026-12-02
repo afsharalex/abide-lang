@@ -1061,6 +1061,61 @@
       "binary": "abide-verify",
       "name": "verify::explicit::process::tests::entity_action_validation_cannot_borrow_an_unbound_caller_value",
       "purpose": "A receiver field validates and a caller-only value in the action guard is refused"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "process_api_exposes_the_deficit_between_debit_and_credit",
+      "purpose": "Independent control: the supplied process schedule exposes 100/0, 100/0, 90/0, 90/10, 90/10 for an interleaved transfer"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "atomic_transfer_definitions_conserve_the_total_and_complete",
+      "purpose": "Declarative, atomic imperative and mixed transfers keep the total on both solvers, the completed transfer scene passes and a wrong final state fails"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "interleaved_transfer_exposes_the_deficit_to_the_identical_claim",
+      "purpose": "The identical claim refutes the interleaved transfer at the 90/0 state between its writes, with admission and step of invocation 0, replayed; the scene replays all boundaries"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "reported_counterexample_and_scene_replay_through_the_process_interpreter",
+      "purpose": "Schedules rebuilt from the reported counterexample and scene witness re-execute to the same balances"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "concurrent_interleaved_transfers_race_while_atomic_ones_cannot",
+      "purpose": "Two interleaved transfers reach total 80 across two invocations; the atomic definition checks the same floor"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "undecidable_process_claims_stay_unsupported",
+      "purpose": "Theorems, liveness, no-stutter, fairness and non-enumerable root arguments over process programs are unsupported, never results"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::a_state_property_is_checked_between_the_writes_of_an_interleaved_invocation",
+      "purpose": "The process safety explorer checks the invariant between an invocation's writes; the atomic definition exhausts eleven configurations"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "an_invalid_callee_argument_is_a_fault_not_a_blocked_call",
+      "purpose": "A process call passing 0 to a positive parameter is an argument-domain fault at boundary 3, while passing 1 checks"
+    },
+    {
+      "binary": "abide::operation_syntax",
+      "name": "process_body_is_never_accepted_as_an_atomic_definition",
+      "purpose": "Verification exposes a process body's intermediate state (counterexample replayed by the process interpreter) where the atomic body proves the claim; an atomic caller of a process is a diagnostic"
+    },
+    {
+      "binary": "abide::operation_syntax",
+      "name": "atomic_swap_preserves_its_common_prestate_and_negative_control",
+      "purpose": "An atomic command cannot absorb an interleavable entity action through choose; it is rejected with a process diagnostic and no results"
+    },
+    {
+      "binary": "abide::module_declaration_scope",
+      "name": "imported_operation_categories_and_caller_contracts_cannot_become_atomic_guards",
+      "purpose": "Imported recursive or process callees of an atomic caller are diagnostics in verification mode; imported caller contracts stay obligations"
     }
   ]
 }

@@ -1113,7 +1113,7 @@ pub(super) fn lower_system_action(
                 };
                 IRTransParam {
                     name: pn.clone(),
-                    ty: lower_ty(if ctx.execution { pt } else { base_ty }, ctx),
+                    ty: lower_ty(if ctx.refined_params { pt } else { base_ty }, ctx),
                 }
             })
             .collect(),

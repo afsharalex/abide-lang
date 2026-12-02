@@ -2272,6 +2272,28 @@ where
     })
 }
 
+/// A system-level route without process semantics declines a program with
+/// interleavable bodies instead of reading them as atomic.
+fn process_route_rejects(
+    name: &str,
+    kind: &str,
+    span: Option<crate::span::Span>,
+    file: Option<String>,
+) -> VerificationResult {
+    VerificationResult::VerificationError {
+        name: name.to_owned(),
+        category: VerificationErrorCategory::Unsupported,
+        phase: VerificationPhase::Verification,
+        backend: explicit::process::verify::ENGINE.to_owned(),
+        reason: format!(
+            "{kind} over programs with interleavable process bodies are not yet supported; only bounded `verify` safety checks and scenes use the process route"
+        ),
+        completed_results: vec![],
+        span,
+        file,
+    }
+}
+
 type AcknowledgedEvent = (VerificationStreamEvent, std::sync::mpsc::Sender<()>);
 
 fn forward_worker_event(
@@ -2295,8 +2317,10 @@ fn verify_all_inner(
 ) -> Vec<VerificationResult> {
     // Defined operations' caller contracts are reached-prefix obligations;
     // each route below either records them or rejects them itself.
+    // Programs with interleavable bodies are dispatched to the process route
+    // below; every other route still admits only atomic operation bodies.
     if let Err(hint) = ir
-        .require_atomic_operation_bodies()
+        .require_checked_operation_bodies()
         .and_then(|()| postconditions::validate(ir))
     {
         let result = VerificationResult::Unprovable {
@@ -2715,6 +2739,9 @@ struct VerifyAllRun<'a, 'e> {
     deadline: Option<Instant>,
     results: Vec<VerificationResult>,
     axiom_assumptions: Vec<TrustedAssumption>,
+    /// The program has interleavable bodies: `verify` blocks and scenes use
+    /// the process route; system-level proofs and props reject them.
+    processes: bool,
     event_sink: &'e mut dyn FnMut(&VerificationStreamEvent),
 }
 
@@ -2736,6 +2763,7 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
             deadline: verification_deadline(config),
             results: Vec::new(),
             axiom_assumptions: build_axiom_assumptions(&ir.axioms),
+            processes: ir.has_process_bodies(),
             event_sink,
         })
     }
@@ -2900,6 +2928,16 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
                 verify_block.file.clone(),
                 "checking verify block",
                 || {
+                    if self.processes {
+                        return explicit::process::verify::check_verify_block(
+                            self.ir,
+                            &self.vctx,
+                            &self.defs,
+                            verify_block,
+                            &effective_config,
+                        )
+                        .with_source(verify_block.span, verify_block.file.clone());
+                    }
                     check_verify_block_tiered(
                         self.ir,
                         &self.vctx,
@@ -2951,6 +2989,10 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
         scene_block: &crate::ir::types::IRScene,
         config: &VerifyConfig,
     ) -> VerificationResult {
+        if self.processes {
+            return explicit::process::verify::check_scene(self.ir, scene_block)
+                .with_source(scene_block.span, scene_block.file.clone());
+        }
         if operation_postconditions_present(self.ir) {
             return VerificationResult::SceneUnknown {
                 name: scene_block.name.clone(),
@@ -3011,6 +3053,14 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
                 theorem_block.file.clone(),
                 "proving theorem",
                 || {
+                    if self.processes {
+                        return process_route_rejects(
+                            &theorem_block.name,
+                            "theorems",
+                            theorem_block.span,
+                            theorem_block.file.clone(),
+                        );
+                    }
                     check_theorem_block(
                         self.ir,
                         &self.vctx,
@@ -3143,6 +3193,15 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
         else {
             return;
         };
+        if self.processes {
+            self.push_result(process_route_rejects(
+                &result_name,
+                "props",
+                func.span,
+                func.file.clone(),
+            ));
+            return;
+        }
         if let Some(result) = self.prop_preflight_result(func, &result_name) {
             self.push_result(result);
             return;
@@ -7312,6 +7371,16 @@ fn collect_var_refs_in_expr(expr: &IRExpr, refs: &mut HashSet<String>) {
 /// filters, create field values for unsupported expressions.
 pub(super) fn find_unsupported_in_actions(actions: &[IRAction]) -> Option<&'static str> {
     find_unsupported_in_actions_inner(actions, None)
+}
+
+/// As [`find_unsupported_in_actions`], resolving calls through `defs` the way
+/// the encoder does, so a checked atomic computation helper is not mistaken
+/// for an unresolved call.
+pub(super) fn find_unsupported_in_actions_with_defs(
+    actions: &[IRAction],
+    defs: &defenv::DefEnv,
+) -> Option<&'static str> {
+    find_unsupported_in_actions_inner(actions, Some(defs))
 }
 
 fn find_unsupported_in_actions_inner(

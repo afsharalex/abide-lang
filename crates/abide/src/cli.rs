@@ -759,7 +759,7 @@ fn verify_files_for_cli(
     args: &VerifyCommand,
     config: &crate::verify::VerifyConfig,
 ) -> Result<driver::VerifiedFiles, Vec<Diagnostic>> {
-    let lowered = driver::lower_files(&args.files)?;
+    let lowered = driver::lower_files_for_verification(&args.files)?;
     if has_error_diagnostics(&lowered.diagnostics) {
         return Err(lowered.diagnostics);
     }
