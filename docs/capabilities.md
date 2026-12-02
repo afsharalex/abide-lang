@@ -294,7 +294,14 @@ A fault belongs to the alternative that raised it: when one match arm of an
 atomic body calls an operation whose `requires` fails, only that arm's
 alternative is a fault; its siblings still complete, a nonexistent
 alternative is absent, and a violation selects the failing arm, whether the
-atomic body is a root or is called from a process step. A failure before an
+atomic body is a root or is called from a process step. An entity action
+called from an atomic body is checked on the receiver each alternative
+selects, with arguments evaluated by the caller: declared parameter domains
+first, then `requires` in order, then `when`. A failed domain or `requires` is
+a fault of that receiver's alternative and rolls back the whole atomic
+command, including entities it created earlier; it is never treated as a
+disabled call. A satisfied contract with a false `when` leaves the call
+disabled. A failure before an
 atomic body branches (its arguments or its admission, such as a failed
 `requires`) is that invocation's single alternative: it is reported at index 0
 and every higher index is absent, while a satisfied contract with a false

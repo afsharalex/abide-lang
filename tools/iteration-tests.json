@@ -986,6 +986,41 @@
       "binary": "abide-verify",
       "name": "verify::explicit::process::tests::an_unresolved_branch_hides_every_later_index_but_not_a_known_prefix",
       "purpose": "Selection: unresolved branch hides later indices but not a known prefix; fully known lists keep exact positions"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "an_atomic_entity_call_that_breaks_requires_is_a_precondition_fault",
+      "purpose": "Atomic entity call breaking requires: Fault(Precondition) Cell::set at Start 0 on both routes, whole command rolled back; valid twin completes"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "an_atomic_entity_call_outside_the_declared_domain_is_a_domain_fault_before_requires",
+      "purpose": "Atomic entity call outside its refined domain: Fault(ArgumentDomain) before a partial requires; in-domain twin completes"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "a_false_when_never_hides_a_failed_entity_precondition",
+      "purpose": "False entity when never hides a failed requires; satisfied contract with false when is disabled and exhausts"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "a_process_caller_keeps_its_typed_entity_faults_and_committed_creation",
+      "purpose": "Process caller keeps entity Precondition/ArgumentDomain faults and its committed creation"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "each_receiver_choice_is_checked_against_its_own_fields",
+      "purpose": "Receiver choices: satisfying receiver alone updated, failing receiver faults with rollback, absent at 4, Incomplete then Violation at index 1"
+    },
+    {
+      "binary": "abide::process_contract_trust",
+      "name": "an_unresolved_entity_requirement_leaves_every_receiver_index_unsupported",
+      "purpose": "Unevaluable entity requires leaves every receiver index Unsupported; explorer Unsupported at Start 0"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::an_atomic_entity_application_checks_its_contract_on_the_selected_receiver",
+      "purpose": "Entity application: receiver-field requires per receiver, domain before partial requires, requires before when"
     }
   ]
 }

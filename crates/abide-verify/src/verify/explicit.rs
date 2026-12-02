@@ -479,6 +479,9 @@ impl<'a> ExplicitModel<'a> {
             for transition in spec.transitions.values_mut() {
                 let transition = transition.to_mut();
                 expand_entity_state_expr(&mut transition.guard, &defs)?;
+                for requirement in &mut transition.preconditions {
+                    expand_entity_state_expr(requirement, &defs)?;
+                }
                 for update in &mut transition.updates {
                     expand_entity_state_expr(&mut update.value, &defs)?;
                 }
@@ -5312,6 +5315,49 @@ fn execute_action(
                         spec,
                         &transition_args,
                     );
+                    // The selected action's caller obligations precede its
+                    // guard, on this receiver: declared domains, then
+                    // `requires` in order. A failure is a fault of this
+                    // alternative, never a filtered successor.
+                    for param in &trans.params {
+                        check_argument_domain(
+                            &param.name,
+                            &param.ty,
+                            &transition_args[&param.name],
+                            &mut |predicate, value| {
+                                let mut bindings = transition_locals.clone();
+                                bindings.insert("$".into(), value.clone());
+                                eval_bool_with_locals(
+                                    &state,
+                                    predicate,
+                                    Some(current_system),
+                                    &model.system_field_indices,
+                                    &model.entity_specs,
+                                    &bindings,
+                                    &transition_slot_locals,
+                                )
+                            },
+                        )?;
+                    }
+                    for requirement in &trans.preconditions {
+                        if !eval_bool_with_locals(
+                            &state,
+                            requirement,
+                            Some(current_system),
+                            &model.system_field_indices,
+                            &model.entity_specs,
+                            &transition_locals,
+                            &transition_slot_locals,
+                        )? {
+                            return Err(ExplicitError::fault(
+                                ContractFault::Precondition,
+                                format!(
+                                    "operation precondition failed: {}::{}",
+                                    spec.name, trans.name
+                                ),
+                            ));
+                        }
+                    }
                     if !eval_bool_with_locals(
                         &state,
                         &trans.guard,

@@ -15,7 +15,14 @@ pub(super) fn install<'a>(
     slots_per_entity: usize,
 ) -> Result<(), String> {
     for entity in &ir.entities {
-        let spec = build_entity_spec(entity, slots_per_entity, None)?;
+        let mut spec = build_entity_spec(entity, slots_per_entity, None)?;
+        // Atomic applications check entity `requires` with the same sound
+        // helper expansion as system `requires`.
+        for transition in spec.transitions.values_mut() {
+            for requirement in &mut transition.to_mut().preconditions {
+                expand_entity_state_expr(requirement, defs)?;
+            }
+        }
         let slots = (0..spec.slot_count)
             .map(|slot| {
                 Ok(ExplicitEntitySlotState {

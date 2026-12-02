@@ -2376,6 +2376,88 @@ mod tests {
         assert_eq!(kind("branch", 2), absent);
     }
 
+    /// The receiver-application alternatives of `command`'s atomic body, with
+    /// `Cell#0` holding 5 and `Cell#1` holding 1: per receiver, `Ok(value of
+    /// each cell)` or the typed fault (`None` for an untyped error).
+    fn entity_application(
+        ir: &IRProgram,
+        command: &str,
+    ) -> Vec<Result<Vec<ExplicitValue>, Option<ContractFault>>> {
+        let (model, mut state) = process_model_with_capacity(ir, 2).unwrap();
+        let cell = model.entity_indices["Cell"];
+        let value = model.entity_specs[cell].field_indices["value"];
+        for (slot, initial) in [(0, 5), (1, 1)] {
+            state.entity_slots[cell][slot].active = true;
+            state.entity_slots[cell][slot].values[value] = ExplicitValue::Int(initial);
+        }
+        let step = model.step_indices[&("Counter".to_owned(), command.to_owned())];
+        execute_actions_branches(
+            &model,
+            state,
+            "Counter",
+            &model.steps[step].step.body,
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .unwrap()
+        .into_iter()
+        .map(|branch| {
+            branch
+                .map(|(next, _, _)| {
+                    next.entity_slots[cell]
+                        .iter()
+                        .map(|slot| slot.values[value].clone())
+                        .collect()
+                })
+                .map_err(|error| error.fault)
+        })
+        .collect()
+    }
+
+    #[test]
+    fn an_atomic_entity_application_checks_its_contract_on_the_selected_receiver() {
+        let ir = lower(
+            "entity Cell { value: int = 0; \
+            action bump() requires value > 1 = { value' = value + 10; } \
+            action part(n: int { $ > 0 }) requires 10 / n > 0 = { value' = n; } \
+            action off(n: int) requires n > 0 when false = { value' = n; } } \
+            system Counter(cells: Store<Cell>) { \
+            command bump_any() = { choose c: Cell where true { c.bump(); } } \
+            command part_zero() = { choose c: Cell where true { c.part(0); } } \
+            command part_two() = { choose c: Cell where true { c.part(2); } } \
+            command off_bad() = { choose c: Cell where true { c.off(0); } } \
+            command off_good() = { choose c: Cell where true { c.off(2); } } }",
+        );
+        let int = ExplicitValue::Int;
+        // A receiver-field precondition: `Cell#0` (5) completes with only its
+        // own update; `Cell#1` (1) is a precondition fault in its own branch.
+        assert_eq!(
+            entity_application(&ir, "bump_any"),
+            vec![
+                Ok(vec![int(15), int(1)]),
+                Err(Some(ContractFault::Precondition))
+            ]
+        );
+        // The declared domain precedes a requirement that is partial outside it.
+        let domain = Err(Some(ContractFault::ArgumentDomain));
+        assert_eq!(
+            entity_application(&ir, "part_zero"),
+            vec![domain.clone(), domain]
+        );
+        assert_eq!(
+            entity_application(&ir, "part_two"),
+            vec![Ok(vec![int(2), int(1)]), Ok(vec![int(5), int(2)])]
+        );
+        // A false `when` never hides a failed `requires`; with the contract
+        // satisfied the call is disabled (no successor).
+        let fault = Err(Some(ContractFault::Precondition));
+        assert_eq!(
+            entity_application(&ir, "off_bad"),
+            vec![fault.clone(), fault]
+        );
+        assert_eq!(entity_application(&ir, "off_good"), vec![]);
+    }
+
     #[test]
     fn an_unresolved_branch_hides_every_later_index_but_not_a_known_prefix() {
         type Alt = Result<u8, DecisionError>;

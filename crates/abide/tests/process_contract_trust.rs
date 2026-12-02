@@ -1437,3 +1437,301 @@ fn a_process_resume_keeps_the_known_prefix_and_its_writes_before_an_unresolved_b
     assert_eq!(last_field(&trace, "total"), WitnessValue::Int(1));
     assert_eq!(last_field(&trace, "marks"), WitnessValue::Int(7));
 }
+
+// ---------------------------------------------------------------------------
+// abide-69cg.6.10: an atomic entity application checks the selected action's
+// declared domains, then `requires`, then `when`, on the selected receiver.
+// ---------------------------------------------------------------------------
+
+const ENTITY: &str = r"entity Cell {
+  value: int = 0;
+  action set(n: int) requires n > 0 = { value' = n; }
+  action set_pos(n: int { $ > 0 }) requires 10 / n > 0 = { value' = n; }
+  action set_off(n: int) requires n > 0 when false = { value' = n; }
+  action bump() requires value > 1 = { value' = value + 10; }
+  action vague() requires (all x: int | x == x) = { value' = 3; }
+}
+system Counter(cells: Store<Cell>) {
+  command bad() = {
+    create Cell in cells { value = 1; }
+    choose c: Cell where true { c.set(0); }
+  }
+  command good() = {
+    create Cell in cells { value = 1; }
+    choose c: Cell where true { c.set(2); }
+  }
+  command domain() = {
+    create Cell in cells { value = 1; }
+    choose c: Cell where true { c.set_pos(0); }
+  }
+  command domain_good() = {
+    create Cell in cells { value = 1; }
+    choose c: Cell where true { c.set_pos(5); }
+  }
+  command off_bad() = {
+    create Cell in cells { value = 1; }
+    choose c: Cell where true { c.set_off(0); }
+  }
+  command off_good() = {
+    create Cell in cells { value = 1; }
+    choose c: Cell where true { c.set_off(2); }
+  }
+  command bad_proc() {
+    create Cell in cells { value = 1; }
+    choose c: Cell where true { c.set(0); }
+  }
+  command domain_proc() {
+    create Cell in cells { value = 1; }
+    choose c: Cell where true { c.set_pos(0); }
+  }
+  command pair() = {
+    create Cell in cells { value = 5; }
+    create Cell in cells { value = 1; }
+    choose c: Cell where true { c.bump(); }
+  }
+  command pair_vague() = {
+    create Cell in cells { value = 5; }
+    create Cell in cells { value = 1; }
+    choose c: Cell where true { c.vague(); }
+  }
+}";
+
+fn cell_at(trace: &ProcessTrace, state: usize, slot: usize) -> (bool, WitnessValue) {
+    let slot =
+        &trace.states[state].entity_slots()[&abide::witness::op::EntitySlotRef::new("Cell", slot)];
+    (slot.active(), slot.fields()["value"].clone())
+}
+
+fn entity_scope(command: &str, slots: usize, cap: usize) -> ProcessContractScope {
+    ProcessContractScope {
+        slots_per_entity: slots,
+        ..scope(&[command], Bounds { cap, ..ONE })
+    }
+}
+
+/// An atomic command whose nested entity call faults: the explorer refutes it
+/// at `Start(command, 0)` at every budget, the supplied execution fails with
+/// the same typed fault, and the whole command rolls back, including the cell
+/// it created first.
+fn atomic_entity_fault(
+    ir: &abide::ir::types::IRProgram,
+    command: &str,
+    fault: ContractFault,
+) -> ProcessExecutionError {
+    for cap in [1, 2] {
+        let narrow = entity_scope(command, 1, cap);
+        let (schedule, _) = violation(ir, &narrow, check(ir, &narrow), fault);
+        assert_eq!(
+            format!("{schedule:?}"),
+            format!("{:?}", vec![start(command, 0)]),
+            "{command} cap {cap}"
+        );
+    }
+    let narrow = entity_scope(command, 1, 1);
+    let schedule = [start(command, 0)];
+    let error = fails_at(
+        run_schedule(ir, &schedule, &narrow),
+        Kind::Fault(fault),
+        &schedule,
+        1,
+    );
+    let prefix = error.prefix.clone().unwrap();
+    assert_eq!(
+        cell_at(&prefix, 0, 0),
+        (false, WitnessValue::Int(0)),
+        "{command}: the created cell is rolled back"
+    );
+    assert!(prefix.invocations.is_empty() && prefix.completed.is_empty());
+    for alternative in [1, 2] {
+        let schedule = [start(command, alternative)];
+        fails_at(
+            run_schedule(ir, &schedule, &narrow),
+            Kind::NoTransition(NoTransition::AlternativeAbsent),
+            &schedule,
+            1,
+        );
+    }
+    error
+}
+
+/// A legal atomic command completes once with the selected cell active and
+/// holding `value`; the explorer closes it.
+fn atomic_entity_completes(ir: &abide::ir::types::IRProgram, command: &str, value: i64) {
+    let narrow = entity_scope(command, 1, 2);
+    let outcome = check(ir, &narrow);
+    assert!(
+        matches!(&outcome, Outcome::Exhausted { scope_limits, .. } if scope_limits.is_empty()),
+        "{command}: {outcome:?}"
+    );
+    let result = run_schedule(ir, &[start(command, 0)], &narrow);
+    completes(&result, command, &[]).unwrap();
+    let trace = result.unwrap();
+    assert_eq!(trace.completed, vec![0]);
+    assert_eq!(
+        cell_at(&trace, trace.states.len() - 1, 0),
+        (true, WitnessValue::Int(value)),
+        "{command}"
+    );
+    let schedule = [start(command, 1)];
+    fails_at(
+        run_schedule(ir, &schedule, &narrow),
+        Kind::NoTransition(NoTransition::AlternativeAbsent),
+        &schedule,
+        1,
+    );
+}
+
+#[test]
+fn an_atomic_entity_call_that_breaks_requires_is_a_precondition_fault() {
+    let ir = program(ENTITY);
+    let error = atomic_entity_fault(&ir, "bad", ContractFault::Precondition);
+    assert!(error.message.contains("Cell::set"), "{error}");
+    atomic_entity_completes(&ir, "good", 2);
+}
+
+#[test]
+fn an_atomic_entity_call_outside_the_declared_domain_is_a_domain_fault_before_requires() {
+    let ir = program(ENTITY);
+    // `requires 10 / n > 0` is partial at `n = 0`: only a domain-first check
+    // yields a typed verdict.
+    let error = atomic_entity_fault(&ir, "domain", ContractFault::ArgumentDomain);
+    assert!(error.message.contains("`n`"), "{error}");
+    atomic_entity_completes(&ir, "domain_good", 5);
+}
+
+#[test]
+fn a_false_when_never_hides_a_failed_entity_precondition() {
+    let ir = program(ENTITY);
+    let error = atomic_entity_fault(&ir, "off_bad", ContractFault::Precondition);
+    assert!(error.message.contains("Cell::set_off"), "{error}");
+    // A satisfied contract with a false guard leaves the call disabled: the
+    // command has no outcome, publishes nothing and is not a refutation.
+    let narrow = entity_scope("off_good", 1, 2);
+    let outcome = check(&ir, &narrow);
+    assert!(
+        matches!(&outcome, Outcome::Exhausted { configurations: 1, scope_limits } if scope_limits.is_empty()),
+        "{outcome:?}"
+    );
+    for alternative in [0, 1] {
+        let schedule = [start("off_good", alternative)];
+        let error = fails_at(
+            run_schedule(&ir, &schedule, &narrow),
+            Kind::NoTransition(NoTransition::AlternativeAbsent),
+            &schedule,
+            1,
+        );
+        assert_eq!(
+            cell_at(&error.prefix.unwrap(), 0, 0),
+            (false, WitnessValue::Int(0))
+        );
+    }
+}
+
+#[test]
+fn a_process_caller_keeps_its_typed_entity_faults_and_committed_creation() {
+    let ir = program(ENTITY);
+    for (command, fault, operation) in [
+        ("bad_proc", ContractFault::Precondition, "Cell::set"),
+        ("domain_proc", ContractFault::ArgumentDomain, "`n`"),
+    ] {
+        let narrow = entity_scope(command, 1, 1);
+        let (schedule, error) = violation(&ir, &narrow, check(&ir, &narrow), fault);
+        // Admission, create, selection, then the refused call.
+        let expected = [start(command, 0), resume(0), resume(0), resume(0)];
+        assert_eq!(format!("{schedule:?}"), format!("{expected:?}"));
+        assert!(error.message.contains(operation), "{error}");
+        let error = fails_at(
+            run_schedule(&ir, &expected, &narrow),
+            Kind::Fault(fault),
+            &expected,
+            4,
+        );
+        let prefix = error.prefix.unwrap();
+        assert_eq!(
+            cell_at(&prefix, 3, 0),
+            (true, WitnessValue::Int(1)),
+            "{command}: the completed creation is kept"
+        );
+    }
+}
+
+#[test]
+fn each_receiver_choice_is_checked_against_its_own_fields() {
+    let ir = program(ENTITY);
+    let both = entity_scope("pair", 2, 2);
+    // Each create may take either free slot, so the cell holding 5 is `Cell#0`
+    // (indices 0, 1) or `Cell#1` (indices 2, 3); the choice then selects a
+    // receiver. Only the receiver holding 5 satisfies `requires value > 1`,
+    // and it alone is updated.
+    for (alternative, updated) in [(0, [15, 1]), (3, [1, 15])] {
+        let trace = run_schedule(&ir, &[start("pair", alternative)], &both).unwrap();
+        assert_eq!(trace.completed, vec![0]);
+        let last = trace.states.len() - 1;
+        for (slot, value) in updated.into_iter().enumerate() {
+            assert_eq!(
+                cell_at(&trace, last, slot),
+                (true, WitnessValue::Int(value)),
+                "index {alternative}, Cell#{slot}"
+            );
+        }
+    }
+    // Selecting the receiver holding 1 is a fault that rolls back both creates.
+    for alternative in [1, 2] {
+        let schedule = [start("pair", alternative)];
+        let error = fails_at(
+            run_schedule(&ir, &schedule, &both),
+            Kind::Fault(ContractFault::Precondition),
+            &schedule,
+            1,
+        );
+        assert!(error.message.contains("Cell::bump"), "{error}");
+        let prefix = error.prefix.unwrap();
+        assert_eq!(cell_at(&prefix, 0, 0), (false, WitnessValue::Int(0)));
+        assert_eq!(cell_at(&prefix, 0, 1), (false, WitnessValue::Int(0)));
+    }
+    let schedule = [start("pair", 4)];
+    fails_at(
+        run_schedule(&ir, &schedule, &both),
+        Kind::NoTransition(NoTransition::AlternativeAbsent),
+        &schedule,
+        1,
+    );
+    // The failing receiver beyond the budget is unexplored, never exhaustion.
+    let narrow = entity_scope("pair", 2, 1);
+    let outcome = check(&ir, &narrow);
+    let Outcome::Incomplete { unexplored, .. } = &outcome else {
+        panic!("a truncated receiver choice is not exhaustion: {outcome:?}");
+    };
+    assert_eq!(
+        format!("{unexplored:?}"),
+        format!("{:?}", vec![start("pair", 1)])
+    );
+    let (schedule, _) = violation(&ir, &both, check(&ir, &both), ContractFault::Precondition);
+    assert_eq!(
+        format!("{schedule:?}"),
+        format!("{:?}", vec![start("pair", 1)])
+    );
+}
+
+#[test]
+fn an_unresolved_entity_requirement_leaves_every_receiver_index_unsupported() {
+    let ir = program(ENTITY);
+    let both = entity_scope("pair_vague", 2, 2);
+    // The first receiver's `requires` cannot be established, so the count and
+    // identity of every index from 0 on are unknown.
+    for alternative in [0, 1, 2, 3, 4] {
+        let schedule = [start("pair_vague", alternative)];
+        fails_at(
+            run_schedule(&ir, &schedule, &both),
+            Kind::Unsupported,
+            &schedule,
+            1,
+        );
+    }
+    let error = check_process_contracts(&ir, &both).unwrap_err();
+    assert_eq!(error.kind, Kind::Unsupported, "{error:?}");
+    assert_eq!(
+        format!("{:?}", error.decision),
+        format!("{:?}", Some(start("pair_vague", 0)))
+    );
+}
