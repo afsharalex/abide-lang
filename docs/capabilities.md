@@ -704,6 +704,15 @@ or cut by a scope never form a cycle: when any exist, a claim with no fair
 violating cycle is `CHECKED` (the method states how many were excluded),
 never `PROVED`.
 
+A helper called by a claim keeps its `requires`: every call site the claim
+reaches is an obligation under its path condition (an `if` branch, the right
+side of `and`, `or` or `implies`), checked at every reached state before the
+claim. A reached invalid call is reported as unprovable naming the helper,
+with a schedule replayed through the process interpreter, which both solver
+selections use, so their agreement is not independent evidence. A helper with
+a precondition inside `match`, comprehensions, aggregates or lambdas is
+reported unsupported, and a helper call inside a taken `if` branch is not yet
+expanded on this route (also unsupported, never a pass).
 This route is still deliberately narrow. Root command parameters must be
 unrefined `bool` (other types are not enumerated), and fairness on a
 parameterized operation is unsupported (it would be per argument tuple);

@@ -1,0 +1,380 @@
+//! Call-site obligations of the helpers a claim calls.
+//!
+//! Expanding a helper into a claim must not drop its `requires`: a claim
+//! that calls `positive(n)` where `n = 0` is not proved by evaluating the
+//! body. Each reachable call site contributes `guard implies requirement`,
+//! where the guard is the path condition under which the claim evaluates the
+//! call (an `if` branch, the right side of `and`/`or`/`implies`), wrapped in
+//! the `let` and quantifier binders that scope it. Nested helpers contribute
+//! their own call sites, guarded by the enclosing helper's `requires`.
+
+#[cfg(test)]
+use crate::ir::types::LitVal;
+use crate::ir::types::{IRExpr, IRType};
+use crate::verify::defenv::DefEnv;
+
+/// One call-site obligation: `expr` must hold in every state the claim is
+/// evaluated in.
+#[derive(Debug, Clone)]
+pub(crate) struct CallObligation {
+    /// The called helper whose `requires` this checks.
+    pub helper: String,
+    pub expr: IRExpr,
+}
+
+/// The call-site obligations of `properties`. A helper with a precondition
+/// in a form whose evaluation order is not tracked here is an error, never
+/// a dropped obligation.
+pub(crate) fn property_call_obligations(
+    properties: &[IRExpr],
+    defs: &DefEnv,
+) -> Result<Vec<CallObligation>, String> {
+    let mut collector = Collector {
+        defs,
+        out: Vec::new(),
+    };
+    for property in properties {
+        collector.walk(property, &mut Vec::new(), 0)?;
+    }
+    Ok(collector.out)
+}
+
+/// Helper expansion depth beyond which a claim is rejected (recursion).
+const MAX_DEPTH: usize = 64;
+
+/// The context of a call site, outermost first.
+#[derive(Clone)]
+enum Scope {
+    /// The call is evaluated only when this holds.
+    Guard(IRExpr),
+    Let(Vec<crate::ir::types::LetBinding>),
+    /// The call is evaluated for (some) values of this bound variable.
+    Bound(String, IRType),
+}
+
+struct Collector<'d> {
+    defs: &'d DefEnv,
+    out: Vec<CallObligation>,
+}
+
+impl Collector<'_> {
+    fn walk(&mut self, expr: &IRExpr, scope: &mut Vec<Scope>, depth: usize) -> Result<(), String> {
+        if depth > MAX_DEPTH {
+            return Err("a helper called by the claim expands recursively or too deeply".into());
+        }
+        match expr {
+            IRExpr::App { .. } => self.call(expr, scope, depth),
+            IRExpr::Var { name, .. } if !bound(scope, name) => {
+                if let Some(expansion) = self.defs.expand_var(name) {
+                    self.walk(&expansion, scope, depth + 1)?;
+                }
+                Ok(())
+            }
+            IRExpr::BinOp {
+                op, left, right, ..
+            } if matches!(op.as_str(), "OpAnd" | "OpOr" | "OpImplies") => {
+                self.walk(left, scope, depth)?;
+                let guard = if op == "OpOr" {
+                    not(left)
+                } else {
+                    left.as_ref().clone()
+                };
+                self.guarded(Scope::Guard(guard), right, scope, depth)
+            }
+            IRExpr::IfElse {
+                cond,
+                then_body,
+                else_body,
+                ..
+            } => {
+                self.walk(cond, scope, depth)?;
+                self.guarded(Scope::Guard(cond.as_ref().clone()), then_body, scope, depth)?;
+                if let Some(else_body) = else_body {
+                    self.guarded(Scope::Guard(not(cond)), else_body, scope, depth)?;
+                }
+                Ok(())
+            }
+            IRExpr::Let { bindings, body, .. } => {
+                // Bindings are sequential: each sees the earlier ones.
+                for (index, binding) in bindings.iter().enumerate() {
+                    if index == 0 {
+                        self.walk(&binding.expr, scope, depth)?;
+                    } else {
+                        self.guarded(
+                            Scope::Let(bindings[..index].to_vec()),
+                            &binding.expr,
+                            scope,
+                            depth,
+                        )?;
+                    }
+                }
+                self.guarded(Scope::Let(bindings.clone()), body, scope, depth)
+            }
+            IRExpr::Forall {
+                var, domain, body, ..
+            }
+            | IRExpr::Exists {
+                var, domain, body, ..
+            }
+            | IRExpr::One {
+                var, domain, body, ..
+            }
+            | IRExpr::Lone {
+                var, domain, body, ..
+            } => self.guarded(Scope::Bound(var.clone(), domain.clone()), body, scope, depth),
+            IRExpr::Lam { .. }
+            | IRExpr::Match { .. }
+            | IRExpr::Choose { .. }
+            | IRExpr::Aggregate { .. }
+            | IRExpr::SetComp { .. }
+            | IRExpr::RelComp { .. }
+            | IRExpr::VarDecl { .. }
+            | IRExpr::While { .. }
+            | IRExpr::Block { .. } => match self.checked_helper_in(expr, scope, depth)? {
+                Some(helper) => Err(format!(
+                    "the claim calls `{helper}`, which has a precondition, inside a form whose evaluation order the process route does not track; its call-site obligation cannot be checked"
+                )),
+                None => Ok(()),
+            },
+            // Everything else, including temporal operators: their state
+            // predicates are evaluated at every reachable state, as the
+            // obligations are.
+            _ => {
+                let mut result = Ok(());
+                expr.for_each_child(&mut |child| {
+                    if result.is_ok() {
+                        result = self.walk(child, scope, depth);
+                    }
+                });
+                result
+            }
+        }
+    }
+
+    fn guarded(
+        &mut self,
+        entry: Scope,
+        expr: &IRExpr,
+        scope: &mut Vec<Scope>,
+        depth: usize,
+    ) -> Result<(), String> {
+        scope.push(entry);
+        let result = self.walk(expr, scope, depth);
+        scope.pop();
+        result
+    }
+
+    fn call(&mut self, expr: &IRExpr, scope: &mut Vec<Scope>, depth: usize) -> Result<(), String> {
+        let Some((name, args)) = crate::verify::defenv::decompose_app_chain_public(expr) else {
+            let mut result = Ok(());
+            expr.for_each_child(&mut |child| {
+                if result.is_ok() {
+                    result = self.walk(child, scope, depth);
+                }
+            });
+            return result;
+        };
+        for arg in &args {
+            self.walk(arg, scope, depth)?;
+        }
+        if self.defs.get(&name).is_none() {
+            return Ok(());
+        }
+        let requires = self.defs.call_preconditions(expr).unwrap_or_default();
+        for requirement in &requires {
+            // A requirement may itself call helpers.
+            self.walk(requirement, scope, depth + 1)?;
+            self.out.push(CallObligation {
+                helper: name.clone(),
+                expr: close(scope, requirement.clone()),
+            });
+        }
+        let Some(body) = self.defs.expand_app(expr) else {
+            return Ok(());
+        };
+        // Nested call sites are reached only when this call is valid; an
+        // invalid call is already reported against this helper.
+        let pushed = requires.len();
+        for requirement in requires {
+            scope.push(Scope::Guard(requirement));
+        }
+        let result = self.walk(&body, scope, depth + 1);
+        scope.truncate(scope.len() - pushed);
+        result
+    }
+
+    /// The first helper with a reachable call-site obligation inside `expr`.
+    fn checked_helper_in(
+        &self,
+        expr: &IRExpr,
+        scope: &[Scope],
+        depth: usize,
+    ) -> Result<Option<String>, String> {
+        let mut probe = Collector {
+            defs: self.defs,
+            out: Vec::new(),
+        };
+        let mut nested = scope.to_vec();
+        let mut result = Ok(());
+        expr.for_each_child(&mut |child| {
+            if result.is_ok() {
+                result = probe.walk(child, &mut nested, depth + 1);
+            }
+        });
+        // An untracked form nested inside is itself a rejection.
+        result?;
+        Ok(probe.out.into_iter().next().map(|o| o.helper))
+    }
+}
+
+fn bound(scope: &[Scope], name: &str) -> bool {
+    scope.iter().any(|entry| match entry {
+        Scope::Let(bindings) => bindings.iter().any(|b| b.name == name),
+        Scope::Bound(var, _) => var == name,
+        Scope::Guard(_) => false,
+    })
+}
+
+fn not(expr: &IRExpr) -> IRExpr {
+    IRExpr::UnOp {
+        op: "OpNot".into(),
+        operand: Box::new(expr.clone()),
+        ty: IRType::Bool,
+        span: None,
+    }
+}
+
+/// `requirement` under its scope: guards become implications and binders
+/// enclose it, innermost first.
+fn close(scope: &[Scope], requirement: IRExpr) -> IRExpr {
+    scope
+        .iter()
+        .rev()
+        .fold(requirement, |acc, entry| match entry {
+            Scope::Guard(guard) => IRExpr::BinOp {
+                op: "OpImplies".into(),
+                left: Box::new(guard.clone()),
+                right: Box::new(acc),
+                ty: IRType::Bool,
+                span: None,
+            },
+            Scope::Let(bindings) => IRExpr::Let {
+                bindings: bindings.clone(),
+                body: Box::new(acc),
+                span: None,
+            },
+            Scope::Bound(var, domain) => IRExpr::Forall {
+                var: var.clone(),
+                domain: domain.clone(),
+                body: Box::new(acc),
+                span: None,
+            },
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ir::types::IRProgram;
+
+    fn lower(source: &str) -> IRProgram {
+        let ast = abide_syntax::parse::parse_string(source).unwrap();
+        let (elaborated, errors) = abide_sema::elab::elaborate_env_for_verification(
+            abide_sema::elab::collect::collect(&ast),
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let (ir, diagnostics) = abide_ir::ir::lower::lower_for_verification(&elaborated);
+        assert!(!diagnostics.has_errors(), "{diagnostics:?}");
+        ir
+    }
+
+    /// Obligations of the single assertion of `verify v`, by helper, with
+    /// each obligation evaluated at `n`.
+    fn obligations_at(claim: &str) -> (Vec<String>, IRProgram) {
+        let ir = lower(&format!(
+            "fn positive(n: int): int requires n > 0 {{ 1 }}\n\
+             fn wrap(m: int): int {{ positive(m) }}\n\
+             fn total(m: int): int {{ m + 1 }}\n\
+             system Job {{\n    n: int = 0;\n    command step() when false {{ n' = 1; }}\n}}\n\
+             verify v [depth: 1] {{ assume {{ let j = Job {{}}; stutter; }} assert {claim}; }}\n"
+        ));
+        let defs = DefEnv::from_ir(&ir);
+        let found = property_call_obligations(&ir.verifies[0].asserts, &defs)
+            .unwrap_or_else(|error| panic!("{claim}: {error}"));
+        (found.into_iter().map(|o| o.helper).collect(), ir)
+    }
+
+    #[test]
+    fn every_reached_helper_call_contributes_its_requires() {
+        // Direct, nested through a helper without a contract, and inside
+        // temporal operators: each reaches `positive`.
+        for claim in [
+            "always positive(n) == 1",
+            "always wrap(n) == 1",
+            "always (n == 0 implies eventually positive(n) == 1)",
+            "always (positive(n) == 1 implies eventually n == 0)",
+            "always (all k: bool | positive(n) == 1)",
+            "always (let m = n in positive(m) == 1)",
+        ] {
+            let (helpers, _) = obligations_at(claim);
+            assert_eq!(helpers, vec!["positive".to_owned()], "{claim}");
+        }
+        // A helper without a precondition contributes nothing.
+        assert!(obligations_at("always total(n) > 0").0.is_empty());
+    }
+
+    #[test]
+    fn a_call_guarded_by_its_requires_is_vacuous_when_not_taken() {
+        // Guarded calls still contribute; the guard makes them hold at n = 0.
+        for claim in [
+            "always (if n > 0 { positive(n) == 1 } else { true })",
+            "always (n > 0 implies positive(n) == 1)",
+            "always (n > 0 and positive(n) == 1 or n == 0)",
+            "always (not (n > 0) or positive(n) == 1)",
+        ] {
+            let (helpers, ir) = obligations_at(claim);
+            assert_eq!(helpers, vec!["positive".to_owned()], "{claim}");
+            let defs = DefEnv::from_ir(&ir);
+            let obligation = &property_call_obligations(&ir.verifies[0].asserts, &defs).unwrap()[0];
+            assert!(
+                guarded_by_positive_n(&obligation.expr),
+                "{claim}: {:?}",
+                obligation.expr
+            );
+        }
+    }
+
+    #[test]
+    fn helper_preconditions_in_untracked_forms_are_rejected() {
+        let ir = lower(
+            "fn positive(n: int): int requires n > 0 { 1 }\n\
+             system Job {\n    n: int = 0;\n    command step() when false { n' = 1; }\n}\n\
+             verify v [depth: 1] { assume { let j = Job {}; stutter; } assert always (match n { _ if n > 0 => positive(n) == 1 _ => true }); }\n",
+        );
+        let defs = DefEnv::from_ir(&ir);
+        let error = property_call_obligations(&ir.verifies[0].asserts, &defs).unwrap_err();
+        assert!(error.contains("positive"), "{error}");
+    }
+
+    /// Whether `expr` is `guard implies requirement` with a guard that is
+    /// false at `n = 0` (so the obligation holds vacuously there).
+    fn guarded_by_positive_n(expr: &IRExpr) -> bool {
+        match expr {
+            IRExpr::BinOp { op, left, .. } if op == "OpImplies" => {
+                let text = format!("{left:?}");
+                text.contains("\"n\"")
+                    && (text.contains("OpGt") || text.contains("OpNot") || text.contains("OpLe"))
+            }
+            _ => false,
+        }
+    }
+
+    #[allow(dead_code)]
+    fn bool_lit(value: bool) -> IRExpr {
+        IRExpr::Lit {
+            ty: IRType::Bool,
+            value: LitVal::Bool { value },
+            span: None,
+        }
+    }
+}

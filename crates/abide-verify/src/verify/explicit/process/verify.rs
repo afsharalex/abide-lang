@@ -367,6 +367,25 @@ pub(crate) fn check_verify_block(
         Ok(fairness) => fairness,
         Err(reason) => return unsupported(reason),
     };
+    // A helper's `requires` is an obligation of every reached call site in
+    // the claim, checked before the claim itself: expanding the helper body
+    // alone would evaluate it outside its domain.
+    let call_obligations = match super::obligations::property_call_obligations(&block.asserts, defs)
+    {
+        Ok(obligations) => obligations,
+        Err(reason) => return unsupported(reason),
+    };
+    if let Some(result) = check_call_obligations(
+        ir,
+        defs,
+        block,
+        &call_obligations,
+        &roots,
+        &process_config,
+        &scope,
+    ) {
+        return result;
+    }
     let started = std::time::Instant::now();
     if obligation.has_liveness() {
         let Some(liveness) = obligation.liveness() else {
@@ -674,6 +693,85 @@ pub(crate) fn check_verify_block(
 
 /// A state-property violation, reported only after its schedule replays
 /// through the executor to the same trace with the property false.
+/// Search the claim's scope for a reachable state where a helper's call-site
+/// obligation fails. `None` when every obligation holds wherever the search
+/// reached (the claim is then checked as usual); otherwise the result naming
+/// the helper, after independently replaying the schedule.
+fn check_call_obligations(
+    ir: &IRProgram,
+    defs: &defenv::DefEnv,
+    block: &IRVerify,
+    obligations: &[super::obligations::CallObligation],
+    roots: &[ProcessRoot],
+    process_config: &ProcessExecutionConfig,
+    scope: &str,
+) -> Option<VerificationResult> {
+    if obligations.is_empty() {
+        return None;
+    }
+    let name = block.name.as_str();
+    let expanded: Vec<IRExpr> = obligations
+        .iter()
+        .map(|obligation| crate::verify::expand_through_defs(&obligation.expr, defs))
+        .collect();
+    let outcome = check_process_safety(
+        ir,
+        &ProcessSafetyScope {
+            roots: roots.to_vec(),
+            config: process_config.clone(),
+            max_alternatives: MAX_ALTERNATIVES,
+            properties: &expanded,
+            deadlock: false,
+        },
+    );
+    let (schedule, trace) = match outcome {
+        Ok(ProcessSafetyOutcome::Violated { schedule, trace }) => (schedule, trace),
+        // An obligation the interpreter cannot evaluate cannot be certified.
+        Err(error) if error.kind != ProcessErrorKind::Input => {
+            return Some(capability(
+                name,
+                format!(
+                    "a helper call-site obligation could not be evaluated: {}",
+                    error.message
+                ),
+                block.span,
+                block.file.clone(),
+            ))
+        }
+        // Faults, deadlocks, input errors and incomplete searches are
+        // reported by the claim's own search over the same scope.
+        _ => return None,
+    };
+    // Name the failing obligation by replaying the schedule against each.
+    for (obligation, expr) in obligations.iter().zip(&expanded) {
+        match replay_with_properties(ir, &schedule, process_config, std::slice::from_ref(expr)) {
+            Ok((actual, false)) if same_process_trace(&trace, &actual).is_ok() => {
+                return Some(VerificationResult::Unprovable {
+                    name: name.to_owned(),
+                    hint: format!(
+                        "precondition of '{}' does not hold at a call site in the property: reached after {} process boundaries and replayed through the process interpreter (both solver selections use it) ({scope}); the claim is not evaluated outside the helper's domain",
+                        obligation.helper,
+                        schedule.len()
+                    ),
+                    span: block.span,
+                    file: block.file.clone(),
+                });
+            }
+            _ => {}
+        }
+    }
+    Some(VerificationResult::VerificationError {
+        name: name.to_owned(),
+        category: VerificationErrorCategory::Internal,
+        phase: VerificationPhase::Verification,
+        backend: ENGINE.to_owned(),
+        reason: "a helper call-site violation did not replay".into(),
+        completed_results: vec![],
+        span: block.span,
+        file: block.file.clone(),
+    })
+}
+
 fn violated_result(
     ir: &IRProgram,
     block: &IRVerify,

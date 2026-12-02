@@ -6,6 +6,7 @@
 mod entities;
 mod footprint;
 pub(crate) mod liveness;
+pub(crate) mod obligations;
 pub(crate) mod verify;
 pub use footprint::{FieldRef, Footprint};
 

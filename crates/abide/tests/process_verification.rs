@@ -54,21 +54,23 @@ fn source(definition: &str) -> String {
 }
 
 fn verify(source: &str, solver: &str) -> Value {
+    verify_with(source, solver, &["--bounded-only"])
+}
+
+/// Verify without `--bounded-only`: exhausted searches report `proved`.
+fn verify_exhaustive(source: &str, solver: &str) -> Value {
+    verify_with(source, solver, &[])
+}
+
+fn verify_with(source: &str, solver: &str, mode: &[&str]) -> Value {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("bank.ab");
     std::fs::write(&path, source).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_abide"))
         .arg("verify")
         .arg(&path)
-        .args([
-            "--bounded-only",
-            "--solver",
-            solver,
-            "--timeout",
-            "15",
-            "--report",
-            "json",
-        ])
+        .args(mode)
+        .args(["--solver", solver, "--timeout", "15", "--report", "json"])
         .arg(dir.path())
         .output()
         .unwrap();
@@ -1083,6 +1085,158 @@ fn scenes_distinguish_guard_and_contract_roles_for_every_definition() {
                     "{case} {name}: {report}"
                 );
             }
+        }
+    }
+}
+
+// ── abide-69cg.7.1: helper preconditions in process properties ──
+
+/// `positive` is defined only for positive arguments; `wrap` calls it
+/// without a contract of its own. `step` drops `n` to zero once.
+fn partial(initial: i64, body: &str, claims: &str) -> String {
+    format!(
+        "fn positive(n: int): int requires n > 0 {{ 1 }}\n\
+         fn wrap(m: int): int {{ positive(m) }}\n\
+         system Job {{\n    n: int = {initial};\n    done: bool = false;\n    \
+         command step() when n == 2 {body} n' = 0; }}\n    \
+         command finish() when not done {body} done' = true; }}\n}}\n{}",
+        claims.replace(
+            "FAIR",
+            if body == "{" {
+                "fair admit Job::finish; fair continue Job::finish;"
+            } else {
+                "fair Job::finish;"
+            },
+        )
+    )
+}
+
+const PARTIAL_CLAIMS: &str = r"
+verify direct [depth: 8] { assume { let j = Job {}; stutter; } assert always positive(n) == 1; }
+verify nested [depth: 8] { assume { let j = Job {}; stutter; } assert always wrap(n) == 1; }
+verify guarded_if [depth: 8] { assume { let j = Job {}; stutter; } assert always (if n > 0 { positive(n) == 1 } else { true }); }
+verify guarded_implies [depth: 8] { assume { let j = Job {}; stutter; } assert always (n > 0 implies positive(n) == 1); }
+verify guarded_and [depth: 8] { assume { let j = Job {}; stutter; } assert always (not (n > 0) or positive(n) == 1); }
+verify in_trigger [depth: 8] { assume { let j = Job {}; stutter; FAIR } assert always (positive(n) == 1 implies eventually done); }
+verify in_response [depth: 8] { assume { let j = Job {}; stutter; FAIR } assert always (not done implies eventually positive(n) == 1); }
+";
+
+/// A helper call in an `if` branch: checked when the branch is never taken.
+/// When it is taken the process route does not yet expand the call and says
+/// so; it is never a pass on an unevaluated call.
+fn if_branch_is_never_a_wrong_pass(report: &Value, never_taken: bool, solver: &str) {
+    let guarded = result(report, "guarded_if");
+    if never_taken {
+        assert_eq!(guarded["kind"], "checked", "{solver}: {report}");
+    } else {
+        assert_eq!(guarded["kind"], "verification_error", "{solver}: {report}");
+        assert_eq!(guarded["category"], "unsupported", "{solver}: {report}");
+    }
+}
+
+#[test]
+fn helper_preconditions_are_obligations_of_process_properties() {
+    for solver in ["z3", "cvc5"] {
+        // Initially invalid, and invalid after `step` from 2: both reached.
+        for initial in [0, 2] {
+            let report = verify(&partial(initial, "{", PARTIAL_CLAIMS), solver);
+            for name in ["direct", "nested", "in_trigger", "in_response"] {
+                let invalid = result(&report, name);
+                assert_eq!(
+                    invalid["kind"], "unprovable",
+                    "{solver} n={initial} {name}: {report}"
+                );
+                let hint = reason(invalid);
+                assert!(
+                    hint.contains("precondition of 'positive'"),
+                    "{solver} n={initial} {name}: {report}"
+                );
+                // Both selectors share the process interpreter; say so.
+                assert!(
+                    hint.contains("process interpreter"),
+                    "{solver} {name}: {report}"
+                );
+            }
+            // A call guarded on its precondition is never invalid.
+            for name in ["guarded_implies", "guarded_and"] {
+                assert_eq!(
+                    result(&report, name)["kind"],
+                    "checked",
+                    "{solver} n={initial} {name}: {report}"
+                );
+            }
+            if_branch_is_never_a_wrong_pass(&report, initial == 0, solver);
+        }
+        // Valid throughout (no step from 3): the claims keep their bounded
+        // strength (this helper runs `--bounded-only`; exhaustive proof is
+        // covered by `helper_preconditions_keep_exhaustive_proofs`).
+        let report = verify(&partial(3, "{", PARTIAL_CLAIMS), solver);
+        for name in ["direct", "nested", "guarded_implies", "guarded_and"] {
+            assert_eq!(
+                result(&report, name)["kind"],
+                "checked",
+                "{solver} {name}: {report}"
+            );
+        }
+        if_branch_is_never_a_wrong_pass(&report, false, solver);
+        for name in ["in_trigger", "in_response"] {
+            let valid = result(&report, name);
+            assert_ne!(valid["kind"], "unprovable", "{solver} {name}: {report}");
+            assert!(
+                !valid.to_string().contains("precondition"),
+                "{solver} {name}: {report}"
+            );
+        }
+        // The atomic control rejects the same call.
+        let report = verify(&partial(0, "= {", PARTIAL_CLAIMS), solver);
+        assert!(
+            reason(result(&report, "direct")).contains("precondition of 'positive'"),
+            "{solver}: {report}"
+        );
+    }
+}
+
+/// The reviewed fixture: the only operation is never enabled, so the search
+/// closes and an exhausted search may prove.
+fn closed_partial(initial: i64) -> String {
+    format!(
+        "fn positive(n: int): int requires n > 0 {{ 1 }}\n\
+         fn wrap(m: int): int {{ positive(m) }}\n\
+         system Job {{\n    n: int = {initial};\n    \
+         command wait_here() when false {{ n' = 0; }}\n}}\n\
+         verify direct [depth: 3] {{ assume {{ let j = Job {{}}; stutter; }} assert always positive(n) == 1; }}\n\
+         verify nested [depth: 3] {{ assume {{ let j = Job {{}}; stutter; }} assert always wrap(n) == 1; }}\n\
+         verify guarded [depth: 3] {{ assume {{ let j = Job {{}}; stutter; }} assert always (n > 0 implies positive(n) == 1); }}\n"
+    )
+}
+
+#[test]
+fn helper_preconditions_keep_exhaustive_proofs() {
+    for solver in ["z3", "cvc5"] {
+        // The reviewed defect: an exhausted search proved a claim that calls
+        // `positive` outside its domain.
+        let report = verify_exhaustive(&closed_partial(0), solver);
+        for name in ["direct", "nested"] {
+            let invalid = result(&report, name);
+            assert_eq!(invalid["kind"], "unprovable", "{solver} {name}: {report}");
+            assert!(
+                reason(invalid).contains("precondition of 'positive'"),
+                "{solver} {name}: {report}"
+            );
+        }
+        assert_eq!(
+            result(&report, "guarded")["kind"],
+            "proved",
+            "{solver}: {report}"
+        );
+        // Valid: still proved.
+        let report = verify_exhaustive(&closed_partial(2), solver);
+        for name in ["direct", "nested", "guarded"] {
+            assert_eq!(
+                result(&report, name)["kind"],
+                "proved",
+                "{solver} {name}: {report}"
+            );
         }
     }
 }
