@@ -1144,7 +1144,7 @@
     },
     {
       "binary": "abide::process_verification",
-      "name": "fair_admission_and_continuation_complete_an_invocation_that_unfair_schedules_starve",
+      "name": "fair_admission_and_continuation_reach_the_done_flag_that_unfair_schedules_starve",
       "purpose": "fair admit + fair continue check eventual completion; admission-only starves a pending invocation, continuation-only never admits, no fairness stutters, a blocked continuation stays a violation"
     },
     {
@@ -1261,6 +1261,11 @@
       "binary": "abide-verify",
       "name": "verify::explicit::process::tests::a_cycle_that_starves_an_enabled_nested_child_is_unfair",
       "purpose": "69cg.7.2: independent cycle-fairness validation rejects the reviewed lasso; suspended parent not enabled"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "a_flag_claim_is_not_evidence_of_return",
+      "purpose": "69cg.7.3: flag claim CHECKED while the admitted invocation blocks after the flag write"
     }
   ]
 }

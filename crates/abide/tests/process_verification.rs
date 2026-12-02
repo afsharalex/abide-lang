@@ -677,7 +677,9 @@ fn lasso_states(result: &Value) -> (Vec<(bool, bool)>, usize) {
 }
 
 #[test]
-fn fair_admission_and_continuation_complete_an_invocation_that_unfair_schedules_starve() {
+/// `eventually done` observes a shared flag, not the return of an
+/// invocation; `a_flag_claim_is_not_evidence_of_return` keeps that visible.
+fn fair_admission_and_continuation_reach_the_done_flag_that_unfair_schedules_starve() {
     for solver in ["z3", "cvc5"] {
         // Both targets fair: every fair run admits the job and finishes it.
         let both = verify(
@@ -1370,6 +1372,46 @@ fn continuation_fairness_follows_the_frame_whose_boundary_executes() {
             fairness_status(blocked, "child (continue)"),
             "never_enabled",
             "{report}"
+        );
+    }
+}
+
+// ── abide-69cg.7.3: a state flag is not the return of an invocation ──
+
+#[test]
+fn a_flag_claim_is_not_evidence_of_return() {
+    // The flag is written, then the same invocation blocks forever at a
+    // disabled call: the flag claim holds on every fair run while the
+    // admitted invocation never returns.
+    let source = r"system Gate { open: bool = false; command pass() when open = { } }
+system Job {
+    started: bool = false;
+    done: bool = false;
+    command run() when not started { started' = true; done' = true; Gate::pass(); }
+}
+verify finishes [depth: 10] { assume { let j = Job {}; stutter; fair admit Job::run; fair continue Job::run; } assert eventually done; }
+scene admitted { given { let j = Job {}; } when { j.run(); } then { assert j.started; } }
+";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        // The flag claim is bounded CHECKED, never a proof of return.
+        let finishes = result(&report, "finishes");
+        assert_eq!(finishes["kind"], "checked", "{solver}: {report}");
+        assert!(
+            finishes["method"].as_str().unwrap().contains("no proof"),
+            "{solver}: {report}"
+        );
+        // The admission is reachable, and the admitted invocation blocks
+        // before returning.
+        let admitted = result(&report, "admitted");
+        assert_eq!(admitted["kind"], "scene_fail", "{solver}: {report}");
+        assert!(
+            reason(admitted).contains("blocks before completing"),
+            "{solver}: {report}"
+        );
+        assert!(
+            reason(admitted).contains("Gate::pass"),
+            "{solver}: {report}"
         );
     }
 }

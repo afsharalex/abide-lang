@@ -733,8 +733,11 @@ transition) or interleavable (separately scheduled admission, boundaries and
 completion). The
 [process verification acceptance](../crates/abide/tests/process_verification.rs)
 covers the four definitions on both solvers, the race, the domain fault,
-guard and contract roles, deadlock, fair and unfair completion, replay of
-reported witnesses and these unsupported cases.
+guard and contract roles, deadlock, fair and unfair progress of state claims,
+replay of reported witnesses and these unsupported cases. A liveness claim
+observes state, not invocations: `eventually done` can hold while the
+invocation that wrote `done` never returns, so it is no evidence of return.
+There is not yet a claim that each admitted invocation returns.
 
 ## VM guarantee coverage
 
