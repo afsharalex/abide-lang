@@ -3808,6 +3808,153 @@ mod tests {
         (job["started"].clone(), job["done"].clone())
     }
 
+    const NESTED: &str = "system Bank { phase: int = 0;
+        command child() when phase == 0 { phase' = 1; phase' = 2; }
+        command outer() when phase == 0 { Bank::child(); } }";
+
+    fn bank_roots() -> Vec<ProcessRoot> {
+        ["child", "outer"]
+            .iter()
+            .map(|command| ProcessRoot {
+                system: "Bank".into(),
+                command: (*command).into(),
+                args: vec![],
+            })
+            .collect()
+    }
+
+    fn continue_child(strong: bool) -> Vec<liveness::ProcessFairness> {
+        vec![liveness::ProcessFairness {
+            system: "Bank".into(),
+            command: "child".into(),
+            target: liveness::FairTarget::Continue,
+            strong,
+        }]
+    }
+
+    fn nested_config() -> ProcessExecutionConfig {
+        ProcessExecutionConfig {
+            slots_per_entity: 1,
+            max_boundaries: 6,
+            max_live_roots: 6,
+            max_call_depth: 6,
+        }
+    }
+
+    #[test]
+    fn nested_continuation_fairness_covers_the_executing_child_frame() {
+        let ir = lower(NESTED);
+        let phase = |value: i64| IRExpr::BinOp {
+            op: "OpEq".into(),
+            left: Box::new(IRExpr::Var {
+                name: "phase".into(),
+                ty: IRType::Int,
+                span: None,
+            }),
+            right: Box::new(IRExpr::Lit {
+                ty: IRType::Int,
+                value: LitVal::Int { value },
+                span: None,
+            }),
+            ty: IRType::Bool,
+            span: None,
+        };
+        let monitors = [liveness::LivenessMonitor {
+            trigger: phase(1),
+            response: phase(2),
+            oneshot: false,
+        }];
+        for strong in [false, true] {
+            let outcome = liveness::check_process_liveness(
+                &ir,
+                &liveness::ProcessLivenessScope {
+                    roots: bank_roots(),
+                    config: nested_config(),
+                    max_alternatives: 8,
+                    properties: &[],
+                    monitors: &monitors,
+                    fairness: &continue_child(strong),
+                    stutter: true,
+                },
+            )
+            .unwrap();
+            assert!(
+                matches!(
+                    outcome,
+                    liveness::ProcessLivenessOutcome::Checked { .. }
+                        | liveness::ProcessLivenessOutcome::Exhausted { .. }
+                ),
+                "strong={strong}: {outcome:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cycle_that_starves_an_enabled_nested_child_is_unfair() {
+        let ir = lower(NESTED);
+        let resume = |invocation| ProcessScheduleStep::Resume {
+            invocation,
+            alternative: 0,
+        };
+        // Admit outer, let it call child, child writes phase 1; then idle
+        // forever while the child's next write stays enabled.
+        let schedule = vec![
+            ProcessScheduleStep::Start {
+                system: "Bank".into(),
+                command: "outer".into(),
+                args: vec![],
+                alternative: 0,
+            },
+            resume(0),
+            resume(0),
+            ProcessScheduleStep::Idle,
+        ];
+        let loop_start = 3;
+        for strong in [false, true] {
+            let error = liveness::validate_cycle_fairness(
+                &ir,
+                &bank_roots(),
+                &nested_config(),
+                8,
+                &schedule,
+                loop_start,
+                &continue_child(strong),
+            )
+            .expect_err("the idle cycle starves the enabled child continuation");
+            assert!(error.contains("Bank::child"), "{error}");
+        }
+        // Without the assumption the same cycle is fair.
+        assert!(liveness::validate_cycle_fairness(
+            &ir,
+            &bank_roots(),
+            &nested_config(),
+            8,
+            &schedule,
+            loop_start,
+            &[]
+        )
+        .is_ok());
+        // Fairness of the suspended parent is not violated: outer is not
+        // enabled while its callee is on top.
+        let parent = vec![liveness::ProcessFairness {
+            system: "Bank".into(),
+            command: "outer".into(),
+            target: liveness::FairTarget::Continue,
+            strong: true,
+        }];
+        let analysis = liveness::validate_cycle_fairness(
+            &ir,
+            &bank_roots(),
+            &nested_config(),
+            8,
+            &schedule,
+            loop_start,
+            &parent,
+        )
+        .unwrap();
+        assert!(!analysis[0].enabled && !analysis[0].taken, "{analysis:?}");
+    }
+
     #[test]
     fn fair_continuation_rules_out_a_starving_cycle_but_not_a_blocked_one() {
         use liveness::{FairTarget::*, ProcessLivenessOutcome as Outcome};

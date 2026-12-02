@@ -148,13 +148,20 @@ fn stack_key(stack: &[Frame]) -> String {
     stack.iter().map(Frame::key).collect::<Vec<_>>().join(">")
 }
 
-fn root_operation(configuration: &Configuration, root: usize) -> Option<(String, String)> {
+fn invocation_operation(configuration: &Configuration, id: usize) -> Option<(String, String)> {
     configuration
         .trace
         .invocations
         .iter()
-        .find(|invocation| invocation.id == root)
+        .find(|invocation| invocation.id == id)
         .map(|invocation| (invocation.system.clone(), invocation.command.clone()))
+}
+
+/// The operation whose boundary resuming `root`'s stack executes: the frame
+/// on top, which is a nested callee while its caller is suspended.
+fn executing_operation(configuration: &Configuration, root: usize) -> Option<(String, String)> {
+    let top = configuration.stacks.get(&root)?.last()?;
+    invocation_operation(configuration, top.id)
 }
 
 struct Monitors<'m, 'ir> {
@@ -279,8 +286,10 @@ pub(crate) fn check_process_liveness(
                     system, command, ..
                 } => ((system.clone(), command.clone()), None),
                 ProcessScheduleStep::Resume { invocation, .. } => {
+                    // The boundary belongs to the frame on top of the stack:
+                    // a nested callee runs on its caller's stack.
                     let operation =
-                        root_operation(&configuration, *invocation).ok_or_else(|| {
+                        executing_operation(&configuration, *invocation).ok_or_else(|| {
                             fail("a live invocation has no record".into(), &configuration)
                         })?;
                     (
@@ -454,19 +463,18 @@ pub(crate) fn check_process_liveness(
                 entry,
             )
             .map_err(|message| fail(message.into(), &nodes[entry].configuration))?;
-            let fairness = scope
-                .fairness
-                .iter()
-                .map(|fairness| CycleFairness {
-                    fairness: fairness.clone(),
-                    enabled: component
-                        .iter()
-                        .any(|&n| enabled_at(&nodes[n], fairness).next().is_some()),
-                    taken: walk
-                        .iter()
-                        .any(|(_, _, label)| label_serves(label, fairness)),
-                })
-                .collect();
+            // Independently: the realized cycle must satisfy every fairness
+            // assumption, and its analysis is recomputed by re-execution.
+            let fairness = validate_cycle_fairness(
+                ir,
+                &scope.roots,
+                &scope.config,
+                scope.max_alternatives,
+                &schedule,
+                loop_start,
+                scope.fairness,
+            )
+            .map_err(|message| fail(message.into(), &nodes[entry].configuration))?;
             return Ok(ProcessLivenessOutcome::Violated {
                 schedule,
                 trace: Box::new(trace),
@@ -490,6 +498,146 @@ pub(crate) fn check_process_liveness(
             scope_limits,
         }
     })
+}
+
+/// Independently re-execute `schedule` and decide, for every fairness
+/// assumption and every decision it constrains, whether the cycle starting
+/// at state `loop_start` is fair: a weakly fair decision enabled at every
+/// cycle state, or a strongly fair one enabled at some cycle state, must be
+/// taken in the cycle. A continuation is attributed to the frame whose
+/// boundary executes. Returns how each assumption behaves on the cycle, or
+/// why the cycle violates one.
+pub(crate) fn validate_cycle_fairness(
+    ir: &IRProgram,
+    roots: &[ProcessRoot],
+    config: &ProcessExecutionConfig,
+    max_alternatives: usize,
+    schedule: &[ProcessScheduleStep],
+    loop_start: usize,
+    fairness: &[ProcessFairness],
+) -> Result<Vec<CycleFairness>, String> {
+    if loop_start >= schedule.len() {
+        return Err("the reported lasso has an empty cycle".into());
+    }
+    let (model, state) = process_model_with_capacity(ir, config.slots_per_entity)?;
+    let footprints = footprint::infer(&model);
+    let config = ProcessExecutionConfig {
+        max_boundaries: schedule.len() + 1,
+        ..config.clone()
+    };
+    let mut configuration = Configuration::initial(&model, state, &config);
+    // Per cycle state: the enabled `(operation, content)` decisions, and
+    // the decision the cycle takes there.
+    let mut enabled: Vec<HashSet<Decision>> = Vec::new();
+    let mut taken: Vec<Option<Decision>> = Vec::new();
+    let mut entry = None;
+    for (index, decision) in schedule.iter().enumerate() {
+        if index == loop_start {
+            entry = Some(configuration.key());
+        }
+        if index >= loop_start {
+            let mut here = HashSet::new();
+            for site in decision_sites(&configuration, roots) {
+                let Some(key) = decision_key(&configuration, &site) else {
+                    continue;
+                };
+                for alternative in 0..max_alternatives {
+                    let mut probe = configuration.clone();
+                    match apply_decision(
+                        &model,
+                        &footprints,
+                        &mut probe,
+                        index,
+                        &site.with_alternative(alternative),
+                        &config,
+                    ) {
+                        Ok(()) => {
+                            here.insert(key);
+                            break;
+                        }
+                        Err(error) if matches!(error.kind, ProcessErrorKind::NoTransition(_)) => {
+                            break;
+                        }
+                        Err(error) if matches!(error.kind, ProcessErrorKind::ScopeLimit(_)) => {
+                            break;
+                        }
+                        Err(_) => {}
+                    }
+                }
+            }
+            enabled.push(here);
+            taken.push(decision_key(&configuration, decision));
+        }
+        apply_decision(
+            &model,
+            &footprints,
+            &mut configuration,
+            index,
+            decision,
+            &config,
+        )
+        .map_err(|error| format!("the lasso does not replay: {}", error.message))?;
+    }
+    if entry.as_deref() != Some(configuration.key().as_str()) {
+        return Err("the lasso cycle does not return to its entry".into());
+    }
+    let mut analysis = Vec::with_capacity(fairness.len());
+    for constraint in fairness {
+        let serves = |key: &Decision| {
+            key.target == constraint.target
+                && key.operation == (constraint.system.clone(), constraint.command.clone())
+        };
+        let decisions: HashSet<&Decision> =
+            enabled.iter().flatten().filter(|k| serves(k)).collect();
+        // Each collected decision is enabled at some cycle state.
+        for decision in &decisions {
+            let everywhere = enabled.iter().all(|here| here.contains(*decision));
+            let took = taken.iter().flatten().any(|key| key == *decision);
+            if !took && (constraint.strong || everywhere) {
+                return Err(format!(
+                    "the reported cycle violates `{}fair {} {}::{}`: an invocation stays enabled {} and never takes its decision",
+                    if constraint.strong { "strong " } else { "" },
+                    constraint.target.keyword(),
+                    constraint.system,
+                    constraint.command,
+                    if everywhere { "throughout the cycle" } else { "on the cycle" },
+                ));
+            }
+        }
+        analysis.push(CycleFairness {
+            fairness: constraint.clone(),
+            enabled: !decisions.is_empty(),
+            taken: taken.iter().flatten().any(serves),
+        });
+    }
+    Ok(analysis)
+}
+
+/// A fairness-relevant decision: admission of an operation, or resuming a
+/// stack of a given content whose top frame runs the operation.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Decision {
+    target: FairTarget,
+    operation: (String, String),
+    content: Option<String>,
+}
+
+fn decision_key(configuration: &Configuration, decision: &ProcessScheduleStep) -> Option<Decision> {
+    match decision {
+        ProcessScheduleStep::Start {
+            system, command, ..
+        } => Some(Decision {
+            target: FairTarget::Admit,
+            operation: (system.clone(), command.clone()),
+            content: None,
+        }),
+        ProcessScheduleStep::Resume { invocation, .. } => Some(Decision {
+            target: FairTarget::Continue,
+            operation: executing_operation(configuration, *invocation)?,
+            content: Some(stack_key(configuration.stacks.get(invocation)?)),
+        }),
+        ProcessScheduleStep::Idle => None,
+    }
 }
 
 /// Labels from the initial node to `target` along BFS parents.

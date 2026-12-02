@@ -689,7 +689,9 @@ verify finishes [depth: 10] {
 ```
 
 `fair admit X` constrains starting new invocations of `X`; `fair continue X`
-constrains the next enabled boundary of every live invocation of `X`. Either
+constrains the next enabled boundary of every live invocation of `X`,
+including one called by another operation: a boundary belongs to the frame
+that executes it, and a caller waiting for its callee is not enabled. Either
 may be prefixed by `strong`. Completion is not a separate target: it follows
 from continuation. A continuation waiting at a call whose `when` is false is
 not enabled, so fairness never makes it return. An atomic operation keeps the
@@ -697,7 +699,10 @@ plain `fair X` (its admission is its occurrence); `fair admit` or
 `fair continue` on it is rejected. A violation is a `liveness_violation` with
 a lasso: the stem and one traversal of the cycle replay through the
 supplied-schedule executor, the cycle returns to its first configuration, and
-`fairness_analysis` reports each assumption on the cycle. Invocations with
+`fairness_analysis` reports each assumption on the cycle. The cycle is
+re-executed independently and must satisfy every fairness assumption: a
+cycle that starves an enabled decision it is fair to is an internal error,
+never a reported violation. Invocations with
 identical frames are interchangeable, so a cycle that resumes one of them
 stands for a schedule that resumes each in turn. Configurations at the depth
 or cut by a scope never form a cycle: when any exist, a claim with no fair

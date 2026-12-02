@@ -1246,6 +1246,21 @@
       "binary": "abide-verify",
       "name": "verify::explicit::process::obligations::tests::helper_preconditions_in_untracked_forms_are_rejected",
       "purpose": "69cg.7.1: untracked forms are rejected, never dropped"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "continuation_fairness_follows_the_frame_whose_boundary_executes",
+      "purpose": "69cg.7.2: nested/direct/overlapping child checked under weak and strong continue; unfair, suspended-parent and blocked-child lassos replay"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::nested_continuation_fairness_covers_the_executing_child_frame",
+      "purpose": "69cg.7.2: Resume attributed to the executing (top) frame"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::a_cycle_that_starves_an_enabled_nested_child_is_unfair",
+      "purpose": "69cg.7.2: independent cycle-fairness validation rejects the reviewed lasso; suspended parent not enabled"
     }
   ]
 }

@@ -1240,3 +1240,136 @@ fn helper_preconditions_keep_exhaustive_proofs() {
         }
     }
 }
+
+// ── abide-69cg.7.2: continuation fairness of nested invocations ──
+
+/// `child` writes phase 1 then 2; `outer` runs it nested. With `blocked`, the
+/// child calls a disabled operation between its writes.
+fn nested_fair(assumptions: &str, blocked: bool) -> String {
+    let (gate, call) = if blocked {
+        ("    command gate() when false = { }\n", " Bank::gate();")
+    } else {
+        ("", "")
+    };
+    format!(
+        "system Bank {{\n    phase: int = 0;\n{gate}    \
+         command child() when phase == 0 {{ phase' = 1;{call} phase' = 2; }}\n    \
+         command outer() when phase == 0 {{ Bank::child(); }}\n}}\n\
+         verify child_finishes [depth: 6] {{ assume {{ let k = Bank {{}}; stutter; {assumptions} }} \
+         assert always ((phase == 1) implies eventually (phase == 2)); }}\n"
+    )
+}
+
+fn phases(result: &Value) -> (Vec<i64>, usize) {
+    let states = behavior(result)["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|state| {
+            state["system_fields"]["Bank"]["phase"]["value"]
+                .as_i64()
+                .unwrap()
+        })
+        .collect();
+    (
+        states,
+        usize::try_from(result["loop_start"].as_u64().unwrap()).unwrap(),
+    )
+}
+
+/// The reported lasso executes through the process interpreter and closes.
+fn lasso_replays(source: &str, violation: &Value, report: &Value) {
+    let trace = execute_process_schedule(
+        &execution_ir(source),
+        &reported_schedule(behavior(violation)),
+    )
+    .unwrap();
+    let (states, loop_start) = phases(violation);
+    assert_eq!(trace.states.len(), states.len(), "{report}");
+    assert_eq!(states.last(), Some(&states[loop_start]), "{report}");
+}
+
+fn fairness_status<'a>(violation: &'a Value, event: &str) -> &'a str {
+    violation["fairness_analysis"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["event"] == event)
+        .unwrap_or_else(|| panic!("no fairness entry {event}: {violation}"))["status"]
+        .as_str()
+        .unwrap()
+}
+
+#[test]
+fn continuation_fairness_follows_the_frame_whose_boundary_executes() {
+    for solver in ["z3", "cvc5"] {
+        // A nested child is a live invocation of `child`: weak or strong
+        // continuation fairness makes it take its second write.
+        for fairness in [
+            "fair continue Bank::child;",
+            "strong fair continue Bank::child;",
+        ] {
+            let report = verify(&nested_fair(fairness, false), solver);
+            assert_eq!(
+                result(&report, "child_finishes")["kind"],
+                "checked",
+                "{solver} {fairness}: {report}"
+            );
+        }
+        // Without fairness the child may starve; the lasso executes.
+        let source = nested_fair("", false);
+        let report = verify(&source, solver);
+        let starved = result(&report, "child_finishes");
+        assert_eq!(starved["kind"], "liveness_violation", "{solver}: {report}");
+        lasso_replays(&source, starved, &report);
+        // Fairness on the suspended parent does not cover the child's
+        // boundaries: the parent is not enabled while its callee runs.
+        let source = nested_fair("strong fair continue Bank::outer;", false);
+        let report = verify(&source, solver);
+        let starved = result(&report, "child_finishes");
+        assert_eq!(starved["kind"], "liveness_violation", "{solver}: {report}");
+        lasso_replays(&source, starved, &report);
+        assert_ne!(
+            fairness_status(starved, "outer (continue)"),
+            "enabled_but_starved",
+            "a strongly fair parent was starved on the reported cycle: {report}"
+        );
+        // Direct roots, and two overlapping invocations of `child` (both
+        // admitted while phase is 0): continuation fairness lets each take
+        // its next write; without it they starve.
+        let direct = |assumptions: &str| {
+            nested_fair(assumptions, false).replace(
+                "    command outer() when phase == 0 { Bank::child(); }\n",
+                "",
+            )
+        };
+        for fairness in [
+            "fair continue Bank::child;",
+            "strong fair continue Bank::child;",
+        ] {
+            let report = verify(&direct(fairness), solver);
+            assert_eq!(
+                result(&report, "child_finishes")["kind"],
+                "checked",
+                "{solver} {fairness}: {report}"
+            );
+        }
+        let source = direct("fair admit Bank::child;");
+        let report = verify(&source, solver);
+        let starved = result(&report, "child_finishes");
+        assert_eq!(starved["kind"], "liveness_violation", "{solver}: {report}");
+        lasso_replays(&source, starved, &report);
+        // A child blocked at a disabled call is never enabled, so fairness
+        // cannot make it finish.
+        let source = nested_fair("strong fair continue Bank::child;", true);
+        let report = verify(&source, solver);
+        let blocked = result(&report, "child_finishes");
+        assert_eq!(blocked["kind"], "liveness_violation", "{solver}: {report}");
+        lasso_replays(&source, blocked, &report);
+        assert_eq!(
+            fairness_status(blocked, "child (continue)"),
+            "never_enabled",
+            "{report}"
+        );
+    }
+}
