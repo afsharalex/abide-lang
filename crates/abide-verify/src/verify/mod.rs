@@ -3818,6 +3818,42 @@ pub(super) fn operation_postconditions_present(ir: &IRProgram) -> bool {
             .any(|action| action.postcondition.is_some())
 }
 
+/// The verify block with the declared invariants in its scope merged into
+/// its asserts, as `Always`-wrapped properties: every claim, on every route,
+/// is checked together with them, and the user never restates one.
+///
+/// Entity invariants travel with the entity type: each becomes
+/// `Always { Forall { __inv_self: E | rewritten_body } }`. System invariants
+/// stay scoped to the LITERAL target systems, not the crosscall-expanded
+/// set, so a callee system's invariant does not leak into the caller's
+/// claim. A return claim keeps its target.
+pub(crate) fn with_scope_invariants<'a>(
+    ir: &IRProgram,
+    defs: &defenv::DefEnv,
+    verify_block: &'a IRVerify,
+) -> std::borrow::Cow<'a, IRVerify> {
+    let (scope, system_names, _bound, _store_ranges) = compute_verify_scope(ir, verify_block);
+    let (relevant_entities, _) = select_verify_relevant(ir, &scope, &system_names);
+    let target_system_names: HashSet<&str> = verify_block
+        .systems
+        .iter()
+        .map(|vs| vs.name.as_str())
+        .collect();
+    let target_systems: Vec<IRSystem> = ir
+        .systems
+        .iter()
+        .filter(|s| target_system_names.contains(s.name.as_str()))
+        .cloned()
+        .collect();
+    let invariant_asserts = collect_in_scope_invariants(defs, &relevant_entities, &target_systems);
+    if invariant_asserts.is_empty() {
+        return std::borrow::Cow::Borrowed(verify_block);
+    }
+    let mut merged = verify_block.clone();
+    merged.asserts.extend(invariant_asserts);
+    std::borrow::Cow::Owned(merged)
+}
+
 fn check_verify_block_tiered(
     ir: &IRProgram,
     vctx: &VerifyContext,
@@ -3830,61 +3866,14 @@ fn check_verify_block_tiered(
     if !verify_block.returns.is_empty() {
         return explicit::process::verify::check_verify_block(ir, vctx, defs, verify_block, config);
     }
-    // collect entity and system invariants in
-    // scope and merge them into the verify block's asserts as
-    // additional `Always`-wrapped properties. Each entity invariant
-    // becomes `Always { Forall { __inv_self: E | rewritten_body } }`,
-    // each system invariant becomes `Always { body }`. Per  // entity invariants travel; system invariants stay scoped.
-    //
-    // The downstream proof techniques (induction, IC3, BMC, lasso) are
-    // unchanged — they walk `verify_block.asserts` as before. We
-    // construct an in-memory clone with the invariants merged in.
-    //
-    // system invariants must stay scoped to
-    // the LITERAL target systems, not the crosscall-expanded set —
-    // otherwise a callee system's invariant silently leaks into the
-    // caller's verify. Build `target_systems` from `verify_block.systems`
-    // by name and pass it to `collect_in_scope_invariants` separately
-    // from `relevant_entities`.
     let (scope, system_names, _bound, _store_ranges) = compute_verify_scope(ir, verify_block);
     // store_ranges captured above but unused in tiered dispatch — the
     // downstream proof paths (induction, IC3, BMC, lasso) each call
     // compute_verify_scope independently and thread store_ranges to
     // PropertyCtx when applicable.
     let (relevant_entities, relevant_systems) = select_verify_relevant(ir, &scope, &system_names);
-    let target_system_names: HashSet<String> = verify_block
-        .systems
-        .iter()
-        .map(|vs| vs.name.clone())
-        .collect();
-    let target_systems: Vec<IRSystem> = ir
-        .systems
-        .iter()
-        .filter(|s| target_system_names.contains(&s.name))
-        .cloned()
-        .collect();
-    let invariant_asserts = collect_in_scope_invariants(defs, &relevant_entities, &target_systems);
-    let verify_block_with_invariants;
-    let effective_block = if invariant_asserts.is_empty() {
-        verify_block
-    } else {
-        let mut merged_asserts = verify_block.asserts.clone();
-        merged_asserts.extend(invariant_asserts);
-        verify_block_with_invariants = IRVerify {
-            name: verify_block.name.clone(),
-            depth: verify_block.depth,
-            systems: verify_block.systems.clone(),
-            stores: verify_block.stores.clone(),
-            assumption_set: verify_block.assumption_set.clone(),
-            activations: verify_block.activations.clone(),
-            initial_constraints: verify_block.initial_constraints.clone(),
-            asserts: merged_asserts,
-            span: verify_block.span,
-            file: verify_block.file.clone(),
-            returns: Vec::new(),
-        };
-        &verify_block_with_invariants
-    };
+    let with_invariants = with_scope_invariants(ir, defs, verify_block);
+    let effective_block: &IRVerify = &with_invariants;
 
     let mut domain_config;
     let config = if call_domains::needs_prefix_check(ir) {

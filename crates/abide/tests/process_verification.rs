@@ -2620,3 +2620,149 @@ fn dotted_and_qualified_fairness_targets_keep_their_meaning() {
         }
     }
 }
+
+/// `Job::change` returns successfully while breaking the declared invariant.
+/// `{dormant}` adds a never-enabled interleavable command, which moves every
+/// claim to the process route; `{update}` is the new value of `n`.
+fn invariant_job(update: i64, dormant: bool) -> String {
+    let dormant = if dormant {
+        " command dormant() when false { n' = 0; }\n"
+    } else {
+        ""
+    };
+    format!(
+        r"system Other {{ k: int = 0; invariant never_zero {{ k == 1 }} command set() = {{ k' = 1; }} }}
+system Job {{
+ n: int = 0;
+ invariant stays_zero {{ n == 0 }}
+ command change() when n == 0 = {{ n' = {update}; }}
+{dormant}}}
+verify ordinary [depth: 4] {{ assume {{ let j = Job {{}}; stutter; }} assert always n >= 0; }}
+verify explicit_inv [depth: 4] {{ assume {{ let j = Job {{}}; stutter; }} assert always n == 0; }}
+verify temporal [depth: 4] {{ assume {{ let j = Job {{}}; stutter; fair Job::change; }} assert eventually n >= 0; }}
+verify returned [depth: 4] {{ assume {{ let j = Job {{}}; stutter; }} assert returns Job::change; }}
+verify other_bound [depth: 4] {{ assume {{ let j = Job {{}}; let o = Other {{}}; stutter; }} assert always true; }}
+"
+    )
+}
+
+fn job_n(state: &Value) -> i64 {
+    state["system_fields"]["Job"]["n"]["value"]
+        .as_i64()
+        .unwrap()
+}
+
+/// Declared invariants of the selected systems and their entities are
+/// obligations of every claim, on every route: the user never restates one.
+#[test]
+fn implicit_invariants_are_checked_on_every_route_and_claim() {
+    for solver in ["z3", "cvc5"] {
+        for dormant in [false, true] {
+            let broken = invariant_job(1, dormant);
+            let report = verify_exhaustive(&broken, solver);
+            for name in ["ordinary", "explicit_inv", "temporal", "returned"] {
+                // The command returned: the witness is a safety
+                // counterexample reaching `n == 1`, not a pending call.
+                let failed = result(&report, name);
+                assert_eq!(
+                    failed["kind"], "counterexample",
+                    "{dormant} {name}: {report}"
+                );
+                assert!(failed["pending_invocation"].is_null(), "{report}");
+                let states = behavior(failed)["states"].as_array().unwrap();
+                assert_eq!(job_n(&states[0]), 0, "{report}");
+                assert_eq!(job_n(states.last().unwrap()), 1, "{name}: {report}");
+                assert_eq!(failed["replay"]["checked"], true, "{report}");
+                assert_eq!(failed["replay"]["property_violated"], true, "{report}");
+            }
+            // Binding `Other` selects its invariant, false initially; it does
+            // not leak into the claims that leave `Other` unbound.
+            assert_eq!(
+                result(&report, "other_bound")["kind"],
+                "counterexample",
+                "{report}"
+            );
+            let preserved = invariant_job(0, dormant);
+            let report = verify_exhaustive(&preserved, solver);
+            for name in ["ordinary", "explicit_inv", "temporal", "returned"] {
+                assert_eq!(
+                    result(&report, name)["kind"],
+                    "proved",
+                    "{dormant} {name}: {report}"
+                );
+            }
+        }
+    }
+}
+
+/// An entity's invariant travels with the entity into the claims of the
+/// system that creates it, on both routes.
+#[test]
+fn entity_invariants_are_checked_on_the_process_route() {
+    let model = |dormant: &str, value: i64| {
+        format!(
+            r"entity Cell {{
+  v: int = 0;
+  invariant zero {{ v == 0 }}
+  action bump() = {{ v' = {value}; }}
+}}
+system Pool(cells: Store<Cell>) {{
+  ticks: int = 0;
+  command add() = {{ create Cell in cells {{ v = 0; }} }}
+  command poke() = {{ choose c: Cell where true {{ c.bump(); }} }}
+{dormant}}}
+verify ordinary [depth: 4] {{ assume {{ let p = Pool {{}}; stutter; }} assert always ticks >= 0; }}
+"
+        )
+    };
+    for solver in ["z3", "cvc5"] {
+        for dormant in ["", "  command dormant() when false { ticks' = 0; }\n"] {
+            let report = verify(&model(dormant, 1), solver);
+            let failed = result(&report, "ordinary");
+            assert_eq!(failed["kind"], "counterexample", "{dormant}: {report}");
+            assert_eq!(failed["replay"]["property_violated"], true, "{report}");
+            let last = behavior(failed)["states"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap();
+            assert!(
+                last["entity_slots"].as_array().unwrap().iter().any(|slot| {
+                    slot["state"]["active"] == true && slot["state"]["fields"]["v"]["value"] == 1
+                }),
+                "{report}"
+            );
+            let report = verify(&model(dormant, 0), solver);
+            assert_eq!(
+                result(&report, "ordinary")["kind"],
+                "checked",
+                "{dormant}: {report}"
+            );
+        }
+    }
+}
+
+/// A helper called by an invariant is evaluated only within its domain.
+#[test]
+fn invariant_helpers_keep_their_preconditions_on_the_process_route() {
+    let model = |dormant: &str| {
+        format!(
+            r"fn valid(x: int): int requires x == 0 {{ x }}
+system Job {{
+ n: int = 0;
+ invariant guarded {{ valid(n) == 0 }}
+ command change() when n == 0 = {{ n' = 1; }}
+{dormant}}}
+verify ordinary [depth: 4] {{ assume {{ let j = Job {{}}; stutter; }} assert always n >= 0; }}
+"
+        )
+    };
+    for solver in ["z3", "cvc5"] {
+        for dormant in ["", " command dormant() when false { n' = 0; }\n"] {
+            let report = verify_exhaustive(&model(dormant), solver);
+            let failed = result(&report, "ordinary");
+            assert_eq!(failed["kind"], "unprovable", "{dormant}: {report}");
+            assert!(reason(failed).contains("valid"), "{report}");
+        }
+    }
+}

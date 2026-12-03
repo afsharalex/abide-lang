@@ -251,3 +251,68 @@ verify v [depth: 4] { assume { let s = Switch {}; } assert always flips <= 3; }
         }
     }
 }
+
+/// Lower a source with interleavable bodies, as `abide verify` does.
+fn lower_for_verification(source: &str) -> IRProgram {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("process.ab");
+    std::fs::write(&path, source).expect("write source");
+    let (env, load_errors, _) = abide_sema::loader::load_files(&[path]);
+    assert!(load_errors.is_empty(), "{load_errors:?}");
+    let (result, errors) = abide_sema::elab::elaborate_env_for_verification(env);
+    assert!(
+        errors
+            .iter()
+            .all(|e| matches!(e.severity, abide_sema::elab::error::Severity::Warning)),
+        "{errors:?}"
+    );
+    let (ir, diagnostics) = abide_ir::ir::lower::lower_for_verification(&result);
+    assert!(diagnostics.diagnostics.is_empty(), "{diagnostics:?}");
+    ir
+}
+
+/// The process route checks the selected system's declared invariant as an
+/// obligation of every claim, the return claim included.
+#[test]
+fn the_process_route_checks_declared_invariants_for_every_claim() {
+    let source = |update: i64| {
+        format!(
+            "system Job {{
+ n: int = 0;
+ invariant stays_zero {{ n == 0 }}
+ command change() when n == 0 = {{ n' = {update}; }}
+ command dormant() when false {{ n' = 0; }}
+}}
+verify ordinary [depth: 4] {{ assume {{ let j = Job {{}}; stutter; }} assert always n >= 0; }}
+verify returned [depth: 4] {{ assume {{ let j = Job {{}}; stutter; }} assert returns Job::change; }}
+"
+        )
+    };
+    for (update, broken) in [(1, true), (0, false)] {
+        let ir = lower_for_verification(&source(update));
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        for block in &ir.verifies {
+            let result = explicit::process::verify::check_verify_block(
+                &ir,
+                &vctx,
+                &defs,
+                block,
+                &VerifyConfig::default(),
+            );
+            if broken {
+                assert!(
+                    matches!(result, VerificationResult::Counterexample { .. }),
+                    "{}: {result:?}",
+                    block.name
+                );
+            } else {
+                assert!(
+                    matches!(result, VerificationResult::Proved { .. }),
+                    "{}: {result:?}",
+                    block.name
+                );
+            }
+        }
+    }
+}

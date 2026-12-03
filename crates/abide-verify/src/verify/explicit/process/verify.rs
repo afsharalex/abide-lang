@@ -298,6 +298,10 @@ pub(crate) fn check_verify_block(
     block: &IRVerify,
     config: &VerifyConfig,
 ) -> VerificationResult {
+    // The declared invariants in scope are obligations of every claim,
+    // checked as safety properties alongside it, also for a return claim.
+    let with_invariants = crate::verify::with_scope_invariants(ir, defs, block);
+    let block: &IRVerify = &with_invariants;
     let name = block.name.as_str();
     let unsupported = |reason: String| capability(name, reason, block.span, block.file.clone());
     let Some(obligation) = TransitionVerifyObligation::for_verify(ir, vctx, block, defs) else {
@@ -415,7 +419,13 @@ pub(crate) fn check_verify_block(
             None => "avoids the response".to_owned(),
         };
         let mut monitors = Vec::new();
-        let mut safety = Vec::new();
+        // A return claim stands alone in its block, so its only state
+        // properties are the implicit invariants.
+        let mut safety = if returns.is_some() {
+            properties.clone()
+        } else {
+            Vec::new()
+        };
         if returns.is_none() {
             let Some(liveness) = obligation.liveness() else {
                 return unsupported(
