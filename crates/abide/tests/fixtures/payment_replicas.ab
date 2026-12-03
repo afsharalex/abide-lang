@@ -1,0 +1,63 @@
+// The two collectors own private counts but use the same remote services.
+system Provider {
+  debits: int = 0;
+  command charge() = { debits' = debits + 1; }
+}
+system Bills {
+  paid: bool = false;
+  command mark_paid() = { paid' = true; }
+}
+system Payments {
+  calls: int = 0;
+  command pay() {
+    calls' = calls + 1;
+    Provider::charge();
+    Bills::mark_paid();
+  }
+}
+scene east_only {
+  given { let east = Payments {}; let west = Payments {}; }
+  when { east.pay(); }
+  then { assert east.calls == 1 and west.calls == 0; }
+}
+scene west_only {
+  given { let east = Payments {}; let west = Payments {}; }
+  when { west.pay(); }
+  then { assert east.calls == 0 and west.calls == 1; }
+}
+scene false_shared_local {
+  given { let east = Payments {}; let west = Payments {}; }
+  when { east.pay(); }
+  then { assert west.calls == 1; }
+}
+scene false_shared_east {
+  given { let east = Payments {}; let west = Payments {}; }
+  when { west.pay(); }
+  then { assert east.calls == 1; }
+}
+scene concurrent_collectors {
+  given {
+    let east = Payments {}; let west = Payments {};
+    let provider = Provider {}; let bill = Bills {};
+  }
+  when { let a = west.pay(); let b = east.pay(); assume a || b; }
+  then {
+    assert east.calls == 1 and west.calls == 1;
+    assert provider.debits == 2 and bill.paid;
+  }
+}
+scene repeat_east {
+  given { let east = Payments {}; let west = Payments {}; }
+  when { east.pay(); east.pay(); }
+  then { assert east.calls == 2 and west.calls == 0; }
+}
+verify charge_before_mark [depth: 4] {
+  assume { let east = Payments {}; let west = Payments {}; stutter; }
+  assert always (debits == 0 or paid);
+}
+// Each replica has handled this bill once. Can both debit it before either
+// replica records payment?
+verify no_double_before_mark [depth: 6] {
+  assume { let east = Payments {}; let west = Payments {}; stutter; }
+  assert always ((east.calls == 1 and west.calls == 1 and debits == 2) implies paid);
+}

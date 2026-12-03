@@ -1475,6 +1475,7 @@ fn build_state_space_verify(
     let systems_bound = systems
         .iter()
         .map(|system| IRVerifySystem {
+            instance: None,
             name: system.name.clone(),
             lo: request.slots as i64,
             hi: request.slots as i64,

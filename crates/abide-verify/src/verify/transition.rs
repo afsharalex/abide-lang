@@ -1907,6 +1907,7 @@ verify check {{ assume {{ let s = Signal {{}}; stutter; }} assert {claim}; }}"
             name: "store_initial".to_owned(),
             depth: Some(1),
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "Bank".to_owned(),
                 lo: 0,
                 hi: 1,
@@ -2028,6 +2029,7 @@ verify check {{ assume {{ let s = Signal {{}}; stutter; }} assert {claim}; }}"
             name: "quantified".to_owned(),
             depth: Some(1),
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "Orders".to_owned(),
                 lo: 0,
                 hi: 1,
@@ -2142,6 +2144,7 @@ verify check {{ assume {{ let s = Signal {{}}; stutter; }} assert {claim}; }}"
             name: "initial_constraints".to_owned(),
             depth: Some(1),
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "Counters".to_owned(),
                 lo: 0,
                 hi: 1,
@@ -2205,6 +2208,7 @@ verify check {{ assume {{ let s = Signal {{}}; stutter; }} assert {claim}; }}"
             name: "safety".to_owned(),
             depth: Some(1),
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "Orders".to_owned(),
                 lo: 0,
                 hi: 1,
@@ -2304,6 +2308,7 @@ verify check {{ assume {{ let s = Signal {{}}; stutter; }} assert {claim}; }}"
             name: "liveness".to_owned(),
             depth: Some(1),
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "Orders".to_owned(),
                 lo: 0,
                 hi: 1,

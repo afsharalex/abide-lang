@@ -1273,6 +1273,7 @@ mod tests {
             name: "safety".to_owned(),
             depth: Some(7),
             systems: vec![crate::ir::types::IRVerifySystem {
+                instance: None,
                 name: "Orders".to_owned(),
                 lo: 0,
                 hi: 2,

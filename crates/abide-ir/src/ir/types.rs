@@ -1591,6 +1591,9 @@ pub struct IRStoreDecl {
 /// verifier will materialize for that system.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRVerifySystem {
+    /// Source receiver of a bound system instance. Older IR may omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<std::string::String>,
     pub name: std::string::String,
     pub lo: i64,
     pub hi: i64,
@@ -1885,6 +1888,9 @@ pub struct IRSceneGiven {
 /// arguments, and an expected cardinality.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRSceneEvent {
+    /// Source receiver of a bound system instance. Older IR may omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<std::string::String>,
     /// Store parameter to scene store wiring of this event's system instance.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub store_bindings: Vec<(std::string::String, std::string::String)>,

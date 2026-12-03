@@ -279,6 +279,7 @@ fn make_order_ir(assert_expr: IRExpr, bound: usize) -> IRProgram {
         name: "test_verify".to_owned(),
         depth: Some(bound),
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "Commerce".to_owned(),
             lo: 0,
             hi: bound as i64,
@@ -551,6 +552,7 @@ fn make_system_field_counter_ir() -> IRProgram {
         name: "sys_counter_non_negative".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "Counter".to_owned(),
             lo: 0,
             hi: 1,
@@ -685,6 +687,7 @@ fn make_system_field_enum_ir() -> IRProgram {
         name: "workflow_status_closed_world".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "Workflow".to_owned(),
             lo: 0,
             hi: 1,
@@ -955,6 +958,7 @@ fn make_system_field_eventual_liveness_counterexample_ir() -> IRProgram {
         name: "workflow_eventually_finishes".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "WorkflowLiveness".to_owned(),
             lo: 0,
             hi: 1,
@@ -1099,6 +1103,7 @@ fn make_system_field_bool_param_weak_fair_eventual_liveness_ir() -> IRProgram {
         name: "toggle_eventually_reaches_true_under_weak_fair_set_flag".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "ToggleLiveness".to_owned(),
             lo: 0,
             hi: 1,
@@ -1361,6 +1366,7 @@ fn make_system_field_enum_param_per_tuple_weak_fair_liveness_ir() -> IRProgram {
         name: "both_sides_eventually_finish_under_per_tuple_weak_fairness".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "TupleFairness".to_owned(),
             lo: 0,
             hi: 1,
@@ -1632,6 +1638,7 @@ fn make_system_field_strong_fair_eventual_liveness_ir() -> IRProgram {
         name: "workflow_eventually_finishes_under_strong_fair_finish".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "WorkflowStrongFair".to_owned(),
             lo: 0,
             hi: 1,
@@ -1707,6 +1714,7 @@ fn make_past_time_negative_ir() -> IRProgram {
             name: name.to_owned(),
             depth: Some(1),
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "PastTimeHarness".to_owned(),
                 lo: 0,
                 hi: 1,
@@ -1823,6 +1831,7 @@ fn make_system_action_with_bare_expr_stmt_ir(name: &str, expr: IRExpr) -> IRProg
             name: format!("{name}_body_is_rejected"),
             depth: Some(1),
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "BareExprAction".to_owned(),
                 lo: 0,
                 hi: 1,
@@ -2030,11 +2039,13 @@ fn make_multi_system_field_counterexample_ir() -> IRProgram {
         depth: None,
         systems: vec![
             IRVerifySystem {
+                instance: None,
                 name: "Left".to_owned(),
                 lo: 0,
                 hi: 1,
             },
             IRVerifySystem {
+                instance: None,
                 name: "Right".to_owned(),
                 lo: 0,
                 hi: 1,
@@ -2261,6 +2272,7 @@ fn make_explicit_entity_store_ir() -> IRProgram {
         name: "ticket_status_is_finite".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "TicketOps".to_owned(),
             lo: 0,
             hi: 1,
@@ -2702,6 +2714,7 @@ fn make_explicit_entity_store_transition_arg_counterexample_ir() -> IRProgram {
         name: "tickets_stay_pending_under_param_update".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "TicketOpsArgs".to_owned(),
             lo: 0,
             hi: 1,
@@ -2960,6 +2973,7 @@ fn make_explicit_entity_store_ref_counterexample_ir() -> IRProgram {
         name: "tickets_stay_pending_under_peer_ref_update".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "TicketPeerOps".to_owned(),
             lo: 0,
             hi: 1,
@@ -3391,6 +3405,7 @@ fn make_explicit_entity_store_ref_param_per_tuple_weak_fair_liveness_ir() -> IRP
         name: "tickets_eventually_finish_under_ref_param_per_tuple_weak_fairness".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "TicketPeerParamOps".to_owned(),
             lo: 0,
             hi: 1,
@@ -4885,6 +4900,7 @@ fn make_explicit_multi_entity_store_counterexample_ir() -> IRProgram {
         name: "paid_invoice_requires_confirmed_order".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "Commerce".to_owned(),
             lo: 0,
             hi: 1,
@@ -5124,6 +5140,7 @@ fn make_explicit_bare_entity_apply_counterexample_ir() -> IRProgram {
         name: "all_tasks_stay_open".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "Tasks".to_owned(),
             lo: 0,
             hi: 1,
@@ -5293,11 +5310,13 @@ fn make_explicit_system_cross_call_counterexample_ir() -> IRProgram {
         depth: None,
         systems: vec![
             IRVerifySystem {
+                instance: None,
                 name: "Target".to_owned(),
                 lo: 0,
                 hi: 1,
             },
             IRVerifySystem {
+                instance: None,
                 name: "Caller".to_owned(),
                 lo: 0,
                 hi: 1,
@@ -5559,11 +5578,13 @@ fn make_explicit_system_let_crosscall_counterexample_ir() -> IRProgram {
         depth: None,
         systems: vec![
             IRVerifySystem {
+                instance: None,
                 name: "TargetLet".to_owned(),
                 lo: 0,
                 hi: 1,
             },
             IRVerifySystem {
+                instance: None,
                 name: "CallerLet".to_owned(),
                 lo: 0,
                 hi: 1,
@@ -5850,11 +5871,13 @@ fn make_explicit_system_match_crosscall_counterexample_ir() -> IRProgram {
         depth: None,
         systems: vec![
             IRVerifySystem {
+                instance: None,
                 name: "TargetMatch".to_owned(),
                 lo: 0,
                 hi: 1,
             },
             IRVerifySystem {
+                instance: None,
                 name: "CallerMatch".to_owned(),
                 lo: 0,
                 hi: 1,
@@ -6268,6 +6291,7 @@ fn make_explicit_entity_store_param_per_tuple_weak_fair_liveness_ir() -> IRProgr
         name: "tickets_eventually_finish_under_entity_per_tuple_weak_fairness".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "TicketFairParamOps".to_owned(),
             lo: 0,
             hi: 1,
@@ -6424,6 +6448,7 @@ fn make_system_field_bool_param_ir() -> IRProgram {
         name: "toggle_closed_world".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "Toggle".to_owned(),
             lo: 0,
             hi: 1,
@@ -6554,6 +6579,7 @@ fn make_system_field_enum_param_ir() -> IRProgram {
         name: "switch_closed_world".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "Switch".to_owned(),
             lo: 0,
             hi: 1,
@@ -6720,6 +6746,7 @@ fn make_system_field_counter_with_invariant_ir() -> IRProgram {
         name: "counter_invariant_plus_assert".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "CounterInv".to_owned(),
             lo: 0,
             hi: 1,
@@ -6860,6 +6887,7 @@ fn make_system_field_match_ir() -> IRProgram {
         name: "match_workflow_closed_world".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "MatchWorkflow".to_owned(),
             lo: 0,
             hi: 1,
@@ -7062,6 +7090,7 @@ fn make_pooled_counter_ir() -> IRProgram {
         name: "pooled_counter_non_negative".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "CounterPool".to_owned(),
             lo: 0,
             hi: 2,
@@ -7275,6 +7304,7 @@ fn make_pooled_ticket_ir() -> IRProgram {
         name: "pooled_ticket_no_closed".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "TicketPool".to_owned(),
             lo: 0,
             hi: 2,
@@ -7488,6 +7518,7 @@ fn make_pooled_ref_counter_ir() -> IRProgram {
         name: "pooled_counter_ref_non_negative".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "CounterRefPool".to_owned(),
             lo: 0,
             hi: 2,
@@ -7705,6 +7736,7 @@ fn make_pooled_nested_ref_counter_ir() -> IRProgram {
         name: "pooled_counter_nested_ref_non_negative".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "CounterNestedRefPool".to_owned(),
             lo: 0,
             hi: 2,
@@ -7917,6 +7949,7 @@ fn make_pooled_forall_nested_ref_counter_ir() -> IRProgram {
         name: "pooled_counter_forall_nested_ref_non_negative".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "CounterForallNestedRefPool".to_owned(),
             lo: 0,
             hi: 2,
@@ -8122,6 +8155,7 @@ fn make_pooled_arg_counter_ir() -> IRProgram {
         name: "pooled_transition_arg_non_negative".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "CounterArgPool".to_owned(),
             lo: 0,
             hi: 2,
@@ -8519,6 +8553,7 @@ fn make_pooled_match_crosscall_counter_ir() -> IRProgram {
         name: "pooled_match_crosscall_non_negative".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "CounterMatchPool".to_owned(),
             lo: 0,
             hi: 2,
@@ -8767,6 +8802,7 @@ fn make_pooled_let_crosscall_counter_ir() -> IRProgram {
         name: "pooled_let_crosscall_non_negative".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "CounterLetRelayPool".to_owned(),
             lo: 0,
             hi: 2,
@@ -9071,6 +9107,7 @@ fn make_pooled_match_var_crosscall_counter_ir() -> IRProgram {
         name: "pooled_match_var_crosscall_non_negative".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "CounterMatchVarPool".to_owned(),
             lo: 0,
             hi: 2,
@@ -9362,6 +9399,7 @@ fn make_pooled_let_crosscall_into_crosscall_arg_ir() -> IRProgram {
         name: "pooled_let_crosscall_into_crosscall_arg_non_negative".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "CounterCrossArgRoot".to_owned(),
             lo: 0,
             hi: 2,
@@ -9620,6 +9658,7 @@ fn make_pooled_callee_field_crosscall_counter_ir() -> IRProgram {
         name: "pooled_callee_field_crosscall_non_negative".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "CounterFieldRoot".to_owned(),
             lo: 0,
             hi: 2,
@@ -9911,6 +9950,7 @@ fn make_pooled_callee_store_crosscall_counter_ir() -> IRProgram {
         name: "pooled_callee_store_crosscall_non_negative".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "CounterStoreRoot".to_owned(),
             lo: 0,
             hi: 2,
@@ -10191,6 +10231,7 @@ fn make_pooled_apply_chain_ir() -> IRProgram {
         name: "pooled_apply_chain_amount_stable".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "FPool".to_owned(),
             lo: 0,
             hi: 2,
@@ -10414,6 +10455,7 @@ fn make_pooled_create_then_inc_ir_with_create_fields(
         name: "pooled_create_then_inc_positive".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "CounterCreateIncPool".to_owned(),
             lo: 0,
             hi: 1,
@@ -10576,6 +10618,7 @@ fn make_pooled_store_counter_ir() -> IRProgram {
         name: "pooled_store_membership_non_negative".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "CounterStorePool".to_owned(),
             lo: 0,
             hi: 2,
@@ -11028,6 +11071,7 @@ fn make_multi_pooled_counter_marker_ir() -> IRProgram {
         name: "multi_pooled_cross_entity_non_negative".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "CounterMarkerPool".to_owned(),
             lo: 0,
             hi: 2,
@@ -11677,6 +11721,7 @@ fn scene_reports_crosscall_arity_mismatch() {
             stores: vec![],
             givens: vec![],
             events: vec![IRSceneEvent {
+                instance: None,
                 store_bindings: vec![],
                 var: "r".to_owned(),
                 system: "Caller".to_owned(),
@@ -11907,6 +11952,7 @@ fn scene_happy_path_passes() {
             },
         }],
         events: vec![IRSceneEvent {
+            instance: None,
             store_bindings: vec![],
             var: "lk".to_owned(),
             system: "Auth".to_owned(),
@@ -12019,6 +12065,7 @@ fn scene_impossible_assertion_fails() {
             },
         }],
         events: vec![IRSceneEvent {
+            instance: None,
             store_bindings: vec![],
             var: "lk".to_owned(),
             system: "Auth".to_owned(),
@@ -13557,6 +13604,7 @@ fn ic3_proves_property_induction_cannot() {
             // S[0..20] version is an IC3 scalability/performance case, not a
             // deterministic strict-lane smoke test.
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "S".to_owned(),
                 lo: 0,
                 hi: 2,
@@ -13933,6 +13981,7 @@ fn make_two_counter_ir_with_verify_hi(verify_hi: i64) -> IRProgram {
                 process_fair: Vec::new(),
             },
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "S".to_owned(),
                 lo: 0,
                 hi: verify_hi,
@@ -14033,6 +14082,7 @@ fn make_single_entity_ir(hi: i64) -> IRProgram {
             name: "scope_test".to_owned(),
             depth: None,
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "S".to_owned(),
                 lo: 0,
                 hi,
@@ -15039,6 +15089,7 @@ fn map_field_verify_index_after_update() {
                 name: "map_reflex".to_owned(),
                 depth: None,
                 systems: vec![IRVerifySystem {
+                    instance: None,
                     name: "S".to_owned(),
                     lo: 0,
                     hi: 3,
@@ -15056,6 +15107,7 @@ fn map_field_verify_index_after_update() {
                 name: "map_post_put".to_owned(),
                 depth: None,
                 systems: vec![IRVerifySystem {
+                    instance: None,
                     name: "S".to_owned(),
                     lo: 0,
                     hi: 5,
@@ -15225,6 +15277,7 @@ fn map_literal_in_property_encoding() {
             name: "map_lit_test".to_owned(),
             depth: None,
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "S".to_owned(),
                 lo: 0,
                 hi: 3,
@@ -15487,6 +15540,7 @@ fn primed_map_update_sugar_encoding() {
             name: "primed_map_update".to_owned(),
             depth: None,
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "S".to_owned(),
                 lo: 0,
                 hi: 5,
@@ -15727,6 +15781,7 @@ fn set_membership_via_index() {
             name: "set_membership".to_owned(),
             depth: None,
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "S".to_owned(),
                 lo: 0,
                 hi: 3,
@@ -15895,6 +15950,7 @@ fn set_literal_in_property() {
             name: "set_lit_membership".to_owned(),
             depth: None,
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "S".to_owned(),
                 lo: 0,
                 hi: 3,
@@ -16052,6 +16108,7 @@ fn set_literal_cardinality() {
             name: "card_set_lit".to_owned(),
             depth: None,
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "S".to_owned(),
                 lo: 0,
                 hi: 3,
@@ -16206,6 +16263,7 @@ fn set_literal_cardinality_deduplicates() {
             name: "card_dedup".to_owned(),
             depth: None,
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "S".to_owned(),
                 lo: 0,
                 hi: 3,
@@ -16454,6 +16512,7 @@ fn set_comprehension_simple_form() {
             name: "set_comp_simple".to_owned(),
             depth: None,
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "S".to_owned(),
                 lo: 0,
                 hi: 3,
@@ -16632,6 +16691,7 @@ fn set_comprehension_membership_check() {
             name: "set_comp_index".to_owned(),
             depth: None,
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "S".to_owned(),
                 lo: 0,
                 hi: 3,
@@ -16813,6 +16873,7 @@ fn set_comprehension_projection_form() {
             name: "set_comp_proj".to_owned(),
             depth: None,
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "S".to_owned(),
                 lo: 0,
                 hi: 3,
@@ -17292,6 +17353,7 @@ fn seq_literal_index_and_cardinality() {
                 name: "seq_index".to_owned(),
                 depth: None,
                 systems: vec![IRVerifySystem {
+                    instance: None,
                     name: "S".to_owned(),
                     lo: 0,
                     hi: 3,
@@ -17309,6 +17371,7 @@ fn seq_literal_index_and_cardinality() {
                 name: "seq_card".to_owned(),
                 depth: None,
                 systems: vec![IRVerifySystem {
+                    instance: None,
                     name: "S".to_owned(),
                     lo: 0,
                     hi: 3,
@@ -17586,6 +17649,7 @@ fn seq_field_frame_across_transition() {
             name: "seq_frame".to_owned(),
             depth: None,
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "S".to_owned(),
                 lo: 0,
                 hi: 5,
@@ -17861,6 +17925,7 @@ fn card_set_comp_bounded_sum() {
                 name: "card_non_neg".to_owned(),
                 depth: None,
                 systems: vec![IRVerifySystem {
+                    instance: None,
                     name: "S".to_owned(),
                     lo: 0,
                     hi: 2,
@@ -17878,6 +17943,7 @@ fn card_set_comp_bounded_sum() {
                 name: "card_bounded".to_owned(),
                 depth: None,
                 systems: vec![IRVerifySystem {
+                    instance: None,
                     name: "S".to_owned(),
                     lo: 0,
                     hi: 2,
@@ -18861,6 +18927,7 @@ fn multi_apply_sequential_chaining() {
             name: "multi_apply_test".to_owned(),
             depth: None,
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "S".to_owned(),
                 lo: 0,
                 hi: 5,
@@ -19085,6 +19152,7 @@ fn multi_apply_scene_checks_final_state() {
             },
         }],
         events: vec![IRSceneEvent {
+            instance: None,
             store_bindings: vec![],
             var: "ps".to_owned(),
             system: "S".to_owned(),
@@ -19719,6 +19787,7 @@ fn multi_apply_step_scoping_no_intermediate_collision() {
             name: "step_scope_test".to_owned(),
             depth: None,
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "S".to_owned(),
                 lo: 0,
                 hi: 5,
@@ -20019,6 +20088,7 @@ fn multi_apply_active_flag_preserved_in_chain() {
             name: "active_flag_test".to_owned(),
             depth: None,
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "S".to_owned(),
                 lo: 0,
                 hi: 5,
@@ -20379,6 +20449,7 @@ fn multi_apply_second_apply_args_depend_on_first_update() {
             },
         }],
         events: vec![IRSceneEvent {
+            instance: None,
             store_bindings: vec![],
             var: "pf".to_owned(),
             system: "S".to_owned(),
@@ -20696,6 +20767,7 @@ fn multi_apply_forall_scene_checks_final_state() {
             },
         }],
         events: vec![IRSceneEvent {
+            instance: None,
             store_bindings: vec![],
             var: "ps".to_owned(),
             system: "S".to_owned(),
@@ -24356,11 +24428,13 @@ fn make_multi_system_duplicate_field_counterexample_ir() -> IRProgram {
         depth: None,
         systems: vec![
             IRVerifySystem {
+                instance: None,
                 name: "LeftDup".to_owned(),
                 lo: 0,
                 hi: 1,
             },
             IRVerifySystem {
+                instance: None,
                 name: "RightDup".to_owned(),
                 lo: 0,
                 hi: 1,
@@ -24572,6 +24646,7 @@ fn make_explicit_pooled_let_crosscall_counterexample_ir() -> IRProgram {
         name: "pooled_let_crosscall_keeps_done_false".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "FlagRelay".to_owned(),
             lo: 0,
             hi: 2,
@@ -24832,6 +24907,7 @@ fn make_explicit_pooled_match_crosscall_counterexample_ir() -> IRProgram {
         name: "pooled_match_crosscall_keeps_done_false".to_owned(),
         depth: None,
         systems: vec![IRVerifySystem {
+            instance: None,
             name: "FlagMatchRelay".to_owned(),
             lo: 0,
             hi: 2,

@@ -419,6 +419,7 @@ mod tests {
             name: "check".to_owned(),
             depth: None,
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "System".to_owned(),
                 lo: 0,
                 hi: 1,

@@ -2900,3 +2900,138 @@ verify good [depth: 5] {{ assume {{ let j = Job {{}}; stutter; fair Job::change;
         }
     }
 }
+
+#[test]
+fn payment_replicas_keep_local_state_and_replay_charges_to_shared_provider() {
+    let source = include_str!("fixtures/payment_replicas.ab");
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        for name in [
+            "east_only",
+            "west_only",
+            "repeat_east",
+            "concurrent_collectors",
+        ] {
+            assert_eq!(result(&report, name)["kind"], "scene_pass", "{name}");
+        }
+        assert_eq!(result(&report, "false_shared_local")["kind"], "scene_fail");
+        assert_eq!(result(&report, "false_shared_east")["kind"], "scene_fail");
+        let witness = behavior(result(&report, "concurrent_collectors"));
+        let ir = execution_ir(source);
+        let scene = ir
+            .scenes
+            .iter()
+            .find(|scene| scene.name == "concurrent_collectors")
+            .unwrap();
+        let layout = abide::verify::ProcessInstances::for_scene(scene).unwrap();
+        let machine = layout.execution_ir(&ir).unwrap();
+        let schedule = reported_schedule(witness);
+        let trace = execute_process_schedule(&machine, &schedule).unwrap();
+        assert_eq!(
+            serde_json::to_value(&trace.states).unwrap(),
+            witness["states"]
+        );
+        // Swapping the two root receivers preserves the final totals, but
+        // changes the private-state prefix and the origin of both charges.
+        let mut swapped = schedule.clone();
+        for step in &mut swapped {
+            if let Step::Start { system, .. } = step {
+                *system = match system.as_str() {
+                    "Payments[east]" => "Payments[west]".into(),
+                    "Payments[west]" => "Payments[east]".into(),
+                    other => panic!("unexpected payment root {other}"),
+                };
+            }
+        }
+        let swapped_trace = execute_process_schedule(&machine, &swapped).unwrap();
+        assert_eq!(swapped_trace.states.last(), trace.states.last());
+        let mismatch =
+            abide::verify::replay_process_schedule(&machine, &swapped, &trace).unwrap_err();
+        assert_eq!(mismatch.kind, abide::verify::ProcessErrorKind::Input);
+        let transitions = witness["transitions"].as_array().unwrap();
+        let mut admissions = std::collections::BTreeMap::new();
+        let mut charged = Vec::new();
+        for transition in transitions {
+            let step = &transition["atomic_steps"][0];
+            if step["step_name"] == "admission" {
+                admissions.insert(
+                    observation(transition, "invocation").unwrap(),
+                    &step["system"],
+                );
+            } else if step["command"] == "charge" {
+                assert_eq!(step["system"], "Provider");
+                let root = observation(transition, "root").unwrap();
+                charged.push(admissions[&root].as_str().unwrap());
+            }
+        }
+        charged.sort_unstable();
+        assert_eq!(charged, ["Payments[east]", "Payments[west]"]);
+        let race = result(&report, "no_double_before_mark");
+        assert_eq!(race["kind"], "counterexample", "{race}");
+        let block = ir
+            .verifies
+            .iter()
+            .find(|v| v.name == "no_double_before_mark")
+            .unwrap();
+        let race_layout = abide::verify::ProcessInstances::for_verify(block).unwrap();
+        let race_ir = race_layout.execution_ir(&ir).unwrap();
+        let reported_race = behavior(race);
+        let replayed =
+            execute_process_schedule(&race_ir, &reported_schedule(reported_race)).unwrap();
+        assert_eq!(
+            serde_json::to_value(&replayed.states).unwrap(),
+            reported_race["states"]
+        );
+        let fields = replayed.states.last().unwrap().system_fields();
+        assert_eq!(fields["Payments[east]"]["calls"], WitnessValue::Int(1));
+        assert_eq!(fields["Payments[west]"]["calls"], WitnessValue::Int(1));
+        assert_eq!(fields["Provider"]["debits"], WitnessValue::Int(2));
+        assert_eq!(fields["Bills"]["paid"], WitnessValue::Bool(false));
+        let cx = result(&report, "charge_before_mark");
+        assert_eq!(cx["kind"], "counterexample");
+        assert_eq!(cx["replay"]["checked"], true);
+        let scope = cx["assumptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["kind"] == "process_scope")
+            .unwrap();
+        assert_eq!(
+            scope["roots"],
+            serde_json::json!(["Payments[east]::pay", "Payments[west]::pay"])
+        );
+    }
+}
+
+#[test]
+fn atomic_payment_replicas_retain_private_fields_and_shared_transactions() {
+    let source = include_str!("fixtures/payment_replicas.ab")
+        .replace("command pay() {", "command pay() = {");
+    for solver in ["z3", "cvc5"] {
+        let report = verify(&source, solver);
+        for name in [
+            "east_only",
+            "west_only",
+            "repeat_east",
+            "concurrent_collectors",
+        ] {
+            assert_eq!(result(&report, name)["kind"], "scene_pass", "{name}");
+        }
+        for name in ["false_shared_local", "false_shared_east"] {
+            assert_eq!(result(&report, name)["kind"], "scene_fail", "{name}");
+        }
+        assert_eq!(result(&report, "no_double_before_mark")["kind"], "checked");
+        let claim = result(&report, "charge_before_mark");
+        assert_eq!(claim["kind"], "checked");
+        let scope = claim["assumptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["kind"] == "process_scope")
+            .unwrap();
+        assert_eq!(
+            scope["roots"],
+            serde_json::json!(["Payments[east]::pay", "Payments[west]::pay"])
+        );
+    }
+}

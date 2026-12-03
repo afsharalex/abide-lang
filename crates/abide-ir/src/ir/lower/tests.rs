@@ -1787,6 +1787,7 @@ fn lower_scene_action_stays_operational_not_app() {
         }],
         givens: vec![],
         whens: vec![E::ESceneWhen::Action {
+            instance: "auth".to_owned(),
             store_bindings: vec![],
             var: "login_failed".to_owned(),
             system: "Auth".to_owned(),
@@ -1830,6 +1831,7 @@ fn lower_scene_records_textual_order_for_unordered_when_actions() {
         givens: vec![],
         whens: vec![
             E::ESceneWhen::Action {
+                instance: "doors".to_owned(),
                 store_bindings: vec![],
                 var: "doors_close".to_owned(),
                 system: "Doors".to_owned(),
@@ -1838,6 +1840,7 @@ fn lower_scene_records_textual_order_for_unordered_when_actions() {
                 card: Some("one".to_owned()),
             },
             E::ESceneWhen::Action {
+                instance: "doors".to_owned(),
                 store_bindings: vec![],
                 var: "doors_open".to_owned(),
                 system: "Doors".to_owned(),
@@ -2067,4 +2070,20 @@ fn lower_process_execution_preserves_parameter_domain_before_contracts() {
         ),
         "execution must retain the domain before requires/when"
     );
+}
+
+#[test]
+fn repeated_system_bindings_retain_the_receiver_of_each_scene_event_and_verify_root() {
+    let text = "system S { command run() = {} } scene example { given { let east = S {}; let west = S {}; } when { let a = west.run(); east.run(); } then { assert true; } } verify test { assume { let east = S {}; let west = S {}; } assert always true; }";
+    let ast = abide_syntax::parse::parse_string(text).unwrap();
+    let (typed, errors) = abide_sema::elab::elaborate(&ast);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, errors) = super::lower(&typed);
+    assert!(!errors.has_errors(), "{errors:?}");
+    let scene = serde_json::to_value(&ir.scenes[0]).unwrap();
+    let verify = serde_json::to_value(&ir.verifies[0]).unwrap();
+    assert_eq!(scene["events"][0]["instance"], "west");
+    assert_eq!(scene["events"][1]["instance"], "east");
+    assert_eq!(verify["systems"][0]["instance"], "east");
+    assert_eq!(verify["systems"][1]["instance"], "west");
 }

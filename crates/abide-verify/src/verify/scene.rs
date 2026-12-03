@@ -3052,6 +3052,7 @@ mod tests {
             Cardinality::Exact { exactly: 1 },
         ] {
             let event = IRSceneEvent {
+                instance: None,
                 store_bindings: vec![],
                 var: "left".to_owned(),
                 system: "Items".to_owned(),
@@ -3152,6 +3153,7 @@ mod tests {
             bound: 1,
         };
         let event = IRSceneEvent {
+            instance: None,
             store_bindings: vec![],
             var: "log".to_owned(),
             system: "Logs".to_owned(),
@@ -3745,6 +3747,7 @@ entity Item { present: bool = true; }",
             stores: vec![],
             givens: vec![],
             events: vec![IRSceneEvent {
+                instance: None,
                 store_bindings: vec![],
                 var: "event".to_owned(),
                 system: "Markers".to_owned(),
@@ -4103,6 +4106,7 @@ entity Item { present: bool = true; }",
             return_expr: None,
         };
         let scene_event = IRSceneEvent {
+            instance: None,
             store_bindings: vec![],
             var: "checkout".to_owned(),
             system: "Library".to_owned(),
@@ -4165,6 +4169,7 @@ entity Item { present: bool = true; }",
             return_expr: None,
         };
         let scene_event = IRSceneEvent {
+            instance: None,
             store_bindings: vec![],
             var: "set_one".to_owned(),
             system: "App".to_owned(),

@@ -786,6 +786,7 @@ fn handle_theorem_liveness(
             .systems
             .iter()
             .map(|s| crate::ir::types::IRVerifySystem {
+                instance: None,
                 name: s.clone(),
                 lo: 0,
                 hi: 10,
@@ -1203,6 +1204,7 @@ fn find_theorem_bounded_counterexample(
             .systems
             .iter()
             .map(|name| IRVerifySystem {
+                instance: None,
                 name: name.clone(),
                 lo: 0,
                 hi: i64::try_from(depth).unwrap_or(i64::MAX),
@@ -1432,6 +1434,7 @@ fn assert_non_vacuous_no_stutter(ctx: &TheoremInductionCtx<'_>) -> Option<Verifi
             .systems
             .iter()
             .map(|name| IRVerifySystem {
+                instance: None,
                 name: name.clone(),
                 lo: 0,
                 hi: 1,

@@ -5,6 +5,8 @@
 //! an error, never a proof or an implicit atomic replacement.
 mod entities;
 mod footprint;
+mod instances;
+pub use instances::ProcessInstances;
 pub(crate) mod liveness;
 pub(crate) mod obligations;
 pub(crate) mod verify;

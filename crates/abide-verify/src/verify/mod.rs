@@ -39,8 +39,8 @@ pub use explicit::process::{
     check_process_contracts, execute_process_schedule, execute_process_schedule_with_config,
     operation_footprints, replay_process_schedule, FieldRef, Footprint, NoTransition,
     ProcessContractOutcome, ProcessContractScope, ProcessErrorKind, ProcessEvent, ProcessEventKind,
-    ProcessExecutionConfig, ProcessExecutionError, ProcessInvocation, ProcessRoot,
-    ProcessScheduleStep, ProcessScopeLimit, ProcessTrace,
+    ProcessExecutionConfig, ProcessExecutionError, ProcessInstances, ProcessInvocation,
+    ProcessRoot, ProcessScheduleStep, ProcessScopeLimit, ProcessTrace,
 };
 pub use explicit::{
     explore_verify_state_space, ContractFault, ExplicitStateSpace, ExplicitStateSpaceStoreBound,
@@ -2238,6 +2238,7 @@ fn synthetic_prop_verify(
         name: synthetic_prop_name(func),
         depth: Some(depth),
         systems: vec![IRVerifySystem {
+            instance: None,
             name: target_system.to_owned(),
             lo: 0,
             hi: bound,
@@ -3031,7 +3032,13 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
                 || {
                     // Return claims follow invocations, which only the process
                     // route records, also when every operation is atomic.
-                    if self.processes || !verify_block.returns.is_empty() {
+                    if self.processes
+                        || !verify_block.returns.is_empty()
+                        || ProcessInstances::requires_private_state(
+                            self.ir,
+                            verify_block.systems.iter().map(|s| s.name.as_str()),
+                        )
+                    {
                         return explicit::process::verify::check_verify_block(
                             self.ir,
                             &self.vctx,
@@ -3097,7 +3104,13 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
         // (an atomic body is one transition) and checks `requires` and
         // `ensures` at their own boundaries, so it distinguishes a disabled
         // call from an invalid call and a broken postcondition.
-        if self.processes || scene_reaches_operation_contracts(self.ir, scene_block) {
+        if self.processes
+            || scene_reaches_operation_contracts(self.ir, scene_block)
+            || ProcessInstances::requires_private_state(
+                self.ir,
+                scene_block.systems.iter().map(String::as_str),
+            )
+        {
             return explicit::process::verify::check_scene(self.ir, scene_block)
                 .with_source(scene_block.span, scene_block.file.clone());
         }

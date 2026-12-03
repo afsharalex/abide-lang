@@ -1391,6 +1391,7 @@ fn lower_verify(
     for lb in &ev.let_bindings {
         let sys_name = canonical(aliases, &lb.system_type).to_owned();
         systems.push(IRVerifySystem {
+            instance: Some(lb.name.clone()),
             name: sys_name,
             lo: 0,
             hi: 1, // placeholder — real bounds come from stores
@@ -1731,6 +1732,7 @@ fn lower_scene_action(
 ) -> IRSceneEvent {
     match w {
         E::ESceneWhen::Action {
+            instance,
             store_bindings,
             var,
             system,
@@ -1738,6 +1740,7 @@ fn lower_scene_action(
             args,
             card,
         } => IRSceneEvent {
+            instance: Some(instance.clone()),
             store_bindings: store_bindings.clone(),
             var: var.clone(),
             system: canonical(aliases, system).to_owned(),

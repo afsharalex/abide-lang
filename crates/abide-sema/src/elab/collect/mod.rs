@@ -874,6 +874,7 @@ fn collect_scene(env: &mut Env, sd: &ast::SceneDecl) {
                             };
 
                             whens.push(ESceneWhen::Action {
+                                instance: instance.clone(),
                                 store_bindings: let_bindings
                                     .iter()
                                     .find(|lb| lb.name == *instance)
@@ -900,6 +901,7 @@ fn collect_scene(env: &mut Env, sd: &ast::SceneDecl) {
                             let eargs: Vec<EExpr> = args.iter().map(collect_invoc_arg).collect();
 
                             whens.push(ESceneWhen::Action {
+                                instance: instance.clone(),
                                 store_bindings: let_bindings
                                     .iter()
                                     .find(|lb| lb.name == *instance)

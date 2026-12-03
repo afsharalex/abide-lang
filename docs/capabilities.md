@@ -629,6 +629,19 @@ before the credit runs. Two admitted transfers can both debit first, reaching
 witness lists the admission, both writes and the completion (`100/0`, `100/0`,
 `90/0`, `90/10`, `90/10`) before the final assertions are checked.
 
+Binding `let east = Payments {}; let west = Payments {};` in a process scene
+or verification block gives each replica its own flat state. Two calls on
+`east` update the same fields. Calls from either replica to the singleton
+`Provider::charge` update the same provider. A process trace names the
+receivers `Payments[east]` and `Payments[west]`. Follow a charge's root
+invocation to its admission to see which replica charged. Library callers
+can reproduce the trace by constructing `ProcessInstances` from the reported
+scene or verification block and replaying its schedule on the scoped IR.
+Checks that bind multiple instances of a system with flat fields also use
+this interpreter when all bodies are atomic.
+Fairness, return claims and operation observations that identify a replicated
+system only by its type are unsupported on this route.
+
 Every reported counterexample and scene witness is replayed through the
 supplied-schedule executor before it is reported (`replay.engine` is
 `process-interpreter`). Each witness transition carries the invocation, its

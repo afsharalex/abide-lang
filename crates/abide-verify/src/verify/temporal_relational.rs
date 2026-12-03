@@ -1530,6 +1530,7 @@ mod tests {
     fn verify_for_system(depth: usize) -> IRVerify {
         IRVerify {
             systems: vec![IRVerifySystem {
+                instance: None,
                 name: "Commerce".to_owned(),
                 lo: 1,
                 hi: 1,

@@ -298,6 +298,83 @@ pub(crate) fn check_verify_block(
     block: &IRVerify,
     config: &VerifyConfig,
 ) -> VerificationResult {
+    let unsupported =
+        |reason: String| capability(&block.name, reason, block.span, block.file.clone());
+    let layout = match ProcessInstances::for_verify(block) {
+        Ok(layout) => layout,
+        Err(reason) => return unsupported(reason),
+    };
+    if !layout.is_empty() {
+        let mut scoped = block.clone();
+        for system in &mut scoped.systems {
+            system.name = match layout.owner(&system.name, system.instance.as_deref()) {
+                Ok(owner) => owner,
+                Err(reason) => return unsupported(reason),
+            };
+        }
+        // A type-level event is not the name of one of its runtime receivers.
+        let assumptions = &block.assumption_set;
+        if block
+            .returns
+            .iter()
+            .chain(&assumptions.weak_fair)
+            .chain(&assumptions.strong_fair)
+            .any(|event| layout.replicated(&event.system))
+            || assumptions
+                .process_fair
+                .iter()
+                .any(|fair| layout.replicated(&fair.system))
+            || block.asserts.iter().any(|expr| {
+                observes_replica(&crate::verify::expand_through_defs(expr, defs), &layout)
+            })
+        {
+            return unsupported("operation observations and fairness targeting a replicated system require receiver-specific semantics".into());
+        }
+        let aliases = scoped
+            .systems
+            .iter()
+            .filter_map(|s| s.instance.as_ref().map(|a| (a.clone(), s.name.clone())))
+            .collect();
+        for assertion in &mut scoped.asserts {
+            rewrite_alias_fields(assertion, &aliases);
+        }
+        let model = match layout.execution_ir(ir) {
+            Ok(model) => model,
+            Err(reason) => return unsupported(reason),
+        };
+        let context = match VerifyContext::try_from_ir(&model) {
+            Ok(context) => context,
+            Err(reason) => return unsupported(reason),
+        };
+        return check_scoped_verify(
+            &model,
+            &context,
+            &defenv::DefEnv::from_ir(&model),
+            &scoped,
+            config,
+        );
+    }
+    check_scoped_verify(ir, vctx, defs, block, config)
+}
+
+fn observes_replica(expr: &IRExpr, layout: &ProcessInstances) -> bool {
+    if let IRExpr::Saw { system_name, .. } = expr {
+        if layout.replicated(system_name) {
+            return true;
+        }
+    }
+    let mut found = false;
+    expr.for_each_child(&mut |child| found |= observes_replica(child, layout));
+    found
+}
+
+fn check_scoped_verify(
+    ir: &IRProgram,
+    vctx: &VerifyContext,
+    defs: &defenv::DefEnv,
+    block: &IRVerify,
+    config: &VerifyConfig,
+) -> VerificationResult {
     // The declared invariants in scope are obligations of every claim,
     // checked as safety properties alongside it, also for a return claim.
     let with_invariants = crate::verify::with_scope_invariants(ir, defs, block);
@@ -1125,7 +1202,9 @@ fn rewrite_alias_fields(expr: &mut IRExpr, aliases: &BTreeMap<String, String>) {
             rewrite_alias_fields(right, aliases);
         }
         IRExpr::UnOp { operand, .. } => rewrite_alias_fields(operand, aliases),
-        IRExpr::Field { expr, .. } => rewrite_alias_fields(expr, aliases),
+        IRExpr::Field { expr, .. }
+        | IRExpr::Always { body: expr, .. }
+        | IRExpr::Eventually { body: expr, .. } => rewrite_alias_fields(expr, aliases),
         _ => {}
     }
 }
@@ -1177,6 +1256,15 @@ pub(crate) fn check_scene(ir: &IRProgram, scene: &IRScene) -> VerificationResult
         span: scene.span,
         file: scene.file.clone(),
     };
+    let layout = match ProcessInstances::for_scene(scene) {
+        Ok(layout) => layout,
+        Err(reason) => return unsupported(reason),
+    };
+    let scoped_ir = match layout.execution_ir(ir) {
+        Ok(ir) => ir,
+        Err(reason) => return unsupported(reason),
+    };
+    let ir = scoped_ir.as_ref();
     if !scene.givens.is_empty()
         || !scene.given_constraints.is_empty()
         || !scene.activations.is_empty()
@@ -1210,7 +1298,10 @@ pub(crate) fn check_scene(ir: &IRProgram, scene: &IRScene) -> VerificationResult
             );
         };
         events.push(ProcessRoot {
-            system: event.system.clone(),
+            system: match layout.owner(&event.system, event.instance.as_deref()) {
+                Ok(owner) => owner,
+                Err(reason) => return unsupported(reason),
+            },
             command: event.event.clone(),
             args,
         });
@@ -1219,10 +1310,17 @@ pub(crate) fn check_scene(ir: &IRProgram, scene: &IRScene) -> VerificationResult
         Ok(after) => after,
         Err(reason) => return unsupported(reason),
     };
+    let mut aliases = scene.system_aliases.clone();
+    for (alias, ty) in &mut aliases {
+        *ty = match layout.owner(ty, Some(alias)) {
+            Ok(owner) => owner,
+            Err(reason) => return unsupported(reason),
+        };
+    }
     let assertions: Vec<IRExpr> = scene
         .assertions
         .iter()
-        .map(|assertion| resolve_scene_aliases(assertion, &scene.system_aliases))
+        .map(|assertion| resolve_scene_aliases(assertion, &aliases))
         .collect();
     let config = ProcessExecutionConfig {
         slots_per_entity: 1,
