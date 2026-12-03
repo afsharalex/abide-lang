@@ -2766,3 +2766,90 @@ verify ordinary [depth: 4] {{ assume {{ let j = Job {{}}; stutter; }} assert alw
         }
     }
 }
+
+// ── abide-69cg.7.1: helper domains at the state a response uses them ──
+
+/// `n` steps 0 → 1 → 2 (`fair`), so every claim's response can be reached.
+/// `valid` requires `x == 0`, `from_one` requires `x >= 1`, `total` `x >= 0`.
+const RESPONSE_DOMAINS: &str = r"fn valid(x: int): int requires x == 0 { x }
+fn from_one(x: int): int requires x >= 1 { x }
+fn total(x: int): int requires x >= 0 { x }
+system Job {
+  n: int = 0;
+  command change() when n < 2 = { n' = n + 1; }
+  command dormant() when false { n' = 0; }
+}
+verify pending [depth: 6] {
+  assume { let j = Job {}; stutter; fair Job::change; }
+  assert always ((n == 0) implies eventually (valid(n) == 1));
+}
+verify unguarded [depth: 6] {
+  assume { let j = Job {}; stutter; fair Job::change; }
+  assert eventually (valid(n) == 1);
+}
+verify good [depth: 6] {
+  assume { let j = Job {}; stutter; fair Job::change; }
+  assert always ((n == 0) implies eventually (total(n) == 1));
+}
+verify valid_when_used [depth: 6] {
+  assume { let j = Job {}; stutter; fair Job::change; }
+  assert always ((n == 1) implies eventually (from_one(n) == 2));
+}
+verify local_guard [depth: 6] {
+  assume { let j = Job {}; stutter; fair Job::change; }
+  assert always ((n == 0) implies eventually (n == 0 and valid(n) == 7));
+}
+verify same_state [depth: 6] {
+  assume { let j = Job {}; stutter; fair Job::change; }
+  assert always ((n == 0) implies valid(n) == 0);
+}
+verify unguarded_safety [depth: 6] {
+  assume { let j = Job {}; stutter; fair Job::change; }
+  assert always (from_one(n) >= 1);
+}
+";
+
+/// A trigger in an earlier state does not discharge the precondition of a
+/// helper the response calls in a later state; the response is checked
+/// where the monitor evaluates it, and only there.
+#[test]
+fn response_helpers_are_checked_in_the_state_that_evaluates_them() {
+    for solver in ["z3", "cvc5"] {
+        let report = verify_exhaustive(RESPONSE_DOMAINS, solver);
+        // `valid(n) == 1` can only hold at n = 1, outside `valid`'s domain.
+        for name in ["pending", "unguarded"] {
+            let invalid = result(&report, name);
+            assert_eq!(invalid["kind"], "unprovable", "{solver} {name}: {report}");
+            let hint = reason(invalid);
+            assert!(hint.contains("precondition of 'valid'"), "{name}: {report}");
+            assert!(
+                hint.contains("replayed through the process interpreter"),
+                "{report}"
+            );
+            assert!(
+                hint.contains("after 1 process boundaries"),
+                "{name}: {hint}"
+            );
+        }
+        // Valid wherever the response is evaluated: n = 0 is reached but
+        // never evaluates `from_one`.
+        for name in ["good", "valid_when_used", "same_state"] {
+            assert_eq!(
+                result(&report, name)["kind"],
+                "proved",
+                "{solver} {name}: {report}"
+            );
+        }
+        // The response's own guard keeps `valid` in its domain; the response
+        // never holds, a genuine liveness violation.
+        let local = result(&report, "local_guard");
+        assert_eq!(local["kind"], "liveness_violation", "{solver}: {report}");
+        // A state property is evaluated at every state, n = 0 included.
+        let safety = result(&report, "unguarded_safety");
+        assert_eq!(safety["kind"], "unprovable", "{solver}: {report}");
+        assert!(
+            reason(safety).contains("precondition of 'from_one'"),
+            "{report}"
+        );
+    }
+}

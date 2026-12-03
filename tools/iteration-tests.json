@@ -1476,6 +1476,21 @@
       "binary": "abide-verify",
       "name": "verify::tests::explicit_routing::the_process_route_checks_declared_invariants_for_every_claim",
       "purpose": "69cg.7.12: the process route merges the scope's invariants for safety and return claims"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "response_helpers_are_checked_in_the_state_that_evaluates_them",
+      "purpose": "69cg.7.1: a trigger does not discharge a response helper's precondition in a later state; valid-when-used, local-guard, same-state and safety controls"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::obligations::tests::a_guard_from_an_earlier_state_does_not_reach_into_a_temporal_body",
+      "purpose": "69cg.7.1: guards and let values of the current state do not scope calls a temporal operator evaluates elsewhere"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::response_obligations_hold_where_the_monitor_evaluates_the_response",
+      "purpose": "69cg.7.1: the liveness monitor checks response obligations when triggered and while pending, and only there"
     }
   ]
 }

@@ -52,6 +52,11 @@ pub(crate) struct LivenessMonitor {
     pub trigger: IRExpr,
     pub response: IRExpr,
     pub oneshot: bool,
+    /// The call-site obligations of the helpers `response` calls, each a
+    /// state predicate named by its helper. They must hold wherever the
+    /// monitor evaluates the response: when it is triggered and while it is
+    /// pending.
+    pub obligations: Vec<(String, IRExpr)>,
 }
 
 pub(crate) struct ProcessLivenessScope<'p> {
@@ -101,6 +106,15 @@ pub(crate) enum ProcessLivenessOutcome {
     Fault {
         schedule: Vec<ProcessScheduleStep>,
         error: ProcessExecutionError,
+    },
+    /// Monitor `monitor` evaluates its response at a reached configuration
+    /// where call-site obligation `obligation` of a helper the response
+    /// calls is false.
+    OutsideDomain {
+        schedule: Vec<ProcessScheduleStep>,
+        trace: Box<ProcessTrace>,
+        monitor: usize,
+        obligation: usize,
     },
     Deadlocked {
         schedule: Vec<ProcessScheduleStep>,
@@ -282,18 +296,42 @@ struct Monitors<'m, 'ir> {
     properties: StateProperties<'m, 'ir>,
     triggers: StateProperties<'m, 'ir>,
     responses: StateProperties<'m, 'ir>,
+    /// Per monitor, the call-site obligations of its response.
+    obligations: Vec<StateProperties<'m, 'ir>>,
     specs: &'m [LivenessMonitor],
 }
 
+/// The monitors' next statuses, or the first response evaluated outside a
+/// helper's domain.
+enum Advance {
+    Next(Vec<Status>),
+    OutsideDomain { monitor: usize, obligation: usize },
+}
+
 impl Monitors<'_, '_> {
-    fn advance(
-        &self,
-        current: &[Status],
-        state: &ExplicitState,
-    ) -> Result<Vec<Status>, DecisionError> {
+    fn advance(&self, current: &[Status], state: &ExplicitState) -> Result<Advance, DecisionError> {
         let mut next = Vec::with_capacity(current.len());
         for (index, (status, spec)) in current.iter().zip(self.specs).enumerate() {
+            if *status == Status::Done {
+                next.push(Status::Done);
+                continue;
+            }
             let trigger = self.triggers.holds_one(index, state)?;
+            // The response is evaluated while pending, when triggered and,
+            // for a one-shot monitor, until it is first satisfied. Elsewhere
+            // its value is not used, and it is not evaluated.
+            if *status == Status::Idle && !trigger && !spec.oneshot {
+                next.push(Status::Idle);
+                continue;
+            }
+            for obligation in 0..spec.obligations.len() {
+                if !self.obligations[index].holds_one(obligation, state)? {
+                    return Ok(Advance::OutsideDomain {
+                        monitor: index,
+                        obligation,
+                    });
+                }
+            }
             let response = self.responses.holds_one(index, state)?;
             next.push(match status {
                 Status::Done => Status::Done,
@@ -304,7 +342,7 @@ impl Monitors<'_, '_> {
                 Status::Idle => Status::Idle,
             });
         }
-        Ok(next)
+        Ok(Advance::Next(next))
     }
 }
 
@@ -346,10 +384,19 @@ pub(crate) fn check_process_liveness(
     let footprints = footprint::infer(&model);
     let triggers: Vec<IRExpr> = scope.monitors.iter().map(|m| m.trigger.clone()).collect();
     let responses: Vec<IRExpr> = scope.monitors.iter().map(|m| m.response.clone()).collect();
+    let obligations: Vec<Vec<IRExpr>> = scope
+        .monitors
+        .iter()
+        .map(|m| m.obligations.iter().map(|(_, expr)| expr.clone()).collect())
+        .collect();
     let monitors = Monitors {
         properties: StateProperties::new(&model, scope.properties),
         triggers: StateProperties::new(&model, &triggers),
         responses: StateProperties::new(&model, &responses),
+        obligations: obligations
+            .iter()
+            .map(|exprs| StateProperties::new(&model, exprs))
+            .collect(),
         specs: scope.monitors,
     };
     let fail = |error: DecisionError, configuration: &Configuration| {
@@ -366,9 +413,23 @@ pub(crate) fn check_process_liveness(
             trace: Box::new(initial.trace),
         });
     }
-    let start = monitors
+    let start = match monitors
         .advance(&vec![Status::Idle; scope.monitors.len()], &initial.state)
-        .map_err(|e| fail(e, &initial))?;
+        .map_err(|e| fail(e, &initial))?
+    {
+        Advance::Next(start) => start,
+        Advance::OutsideDomain {
+            monitor,
+            obligation,
+        } => {
+            return Ok(ProcessLivenessOutcome::OutsideDomain {
+                schedule: vec![],
+                trace: Box::new(initial.trace),
+                monitor,
+                obligation,
+            })
+        }
+    };
     let mut nodes = vec![Node {
         configuration: initial,
         monitors: start,
@@ -482,9 +543,25 @@ pub(crate) fn check_process_liveness(
                                 trace: Box::new(successor.trace),
                             });
                         }
-                        let statuses = monitors
+                        let statuses = match monitors
                             .advance(&nodes[current].monitors, &successor.state)
-                            .map_err(|e| fail(e, &successor))?;
+                            .map_err(|e| fail(e, &successor))?
+                        {
+                            Advance::Next(statuses) => statuses,
+                            Advance::OutsideDomain {
+                                monitor,
+                                obligation,
+                            } => {
+                                let mut schedule = schedule_to(&nodes, current);
+                                schedule.push(request);
+                                return Ok(ProcessLivenessOutcome::OutsideDomain {
+                                    schedule,
+                                    trace: Box::new(successor.trace),
+                                    monitor,
+                                    obligation,
+                                });
+                            }
+                        };
                         let label = match &content {
                             None => Label::Start {
                                 decision: request.clone(),

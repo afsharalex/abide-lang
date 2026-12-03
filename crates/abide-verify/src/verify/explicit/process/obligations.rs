@@ -7,6 +7,13 @@
 //! call (an `if` branch, the right side of `and`/`or`/`implies`), wrapped in
 //! the `let` and quantifier binders that scope it. Nested helpers contribute
 //! their own call sites, guarded by the enclosing helper's `requires`.
+//!
+//! A temporal operator evaluates its body in other states than the one it
+//! is reached in, so no guard or `let` value of that state scopes the calls
+//! inside it. The body of an `eventually` is evaluated only where its
+//! liveness monitor uses the response (when triggered and while pending):
+//! [`state_call_obligations`] leaves those calls to the monitor, which
+//! checks [`property_call_obligations`] of the response there.
 
 #[cfg(test)]
 use crate::ir::types::LitVal;
@@ -29,9 +36,41 @@ pub(crate) fn property_call_obligations(
     properties: &[IRExpr],
     defs: &DefEnv,
 ) -> Result<Vec<CallObligation>, String> {
+    collect(properties, defs, false)
+}
+
+/// The call-site obligations of `properties` that hold state by state,
+/// leaving out the calls in `eventually` bodies: those are obligations of
+/// the liveness monitor that evaluates the response.
+pub(crate) fn state_call_obligations(
+    properties: &[IRExpr],
+    defs: &DefEnv,
+) -> Result<Vec<CallObligation>, String> {
+    collect(properties, defs, true)
+}
+
+/// The bodies of the `eventually` operators in `expr`, outermost first.
+pub(crate) fn eventually_bodies(expr: &IRExpr) -> Vec<&IRExpr> {
+    fn visit<'e>(expr: &'e IRExpr, out: &mut Vec<&'e IRExpr>) {
+        if let IRExpr::Eventually { body, .. } = expr {
+            out.push(body);
+        }
+        expr.for_each_child(&mut |child| visit(child, out));
+    }
+    let mut out = Vec::new();
+    visit(expr, &mut out);
+    out
+}
+
+fn collect(
+    properties: &[IRExpr],
+    defs: &DefEnv,
+    monitored: bool,
+) -> Result<Vec<CallObligation>, String> {
     let mut collector = Collector {
         defs,
         out: Vec::new(),
+        monitored,
     };
     for property in properties {
         collector.walk(property, &mut Vec::new(), 0)?;
@@ -55,6 +94,8 @@ enum Scope {
 struct Collector<'d> {
     defs: &'d DefEnv,
     out: Vec<CallObligation>,
+    /// `eventually` bodies are checked by their liveness monitor.
+    monitored: bool,
 }
 
 impl Collector<'_> {
@@ -122,6 +163,17 @@ impl Collector<'_> {
             | IRExpr::Lone {
                 var, domain, body, ..
             } => self.guarded(Scope::Bound(var.clone(), domain.clone()), body, scope, depth),
+            IRExpr::Eventually { body, .. } if self.monitored => {
+                self.elsewhere(&[body], scope, depth, false)
+            }
+            IRExpr::Always { body, .. }
+            | IRExpr::Eventually { body, .. }
+            | IRExpr::Historically { body, .. }
+            | IRExpr::Once { body, .. }
+            | IRExpr::Previously { body, .. } => self.elsewhere(&[body], scope, depth, true),
+            IRExpr::Until { left, right, .. } | IRExpr::Since { left, right, .. } => {
+                self.elsewhere(&[left, right], scope, depth, true)
+            }
             IRExpr::Lam { .. }
             | IRExpr::Match { .. }
             | IRExpr::Choose { .. }
@@ -136,9 +188,7 @@ impl Collector<'_> {
                 )),
                 None => Ok(()),
             },
-            // Everything else, including temporal operators: their state
-            // predicates are evaluated at every reachable state, as the
-            // obligations are.
+            // Everything else is evaluated in the current state.
             _ => {
                 let mut result = Ok(());
                 expr.for_each_child(&mut |child| {
@@ -149,6 +199,36 @@ impl Collector<'_> {
                 result
             }
         }
+    }
+
+    /// Calls in `bodies`, which a temporal operator evaluates in other
+    /// states: the guards of the current state do not scope them, and a
+    /// value bound in it cannot. With `walk`, their obligations are those of
+    /// any state; without, they are left to the liveness monitor.
+    fn elsewhere(
+        &mut self,
+        bodies: &[&IRExpr],
+        scope: &[Scope],
+        depth: usize,
+        walk: bool,
+    ) -> Result<(), String> {
+        if scope.iter().any(|entry| !matches!(entry, Scope::Guard(_))) {
+            for body in bodies {
+                if let Some(helper) = self.checked_helper_at(body, scope, depth)? {
+                    return Err(format!(
+                        "the claim calls `{helper}`, which has a precondition, inside a temporal operator under a binder of another state; its call-site obligation cannot be checked"
+                    ));
+                }
+            }
+            // No helper with a precondition: nothing to collect.
+            return Ok(());
+        }
+        if walk {
+            for body in bodies {
+                self.walk(body, &mut Vec::new(), depth)?;
+            }
+        }
+        Ok(())
     }
 
     fn guarded(
@@ -210,6 +290,22 @@ impl Collector<'_> {
         result
     }
 
+    /// The first helper with a call-site obligation in `expr` itself.
+    fn checked_helper_at(
+        &self,
+        expr: &IRExpr,
+        scope: &[Scope],
+        depth: usize,
+    ) -> Result<Option<String>, String> {
+        let mut probe = Collector {
+            defs: self.defs,
+            out: Vec::new(),
+            monitored: false,
+        };
+        probe.walk(expr, &mut scope.to_vec(), depth + 1)?;
+        Ok(probe.out.into_iter().next().map(|o| o.helper))
+    }
+
     /// The first helper with a reachable call-site obligation inside `expr`.
     fn checked_helper_in(
         &self,
@@ -220,6 +316,7 @@ impl Collector<'_> {
         let mut probe = Collector {
             defs: self.defs,
             out: Vec::new(),
+            monitored: false,
         };
         let mut nested = scope.to_vec();
         let mut result = Ok(());
@@ -349,6 +446,46 @@ mod tests {
                 obligation.expr
             );
         }
+    }
+
+    /// A temporal operator evaluates its body in other states: a guard or a
+    /// `let` value of the state the operator is reached in says nothing
+    /// there.
+    #[test]
+    fn a_guard_from_an_earlier_state_does_not_reach_into_a_temporal_body() {
+        for claim in [
+            "always (n > 0 implies eventually positive(n) == 1)",
+            "always (n > 0 implies always positive(n) == 1)",
+            "n > 0 implies always positive(n) == 1",
+        ] {
+            let (helpers, ir) = obligations_at(claim);
+            assert_eq!(helpers, vec!["positive".to_owned()], "{claim}");
+            let defs = DefEnv::from_ir(&ir);
+            let obligation = &property_call_obligations(&ir.verifies[0].asserts, &defs).unwrap()[0];
+            assert!(
+                !guarded_by_positive_n(&obligation.expr),
+                "{claim}: {:?}",
+                obligation.expr
+            );
+        }
+        // A guard inside the temporal body is evaluated in the same state.
+        let (_, ir) = obligations_at("always eventually (n > 0 and positive(n) == 1)");
+        let defs = DefEnv::from_ir(&ir);
+        let obligation = &property_call_obligations(&ir.verifies[0].asserts, &defs).unwrap()[0];
+        assert!(
+            guarded_by_positive_n(&obligation.expr),
+            "{:?}",
+            obligation.expr
+        );
+        // A value bound in another state cannot scope the call.
+        let ir = lower(
+            "fn positive(n: int): int requires n > 0 { 1 }\n\
+             system Job {\n    n: int = 0;\n    command step() when false { n' = 1; }\n}\n\
+             verify v [depth: 1] { assume { let j = Job {}; stutter; } assert always (let m = n in eventually positive(m) == 1); }\n",
+        );
+        let defs = DefEnv::from_ir(&ir);
+        let error = property_call_obligations(&ir.verifies[0].asserts, &defs).unwrap_err();
+        assert!(error.contains("positive"), "{error}");
     }
 
     #[test]

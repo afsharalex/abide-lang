@@ -3769,6 +3769,7 @@ mod tests {
             },
             response: done,
             oneshot: true,
+            obligations: Vec::new(),
         }];
         let fairness: Vec<liveness::ProcessFairness> = fairness
             .iter()
@@ -3864,6 +3865,7 @@ mod tests {
             trigger: phase(1),
             response: phase(2),
             oneshot: false,
+            obligations: Vec::new(),
         }];
         for strong in [false, true] {
             let outcome = liveness::check_process_liveness(
@@ -3889,6 +3891,95 @@ mod tests {
                 "strong={strong}: {outcome:?}"
             );
         }
+    }
+
+    /// A response helper's call-site obligation is checked where the monitor
+    /// evaluates the response, when triggered and while pending, and only
+    /// there: a trigger in an earlier state does not discharge it.
+    #[test]
+    fn response_obligations_hold_where_the_monitor_evaluates_the_response() {
+        let ir = lower(
+            "system Bank { phase: int = 0;
+               command step() when phase < 2 = { phase' = phase + 1; } }",
+        );
+        let phase = |op: &str, value: i64| IRExpr::BinOp {
+            op: op.into(),
+            left: Box::new(IRExpr::Var {
+                name: "phase".into(),
+                ty: IRType::Int,
+                span: None,
+            }),
+            right: Box::new(IRExpr::Lit {
+                ty: IRType::Int,
+                value: LitVal::Int { value },
+                span: None,
+            }),
+            ty: IRType::Bool,
+            span: None,
+        };
+        let check = |monitor: liveness::LivenessMonitor| {
+            liveness::check_process_liveness(
+                &ir,
+                &liveness::ProcessLivenessScope {
+                    roots: vec![ProcessRoot {
+                        system: "Bank".into(),
+                        command: "step".into(),
+                        args: vec![],
+                    }],
+                    config: nested_config(),
+                    max_alternatives: 8,
+                    properties: &[],
+                    monitors: std::slice::from_ref(&monitor),
+                    fairness: &[liveness::ProcessFairness {
+                        system: "Bank".into(),
+                        command: "step".into(),
+                        target: liveness::FairTarget::Start,
+                        strong: false,
+                    }],
+                    stutter: true,
+                    returns: None,
+                },
+            )
+            .unwrap()
+        };
+        // Triggered at phase 0 and pending into phase 1, where the helper's
+        // requirement `phase == 0` fails.
+        let outcome = check(liveness::LivenessMonitor {
+            trigger: phase("OpEq", 0),
+            response: phase("OpEq", 2),
+            oneshot: false,
+            obligations: vec![("at_zero".into(), phase("OpEq", 0))],
+        });
+        let liveness::ProcessLivenessOutcome::OutsideDomain {
+            schedule,
+            trace,
+            monitor: 0,
+            obligation: 0,
+        } = outcome
+        else {
+            panic!("pending response outside the domain: {outcome:?}");
+        };
+        assert_eq!(schedule.len(), 1);
+        assert_eq!(
+            trace.states.last().unwrap().system_fields()["Bank"]["phase"],
+            op::WitnessValue::Int(1)
+        );
+        // Evaluated only from phase 1, where `phase >= 1` holds; phase 0 is
+        // reached but never evaluates the response.
+        let outcome = check(liveness::LivenessMonitor {
+            trigger: phase("OpEq", 1),
+            response: phase("OpEq", 2),
+            oneshot: false,
+            obligations: vec![("from_one".into(), phase("OpGe", 1))],
+        });
+        assert!(
+            matches!(
+                outcome,
+                liveness::ProcessLivenessOutcome::Checked { .. }
+                    | liveness::ProcessLivenessOutcome::Exhausted { .. }
+            ),
+            "{outcome:?}"
+        );
     }
 
     #[test]
