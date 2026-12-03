@@ -4250,6 +4250,47 @@ mod tests {
         assert!(open.contains("does not return"), "{open}");
     }
 
+    /// A lasso whose cycle does not return to its entry configuration is
+    /// rejected; the same schedule with the cycle placed where it closes is
+    /// accepted.
+    #[test]
+    fn a_lasso_that_does_not_close_is_rejected() {
+        let ir = lower(PAYMENTS);
+        let roots = vec![ProcessRoot {
+            system: "Payments".into(),
+            command: "processNext".into(),
+            args: vec![],
+        }];
+        let config = ProcessExecutionConfig {
+            slots_per_entity: 1,
+            max_boundaries: 8,
+            max_live_roots: 2,
+            max_call_depth: 8,
+        };
+        let schedule = vec![
+            ProcessScheduleStep::Start {
+                system: "Payments".into(),
+                command: "processNext".into(),
+                args: vec![],
+                alternative: 0,
+            },
+            ProcessScheduleStep::Resume {
+                invocation: 0,
+                alternative: 0,
+            },
+            ProcessScheduleStep::Idle,
+        ];
+        let validate = |loop_start| {
+            liveness::validate_cycle_fairness(&ir, &roots, &config, 8, &schedule, loop_start, &[])
+        };
+        assert!(validate(2).is_ok());
+        for open in [0, 1] {
+            let error = validate(open).unwrap_err();
+            assert!(error.contains("does not return to its entry"), "{error}");
+        }
+        assert!(validate(3).unwrap_err().contains("empty cycle"));
+    }
+
     #[test]
     fn scene_search_orders_events_and_lets_unordered_ones_overlap() {
         let ir = lower(

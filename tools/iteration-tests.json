@@ -1411,6 +1411,26 @@
       "binary": "abide-syntax",
       "name": "parse::tests::return_claims_parse_and_returns_stays_an_identifier",
       "purpose": "69cg.7.3: assert returns P parses as a return claim; assert returns; / returns == x / always returns stay expressions; missing ; is an error"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "an_unevaluable_helper_obligation_is_never_a_proof",
+      "purpose": "69cg.7 gap: a helper requires with an int quantifier is verification_error/unsupported in bounded and exhaustive mode, never checked or proved"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "nested_helper_preconditions_name_the_helper_that_fails",
+      "purpose": "69cg.7 gap: invalid outer names 'outer', valid outer with invalid inner names 'inner', valid chain checked, both solvers"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "a_scene_through_an_ensures_only_operation_reports_its_contract",
+      "purpose": "69cg.7 gap: broken ensures without requires is scene_unknown contract_violation naming the operation; satisfied ensures passes; an unreached broken contract does not affect the scene"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::a_lasso_that_does_not_close_is_rejected",
+      "purpose": "69cg.7 gap: validate_cycle_fairness rejects non-closing and empty cycles and accepts the closing control"
     }
   ]
 }

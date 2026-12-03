@@ -2413,3 +2413,99 @@ verify start_only [depth: 8] {
         pending_replays(source, starved);
     }
 }
+
+// ── abide-69cg.7 review gap tests ──
+
+/// A helper obligation the explicit search cannot evaluate (a quantifier
+/// over `int`) is inconclusive in both modes, never a proof.
+#[test]
+fn an_unevaluable_helper_obligation_is_never_a_proof() {
+    let source = r"fn bounded_above(x: int): bool requires all n: int | n > x implies n > 0 { x >= 0 }
+system Bank {
+    a: int = 10;
+    command take() when a >= 10 { a' = a - 10; }
+}
+verify unevaluable [depth: 4] { assume { let k = Bank {}; stutter; } assert always bounded_above(a); }
+";
+    for solver in ["z3", "cvc5"] {
+        for report in [verify(source, solver), verify_exhaustive(source, solver)] {
+            let found = result(&report, "unevaluable");
+            assert_eq!(found["kind"], "verification_error", "{report}");
+            assert_eq!(found["category"], "unsupported", "{report}");
+            assert!(
+                found["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("could not be evaluated"),
+                "{report}"
+            );
+        }
+    }
+}
+
+/// Nested helper `requires`: the failing helper is named, and a valid chain
+/// is checked.
+#[test]
+fn nested_helper_preconditions_name_the_helper_that_fails() {
+    let source = r"fn inner(x: int): int requires x > 0 { x }
+fn outer(x: int): int requires x >= 0 { inner(x) }
+system Bank {
+    a: int = 0;
+    command take() when a < 2 { a' = a + 1; }
+}
+verify invalid_outer [depth: 4] { assume { let k = Bank {}; stutter; } assert always outer(a - 1) >= 0; }
+verify invalid_inner [depth: 4] { assume { let k = Bank {}; stutter; } assert always outer(a) >= 0; }
+verify valid_chain [depth: 4] { assume { let k = Bank {}; stutter; } assert always outer(a + 1) >= 1; }
+";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        for (name, helper) in [("invalid_outer", "'outer'"), ("invalid_inner", "'inner'")] {
+            let found = result(&report, name);
+            assert_eq!(found["kind"], "unprovable", "{report}");
+            let hint = found["hint"].as_str().unwrap();
+            assert!(
+                hint.contains(&format!("precondition of {helper} does not hold")),
+                "{name}: {report}"
+            );
+        }
+        assert_eq!(
+            result(&report, "valid_chain")["kind"],
+            "checked",
+            "{report}"
+        );
+    }
+}
+
+/// A scene through an operation with `ensures` and no `requires`: a broken
+/// postcondition is a contract fault; a satisfied one passes; a broken
+/// contract of an unreached operation does not affect the scene.
+#[test]
+fn a_scene_through_an_ensures_only_operation_reports_its_contract() {
+    let source = r"system Bank {
+    a: int = 10;
+    command broken() ensures a' == 0 { a' = a - 10; a' = a - 5; }
+    command good() ensures a' == 0 { a' = a - 10; }
+    command unrelated() ensures a' == 99 { a' = a + 1; }
+}
+scene broken_post { given { let k = Bank {}; } when { k.broken(); } then { assert true; } }
+scene good_post { given { let k = Bank {}; } when { k.good(); } then { assert k.a == 0; } }
+";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        let broken = result(&report, "broken_post");
+        assert_eq!(broken["kind"], "scene_unknown", "{report}");
+        assert_eq!(broken["category"], "contract_violation", "{report}");
+        assert!(
+            broken["reason"]
+                .as_str()
+                .unwrap()
+                .contains("postcondition failed: Bank::broken"),
+            "{report}"
+        );
+        assert_eq!(
+            result(&report, "good_post")["kind"],
+            "scene_pass",
+            "{report}"
+        );
+    }
+}
