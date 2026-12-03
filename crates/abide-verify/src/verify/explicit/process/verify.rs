@@ -12,7 +12,7 @@ use super::liveness::{
     ProcessLivenessScope,
 };
 use super::*;
-use crate::ir::types::{IRScene, IRVerify, LitVal};
+use crate::ir::types::{IRScene, IRUnOp, IRVerify, LitVal};
 use crate::verify::transition::TransitionVerifyObligation;
 use crate::verify::{
     build_assumptions_for_system_scope, CounterexampleReplayReport, DeadlockEventDiag,
@@ -1036,6 +1036,9 @@ fn rewrite_alias_fields(expr: &mut IRExpr, aliases: &BTreeMap<String, String>) {
     }
 }
 
+/// A constant scene argument: an integer or Boolean literal, or Boolean
+/// negation / integer negation applied to one. Anything else, including a
+/// state read or an overflowing negation, is not a constant.
 fn literal_argument(expr: &IRExpr) -> Option<op::WitnessValue> {
     match expr {
         IRExpr::Lit {
@@ -1046,6 +1049,20 @@ fn literal_argument(expr: &IRExpr) -> Option<op::WitnessValue> {
             value: LitVal::Bool { value },
             ..
         } => Some(op::WitnessValue::Bool(*value)),
+        IRExpr::UnOp { op, operand, .. } => {
+            match (
+                IRUnOp::try_from(op.as_str()).ok()?,
+                literal_argument(operand)?,
+            ) {
+                (IRUnOp::OpNot, op::WitnessValue::Bool(value)) => {
+                    Some(op::WitnessValue::Bool(!value))
+                }
+                (IRUnOp::OpNeg, op::WitnessValue::Int(value)) => {
+                    value.checked_neg().map(op::WitnessValue::Int)
+                }
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
@@ -1095,7 +1112,7 @@ pub(crate) fn check_scene(ir: &IRProgram, scene: &IRScene) -> VerificationResult
             .collect::<Option<Vec<_>>>()
         else {
             return unsupported(
-                "scene event arguments other than integer and Boolean literals are not yet supported on the process route".into(),
+                "scene event arguments other than integer and Boolean constants (literals and their negations) are not yet supported on the process route".into(),
             );
         };
         events.push(ProcessRoot {
@@ -1209,6 +1226,56 @@ pub(crate) fn check_scene(ir: &IRProgram, scene: &IRScene) -> VerificationResult
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lit(value: LitVal) -> IRExpr {
+        IRExpr::Lit {
+            ty: IRType::Bool,
+            value,
+            span: None,
+        }
+    }
+
+    fn unop(op: IRUnOp, operand: IRExpr) -> IRExpr {
+        IRExpr::UnOp {
+            op: op.as_str().to_owned(),
+            operand: Box::new(operand),
+            ty: IRType::Bool,
+            span: None,
+        }
+    }
+
+    #[test]
+    fn constant_unary_arguments_fold_to_their_value() {
+        let t = || lit(LitVal::Bool { value: true });
+        let f = || lit(LitVal::Bool { value: false });
+        let int = |value| lit(LitVal::Int { value });
+        let value = |e: &IRExpr| literal_argument(e);
+        assert_eq!(
+            value(&unop(IRUnOp::OpNot, f())),
+            Some(op::WitnessValue::Bool(true))
+        );
+        assert_eq!(
+            value(&unop(IRUnOp::OpNot, t())),
+            Some(op::WitnessValue::Bool(false))
+        );
+        let twice = unop(IRUnOp::OpNot, unop(IRUnOp::OpNot, t()));
+        assert_eq!(value(&twice), Some(op::WitnessValue::Bool(true)));
+        assert_eq!(
+            value(&unop(IRUnOp::OpNeg, int(3))),
+            Some(op::WitnessValue::Int(-3))
+        );
+        // Ill-sorted and overflowing forms are not constants.
+        assert_eq!(value(&unop(IRUnOp::OpNot, int(1))), None);
+        assert_eq!(value(&unop(IRUnOp::OpNeg, t())), None);
+        assert_eq!(value(&unop(IRUnOp::OpNeg, int(i64::MIN))), None);
+        // A state read is not a constant.
+        let state = IRExpr::Var {
+            name: "ready".into(),
+            ty: IRType::Bool,
+            span: None,
+        };
+        assert_eq!(value(&unop(IRUnOp::OpNot, state)), None);
+    }
 
     #[test]
     fn the_scope_states_the_effective_stutter_policy() {

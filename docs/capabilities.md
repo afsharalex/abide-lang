@@ -169,7 +169,7 @@ transitively) runs on the process interpreter for atomic definitions too,
 where an atomic body is one transition. It reports a false `when` as never
 admitted (no witness), and an invalid call or a broken postcondition as a
 `contract_violation` that names the operation. Such scenes have that route's
-limits: literal arguments, cardinality `one`, no entity givens, and only `->`
+limits: constant arguments, cardinality `one`, no entity givens, and only `->`
 and `||` orderings. A scene that reaches no contract keeps the symbolic route
 whatever else the program declares; a disabled call there is also a scene
 failure, though its reason does not name the guard. The
@@ -670,7 +670,9 @@ from an account holding 10 can both be admitted before either debits, which
 an atomic definition cannot do. Events without an ordering run in their
 textual order (`->`), as on the other routes. Same-step `&`, `|`, `^|` and
 other cardinalities are unsupported on this route. Scene arguments may be
-Boolean literals (`k.pay(true)`), and a scene assertion may read a system
+Boolean constants, literals and their negations (`k.pay(true)`,
+`k.pay(not false)`); an argument that reads state is unsupported. A scene
+assertion may read a system
 through its alias, including a parameterless query (`k.total()` stands for
 the query body over that system's fields) on every route.
 
@@ -724,7 +726,7 @@ expanded on this route (also unsupported, never a pass).
 This route is still deliberately narrow. Root command parameters must be
 unrefined `bool` (other types are not enumerated), and fairness on a
 parameterized operation is unsupported (it would be per argument tuple);
-scene events take literal arguments and cardinality `one`, and scenes take no
+scene events take constant arguments and cardinality `one`, and scenes take no
 entity givens.
 Quantified and `eventually always` liveness patterns, store ranges,
 activations and initial constraints are reported as unsupported, as are

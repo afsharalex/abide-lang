@@ -166,6 +166,23 @@ fn trace_balances(trace: &abide::verify::ProcessTrace) -> Vec<(i64, i64)> {
         .collect()
 }
 
+/// The admission's arguments, read back from its reported parameters.
+fn reported_args(step: &Value) -> Vec<WitnessValue> {
+    step["params"]
+        .as_array()
+        .map(|params| {
+            params
+                .iter()
+                .map(|param| match param["value"]["kind"].as_str() {
+                    Some("bool") => WitnessValue::Bool(param["value"]["value"].as_bool().unwrap()),
+                    Some("int") => WitnessValue::Int(param["value"]["value"].as_i64().unwrap()),
+                    other => panic!("unexpected reported argument kind {other:?}: {param}"),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Rebuild the supplied schedule from reported transitions alone.
 fn reported_schedule(behavior: &Value) -> Vec<Step> {
     behavior["transitions"]
@@ -182,7 +199,7 @@ fn reported_schedule(behavior: &Value) -> Vec<Step> {
                 Step::Start {
                     system: step["system"].as_str().unwrap().into(),
                     command: step["command"].as_str().unwrap().into(),
-                    args: vec![],
+                    args: reported_args(step),
                     alternative,
                 }
             } else {
@@ -1592,5 +1609,56 @@ fn process_faults_report_the_effective_stutter_policy_and_scope() {
             "{policy}: {text}"
         );
         assert_eq!(text.contains("no idle steps"), !idle, "{policy}: {text}");
+    }
+}
+
+// ── abide-69cg.7.7: constant Boolean negation in scene arguments ──
+
+#[test]
+fn constant_negation_is_the_same_scene_argument_as_its_literal() {
+    let source = r"system Job { ready: bool = false; command set(v: bool) { ready' = v; } }
+scene neg { given { let j = Job {}; } when { j.set(not false); } then { assert j.ready; } }
+scene lit { given { let j = Job {}; } when { j.set(true); } then { assert j.ready; } }
+scene twice { given { let j = Job {}; } when { j.set(not not true); } then { assert j.ready; } }
+scene opposite { given { let j = Job {}; } when { j.set(not true); } then { assert j.ready; } }
+scene opposite_holds { given { let j = Job {}; } when { j.set(not true); } then { assert not j.ready; } }
+scene state { given { let j = Job {}; } when { j.set(not j.ready); } then { assert j.ready; } }
+";
+    let ir = execution_ir(source);
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        // Same value, outcome and replay as the literal.
+        let mut schedules = Vec::new();
+        for name in ["neg", "lit", "twice"] {
+            let passed = result(&report, name);
+            assert_eq!(passed["kind"], "scene_pass", "{solver} {name}: {report}");
+            let schedule = reported_schedule(behavior(passed));
+            let trace = execute_process_schedule(&ir, &schedule).unwrap();
+            assert_eq!(trace.completed, vec![0], "{solver} {name}: {report}");
+            schedules.push(format!("{schedule:?}"));
+        }
+        assert!(
+            schedules.iter().all(|s| *s == schedules[0]),
+            "{solver}: {schedules:?}"
+        );
+        assert!(
+            schedules[0].contains("Bool(true)"),
+            "{solver}: {schedules:?}"
+        );
+        // The opposite value: an evaluator that always yields true fails here.
+        assert_eq!(
+            result(&report, "opposite")["kind"],
+            "scene_fail",
+            "{solver}: {report}"
+        );
+        assert_eq!(
+            result(&report, "opposite_holds")["kind"],
+            "scene_pass",
+            "{solver}: {report}"
+        );
+        // A state-dependent argument is not a constant: still unsupported.
+        let state = result(&report, "state");
+        assert_eq!(state["kind"], "scene_unknown", "{solver}: {report}");
+        assert_eq!(state["category"], "unsupported", "{solver}: {report}");
     }
 }

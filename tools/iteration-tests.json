@@ -1311,6 +1311,16 @@
       "binary": "abide-verify",
       "name": "verify::tests::attaching_a_source_keeps_the_assumptions_of_an_unprovable_result",
       "purpose": "69cg.7.6: with_source preserves Unprovable assumptions"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "constant_negation_is_the_same_scene_argument_as_its_literal",
+      "purpose": "69cg.7.7: not false / not not true pass with the same replayed schedule as true; not true fails; a state-reading argument stays unsupported (both solvers)"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::verify::tests::constant_unary_arguments_fold_to_their_value",
+      "purpose": "69cg.7.7: Boolean and integer negation fold; ill-sorted, overflowing and state-reading forms do not"
     }
   ]
 }
