@@ -793,7 +793,7 @@ guard and contract roles, deadlock, fair and unfair progress of state claims,
 replay of reported witnesses and these unsupported cases. A liveness claim
 observes state, not invocations: `eventually done` can hold while the
 invocation that wrote `done` never returns, so it is no evidence of return.
-There is not yet a claim that each admitted invocation returns.
+Use `assert returns X;` to check each admitted invocation of `X` at its own return boundary.
 
 ## VM guarantee coverage
 

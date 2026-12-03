@@ -1381,6 +1381,7 @@ fn code_actions_for_document(
     let source = state.snapshot.source_text(file_id)?;
     let path = state.snapshot.path(file_id)?;
     let mut actions = Vec::new();
+    let terminators = std::cell::OnceCell::new();
 
     for diagnostic in diagnostics {
         match diagnostic_code(diagnostic) {
@@ -1396,6 +1397,24 @@ fn code_actions_for_document(
                     actions.push(CodeActionOrCommand::CodeAction(action));
                 }
             }
+            Some("abide::parse::expected")
+                if ProjectFileKind::for_path(path) == ProjectFileKind::AbideSource
+                    && diagnostic.message.starts_with("expected `;`,")
+                    && diagnostic.range.start == diagnostic.range.end =>
+            {
+                let offsets = terminators.get_or_init(|| missing_terminators(&source));
+                if position_to_offset(&source, diagnostic.range.start).is_some_and(|offset| {
+                    offsets.contains(&offset)
+                        && offset_to_position(&source, offset) == Some(diagnostic.range.start)
+                }) {
+                    actions.push(CodeActionOrCommand::CodeAction(quickfix_action(
+                        "Insert missing `;`",
+                        diagnostic,
+                        single_file_edit(uri, diagnostic.range, ";"),
+                        true,
+                    )));
+                }
+            }
             Some("abide::parse::expected") => {
                 if let Some(action) =
                     removed_field_keyword_code_action(uri, source.as_ref(), diagnostic)
@@ -1408,6 +1427,25 @@ fn code_actions_for_document(
     }
 
     Some(actions)
+}
+
+/// Recheck the current buffer so an old diagnostic cannot turn a value tail into a statement.
+fn missing_terminators(source: &str) -> HashSet<usize> {
+    let Ok(parsed) = abide::parse::parse_string_recovering(source) else {
+        return HashSet::new();
+    };
+    parsed
+        .errors
+        .into_iter()
+        .filter_map(|error| match error {
+            abide::diagnostic::ParseError::Expected { expected, span, .. }
+                if expected == "`;`" && span.is_empty() =>
+            {
+                Some(span.offset())
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn missing_load_code_action(
@@ -2435,33 +2473,28 @@ fn keyword_sort_text(keyword: &str, context: KeywordCompletionContext) -> String
 /// Translates an LSP (line, character) [`Position`] to a byte offset
 /// into `source`.
 ///
-/// LSP characters are UTF-16 code units in spec but most clients emit
-/// UTF-8 code units; we follow the source verbatim using
-/// [`str::char_indices`], which matches the rest of the compiler's
-/// span model. Returns `None` when the position is past EOF.
+/// LSP character offsets count UTF-16 code units. A column beyond the line
+/// resolves to its end; a position inside a surrogate pair has no byte offset.
 fn position_to_offset(source: &str, position: Position) -> Option<usize> {
-    let mut line = 0_u32;
-    let mut offset = 0_usize;
-    for segment in source.split_inclusive('\n') {
-        if line == position.line {
-            let character = usize::try_from(position.character).ok()?;
-            let mut chars = segment.char_indices();
-            return Some(
-                chars
-                    .nth(character)
-                    .map_or(offset + segment.trim_end_matches('\n').len(), |(idx, _)| {
-                        offset + idx
-                    }),
-            );
+    let mut start = 0;
+    let mut lines = source.split('\n');
+    for _ in 0..position.line {
+        start += lines.next()?.len() + 1;
+    }
+    let line = lines.next()?;
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    let mut offset = 0;
+    let column = usize::try_from(position.character).ok()?;
+    for (byte, ch) in line.char_indices() {
+        if offset == column {
+            return Some(start + byte);
         }
-        offset += segment.len();
-        line += 1;
+        offset += ch.len_utf16();
+        if offset > column {
+            return None;
+        }
     }
-    if line == position.line {
-        Some(offset)
-    } else {
-        None
-    }
+    Some(start + line.len())
 }
 
 /// Maps an Abide byte-offset span into an LSP [`Range`] by resolving
@@ -2476,7 +2509,7 @@ fn range_from_span(source: &str, span: abide::span::Span) -> Option<Range> {
 /// Inverse of [`position_to_offset`]: walks `source` counting
 /// newlines to recover the (line, column) coordinates of `offset`.
 fn offset_to_position(source: &str, offset: usize) -> Option<Position> {
-    if offset > source.len() {
+    if !source.is_char_boundary(offset) {
         return None;
     }
     let mut line = 0_u32;
@@ -2490,7 +2523,10 @@ fn offset_to_position(source: &str, offset: usize) -> Option<Position> {
             line_start = idx + ch.len_utf8();
         }
     }
-    let character = source[line_start..offset].chars().count();
+    let character = source[line_start..offset]
+        .trim_end_matches('\r')
+        .encode_utf16()
+        .count();
     Some(Position::new(line, u32::try_from(character).ok()?))
 }
 
@@ -3057,6 +3093,20 @@ entity Ticket { status: TicketStatus = @Open; }
     }
 
     #[test]
+    fn terminator_offsets_use_utf16_editor_positions() {
+        let source = "🦊π;\n";
+        assert_eq!(
+            offset_to_position(source, "🦊π".len()),
+            Some(Position::new(0, 3))
+        );
+        assert_eq!(
+            position_to_offset(source, Position::new(0, 3)),
+            Some("🦊π".len())
+        );
+        assert_eq!(position_to_offset(source, Position::new(0, 1)), None);
+    }
+
+    #[test]
     fn offset_position_roundtrip() {
         let source = "line1\nalpha beta\n";
         let offset = position_to_offset(source, Position::new(1, 3)).expect("offset");
@@ -3476,6 +3526,48 @@ abide {
             Range::new(Position::new(3, 0), Position::new(3, 0))
         );
         assert_eq!(edits[0].new_text, "}\n");
+    }
+
+    #[test]
+    fn terminator_quickfix_preserves_operation_kind_and_trailing_comment() {
+        for body in ["= {", "{"] {
+            let source =
+                format!("system S {{ label: string = \"\"; command tick() {body} label' = \"🦊\" // keep\n}} }}");
+            let mut state = empty_lsp_state();
+            let path = "/tmp/terminator_fix.ab";
+            let uri = Url::from_file_path(path).expect("file URI");
+            let file_id = state.snapshot.set_file_source(path, &source);
+            state.documents.insert(
+                uri.clone(),
+                OpenDocument {
+                    file_id,
+                    version: 1,
+                },
+            );
+            let (diagnostics, _, _, _) = collect_diagnostics_for_root(&mut state, file_id);
+            let ds = diagnostics.get(&uri).expect("source diagnostic");
+            let actions = code_actions_for_document(&state, &uri, ds).expect("code actions");
+            let fix = only_code_action(&actions, "Insert missing `;`");
+            let changes = fix.edit.as_ref().unwrap().changes.as_ref().unwrap();
+            let [edit] = changes[&uri].as_slice() else {
+                panic!("expected one insertion")
+            };
+            let pos = source.find(" // keep").unwrap();
+            assert_eq!(
+                edit.range.start.character as usize,
+                source[..pos].encode_utf16().count()
+            );
+            assert_eq!(range_to_offsets(&source, edit.range), Some((pos, pos)));
+            assert_eq!(edit.new_text, ";");
+            let mut fixed = source.clone();
+            fixed.insert_str(pos, &edit.new_text);
+            state.snapshot.set_file_source(path, &fixed);
+            let (after, _, _, _) = collect_diagnostics_for_root(&mut state, file_id);
+            assert!(after.values().all(Vec::is_empty), "{after:?}");
+            assert!(code_actions_for_document(&state, &uri, ds)
+                .unwrap()
+                .is_empty());
+        }
     }
 
     #[test]

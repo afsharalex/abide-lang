@@ -5,6 +5,10 @@ verification under the CLI and REPL. Editor diagnostics are meant for the
 current buffer and must never replace the verification result that `abide
 verify` or the REPL reports before running a `verify` block.
 
+When a statement is missing its required `;`, the editor offers an insertion at
+the end of the preceding token, before any trailing comment. It checks the
+current buffer so a repaired statement or a valid expression tail receives no edit.
+
 ## Verification Scope
 
 The LSP may check function-local obligations for quick feedback:
