@@ -180,7 +180,14 @@ impl Collector<'_> {
         if self.defs.get(&name).is_none() {
             return Ok(());
         }
-        let requires = self.defs.call_preconditions(expr).unwrap_or_default();
+        // A call whose preconditions cannot be instantiated (its arguments
+        // do not match the helper's parameters) is rejected, never treated
+        // as having none.
+        let requires = self.defs.call_preconditions(expr).ok_or_else(|| {
+            format!(
+                "the preconditions of helper '{name}' cannot be determined at a call in the claim"
+            )
+        })?;
         for requirement in &requires {
             // A requirement may itself call helpers.
             self.walk(requirement, scope, depth + 1)?;
@@ -353,6 +360,49 @@ mod tests {
         );
         let defs = DefEnv::from_ir(&ir);
         let error = property_call_obligations(&ir.verifies[0].asserts, &defs).unwrap_err();
+        assert!(error.contains("positive"), "{error}");
+    }
+
+    #[test]
+    fn a_call_whose_preconditions_cannot_be_determined_is_rejected() {
+        let (_, ir) = obligations_at("always positive(n) == 1");
+        let defs = DefEnv::from_ir(&ir);
+        fn first_app(expr: &IRExpr) -> Option<IRExpr> {
+            if matches!(expr, IRExpr::App { .. }) {
+                return Some(expr.clone());
+            }
+            let mut found = None;
+            expr.for_each_child(&mut |child| {
+                if found.is_none() {
+                    found = first_app(child);
+                }
+            });
+            found
+        }
+        let Some(IRExpr::App { arg, ty, .. }) = first_app(&ir.verifies[0].asserts[0]) else {
+            panic!("no helper application in the claim");
+        };
+        let call = first_app(&ir.verifies[0].asserts[0]).unwrap();
+        // The helper applied to one argument too many: its preconditions
+        // cannot be instantiated, so the call must not silently contribute
+        // no obligation.
+        let overapplied = IRExpr::BinOp {
+            op: "OpEq".into(),
+            left: Box::new(IRExpr::App {
+                func: Box::new(call),
+                arg,
+                ty: ty.clone(),
+                span: None,
+            }),
+            right: Box::new(IRExpr::Lit {
+                ty,
+                value: crate::ir::types::LitVal::Int { value: 1 },
+                span: None,
+            }),
+            ty: IRType::Bool,
+            span: None,
+        };
+        let error = property_call_obligations(&[overapplied], &defs).unwrap_err();
         assert!(error.contains("positive"), "{error}");
     }
 

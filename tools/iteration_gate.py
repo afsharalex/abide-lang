@@ -87,8 +87,9 @@ def main():
         receipt.update(manifest_sha256=hashlib.sha256(manifest_bytes).hexdigest(),
                        build_jobs=int(env["CARGO_BUILD_JOBS"]), test_threads=int(threads))
         # Keep the complete workspace library feature graph, and include the
-        # small native lifecycle, exact-computation and workflow acceptance binaries.
-        common = ["--workspace", "--lib", "--test", "cvc5_migration", "--test", "atomic_computation", "--test", "example_requirements", "--test", "process_execution", "--test", "operation_contracts", "--test", "process_contract_trust", "--test", "process_verification", "--test", "operation_syntax", "--test", "module_declaration_scope", "--locked", "--ignore-default-filter",
+        # small native lifecycle, exact-computation and workflow acceptance binaries,
+        # and the static silent-fallback audit.
+        common = ["--workspace", "--lib", "--test", "cvc5_migration", "--test", "atomic_computation", "--test", "example_requirements", "--test", "process_execution", "--test", "operation_contracts", "--test", "process_contract_trust", "--test", "process_verification", "--test", "operation_syntax", "--test", "module_declaration_scope", "--test", "static_fallback_audit", "--locked", "--ignore-default-filter",
                   "--run-ignored", "default", "-E", manifest["filter"]]
 
         def run(label, command, capture=False):
