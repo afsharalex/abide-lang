@@ -2482,19 +2482,16 @@ fn resolve_lemmas(env: &mut Env, ctx: &Ctx) {
 /// The system whose operation a two-segment path names. `inst.op` names
 /// the operation of the bound instance `inst` and `Sys::op` that of the
 /// system type `Sys`, so a name that is both an instance and a type
-/// resolves by its separator. A head that is only one of the two resolves
-/// to that one whichever separator was written.
+/// resolves by its separator.
 pub(super) fn path_owner(
     path: &crate::ast::EventPath,
     is_system: impl Fn(&str) -> bool,
     instance_system: impl Fn(&str) -> Option<String>,
 ) -> Option<String> {
     let first = path.segments.first()?;
-    let as_system = || is_system(first).then(|| first.clone());
-    let as_instance = || instance_system(first);
-    match path.separators.first() {
-        Some(crate::ast::PathSeparator::Member) => as_instance().or_else(as_system),
-        _ => as_system().or_else(as_instance),
+    match path.separators.first()? {
+        crate::ast::PathSeparator::Member => instance_system(first),
+        crate::ast::PathSeparator::Qualified => is_system(first).then(|| first.clone()),
     }
 }
 
@@ -3227,6 +3224,18 @@ verify target [depth: 2] {
     }
 
     #[test]
+    fn operation_qualifiers_never_switch_namespaces() {
+        use crate::ast::{EventPath, PathSeparator};
+        let mut path = EventPath::qualified(
+            vec!["Worker".into(), "run".into()],
+            crate::span::Span { start: 0, end: 1 },
+        );
+        assert_eq!(path_owner(&path, |_| false, |_| Some("Fast".into())), None);
+        path.separators = vec![PathSeparator::Member];
+        assert_eq!(path_owner(&path, |_| true, |_| None), None);
+    }
+
+    #[test]
     fn event_path_resolution_accepts_system_and_instance_qualified_paths() {
         let system_events = HashMap::from([(
             "S".to_owned(),
@@ -3251,8 +3260,11 @@ verify target [depth: 2] {
         assert_eq!(resolved.0, crate::elab::types::EventRef::new("S", "tick"));
         assert!(!resolved.1);
 
-        let instance_path =
-            crate::ast::EventPath::qualified(vec!["s".to_owned(), "param_tick".to_owned()], span);
+        let instance_path = crate::ast::EventPath {
+            segments: vec!["s".into(), "param_tick".into()],
+            separators: vec![crate::ast::PathSeparator::Member],
+            span,
+        };
         let resolved = resolve_event_path(
             &instance_path,
             &scope,

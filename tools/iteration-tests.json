@@ -1491,6 +1491,16 @@
       "binary": "abide-verify",
       "name": "verify::explicit::process::tests::response_obligations_hold_where_the_monitor_evaluates_the_response",
       "purpose": "69cg.7.1: the liveness monitor checks response obligations when triggered and while pending, and only there"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "qualified_fairness_never_falls_back_to_a_local_instance",
+      "purpose": "Refuse out-of-scope type-qualified fairness even with a colliding instance"
+    },
+    {
+      "binary": "abide-sema",
+      "name": "elab::resolve::tests::operation_qualifiers_never_switch_namespaces",
+      "purpose": "Each explicit operation qualifier resolves only within its namespace"
     }
   ]
 }

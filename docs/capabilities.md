@@ -754,6 +754,10 @@ the search does not close. `returns` stays an ordinary name elsewhere, and a
 block with a return claim holds only that claim. A return claim is checked on
 the process route, also for atomic operations.
 
+For fairness and return targets, `instance.operation` resolves the instance
+binding and `System::operation` resolves the declared system type. A qualified
+fairness target must belong to the verification scope.
+
 A helper called by a claim keeps its `requires`: every call site the claim
 reaches is an obligation under its path condition (an `if` branch, the right
 side of `and`, `or` or `implies`), checked at every reached state before the

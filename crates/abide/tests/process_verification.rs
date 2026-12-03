@@ -2853,3 +2853,16 @@ fn response_helpers_are_checked_in_the_state_that_evaluates_them() {
         );
     }
 }
+
+#[test]
+fn qualified_fairness_never_falls_back_to_a_local_instance() {
+    let source = "system Worker { command run() when false = {} }
+system Fast { ended: bool = false; command run() = { ended' = true; } }
+verify collision { assume { let Worker = Fast {}; stutter; fair* Worker::run; } assert eventually ended; }";
+    let (report, _) = verify_with_diagnostics(source);
+    assert!(report["results"].as_array().unwrap().is_empty(), "{report}");
+    assert!(
+        report["diagnostics"].to_string().contains("Worker"),
+        "{report}"
+    );
+}
