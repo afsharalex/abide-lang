@@ -1526,6 +1526,16 @@
       "binary": "abide-verify",
       "name": "verify::explicit::process::obligations::tests::zero_argument_helpers_retain_their_response_preconditions",
       "purpose": "Zero-argument functions retain their caller preconditions in response monitors"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::obligations::tests::inner_helper_obligations_apply_only_after_the_outer_precondition",
+      "purpose": "Independently evaluate nested call domains before and after admission"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::obligations::tests::a_response_contract_is_assigned_to_its_monitor_and_not_the_state_pass",
+      "purpose": "Keep trigger and response obligations at the states that consume them"
     }
   ]
 }

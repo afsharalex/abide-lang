@@ -703,42 +703,8 @@ pub(crate) fn check_process_liveness(
                 scope.returns.as_ref(),
             )
             .map_err(|message| fail(message.into(), &nodes[entry].configuration))?;
-            // Independently: the watched invocation is admitted in the stem,
-            // stays live without completing through the cycle and two
-            // repetitions of it, and is in the same place when it closes.
-            if let (Some(operation), Some(watched)) = (&scope.returns, watched) {
-                validate_watched_cycle(
-                    ir,
-                    &scope.config,
-                    &schedule,
-                    loop_start,
-                    operation,
-                    watched,
-                    scope.max_alternatives,
-                    &scope.roots,
-                    scope.fairness,
-                )
-                .map_err(|message| fail(message.into(), &nodes[entry].configuration))?;
-            }
-            // Independently: the realized cycle must satisfy every fairness
-            // assumption, and its analysis is recomputed by re-execution.
-            let fairness = validate_cycle_fairness(
-                ir,
-                &scope.roots,
-                &scope.config,
-                scope.max_alternatives,
-                &schedule,
-                loop_start,
-                scope.fairness,
-            )
-            .map_err(|message| fail(message.into(), &nodes[entry].configuration))?;
-            return Ok(ProcessLivenessOutcome::Violated {
-                schedule,
-                trace: Box::new(trace),
-                loop_start,
-                fairness,
-                watched,
-            });
+            return certified_violation(ir, scope, schedule, trace, loop_start, watched)
+                .map_err(|message| fail(message.into(), &nodes[entry].configuration));
         }
     }
     let unexpanded = nodes
@@ -755,6 +721,51 @@ pub(crate) fn check_process_liveness(
             unexpanded,
             scope_limits,
         }
+    })
+}
+
+/// Construct a violation only after independently replaying the proposed cycle.
+pub(super) fn certified_violation(
+    ir: &IRProgram,
+    scope: &ProcessLivenessScope<'_>,
+    schedule: Vec<ProcessScheduleStep>,
+    trace: ProcessTrace,
+    loop_start: usize,
+    watched: Option<usize>,
+) -> Result<ProcessLivenessOutcome, String> {
+    // Independently: the watched invocation is admitted in the stem,
+    // stays live without completing through the cycle and two
+    // repetitions of it, and is in the same place when it closes.
+    if let (Some(operation), Some(watched)) = (&scope.returns, watched) {
+        validate_watched_cycle(
+            ir,
+            &scope.config,
+            &schedule,
+            loop_start,
+            operation,
+            watched,
+            scope.max_alternatives,
+            &scope.roots,
+            scope.fairness,
+        )?;
+    }
+    // Independently: the realized cycle must satisfy every fairness
+    // assumption, and its analysis is recomputed by re-execution.
+    let fairness = validate_cycle_fairness(
+        ir,
+        &scope.roots,
+        &scope.config,
+        scope.max_alternatives,
+        &schedule,
+        loop_start,
+        scope.fairness,
+    )?;
+    Ok(ProcessLivenessOutcome::Violated {
+        schedule,
+        trace: Box::new(trace),
+        loop_start,
+        fairness,
+        watched,
     })
 }
 

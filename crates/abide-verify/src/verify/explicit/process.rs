@@ -4248,6 +4248,48 @@ mod tests {
             assert!(error.contains("invocation #1"), "{error}");
             assert!(error.contains("step fairness of Job::run"), "{error}");
         }
+        // The reporting boundary must also reject the producer's unfair
+        // candidate. The same realized cycle is a valid violation with only
+        // start fairness, and retains that assumption in its evidence.
+        for (constraints, valid) in [
+            (vec![(Start, false), (Step, false)], false),
+            (vec![(Start, false)], true),
+        ] {
+            let fairness = fairness_of("Job", "run", &constraints);
+            let scope = liveness::ProcessLivenessScope {
+                roots: roots.clone(),
+                config: config.clone(),
+                max_alternatives: 8,
+                properties: &[],
+                monitors: &[],
+                fairness: &fairness,
+                stutter: true,
+                returns: None,
+            };
+            let candidate = liveness::certified_violation(
+                &ir,
+                &scope,
+                schedule.clone(),
+                trace.clone(),
+                loop_start,
+                None,
+            );
+            if valid {
+                let liveness::ProcessLivenessOutcome::Violated { fairness, .. } =
+                    candidate.unwrap()
+                else {
+                    panic!("expected the start-fair cycle to certify");
+                };
+                assert_eq!(fairness.len(), 1);
+                assert!(fairness[0].taken);
+            } else {
+                let message = candidate.unwrap_err();
+                assert!(
+                    message.contains("invocation #1") && message.contains("step fairness"),
+                    "{message}"
+                );
+            }
+        }
         // Start fairness alone accepts the same cycle.
         assert!(liveness::validate_cycle_fairness(
             &ir,

@@ -519,7 +519,7 @@ verify v { assume { let j = Job {}; stutter; } assert eventually unavailable() =
             let defs = DefEnv::from_ir(&ir);
             let obligation = &property_call_obligations(&ir.verifies[0].asserts, &defs).unwrap()[0];
             assert!(
-                guarded_by_positive_n(&obligation.expr),
+                holds_initially(&ir, &obligation.expr),
                 "{claim}: {:?}",
                 obligation.expr
             );
@@ -541,7 +541,7 @@ verify v { assume { let j = Job {}; stutter; } assert eventually unavailable() =
             let defs = DefEnv::from_ir(&ir);
             let obligation = &property_call_obligations(&ir.verifies[0].asserts, &defs).unwrap()[0];
             assert!(
-                !guarded_by_positive_n(&obligation.expr),
+                !holds_initially(&ir, &obligation.expr),
                 "{claim}: {:?}",
                 obligation.expr
             );
@@ -551,7 +551,7 @@ verify v { assume { let j = Job {}; stutter; } assert eventually unavailable() =
         let defs = DefEnv::from_ir(&ir);
         let obligation = &property_call_obligations(&ir.verifies[0].asserts, &defs).unwrap()[0];
         assert!(
-            guarded_by_positive_n(&obligation.expr),
+            holds_initially(&ir, &obligation.expr),
             "{:?}",
             obligation.expr
         );
@@ -621,16 +621,59 @@ verify v { assume { let j = Job {}; stutter; } assert eventually unavailable() =
         assert!(error.contains("positive"), "{error}");
     }
 
-    /// Whether `expr` is `guard implies requirement` with a guard that is
-    /// false at `n = 0` (so the obligation holds vacuously there).
-    fn guarded_by_positive_n(expr: &IRExpr) -> bool {
-        match expr {
-            IRExpr::BinOp { op, left, .. } if op == "OpImplies" => {
-                let text = format!("{left:?}");
-                text.contains("\"n\"")
-                    && (text.contains("OpGt") || text.contains("OpNot") || text.contains("OpLe"))
-            }
-            _ => false,
+    fn holds_initially(ir: &IRProgram, expr: &IRExpr) -> bool {
+        super::super::replay_with_properties(
+            ir,
+            &[],
+            &Default::default(),
+            std::slice::from_ref(expr),
+        )
+        .expect("the obligation is executable in the initial state")
+        .1
+    }
+
+    #[test]
+    fn a_response_contract_is_assigned_to_its_monitor_and_not_the_state_pass() {
+        let ir = lower(
+            "fn started(x: int): bool requires x >= 0 { x > 0 }
+fn response(x: int): int requires x > 0 { x }
+system Job { n: int = 0; command tick() when false { n' = 1; } }
+verify v { assume { let j = Job {}; stutter; } assert always (started(n) implies eventually response(n) == 1); }"
+        );
+        let assertions = &ir.verifies[0].asserts;
+        let defs = DefEnv::from_ir(&ir);
+        let state = state_call_obligations(assertions, &defs).unwrap();
+        let response = response_domains(&assertions[0], &defs).unwrap();
+        let outcomes = |checks: &[CallObligation]| {
+            checks
+                .iter()
+                .map(|o| (o.helper.clone(), holds_initially(&ir, &o.expr)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(outcomes(&state), [("started".to_owned(), true)]);
+        assert_eq!(outcomes(&response), [("response".to_owned(), false)]);
+    }
+
+    #[test]
+    fn inner_helper_obligations_apply_only_after_the_outer_precondition() {
+        for (n, expected) in [(-1, [false, true]), (0, [true, false]), (1, [true, true])] {
+            let ir = lower(&format!(
+                "fn inner(x: int): int requires x > 0 {{ x }}
+fn outer(x: int): int requires x >= 0 {{ inner(x) }}
+system Job {{ n: int = {n}; command tick() when false {{ n' = 1; }} }}
+verify v {{ assume {{ let j = Job {{}}; stutter; }} assert always outer(n) >= 0; }}"
+            ));
+            let defs = DefEnv::from_ir(&ir);
+            let found = property_call_obligations(&ir.verifies[0].asserts, &defs).unwrap();
+            let observed: Vec<_> = found
+                .iter()
+                .map(|o| (o.helper.as_str(), holds_initially(&ir, &o.expr)))
+                .collect();
+            assert_eq!(
+                observed,
+                [("outer", expected[0]), ("inner", expected[1])],
+                "n = {n}"
+            );
         }
     }
 
