@@ -2490,22 +2490,35 @@ fn a_scene_through_an_ensures_only_operation_reports_its_contract() {
 scene broken_post { given { let k = Bank {}; } when { k.broken(); } then { assert true; } }
 scene good_post { given { let k = Bank {}; } when { k.good(); } then { assert k.a == 0; } }
 ";
+    // The same contracts on atomic operations, which choose their scene
+    // engine by the contracts their events can reach.
+    let atomic = r"system Bank {
+    a: int = 10;
+    command broken() ensures a' == 0 = { a' = a - 15; }
+    command good() ensures a' == 0 = { a' = a - 10; }
+    command unrelated() ensures a' == 99 = { a' = a + 1; }
+}
+scene broken_post { given { let k = Bank {}; } when { k.broken(); } then { assert true; } }
+scene good_post { given { let k = Bank {}; } when { k.good(); } then { assert k.a == 0; } }
+";
     for solver in ["z3", "cvc5"] {
-        let report = verify(source, solver);
-        let broken = result(&report, "broken_post");
-        assert_eq!(broken["kind"], "scene_unknown", "{report}");
-        assert_eq!(broken["category"], "contract_violation", "{report}");
-        assert!(
-            broken["reason"]
-                .as_str()
-                .unwrap()
-                .contains("postcondition failed: Bank::broken"),
-            "{report}"
-        );
-        assert_eq!(
-            result(&report, "good_post")["kind"],
-            "scene_pass",
-            "{report}"
-        );
+        for source in [source, atomic] {
+            let report = verify(source, solver);
+            let broken = result(&report, "broken_post");
+            assert_eq!(broken["kind"], "scene_unknown", "{report}");
+            assert_eq!(broken["category"], "contract_violation", "{report}");
+            assert!(
+                broken["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("postcondition failed: Bank::broken"),
+                "{report}"
+            );
+            assert_eq!(
+                result(&report, "good_post")["kind"],
+                "scene_pass",
+                "{report}"
+            );
+        }
     }
 }
