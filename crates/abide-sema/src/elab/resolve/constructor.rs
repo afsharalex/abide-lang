@@ -8,7 +8,7 @@ use crate::elab::types::{EExpr, Ty};
 
 pub(super) struct ExpectedConstructorCall {
     pub(super) expected_ty: Ty,
-    pub(super) payload_tys: Vec<Ty>,
+    pub(super) payload_fields: Vec<(String, Ty)>,
 }
 
 impl ExpectedConstructorCall {
@@ -33,11 +33,11 @@ pub(super) fn expected_constructor_call(
     let Ty::Enum(enum_name, _) = &expected_ty else {
         return None;
     };
-    let payload_tys =
-        expected_constructor_payload_types(ctx, written_expected_ty, enum_name, &ctor_name);
+    let payload_fields =
+        expected_constructor_payload_fields(ctx, written_expected_ty, enum_name, &ctor_name);
     Some(ExpectedConstructorCall {
         expected_ty,
-        payload_tys,
+        payload_fields,
     })
 }
 
@@ -68,36 +68,36 @@ fn expected_enum_constructor_name(ctx: &Ctx, expected_ty: &Ty, callee: &EExpr) -
     }
 }
 
-fn expected_constructor_payload_types(
+pub(super) fn expected_constructor_payload_fields(
     ctx: &Ctx,
     written_expected_ty: &Ty,
     enum_name: &str,
     ctor_name: &str,
-) -> Vec<Ty> {
-    if let Some(payload_tys) = ctx.variant_fields.get(enum_name).and_then(|variants| {
+) -> Vec<(String, Ty)> {
+    if let Some(payload_fields) = ctx.variant_fields.get(enum_name).and_then(|variants| {
         variants
             .iter()
             .find(|(variant, _)| variant == ctor_name)
             .map(|(_, fields)| {
                 fields
                     .iter()
-                    .map(|(_, ty)| ctx.resolve_ty(ty))
+                    .map(|(name, ty)| (name.clone(), ctx.resolve_ty(ty)))
                     .collect::<Vec<_>>()
             })
     }) {
-        return payload_tys;
+        return payload_fields;
     }
 
-    expected_generic_constructor_payload_types(ctx, written_expected_ty, ctor_name)
+    expected_generic_constructor_payload_fields(ctx, written_expected_ty, ctor_name)
         // abide-audit: allow-silent-fallback -- empty collection/string is the documented neutral value for this path
         .unwrap_or_default()
 }
 
-fn expected_generic_constructor_payload_types(
+fn expected_generic_constructor_payload_fields(
     ctx: &Ctx,
     written_expected_ty: &Ty,
     ctor_name: &str,
-) -> Option<Vec<Ty>> {
+) -> Option<Vec<(String, Ty)>> {
     match written_expected_ty {
         Ty::Param(generic_name, args) => {
             let generic = ctx.generic_types.get(generic_name.as_str())?;
@@ -117,12 +117,14 @@ fn expected_generic_constructor_payload_types(
                 .map(|(_, fields)| {
                     fields
                         .iter()
-                        .map(|(_, ty)| ctx.resolve_ty(&substitute_ty(ty, &subst)))
+                        .map(|(name, ty)| {
+                            (name.clone(), ctx.resolve_ty(&substitute_ty(ty, &subst)))
+                        })
                         .collect()
                 })
         }
         Ty::Alias(_, inner) | Ty::Newtype(_, inner) | Ty::Refinement(inner, _) => {
-            expected_generic_constructor_payload_types(ctx, inner, ctor_name)
+            expected_generic_constructor_payload_fields(ctx, inner, ctor_name)
         }
         _ => None,
     }
@@ -151,7 +153,7 @@ pub(super) fn resolve_comparison_ctor_from_context(
     }
 }
 
-fn enum_scope_matches(concrete_enum: &str, written_scope: &str) -> bool {
+pub(super) fn enum_scope_matches(concrete_enum: &str, written_scope: &str) -> bool {
     let concrete_base = enum_name_without_args(concrete_enum);
     concrete_base == written_scope
 }
@@ -197,8 +199,12 @@ pub(super) fn resolve_ctor_type_from_context(expr: &mut EExpr, field_ty: &Ty) {
                 *ty = field_ty.clone();
             }
         }
-        EExpr::CtorRecord(ref mut ty, _, name, _, _)
-            if can_patch_constructor_ty(ty) && ctors.iter().any(|ctor| ctor == name) =>
+        EExpr::CtorRecord(ref mut ty, scope, name, _, _)
+            if can_patch_constructor_ty(ty)
+                && scope
+                    .as_ref()
+                    .is_none_or(|scope| enum_scope_matches(enum_name, scope))
+                && ctors.iter().any(|ctor| ctor == name) =>
         {
             *ty = field_ty.clone();
         }
@@ -244,36 +250,18 @@ fn find_constructor_type(ctx: &Ctx, name: &str) -> Option<Ty> {
             }
         }
     }
-    if matches.is_empty() {
-        return None;
-    }
-    if matches.len() == 1 {
-        return Some(matches[0].clone());
-    }
-
-    // Prefer non-monomorphized (non-generic) types over monomorphized ones.
-    // Monomorphized types have `<` in their name (e.g. "Option<Int>").
-    let non_mono: Vec<&Ty> = matches
-        .iter()
-        .filter(|t| {
-            if let Ty::Enum(n, _) = t {
-                !n.contains('<')
-            } else {
-                true
-            }
-        })
-        .copied()
-        .collect();
-    match non_mono.as_slice() {
+    // Several visible names can refer to the very same nominal declaration.
+    matches.sort_unstable_by_key(|ty| ty.name());
+    matches.dedup_by_key(|ty| ty.name());
+    match matches.as_slice() {
         [only] => Some((*only).clone()),
-        [] => {
-            // All matches are monomorphized instances of generic(s).
-            // Don't pick arbitrarily — leave unresolved for context-driven resolution.
-            None
+        [base, rest @ ..]
+            if rest
+                .iter()
+                .all(|ty| enum_name_without_args(ty.name()) == base.name()) =>
+        {
+            Some((*base).clone())
         }
-        [first, ..] => {
-            // Multiple non-monomorphized matches — pre-existing ambiguity, return first.
-            Some((*first).clone())
-        }
+        _ => None,
     }
 }

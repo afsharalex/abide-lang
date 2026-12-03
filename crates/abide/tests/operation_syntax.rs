@@ -211,3 +211,52 @@ fn empty_and_statement_only_functions_cannot_fabricate_boolean_results() {
         assert!(report["results"].as_array().unwrap().is_empty(), "{report}");
     }
 }
+
+#[test]
+fn command_return_enum_owner_preserves_scene_verdicts() {
+    let bare = include_str!("fixtures/command_return_enum_owner.ab");
+    let qualified = bare
+        .replace(
+            "-> First = { return @Same;",
+            "-> First = { return @First::Same;",
+        )
+        .replace(
+            "-> Second = { return @Same;",
+            "-> Second = { return @Second::Same;",
+        );
+    for source in [bare, &qualified] {
+        let (report, success) = verify(source);
+        assert!(!success, "impossible scene accepted: {report}");
+        assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+        let rows: Vec<_> = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| (row["name"].as_str().unwrap(), row["kind"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("changed", "counterexample"),
+                ("both_return", "scene_pass"),
+                ("impossible", "scene_fail")
+            ]
+        );
+        assert_eq!(
+            report["results"][0]["replay"],
+            serde_json::json!({"checked":true,"engine":"explicit-state","property_violated":true,"steps":1})
+        );
+        let witness = &report["results"][1]["evidence"]["payload"]["payload"]["payload"];
+        assert_eq!(witness["family"], "operational");
+        let states = witness["payload"]["behavior"]["states"].as_array().unwrap();
+        assert_eq!(states.len(), 2);
+        for (field, owner, initial) in [("a", "First", "More"), ("b", "Second", "Other")] {
+            for (state, variant) in states.iter().zip([initial, "Same"]) {
+                assert_eq!(
+                    state["system_fields"]["Consumer"][field]["value"],
+                    serde_json::json!({"enum_name": owner, "variant": variant})
+                );
+            }
+        }
+    }
+}

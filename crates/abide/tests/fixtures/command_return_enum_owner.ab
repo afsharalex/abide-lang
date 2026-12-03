@@ -1,0 +1,31 @@
+enum First = Same | More;
+enum Second = Same | Other;
+system Factory {
+  command first() -> First = { return @Same; }
+  command second() -> Second = { return @Same; }
+}
+system Consumer {
+  a: First = @First::More;
+  b: Second = @Second::Other;
+  proc run() { step_one = self.take(); }
+  command take() = {
+    let x = Factory::first();
+    let y = Factory::second();
+    a' = x;
+    b' = y;
+  }
+}
+scene both_return {
+  given { let c = Consumer {}; }
+  when { c.take(); }
+  then { assert c.a == @First::Same and c.b == @Second::Same; }
+}
+scene impossible {
+  given { let c = Consumer {}; }
+  when { c.take(); }
+  then { assert c.a == @First::More or c.b == @Second::Other; }
+}
+verify changed [depth: 2] {
+  assume { let c = Consumer {}; proc c.run[0..1]; }
+  assert always (a == @First::More or b == @Second::Other);
+}

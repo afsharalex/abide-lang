@@ -1546,6 +1546,21 @@
       "binary": "abide-lsp::bin/abide-lsp",
       "name": "tests::terminator_offsets_use_utf16_editor_positions",
       "purpose": "Editor positions count UTF-16 code units and reject positions inside surrogate pairs."
+    },
+    {
+      "binary": "abide::operation_syntax",
+      "name": "command_return_enum_owner_preserves_scene_verdicts",
+      "purpose": "Reachable and impossible scenes distinguish both nominal enum owners in the operational witness"
+    },
+    {
+      "binary": "abide-sema",
+      "name": "elab::check::system::operational_local_tests::command_return_enum_owner_flows_through_positional_and_named_payloads",
+      "purpose": "Atomic and process returns resolve nested enum constructors against their declared payload fields"
+    },
+    {
+      "binary": "abide-sema",
+      "name": "elab::check::system::operational_local_tests::command_return_enum_owner_rejects_wrong_qualified_values_and_contextless_ambiguity",
+      "purpose": "Reject explicit owner mismatches and ambiguous untyped atoms"
     }
   ]
 }

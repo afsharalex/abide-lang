@@ -50,6 +50,9 @@ The [mixed-operation regressions](../crates/abide/tests/proc_workflows.rs) check
 exact reachable results, unchanged fields, mutation controls and witness replay
 on Z3 and CVC5. For these mixed bodies, SMT fairness uses existence of a complete
 legal operation, including intermediate guards and effects, as enabledness.
+For enum-valued command returns, the declared result and payload field types
+select the owner of a bare constructor such as `@Done`. An explicit owner
+such as `@TicketStatus::Done` must agree with the declared type.
 Binding a command result requires its explicit return expression; a final bare
 call does not implicitly forward a result. Existing limits on repeated external
 calls in one atomic step still apply. A cross-call `let` or outcome `match`

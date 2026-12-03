@@ -310,28 +310,6 @@ fn resolve_if_else_expr(
     )
 }
 
-fn resolve_if_else_with_expected_type(
-    ctx: &Ctx,
-    bound: &HashMap<String, Ty>,
-    cond: &EExpr,
-    then_body: &EExpr,
-    else_body: Option<&EExpr>,
-    sp: Option<crate::span::Span>,
-    expected_ty: &Ty,
-) -> EExpr {
-    EExpr::IfElse(
-        Box::new(resolve_expr(ctx, bound, cond)),
-        Box::new(resolve_expr_with_expected_type(
-            ctx,
-            bound,
-            then_body,
-            expected_ty,
-        )),
-        else_body.map(|e| Box::new(resolve_expr_with_expected_type(ctx, bound, e, expected_ty))),
-        sp,
-    )
-}
-
 fn resolve_block_expr(
     ctx: &Ctx,
     bound: &HashMap<String, Ty>,
@@ -451,6 +429,7 @@ fn resolve_map_literal_expr(
 }
 
 fn resolve_collection_literal_with_expected_type(
+    mode: ExpectedTypeMode,
     ctx: &Ctx,
     bound: &HashMap<String, Ty>,
     expr: &EExpr,
@@ -465,9 +444,7 @@ fn resolve_collection_literal_with_expected_type(
             };
             let resolved_items = elements
                 .iter()
-                .map(|element| {
-                    resolve_expr_with_expected_type(ctx, bound, element, written_element_ty)
-                })
+                .map(|element| mode.resolve(ctx, bound, element, written_element_ty))
                 .collect::<Vec<_>>();
             let item_ty = resolved_items
                 .first()
@@ -493,9 +470,7 @@ fn resolve_collection_literal_with_expected_type(
             };
             let resolved_items = elements
                 .iter()
-                .map(|element| {
-                    resolve_expr_with_expected_type(ctx, bound, element, &written_element_ty)
-                })
+                .map(|element| mode.resolve(ctx, bound, element, &written_element_ty))
                 .collect::<Vec<_>>();
             Some(EExpr::SetLit(expected_ty.clone(), resolved_items, *sp))
         }
@@ -506,9 +481,7 @@ fn resolve_collection_literal_with_expected_type(
             };
             let resolved_items = elements
                 .iter()
-                .map(|element| {
-                    resolve_expr_with_expected_type(ctx, bound, element, written_element_ty)
-                })
+                .map(|element| mode.resolve(ctx, bound, element, written_element_ty))
                 .collect::<Vec<_>>();
             let item_ty = resolved_items
                 .first()
@@ -529,8 +502,8 @@ fn resolve_collection_literal_with_expected_type(
                 .iter()
                 .map(|(key, value)| {
                     (
-                        resolve_expr_with_expected_type(ctx, bound, key, written_key_ty),
-                        resolve_expr_with_expected_type(ctx, bound, value, written_value_ty),
+                        mode.resolve(ctx, bound, key, written_key_ty),
+                        mode.resolve(ctx, bound, value, written_value_ty),
                     )
                 })
                 .collect::<Vec<_>>();
@@ -714,7 +687,7 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
         }
         EExpr::CtorRecord(ty, qual, name, fields, sp) => {
             // Resolve the type: find which enum contains this constructor
-            let resolved_ty = if matches!(ty, Ty::Named(_)) {
+            let resolved_ty = if matches!(ty, Ty::Named(_) | Ty::Error) {
                 if let Some(q) = qual {
                     // Qualified: @Enum::Ctor — look up the enum directly
                     ctx.types
@@ -1040,10 +1013,6 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
             let ty = ctx
                 .types
                 .get(s.as_str())
-                .or_else(|| {
-                    let last = last_segment(s);
-                    ctx.types.get(last)
-                })
                 .cloned()
                 .unwrap_or_else(|| Ty::Named(s.clone()));
             EExpr::Qual(ty, ctx.canonical_type_scope(s).to_owned(), n.clone(), *sp)
@@ -1187,84 +1156,150 @@ pub(super) fn resolve_expr_with_expected_type(
     expr: &EExpr,
     expected_ty: &Ty,
 ) -> EExpr {
-    let written_expected_ty = expected_ty;
-    let expected_ty = ctx.resolve_ty(written_expected_ty);
-    match (expr, &expected_ty) {
-        (EExpr::TupleLit(_, elements, sp), Ty::Tuple(expected_items))
-            if elements.len() == expected_items.len() =>
-        {
-            let written_items = match written_expected_ty {
-                Ty::Tuple(items) => Some(items.as_slice()),
-                _ => None,
-            };
-            let resolved_items = elements
-                .iter()
-                .enumerate()
-                .zip(expected_items.iter())
-                .map(|((idx, element), expected)| {
-                    let recursive_expected = written_items
-                        .and_then(|items| items.get(idx))
-                        .unwrap_or(expected);
-                    resolve_expr_with_expected_type(ctx, bound, element, recursive_expected)
-                })
-                .collect::<Vec<_>>();
-            let item_tys = resolved_items
-                .iter()
-                .map(|item| item.ty().clone())
-                .collect();
-            return EExpr::TupleLit(Ty::Tuple(item_tys), resolved_items, *sp);
+    ExpectedTypeMode::Value.resolve(ctx, bound, expr, expected_ty)
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ExpectedTypeMode {
+    Value,
+    // Command payload contracts permit literal coercion, not general numeric widening.
+    CommandReturn,
+}
+
+impl ExpectedTypeMode {
+    pub(super) fn resolve(
+        self,
+        ctx: &Ctx,
+        bound: &HashMap<String, Ty>,
+        expr: &EExpr,
+        expected_ty: &Ty,
+    ) -> EExpr {
+        let written_expected_ty = expected_ty;
+        let expected_ty = ctx.resolve_ty(written_expected_ty);
+        if let Ty::Alias(_, inner) = &expected_ty {
+            return self.resolve(ctx, bound, expr, inner);
         }
-        (EExpr::IfElse(cond, then_body, else_body, sp), _) => {
-            return resolve_if_else_with_expected_type(
-                ctx,
-                bound,
-                cond,
-                then_body,
-                else_body.as_deref(),
-                *sp,
-                written_expected_ty,
-            );
-        }
-        (EExpr::SetLit(..) | EExpr::SeqLit(..) | EExpr::MapLit(..), _) => {
-            if let Some(resolved) = resolve_collection_literal_with_expected_type(
-                ctx,
-                bound,
-                expr,
-                written_expected_ty,
-                &expected_ty,
-            ) {
-                return resolved;
-            }
-        }
-        (EExpr::Call(_, callee, args, sp), Ty::Enum(_, _)) => {
-            if let Some(constructor) = expected_constructor_call(ctx, written_expected_ty, callee) {
-                let resolved_callee = constructor.resolve_callee(callee);
-                let resolved_args = args
+        match (expr, &expected_ty) {
+            (EExpr::TupleLit(_, elements, sp), Ty::Tuple(expected_items))
+                if elements.len() == expected_items.len() =>
+            {
+                let written_items = match written_expected_ty {
+                    Ty::Tuple(items) => Some(items.as_slice()),
+                    _ => None,
+                };
+                let resolved_items = elements
                     .iter()
                     .enumerate()
-                    .map(|(idx, arg)| {
-                        if let Some(expected_arg_ty) = constructor.payload_tys.get(idx) {
-                            resolve_expr_with_expected_type(ctx, bound, arg, expected_arg_ty)
-                        } else {
-                            resolve_expr(ctx, bound, arg)
-                        }
+                    .zip(expected_items.iter())
+                    .map(|((idx, element), expected)| {
+                        let recursive_expected = written_items
+                            .and_then(|items| items.get(idx))
+                            .unwrap_or(expected);
+                        self.resolve(ctx, bound, element, recursive_expected)
                     })
                     .collect::<Vec<_>>();
-                return EExpr::Call(
-                    constructor.expected_ty,
-                    Box::new(resolved_callee),
-                    resolved_args,
+                let item_tys = resolved_items
+                    .iter()
+                    .map(|item| item.ty().clone())
+                    .collect();
+                return EExpr::TupleLit(Ty::Tuple(item_tys), resolved_items, *sp);
+            }
+            (EExpr::IfElse(cond, then_body, else_body, sp), _) => {
+                return EExpr::IfElse(
+                    Box::new(resolve_expr(ctx, bound, cond)),
+                    Box::new(self.resolve(ctx, bound, then_body, written_expected_ty)),
+                    else_body
+                        .as_deref()
+                        .map(|body| Box::new(self.resolve(ctx, bound, body, written_expected_ty))),
                     *sp,
                 );
             }
+            (EExpr::SetLit(..) | EExpr::SeqLit(..) | EExpr::MapLit(..), _) => {
+                if let Some(resolved) = resolve_collection_literal_with_expected_type(
+                    self,
+                    ctx,
+                    bound,
+                    expr,
+                    written_expected_ty,
+                    &expected_ty,
+                ) {
+                    return resolved;
+                }
+            }
+            (EExpr::Var(_, name, sp), Ty::Enum(_, members))
+                if members.contains(name)
+                    && !bound.contains_key(name)
+                    && !ctx.constants.contains_key(name)
+                    && !ctx.functions.contains_key(name) =>
+            {
+                return EExpr::Var(expected_ty, name.clone(), *sp);
+            }
+            (EExpr::CtorRecord(_, scope, name, fields, sp), Ty::Enum(owner, members))
+                if members.contains(name)
+                    && scope.as_ref().is_none_or(|scope| {
+                        super::constructor::enum_scope_matches(
+                            owner,
+                            ctx.canonical_type_scope(scope),
+                        )
+                    }) =>
+            {
+                let declared = super::constructor::expected_constructor_payload_fields(
+                    ctx,
+                    written_expected_ty,
+                    owner,
+                    name,
+                );
+                let fields = fields
+                    .iter()
+                    .map(|(field, value)| {
+                        let resolved = match declared.iter().find(|(key, _)| key == field) {
+                            Some((_, ty)) => self.resolve(ctx, bound, value, ty),
+                            None => resolve_expr(ctx, bound, value),
+                        };
+                        (field.clone(), resolved)
+                    })
+                    .collect();
+                let qualifier = scope.as_ref().map(|_| owner.clone());
+                return EExpr::CtorRecord(expected_ty, qualifier, name.clone(), fields, *sp);
+            }
+            (EExpr::Call(_, callee, args, sp), Ty::Enum(_, _)) => {
+                if let Some(constructor) =
+                    expected_constructor_call(ctx, written_expected_ty, callee)
+                {
+                    let resolved_callee = constructor.resolve_callee(callee);
+                    let resolved_args = args
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, arg)| {
+                            if let Some((_, expected_arg_ty)) = constructor.payload_fields.get(idx)
+                            {
+                                self.resolve(ctx, bound, arg, expected_arg_ty)
+                            } else {
+                                resolve_expr(ctx, bound, arg)
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    return EExpr::Call(
+                        constructor.expected_ty,
+                        Box::new(resolved_callee),
+                        resolved_args,
+                        *sp,
+                    );
+                }
+            }
+            _ => {}
         }
-        _ => {}
-    }
 
-    let mut resolved = resolve_expr(ctx, bound, expr);
-    resolve_ctor_type_from_context(&mut resolved, &expected_ty);
-    super::embed_real_result(&mut resolved, &expected_ty);
-    resolved
+        let mut resolved = resolve_expr(ctx, bound, expr);
+        resolve_ctor_type_from_context(&mut resolved, &expected_ty);
+        match self {
+            Self::Value => super::embed_real_result(&mut resolved, &expected_ty),
+            Self::CommandReturn => {
+                super::coerce_int_literal_to_real_if_expected(&mut resolved, &expected_ty)
+            }
+        }
+        resolved
+    }
 }
 
 /// Collect variable names bound by a pattern into the given map.
@@ -2486,11 +2521,11 @@ mod tests {
 
         assert!(
             matches!(
-                constructor.payload_tys.as_slice(),
-                [Ty::Builtin(BuiltinTy::Int)]
+                constructor.payload_fields.as_slice(),
+                [(_, Ty::Builtin(BuiltinTy::Int))]
             ),
             "Done payload should be selected by variant name, got {:?}",
-            constructor.payload_tys
+            constructor.payload_fields
         );
     }
 
@@ -2515,9 +2550,9 @@ mod tests {
                     .expect("wrapped generic option should resolve constructor payloads");
 
             assert!(
-                matches!(constructor.payload_tys.as_slice(), [Ty::Enum(name, _)] if name == "Option<int>"),
+                matches!(constructor.payload_fields.as_slice(), [(_, Ty::Enum(name, _))] if name == "Option<int>"),
                 "wrapped generic constructor payload should resolve to Option<int>, got {:?}",
-                constructor.payload_tys
+                constructor.payload_fields
             );
         }
     }

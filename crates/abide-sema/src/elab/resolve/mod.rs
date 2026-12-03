@@ -2048,9 +2048,18 @@ fn resolve_systems(env: &mut Env, ctx: &Ctx) {
                 .map(|e| resolve_expr(ctx, &step_bound, e))
                 .collect();
             step.body = resolve_event_actions(ctx, &mut step_bound, &step.body);
-            // resolve action return expression
-            if let Some(ref mut re) = step.return_expr {
-                *re = resolve_expr(ctx, &step_bound, re);
+            if let Some(value) = &mut step.return_expr {
+                let expected = system
+                    .commands
+                    .iter()
+                    .find(|cmd| cmd.name == step.name)
+                    .and_then(|cmd| cmd.return_type.as_ref());
+                *value = match expected {
+                    Some(ty) => {
+                        expr::ExpectedTypeMode::CommandReturn.resolve(ctx, &step_bound, value, ty)
+                    }
+                    None => resolve_expr(ctx, &step_bound, value),
+                };
             }
         }
         for query in &mut system.queries {
@@ -2652,7 +2661,7 @@ fn unwrap_alias_ty(ty: &Ty) -> &Ty {
     current
 }
 
-fn unwrap_parameter_alias(ty: &Ty) -> &Ty {
+pub(super) fn unwrap_parameter_alias(ty: &Ty) -> &Ty {
     match ty {
         Ty::Alias(_, inner) => unwrap_parameter_alias(inner),
         _ => ty,

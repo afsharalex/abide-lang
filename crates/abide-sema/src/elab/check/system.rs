@@ -231,7 +231,10 @@ pub(super) fn check_system(env: &Env, system: &ESystem) -> Vec<ElabError> {
             .span
             .or(system.span)
             .unwrap_or(crate::span::Span { start: 0, end: 0 });
-        match (&step.return_expr, cmd_rt) {
+        match (
+            &step.return_expr,
+            cmd_rt.map(super::super::resolve::unwrap_parameter_alias),
+        ) {
             // Step has return but command has no return type
             (Some(_), None) => {
                 errors.push(ElabError::with_span(
@@ -248,127 +251,46 @@ pub(super) fn check_system(env: &Env, system: &ESystem) -> Vec<ElabError> {
             // Both present and return type is enum: validate the return
             // expression is a variant of the declared enum, with correct arity.
             (Some(ret_expr), Some(Ty::Enum(enum_name, variants))) => {
-                let ctor_name = extract_return_ctor_name(ret_expr);
-                if let Some(ref name) = ctor_name {
-                    if variants.contains(name) {
-                        // Variant name is valid — check payload arity and types.
-                        let payload = extract_return_payload(ret_expr);
-                        let declared_fields: Vec<(String, Ty)> = env
-                            .variant_fields
-                            .get(enum_name)
-                            .and_then(|vfs| {
-                                vfs.iter()
-                                    .find(|(vn, _)| vn == name)
-                                    .map(|(_, fs)| fs.clone())
-                            })
-                            // abide-audit: allow-silent-fallback -- empty collection/string is the documented neutral value for this path
-                            .unwrap_or_default();
-                        match payload {
-                            ReturnPayload::Positional(args) => {
-                                if args.len() == declared_fields.len() {
-                                    for (i, (arg, (fname, declared_ty))) in
-                                        args.iter().zip(declared_fields.iter()).enumerate()
-                                    {
-                                        let arg_ty = arg.ty();
-                                        if !matches!(&arg_ty, Ty::Error)
-                                            && !matches!(declared_ty, Ty::Error)
-                                            && !super::expr_compatible_with_ty(arg, declared_ty)
-                                        {
-                                            errors.push(ElabError::with_span(
-                                                ErrorKind::TypeMismatch,
-                                                format!(
-                                                    "action `{}` returns `@{name}` with argument {} \
-                                                     (field `{fname}`) of type `{}` but variant \
-                                                     `{enum_name}::@{name}` expects `{}`",
-                                                    step.name,
-                                                    i + 1,
-                                                    arg_ty.name(),
-                                                    declared_ty.name()
-                                                ),
-                                                &sys_ctx,
-                                                step_span,
-                                            ));
-                                        }
-                                    }
-                                } else {
-                                    errors.push(ElabError::with_span(
-                                        ErrorKind::ParamMismatch,
-                                        format!(
-                                            "action `{}` returns `@{name}` with {} \
-                                             argument(s) but variant `{enum_name}::@{name}` \
-                                             expects {}",
-                                            step.name,
-                                            args.len(),
-                                            declared_fields.len()
-                                        ),
-                                        &sys_ctx,
-                                        step_span,
-                                    ));
-                                }
-                            }
-                            ReturnPayload::Named(named_args) => {
-                                // Match by field name, not position.
-                                let decl_map: HashMap<&str, &Ty> = declared_fields
-                                    .iter()
-                                    .map(|(n, t)| (n.as_str(), t))
-                                    .collect();
-                                if named_args.len() != declared_fields.len() {
-                                    errors.push(ElabError::with_span(
-                                        ErrorKind::ParamMismatch,
-                                        format!(
-                                            "action `{}` returns `@{name}` with {} \
-                                             field(s) but variant `{enum_name}::@{name}` \
-                                             expects {}",
-                                            step.name,
-                                            named_args.len(),
-                                            declared_fields.len()
-                                        ),
-                                        &sys_ctx,
-                                        step_span,
-                                    ));
-                                }
-                                for (fname, arg) in &named_args {
-                                    if let Some(declared_ty) = decl_map.get(fname) {
-                                        let arg_ty = arg.ty();
-                                        if !matches!(&arg_ty, Ty::Error)
-                                            && !matches!(declared_ty, Ty::Error)
-                                            && !super::expr_compatible_with_ty(arg, declared_ty)
-                                        {
-                                            errors.push(ElabError::with_span(
-                                                ErrorKind::TypeMismatch,
-                                                format!(
-                                                    "action `{}` returns `@{name}` with field \
-                                                     `{fname}` of type `{}` but variant \
-                                                     `{enum_name}::@{name}` expects `{}`",
-                                                    step.name,
-                                                    arg_ty.name(),
-                                                    declared_ty.name()
-                                                ),
-                                                &sys_ctx,
-                                                step_span,
-                                            ));
-                                        }
-                                    } else {
-                                        errors.push(ElabError::with_span(
-                                            ErrorKind::UndefinedRef,
-                                            format!(
-                                                "action `{}` returns `@{name}` with unknown \
-                                                 field `{fname}` (variant `{enum_name}::@{name}` \
-                                                 has fields: {})",
-                                                step.name,
-                                                declared_fields
-                                                    .iter()
-                                                    .map(|(n, _)| n.as_str())
-                                                    .collect::<Vec<_>>()
-                                                    .join(", ")
-                                            ),
-                                            &sys_ctx,
-                                            step_span,
-                                        ));
-                                    }
-                                }
+                // Nested constructor arguments carry the same nominal obligations as the root.
+                super::super::resolve::validate::walk_expr(ret_expr, &mut |node| {
+                    if !std::ptr::eq(node, ret_expr)
+                        && matches!(node, EExpr::Call(..) | EExpr::CtorRecord(..))
+                    {
+                        if let (Ty::Enum(owner, members), Some(ctor)) =
+                            (node.ty(), extract_return_ctor_name(node))
+                        {
+                            if members.contains(&ctor) {
+                                check_return_payload(
+                                    env,
+                                    &step.name,
+                                    node,
+                                    &owner,
+                                    &ctor,
+                                    &mut errors,
+                                );
                             }
                         }
+                    }
+                });
+                let ctor_name = extract_return_ctor_name(ret_expr);
+                if let Some(ref name) = ctor_name {
+                    if variants.contains(name)
+                        && !matches!(ret_expr.ty(), Ty::Enum(ref owner, _) if owner == enum_name)
+                    {
+                        errors.push(ElabError::with_span(
+                            ErrorKind::TypeMismatch,
+                            format!("action `{}` returns `@{name}` of type `{}` but declares `{enum_name}`", step.name, ret_expr.ty().name()),
+                            &sys_ctx, step_span,
+                        ));
+                    } else if variants.contains(name) {
+                        check_return_payload(
+                            env,
+                            &step.name,
+                            ret_expr,
+                            enum_name,
+                            name,
+                            &mut errors,
+                        );
                     } else {
                         errors.push(ElabError::with_span(
                             ErrorKind::TypeMismatch,
@@ -1430,10 +1352,10 @@ fn expr_span(expr: &EExpr) -> Option<crate::span::Span> {
 pub(super) fn extract_return_ctor_name(expr: &EExpr) -> Option<String> {
     match expr {
         // Bare constructor: @ok
-        EExpr::Var(_, name, _) => Some(name.clone()),
+        EExpr::Var(_, name, _) | EExpr::Qual(_, _, name, _) => Some(name.clone()),
         // Constructor with args: @ok(42), @ok(Receipt {... })
         EExpr::Call(_, callee, _, _) => {
-            if let EExpr::Var(_, name, _) = callee.as_ref() {
+            if let EExpr::Var(_, name, _) | EExpr::Qual(_, _, name, _) = callee.as_ref() {
                 Some(name.clone())
             } else {
                 None
@@ -1442,6 +1364,126 @@ pub(super) fn extract_return_ctor_name(expr: &EExpr) -> Option<String> {
         // CtorRecord: @ok { field: val }
         EExpr::CtorRecord(_, _, name, _, _) => Some(name.clone()),
         _ => None,
+    }
+}
+
+fn check_return_payload(
+    env: &Env,
+    action: &str,
+    expr: &EExpr,
+    owner: &str,
+    ctor: &str,
+    errors: &mut Vec<ElabError>,
+) {
+    let fields = env
+        .variant_fields
+        .get(owner)
+        .and_then(|variants| {
+            variants
+                .iter()
+                .find(|(name, _)| name == ctor)
+                .map(|(_, fields)| fields.as_slice())
+        })
+        .unwrap_or(&[]);
+    let mut report = |kind, message: String| {
+        let mut err = ElabError::new(
+            kind,
+            format!("action `{action}` returns `@{ctor}` {message}"),
+            action,
+        );
+        err.span = expr.span();
+        errors.push(err);
+    };
+    let check_value = |arg: &EExpr, ty: &Ty, label: String| {
+        let ty = resolve_type_for_compatibility(env, ty);
+        let actual = arg.ty();
+        // Unresolved constructor applications are not evidence of a well-typed enum payload.
+        if matches!(actual, Ty::Error) && resolve_to_enum_info(&ty, &env.types).is_some() {
+            let unresolved = match arg {
+                EExpr::Call(_, callee, _, _) => match callee.as_ref() {
+                    EExpr::Qual(_, scope, name, _) => Some(format!("{scope}::{name}")),
+                    EExpr::Var(_, name, _) => Some(name.clone()),
+                    _ => None,
+                },
+                EExpr::CtorRecord(_, scope, name, _, _) => Some(match scope {
+                    Some(scope) => format!("{scope}::{name}"),
+                    None => name.clone(),
+                }),
+                _ => None,
+            };
+            if let Some(name) = unresolved {
+                return Some(format!(
+                    "with {label} using `{name}` where `{}` is required",
+                    ty.name()
+                ));
+            }
+        }
+        if matches!(actual, Ty::Error) || matches!(ty, Ty::Error) {
+            return None;
+        }
+        if !super::expr_compatible_with_ty(arg, &ty) {
+            return Some(format!(
+                "with {label} of type `{}` but variant `{owner}::@{ctor}` expects `{}`",
+                actual.name(),
+                ty.name()
+            ));
+        }
+        if let (EExpr::Qual(_, _, member, _), Ty::Enum(name, members)) = (arg, actual) {
+            if !members.contains(member) {
+                return Some(format!(
+                    "with {label} referencing unknown variant `{name}::{member}`"
+                ));
+            }
+        }
+        None
+    };
+    match extract_return_payload(expr) {
+        ReturnPayload::Positional(args) => {
+            if args.len() != fields.len() {
+                report(
+                    ErrorKind::ParamMismatch,
+                    format!(
+                        "with {} argument(s) but variant `{owner}::@{ctor}` expects {}",
+                        args.len(),
+                        fields.len()
+                    ),
+                );
+            } else {
+                for (i, (arg, (field, ty))) in args.iter().zip(fields).enumerate() {
+                    if let Some(message) =
+                        check_value(arg, ty, format!("argument {} (field `{field}`)", i + 1))
+                    {
+                        report(ErrorKind::TypeMismatch, message);
+                    }
+                }
+            }
+        }
+        ReturnPayload::Named(args) => {
+            if args.len() != fields.len() {
+                report(
+                    ErrorKind::ParamMismatch,
+                    format!(
+                        "with {} field(s) but variant `{owner}::@{ctor}` expects {}",
+                        args.len(),
+                        fields.len()
+                    ),
+                );
+            }
+            for (field, arg) in args {
+                if let Some((_, ty)) = fields.iter().find(|(name, _)| name == field) {
+                    if let Some(message) = check_value(arg, ty, format!("field `{field}`")) {
+                        report(ErrorKind::TypeMismatch, message);
+                    }
+                } else {
+                    let names = fields
+                        .iter()
+                        .map(|(name, _)| name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    report(ErrorKind::UndefinedRef, format!("with unknown field `{field}` (variant `{owner}::@{ctor}` has fields: {names})"));
+                }
+            }
+        }
     }
 }
 
@@ -2740,6 +2782,85 @@ mod tests {
 
 #[cfg(test)]
 mod operational_local_tests {
+    #[test]
+    fn command_return_enum_owner_rejects_wrong_qualified_values_and_contextless_ambiguity() {
+        let types = "enum First = Same | More; enum Second = Same | Other;
+                     enum Pair = Wrap { value: First }; enum Twin = Wrap { value: First };
+                     enum Boxed = Box { pair: Pair }; type Alias = First;";
+        for (command, diagnostic) in [
+            (
+                "command run() -> First = { return @Second::Same; }",
+                "Second",
+            ),
+            ("command run() -> Alias { return @Second::Same; }", "Second"),
+            (
+                "command run() -> Pair = { return @Twin::Wrap { value: @First::Same }; }",
+                "Twin",
+            ),
+            (
+                "command run() -> Pair { return @Pair::Wrap(@Second::Same); }",
+                "argument 1",
+            ),
+            (
+                "command run() -> Boxed = { return @Box(@Wrap { value: @Second::Same }); }",
+                "field `value`",
+            ),
+            (
+                "command run() -> Boxed = { return @Box(@Twin::Wrap(@First::Same)); }",
+                "Twin",
+            ),
+            (
+                "command run() -> Boxed = { return @Box(@Absent::Wrap { value: @First::Same }); }",
+                "Absent",
+            ),
+            ("command run() = { let mystery = @Same; }", "ambiguous"),
+        ] {
+            let ast =
+                crate::parse::parse_string(&format!("{types} system S {{ {command} }}")).unwrap();
+            let (_, errors) =
+                crate::elab::elaborate_env_for_execution(crate::elab::collect::collect(&ast));
+            assert!(
+                errors.iter().any(|e| e.message.contains(diagnostic)),
+                "{command}: {errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn command_return_enum_owner_flows_through_positional_and_named_payloads() {
+        use crate::elab::types::EExpr;
+        let source = "enum Left = Same | L; enum Right = Same | R;
+            enum Pair = Wrap { left: Left, right: Right };
+            system S {
+                command positioned() -> Pair = { return @Wrap(@Same, @Same); }
+                command named() -> Pair { return @Wrap { right: @Same, left: @Same }; }
+            }";
+        let ast = crate::parse::parse_string(source).unwrap();
+        let (result, errors) =
+            crate::elab::elaborate_env_for_execution(crate::elab::collect::collect(&ast));
+        assert!(errors.is_empty(), "{errors:?}");
+        for step in &result.systems[0].actions {
+            let value = step.return_expr.as_ref().unwrap();
+            assert_eq!(value.ty().name(), "Pair");
+            match value {
+                EExpr::Call(_, _, args, _) => {
+                    assert_eq!(args[0].ty().name(), "Left");
+                    assert_eq!(args[1].ty().name(), "Right");
+                }
+                EExpr::CtorRecord(_, _, _, fields, _) => {
+                    for (field, value) in fields {
+                        assert_eq!(
+                            value.ty().name(),
+                            if field == "left" { "Left" } else { "Right" }
+                        );
+                    }
+                }
+                _ => panic!("unexpected return {value:?}"),
+            }
+        }
+        assert_eq!(result.systems[0].actions.len(), 2);
+    }
+
     #[test]
     fn operational_binding_checks_every_returning_path() {
         let ast = crate::parse::parse_string("system S { command run() -> int = { let n: int = if true { 3 } else { false }; return n; } }").unwrap();

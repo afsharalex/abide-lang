@@ -174,6 +174,28 @@ pub(crate) fn check_with_mode(
     // verification expressions. The shared walk visits each node only once.
     super::resolve::validate::walk_env_exprs(env, &mut |expr| {
         check_ctor_record_node(expr, &env.variant_fields, &mut errors);
+        if let EExpr::Var(Ty::Error, name, span) = expr {
+            let mut owners = env
+                .types
+                .values()
+                // abide-audit: allow-silent-fallback -- only enums declaring this constructor can be candidate owners for the ambiguity diagnostic.
+                .filter_map(|ty| match ty {
+                    Ty::Enum(owner, members) if members.contains(name) => Some(owner.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            owners.sort_unstable();
+            owners.dedup();
+            if owners.len() > 1 {
+                let mut error = ElabError::new(
+                    ErrorKind::AmbiguousRef,
+                    messages::ambiguous_generic_constructor(name, &owners),
+                    name,
+                );
+                error.span = *span;
+                errors.push(error);
+            }
+        }
     });
 
     // Check for cyclic pred/prop definitions
