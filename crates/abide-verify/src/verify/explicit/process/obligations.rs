@@ -49,17 +49,26 @@ pub(crate) fn state_call_obligations(
     collect(properties, defs, true)
 }
 
-/// The bodies of the `eventually` operators in `expr`, outermost first.
-pub(crate) fn eventually_bodies(expr: &IRExpr) -> Vec<&IRExpr> {
-    fn visit<'e>(expr: &'e IRExpr, out: &mut Vec<&'e IRExpr>) {
-        if let IRExpr::Eventually { body, .. } = expr {
-            out.push(body);
-        }
-        expr.for_each_child(&mut |child| visit(child, out));
+/// Collect the response domains during the same definition expansion that
+/// discovers state obligations. Each call is instantiated before we cross
+/// its temporal boundary, so named propositions and predicates retain the
+/// same domains as their inline definitions.
+pub(crate) fn response_domains(
+    assertion: &IRExpr,
+    defs: &DefEnv,
+) -> Result<Vec<CallObligation>, String> {
+    let mut collector = Collector {
+        defs,
+        out: Vec::new(),
+        monitored: true,
+        responses: Vec::new(),
+    };
+    collector.walk(assertion, &mut Vec::new(), 0)?;
+    if collector.responses.len() > 1 && collector.responses.iter().any(|domain| !domain.is_empty())
+    {
+        return Err("cannot associate partial helper calls with multiple temporal responses in one assertion".into());
     }
-    let mut out = Vec::new();
-    visit(expr, &mut out);
-    out
+    Ok(collector.responses.into_iter().flatten().collect())
 }
 
 fn collect(
@@ -71,6 +80,7 @@ fn collect(
         defs,
         out: Vec::new(),
         monitored,
+        responses: Vec::new(),
     };
     for property in properties {
         collector.walk(property, &mut Vec::new(), 0)?;
@@ -96,6 +106,7 @@ struct Collector<'d> {
     out: Vec<CallObligation>,
     /// `eventually` bodies are checked by their liveness monitor.
     monitored: bool,
+    responses: Vec<Vec<CallObligation>>,
 }
 
 impl Collector<'_> {
@@ -106,10 +117,12 @@ impl Collector<'_> {
         match expr {
             IRExpr::App { .. } => self.call(expr, scope, depth),
             IRExpr::Var { name, .. } if !bound(scope, name) => {
-                if let Some(expansion) = self.defs.expand_var(name) {
-                    self.walk(&expansion, scope, depth + 1)?;
-                }
-                Ok(())
+                let Some(body) = self.defs.expand_var(name) else {
+                    return Ok(());
+                };
+                // Lowering represents a zero-argument call as a bare name.
+                let entry = self.defs.get(name).ok_or_else(|| format!("missing definition for '{name}'"))?;
+                self.definition(name, &entry.requires, &body, scope, depth)
             }
             IRExpr::BinOp {
                 op, left, right, ..
@@ -164,7 +177,9 @@ impl Collector<'_> {
                 var, domain, body, ..
             } => self.guarded(Scope::Bound(var.clone(), domain.clone()), body, scope, depth),
             IRExpr::Eventually { body, .. } if self.monitored => {
-                self.elsewhere(&[body], scope, depth, false)
+                self.elsewhere(&[body], scope, depth, false)?;
+                self.responses.push(property_call_obligations(std::slice::from_ref(body.as_ref()), self.defs)?);
+                Ok(())
             }
             IRExpr::Always { body, .. }
             | IRExpr::Eventually { body, .. }
@@ -268,24 +283,37 @@ impl Collector<'_> {
                 "the preconditions of helper '{name}' cannot be determined at a call in the claim"
             )
         })?;
-        for requirement in &requires {
+        let Some(body) = self.defs.expand_app(expr) else {
+            return Err(format!(
+                "the definition of helper '{name}' cannot be instantiated"
+            ));
+        };
+        self.definition(&name, &requires, &body, scope, depth)
+    }
+
+    fn definition(
+        &mut self,
+        name: &str,
+        requires: &[IRExpr],
+        body: &IRExpr,
+        scope: &mut Vec<Scope>,
+        depth: usize,
+    ) -> Result<(), String> {
+        for requirement in requires {
             // A requirement may itself call helpers.
             self.walk(requirement, scope, depth + 1)?;
             self.out.push(CallObligation {
-                helper: name.clone(),
+                helper: name.to_owned(),
                 expr: close(scope, requirement.clone()),
             });
         }
-        let Some(body) = self.defs.expand_app(expr) else {
-            return Ok(());
-        };
         // Nested call sites are reached only when this call is valid; an
         // invalid call is already reported against this helper.
         let pushed = requires.len();
         for requirement in requires {
-            scope.push(Scope::Guard(requirement));
+            scope.push(Scope::Guard(requirement.clone()));
         }
-        let result = self.walk(&body, scope, depth + 1);
+        let result = self.walk(body, scope, depth + 1);
         scope.truncate(scope.len() - pushed);
         result
     }
@@ -301,6 +329,7 @@ impl Collector<'_> {
             defs: self.defs,
             out: Vec::new(),
             monitored: false,
+            responses: Vec::new(),
         };
         probe.walk(expr, &mut scope.to_vec(), depth + 1)?;
         Ok(probe.out.into_iter().next().map(|o| o.helper))
@@ -317,6 +346,7 @@ impl Collector<'_> {
             defs: self.defs,
             out: Vec::new(),
             monitored: false,
+            responses: Vec::new(),
         };
         let mut nested = scope.to_vec();
         let mut result = Ok(());
@@ -406,6 +436,54 @@ mod tests {
         let found = property_call_obligations(&ir.verifies[0].asserts, &defs)
             .unwrap_or_else(|error| panic!("{claim}: {error}"));
         (found.into_iter().map(|o| o.helper).collect(), ir)
+    }
+
+    #[test]
+    fn named_responses_retain_the_instantiated_helper_obligation() {
+        let ir = lower(
+            "fn valid(x: int): int requires x == 0 { x }
+pred reaches(y: int) = eventually valid(y) == 1;
+system Job { n: int = 0; command tick() = { n' = 1; } }
+prop done for Job = always (n == 0 implies reaches(n));
+verify v { assume { let j = Job {}; stutter; } assert done; }",
+        );
+        let defs = DefEnv::from_ir(&ir);
+        let formula = crate::verify::temporal::CompiledTemporalFormula::for_verify_assert(
+            &ir.verifies[0].asserts[0],
+            &defs,
+        );
+        let found = formula.response_domains().unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, "valid");
+        assert!(format!("{:?}", found[0].1).contains("\"n\""));
+    }
+
+    #[test]
+    fn multiple_responses_with_partial_helpers_need_separate_monitors() {
+        let (_, ir) = obligations_at("(eventually positive(n) == 1) and (eventually n == 2)");
+        let defs = DefEnv::from_ir(&ir);
+        assert!(response_domains(&ir.verifies[0].asserts[0], &defs)
+            .unwrap_err()
+            .contains("multiple temporal responses"));
+        let (_, ir) = obligations_at("(eventually n == 1) and (eventually n == 2)");
+        assert!(
+            response_domains(&ir.verifies[0].asserts[0], &DefEnv::from_ir(&ir))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn zero_argument_helpers_retain_their_response_preconditions() {
+        let ir = lower(
+            "fn unavailable(): int requires false { 1 }
+system Job { n: int = 0; command tick() = { n' = 1; } }
+verify v { assume { let j = Job {}; stutter; } assert eventually unavailable() == 1; }",
+        );
+        let domains =
+            property_call_obligations(&ir.verifies[0].asserts, &DefEnv::from_ir(&ir)).unwrap();
+        assert_eq!(domains.len(), 1);
+        assert_eq!(domains[0].helper, "unavailable");
     }
 
     #[test]

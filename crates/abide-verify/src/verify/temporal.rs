@@ -97,6 +97,7 @@ pub struct PatternExtraction {
 
 #[derive(Clone)]
 pub struct CompiledTemporalFormula {
+    response_domains: Result<Vec<(String, IRExpr)>, String>,
     expanded: IRExpr,
     contains_liveness: bool,
     contains_temporal: bool,
@@ -123,7 +124,24 @@ impl CompiledTemporalFormula {
                 span: None,
             },
         };
-        Self::from_expanded(scoped)
+        let mut formula = Self::from_expanded(scoped);
+        if formula.contains_liveness {
+            formula.response_domains = super::explicit::process::obligations::response_domains(
+                expr, defs,
+            )
+            .map(|domains| {
+                domains
+                    .into_iter()
+                    .map(|domain| {
+                        (
+                            domain.helper,
+                            super::expand_through_defs(&domain.expr, defs),
+                        )
+                    })
+                    .collect()
+            });
+        }
+        formula
     }
 
     pub fn from_expanded(expanded: IRExpr) -> Self {
@@ -142,6 +160,7 @@ impl CompiledTemporalFormula {
         let buchi = compile_buchi_formula(&expanded, contains_past_time);
         Self {
             expanded,
+            response_domains: Ok(Vec::new()),
             contains_liveness,
             contains_temporal,
             contains_past_time,
@@ -149,6 +168,10 @@ impl CompiledTemporalFormula {
             spot,
             buchi,
         }
+    }
+
+    pub(super) fn response_domains(&self) -> Result<&[(String, IRExpr)], &str> {
+        self.response_domains.as_deref().map_err(String::as_str)
     }
 
     pub fn expanded(&self) -> &IRExpr {

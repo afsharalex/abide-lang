@@ -758,6 +758,13 @@ For fairness and return targets, `instance.operation` resolves the instance
 binding and `System::operation` resolves the declared system type. A qualified
 fairness target must belong to the verification scope.
 
+A named temporal predicate or proposition carries the same response helper
+obligations as its inline definition. The atomic explicit and process monitors
+check each such precondition in the state where they evaluate the response.
+When a symbolic liveness route cannot establish those obligations it reports
+the capability limit. A single assertion with several eventual responses and
+a partial helper requires a monitor for each response and is currently unsupported.
+
 A helper called by a claim keeps its `requires`: every call site the claim
 reaches is an obligation under its path condition (an `if` branch, the right
 side of `and`, `or` or `implies`), checked at every reached state before the

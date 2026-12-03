@@ -2866,3 +2866,37 @@ verify collision { assume { let Worker = Fast {}; stutter; fair* Worker::run; } 
         "{report}"
     );
 }
+
+#[test]
+fn temporal_definitions_preserve_response_call_domains_on_both_routes() {
+    for dormant in ["", "command dormant() when false { n' = 0; }"] {
+        let source = format!(
+            r"fn valid(x: int): int requires x == 0 {{ x }}
+fn total(x: int): int requires x >= 0 {{ x }}
+fn unavailable(): int requires false {{ 1 }}
+system Job {{
+ n: int = 0; command change() when n == 0 = {{ n' = 1; }} {dormant}
+}}
+pred reaches(x: int) = eventually (valid(x) == 1);
+prop finishes for Job = always ((n == 0) implies reaches(n));
+prop finishes_ok for Job = always ((n == 0) implies eventually (total(n) == 1));
+verify inline [depth: 5] {{ assume {{ let j = Job {{}}; stutter; fair Job::change; }} assert eventually (valid(n) == 1); }}
+verify zero [depth: 5] {{ assume {{ let j = Job {{}}; stutter; }} assert eventually unavailable() == 1; }}
+verify named [depth: 5] {{ assume {{ let j = Job {{}}; stutter; fair Job::change; }} assert finishes; }}
+verify good [depth: 5] {{ assume {{ let j = Job {{}}; stutter; fair Job::change; }} assert finishes_ok; }}"
+        );
+        for solver in ["z3", "cvc5"] {
+            let report = verify_exhaustive(&source, solver);
+            for (name, helper) in [
+                ("named", "valid"),
+                ("inline", "valid"),
+                ("zero", "unavailable"),
+            ] {
+                let found = result(&report, name);
+                assert_eq!(found["kind"], "unprovable", "{name}: {report}");
+                assert!(reason(found).contains(helper), "{name}: {found}");
+            }
+            assert_eq!(result(&report, "good")["kind"], "proved", "{report}");
+        }
+    }
+}

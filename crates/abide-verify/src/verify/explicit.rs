@@ -204,12 +204,25 @@ enum ExplicitEdge {
 
 #[derive(Clone)]
 struct ExplicitLivenessMonitor {
+    domains: Vec<(String, IRExpr)>,
     trigger: IRExpr,
     response: IRExpr,
     oneshot: bool,
     persistence: bool,
     initial_scope: bool,
     slot_binding: Option<(String, ExplicitSlotBinding)>,
+}
+
+#[derive(Debug)]
+enum MonitorError {
+    Evaluation,
+    OutsideDomain(String),
+}
+
+impl From<String> for MonitorError {
+    fn from(_: String) -> Self {
+        Self::Evaluation
+    }
 }
 
 /// One store bound used in an explicit-state exploration: `entity_type`
@@ -714,6 +727,9 @@ impl<'a> ExplicitModel<'a> {
                 }
                 for slot_binding in bindings {
                     monitors.push(ExplicitLivenessMonitor {
+                        domains: obligation.verify().compiled_asserts()[recipe.assert_index()]
+                            .response_domains()?
+                            .to_vec(),
                         trigger: trigger.clone(),
                         response: response.clone(),
                         oneshot: recipe.is_oneshot(),
@@ -1184,7 +1200,7 @@ impl<'a> ExplicitModel<'a> {
         &self,
         monitors: &[MonitorStatus],
         state: &ExplicitState,
-    ) -> Result<Vec<MonitorStatus>, String> {
+    ) -> Result<Vec<MonitorStatus>, MonitorError> {
         let mut out = Vec::with_capacity(monitors.len());
         for (status, monitor) in monitors.iter().zip(&self.liveness_monitors) {
             let mut slot_locals = HashMap::new();
@@ -1193,32 +1209,33 @@ impl<'a> ExplicitModel<'a> {
                 slot_locals.insert(var.clone(), *binding);
                 slot_active = state.entity_slots[binding.entity_index][binding.slot].active;
             }
+            if *status == MonitorStatus::Done {
+                out.push(MonitorStatus::Done);
+                continue;
+            }
             let (trigger, response) = if slot_active {
+                let value_locals = HashMap::new();
+                let ctx = ExplicitEvalCtx {
+                    state,
+                    current_system: None,
+                    system_fields: &self.system_field_indices,
+                    entity_specs: &self.entity_specs,
+                    store_ranges: &self.store_ranges,
+                    value_locals: &value_locals,
+                    slot_locals: &slot_locals,
+                };
+                let trigger = eval_bool_with_store_ranges(ctx, &monitor.trigger)?;
+                let used = monitor.oneshot || trigger || *status == MonitorStatus::Pending;
+                if used {
+                    for (helper, domain) in &monitor.domains {
+                        if !eval_bool_with_store_ranges(ctx, domain)? {
+                            return Err(MonitorError::OutsideDomain(helper.clone()));
+                        }
+                    }
+                }
                 (
-                    eval_bool_with_store_ranges(
-                        ExplicitEvalCtx {
-                            state,
-                            current_system: None,
-                            system_fields: &self.system_field_indices,
-                            entity_specs: &self.entity_specs,
-                            store_ranges: &self.store_ranges,
-                            value_locals: &HashMap::new(),
-                            slot_locals: &slot_locals,
-                        },
-                        &monitor.trigger,
-                    )?,
-                    eval_bool_with_store_ranges(
-                        ExplicitEvalCtx {
-                            state,
-                            current_system: None,
-                            system_fields: &self.system_field_indices,
-                            entity_specs: &self.entity_specs,
-                            store_ranges: &self.store_ranges,
-                            value_locals: &HashMap::new(),
-                            slot_locals: &slot_locals,
-                        },
-                        &monitor.response,
-                    )?,
+                    trigger,
+                    used && eval_bool_with_store_ranges(ctx, &monitor.response)?,
                 )
             } else {
                 (false, true)
@@ -2593,6 +2610,19 @@ pub(super) fn try_check_verify_block_explicit(
                 file: verify_block.file.clone(),
             });
         }
+        let next_monitors = match model.advance_monitors(&node.monitors, &node.state) {
+            Ok(next) => next,
+            Err(MonitorError::OutsideDomain(helper)) => {
+                return Some(VerificationResult::Unprovable {
+                    assumptions,
+                    name: verify_block.name.clone(),
+                    hint: format!("precondition of '{helper}' does not hold at a reached temporal response at depth {}", depths[index]),
+                    span: verify_block.span,
+                    file: verify_block.file.clone(),
+                });
+            }
+            Err(MonitorError::Evaluation) => return None,
+        };
         if limit_depth && depths[index] >= bounded_depth {
             // Check safety at the frontier, but do not require or explore a
             // successor beyond the requested transition horizon.
@@ -2640,11 +2670,6 @@ pub(super) fn try_check_verify_block_explicit(
                 file: verify_block.file.clone(),
             });
         }
-
-        let next_monitors = match model.advance_monitors(&node.monitors, &node.state) {
-            Ok(next) => next,
-            Err(_) => return None,
-        };
 
         let all_successors = if model.stutter {
             let mut out = step_successors;
@@ -9441,6 +9466,7 @@ mod tests {
     fn oneshot_monitor_completes_on_its_initial_response() {
         let mut model = simple_model(leaked_step("idle", vec![]));
         model.liveness_monitors.push(ExplicitLivenessMonitor {
+            domains: Vec::new(),
             trigger: bool_lit(true),
             response: bool_lit(true),
             oneshot: true,

@@ -316,3 +316,22 @@ verify returned [depth: 4] {{ assume {{ let j = Job {{}}; stutter; }} assert ret
         }
     }
 }
+
+#[test]
+fn atomic_explicit_monitor_checks_the_response_domain_before_a_verdict() {
+    let ir = lower_for_verification("fn valid(x: int): int requires x == 0 { x }
+system Job { n: int = 0; command step() when n == 0 = { n' = 1; } }
+verify v [depth: 4] { assume { let j = Job {}; fair Job::step; stutter; } assert eventually valid(n) == 1; }");
+    let result = explicit::try_check_verify_block_explicit(
+        &ir,
+        &VerifyContext::from_ir(&ir),
+        &defenv::DefEnv::from_ir(&ir),
+        &ir.verifies[0],
+        &VerifyConfig::default(),
+        None,
+    );
+    assert!(
+        matches!(&result, Some(VerificationResult::Unprovable { hint, .. }) if hint.contains("precondition of 'valid'")),
+        "{result:?}"
+    );
+}

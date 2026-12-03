@@ -4086,6 +4086,30 @@ fn check_verify_block_tiered(
         }
     }
 
+    // The symbolic liveness engines consume expanded formulas. Only fall
+    // through to them when doing so preserves every response call domain.
+    if let Some(spec) = &verify_spec {
+        for formula in spec.verify().compiled_asserts() {
+            let reason = match formula.response_domains() {
+                Err(reason) => reason.to_owned(),
+                Ok([(helper, _), ..]) => format!(
+                    "this liveness route cannot establish the response precondition of '{helper}'"
+                ),
+                Ok([]) => continue,
+            };
+            return VerificationResult::VerificationError {
+                name: effective_block.name.clone(),
+                category: VerificationErrorCategory::Unsupported,
+                phase: VerificationPhase::Verification,
+                backend: "temporal verification".into(),
+                reason,
+                completed_results: vec![],
+                span: effective_block.span,
+                file: effective_block.file.clone(),
+            };
+        }
+    }
+
     if effective_block.assumption_set.stutter && !has_liveness && !config.unbounded_only {
         let Some(relational_config) = clamp_config_to_deadline(config, deadline) else {
             return VerificationResult::Unprovable {

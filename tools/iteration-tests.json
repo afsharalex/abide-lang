@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "filter": "package(abide-core) | package(abide-syntax) | package(abide-sema) | package(abide-ir) | package(sequent-core) | test(verify::solver::) | test(verify::finite_bmc::engine::tests::) | test(verify::call_domains::tests::) | test(verify::collections::tests::) | test(backend_failures::) | test(revalidate_backend_failures) | test(shared_unsupported_ir_corpus) | test(verify::tests::fn_contract_) | test(verify::tests::verify_all_explicit_state_) | test(verify::smt::tests::) | test(verify::property::tests::) | test(verify::harness::tests::) | test(verify::recursive::tests::) | test(verify::scene::tests::) | package(abide) | package(abide-qa) | package(abide-witness) | test(verify::fn_verify::fn_contract_residual_mutation_tests::) | test(verify::tests::witness_replay::) | test(finite_route_rejects_process_and_caller_contract_ir_instead_of_proving_it) | test(relational_scene_cannot_accept_process_or_caller_contract_ir_as_atomic) | test(verify::fn_verify::exact_helper_tests::) | package(abide-native-lifecycle) | test(verify::computation::tests::) | test(explicit_flat_atomic_groups_read_one_prestate_and_reject_conflicts) | test(explicit_direct_atomic) | test(explicit_computations_keep) | test(atomic_body_without_postcondition) | test(verify::explicit::process::tests::) | test(verify::encode::operational_scope_tests::) | test(explicit_search_reports_reachable_postcondition_failures_instead_of_filtering) | test(verify::explicit::operation_result_tests::) | test(nested_system_writes) | test(caller_obligations) | test(valid_entity_caller_obligations) | test(two_state_postconditions) | test(postcondition_failures_are_faults) | test(process_postconditions_relate) | test(nested_postconditions_use) | test(verify::postconditions::) | test(explicit_search_checks_two_state) | test(withdrawal_contract_holds) | test(unstable_process_contract) | test(stable_process_contract_holds) | test(entity_process_contract_counterexamples) | test(inferred_footprints_cover) | test(frames_constrain_own) | test(verify::explicit::process::footprint::) | test(process_loop_) | test(a_process_loop_then_return) | test(early_returns_from_process_loops) | test(caller_contracts_are_detected_on_every_operation_kind) | test(verify::explicit::process::obligations::) | test(scenes_reach_contracts_only_through) | test(verify::explicit::process::verify::tests::) | test(attaching_a_source_keeps_the_assumptions) | test(verifier_lowering_code_documents_silent_fallback_patterns) | test(the_process_route_checks_declared_invariants)",
+  "filter": "package(abide-core) | package(abide-syntax) | package(abide-sema) | package(abide-ir) | package(sequent-core) | test(verify::solver::) | test(verify::finite_bmc::engine::tests::) | test(verify::call_domains::tests::) | test(verify::collections::tests::) | test(backend_failures::) | test(revalidate_backend_failures) | test(shared_unsupported_ir_corpus) | test(verify::tests::fn_contract_) | test(verify::tests::verify_all_explicit_state_) | test(verify::smt::tests::) | test(verify::property::tests::) | test(verify::harness::tests::) | test(verify::recursive::tests::) | test(verify::scene::tests::) | package(abide) | package(abide-qa) | package(abide-witness) | test(verify::fn_verify::fn_contract_residual_mutation_tests::) | test(verify::tests::witness_replay::) | test(finite_route_rejects_process_and_caller_contract_ir_instead_of_proving_it) | test(relational_scene_cannot_accept_process_or_caller_contract_ir_as_atomic) | test(verify::fn_verify::exact_helper_tests::) | package(abide-native-lifecycle) | test(verify::computation::tests::) | test(explicit_flat_atomic_groups_read_one_prestate_and_reject_conflicts) | test(explicit_direct_atomic) | test(explicit_computations_keep) | test(atomic_body_without_postcondition) | test(verify::explicit::process::tests::) | test(verify::encode::operational_scope_tests::) | test(explicit_search_reports_reachable_postcondition_failures_instead_of_filtering) | test(verify::explicit::operation_result_tests::) | test(nested_system_writes) | test(caller_obligations) | test(valid_entity_caller_obligations) | test(two_state_postconditions) | test(postcondition_failures_are_faults) | test(process_postconditions_relate) | test(nested_postconditions_use) | test(verify::postconditions::) | test(explicit_search_checks_two_state) | test(withdrawal_contract_holds) | test(unstable_process_contract) | test(stable_process_contract_holds) | test(entity_process_contract_counterexamples) | test(inferred_footprints_cover) | test(frames_constrain_own) | test(verify::explicit::process::footprint::) | test(process_loop_) | test(a_process_loop_then_return) | test(early_returns_from_process_loops) | test(caller_contracts_are_detected_on_every_operation_kind) | test(verify::explicit::process::obligations::) | test(scenes_reach_contracts_only_through) | test(verify::explicit::process::verify::tests::) | test(attaching_a_source_keeps_the_assumptions) | test(verifier_lowering_code_documents_silent_fallback_patterns) | test(the_process_route_checks_declared_invariants) | test(atomic_explicit_monitor_checks_the_response_domain_before_a_verdict)",
   "required": [
     {
       "binary": "abide-core",
@@ -1498,9 +1498,34 @@
       "purpose": "Refuse out-of-scope type-qualified fairness even with a colliding instance"
     },
     {
+      "binary": "abide::process_verification",
+      "name": "temporal_definitions_preserve_response_call_domains_on_both_routes",
+      "purpose": "Named and inline response domains agree for atomic and interleavable checks"
+    },
+    {
       "binary": "abide-sema",
       "name": "elab::resolve::tests::operation_qualifiers_never_switch_namespaces",
       "purpose": "Each explicit operation qualifier resolves only within its namespace"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::obligations::tests::named_responses_retain_the_instantiated_helper_obligation",
+      "purpose": "Preserve instantiated preconditions through predicate and proposition expansion"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::explicit_routing::atomic_explicit_monitor_checks_the_response_domain_before_a_verdict",
+      "purpose": "An atomic response cannot pass outside its helper domain"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::obligations::tests::multiple_responses_with_partial_helpers_need_separate_monitors",
+      "purpose": "Reject ambiguous response obligation association"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::obligations::tests::zero_argument_helpers_retain_their_response_preconditions",
+      "purpose": "Zero-argument functions retain their caller preconditions in response monitors"
     }
   ]
 }

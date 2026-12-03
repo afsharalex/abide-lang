@@ -450,9 +450,12 @@ pub(crate) fn check_verify_block(
                     "quantified and persistence (`eventually always`) liveness patterns are not yet supported on the process route".into(),
                 );
                 }
-                let obligations = match response_obligations(block, recipe.assert_index(), defs) {
-                    Ok(obligations) => obligations,
-                    Err(reason) => return unsupported(reason),
+                let obligations = match obligation.verify().compiled_asserts()
+                    [recipe.assert_index()]
+                .response_domains()
+                {
+                    Ok(obligations) => obligations.to_vec(),
+                    Err(reason) => return unsupported(reason.to_owned()),
                 };
                 monitors.push(LivenessMonitor {
                     trigger: recipe.trigger(&true_lit).clone(),
@@ -787,39 +790,6 @@ pub(crate) fn check_verify_block(
     }
 }
 
-/// The call-site obligations of the helpers the response of the liveness
-/// pattern in assertion `assert_index` calls, expanded to state predicates.
-/// The response is that assertion's one `eventually` body; obligations that
-/// cannot be attributed to a single response are rejected, never dropped.
-fn response_obligations(
-    block: &IRVerify,
-    assert_index: usize,
-    defs: &defenv::DefEnv,
-) -> Result<Vec<(String, IRExpr)>, String> {
-    let Some(assertion) = block.asserts.get(assert_index) else {
-        return Err("a liveness pattern names a missing assertion".into());
-    };
-    let bodies = super::obligations::eventually_bodies(assertion);
-    let mut found = Vec::new();
-    for body in &bodies {
-        found.extend(super::obligations::property_call_obligations(
-            std::slice::from_ref(*body),
-            defs,
-        )?);
-    }
-    if bodies.len() != 1 && !found.is_empty() {
-        return Err(format!(
-            "the claim calls `{}`, which has a precondition, in a liveness pattern whose response is not a single `eventually`; its call-site obligation cannot be checked",
-            found[0].helper
-        ));
-    }
-    Ok(found
-        .into_iter()
-        .map(|o| (o.helper, crate::verify::expand_through_defs(&o.expr, defs)))
-        .collect())
-}
-
-/// An internal inconsistency of the process route, reported as such.
 fn internal(name: &str, block: &IRVerify, reason: String) -> VerificationResult {
     VerificationResult::VerificationError {
         name: name.to_owned(),
