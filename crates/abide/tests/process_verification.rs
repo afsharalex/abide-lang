@@ -1524,3 +1524,73 @@ fn scenes_route_by_their_reachable_operations() {
         );
     }
 }
+
+// ── abide-69cg.7.6: failures report the effective scope ──
+
+fn human(source: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bank.ab");
+    std::fs::write(&path, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("verify")
+        .arg(&path)
+        .args(["--solver", "z3", "--timeout", "15"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+#[test]
+fn process_faults_report_the_effective_stutter_policy_and_scope() {
+    let source = |policy: &str| {
+        format!(
+            "system Job {{ flag: bool = false; command run() requires false {{ flag' = true; }} }}\n\
+             verify safe_state [depth: 4] {{ assume {{ let j = Job {{}}; {policy}; }} assert always (flag == false); }}\n"
+        )
+    };
+    for (policy, idle) in [("no stutter", false), ("stutter", true)] {
+        let report = verify(&source(policy), "z3");
+        let fault = result(&report, "safe_state");
+        // The cause and operation stay identifiable.
+        assert_eq!(fault["kind"], "unprovable", "{policy}: {report}");
+        let hint = reason(fault);
+        assert!(
+            hint.contains("precondition failed: Job::run"),
+            "{policy}: {report}"
+        );
+        assert_eq!(
+            hint.contains("idle steps permitted"),
+            idle,
+            "{policy}: {report}"
+        );
+        assert_eq!(hint.contains("no idle steps"), !idle, "{policy}: {report}");
+        // Structured: the process scope and the stutter policy.
+        let assumptions = fault["assumptions"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{policy}: {report}"));
+        let scope = assumptions
+            .iter()
+            .find(|a| a["kind"] == "process_scope")
+            .unwrap_or_else(|| panic!("{policy}: {report}"));
+        assert_eq!(scope["transition_depth"], 4, "{policy}: {report}");
+        assert_eq!(
+            assumptions.iter().any(|a| a["kind"] == "stutter"),
+            idle,
+            "{policy}: {report}"
+        );
+        // Human-readable output says the same.
+        let text = human(&source(policy));
+        assert!(text.contains("Job::run"), "{policy}: {text}");
+        assert_eq!(
+            text.contains("idle steps permitted"),
+            idle,
+            "{policy}: {text}"
+        );
+        assert_eq!(text.contains("no idle steps"), !idle, "{policy}: {text}");
+    }
+}

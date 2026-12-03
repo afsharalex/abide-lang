@@ -453,6 +453,7 @@ fn materialize_relational_verify_outcome(
             file: None,
         },
         relational::RelationalVerifyOutcome::Unknown { hint } => VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: verify_block.name.clone(),
             hint,
             span: if verify_block.asserts.len() == 1 {
@@ -743,6 +744,10 @@ pub enum VerificationResult {
     Unprovable {
         name: String,
         hint: String,
+        /// The scope and assumptions of the check that failed, when the
+        /// route states them (empty otherwise).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        assumptions: Vec<TrustedAssumption>,
         span: Option<crate::span::Span>,
         file: Option<String>,
     },
@@ -954,11 +959,13 @@ impl VerificationResult {
             Self::Unprovable {
                 name,
                 hint,
+                assumptions,
                 span,
                 file,
             } => Self::Unprovable {
                 name,
                 hint,
+                assumptions,
                 span: span.or(block_span),
                 file: file.or(block_file),
             },
@@ -1235,6 +1242,7 @@ impl VerificationResult {
                 hint,
                 span,
                 file,
+                ..
             } if name.starts_with("fn_") => {
                 let function_name = name.strip_prefix("fn_").unwrap_or(name);
                 let (code, message) = classify_function_unprovable(function_name, hint);
@@ -1323,12 +1331,12 @@ impl VerificationResult {
             | Self::Checked { assumptions, .. }
             | Self::Counterexample { assumptions, .. }
             | Self::LivenessViolation { assumptions, .. }
-            | Self::Deadlock { assumptions, .. } => assumptions,
+            | Self::Deadlock { assumptions, .. }
+            | Self::Unprovable { assumptions, .. } => assumptions,
             Self::ScenePass { .. }
             | Self::SceneFail { .. }
             | Self::SceneUnknown { .. }
             | Self::VerificationError { .. }
-            | Self::Unprovable { .. }
             | Self::FnContractProved { .. }
             | Self::FnContractAdmitted { .. }
             | Self::FnContractFailed { .. } => &[],
@@ -1878,6 +1886,7 @@ fn selected_target_error(ir: &IRProgram, config: &VerifyConfig) -> Option<Verifi
     match matches.as_slice() {
         [entry] if entry.kind == VerifyTargetKind::Prop && config.no_prop_verify => {
             Some(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: selector.to_string(),
                 hint: "selected target is disabled by --no-prop-verify".to_owned(),
                 span: None,
@@ -1886,6 +1895,7 @@ fn selected_target_error(ir: &IRProgram, config: &VerifyConfig) -> Option<Verifi
         }
         [entry] if entry.kind == VerifyTargetKind::Fn && config.no_fn_verify => {
             Some(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: selector.to_string(),
                 hint: "selected target is disabled by --no-fn-verify".to_owned(),
                 span: None,
@@ -1894,6 +1904,7 @@ fn selected_target_error(ir: &IRProgram, config: &VerifyConfig) -> Option<Verifi
         }
         [_] => None,
         [] => Some(VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: selector.to_string(),
             hint: format!(
                 "unknown verification target `{selector}`; available targets: {}",
@@ -1903,6 +1914,7 @@ fn selected_target_error(ir: &IRProgram, config: &VerifyConfig) -> Option<Verifi
             file: None,
         }),
         _ if selector.kind.is_none() => Some(VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: selector.to_string(),
             hint: format!(
                 "verification target `{}` is ambiguous; use one of: {}",
@@ -2004,6 +2016,7 @@ pub fn reconcile_solver_results(
 ) -> Vec<VerificationResult> {
     if left.len() != right.len() {
         return vec![VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: "solver_backend_comparison".to_owned(),
             hint: format!(
                 "solver result count mismatch: {} produced {}, {} produced {}",
@@ -2024,6 +2037,7 @@ pub fn reconcile_solver_results(
                 lhs
             } else {
                 VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
                     name: result_name(&lhs).to_owned(),
                     hint: format!(
                         "solver disagreement: {} reported `{}`, {} reported `{}`",
@@ -2050,6 +2064,7 @@ fn auto_solver_for_scene() -> SolverFamily {
 
 fn unavailable_solver_result(name: &str, hint: String) -> VerificationResult {
     VerificationResult::Unprovable {
+        assumptions: Vec::new(),
         name: name.to_owned(),
         hint,
         span: None,
@@ -2356,6 +2371,7 @@ fn verify_all_inner(
         .and_then(|()| postconditions::validate(ir))
     {
         let result = VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: "operation capabilities".to_owned(),
             hint,
             span: None,
@@ -2514,6 +2530,7 @@ fn verify_all_inner(
                 Ok(results) => results,
                 Err(payload) => {
                     return vec![VerificationResult::Unprovable {
+                        assumptions: Vec::new(),
                         name: "verification".to_owned(),
                         hint: internal_verifier_hint(
                             "running z3 verification thread",
@@ -2528,6 +2545,7 @@ fn verify_all_inner(
                 Ok(results) => results,
                 Err(payload) => {
                     return vec![VerificationResult::Unprovable {
+                        assumptions: Vec::new(),
                         name: "verification".to_owned(),
                         hint: internal_verifier_hint(
                             "running cvc5 verification thread",
@@ -2594,6 +2612,7 @@ pub fn verify_function_contracts_only(
                     return vec![match solver::pending_error() {
                         Some(error) => backend_failure_result("verification_context", &error),
                         None => VerificationResult::Unprovable {
+                            assumptions: Vec::new(),
                             name: "verification_context".into(),
                             hint: reason,
                             span: None,
@@ -2607,6 +2626,7 @@ pub fn verify_function_contracts_only(
     })) {
         Ok(results) => results,
         Err(payload) => vec![VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: "fn_verification".to_owned(),
             hint: internal_verifier_hint(
                 &format!(
@@ -2657,6 +2677,7 @@ pub fn verify_proof_obligations_only(
                     return vec![match solver::pending_error() {
                         Some(error) => backend_failure_result("verification_context", &error),
                         None => VerificationResult::Unprovable {
+                            assumptions: Vec::new(),
                             name: "verification_context".into(),
                             hint: reason,
                             span: None,
@@ -2671,6 +2692,7 @@ pub fn verify_proof_obligations_only(
     })) {
         Ok(results) => results,
         Err(payload) => vec![VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: "proof_verification".to_owned(),
             hint: internal_verifier_hint(
                 &format!(
@@ -2706,6 +2728,7 @@ fn verify_all_single(
         Ok(results) => results,
         Err(payload) => {
             let result = VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: "verification".to_owned(),
                 hint: internal_verifier_hint(
                     &format!("running {} backend", solver_label(solver_family)),
@@ -2852,6 +2875,7 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
         }
         let Some(effective_config) = clamp_config_to_deadline(self.config, self.deadline) else {
             self.push_result(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: name.to_owned(),
                 hint: verification_timeout_hint(self.config),
                 span,
@@ -2921,6 +2945,7 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
         let Some(effective_config) = clamp_config_to_deadline(self.config, self.deadline) else {
             if selected {
                 self.push_result(VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
                     name: name.to_owned(),
                     hint: verification_timeout_hint(self.config),
                     span,
@@ -3258,6 +3283,7 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
         if func.ty != IRType::Bool {
             return Some(
                 VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
                     name: result_name.to_owned(),
                     hint: format!(
                         "internal error: prop `{}` has non-Bool return type {:?}",
@@ -3343,6 +3369,7 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
     ) {
         if let Some(violation) = check_prop_precondition_obligations() {
             self.push_result(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: name.to_owned(),
                 hint: violation,
                 span,
@@ -3460,6 +3487,7 @@ fn check_for_deadlock(
         }
     } else {
         return Some(VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: verify_block.name.clone(),
             hint: verification_timeout_hint(config),
             span: verify_block.span,
@@ -3927,6 +3955,7 @@ fn check_verify_block_tiered(
                     }
                 }
                 Err(hint) => VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
                     name: effective_block.name.clone(),
                     hint,
                     span: effective_block.span,
@@ -3975,6 +4004,7 @@ fn check_verify_block_tiered(
     if cvc5_sygus_exclusive_proof_search {
         let Some(sygus_config) = clamp_config_to_deadline(config, deadline) else {
             return VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: effective_block.name.clone(),
                 hint: verification_timeout_hint(config),
                 span: effective_block.span,
@@ -4019,6 +4049,7 @@ fn check_verify_block_tiered(
     if effective_block.assumption_set.stutter && !has_liveness && !config.unbounded_only {
         let Some(relational_config) = clamp_config_to_deadline(config, deadline) else {
             return VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: effective_block.name.clone(),
                 hint: verification_timeout_hint(config),
                 span: effective_block.span,
@@ -4093,6 +4124,7 @@ fn check_verify_block_tiered(
     {
         let Some(induction_config) = clamp_config_to_deadline(config, deadline) else {
             return VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: effective_block.name.clone(),
                 hint: verification_timeout_hint(config),
                 span: effective_block.span,
@@ -4112,6 +4144,7 @@ fn check_verify_block_tiered(
     if !config.bounded_only && !config.no_ic3 && !has_liveness {
         let Some(ic3_config) = clamp_config_to_deadline(config, deadline) else {
             return VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: effective_block.name.clone(),
                 hint: verification_timeout_hint(config),
                 span: effective_block.span,
@@ -4135,6 +4168,7 @@ fn check_verify_block_tiered(
     {
         let Some(sygus_config) = clamp_config_to_deadline(config, deadline) else {
             return VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: effective_block.name.clone(),
                 hint: verification_timeout_hint(config),
                 span: effective_block.span,
@@ -4167,6 +4201,7 @@ fn check_verify_block_tiered(
             crate::messages::TIERED_BOTH_FAILED.to_owned()
         };
         return VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: effective_block.name.clone(),
             hint: format!("{techniques}, and --unbounded-only was specified"),
             span: None,
@@ -4188,6 +4223,7 @@ fn check_verify_block_tiered(
         // fairness assumptions are present.
         let Some(bmc_config) = clamp_config_to_deadline(config, deadline) else {
             return VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: effective_block.name.clone(),
                 hint: verification_timeout_hint(config),
                 span: effective_block.span,
@@ -4203,6 +4239,7 @@ fn check_verify_block_tiered(
                 if has_fair_events && !config.bounded_only {
                     let Some(reduction_config) = clamp_config_to_deadline(config, deadline) else {
                         return VerificationResult::Unprovable {
+                            assumptions: Vec::new(),
                             name: effective_block.name.clone(),
                             hint: verification_timeout_hint(config),
                             span: effective_block.span,
@@ -4233,6 +4270,7 @@ fn check_verify_block_tiered(
 
     let Some(bmc_config) = clamp_config_to_deadline(config, deadline) else {
         return VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: effective_block.name.clone(),
             hint: verification_timeout_hint(config),
             span: effective_block.span,
@@ -4280,6 +4318,7 @@ fn check_static_verify_assertions(
     for assertion in &verify_block.asserts {
         let Ok(encoded) = encode_pure_expr(assertion, &env, vctx, defs) else {
             return VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: verify_block.name.clone(),
                 hint: "verify block did not produce a transition-system obligation".to_owned(),
                 span: verify_block.span,
@@ -4288,6 +4327,7 @@ fn check_static_verify_assertions(
         };
         let Ok(prop) = encoded.to_bool() else {
             return VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: verify_block.name.clone(),
                 hint: "static verify assertion did not encode as a boolean".to_owned(),
                 span: expr_span(assertion),
@@ -4321,6 +4361,7 @@ fn check_static_verify_assertions(
         },
         SatResult::Error(error) => backend_failure_result(&verify_block.name, &error),
         SatResult::Unknown(reason) => VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: verify_block.name.clone(),
             hint: format!("static verify assertion check was inconclusive: {reason}"),
             span: verify_block.span,
@@ -4462,6 +4503,7 @@ fn try_cvc5_sygus_on_verify(
         transition::TransitionResult::Violated(_) => None,
         transition::TransitionResult::Unknown(hint) if config.unbounded_only => {
             Some(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: verify_block.name.clone(),
                 hint: format!("cvc5 SyGuS opt-in could not prove this verify block: {hint}"),
                 span: verify_block.span,
@@ -5722,6 +5764,7 @@ fn bmc_unknown_result(
     };
 
     VerificationResult::Unprovable {
+        assumptions: Vec::new(),
         name: verify_block.name.clone(),
         hint,
         span: None,
@@ -6218,6 +6261,7 @@ fn verify_unprovable(
     span: Option<crate::span::Span>,
 ) -> VerificationResult {
     VerificationResult::Unprovable {
+        assumptions: Vec::new(),
         name: verify_block.name.clone(),
         hint,
         span,

@@ -2498,6 +2498,7 @@ pub(super) fn try_check_verify_block_explicit(
         Ok(None) => return None,
         Err(err) if err.contains("unsupported explicit-state finite enum payload expression") => {
             return Some(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: verify_block.name.clone(),
                 hint: err,
                 span: verify_block.span,
@@ -2537,6 +2538,7 @@ pub(super) fn try_check_verify_block_explicit(
     while let Some(index) = queue.pop_front() {
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Some(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: verify_block.name.clone(),
                 hint: verification_timeout_hint(config),
                 span: verify_block.span,
@@ -2601,6 +2603,7 @@ pub(super) fn try_check_verify_block_explicit(
             Ok(successors) => successors,
             Err(error) if error.starts_with(crate::messages::OPERATION_POSTCONDITION_FAILED) => {
                 return Some(VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
                     name: verify_block.name.clone(),
                     hint: format!(
                         "{error} on a transition from a reachable state at depth {}; \
@@ -2685,6 +2688,7 @@ pub(super) fn try_check_verify_block_explicit(
         Ok(None) => {}
         Err(err) => {
             return Some(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: verify_block.name.clone(),
                 hint: format!("explicit-state liveness search failed: {err}"),
                 span: verify_block.span,

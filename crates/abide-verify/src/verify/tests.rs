@@ -21406,6 +21406,7 @@ fn function_result_diagnostics_classify_unprovable_obligations() {
         ),
     ] {
         let diagnostic = VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: "fn_bad".to_owned(),
             hint: hint.to_owned(),
             span,
@@ -33827,4 +33828,18 @@ scene applied { given { store cells: Cell[1]; let s = Cells { cells: cells }; } 
     assert!(scene_reaches_operation_contracts(&ir, scene("applied")));
     // `Other::unrelated` states a contract but `idle` never reaches it.
     assert!(!scene_reaches_operation_contracts(&ir, scene("plain")));
+}
+
+#[test]
+fn attaching_a_source_keeps_the_assumptions_of_an_unprovable_result() {
+    let scope = TrustedAssumption::Stutter;
+    let result = VerificationResult::Unprovable {
+        name: "check".into(),
+        hint: "a fault".into(),
+        assumptions: vec![scope.clone()],
+        span: None,
+        file: None,
+    }
+    .with_source(None, Some("spec.ab".into()));
+    assert_eq!(result.assumptions(), [scope]);
 }

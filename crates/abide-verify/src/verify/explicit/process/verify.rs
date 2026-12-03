@@ -92,6 +92,20 @@ fn describe_roots(roots: &[ProcessRoot]) -> String {
     names.join(", ")
 }
 
+/// The scope every result of a verify block states, derived from the
+/// effective configuration (`no_idle`: the check opted out of stuttering).
+fn describe_scope(depth: usize, slots: usize, roots: &[ProcessRoot], no_idle: bool) -> String {
+    format!(
+        "transition depth {depth} (admission, each statement boundary and completion count), live roots ≤ {depth}, call depth ≤ {depth}, entity slots {slots}, roots {}, {}",
+        describe_roots(roots),
+        if no_idle {
+            "no idle steps (deadlock-sensitive)"
+        } else {
+            "idle steps permitted"
+        }
+    )
+}
+
 fn describe_limits(limits: &BTreeSet<ProcessScopeLimit>) -> String {
     if limits.is_empty() {
         String::new()
@@ -359,10 +373,7 @@ pub(crate) fn check_verify_block(
     });
     let deadlock = !system.assumptions().stutter();
     let replay_roots = roots.clone();
-    let scope = format!(
-        "transition depth {depth} (admission, each statement boundary and completion count), live roots ≤ {depth}, call depth ≤ {depth}, entity slots {slots}, roots {}, idle steps permitted",
-        describe_roots(&roots)
-    );
+    let scope = describe_scope(depth, slots, &roots, deadlock);
     let fairness = match process_fairness(ir, &block.assumption_set) {
         Ok(fairness) => fairness,
         Err(reason) => return unsupported(reason),
@@ -380,9 +391,12 @@ pub(crate) fn check_verify_block(
         defs,
         block,
         &call_obligations,
-        &roots,
-        &process_config,
-        &scope,
+        &ClaimScope {
+            roots: &roots,
+            config: &process_config,
+            text: &scope,
+            assumptions: &assumptions,
+        },
     ) {
         return result;
     }
@@ -516,6 +530,7 @@ pub(crate) fn check_verify_block(
                 }
             }
             Ok(ProcessLivenessOutcome::Fault { schedule, error }) => VerificationResult::Unprovable {
+                assumptions,
                 name: name.to_owned(),
                 hint: format!(
                     "{} after {} process boundaries ({scope}); the contract is violated on a legal schedule and the schedule is not discarded",
@@ -527,6 +542,7 @@ pub(crate) fn check_verify_block(
             },
             Ok(ProcessLivenessOutcome::Incomplete { configurations }) => {
                 VerificationResult::Unprovable {
+                assumptions,
                     name: name.to_owned(),
                     hint: format!(
                         "a decision has more than {MAX_ALTERNATIVES} alternatives; the liveness search makes no claim ({configurations} configurations, {scope})"
@@ -629,6 +645,7 @@ pub(crate) fn check_verify_block(
             assumptions,
         ),
         Ok(ProcessSafetyOutcome::Fault { schedule, error }) => VerificationResult::Unprovable {
+            assumptions,
             name: name.to_owned(),
             hint: format!(
                 "{} after {} process boundaries ({scope}); the contract is violated on a legal schedule and the schedule is not discarded",
@@ -643,6 +660,7 @@ pub(crate) fn check_verify_block(
             unexplored,
             scope_limits,
         }) => VerificationResult::Unprovable {
+            assumptions,
             name: name.to_owned(),
             hint: format!(
                 "a decision reached after {} boundaries has more than {MAX_ALTERNATIVES} alternatives; the process search makes no claim ({configurations} configurations, {scope}{})",
@@ -697,15 +715,27 @@ pub(crate) fn check_verify_block(
 /// obligation fails. `None` when every obligation holds wherever the search
 /// reached (the claim is then checked as usual); otherwise the result naming
 /// the helper, after independently replaying the schedule.
+/// The scope a verify block is checked in, as its results state it.
+struct ClaimScope<'a> {
+    roots: &'a [ProcessRoot],
+    config: &'a ProcessExecutionConfig,
+    text: &'a str,
+    assumptions: &'a [TrustedAssumption],
+}
+
 fn check_call_obligations(
     ir: &IRProgram,
     defs: &defenv::DefEnv,
     block: &IRVerify,
     obligations: &[super::obligations::CallObligation],
-    roots: &[ProcessRoot],
-    process_config: &ProcessExecutionConfig,
-    scope: &str,
+    claim: &ClaimScope<'_>,
 ) -> Option<VerificationResult> {
+    let ClaimScope {
+        roots,
+        config: process_config,
+        text: scope,
+        assumptions,
+    } = *claim;
     if obligations.is_empty() {
         return None;
     }
@@ -747,6 +777,7 @@ fn check_call_obligations(
         match replay_with_properties(ir, &schedule, process_config, std::slice::from_ref(expr)) {
             Ok((actual, false)) if same_process_trace(&trace, &actual).is_ok() => {
                 return Some(VerificationResult::Unprovable {
+                    assumptions: assumptions.to_vec(),
                     name: name.to_owned(),
                     hint: format!(
                         "precondition of '{}' does not hold at a call site in the property: reached after {} process boundaries and replayed through the process interpreter (both solver selections use it) ({scope}); the claim is not evaluated outside the helper's domain",
@@ -1172,5 +1203,29 @@ pub(crate) fn check_scene(ir: &IRProgram, scene: &IRScene) -> VerificationResult
             span: scene.span,
             file: scene.file.clone(),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_scope_states_the_effective_stutter_policy() {
+        let roots = [ProcessRoot {
+            system: "Job".into(),
+            command: "run".into(),
+            args: vec![],
+        }];
+        let idle = describe_scope(4, 1, &roots, false);
+        assert!(idle.contains("idle steps permitted"), "{idle}");
+        assert!(!idle.contains("no idle steps"), "{idle}");
+        let strict = describe_scope(4, 1, &roots, true);
+        assert!(strict.contains("no idle steps"), "{strict}");
+        assert!(!strict.contains("idle steps permitted"), "{strict}");
+        assert!(
+            strict.contains("transition depth 4") && strict.contains("Job::run"),
+            "{strict}"
+        );
     }
 }

@@ -274,6 +274,7 @@ pub(super) fn verify_fn_contracts(
         Ok(ordered) => ordered,
         Err(hint) => {
             emit(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: "fn_dependencies".to_owned(),
                 hint,
                 span: None,
@@ -288,6 +289,7 @@ pub(super) fn verify_fn_contracts(
         }
         if matches!(remaining_budget_ms(deadline), Some(0)) {
             emit(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: format!("fn_{}", func.name),
                 hint: verification_timeout_hint(config),
                 span: func.span,
@@ -342,6 +344,7 @@ pub(super) fn verify_fn_contracts(
 
         if recursive && !func.decreases.as_ref().is_some_and(|dec| !dec.star) {
             emit(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: format!("fn_{}", func.name),
                 hint: "recursive induction requires a proved termination measure".to_owned(),
                 span: func.span,
@@ -376,6 +379,7 @@ pub(super) fn verify_fn_contracts(
                 if let Err(err) = term_result {
                     let (hint, obligation_span) = err.into_message_and_span();
                     emit(VerificationResult::Unprovable {
+                        assumptions: Vec::new(),
                         name: format!("fn_{}", func.name),
                         hint,
                         span: obligation_span.or(func.span),
@@ -416,6 +420,7 @@ pub(super) fn verify_fn_contracts(
         if recursive && result.is_ok() && !has_assume {
             if let Err(reason) = super::recursive::register(func, defs) {
                 emit(VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
                     name: func.name.clone(),
                     hint: reason,
                     span: func.span,
@@ -429,6 +434,7 @@ pub(super) fn verify_fn_contracts(
                     strengthened.ensures.push(summary);
                     if let Err(reason) = super::recursive::register(&strengthened, defs) {
                         emit(VerificationResult::Unprovable {
+                            assumptions: Vec::new(),
                             name: func.name.clone(),
                             hint: reason,
                             span: func.span,
@@ -492,6 +498,7 @@ pub(super) fn verify_fn_contracts(
             Err(err) => {
                 let (hint, obligation_span) = err.into_message_and_span();
                 VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
                     name: format!("fn_{}", func.name),
                     hint,
                     span: obligation_span.or(func.span),

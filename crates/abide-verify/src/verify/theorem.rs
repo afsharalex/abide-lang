@@ -283,6 +283,7 @@ fn theorem_reachable_div_by_zero(
         DivWellDefinedness::Inconclusive => crate::messages::DIVISION_WELL_DEFINEDNESS_INCONCLUSIVE,
     };
     Some(VerificationResult::Unprovable {
+        assumptions: Vec::new(),
         name: theorem.name.clone(),
         hint: hint.to_owned(),
         span: theorem.span,
@@ -344,6 +345,7 @@ pub(super) fn check_theorem_block(
         let safety = super::transition::TransitionSafetySpec::for_theorem(ir, vctx, theorem, defs);
         if safety.is_none() && operation_contracts {
             return VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: theorem.name.clone(),
                 hint: "operation caller contracts could not be checked for this theorem scope"
                     .to_owned(),
@@ -359,6 +361,7 @@ pub(super) fn check_theorem_block(
             };
             if let Some(hint) = hint {
                 return VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
                     name: theorem.name.clone(),
                     hint,
                     span: theorem.span,
@@ -377,6 +380,7 @@ pub(super) fn check_theorem_block(
     // ── bounded-only: theorems cannot be proved by BMC ────────────
     if config.bounded_only {
         return VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: theorem.name.clone(),
             hint: "--bounded-only was specified — theorems require unbounded proof \
                    (induction or IC3), not bounded model checking"
@@ -509,6 +513,7 @@ fn theorem_initial_state_falsification(
             Ok(prop) => prop,
             Err(msg) => {
                 return Some(VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
                     name: theorem.name.clone(),
                     hint: format!("initial theorem property encoding error: {msg}"),
                     span: theorem.span,
@@ -525,6 +530,7 @@ fn theorem_initial_state_falsification(
     solver.assert(smt::bool_or(&refs));
     match solver.check() {
         SatResult::Sat => Some(VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: theorem.name.clone(),
             hint: crate::messages::THEOREM_BASE_FAILED.to_owned(),
             span: theorem.span,
@@ -533,6 +539,7 @@ fn theorem_initial_state_falsification(
         SatResult::Unsat => None,
         SatResult::Error(error) => Some(super::backend_failure_result(&theorem.name, &error)),
         SatResult::Unknown(_) => Some(VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: theorem.name.clone(),
             hint: crate::messages::THEOREM_BASE_UNKNOWN.to_owned(),
             span: theorem.span,
@@ -555,6 +562,7 @@ fn admit_theorem_by_external_artifact(
         ),
         Err(err) => {
             return Some(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: theorem.name.clone(),
                 hint: err,
                 span: theorem.span,
@@ -602,6 +610,7 @@ fn theorem_scope(
 
     if scope_parts.slots_per_entity.is_empty() {
         return Err(Box::new(VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: theorem.name.clone(),
             hint: crate::messages::VERIFY_EMPTY_SCOPE.to_owned(),
             span: None,
@@ -611,6 +620,7 @@ fn theorem_scope(
     for entity_name in scope_parts.required_slots.keys() {
         if !scope_parts.slots_per_entity.contains_key(entity_name) {
             return Err(Box::new(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: theorem.name.clone(),
                 hint: format!(
                     "theorem quantifies over entity {entity_name} which is not in scope \
@@ -717,6 +727,7 @@ fn validate_theorem_temporal_forms(
         let compiled = CompiledTemporalFormula::from_expr(show_expr, defs);
         if compiled.contains_past_time() {
             return Some(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: theorem.name.clone(),
                 hint: format!(
                     "{}\n\t{}",
@@ -732,6 +743,7 @@ fn validate_theorem_temporal_forms(
         let compiled = CompiledTemporalFormula::from_expr(inv_expr, defs);
         if compiled.contains_past_time() {
             return Some(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: theorem.name.clone(),
                 hint: format!(
                     "{}: merged invariant contains a past-time operator\n\t{}",
@@ -790,6 +802,7 @@ fn handle_theorem_liveness(
     let config = VerifyConfig::default();
     try_liveness_reduction(ir, vctx, defs, &virtual_verify, &config).or_else(|| {
         Some(VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: theorem.name.clone(),
             hint: crate::messages::LIVENESS_REDUCTION_FAILED.to_owned(),
             span: None,
@@ -809,6 +822,7 @@ fn validate_theorem_supported_forms(
         let expanded = expand_through_defs(show_expr, defs);
         if let Some(kind) = find_unsupported_scene_expr(&strip_assert_assume(&expanded)) {
             return Some(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: theorem.name.clone(),
                 hint: format!("unsupported expression kind in theorem show: {kind}"),
                 span: expr_span(theorem.shows.get(i).unwrap_or(show_expr)),
@@ -820,6 +834,7 @@ fn validate_theorem_supported_forms(
         let expanded = expand_through_defs(inv_expr, defs);
         if let Some(kind) = find_unsupported_scene_expr(&strip_assert_assume(&expanded)) {
             return Some(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: theorem.name.clone(),
                 hint: format!("unsupported expression kind in theorem invariant: {kind}"),
                 span: expr_span(inv_expr),
@@ -839,6 +854,7 @@ fn validate_theorem_transition_forms(
         for trans in &entity.transitions {
             if let Some(kind) = find_unsupported_scene_expr(&trans.guard) {
                 return Some(VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
                     name: theorem.name.clone(),
                     hint: format!(
                         "unsupported expression in {}.{} guard: {kind}",
@@ -851,6 +867,7 @@ fn validate_theorem_transition_forms(
             for upd in &trans.updates {
                 if let Some(kind) = find_unsupported_scene_expr(&upd.value) {
                     return Some(VerificationResult::Unprovable {
+                        assumptions: Vec::new(),
                         name: theorem.name.clone(),
                         hint: format!(
                             "unsupported expression in {}.{} update of {}: {kind}",
@@ -867,6 +884,7 @@ fn validate_theorem_transition_forms(
         for event in &sys.actions {
             if let Some(kind) = find_unsupported_scene_expr(&event.guard) {
                 return Some(VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
                     name: theorem.name.clone(),
                     hint: format!(
                         "unsupported expression in {}.{} event guard: {kind}",
@@ -878,6 +896,7 @@ fn validate_theorem_transition_forms(
             }
             if let Some(kind) = find_unsupported_in_actions(&event.body) {
                 return Some(VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
                     name: theorem.name.clone(),
                     hint: format!(
                         "unsupported expression in {}.{} event body: {kind}",
@@ -908,6 +927,7 @@ fn encode_theorem_lemma_assumptions(
                 Ok(b) => lemma_bools.push(b),
                 Err(e) => {
                     return Err(Box::new(VerificationResult::Unprovable {
+                        assumptions: Vec::new(),
                         name: theorem.name.clone(),
                         hint: format!("failed to encode lemma `{lemma_name}`: {e}"),
                         span: theorem.span,
@@ -917,6 +937,7 @@ fn encode_theorem_lemma_assumptions(
             },
             None => {
                 return Err(Box::new(VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
                     name: theorem.name.clone(),
                     hint: format!(
                         "lemma `{lemma_name}` referenced by `by` was not proved \
@@ -974,6 +995,7 @@ fn prove_invariant_base(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationRes
     match solver.check() {
         SatResult::Unsat => None,
         SatResult::Sat => Some(VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: ctx.theorem.name.clone(),
             hint: "invariant does not hold at initial state — \
                    check that invariants are valid for the empty/initial configuration"
@@ -983,6 +1005,7 @@ fn prove_invariant_base(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationRes
         }),
         SatResult::Error(error) => Some(super::backend_failure_result(&ctx.theorem.name, &error)),
         SatResult::Unknown(_) => Some(VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: ctx.theorem.name.clone(),
             hint: crate::messages::THEOREM_INV_BASE_UNKNOWN.to_owned(),
             span: None,
@@ -1025,6 +1048,7 @@ fn prove_invariant_step(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationRes
     match solver.check() {
         SatResult::Unsat => None,
         SatResult::Sat => Some(VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: ctx.theorem.name.clone(),
             hint: "invariant is not preserved by transitions — \
                    the invariant itself is not inductive"
@@ -1034,6 +1058,7 @@ fn prove_invariant_step(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationRes
         }),
         SatResult::Error(error) => Some(super::backend_failure_result(&ctx.theorem.name, &error)),
         SatResult::Unknown(_) => Some(VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: ctx.theorem.name.clone(),
             hint: crate::messages::THEOREM_INV_STEP_UNKNOWN.to_owned(),
             span: None,
@@ -1075,6 +1100,7 @@ fn prove_theorem_base(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationResul
     match solver.check() {
         SatResult::Unsat => None,
         SatResult::Sat => Some(VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: ctx.theorem.name.clone(),
             hint: crate::messages::THEOREM_BASE_FAILED.to_owned(),
             span: None,
@@ -1082,6 +1108,7 @@ fn prove_theorem_base(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationResul
         }),
         SatResult::Error(error) => Some(super::backend_failure_result(&ctx.theorem.name, &error)),
         SatResult::Unknown(_) => Some(VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: ctx.theorem.name.clone(),
             hint: crate::messages::THEOREM_BASE_UNKNOWN.to_owned(),
             span: None,
@@ -1139,6 +1166,7 @@ fn prove_theorem_step(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationResul
     match solver.check() {
         SatResult::Unsat => None,
         SatResult::Sat => Some(VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: ctx.theorem.name.clone(),
             hint:
                 "inductive step found a counterexample to induction; reachability is not confirmed"
@@ -1148,6 +1176,7 @@ fn prove_theorem_step(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationResul
         }),
         SatResult::Error(error) => Some(super::backend_failure_result(&ctx.theorem.name, &error)),
         SatResult::Unknown(_) => Some(VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: ctx.theorem.name.clone(),
             hint: crate::messages::THEOREM_STEP_UNKNOWN.to_owned(),
             span: None,
@@ -1231,6 +1260,7 @@ fn assert_theorem_initial_state(
         Ok(constraints) => constraints,
         Err(msg) => {
             return Some(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: ctx.theorem.name.clone(),
                 hint: format!("initial field encoding error: {msg}"),
                 span: ctx.theorem.span,
@@ -1251,6 +1281,7 @@ fn induction_solver(ctx: &TheoremInductionCtx<'_>) -> Result<AbideSolver, BoxedV
     let Some(timeout_ms) = clamp_timeout_to_deadline(ctx.config.induction_timeout_ms, ctx.deadline)
     else {
         return Err(Box::new(VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: ctx.theorem.name.clone(),
             hint: verification_timeout_hint(ctx.config),
             span: ctx.theorem.span,
@@ -1299,6 +1330,7 @@ fn assert_properties<'a>(
             Ok(prop) => prop,
             Err(msg) => {
                 return Some(VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
                     name: ctx.theorem.name.clone(),
                     hint: format!("encoding error in {label}: {msg}"),
                     span: if label == "invariant" {
@@ -1337,6 +1369,7 @@ fn assert_negated_properties<'a>(
             Ok(prop) => prop,
             Err(msg) => {
                 return Some(VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
                     name: ctx.theorem.name.clone(),
                     hint: format!("encoding error in {label}: {msg}"),
                     span: if label == "invariant" {
@@ -1373,6 +1406,7 @@ fn assert_transition_step(
         Ok(trans) => trans,
         Err(msg) => {
             return Some(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: ctx.theorem.name.clone(),
                 hint: format!("transition encoding error: {msg}"),
                 span: None,
@@ -1423,6 +1457,7 @@ fn assert_non_vacuous_no_stutter(ctx: &TheoremInductionCtx<'_>) -> Option<Verifi
         Some(VerificationResult::Deadlock { .. })
     ) {
         return Some(VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: ctx.theorem.name.clone(),
             hint: crate::messages::THEOREM_VACUOUS_UNDER_NO_STUTTER.to_owned(),
             span: None,
@@ -1457,6 +1492,7 @@ fn assert_non_vacuous_no_stutter(ctx: &TheoremInductionCtx<'_>) -> Option<Verifi
     }
     if matches!(solver.check(), SatResult::Unsat) {
         return Some(VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: ctx.theorem.name.clone(),
             hint: crate::messages::THEOREM_VACUOUS_UNDER_NO_STUTTER.to_owned(),
             span: None,
@@ -1510,6 +1546,7 @@ fn try_ic3_on_theorem(
             }
         } else {
             return Some(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: theorem.name.clone(),
                 hint: verification_timeout_hint(config),
                 span: theorem.span,
@@ -1534,6 +1571,7 @@ fn try_ic3_on_theorem(
             Ok(constraints) => constraints,
             Err(msg) => {
                 return Some(VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
                     name: theorem.name.clone(),
                     hint: format!("initial field encoding error: {msg}"),
                     span: theorem.span,
@@ -1564,6 +1602,7 @@ fn try_ic3_on_theorem(
             Ok(trans) => trans,
             Err(msg) => {
                 return Some(VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
                     name: theorem.name.clone(),
                     hint: format!("transition encoding error: {msg}"),
                     span: None,
@@ -1575,6 +1614,7 @@ fn try_ic3_on_theorem(
 
         if matches!(probe_solver.check(), SatResult::Unsat) {
             return Some(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: theorem.name.clone(),
                 hint: crate::messages::THEOREM_VACUOUS_UNDER_NO_STUTTER.to_owned(),
                 span: None,
@@ -1589,6 +1629,7 @@ fn try_ic3_on_theorem(
             Some(timeout_ms) => timeout_ms,
             None => {
                 return Some(VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
                     name: theorem.name.clone(),
                     hint: verification_timeout_hint(config),
                     span: theorem.span,
@@ -1603,6 +1644,7 @@ fn try_ic3_on_theorem(
             super::transition::TransitionResult::Proved => {}
             super::transition::TransitionResult::Violated(trace) if !trace.is_empty() => {
                 return Some(VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
                     name: theorem.name.clone(),
                     hint: "IC3 produced a theorem counterexample candidate, but reachability is not replay-confirmed"
                         .to_owned(),
@@ -1678,6 +1720,7 @@ pub(super) fn check_lemma_block(
         let expanded = expand_through_defs(body_expr, defs);
         if contains_temporal(&expanded) {
             return VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: lemma.name.clone(),
                 hint: format!(
                     "{}\n\t{}",
@@ -1690,6 +1733,7 @@ pub(super) fn check_lemma_block(
         }
         if let Some(kind) = find_unsupported_scene_expr(&strip_assert_assume(&expanded)) {
             return VerificationResult::Unprovable {
+                assumptions: Vec::new(),
                 name: lemma.name.clone(),
                 hint: format!("unsupported expression kind in lemma body: {kind}"),
                 span: expr_span(body_expr).or(lemma.span),
@@ -1706,6 +1750,7 @@ pub(super) fn check_lemma_block(
             Ok(b) => conjuncts.push(b),
             Err(e) => {
                 return VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
                     name: lemma.name.clone(),
                     hint: format!("lemma body encoding error: {e}"),
                     span: lemma.span,
@@ -1759,6 +1804,7 @@ pub(super) fn check_lemma_block(
         }
         SatResult::Error(error) => super::backend_failure_result(&lemma.name, &error),
         SatResult::Unknown(_) => VerificationResult::Unprovable {
+            assumptions: Vec::new(),
             name: lemma.name.clone(),
             hint: "Z3 returned unknown for lemma".to_owned(),
             span: lemma.span,

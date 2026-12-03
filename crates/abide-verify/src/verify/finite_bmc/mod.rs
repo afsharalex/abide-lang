@@ -30,6 +30,7 @@ pub(super) fn check(ir: &IRProgram, block: &IRVerify, config: &VerifyConfig) -> 
                 }
                 RunError::Cancelled => {
                     return VerificationResult::Unprovable {
+                        assumptions: Vec::new(),
                         name: block.name.clone(),
                         hint: "finite BMC was cancelled".into(),
                         span: block.span,
