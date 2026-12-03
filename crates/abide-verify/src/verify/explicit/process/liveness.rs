@@ -8,9 +8,14 @@
 //!
 //! Fairness targets are explicit and opt-in:
 //!
-//! - admission of `X` (`fair admit X`): the root may start;
-//! - continuation of `X` (`fair continue X`): each live invocation of `X`
-//!   takes its next enabled boundary.
+//! - start of `X` (from `fair X` and `fair* X`): an eligible root
+//!   invocation of `X` starts;
+//! - step of `X` (from `fair* X`): each live invocation of `X`, including a
+//!   nested one, takes its next enabled boundary.
+//!
+//! `fair* X` contributes both targets as separate constraints, so a stream
+//! of new starts never discharges a live invocation's step obligation and
+//! steps of a sibling never discharge it either.
 //!
 //! Completion is never scheduled on its own, and a continuation blocked at
 //! a disabled call is not enabled, so fairness cannot make it return.
@@ -144,6 +149,17 @@ struct Node {
     parent: Option<(usize, Label)>,
 }
 
+/// The live root stacks in position order (the order of the configuration
+/// key).
+fn live_stacks(configuration: &Configuration) -> Vec<usize> {
+    configuration
+        .stacks
+        .iter()
+        .filter(|(_, stack)| !stack.is_empty())
+        .map(|(root, _)| *root)
+        .collect()
+}
+
 fn stack_key(stack: &[Frame]) -> String {
     stack.iter().map(Frame::key).collect::<Vec<_>>().join(">")
 }
@@ -213,14 +229,14 @@ pub(crate) fn check_process_liveness(
     for fairness in scope.fairness {
         let index = operation_index(&model, &fairness.system, &fairness.command)
             .map_err(|error| error.into_execution(None, None))?;
-        if fairness.target == FairTarget::Continue
+        if fairness.target == FairTarget::Step
             && model.steps[index].step.body_kind != OperationBodyKind::Process
         {
             return Err(DecisionError::input(format!(
-                "`fair {}` targets {}::{}, which is atomic",
-                fairness.target.keyword(),
+                "{} of {}::{} targets an atomic operation, which has no separately schedulable body step",
+                fairness.target.describe(fairness.strong),
                 fairness.system,
-                fairness.command
+                fairness.command,
             ))
             .into_execution(None, None));
         }
@@ -505,7 +521,11 @@ pub(crate) fn check_process_liveness(
 /// at state `loop_start` is fair: a weakly fair decision enabled at every
 /// cycle state, or a strongly fair one enabled at some cycle state, must be
 /// taken in the cycle. A continuation is attributed to the frame whose
-/// boundary executes. Returns how each assumption behaves on the cycle, or
+/// boundary executes. Step fairness is also decided per invocation: the
+/// lasso repeats its decisions by stack position, so a live stack that the
+/// cycle never resumes and that ends the cycle at its starting position is
+/// never resumed in any repetition; resuming a sibling of identical content
+/// does not serve it. Returns how each assumption behaves on the cycle, or
 /// why the cycle violates one.
 pub(crate) fn validate_cycle_fairness(
     ir: &IRProgram,
@@ -530,12 +550,25 @@ pub(crate) fn validate_cycle_fairness(
     // the decision the cycle takes there.
     let mut enabled: Vec<HashSet<Decision>> = Vec::new();
     let mut taken: Vec<Option<Decision>> = Vec::new();
+    // Per cycle state: the root stacks whose resumption is enabled; the
+    // stacks the cycle resumes; and the stacks live at the cycle entry.
+    let mut resumable: Vec<HashSet<usize>> = Vec::new();
+    let mut resumed: HashSet<usize> = HashSet::new();
+    let mut entry_stacks: Vec<(usize, Option<(String, String)>)> = Vec::new();
     let mut entry = None;
     for (index, decision) in schedule.iter().enumerate() {
         if index == loop_start {
             entry = Some(configuration.key());
+            entry_stacks = live_stacks(&configuration)
+                .into_iter()
+                .map(|root| (root, executing_operation(&configuration, root)))
+                .collect();
         }
         if index >= loop_start {
+            if let ProcessScheduleStep::Resume { invocation, .. } = decision {
+                resumed.insert(*invocation);
+            }
+            let mut stacks_here = HashSet::new();
             let mut here = HashSet::new();
             for site in decision_sites(&configuration, roots) {
                 let Some(key) = decision_key(&configuration, &site) else {
@@ -552,6 +585,9 @@ pub(crate) fn validate_cycle_fairness(
                         &config,
                     ) {
                         Ok(()) => {
+                            if let ProcessScheduleStep::Resume { invocation, .. } = &site {
+                                stacks_here.insert(*invocation);
+                            }
                             here.insert(key);
                             break;
                         }
@@ -566,6 +602,7 @@ pub(crate) fn validate_cycle_fairness(
                 }
             }
             enabled.push(here);
+            resumable.push(stacks_here);
             taken.push(decision_key(&configuration, decision));
         }
         apply_decision(
@@ -581,8 +618,36 @@ pub(crate) fn validate_cycle_fairness(
     if entry.as_deref() != Some(configuration.key().as_str()) {
         return Err("the lasso cycle does not return to its entry".into());
     }
+    let exit_stacks = live_stacks(&configuration);
     let mut analysis = Vec::with_capacity(fairness.len());
     for constraint in fairness {
+        if constraint.target == FairTarget::Step {
+            let operation = (constraint.system.clone(), constraint.command.clone());
+            for (position, (root, executing)) in entry_stacks.iter().enumerate() {
+                if executing.as_ref() != Some(&operation)
+                    || resumed.contains(root)
+                    || exit_stacks.get(position) != Some(root)
+                {
+                    continue;
+                }
+                let states = resumable.iter().filter(|here| here.contains(root)).count();
+                let everywhere = states == resumable.len();
+                if states > 0 && (constraint.strong || everywhere) {
+                    let invocation = configuration
+                        .stacks
+                        .get(root)
+                        .and_then(|stack| stack.last())
+                        .map_or(*root, |frame| frame.id);
+                    return Err(format!(
+                        "the reported cycle violates {} of {}::{}: invocation #{invocation} stays enabled {} and is never resumed (progress by another invocation does not serve it)",
+                        constraint.target.describe(constraint.strong),
+                        constraint.system,
+                        constraint.command,
+                        if everywhere { "throughout the cycle" } else { "on the cycle" },
+                    ));
+                }
+            }
+        }
         let serves = |key: &Decision| {
             key.target == constraint.target
                 && key.operation == (constraint.system.clone(), constraint.command.clone())
@@ -595,9 +660,8 @@ pub(crate) fn validate_cycle_fairness(
             let took = taken.iter().flatten().any(|key| key == *decision);
             if !took && (constraint.strong || everywhere) {
                 return Err(format!(
-                    "the reported cycle violates `{}fair {} {}::{}`: an invocation stays enabled {} and never takes its decision",
-                    if constraint.strong { "strong " } else { "" },
-                    constraint.target.keyword(),
+                    "the reported cycle violates {} of {}::{}: a decision stays enabled {} and is never taken",
+                    constraint.target.describe(constraint.strong),
                     constraint.system,
                     constraint.command,
                     if everywhere { "throughout the cycle" } else { "on the cycle" },
@@ -627,12 +691,12 @@ fn decision_key(configuration: &Configuration, decision: &ProcessScheduleStep) -
         ProcessScheduleStep::Start {
             system, command, ..
         } => Some(Decision {
-            target: FairTarget::Admit,
+            target: FairTarget::Start,
             operation: (system.clone(), command.clone()),
             content: None,
         }),
         ProcessScheduleStep::Resume { invocation, .. } => Some(Decision {
-            target: FairTarget::Continue,
+            target: FairTarget::Step,
             operation: executing_operation(configuration, *invocation)?,
             content: Some(stack_key(configuration.stacks.get(invocation)?)),
         }),
@@ -677,13 +741,13 @@ fn enabled_at<'n>(
 ) -> Box<dyn Iterator<Item = Option<String>> + 'n> {
     let operation = (fairness.system.clone(), fairness.command.clone());
     match fairness.target {
-        FairTarget::Admit => Box::new(
+        FairTarget::Start => Box::new(
             node.admissible
                 .contains(&operation)
                 .then_some(None)
                 .into_iter(),
         ),
-        FairTarget::Continue => Box::new(
+        FairTarget::Step => Box::new(
             node.resumable
                 .iter()
                 .filter(move |(_, op)| *op == operation)
@@ -697,8 +761,8 @@ fn enabled_at<'n>(
 fn label_serves(label: &Label, fairness: &ProcessFairness) -> bool {
     let target = (fairness.system.as_str(), fairness.command.as_str());
     match (label, fairness.target) {
-        (Label::Start { operation, .. }, FairTarget::Admit)
-        | (Label::Resume { operation, .. }, FairTarget::Continue) => {
+        (Label::Start { operation, .. }, FairTarget::Start)
+        | (Label::Resume { operation, .. }, FairTarget::Step) => {
             (operation.0.as_str(), operation.1.as_str()) == target
         }
         _ => false,

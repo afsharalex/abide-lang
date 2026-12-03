@@ -3827,7 +3827,7 @@ mod tests {
         vec![liveness::ProcessFairness {
             system: "Bank".into(),
             command: "child".into(),
-            target: liveness::FairTarget::Continue,
+            target: liveness::FairTarget::Step,
             strong,
         }]
     }
@@ -3939,7 +3939,7 @@ mod tests {
         let parent = vec![liveness::ProcessFairness {
             system: "Bank".into(),
             command: "outer".into(),
-            target: liveness::FairTarget::Continue,
+            target: liveness::FairTarget::Step,
             strong: true,
         }];
         let analysis = liveness::validate_cycle_fairness(
@@ -3963,7 +3963,7 @@ mod tests {
             // Both targets fair: no fair cycle keeps `done` false.
             assert!(
                 matches!(
-                    job_liveness("", &[(Admit, strong), (Continue, strong)]),
+                    job_liveness("", &[(Start, strong), (Step, strong)]),
                     Outcome::Checked { .. } | Outcome::Exhausted { .. }
                 ),
                 "strong={strong}"
@@ -3974,7 +3974,7 @@ mod tests {
                 trace,
                 loop_start,
                 fairness,
-            } = job_liveness("", &[(Admit, strong)])
+            } = job_liveness("", &[(Start, strong)])
             else {
                 panic!("the pending invocation must starve, strong={strong}");
             };
@@ -3985,7 +3985,7 @@ mod tests {
             // Fair continuation alone: nothing is ever admitted.
             let Outcome::Violated {
                 trace, loop_start, ..
-            } = job_liveness("", &[(Continue, strong)])
+            } = job_liveness("", &[(Step, strong)])
             else {
                 panic!("an unadmitted job must violate, strong={strong}");
             };
@@ -3993,7 +3993,7 @@ mod tests {
             // Blocked at a disabled call, the continuation is not enabled.
             let Outcome::Violated {
                 trace, loop_start, ..
-            } = job_liveness("Gate::pass(); ", &[(Admit, strong), (Continue, strong)])
+            } = job_liveness("Gate::pass(); ", &[(Start, strong), (Step, strong)])
             else {
                 panic!("fairness must not make a blocked call return, strong={strong}");
             };
@@ -4003,9 +4003,185 @@ mod tests {
         // by the scope, not disabled. The only pending cycles pass through
         // those cut configurations, so no lasso is reported.
         assert!(matches!(
-            job_liveness_with("{ done' = true; }", 1, &[(Admit, false)]),
+            job_liveness_with("{ done' = true; }", 1, &[(Start, false)]),
             Outcome::Checked { .. }
         ));
+    }
+
+    fn fairness_of(
+        system: &str,
+        command: &str,
+        targets: &[(liveness::FairTarget, bool)],
+    ) -> Vec<liveness::ProcessFairness> {
+        targets
+            .iter()
+            .map(|(target, strong)| liveness::ProcessFairness {
+                system: system.into(),
+                command: command.into(),
+                target: *target,
+                strong: *strong,
+            })
+            .collect()
+    }
+
+    /// One submitted payment: the first body step claims it (no further
+    /// start is eligible), a later step settles it.
+    const PAYMENTS: &str = "system Payments { pending: int = 1; settled: int = 0;
+        command processNext() when pending > 0 { pending' = pending - 1; settled' = settled + 1; } }";
+
+    /// `fair* X` contributes two independent constraints. The idle cycle
+    /// before any start violates only the start component; the cycle that
+    /// starves the claimed payment violates only the step component; the
+    /// conjunction rules out both.
+    #[test]
+    fn each_component_of_starred_fairness_rules_out_its_own_starvation_cycle() {
+        use liveness::FairTarget::{Start, Step};
+        let ir = lower(PAYMENTS);
+        let roots = vec![ProcessRoot {
+            system: "Payments".into(),
+            command: "processNext".into(),
+            args: vec![],
+        }];
+        let config = ProcessExecutionConfig {
+            slots_per_entity: 1,
+            max_boundaries: 8,
+            max_live_roots: 2,
+            max_call_depth: 8,
+        };
+        let idle_before_start = (vec![ProcessScheduleStep::Idle], 0);
+        let starved_after_claim = (
+            vec![
+                ProcessScheduleStep::Start {
+                    system: "Payments".into(),
+                    command: "processNext".into(),
+                    args: vec![],
+                    alternative: 0,
+                },
+                ProcessScheduleStep::Resume {
+                    invocation: 0,
+                    alternative: 0,
+                },
+                ProcessScheduleStep::Idle,
+            ],
+            2,
+        );
+        let validate = |lasso: &(Vec<ProcessScheduleStep>, usize),
+                        targets: &[(liveness::FairTarget, bool)]| {
+            liveness::validate_cycle_fairness(
+                &ir,
+                &roots,
+                &config,
+                8,
+                &lasso.0,
+                lasso.1,
+                &fairness_of("Payments", "processNext", targets),
+            )
+        };
+        for strong in [false, true] {
+            let start = validate(&idle_before_start, &[(Start, strong)]).unwrap_err();
+            assert!(
+                start.contains("start fairness of Payments::processNext"),
+                "{start}"
+            );
+            assert!(validate(&idle_before_start, &[(Step, strong)]).is_ok());
+            let step = validate(&starved_after_claim, &[(Step, strong)]).unwrap_err();
+            assert!(
+                step.contains("step fairness of Payments::processNext"),
+                "{step}"
+            );
+            assert!(validate(&starved_after_claim, &[(Start, strong)]).is_ok());
+            for lasso in [&idle_before_start, &starved_after_claim] {
+                assert!(validate(lasso, &[(Start, strong), (Step, strong)]).is_err());
+            }
+        }
+    }
+
+    /// Invocations of one operation with identical (empty) arguments.
+    /// Invocation #1 is admitted at `live == 1` and claims; in the cycle a
+    /// fresh invocation is admitted in that same state and reaches exactly
+    /// #1's frame content (same step, locals and admission snapshot), then
+    /// releases and completes. The cycle closes, replays, honours start
+    /// fairness and takes a step of #1's content every time, yet #1 never
+    /// moves: a sibling's step does not serve it.
+    #[test]
+    fn a_sibling_with_identical_content_does_not_serve_a_starving_invocation() {
+        use liveness::FairTarget::{Start, Step};
+        let ir = lower(
+            "system Job { live: int = 0;
+               command run() when live < 2 { live' = live + 1; live' = live - 1; } }",
+        );
+        let roots = vec![ProcessRoot {
+            system: "Job".into(),
+            command: "run".into(),
+            args: vec![],
+        }];
+        let config = ProcessExecutionConfig {
+            slots_per_entity: 1,
+            max_boundaries: 16,
+            max_live_roots: 4,
+            max_call_depth: 8,
+        };
+        let start = || ProcessScheduleStep::Start {
+            system: "Job".into(),
+            command: "run".into(),
+            args: vec![],
+            alternative: 0,
+        };
+        let resume = |invocation| ProcessScheduleStep::Resume {
+            invocation,
+            alternative: 0,
+        };
+        // Prefix: #0 claims (live 1); #1 is admitted at live 1 and claims
+        // (live 2); #0 releases and completes (live 1). Cycle: #2 is admitted
+        // at live 1, claims (live 2), releases (live 1) and completes at its
+        // own boundary; the configuration key returns to its entry.
+        let prefix = [start(), resume(0), start(), resume(1), resume(0), resume(0)];
+        let schedule = [&prefix[..], &[start(), resume(2), resume(2), resume(2)]].concat();
+        let loop_start = prefix.len();
+        let trace = execute_process_schedule(&ir, &schedule).unwrap();
+        assert_eq!(trace.completed, vec![0, 2]);
+        for strong in [false, true] {
+            let error = liveness::validate_cycle_fairness(
+                &ir,
+                &roots,
+                &config,
+                8,
+                &schedule,
+                loop_start,
+                &fairness_of("Job", "run", &[(Start, strong), (Step, strong)]),
+            )
+            .unwrap_err();
+            assert!(error.contains("invocation #1"), "{error}");
+            assert!(error.contains("step fairness of Job::run"), "{error}");
+        }
+        // Start fairness alone accepts the same cycle.
+        assert!(liveness::validate_cycle_fairness(
+            &ir,
+            &roots,
+            &config,
+            8,
+            &schedule,
+            loop_start,
+            &fairness_of("Job", "run", &[(Start, false)]),
+        )
+        .is_ok());
+        // Serving #1 instead (it releases and completes; #2 takes its place)
+        // is fair.
+        let served = [&prefix[..], &[start(), resume(2), resume(1), resume(1)]].concat();
+        assert_eq!(
+            execute_process_schedule(&ir, &served).unwrap().completed,
+            vec![0, 1]
+        );
+        assert!(liveness::validate_cycle_fairness(
+            &ir,
+            &roots,
+            &config,
+            8,
+            &served,
+            loop_start,
+            &fairness_of("Job", "run", &[(Start, false), (Step, false)]),
+        )
+        .is_ok());
     }
 
     #[test]

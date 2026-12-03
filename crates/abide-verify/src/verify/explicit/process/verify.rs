@@ -268,7 +268,7 @@ fn process_fairness(
             out.push(ProcessFairness {
                 system: event.system.clone(),
                 command: event.command.clone(),
-                target: FairTarget::Admit,
+                target: FairTarget::Start,
                 strong,
             });
         }
@@ -508,7 +508,7 @@ pub(crate) fn check_verify_block(
                             event: format!(
                                 "{} ({})",
                                 cycle.fairness.command,
-                                cycle.fairness.target.keyword()
+                                cycle.fairness.target.noun()
                             ),
                             kind: if cycle.fairness.strong {
                                 crate::verify::FairnessKind::Strong

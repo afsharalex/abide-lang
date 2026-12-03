@@ -13,22 +13,36 @@ pub enum OperationBodyKind {
 /// elaborating; verification admits them for the process route, which runs
 /// every operation with the exact execution semantics; supplied-schedule
 /// execution admits them as well.
-/// The scheduling predicate a process fairness assumption constrains.
-/// Completion is never scheduled on its own, so it is not a target.
+/// The scheduling predicate a fairness assumption constrains. Completion is
+/// never scheduled on its own, so it is not a target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FairTarget {
-    /// `fair admit X`: starting a new root invocation of `X`.
-    Admit,
-    /// `fair continue X`: the next enabled boundary of each live invocation.
-    Continue,
+    /// `fair X`: starting an eligible root invocation of `X` (for an atomic
+    /// operation, its single transition).
+    Start,
+    /// The next enabled step of each live invocation of `X`, including
+    /// nested invocations. `fair* X` is the conjunction of this target and
+    /// [`Self::Start`]; neither component discharges the other.
+    Step,
 }
 
 impl FairTarget {
-    pub fn keyword(self) -> &'static str {
+    /// The fairness component in messages, e.g. `strong step fairness`.
+    pub fn describe(self, strong: bool) -> &'static str {
+        match (self, strong) {
+            (Self::Start, false) => "weak start fairness",
+            (Self::Start, true) => "strong start fairness",
+            (Self::Step, false) => "weak step fairness",
+            (Self::Step, true) => "strong step fairness",
+        }
+    }
+
+    /// The scheduling target in reports: `start` or `step`.
+    pub fn noun(self) -> &'static str {
         match self {
-            Self::Admit => "admit",
-            Self::Continue => "continue",
+            Self::Start => "start",
+            Self::Step => "step",
         }
     }
 }

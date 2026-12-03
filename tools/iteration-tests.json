@@ -1144,8 +1144,8 @@
     },
     {
       "binary": "abide::process_verification",
-      "name": "fair_admission_and_continuation_reach_the_done_flag_that_unfair_schedules_starve",
-      "purpose": "fair admit + fair continue check eventual completion; admission-only starves a pending invocation, continuation-only never admits, no fairness stutters, a blocked continuation stays a violation"
+      "name": "starred_fairness_reaches_the_done_flag_that_start_fairness_alone_starves",
+      "purpose": "69cg.7.9: fair* X alone checks the done flag with start and step components disclosed; fair X + fair* X is identical; start-only starves a started invocation; no fairness stutters; a blocked step stays a violation under weak and strong fair*"
     },
     {
       "binary": "abide::process_verification",
@@ -1154,8 +1154,8 @@
     },
     {
       "binary": "abide::process_verification",
-      "name": "process_fairness_targets_are_explicit_and_match_the_operation_category",
-      "purpose": "Bare fair on a process and fair continue on an atomic operation are diagnostics; atomic fair keeps the atomic route"
+      "name": "fairness_targets_are_named_and_atomic_starred_fairness_is_start_fairness",
+      "purpose": "69cg.7.9: fair X on a process is start fairness; fair admit maps to fair X, fair continue has no exact replacement and the fair* suggestion discloses start fairness; atomic fair* X equals fair X (verdict, method, assumptions) in both strengths"
     },
     {
       "binary": "abide-verify",
@@ -1164,8 +1164,8 @@
     },
     {
       "binary": "abide-syntax",
-      "name": "parse::tests::verify_assume_parses_process_fairness_targets",
-      "purpose": "fair admit / strong fair continue parse as process fairness; admit as a leading path segment stays an ordinary path"
+      "name": "parse::tests::verify_assume_parses_fairness_targets",
+      "purpose": "69cg.7.9: fair / fair* / strong fair / strong fair* parse (fair* as FairStar); admit::run and continue.run stay paths"
     },
     {
       "binary": "abide::process_verification",
@@ -1331,6 +1331,46 @@
       "binary": "abide-verify",
       "name": "verify::explicit::process::obligations::tests::a_call_whose_preconditions_cannot_be_determined_is_rejected",
       "purpose": "69cg.7.8: an uninstantiable helper call is rejected, never treated as having no requires"
+    },
+    {
+      "binary": "abide-syntax",
+      "name": "parse::tests::retired_fairness_selectors_are_rejected_with_their_replacements",
+      "purpose": "69cg.7.9: fair admit X names fair X; fair continue X reports no exact replacement and discloses that fair* X adds start fairness"
+    },
+    {
+      "binary": "abide-syntax",
+      "name": "parse::tests::the_step_fairness_star_leaves_multiplication_and_wildcard_imports_intact",
+      "purpose": "69cg.7.9: use M::* and n * 2 parse unchanged next to fair*"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "starred_fairness_is_start_and_step_fairness_with_independent_strengths",
+      "purpose": "69cg.7.9: oracle-matched verdicts for 10 models; payment start-only starvation after the claim; fair* = start+step components; redundant pair equal; weak vs strong at the start and at the step target; blocked payment under weak and strong fair*"
+    },
+    {
+      "binary": "abide-sema",
+      "name": "elab::resolve::assumptions::tests::starred_fairness_records_start_and_step_components",
+      "purpose": "69cg.7.9: fair* records the start component as fair does plus the step component; duplicates collapse; strongest strength kept per target"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::each_component_of_starred_fairness_rules_out_its_own_starvation_cycle",
+      "purpose": "69cg.7.9: the idle-before-start payment cycle violates only start fairness, the claimed-then-starved cycle only step fairness; the conjunction rejects both, weak and strong"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::a_sibling_with_identical_content_does_not_serve_a_starving_invocation",
+      "purpose": "69cg.7.10: a closing, replaying lasso that resumes an identical-content sibling every cycle but never the starving invocation #1 is rejected (weak and strong step); start-only accepts it; serving #1 is fair"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "starred_fairness_on_atomic_operations_and_fixed_workloads",
+      "purpose": "69cg.7.9: atomic fair* X equals fair X (verdict, method, assumptions) weak and strong; with a fixed workload of one client the handoff's last caller blocks"
+    },
+    {
+      "binary": "abide::example_requirements",
+      "name": "fairness_examples_distinguish_start_and_step_fairness",
+      "purpose": "69cg.7.9: every verdict claimed by examples/fairness and the tutorial fairness lesson (delivery, dispatch, payments, open and fixed-workload handoff), both solvers"
     }
   ]
 }

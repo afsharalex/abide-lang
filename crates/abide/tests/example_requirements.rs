@@ -530,3 +530,82 @@ fn banking_and_commerce_safety_claims_reject_value_corruption() {
         );
     }
 }
+
+/// Every verdict claimed by `examples/fairness/` and the fairness lesson.
+/// Runs in the default mode (abide-yaac: `--no-fn-verify` currently makes
+/// the atomic delivery and dispatch checks inconclusive).
+#[test]
+fn fairness_examples_distinguish_start_and_step_fairness() {
+    type Case = (
+        &'static str,
+        &'static str,
+        &'static [(&'static str, &'static str)],
+    );
+    let cases: [Case; 5] = [
+        (
+            "delivery",
+            include_str!("../../../examples/fairness/delivery.ab"),
+            &[
+                ("some_delivery", "proved"),
+                ("second_is_delivered", "liveness_violation"),
+            ],
+        ),
+        (
+            "dispatch",
+            include_str!("../../../examples/fairness/dispatch.ab"),
+            &[
+                ("dispatches_without_fairness", "liveness_violation"),
+                ("dispatches_with_fairness", "proved"),
+                ("old_job_runs", "liveness_violation"),
+            ],
+        ),
+        (
+            "payments",
+            include_str!("../../../examples/fairness/payments.ab"),
+            &[
+                ("settles_without_fairness", "liveness_violation"),
+                ("settles_with_start_fairness", "liveness_violation"),
+                ("settles_with_fair_star", "checked"),
+            ],
+        ),
+        (
+            "handoff",
+            include_str!("../../../examples/fairness/handoff.ab"),
+            &[("first_call_finishes", "checked")],
+        ),
+        (
+            "handoff-fixed",
+            include_str!("../../../examples/fairness/handoff-fixed.ab"),
+            &[("last_client_finishes", "liveness_violation")],
+        ),
+    ];
+    for solver in ["z3", "cvc5"] {
+        for (example, source, expected) in &cases {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("example.ab");
+            std::fs::write(&path, source).unwrap();
+            let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+                .arg("verify")
+                .arg(&path)
+                .args(["--solver", solver, "--timeout", "30", "--report", "json"])
+                .arg(dir.path())
+                .output()
+                .unwrap();
+            let report: Value = serde_json::from_str(
+                &std::fs::read_to_string(dir.path().join("example.report.json"))
+                    .unwrap_or_else(|e| panic!("{e}: {output:?}")),
+            )
+            .unwrap();
+            assert_eq!(report["diagnostics"], json!([]), "{report}");
+            for (name, kind) in *expected {
+                let result = report["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["name"] == *name)
+                    .unwrap_or_else(|| panic!("{example}: no result {name}: {report}"));
+                assert_eq!(result["kind"], *kind, "{solver} {example} {name}: {report}");
+            }
+        }
+    }
+}

@@ -245,7 +245,7 @@ LemmaDecl  = "lemma" Name "{" AssumeBlock? (Expr ";")* "}"
 AxiomDecl  = "axiom" Name "=" Expr ("by" string-token)? ";"
 
 AssumeBlock = "assume" "{" (AssumeItem ";")* "}"
-AssumeItem = "fair" EventPath | "strong" "fair" EventPath
+AssumeItem = "fair" "*"? EventPath | "strong" "fair" "*"? EventPath
            | "stutter" | "no" "stutter"
            | StoreDecl | ProcBound | SystemBinding | ActivateDecl | Expr
 EventPath  = Name (("::" | ".") Name)*
@@ -262,6 +262,14 @@ Bound = integer-token
 `usize`. These are implementation/resource restrictions on scopes, not limits
 on mathematical integer values. `[N]` gives equal lower and upper bounds;
 `[..hi]` uses lower bound zero. An open upper bound `[lo..]` is rejected.
+
+`fair X` is start fairness; `fair* X` is start fairness together with step
+fairness (the next enabled step of each live invocation of `X`), and equals
+`fair X` for an atomic `X`. `*` directly after `fair` is this marker, not
+multiplication. The retired `fair admit X` is rejected in favor of `fair X`, and
+the continuation-only `fair continue X` is rejected with no exact replacement;
+a path whose first segment is `admit` or `continue` (`fair admit::run`) is an
+ordinary `EventPath`.
 
 The setup and fairness prefixes in `AssumeItem` take precedence over its generic
 expression alternative. In particular `no` at the start of an assumption item

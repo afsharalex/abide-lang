@@ -696,41 +696,40 @@ fn lasso_states(result: &Value) -> (Vec<(bool, bool)>, usize) {
 #[test]
 /// `eventually done` observes a shared flag, not the return of an
 /// invocation; `a_flag_claim_is_not_evidence_of_return` keeps that visible.
-fn fair_admission_and_continuation_reach_the_done_flag_that_unfair_schedules_starve() {
+///
+/// Before the 2026-12-02 decision, continuation-only fairness (then `fair
+/// continue Job::run`) let the job never start; that verdict is kept in the
+/// historical receipts. `fair* Job::run` now includes start fairness.
+fn starred_fairness_reaches_the_done_flag_that_start_fairness_alone_starves() {
     for solver in ["z3", "cvc5"] {
-        // Both targets fair: every fair run admits the job and finishes it.
-        let both = verify(
-            &job("", "fair admit Job::run; fair continue Job::run;"),
-            solver,
+        // One annotation covers starting and stepping the job.
+        let star = verify(&job("", "fair* Job::run;"), solver);
+        let finishes = result(&star, "finishes");
+        assert_eq!(finishes["kind"], "checked", "{star}");
+        let components = fairness_assumptions(finishes);
+        assert_eq!(
+            components,
+            [
+                ("Job::run".to_owned(), "start".to_owned(), false),
+                ("Job::run".to_owned(), "step".to_owned(), false)
+            ],
+            "{star}"
         );
+        // Writing the start component again is redundant.
+        let both = verify(&job("", "fair Job::run; fair* Job::run;"), solver);
         let finishes = result(&both, "finishes");
         assert_eq!(finishes["kind"], "checked", "{both}");
-        let assumptions = finishes["assumptions"].to_string();
-        assert!(assumptions.contains("process_fairness"), "{both}");
-        assert!(assumptions.contains("continue"), "{both}");
-        assert!(assumptions.contains("admit"), "{both}");
+        assert_eq!(fairness_assumptions(finishes), components, "{both}");
 
-        // Admission alone: a reachable pending invocation idles forever.
-        let report = verify(&job("", "fair admit Job::run;"), solver);
+        // Start fairness alone: the started invocation idles forever.
+        let report = verify(&job("", "fair Job::run;"), solver);
         let starved = result(&report, "finishes");
         assert_eq!(starved["kind"], "liveness_violation", "{report}");
         let (states, loop_start) = lasso_states(starved);
         assert_eq!(states[loop_start], (true, false), "{report}");
         assert!(states[loop_start..].iter().all(|s| !s.1), "{report}");
-        let analysis = starved["fairness_analysis"].to_string();
-        assert!(
-            analysis.contains("never_enabled") || analysis.contains("enabled_and_fired"),
-            "{report}"
-        );
 
-        // Continuation alone: the job is never admitted.
-        let report = verify(&job("", "fair continue Job::run;"), solver);
-        let unstarted = result(&report, "finishes");
-        assert_eq!(unstarted["kind"], "liveness_violation", "{report}");
-        let (states, loop_start) = lasso_states(unstarted);
-        assert_eq!(states[loop_start], (false, false), "{report}");
-
-        // No fairness at all: stuttering from the start violates it.
+        // No fairness at all: stuttering violates it.
         let report = verify(&job("", ""), solver);
         assert_eq!(
             result(&report, "finishes")["kind"],
@@ -738,33 +737,29 @@ fn fair_admission_and_continuation_reach_the_done_flag_that_unfair_schedules_sta
             "{report}"
         );
 
-        // A continuation blocked at a disabled call is not enabled, so
-        // fairness cannot make it return.
-        let blocked = job(
-            "Gate::pass(); ",
-            "fair admit Job::run; fair continue Job::run;",
-        )
-        .replace("open: bool = true", "open: bool = false");
-        let report = verify(&blocked, solver);
-        let stuck = result(&report, "finishes");
-        assert_eq!(stuck["kind"], "liveness_violation", "{report}");
-        let (states, loop_start) = lasso_states(stuck);
-        assert_eq!(states[loop_start], (true, false), "{report}");
-        // The same call open completes under the same fairness.
-        let open = job(
-            "Gate::pass(); ",
-            "fair admit Job::run; fair continue Job::run;",
-        );
-        assert_eq!(
-            result(&verify(&open, solver), "finishes")["kind"],
-            "checked"
-        );
+        // A step blocked at a disabled call is not enabled, so neither
+        // strength makes the invocation return.
+        for fairness in ["fair* Job::run;", "strong fair* Job::run;"] {
+            let blocked =
+                job("Gate::pass(); ", fairness).replace("open: bool = true", "open: bool = false");
+            let report = verify(&blocked, solver);
+            let stuck = result(&report, "finishes");
+            assert_eq!(stuck["kind"], "liveness_violation", "{fairness}: {report}");
+            let (states, loop_start) = lasso_states(stuck);
+            assert_eq!(states[loop_start], (true, false), "{report}");
+            // The same call open completes under the same fairness.
+            let open = job("Gate::pass(); ", fairness);
+            assert_eq!(
+                result(&verify(&open, solver), "finishes")["kind"],
+                "checked"
+            );
+        }
     }
 }
 
 #[test]
 fn the_reported_lasso_replays_through_the_process_interpreter() {
-    let source = job("", "fair admit Job::run;");
+    let source = job("", "fair Job::run;");
     let report = verify(&source, "z3");
     let starved = result(&report, "finishes");
     let schedule = reported_schedule(behavior(starved));
@@ -781,34 +776,84 @@ fn the_reported_lasso_replays_through_the_process_interpreter() {
 }
 
 #[test]
-fn process_fairness_targets_are_explicit_and_match_the_operation_category() {
-    // A bare fairness assumption on an interleavable operation is ambiguous.
-    let source = job("", "fair Job::run;");
-    let (report, diagnostics) = verify_with_diagnostics(&source);
-    assert!(
-        diagnostics.contains("fair admit") && diagnostics.contains("fair continue"),
-        "{report}"
-    );
-    assert!(report["results"].as_array().unwrap().is_empty(), "{report}");
-    // An atomic operation has no separate admission or continuation.
-    let atomic = job("", "fair continue Job::run;").replace(
-        "command run() when not started {",
-        "command run() when not started = {",
-    );
-    let (report, diagnostics) = verify_with_diagnostics(&atomic);
-    assert!(diagnostics.contains("atomic"), "{report}");
-    assert!(report["results"].as_array().unwrap().is_empty(), "{report}");
-    // Its own spelling stays `fair`, checked on the atomic route.
-    let atomic = job("", "fair Job::run;").replace(
-        "command run() when not started {",
-        "command run() when not started = {",
-    );
-    let report = verify(&atomic, "z3");
-    assert_ne!(
-        result(&report, "finishes")["kind"],
-        "liveness_violation",
-        "{report}"
-    );
+fn fairness_targets_are_named_and_atomic_starred_fairness_is_start_fairness() {
+    // `fair X` on an interleavable operation is start fairness: the job
+    // starts, and may then be starved (no step fairness).
+    for solver in ["z3", "cvc5"] {
+        let report = verify(&job("", "fair Job::run;"), solver);
+        let starved = result(&report, "finishes");
+        assert_eq!(starved["kind"], "liveness_violation", "{report}");
+        let (states, loop_start) = lasso_states(starved);
+        assert_eq!(states[loop_start], (true, false), "{report}");
+        assert_eq!(
+            fairness_assumptions(starved),
+            [("Job::run".to_owned(), "start".to_owned(), false)],
+            "{report}"
+        );
+    }
+    // The retired selectors are rejected, and no result is produced.
+    // `fair admit X` maps exactly to `fair X`; continuation-only fairness
+    // has no exact replacement, and the suggestion discloses that `fair* X`
+    // also adds start fairness.
+    for (retired, expected) in [
+        (
+            "fair admit Job::run;",
+            &["has been replaced by `fair X`"][..],
+        ),
+        (
+            "strong fair admit Job::run;",
+            &["has been replaced by `fair X`"][..],
+        ),
+        (
+            "fair continue Job::run;",
+            &["has no exact replacement", "`fair* X`", "start fairness"][..],
+        ),
+        (
+            "strong fair continue Job::run;",
+            &["has no exact replacement", "`fair* X`", "start fairness"][..],
+        ),
+    ] {
+        let (report, diagnostics) = verify_with_diagnostics(&job("", retired));
+        for text in expected {
+            assert!(diagnostics.contains(text), "{retired}: {report}");
+        }
+        assert!(report["results"].as_array().unwrap().is_empty(), "{report}");
+    }
+    // On an atomic operation `fair* X` is accepted and is `fair X`.
+    let atomic = |assumption: &str| {
+        job("", assumption).replace(
+            "command run() when not started {",
+            "command run() when not started = {",
+        )
+    };
+    for solver in ["z3", "cvc5"] {
+        for (plain, star) in [
+            ("fair Job::run;", "fair* Job::run;"),
+            ("strong fair Job::run;", "strong fair* Job::run;"),
+        ] {
+            let plain_report = verify(&atomic(plain), solver);
+            let star_report = verify(&atomic(star), solver);
+            let (plain_result, star_result) = (
+                result(&plain_report, "finishes"),
+                result(&star_report, "finishes"),
+            );
+            assert_ne!(plain_result["kind"], "liveness_violation", "{plain_report}");
+            assert_eq!(plain_result["kind"], star_result["kind"], "{star_report}");
+            assert_eq!(
+                plain_result["method"], star_result["method"],
+                "{star_report}"
+            );
+            assert_eq!(
+                fairness_assumptions(plain_result),
+                fairness_assumptions(star_result),
+                "{star_report}"
+            );
+            assert!(
+                !star_report.to_string().contains("\"step\""),
+                "{star_report}"
+            );
+        }
+    }
 }
 
 fn verify_with_diagnostics(source: &str) -> (Value, String) {
@@ -1132,7 +1177,7 @@ fn partial(initial: i64, body: &str, claims: &str) -> String {
         claims.replace(
             "FAIR",
             if body == "{" {
-                "fair admit Job::finish; fair continue Job::finish;"
+                "fair Job::finish; fair* Job::finish;"
             } else {
                 "fair Job::finish;"
             },
@@ -1334,10 +1379,7 @@ fn continuation_fairness_follows_the_frame_whose_boundary_executes() {
     for solver in ["z3", "cvc5"] {
         // A nested child is a live invocation of `child`: weak or strong
         // continuation fairness makes it take its second write.
-        for fairness in [
-            "fair continue Bank::child;",
-            "strong fair continue Bank::child;",
-        ] {
+        for fairness in ["fair* Bank::child;", "strong fair* Bank::child;"] {
             let report = verify(&nested_fair(fairness, false), solver);
             assert_eq!(
                 result(&report, "child_finishes")["kind"],
@@ -1353,13 +1395,13 @@ fn continuation_fairness_follows_the_frame_whose_boundary_executes() {
         lasso_replays(&source, starved, &report);
         // Fairness on the suspended parent does not cover the child's
         // boundaries: the parent is not enabled while its callee runs.
-        let source = nested_fair("strong fair continue Bank::outer;", false);
+        let source = nested_fair("strong fair* Bank::outer;", false);
         let report = verify(&source, solver);
         let starved = result(&report, "child_finishes");
         assert_eq!(starved["kind"], "liveness_violation", "{solver}: {report}");
         lasso_replays(&source, starved, &report);
         assert_ne!(
-            fairness_status(starved, "outer (continue)"),
+            fairness_status(starved, "outer (step)"),
             "enabled_but_starved",
             "a strongly fair parent was starved on the reported cycle: {report}"
         );
@@ -1372,10 +1414,7 @@ fn continuation_fairness_follows_the_frame_whose_boundary_executes() {
                 "",
             )
         };
-        for fairness in [
-            "fair continue Bank::child;",
-            "strong fair continue Bank::child;",
-        ] {
+        for fairness in ["fair* Bank::child;", "strong fair* Bank::child;"] {
             let report = verify(&direct(fairness), solver);
             assert_eq!(
                 result(&report, "child_finishes")["kind"],
@@ -1383,20 +1422,20 @@ fn continuation_fairness_follows_the_frame_whose_boundary_executes() {
                 "{solver} {fairness}: {report}"
             );
         }
-        let source = direct("fair admit Bank::child;");
+        let source = direct("fair Bank::child;");
         let report = verify(&source, solver);
         let starved = result(&report, "child_finishes");
         assert_eq!(starved["kind"], "liveness_violation", "{solver}: {report}");
         lasso_replays(&source, starved, &report);
         // A child blocked at a disabled call is never enabled, so fairness
         // cannot make it finish.
-        let source = nested_fair("strong fair continue Bank::child;", true);
+        let source = nested_fair("strong fair* Bank::child;", true);
         let report = verify(&source, solver);
         let blocked = result(&report, "child_finishes");
         assert_eq!(blocked["kind"], "liveness_violation", "{solver}: {report}");
         lasso_replays(&source, blocked, &report);
         assert_eq!(
-            fairness_status(blocked, "child (continue)"),
+            fairness_status(blocked, "child (step)"),
             "never_enabled",
             "{report}"
         );
@@ -1416,7 +1455,7 @@ system Job {
     done: bool = false;
     command run() when not started { started' = true; done' = true; Gate::pass(); }
 }
-verify finishes [depth: 10] { assume { let j = Job {}; stutter; fair admit Job::run; fair continue Job::run; } assert eventually done; }
+verify finishes [depth: 10] { assume { let j = Job {}; stutter; fair Job::run; fair* Job::run; } assert eventually done; }
 scene admitted { given { let j = Job {}; } when { j.run(); } then { assert j.started; } }
 ";
     for solver in ["z3", "cvc5"] {
@@ -1660,5 +1699,393 @@ scene state { given { let j = Job {}; } when { j.set(not j.ready); } then { asse
         let state = result(&report, "state");
         assert_eq!(state["kind"], "scene_unknown", "{solver}: {report}");
         assert_eq!(state["category"], "unsupported", "{solver}: {report}");
+    }
+}
+
+// ── abide-69cg.7.9: fairness targets `fair X` (start) and `fair* X` (step) ──
+
+/// Each model's expected verdicts are the frozen baseline's verdicts for the
+/// same model with `fair* X` written as the retired conjunction
+/// `fair admit X; fair continue X;` (and `fair X` for an atomic `X`).
+/// `(model, source, expected (result, kind) pairs)`.
+type FairnessModel = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
+const FAIRNESS_TARGET_MODELS: &[FairnessModel] = &[
+    (
+        "payments",
+        r"system Payments {
+    pending: int = 1;
+    settled: int = 0;
+    command processNext() when pending > 0 {
+        pending' = pending - 1;
+        settled' = settled + 1;
+    }
+}
+
+verify no_fairness [depth: 8] { assume { let p = Payments {}; stutter; } assert eventually settled == 1; }
+verify start_only [depth: 8] { assume { let p = Payments {}; stutter; fair Payments::processNext; } assert eventually settled == 1; }
+verify star [depth: 8] { assume { let p = Payments {}; stutter; fair* Payments::processNext; } assert eventually settled == 1; }
+verify redundant [depth: 8] { assume { let p = Payments {}; stutter; fair Payments::processNext; fair* Payments::processNext; } assert eventually settled == 1; }
+verify strong_star [depth: 8] { assume { let p = Payments {}; stutter; strong fair* Payments::processNext; } assert eventually settled == 1; }
+",
+        &[
+            ("no_fairness", "liveness_violation"),
+            ("start_only", "liveness_violation"),
+            ("star", "checked"),
+            ("redundant", "checked"),
+            ("strong_star", "checked"),
+        ],
+    ),
+    (
+        "payments-blocked",
+        r"system Bank { up: bool = false; command confirm() when up = { } }
+system Payments {
+    pending: int = 1;
+    settled: int = 0;
+    command processNext() when pending > 0 {
+        pending' = pending - 1;
+        Bank::confirm();
+        settled' = settled + 1;
+    }
+}
+verify weak_blocked [depth: 8] { assume { let p = Payments {}; let b = Bank {}; stutter; fair* Payments::processNext; } assert eventually settled == 1; }
+verify strong_blocked [depth: 8] { assume { let p = Payments {}; let b = Bank {}; stutter; strong fair* Payments::processNext; } assert eventually settled == 1; }
+",
+        &[
+            ("weak_blocked", "liveness_violation"),
+            ("strong_blocked", "liveness_violation"),
+        ],
+    ),
+    (
+        "start-strength",
+        r"system Job {
+    open: bool = false;
+    started: bool = false;
+    done: bool = false;
+    command toggle() = { open' = not open; }
+    command run() when open and not started { started' = true; done' = true; }
+}
+verify weak_start [depth: 8] { assume { let j = Job {}; stutter; fair Job::toggle; fair* Job::run; } assert eventually started; }
+verify strong_start [depth: 8] { assume { let j = Job {}; stutter; fair Job::toggle; strong fair* Job::run; } assert eventually done; }
+verify strong_start_only [depth: 8] { assume { let j = Job {}; stutter; fair Job::toggle; strong fair Job::run; } assert eventually done; }
+",
+        &[
+            ("weak_start", "liveness_violation"),
+            ("strong_start", "checked"),
+            ("strong_start_only", "liveness_violation"),
+        ],
+    ),
+    (
+        "step-strength",
+        r"system Gate {
+    open: bool = false;
+    command toggle() = { open' = not open; }
+    command pass() when open = { }
+}
+system Job {
+    started: bool = false;
+    done: bool = false;
+    command run() when not started { started' = true; Gate::pass(); done' = true; }
+}
+verify weak_step [depth: 8] { assume { let j = Job {}; let g = Gate {}; stutter; fair Gate::toggle; fair* Job::run; } assert eventually done; }
+verify strong_step [depth: 8] { assume { let j = Job {}; let g = Gate {}; stutter; fair Gate::toggle; strong fair* Job::run; } assert eventually done; }
+verify strong_start_weak_step [depth: 8] { assume { let j = Job {}; let g = Gate {}; stutter; fair Gate::toggle; fair* Job::run; strong fair Job::run; } assert eventually done; }
+",
+        &[
+            ("weak_step", "liveness_violation"),
+            ("strong_step", "checked"),
+            ("strong_start_weak_step", "liveness_violation"),
+        ],
+    ),
+    (
+        "job",
+        r"system Job {
+    started: bool = false;
+    done: bool = false;
+    command run() when not started { started' = true; done' = true; }
+}
+
+verify starts [depth: 10] { assume { let j = Job {}; stutter; fair* Job::run; } assert eventually started; }
+verify finishes [depth: 10] { assume { let j = Job {}; stutter; fair* Job::run; } assert eventually done; }
+verify start_only [depth: 10] { assume { let j = Job {}; stutter; fair Job::run; } assert eventually done; }
+",
+        &[
+            ("starts", "checked"),
+            ("finishes", "checked"),
+            ("start_only", "liveness_violation"),
+        ],
+    ),
+    (
+        "overlap",
+        r"system Bank {
+    a: int = 100;
+    b: int = 0;
+    moving: int = 0;
+    command transfer() when moving < 2 { moving' = moving + 1; a' = a - 10; b' = b + 10; moving' = moving - 1; }
+}
+verify settles [depth: 10] { assume { let k = Bank {}; stutter; fair* Bank::transfer; } assert always (moving > 0 implies eventually moving == 0); }
+verify start_only [depth: 10] { assume { let k = Bank {}; stutter; fair Bank::transfer; } assert always (moving > 0 implies eventually moving == 0); }
+",
+        &[("settles", "checked"), ("start_only", "liveness_violation")],
+    ),
+    (
+        "nested",
+        r"system Bank {
+    phase: int = 0;
+    command child() when phase == 0 { phase' = 1; phase' = 2; }
+    command outer() when phase == 0 { Bank::child(); }
+}
+verify child_fair [depth: 6] { assume { let k = Bank {}; stutter; fair* Bank::child; } assert always ((phase == 1) implies eventually (phase == 2)); }
+verify parent_only [depth: 6] { assume { let k = Bank {}; stutter; strong fair* Bank::outer; } assert always ((phase == 1) implies eventually (phase == 2)); }
+",
+        &[
+            ("child_fair", "checked"),
+            ("parent_only", "liveness_violation"),
+        ],
+    ),
+    (
+        "handoff",
+        r"system Mailbox {
+    posted: int = 0;
+    done: int = 0;
+    command barrier() when posted >= 2 = { }
+    command exchange() when posted < 2 { posted' = posted + 1; Mailbox::barrier(); done' = done + 1; }
+}
+verify open_arrivals [depth: 10] { assume { let m = Mailbox {}; stutter; fair* Mailbox::exchange; } assert always (posted >= 1 implies eventually done >= 1); }
+",
+        &[("open_arrivals", "checked")],
+    ),
+    (
+        "handoff-fixed",
+        r"system Mailbox {
+    clients: int = 1;
+    posted: int = 0;
+    done: int = 0;
+    command barrier() when posted >= 2 = { }
+    command exchange() when clients > 0 { clients' = clients - 1; posted' = posted + 1; Mailbox::barrier(); done' = done + 1; }
+}
+verify last_client [depth: 10] { assume { let m = Mailbox {}; stutter; fair* Mailbox::exchange; } assert always (posted >= 1 implies eventually done >= 1); }
+",
+        &[("last_client", "liveness_violation")],
+    ),
+    (
+        "atomic",
+        r"system Tick { n: int = 0; command tick() when n < 3 = { n' = n + 1; } }
+verify weak_plain [depth: 6] { assume { let t = Tick {}; stutter; fair Tick::tick; } assert eventually n == 3; }
+verify weak_star [depth: 6] { assume { let t = Tick {}; stutter; fair* Tick::tick; } assert eventually n == 3; }
+verify strong_plain [depth: 6] { assume { let t = Tick {}; stutter; strong fair Tick::tick; } assert eventually n == 3; }
+verify strong_star [depth: 6] { assume { let t = Tick {}; stutter; strong fair* Tick::tick; } assert eventually n == 3; }
+",
+        &[
+            ("weak_plain", "proved"),
+            ("weak_star", "proved"),
+            ("strong_plain", "proved"),
+            ("strong_star", "proved"),
+        ],
+    ),
+];
+
+fn model(name: &str) -> &'static str {
+    FAIRNESS_TARGET_MODELS
+        .iter()
+        .find(|(model, _, _)| *model == name)
+        .unwrap_or_else(|| panic!("no model {name}"))
+        .1
+}
+
+/// The effective fairness assumptions of one result, as `(kind, target,
+/// strong)` with `target` empty for atomic fairness, sorted.
+fn fairness_assumptions(result: &Value) -> Vec<(String, String, bool)> {
+    let mut out: Vec<_> = result["assumptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|a| {
+            let kind = a["kind"].as_str()?;
+            match kind {
+                "process_fairness" => Some((
+                    format!("{}::{}", a["system"].as_str()?, a["command"].as_str()?),
+                    a["target"].as_str()?.to_owned(),
+                    a["strong"].as_bool()?,
+                )),
+                "weak_fairness" | "strong_fairness" => Some((
+                    format!("{}::{}", a["system"].as_str()?, a["command"].as_str()?),
+                    String::new(),
+                    kind == "strong_fairness",
+                )),
+                _ => None,
+            }
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+fn payment_states(result: &Value) -> (Vec<(i64, i64)>, usize) {
+    let states = behavior(result)["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|state| {
+            let p = &state["system_fields"]["Payments"];
+            (
+                p["pending"]["value"].as_i64().unwrap(),
+                p["settled"]["value"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    (
+        states,
+        usize::try_from(result["loop_start"].as_u64().unwrap()).unwrap(),
+    )
+}
+
+#[test]
+fn starred_fairness_is_start_and_step_fairness_with_independent_strengths() {
+    let p = |name: &str| (name.to_owned(), String::new(), false);
+    let target = |op: &str, target: &str, strong: bool| (op.to_owned(), target.to_owned(), strong);
+    for solver in ["z3", "cvc5"] {
+        // The oracle ran without `--bounded-only`.
+        for (model, source, expected) in FAIRNESS_TARGET_MODELS {
+            let report = verify_exhaustive(source, solver);
+            for (name, kind) in *expected {
+                assert_eq!(
+                    result(&report, name)["kind"],
+                    *kind,
+                    "{solver} {model} {name}: {report}"
+                );
+            }
+        }
+
+        // One submitted payment. Start fairness alone: the payment is
+        // claimed (no further start is eligible) and the running invocation
+        // never settles it.
+        let report = verify(model("payments"), solver);
+        let starved = result(&report, "start_only");
+        let (states, loop_start) = payment_states(starved);
+        assert!(
+            states[loop_start..].iter().all(|s| *s == (0, 0)),
+            "{report}"
+        );
+        assert_eq!(
+            fairness_status(starved, "processNext (start)"),
+            "never_enabled",
+            "{report}"
+        );
+        let op = "Payments::processNext";
+        assert_eq!(
+            fairness_assumptions(starved),
+            [target(op, "start", false)],
+            "{report}"
+        );
+        // `fair* X` alone carries both components; writing `fair X` as well
+        // changes nothing.
+        let star = fairness_assumptions(result(&report, "star"));
+        assert_eq!(
+            star,
+            [target(op, "start", false), target(op, "step", false)],
+            "{report}"
+        );
+        assert_eq!(fairness_assumptions(result(&report, "redundant")), star);
+        assert_eq!(
+            fairness_assumptions(result(&report, "strong_star")),
+            [target(op, "start", true), target(op, "step", true)],
+            "{report}"
+        );
+        // A permanently blocked settlement is a counterexample under both
+        // strengths, waiting after the claim.
+        let report = verify(model("payments-blocked"), solver);
+        for name in ["weak_blocked", "strong_blocked"] {
+            let (states, loop_start) = payment_states(result(&report, name));
+            assert!(
+                states[loop_start..].iter().all(|s| *s == (0, 0)),
+                "{report}"
+            );
+        }
+
+        // Intermittent eligibility at the start target: weak start fairness
+        // lets the flickering start be skipped; strong does not.
+        let report = verify(model("start-strength"), solver);
+        let weak = result(&report, "weak_start");
+        assert_eq!(
+            fairness_status(weak, "run (start)"),
+            "enabled_but_starved",
+            "{report}"
+        );
+        // Strong start alone still lets the started run starve.
+        let starved = result(&report, "strong_start_only");
+        assert_eq!(
+            fairness_assumptions(starved),
+            [target("Job::run", "start", true), p("Job::toggle")],
+            "{report}"
+        );
+        // Intermittent eligibility at the step target: the step waiting at
+        // the flickering gate is starved under weak step fairness, also with
+        // strong start fairness; strong step fairness rules that out.
+        let report = verify(model("step-strength"), solver);
+        let weak = result(&report, "weak_step");
+        assert_eq!(
+            fairness_status(weak, "run (step)"),
+            "enabled_but_starved",
+            "{report}"
+        );
+        let mixed = result(&report, "strong_start_weak_step");
+        assert_eq!(
+            fairness_status(mixed, "run (step)"),
+            "enabled_but_starved",
+            "{report}"
+        );
+        assert_eq!(
+            fairness_assumptions(mixed),
+            [
+                p("Gate::toggle"),
+                target("Job::run", "start", true),
+                target("Job::run", "step", false)
+            ],
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn starred_fairness_on_atomic_operations_and_fixed_workloads() {
+    for solver in ["z3", "cvc5"] {
+        // Atomic X: `fair* X` is `fair X` in verdict and effective assumptions.
+        let report = verify(model("atomic"), solver);
+        for (plain, star) in [("weak_plain", "weak_star"), ("strong_plain", "strong_star")] {
+            let (plain, star) = (result(&report, plain), result(&report, star));
+            assert_eq!(plain["kind"], star["kind"], "{report}");
+            assert_eq!(plain["method"], star["method"], "{report}");
+            assert_eq!(
+                fairness_assumptions(plain),
+                fairness_assumptions(star),
+                "{report}"
+            );
+        }
+        assert_eq!(
+            fairness_assumptions(result(&report, "strong_star")),
+            [(String::from("Tick::tick"), String::new(), true)],
+            "{report}"
+        );
+
+        // Public API limitation: with arrivals open, start fairness supplies
+        // the second caller the first one waits for; with a fixed workload of
+        // one client, the first caller blocks.
+        let report = verify(model("handoff-fixed"), solver);
+        let blocked = result(&report, "last_client");
+        let states = behavior(blocked)["states"].as_array().unwrap();
+        let loop_start = usize::try_from(blocked["loop_start"].as_u64().unwrap()).unwrap();
+        for state in &states[loop_start..] {
+            let m = &state["system_fields"]["Mailbox"];
+            assert_eq!(
+                (m["posted"]["value"].as_i64(), m["done"]["value"].as_i64()),
+                (Some(1), Some(0)),
+                "{report}"
+            );
+        }
     }
 }

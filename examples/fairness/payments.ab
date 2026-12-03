@@ -1,0 +1,30 @@
+// Submitted payments: one payment is already pending. `processNext` is
+// interleavable: its first step claims the payment (no further start is
+// eligible), a later step settles it.
+system Payments {
+    pending: int = 1;
+    settled: int = 0;
+    command processNext() when pending > 0 {
+        pending' = pending - 1;
+        settled' = settled + 1;
+    }
+}
+
+// No fairness: the processor may idle forever with the payment pending.
+verify settles_without_fairness [depth: 8] {
+    assume { let p = Payments {}; stutter; }
+    assert eventually settled == 1;
+}
+
+// Start fairness alone: the payment is claimed, then the running call may
+// never take its settlement step.
+verify settles_with_start_fairness [depth: 8] {
+    assume { let p = Payments {}; stutter; fair Payments::processNext; }
+    assert eventually settled == 1;
+}
+
+// One annotation covers pickup and execution.
+verify settles_with_fair_star [depth: 8] {
+    assume { let p = Payments {}; stutter; fair* Payments::processNext; }
+    assert eventually settled == 1;
+}

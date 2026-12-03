@@ -1,0 +1,29 @@
+// Task scheduler: `fair Scheduler::dispatch` keeps the dispatcher from
+// idling while work is eligible. It is not a fair selection policy: this
+// dispatcher always takes the newest job first.
+system Scheduler {
+    old_waiting: bool = true;
+    new_waiting: bool = false;
+    command submit() when not new_waiting = { new_waiting' = true; }
+    command dispatch() when old_waiting or new_waiting = {
+        if new_waiting { new_waiting' = false; } else { old_waiting' = false; }
+    }
+}
+
+// Without dispatch fairness the dispatcher may idle forever.
+verify dispatches_without_fairness [depth: 8] {
+    assume { let s = Scheduler {}; stutter; }
+    assert eventually (not old_waiting or not new_waiting);
+}
+
+// With dispatch fairness some job is dispatched.
+verify dispatches_with_fairness [depth: 8] {
+    assume { let s = Scheduler {}; stutter; fair Scheduler::dispatch; }
+    assert eventually (not old_waiting or not new_waiting);
+}
+
+// Dispatch fairness still lets newer jobs starve the old one.
+verify old_job_runs [depth: 8] {
+    assume { let s = Scheduler {}; stutter; fair Scheduler::dispatch; }
+    assert eventually not old_waiting;
+}

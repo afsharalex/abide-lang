@@ -1598,32 +1598,32 @@ impl Parser {
                 Some(Token::Strong) => {
                     let s = self.advance().1;
                     self.expect(&Token::Fair)?;
-                    let target = self.process_fair_target();
+                    let step = self.fair_step_target()?;
                     let path = self.event_path()?;
                     let span = s.merge(path.span);
-                    match target {
-                        Some(target) => AssumeItem::ProcessFair {
-                            target,
+                    if step {
+                        AssumeItem::FairStar {
                             strong: true,
                             path,
                             span,
-                        },
-                        None => AssumeItem::StrongFair { path, span },
+                        }
+                    } else {
+                        AssumeItem::StrongFair { path, span }
                     }
                 }
                 Some(Token::Fair) => {
                     let s = self.advance().1;
-                    let target = self.process_fair_target();
+                    let step = self.fair_step_target()?;
                     let path = self.event_path()?;
                     let span = s.merge(path.span);
-                    match target {
-                        Some(target) => AssumeItem::ProcessFair {
-                            target,
+                    if step {
+                        AssumeItem::FairStar {
                             strong: false,
                             path,
                             span,
-                        },
-                        None => AssumeItem::Fair { path, span },
+                        }
+                    } else {
+                        AssumeItem::Fair { path, span }
                     }
                 }
                 Some(Token::Stutter) => {
@@ -1760,23 +1760,32 @@ impl Parser {
         })
     }
 
-    /// Optional process fairness target after `fair`: the contextual words
-    /// `admit` and `continue` when an event path follows. A path whose first
-    /// segment is spelled that way (`fair admit::x`, `fair admit;`) stays an
-    /// ordinary path.
-    fn process_fair_target(&mut self) -> Option<abide_core::operation::FairTarget> {
-        use abide_core::operation::FairTarget;
-        let target = match self.peek() {
-            Some(Token::Name(word)) if word == "admit" => FairTarget::Admit,
-            Some(Token::Name(word)) if word == "continue" => FairTarget::Continue,
-            _ => return None,
-        };
-        if matches!(self.peek_at(1), Some(Token::Name(_))) {
-            self.advance();
-            Some(target)
-        } else {
-            None
+    /// After `fair` (or `strong fair`): `*` adds the step target, the next
+    /// enabled step of each live invocation, to start fairness (`fair* X`);
+    /// without it the assumption is start fairness alone (`fair X`). The retired selector words
+    /// `admit` and `continue` before an operation path are rejected with
+    /// their replacement; a path whose first segment is spelled that way
+    /// (`fair admit::run`, `fair admit.run`) stays an ordinary path.
+    fn fair_step_target(&mut self) -> Result<bool, ParseError> {
+        if self.eat(&Token::Star).is_some() {
+            return Ok(true);
         }
+        if let Some(Token::Name(word)) = self.peek() {
+            let help = match word.as_str() {
+                "admit" => crate::messages::FAIR_ADMIT_RETIRED,
+                "continue" => crate::messages::FAIR_CONTINUE_RETIRED,
+                _ => return Ok(false),
+            };
+            if matches!(self.peek_at(1), Some(Token::Name(_))) {
+                return Err(ParseError::expected_with_help(
+                    "an operation path or `*`",
+                    &format!("`{word}`"),
+                    self.cur_span(),
+                    help,
+                ));
+            }
+        }
+        Ok(false)
     }
 
     /// Parse an event path for use inside `assume { fair PATH }`. PATH is

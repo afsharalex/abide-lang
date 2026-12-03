@@ -116,6 +116,25 @@ verify fair_progress {
 }
 ```
 
+For an interleavable command (one whose body takes several steps), choose the
+fairness target deliberately:
+
+- `fair X` gives an eligible call of `X` a fair opportunity to start. For an
+  atomic command that is all there is: `fair Network::deliver` gives delivery a
+  turn, but it does not choose which message, and `fair Scheduler::dispatch`
+  does not stop a dispatcher that always prefers newer jobs from starving an
+  older one. Fair selection belongs in the model.
+- `fair* X` adds fair scheduling of each started call's next step, in one
+  annotation: `fair* Payments::processNext` covers picking up a submitted
+  payment and carrying it through to settlement. It does not create work: with
+  no payment pending the guard is false and nothing is started.
+- Start fairness on a public operation also assumes that callers keep arriving
+  while it is eligible. A call that waits for a second caller can then appear
+  to finish. To check the last caller, model a fixed workload (for example a
+  counter of remaining clients) rather than relying on new arrivals.
+
+Ordinary safety checks need no fairness.
+
 ## Scenes are existential witnesses
 
 Use scenes to demonstrate reachability or successful command flows:

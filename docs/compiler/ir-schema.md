@@ -66,7 +66,13 @@ This is the serialized form of `IRProgram` from
 
 - Assumption sets are normalized before they reach IR:
   - `stutter` is a boolean
-  - `weak_fair`, `strong_fair`, and `per_tuple` are arrays of command refs
+  - `weak_fair`, `strong_fair`, and `per_tuple` are arrays of command refs;
+    `weak_fair`/`strong_fair` hold start fairness, from `fair X` and from the
+    start component of `fair* X`
+  - `process_fair` (omitted when empty) holds the per-invocation step
+    component of `fair* X` for an interleavable `X`:
+    `{ "system", "command", "target": "step", "strong" }`. An atomic `X` has no
+    step component, so `fair* X` and `fair X` lower identically
 - Relation surface expressions in `emit-ir` remain ordinary `IRExpr` nodes
   such as `OpRelJoin`, `OpRelProject`, `OpSetUnion`, and set literals. Static
   relation assertions are translated into `IRRelationExpr` inside
@@ -183,6 +189,17 @@ Shape:
 { "kind": "strong_fairness", "system": "Billing", "command": "charge" }
 ```
 
+On an interleavable operation, fairness is disclosed per component. `fair* X`
+discloses both components; `fair X` only the start component:
+
+```json
+{ "kind": "process_fairness", "system": "Payments", "command": "processNext", "target": "start", "strong": false }
+```
+
+```json
+{ "kind": "process_fairness", "system": "Payments", "command": "processNext", "target": "step", "strong": false }
+```
+
 ```json
 { "kind": "lemma", "name": "helper_lemma" }
 ```
@@ -203,6 +220,9 @@ Shape:
   "status": "enabled_but_starved"
 }
 ```
+
+On the process route `event` names the operation and its component, for
+example `"processNext (start)"` or `"processNext (step)"`.
 
 `status` values:
 

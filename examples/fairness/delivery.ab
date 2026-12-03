@@ -1,0 +1,24 @@
+// Message delivery: `fair Network::deliver` gives a continuously eligible
+// atomic delivery action a turn. Each turn delivers one pending message, and
+// this delivery prefers message 1, which a client may keep resending.
+system Network {
+    first: bool = true;
+    second: bool = true;
+    command resend_first() when not first = { first' = true; }
+    command deliver() when first or second = {
+        if first { first' = false; } else { second' = false; }
+    }
+}
+
+// Some message is delivered: delivery cannot stay eligible and idle forever.
+verify some_delivery [depth: 8] {
+    assume { let net = Network {}; stutter; fair Network::deliver; }
+    assert eventually (not first or not second);
+}
+
+// One fair delivery action does not establish delivery of each message: the
+// counterexample keeps delivering a resent message 1.
+verify second_is_delivered [depth: 8] {
+    assume { let net = Network {}; stutter; fair Network::deliver; }
+    assert eventually not second;
+}

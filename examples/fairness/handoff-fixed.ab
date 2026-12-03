@@ -1,0 +1,19 @@
+// The handoff from handoff.ab, with a fixed workload of one client.
+system FixedMailbox {
+    clients: int = 1;
+    posted: int = 0;
+    done: int = 0;
+    command barrier() when posted >= 2 = { }
+    command exchange() when clients > 0 {
+        clients' = clients - 1;
+        posted' = posted + 1;
+        FixedMailbox::barrier();
+        done' = done + 1;
+    }
+}
+
+// The last client blocks: nobody else will arrive.
+verify last_client_finishes [depth: 10] {
+    assume { let m = FixedMailbox {}; stutter; fair* FixedMailbox::exchange; }
+    assert always (posted >= 1 implies eventually done >= 1);
+}

@@ -70,7 +70,7 @@ coverage evidence is linked below.
 | Logic | `all`, `exists`, `some`, `no`, `one`, `lone`, Boolean operators | Typed or collection-restricted quantification; store binders range over active members. |
 | Aggregation | `sum`, `product`, `count`, `min`, `max` | Domain/body/filter meaning and supported sorts must be preserved; no silent empty-domain fallback. |
 | Temporal observation | `always`, `eventually`, `until`, `historically`, `once`, `previously`, `since`, `saw` | Trace predicates and event observation; syntax, assertion context and fairness are separate concerns. |
-| Verification scope | `verify`, `assume`, `store`, `activate`, `fair`, `strong fair`, `stutter`, `no stutter`, `under` | Initial conditions, capacity, scheduling/fairness assumptions and shared proof context. |
+| Verification scope | `verify`, `assume`, `store`, `activate`, `fair`, `fair*`, `strong fair`, `strong fair*`, `stutter`, `no stutter`, `under` | Initial conditions, capacity, scheduling/fairness assumptions and shared proof context. |
 | Witness scenarios | `scene`, `given`, `when`, `then`, cardinality and ordering | Existential behavior under the stated constraints, not universal correctness. |
 | Proof declarations | `axiom`, `lemma`, `theorem`, `show`, `by` | Obligations, dependencies and trust; an external filename currently records admission. |
 | Incomplete definitions | `sorry`, `todo` | Stub/admission boundaries, never evidence of a checked proof. |
@@ -155,7 +155,10 @@ rejects potentially repeated calls to the same extern command in an atomic step.
 **TRACE-1 — Contract.** Stuttering, terminal prefixes, active populations and
 fairness constrain the behavior being checked. Weak and strong fairness must
 remain distinct; a liveness assertion without fairness does not acquire it
-implicitly. A proof by finite graph closure needs complete exploration of the
+implicitly. Every fairness assumption names its target: `fair X` (start an
+eligible root `X`) or `fair* X` (that start fairness plus, as a separate
+constraint, the next enabled step of each live invocation of `X`, nested ones
+included). A proof by finite graph closure needs complete exploration of the
 stated model, not a sample or an exploration cutoff.
 
 **TRACE-2 — Snapshot and open boundary.** The parser binds temporal prefixes

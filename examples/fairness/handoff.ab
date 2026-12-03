@@ -1,0 +1,18 @@
+// A handoff whose first caller waits until a second caller has posted.
+system Mailbox {
+    posted: int = 0;
+    done: int = 0;
+    command barrier() when posted >= 2 = { }
+    command exchange() when posted < 2 {
+        posted' = posted + 1;
+        Mailbox::barrier();
+        done' = done + 1;
+    }
+}
+
+// With arrivals open, start fairness on `exchange` supplies the second
+// caller, so the first call appears to finish.
+verify first_call_finishes [depth: 10] {
+    assume { let m = Mailbox {}; stutter; fair* Mailbox::exchange; }
+    assert always (posted >= 1 implies eventually done >= 1);
+}

@@ -593,8 +593,9 @@ impl EventRef {
     }
 }
 
-/// `[strong] fair admit|continue Sys::op`: fairness of one scheduling
-/// predicate of an interleavable operation.
+/// The step component of `[strong] fair* Sys::op`: fairness for the next
+/// enabled step of each live invocation. The start component of the same
+/// assumption is recorded in `weak_fair`/`strong_fair`, as `fair Sys::op` is.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProcessFairRef {
     pub event: EventRef,
@@ -644,8 +645,8 @@ pub struct AssumptionSet {
     /// state space, not for the event as a whole. The verifier uses this to
     /// choose the correct lasso-BMC encoding.
     pub per_tuple: std::collections::BTreeSet<EventRef>,
-    /// Process fairness assumptions with explicit admission or
-    /// continuation targets.
+    /// Step components of `fair*` assumptions (their start components are
+    /// in `weak_fair`/`strong_fair`).
     pub process_fair: std::collections::BTreeSet<ProcessFairRef>,
 }
 

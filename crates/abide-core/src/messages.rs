@@ -27,6 +27,18 @@ pub const USE_ENTITY_REMOVED: &str =
     "`use Entity` has been replaced by `Store<T>` constructor parameters on systems \
      — write `system S(es: Store<E>) { ... }` instead";
 
+/// Migration hint for the retired `fair admit X` selector.
+pub const FAIR_ADMIT_RETIRED: &str =
+    "`fair admit X` has been replaced by `fair X`: start fairness for the operation X \
+     (`strong fair X` for the strong form)";
+
+/// Migration hint for the retired `fair continue X` selector.
+pub const FAIR_CONTINUE_RETIRED: &str =
+    "`fair continue X` (fairness for started invocations only) has no exact replacement: \
+     `fair* X` covers the next enabled step of each live invocation of X and also gives \
+     eligible root calls of X start fairness, as `fair X` does \
+     (`strong fair* X` for the strong form)";
+
 /// `for System[0..N]` removed from verify/scene blocks.
 pub const FOR_SYSTEM_REMOVED: &str =
     "`for System[0..N]` has been replaced by `store` declarations and `let` bindings \

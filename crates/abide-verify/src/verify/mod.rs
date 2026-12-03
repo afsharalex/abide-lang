@@ -220,8 +220,9 @@ pub enum TrustedAssumption {
     },
     /// Trusted assumption declared on a reachable extern boundary.
     ExternAssume { external: String, detail: String },
-    /// `[strong] fair admit|continue Sys::op`: fairness of one scheduling
-    /// predicate of an interleavable operation.
+    /// Fairness of one scheduling target of an interleavable operation:
+    /// start (from `[strong] fair Sys::op` or `[strong] fair* Sys::op`) or
+    /// step (the per-invocation component of `[strong] fair* Sys::op`).
     ProcessFairness {
         system: String,
         command: String,
@@ -263,6 +264,33 @@ pub fn build_assumptions_for_system_scope(
     by_lemmas: &[String],
 ) -> Vec<TrustedAssumption> {
     let mut out = build_assumptions(set, by_lemmas);
+    // On an interleavable operation, `fair X` and the start component of
+    // `fair* X` are start fairness: disclose the target explicitly beside
+    // the step component of `fair* X`.
+    let interleavable = |system: &str, command: &str| {
+        ir.systems.iter().any(|s| {
+            s.name == system
+                && s.actions.iter().any(|a| {
+                    a.name == command
+                        && a.body_kind == abide_core::operation::OperationBodyKind::Process
+                })
+        })
+    };
+    for assumption in &mut out {
+        let (system, command, strong) = match assumption {
+            TrustedAssumption::WeakFairness { system, command } => (system, command, false),
+            TrustedAssumption::StrongFairness { system, command } => (system, command, true),
+            _ => continue,
+        };
+        if interleavable(system, command) {
+            *assumption = TrustedAssumption::ProcessFairness {
+                system: system.clone(),
+                command: command.clone(),
+                target: abide_core::operation::FairTarget::Start,
+                strong,
+            };
+        }
+    }
     out.extend(collect_extern_assumptions(ir, roots));
     out
 }

@@ -292,6 +292,22 @@ nonempty population and a complete start-to-finish scene accompany these checks.
 The standalone `temporal_tautology` lemma is labeled as a syntax demonstration;
 it supplies no behavioral guarantee.
 
+## Fairness: starting work versus advancing it
+
+See [`examples/fairness/`](../examples/fairness/). Run each file with
+`abide verify`:
+
+| File | Check | Result | Why |
+| --- | --- | --- | --- |
+| `delivery.ab` | `some_delivery` | `PROVED` | `fair Network::deliver` gives the atomic delivery a turn |
+| `delivery.ab` | `second_is_delivered` | `LIVENESS VIOLATION` | one fair action is not fairness for each message |
+| `dispatch.ab` | `dispatches_with_fairness` | `PROVED` | `fair Scheduler::dispatch` rules out idling |
+| `dispatch.ab` | `old_job_runs` | `LIVENESS VIOLATION` | the dispatcher always prefers the newer job |
+| `payments.ab` | `settles_with_start_fairness` | `LIVENESS VIOLATION` | the payment is claimed, then its settlement step never runs |
+| `payments.ab` | `settles_with_fair_star` | `CHECKED` | `fair*` covers starting and stepping in one annotation |
+| `handoff.ab` | `first_call_finishes` | `CHECKED` | start fairness keeps supplying the second caller |
+| `handoff-fixed.ab` | `last_client_finishes` | `LIVENESS VIOLATION` | with a fixed workload the last caller waits forever |
+
 ## State modeling surface
 
 See: [`examples/state_modeling.ab`](../examples/state_modeling.ab)

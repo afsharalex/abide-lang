@@ -58,7 +58,20 @@ infinitely often, it must eventually fire.
 If the same command is listed as both weak and strong fair, normalization keeps
 only the strong-fair obligation.
 
-Parameterized fair commands use per-tuple fairness. The fairness obligation is
+`fair* System::command` is the conjunction of two separate obligations: the
+start fairness of `fair System::command`, and fairness for the next enabled step
+of each live invocation of the command (nested invocations included). The
+start component lowers into `weak_fair`/`strong_fair` exactly as `fair` does;
+the step component lowers into `process_fair` with target `step`. For an atomic
+command the step component is dropped, so `fair*` and `fair` lower identically.
+Normalization keeps the strongest strength separately per component, and the
+components are never merged into one obligation over "a start or a step": new
+starts must not discharge a live invocation's step, and a reported cycle is
+validated per invocation, so a sibling with identical content does not serve a
+starving invocation.
+
+Parameterized fair commands use per-tuple fairness (not yet supported on the
+process route, where it is reported as unsupported). The fairness obligation is
 checked for each finite `(command, args)` tuple that the backend can enumerate,
 not just for the command name as a whole.
 

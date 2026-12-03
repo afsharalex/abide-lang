@@ -58,9 +58,9 @@ verification option. The table covers the specification language; the
 | `show` | Goal inside a theorem or lemma. |
 | `invariant` | Entity, system, program, theorem, or imperative loop invariant, according to its enclosing declaration. |
 | `assume` | Verification assumption block, external-system assumptions, scene execution constraints, or an assumption expression. |
-| `fair` | Weak fairness assumption on a command; appears at the verification site or in external assumptions. |
-| `strong` | Modifier in `strong fair`, requiring progress under repeated enabling rather than continuous enabling. |
-| `admit` / `continue` | Contextual words after `fair` naming the scheduling predicate of an interleavable operation: `fair admit X` (starting invocations) or `fair continue X` (advancing started ones). Ordinary names elsewhere. |
+| `fair` | Weak fairness assumption naming its target, at the verification site or in external assumptions: `fair X` is start fairness for an eligible root `X`; `fair* X` adds, as a separate constraint, fairness for the next enabled step of each live invocation of `X` (equal to `fair X` for an atomic `X`; verification sites only). |
+| `strong` | Modifier in `strong fair X` / `strong fair* X`, requiring progress under repeated enabling rather than continuous enabling. |
+| `admit` / `continue` | Ordinary names. The retired `fair admit X` is rejected in favor of `fair X`; the continuation-only `fair continue X` is rejected with no exact replacement (`fair* X` also adds start fairness). |
 | `stutter` | Permit unchanged-state steps in verification assumptions; `no stutter` opts out. |
 | `store` | Declare a bounded entity store in verification assumptions or a scene's `given` block. |
 | `activate` | Activate named initial instances in a store: `activate {a, b} in items`. Accepted in initial scope declarations. |

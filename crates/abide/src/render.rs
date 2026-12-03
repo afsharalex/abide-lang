@@ -2975,7 +2975,7 @@ fn render_trusted_assumption(assumption: &verify::TrustedAssumption) -> String {
         } => format!(
             "{} {} {system}::{command}",
             if *strong { "SF" } else { "WF" },
-            target.keyword()
+            target.noun()
         ),
         verify::TrustedAssumption::ProcessScope {
             transition_depth,

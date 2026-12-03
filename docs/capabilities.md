@@ -678,30 +678,49 @@ the query body over that system's fields) on every route.
 
 Liveness claims (`eventually P`, `always eventually P`,
 `always (P implies eventually Q)`) are checked over the same configurations.
-There is no default fairness, and a bare `fair X` on an interleavable
-operation is rejected as ambiguous. Name the scheduling predicate instead:
+There is no default fairness, and every fairness assumption names its
+scheduling target:
 
 ```abide
 verify finishes [depth: 10] {
     assume {
         let j = Job {};
         stutter;
-        fair admit Job::run;     // a startable run is eventually started
-        fair continue Job::run;  // each started run eventually takes its next step
+        fair* Job::run;  // an eligible run is eventually started, and each
+                         // started run eventually takes its next step
     }
     assert eventually done;
 }
 ```
 
-`fair admit X` constrains starting new invocations of `X`; `fair continue X`
-constrains the next enabled boundary of every live invocation of `X`,
-including one called by another operation: a boundary belongs to the frame
-that executes it, and a caller waiting for its callee is not enabled. Either
-may be prefixed by `strong`. Completion is not a separate target: it follows
-from continuation. A continuation waiting at a call whose `when` is false is
-not enabled, so fairness never makes it return. An atomic operation keeps the
-plain `fair X` (its admission is its occurrence); `fair admit` or
-`fair continue` on it is rejected. A violation is a `liveness_violation` with
+`fair X` constrains starting a continuously eligible root invocation of `X`
+(for an atomic `X`, its single transition), so it means the same thing whether
+`X` is atomic or interleavable. `fair* X` makes two promises, checked as
+separate constraints: the start promise of `fair X`, and the next enabled step
+of every live invocation of `X`, including one called by another operation. A
+step belongs to the frame that executes it, and a caller waiting for its callee
+is not enabled. New starts never discharge a live invocation's step obligation,
+and neither does progress by a sibling with identical arguments: a reported
+cycle is checked per invocation. `fair X; fair* X;` is the same as `fair* X;`,
+and for an atomic `X`, `fair* X` is the same as `fair X`. Either may be prefixed
+by `strong` (`strong fair X`, `strong fair* X`): weak fairness rules out a
+decision that stays enabled continuously, strong fairness one that is enabled
+infinitely often; combined assumptions keep the strongest strength for each
+target separately. Completion is not a separate target: it follows from steps.
+A step waiting at a call whose `when` is false is not enabled, so no fairness
+makes it return, and no fairness creates work: with no eligible start, start
+fairness has nothing to schedule. If a root operation stays eligible, its start
+fairness excludes executions in which no further call arrives, so a call that
+waits for a second caller can appear to finish; to check the last caller, model
+a fixed workload. Fairness of a parameterized operation on this route would be
+per argument tuple and is reported as unsupported. The earlier `fair admit X`
+is rejected in favor of `fair X`; the continuation-only `fair continue X` is
+rejected with no exact replacement (the diagnostic suggests `fair* X` and says
+that it adds start fairness). Reports list each effective component with its
+strength (`WF start Job::run`, `WF step Job::run`; JSON `process_fairness` with
+`target` `start` or `step` and `strong`), and a liveness counterexample's
+fairness analysis shows each component's status on the cycle; fairness of an
+atomic operation keeps its weak/strong fairness entry. A violation is a `liveness_violation` with
 a lasso: the stem and one traversal of the cycle replay through the
 supplied-schedule executor, the cycle returns to its first configuration, and
 `fairness_analysis` reports each assumption on the cycle. The cycle is

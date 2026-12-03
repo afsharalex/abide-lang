@@ -1621,7 +1621,8 @@ pub struct IRCommandRef {
     pub command: std::string::String,
 }
 
-/// `[strong] fair admit|continue Sys::op` on an interleavable operation.
+/// The step component of `[strong] fair* Sys::op` on an interleavable
+/// operation; its start component is in `weak_fair`/`strong_fair`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IRProcessFairness {
     pub system: std::string::String,
@@ -1670,7 +1671,8 @@ pub struct IRAssumptionSet {
     /// fairness; this flag selects the lasso-BMC encoding
     /// (per-event vs per-(event, args)-tuple).
     pub per_tuple: Vec<IRCommandRef>,
-    /// Process fairness with explicit admission or continuation targets.
+    /// Step components of `fair*` assumptions on interleavable operations
+    /// (their start components are in `weak_fair`/`strong_fair`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub process_fair: Vec<IRProcessFairness>,
 }
@@ -2186,54 +2188,33 @@ impl IRProgram {
     /// entry is `(system, operation, message)` naming the offending caller.
     /// Receivers whose entity type is not statically known are skipped here;
     /// the execution route rejects them.
-    /// Fairness assumptions whose target does not match the operation's
-    /// category: a bare `fair` on an interleavable operation is ambiguous
-    /// between admission and continuation, and an atomic operation has no
-    /// separate admission or continuation. Each entry is
-    /// `(block name, message)`.
-    pub fn fairness_target_errors(&self) -> Vec<(String, String)> {
+    /// Remove the step component of `fair* X` when `X` is atomic: an atomic
+    /// operation has no separately schedulable body step, so its starred
+    /// fairness is exactly its start fairness, already recorded in
+    /// `weak_fair`/`strong_fair`. Afterwards `fair* X` and `fair X` lower to
+    /// the same assumption set for an atomic `X`.
+    pub fn drop_atomic_step_fairness(&mut self) {
         use abide_core::operation::OperationBodyKind;
-        let kind = |system: &str, command: &str| {
-            self.systems
-                .iter()
-                .find(|s| s.name == system)
-                .and_then(|s| s.actions.iter().find(|a| a.name == command))
-                .map(|a| a.body_kind)
-        };
+        let atomic: std::collections::HashSet<(String, String)> = self
+            .systems
+            .iter()
+            .flat_map(|s| {
+                s.actions
+                    .iter()
+                    .filter(|a| a.body_kind == OperationBodyKind::Atomic)
+                    .map(|a| (s.name.clone(), a.name.clone()))
+            })
+            .collect();
         let sets = self
             .verifies
-            .iter()
-            .map(|v| (&v.name, &v.assumption_set))
-            .chain(self.theorems.iter().map(|t| (&t.name, &t.assumption_set)))
-            .chain(self.lemmas.iter().map(|l| (&l.name, &l.assumption_set)));
-        let mut errors = Vec::new();
-        for (name, set) in sets {
-            for fair in set.weak_fair.iter().chain(&set.strong_fair) {
-                if kind(&fair.system, &fair.command) == Some(OperationBodyKind::Process) {
-                    errors.push((
-                        name.clone(),
-                        format!(
-                            "`fair {0}::{1}` is ambiguous for the interleavable operation {0}::{1}; write `fair admit {0}::{1}` (starting new invocations) or `fair continue {0}::{1}` (advancing started ones)",
-                            fair.system, fair.command
-                        ),
-                    ));
-                }
-            }
-            for fair in &set.process_fair {
-                if kind(&fair.system, &fair.command) == Some(OperationBodyKind::Atomic) {
-                    errors.push((
-                        name.clone(),
-                        format!(
-                            "`fair {0} {1}::{2}` targets the atomic operation {1}::{2}, which has no separate admission or continuation; write `fair {1}::{2}`",
-                            fair.target.keyword(),
-                            fair.system,
-                            fair.command
-                        ),
-                    ));
-                }
-            }
+            .iter_mut()
+            .map(|v| &mut v.assumption_set)
+            .chain(self.theorems.iter_mut().map(|t| &mut t.assumption_set))
+            .chain(self.lemmas.iter_mut().map(|l| &mut l.assumption_set));
+        for set in sets {
+            set.process_fair
+                .retain(|fair| !atomic.contains(&(fair.system.clone(), fair.command.clone())));
         }
-        errors
     }
 
     /// The operations each system operation calls directly: system commands

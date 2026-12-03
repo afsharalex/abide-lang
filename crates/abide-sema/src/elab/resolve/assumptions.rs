@@ -251,6 +251,14 @@ impl AssumeDelta {
         let strong_evs: std::collections::BTreeSet<crate::elab::types::EventRef> =
             self.strong_fair.iter().map(|(e, _)| e.clone()).collect();
         self.weak_fair.retain(|(e, _)| !strong_evs.contains(e));
+        let strong_steps: std::collections::BTreeSet<crate::elab::types::EventRef> = self
+            .process_fair
+            .iter()
+            .filter(|fair| fair.strong)
+            .map(|fair| fair.event.clone())
+            .collect();
+        self.process_fair
+            .retain(|fair| fair.strong || !strong_steps.contains(&fair.event));
     }
 }
 
@@ -322,13 +330,10 @@ pub(super) fn build_assume_delta_with_bindings(
                     delta.strong_fair.push((ev_ref, *span));
                 }
             }
-            AssumeItem::ProcessFair {
-                target,
-                strong,
-                path,
-                span,
-            } => {
-                if let Some((event, _)) = super::resolve_event_path(
+            // `fair* X` is the conjunction of start fairness (recorded as
+            // `fair X` is) and step fairness for each live invocation.
+            AssumeItem::FairStar { strong, path, span } => {
+                if let Some((event, is_param)) = super::resolve_event_path(
                     path,
                     scope,
                     system_events,
@@ -336,9 +341,17 @@ pub(super) fn build_assume_delta_with_bindings(
                     errors,
                     *span,
                 ) {
+                    if is_param {
+                        delta.per_tuple.insert(event.clone());
+                    }
+                    if *strong {
+                        delta.strong_fair.push((event.clone(), *span));
+                    } else {
+                        delta.weak_fair.push((event.clone(), *span));
+                    }
                     delta.process_fair.push(crate::elab::types::ProcessFairRef {
                         event,
-                        target: *target,
+                        target: abide_core::operation::FairTarget::Step,
                         strong: *strong,
                     });
                 }
@@ -722,13 +735,9 @@ pub(super) fn populate_assumption_set_from_items(
                     set.strong_fair.insert(ev_ref);
                 }
             }
-            AssumeItem::ProcessFair {
-                target,
-                strong,
-                path,
-                span,
-            } => {
-                if let Some((event, _)) = super::resolve_event_path(
+            // `fair* X`: start fairness plus step fairness (see above).
+            AssumeItem::FairStar { strong, path, span } => {
+                if let Some((event, is_param)) = super::resolve_event_path(
                     path,
                     scope,
                     system_events,
@@ -736,9 +745,17 @@ pub(super) fn populate_assumption_set_from_items(
                     errors,
                     *span,
                 ) {
+                    if is_param {
+                        set.per_tuple.insert(event.clone());
+                    }
+                    if *strong {
+                        set.strong_fair.insert(event.clone());
+                    } else {
+                        set.weak_fair.insert(event.clone());
+                    }
                     set.process_fair.insert(crate::elab::types::ProcessFairRef {
                         event,
-                        target: *target,
+                        target: abide_core::operation::FairTarget::Step,
                         strong: *strong,
                     });
                 }
@@ -907,6 +924,85 @@ mod tests {
                 .collect(),
             span: span(3),
         }
+    }
+
+    fn resolved(items: Vec<AssumeItem>) -> AssumptionSet {
+        let mut env = Env::new();
+        env.systems.insert("S".to_owned(), system_with_actions());
+        env.verifies.push(verify_with_assume(assume_block(items)));
+        resolve_assumption_sets(&mut env);
+        assert!(env.errors.is_empty(), "unexpected errors: {:?}", env.errors);
+        env.verifies[0].assumption_set.clone()
+    }
+
+    fn fair(strong: bool, star: bool, n: usize) -> AssumeItem {
+        let path = event_path(&["S", "tick"]);
+        match (strong, star) {
+            (false, false) => AssumeItem::Fair {
+                path,
+                span: span(n),
+            },
+            (true, false) => AssumeItem::StrongFair {
+                path,
+                span: span(n),
+            },
+            (strong, true) => AssumeItem::FairStar {
+                strong,
+                path,
+                span: span(n),
+            },
+        }
+    }
+
+    fn step(strong: bool) -> crate::elab::types::ProcessFairRef {
+        crate::elab::types::ProcessFairRef {
+            event: EventRef::new("S", "tick"),
+            target: abide_core::operation::FairTarget::Step,
+            strong,
+        }
+    }
+
+    /// `fair* X` is the conjunction of start fairness (recorded exactly as
+    /// `fair X` is) and step fairness; repeating either component changes
+    /// nothing, and each target keeps the strongest strength requested.
+    #[test]
+    fn starred_fairness_records_start_and_step_components() {
+        let tick = EventRef::new("S", "tick");
+        let star = resolved(vec![fair(false, true, 1)]);
+        assert_eq!(star.weak_fair, [tick.clone()].into());
+        assert!(star.strong_fair.is_empty());
+        assert_eq!(star.process_fair, [step(false)].into());
+
+        let start_only = resolved(vec![fair(false, false, 1)]);
+        assert_eq!(start_only.weak_fair, star.weak_fair);
+        assert!(start_only.process_fair.is_empty());
+
+        assert_eq!(
+            resolved(vec![fair(false, false, 1), fair(false, true, 2)]),
+            star
+        );
+        assert_eq!(
+            resolved(vec![fair(false, true, 1), fair(false, true, 2)]),
+            star
+        );
+
+        let strong_star = resolved(vec![fair(true, true, 1)]);
+        assert!(strong_star.weak_fair.is_empty());
+        assert_eq!(strong_star.strong_fair, [tick.clone()].into());
+        assert_eq!(strong_star.process_fair, [step(true)].into());
+        assert_eq!(
+            resolved(vec![fair(false, true, 1), fair(true, true, 2)]),
+            strong_star
+        );
+
+        // Strong start with weak step, and weak start with strong step.
+        let mixed = resolved(vec![fair(false, true, 1), fair(true, false, 2)]);
+        assert!(mixed.weak_fair.is_empty());
+        assert_eq!(mixed.strong_fair, [tick.clone()].into());
+        assert_eq!(mixed.process_fair, [step(false)].into());
+        let mixed = resolved(vec![fair(true, true, 1), fair(false, false, 2)]);
+        assert_eq!(mixed.strong_fair, [tick].into());
+        assert_eq!(mixed.process_fair, [step(true)].into());
     }
 
     #[test]

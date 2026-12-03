@@ -1751,16 +1751,20 @@ fn lemma_decl() {
 
 // ── assume { } blocks on verify/theorem/lemma ──────────
 
-/// `fair admit` / `fair continue` select a process scheduling predicate;
-/// the words stay ordinary path segments when no path follows them.
+/// `fair X` is start fairness and `fair* X` step fairness, each with a
+/// strong form. The retired selector words stay ordinary path segments when
+/// no operation path follows them.
 #[test]
-fn verify_assume_parses_process_fairness_targets() {
-    use abide_core::operation::FairTarget;
+fn verify_assume_parses_fairness_targets() {
     let src = r"verify v {
   assume {
-fair admit Job::run;
-strong fair continue Job::run;
+fair Job::run;
+fair* Job::run;
+strong fair Job::run;
+strong fair* Job::run;
 fair admit::run;
+fair continue.run;
+fair * Job::run;
   }
   assert always true;
 }";
@@ -1769,20 +1773,81 @@ fair admit::run;
         panic!("expected Verify");
     };
     let items = &v.assume_block.as_ref().expect("assume block").items;
-    assert!(matches!(
-        &items[0],
-        AssumeItem::ProcessFair { target: FairTarget::Admit, strong: false, path, .. }
-            if path.segments == ["Job", "run"]
-    ));
+    let job = |path: &EventPath| path.segments == ["Job", "run"];
+    assert!(matches!(&items[0], AssumeItem::Fair { path, .. } if job(path)));
     assert!(matches!(
         &items[1],
-        AssumeItem::ProcessFair { target: FairTarget::Continue, strong: true, path, .. }
-            if path.segments == ["Job", "run"]
+        AssumeItem::FairStar { strong: false, path, .. } if job(path)
+    ));
+    assert!(matches!(&items[2], AssumeItem::StrongFair { path, .. } if job(path)));
+    assert!(matches!(
+        &items[3],
+        AssumeItem::FairStar { strong: true, path, .. } if job(path)
     ));
     assert!(matches!(
-        &items[2],
+        &items[4],
         AssumeItem::Fair { path, .. } if path.segments == ["admit", "run"]
     ));
+    assert!(matches!(
+        &items[5],
+        AssumeItem::Fair { path, .. } if path.segments == ["continue", "run"]
+    ));
+    assert!(matches!(
+        &items[6],
+        AssumeItem::FairStar { strong: false, path, .. } if job(path)
+    ));
+}
+
+/// The retired selectors are rejected in both strengths. `fair admit X`
+/// maps exactly to `fair X`; continuation-only `fair continue X` has no
+/// exact replacement, and the suggested `fair* X` is disclosed as also
+/// adding start fairness.
+#[test]
+fn retired_fairness_selectors_are_rejected_with_their_replacements() {
+    for item in ["fair admit Job::run;", "strong fair admit Job::run;"] {
+        let error = parse_program_err(&format!(
+            "verify v {{ assume {{ {item} }} assert always true; }}"
+        ));
+        let text = format!("{error:?}");
+        assert!(
+            text.contains("has been replaced by `fair X`"),
+            "{item}: {text}"
+        );
+    }
+    for item in [
+        "fair continue Job::run;",
+        "strong fair continue Job::run;",
+        "fair continue job.run;",
+    ] {
+        let error = parse_program_err(&format!(
+            "verify v {{ assume {{ {item} }} assert always true; }}"
+        ));
+        let text = format!("{error:?}");
+        assert!(text.contains("has no exact replacement"), "{item}: {text}");
+        assert!(text.contains("`fair* X`"), "{item}: {text}");
+        assert!(text.contains("also gives"), "{item}: {text}");
+        assert!(text.contains("start fairness"), "{item}: {text}");
+    }
+}
+
+/// `*` after `fair` does not disturb multiplication or wildcard imports.
+#[test]
+fn the_step_fairness_star_leaves_multiplication_and_wildcard_imports_intact() {
+    let prog = parse_program(
+        r"use Lib::*;
+fn twice(n: int): int { n * 2 }
+verify v { assume { fair* Job::run; } assert always 2 * 3 == 6; }",
+    );
+    assert!(matches!(&prog.decls[0], TopDecl::Use(UseDecl::All { module, .. }) if module == "Lib"));
+    let TopDecl::Verify(v) = &prog.decls[2] else {
+        panic!("expected Verify");
+    };
+    assert!(matches!(
+        &v.assume_block.as_ref().unwrap().items[0],
+        AssumeItem::FairStar { .. }
+    ));
+    let text = format!("{:?}", prog.decls[1]);
+    assert!(text.contains("OpMul") || text.contains("Mul"), "{text}");
 }
 
 /// A `verify` block with an `assume { fair X; strong fair Y }` block
