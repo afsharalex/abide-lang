@@ -1277,6 +1277,8 @@ fn build_semantic_verify(
             assume_block: None,
             assumption_set: AssumptionSet::default_for_verify(),
             asserts: vec![assertion],
+            return_claims: Vec::new(),
+            returns: Vec::new(),
             span: None,
             file: None,
         },

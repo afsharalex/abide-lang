@@ -61,6 +61,7 @@ verification option. The table covers the specification language; the
 | `fair` | Weak fairness assumption naming its target, at the verification site or in external assumptions: `fair X` is start fairness for an eligible root `X`; `fair* X` adds, as a separate constraint, fairness for the next enabled step of each live invocation of `X` (equal to `fair X` for an atomic `X`; verification sites only). |
 | `strong` | Modifier in `strong fair X` / `strong fair* X`, requiring progress under repeated enabling rather than continuous enabling. |
 | `admit` / `continue` | Ordinary names. The retired `fair admit X` is rejected in favor of `fair X`; the continuation-only `fair continue X` is rejected with no exact replacement (`fair* X` also adds start fairness). |
+| `returns` | Contextual: `assert returns X;` in a verify block claims that every admitted invocation of `X` eventually reaches its own successful completion. An ordinary name elsewhere. |
 | `stutter` | Permit unchanged-state steps in verification assumptions; `no stutter` opts out. |
 | `store` | Declare a bounded entity store in verification assumptions or a scene's `given` block. |
 | `activate` | Activate named initial instances in a store: `activate {a, b} in items`. Accepted in initial scope declarations. |

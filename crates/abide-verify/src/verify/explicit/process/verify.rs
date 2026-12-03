@@ -401,40 +401,54 @@ pub(crate) fn check_verify_block(
         return result;
     }
     let started = std::time::Instant::now();
-    if obligation.has_liveness() {
-        let Some(liveness) = obligation.liveness() else {
-            return unsupported(
-                "this temporal assertion shape is not supported on the process route".into(),
-            );
-        };
-        let true_lit = IRExpr::Lit {
-            ty: IRType::Bool,
-            value: LitVal::Bool { value: true },
-            span: None,
+    // `assert returns X;`: every admitted invocation of `X` eventually
+    // reaches its own completion. The block holds only that claim.
+    let returns = block
+        .returns
+        .first()
+        .map(|target| (target.system.clone(), target.command.clone()));
+    if returns.is_some() || obligation.has_liveness() {
+        let claim = match &returns {
+            Some((system, command)) => {
+                format!("keeps an admitted invocation of {system}::{command} from completing")
+            }
+            None => "avoids the response".to_owned(),
         };
         let mut monitors = Vec::new();
-        for recipe in liveness.recipes() {
-            if recipe.is_quantified() || recipe.is_persistence() {
+        let mut safety = Vec::new();
+        if returns.is_none() {
+            let Some(liveness) = obligation.liveness() else {
                 return unsupported(
+                    "this temporal assertion shape is not supported on the process route".into(),
+                );
+            };
+            let true_lit = IRExpr::Lit {
+                ty: IRType::Bool,
+                value: LitVal::Bool { value: true },
+                span: None,
+            };
+            for recipe in liveness.recipes() {
+                if recipe.is_quantified() || recipe.is_persistence() {
+                    return unsupported(
                     "quantified and persistence (`eventually always`) liveness patterns are not yet supported on the process route".into(),
                 );
+                }
+                monitors.push(LivenessMonitor {
+                    trigger: recipe.trigger(&true_lit).clone(),
+                    response: recipe.response().clone(),
+                    oneshot: recipe.is_oneshot(),
+                });
             }
-            monitors.push(LivenessMonitor {
-                trigger: recipe.trigger(&true_lit).clone(),
-                response: recipe.response().clone(),
-                oneshot: recipe.is_oneshot(),
-            });
+            // The block's step properties include the liveness formulas; only
+            // its safety obligations are state properties here.
+            // As on the explicit atomic route: an invariant `always P` checks P
+            // at every configuration; other temporal forms reach the evaluator
+            // and are rejected there.
+            safety.extend(liveness.safety_obligations().iter().map(|expr| match expr {
+                IRExpr::Always { body, .. } => body.as_ref().clone(),
+                other => other.clone(),
+            }));
         }
-        // The block's step properties include the liveness formulas; only
-        // its safety obligations are state properties here.
-        let mut safety = Vec::new();
-        // As on the explicit atomic route: an invariant `always P` checks P
-        // at every configuration; other temporal forms reach the evaluator
-        // and are rejected there.
-        safety.extend(liveness.safety_obligations().iter().map(|expr| match expr {
-            IRExpr::Always { body, .. } => body.as_ref().clone(),
-            other => other.clone(),
-        }));
         let outcome = check_process_liveness(
             ir,
             &ProcessLivenessScope {
@@ -445,6 +459,7 @@ pub(crate) fn check_verify_block(
                 monitors: &monitors,
                 fairness: &fairness,
                 stutter: !deadlock,
+                returns,
             },
         );
         let execution = |error: ProcessExecutionError| match error.kind {
@@ -490,7 +505,15 @@ pub(crate) fn check_verify_block(
                 trace,
                 loop_start,
                 fairness,
+                watched,
             }) => {
+                let pending_invocation = watched.and_then(|id| {
+                    trace.invocations.get(id).map(|record| crate::verify::PendingInvocation {
+                        invocation: id,
+                        system: record.system.clone(),
+                        command: record.command.clone(),
+                    })
+                });
                 let (evidence, evidence_extraction_error) =
                     match evidence_of(ir, &schedule, &trace, WitnessKind::Liveness { loop_start }) {
                         Ok(evidence) => (Some(evidence), None),
@@ -524,6 +547,7 @@ pub(crate) fn check_verify_block(
                             },
                         })
                         .collect(),
+                    pending_invocation,
                     assumptions,
                     span: block.span,
                     file: block.file.clone(),
@@ -555,7 +579,7 @@ pub(crate) fn check_verify_block(
                 VerificationResult::Proved {
                     name: name.to_owned(),
                     method: format!(
-                        "process liveness exhaustive search: no fair cycle avoids the response among {configurations} configurations, {scope}"
+                        "process liveness exhaustive search: no fair cycle {claim} among {configurations} configurations, {scope}"
                     ),
                     time_ms: started.elapsed().as_millis() as u64,
                     assumptions,
@@ -569,7 +593,7 @@ pub(crate) fn check_verify_block(
                     name: name.to_owned(),
                     depth,
                     method: Some(format!(
-                        "process liveness search: no fair cycle avoids the response among {configurations} configurations (closed), {scope}"
+                        "process liveness search: no fair cycle {claim} among {configurations} configurations (closed), {scope}"
                     )),
                     time_ms: started.elapsed().as_millis() as u64,
                     assumptions,
@@ -586,7 +610,7 @@ pub(crate) fn check_verify_block(
                 name: name.to_owned(),
                 depth,
                 method: Some(format!(
-                    "process liveness bounded search: no fair cycle avoids the response among {configurations} configurations; {unexpanded} configurations at the depth or cut by a scope are excluded from cycles, so this is no proof; {scope}{}",
+                    "process liveness bounded search: no fair cycle {claim} among {configurations} configurations; {unexpanded} configurations at the depth or cut by a scope are excluded from cycles, so this is no proof; {scope}{}",
                     describe_limits(&scope_limits)
                 )),
                 time_ms: started.elapsed().as_millis() as u64,

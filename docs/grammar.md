@@ -235,7 +235,7 @@ production does not import verify setup declarations.
 PredDecl = "pred" Name "(" list(ActionParam) ")" "=" Expr ";"
 PropDecl = "prop" Name ("for" Name ("," Name)*)? "=" Expr ";"
 VerifyDecl = "verify" Name ("[" "depth" ":" integer-token "]")?
-             "{" AssumeBlock? ("assert" Expr ";")* "}"
+             "{" AssumeBlock? (("assert" Expr ";")* | "assert" "returns" EventPath ";") "}"
 TheoremDecl = "theorem" Name "=" Expr ("by" string-token)? ";"
             | "theorem" Name "for" Name ("," Name)*
               ("invariant" Expr)* "{" AssumeBlock? TheoremItem* "}"
@@ -257,6 +257,11 @@ StoreBinding = Name ":" Name
 ActivateDecl = "activate" "{" list(Name) "}" "in" Name
 Bound = integer-token
 ```
+
+`assert returns X;` is a return claim: `returns` is contextual and is read as a
+claim only when an operation path follows it (`assert returns;` and
+`assert returns == x;` are ordinary expressions over a name `returns`). A verify
+block with a return claim holds only that claim.
 
 `Bound` must fit the current bound parser's signed 64-bit storage; depth must fit
 `usize`. These are implementation/resource restrictions on scopes, not limits

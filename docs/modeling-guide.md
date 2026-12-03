@@ -133,7 +133,9 @@ fairness target deliberately:
   to finish. To check the last caller, model a fixed workload (for example a
   counter of remaining clients) rather than relying on new arrivals.
 
-Ordinary safety checks need no fairness.
+Ordinary safety checks need no fairness. `assert returns X;` checks that every
+started call of `X` reaches its own completion, and is usually paired with
+`fair* X`; a scene that starts `X` shows the claim is not vacuous.
 
 ## Scenes are existential witnesses
 

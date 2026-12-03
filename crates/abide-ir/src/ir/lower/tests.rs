@@ -1709,6 +1709,8 @@ fn lower_verify_propagates_span_and_file() {
             E::Literal::Bool(true),
             None,
         )],
+        return_claims: vec![],
+        returns: vec![],
         span: Some(sp),
         file: Some("/test.ab".to_owned()),
     };

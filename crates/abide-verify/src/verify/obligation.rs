@@ -1461,6 +1461,7 @@ fn unrelated(n: int): int ensures result != n { n }
                 end: span_start + 10,
             }),
             file: Some("unit.ab".to_owned()),
+            returns: Vec::new(),
         }
     }
 

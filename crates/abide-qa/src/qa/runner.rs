@@ -1508,6 +1508,7 @@ fn build_state_space_verify(
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     }
 }
 

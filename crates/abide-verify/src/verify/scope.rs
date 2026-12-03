@@ -1302,6 +1302,7 @@ mod tests {
             }],
             span: None,
             file: None,
+            returns: Vec::new(),
         };
 
         let (scope, systems, bound, ranges) = compute_verify_scope(&ir, &verify);

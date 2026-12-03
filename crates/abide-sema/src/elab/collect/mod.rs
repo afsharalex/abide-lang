@@ -661,6 +661,8 @@ fn collect_verify(env: &mut Env, vd: &ast::VerifyDecl) {
         // systems are visible (see `resolve_assumption_sets`).
         assumption_set: crate::elab::types::AssumptionSet::default_for_verify(),
         asserts,
+        return_claims: vd.returns.clone(),
+        returns: Vec::new(),
         span: Some(vd.span),
         file: env.current_file.clone(),
     };

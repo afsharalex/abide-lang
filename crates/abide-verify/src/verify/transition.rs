@@ -1927,6 +1927,7 @@ verify check {{ assume {{ let s = Signal {{}}; stutter; }} assert {claim}; }}"
             }],
             span: None,
             file: None,
+            returns: Vec::new(),
         };
         let ir = IRProgram {
             interfaces: vec![],
@@ -2052,6 +2053,7 @@ verify check {{ assume {{ let s = Signal {{}}; stutter; }} assert {claim}; }}"
             }],
             span: None,
             file: None,
+            returns: Vec::new(),
         };
         let ir = IRProgram {
             interfaces: vec![],
@@ -2163,6 +2165,7 @@ verify check {{ assume {{ let s = Signal {{}}; stutter; }} assert {claim}; }}"
             }],
             span: None,
             file: None,
+            returns: Vec::new(),
         };
         let ir = IRProgram {
             interfaces: vec![],
@@ -2220,6 +2223,7 @@ verify check {{ assume {{ let s = Signal {{}}; stutter; }} assert {claim}; }}"
             }],
             span: None,
             file: None,
+            returns: Vec::new(),
         };
         let ir = IRProgram {
             interfaces: vec![],
@@ -2328,6 +2332,7 @@ verify check {{ assume {{ let s = Signal {{}}; stutter; }} assert {claim}; }}"
             }],
             span: None,
             file: None,
+            returns: Vec::new(),
         };
         let ir = IRProgram {
             interfaces: vec![],

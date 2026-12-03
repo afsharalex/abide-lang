@@ -2162,6 +2162,8 @@ mod tests {
                     },
                     assume_block: None,
                     assumption_set: Default::default(),
+                    return_claims: vec![],
+                    returns: vec![],
                     span: None,
                     file: None,
                 });

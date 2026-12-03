@@ -156,6 +156,15 @@ pub enum FairnessKind {
 
 /// Fairness analysis for a single event in a lasso counterexample.
 ///
+/// The invocation a return-claim counterexample keeps pending: its id in the
+/// counterexample's invocation records, and its operation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingInvocation {
+    pub invocation: usize,
+    pub system: String,
+    pub command: String,
+}
+
 /// Attached to liveness counterexamples so users can see *why* a
 /// fairness assumption did or did not save the verdict.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -813,6 +822,10 @@ pub enum VerificationResult {
         evidence_extraction_error: Option<String>,
         loop_start: usize,
         fairness_analysis: Vec<FairnessEventAnalysis>,
+        /// For `assert returns X;`: the invocation of `X` admitted in the
+        /// stem that stays live, never completing, throughout the cycle.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pending_invocation: Option<PendingInvocation>,
         assumptions: Vec<TrustedAssumption>,
         span: Option<crate::span::Span>,
         file: Option<String>,
@@ -1038,6 +1051,7 @@ impl VerificationResult {
                 evidence_extraction_error,
                 loop_start,
                 fairness_analysis,
+                pending_invocation,
                 assumptions,
                 span,
                 file,
@@ -1047,6 +1061,7 @@ impl VerificationResult {
                 evidence_extraction_error,
                 loop_start,
                 fairness_analysis,
+                pending_invocation,
                 assumptions,
                 span: span.or(block_span),
                 file: file.or(block_file),
@@ -2239,6 +2254,7 @@ fn synthetic_prop_verify(
         }],
         span: func.span,
         file: func.file.clone(),
+        returns: Vec::new(),
     }
 }
 
@@ -3013,7 +3029,9 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
                 verify_block.file.clone(),
                 "checking verify block",
                 || {
-                    if self.processes {
+                    // Return claims follow invocations, which only the process
+                    // route records, also when every operation is atomic.
+                    if self.processes || !verify_block.returns.is_empty() {
                         return explicit::process::verify::check_verify_block(
                             self.ir,
                             &self.vctx,
@@ -3808,6 +3826,10 @@ fn check_verify_block_tiered(
     config: &VerifyConfig,
     deadline: Option<Instant>,
 ) -> VerificationResult {
+    // A return claim is decided on the process route only.
+    if !verify_block.returns.is_empty() {
+        return explicit::process::verify::check_verify_block(ir, vctx, defs, verify_block, config);
+    }
     // collect entity and system invariants in
     // scope and merge them into the verify block's asserts as
     // additional `Always`-wrapped properties. Each entity invariant
@@ -3859,6 +3881,7 @@ fn check_verify_block_tiered(
             asserts: merged_asserts,
             span: verify_block.span,
             file: verify_block.file.clone(),
+            returns: Vec::new(),
         };
         &verify_block_with_invariants
     };
@@ -5574,6 +5597,7 @@ fn prove_liveness_safety_obligations(
         asserts: safety_obligations.to_vec(),
         span: verify_block.span,
         file: verify_block.file.clone(),
+        returns: Vec::new(),
     };
     let safety_proved =
         try_induction_on_verify(ir, vctx, defs, &safety_verify, config).or_else(|| {
@@ -6565,6 +6589,7 @@ fn lasso_violation_result(
             bound: ctx.bound,
             assumption_set: &ctx.verify_block.assumption_set,
         }),
+        pending_invocation: None,
         assumptions: verify_assumptions(ctx.ir, ctx.verify_block),
         span: expr_span(assert_expr),
         file: None,

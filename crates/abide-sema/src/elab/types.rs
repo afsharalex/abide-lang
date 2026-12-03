@@ -793,6 +793,11 @@ pub struct EVerify {
     /// `assume_block` plus the verify-block construct default.
     pub assumption_set: AssumptionSet,
     pub asserts: Vec<EExpr>,
+    /// `assert returns Sys::op;` claims as written; the resolve pass fills
+    /// `returns` from them.
+    pub return_claims: Vec<crate::ast::ReturnClaim>,
+    /// Resolved operations of the return claims.
+    pub returns: Vec<EventRef>,
     pub span: Option<crate::span::Span>,
     pub file: Option<String>,
 }

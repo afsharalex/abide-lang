@@ -798,6 +798,7 @@ fn handle_theorem_liveness(
         asserts: virtual_asserts,
         span: theorem.span,
         file: theorem.file.clone(),
+        returns: Vec::new(),
     };
     let config = VerifyConfig::default();
     try_liveness_reduction(ir, vctx, defs, &virtual_verify, &config).or_else(|| {
@@ -1214,6 +1215,7 @@ fn find_theorem_bounded_counterexample(
         asserts: theorem_show_exprs(theorem).into_iter().cloned().collect(),
         span: theorem.span,
         file: theorem.file.clone(),
+        returns: Vec::new(),
     };
     let bounded_config = VerifyConfig {
         bounded_only: true,
@@ -1442,6 +1444,7 @@ fn assert_non_vacuous_no_stutter(ctx: &TheoremInductionCtx<'_>) -> Option<Verifi
         asserts: vec![],
         span: ctx.theorem.span,
         file: ctx.theorem.file.clone(),
+        returns: Vec::new(),
     };
     if matches!(
         super::check_for_deadlock(

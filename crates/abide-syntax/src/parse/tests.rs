@@ -1798,6 +1798,32 @@ fair * Job::run;
     ));
 }
 
+/// `assert returns Sys::op;` is a return claim; `returns` stays an ordinary
+/// name wherever no operation path follows it.
+#[test]
+fn return_claims_parse_and_returns_stays_an_identifier() {
+    let prog = parse_program(
+        r"verify v {
+  assume { let j = Job {}; fair* Job::run; }
+  assert returns Job::run;
+}
+verify w { assert returns; assert returns == true; assert always returns; }",
+    );
+    let TopDecl::Verify(v) = &prog.decls[0] else {
+        panic!("expected Verify");
+    };
+    assert!(v.asserts.is_empty());
+    assert_eq!(v.returns.len(), 1);
+    assert_eq!(v.returns[0].path.segments, ["Job", "run"]);
+    let TopDecl::Verify(w) = &prog.decls[1] else {
+        panic!("expected Verify");
+    };
+    assert!(w.returns.is_empty());
+    assert_eq!(w.asserts.len(), 3);
+    let missing = parse_program_err("verify v { assert returns Job::run }");
+    assert!(format!("{missing:?}").contains(';'), "{missing:?}");
+}
+
 /// The retired selectors are rejected in both strengths. `fair admit X`
 /// maps exactly to `fair X`; continuation-only `fair continue X` has no
 /// exact replacement, and the suggested `fair* X` is disclosed as also

@@ -1958,12 +1958,15 @@ fn result_terminal_detail(result: &verify::VerificationResult) -> String {
         verify::VerificationResult::FnContractFailed { .. } => {
             "function contract violation".to_owned()
         }
-        verify::VerificationResult::LivenessViolation { assumptions, .. } => {
-            format!(
-                "infinite counterexample{}",
-                render_assumption_suffix(assumptions)
-            )
-        }
+        verify::VerificationResult::LivenessViolation {
+            assumptions,
+            pending_invocation,
+            ..
+        } => format!(
+            "infinite counterexample{}{}",
+            render_pending_invocation(pending_invocation.as_ref()),
+            render_assumption_suffix(assumptions)
+        ),
         verify::VerificationResult::Deadlock {
             step,
             reason,
@@ -2962,6 +2965,16 @@ fn report_result_verbose_details(result: &verify::VerificationResult, failure_st
     }
 }
 
+/// For a return claim: which admitted invocation never completes.
+fn render_pending_invocation(pending: Option<&verify::PendingInvocation>) -> String {
+    pending.map_or_else(String::new, |pending| {
+        format!(
+            ": invocation #{} of {}::{} is admitted and never completes",
+            pending.invocation, pending.system, pending.command
+        )
+    })
+}
+
 fn render_trusted_assumption(assumption: &verify::TrustedAssumption) -> String {
     match assumption {
         verify::TrustedAssumption::FiniteEntityScope { entity, slots } => {
@@ -3588,12 +3601,15 @@ fn result_secondary_summary(result: &verify::VerificationResult) -> String {
         verify::VerificationResult::FnContractFailed { .. } => {
             "function contract violation".to_owned()
         }
-        verify::VerificationResult::LivenessViolation { assumptions, .. } => {
-            format!(
-                "infinite counterexample{}",
-                render_assumption_suffix(assumptions)
-            )
-        }
+        verify::VerificationResult::LivenessViolation {
+            assumptions,
+            pending_invocation,
+            ..
+        } => format!(
+            "infinite counterexample{}{}",
+            render_pending_invocation(pending_invocation.as_ref()),
+            render_assumption_suffix(assumptions)
+        ),
         verify::VerificationResult::Deadlock {
             step,
             reason,

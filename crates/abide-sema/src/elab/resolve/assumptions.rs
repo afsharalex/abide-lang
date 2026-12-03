@@ -89,7 +89,9 @@ pub(super) fn resolve_assumption_sets(env: &mut Env) {
         .map(|ub| ub.resolved_set.clone())
         .collect();
 
+    let all_systems: Vec<String> = env.systems.keys().cloned().collect();
     for verify in &mut env.verifies {
+        resolve_return_claims(verify, &all_systems, &system_events, &mut new_errors);
         // derive scope from let bindings.
         let scope: Vec<String> = verify
             .let_bindings
@@ -259,6 +261,69 @@ impl AssumeDelta {
             .collect();
         self.process_fair
             .retain(|fair| fair.strong || !strong_steps.contains(&fair.event));
+    }
+}
+
+/// Resolve `assert returns X;` claims. `X` is `System::operation` (any
+/// declared system, so a callee of another system can be named) or
+/// `instance.operation` through a `let` binding. A block with a return
+/// claim holds only that one claim.
+fn resolve_return_claims(
+    verify: &mut crate::elab::types::EVerify,
+    systems: &[String],
+    system_events: &HashMap<String, HashMap<String, bool>>,
+    errors: &mut Vec<ElabError>,
+) {
+    use crate::elab::types::EventRef;
+    if verify.return_claims.is_empty() {
+        return;
+    }
+    if verify.return_claims.len() > 1 || !verify.asserts.is_empty() {
+        let span = verify.return_claims[0].span;
+        errors.push(ElabError::with_span(
+            ErrorKind::InvalidScope,
+            crate::messages::RETURN_CLAIM_ALONE.to_owned(),
+            "return claim",
+            span,
+        ));
+        return;
+    }
+    let instances: HashMap<&str, &str> = verify
+        .let_bindings
+        .iter()
+        .map(|lb| (lb.name.as_str(), lb.system_type.as_str()))
+        .collect();
+    for claim in &verify.return_claims {
+        let resolved = match claim.path.segments.as_slice() {
+            [first, operation] => {
+                let system = if systems.iter().any(|s| s == first) {
+                    Some(first.as_str())
+                } else {
+                    instances.get(first.as_str()).copied()
+                };
+                system
+                    .filter(|system| {
+                        system_events
+                            .get(*system)
+                            .is_some_and(|events| events.contains_key(operation))
+                    })
+                    .map(|system| EventRef::new(system, operation.clone()))
+            }
+            _ => None,
+        };
+        match resolved {
+            Some(event) => verify.returns.push(event),
+            None => errors.push(ElabError::with_span(
+                ErrorKind::UndefinedRef,
+                format!(
+                    "{}: `{}`",
+                    crate::messages::RETURN_CLAIM_UNKNOWN_OPERATION,
+                    claim.path.segments.join("::")
+                ),
+                "return claim",
+                claim.span,
+            )),
+        }
     }
 }
 
@@ -871,6 +936,8 @@ mod tests {
             assume_block: Some(block),
             assumption_set: AssumptionSet::default_for_verify(),
             asserts: vec![],
+            return_claims: vec![],
+            returns: vec![],
             span: None,
             file: None,
         }

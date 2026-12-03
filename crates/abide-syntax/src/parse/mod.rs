@@ -19,9 +19,9 @@ use crate::ast::{
     ActivateDecl, AssumeBlock, AssumeItem, AxiomDecl, ByLemmaRef, ConstDecl, Contract, DerivedDecl,
     EntityAction, EntityDecl, EntityItem, EventPath, Expr, ExprKind, FieldDecl, FieldDefault,
     FnDecl, FsmDecl, FsmRow, GivenItem, IncludeDecl, InvariantDecl, InvocArg, LemmaDecl,
-    LetBindingDecl, ModuleDecl, Param, PredDecl, Program, PropDecl, SceneDecl, SceneItem,
-    StoreBounds, StoreDecl, ThenItem, TheoremDecl, TopDecl, TypedParam, UnderBlock, UseDecl,
-    UseItem, VerifyDecl, Visibility, WhenItem,
+    LetBindingDecl, ModuleDecl, Param, PredDecl, Program, PropDecl, ReturnClaim, SceneDecl,
+    SceneItem, StoreBounds, StoreDecl, ThenItem, TheoremDecl, TopDecl, TypedParam, UnderBlock,
+    UseDecl, UseItem, VerifyDecl, Visibility, WhenItem,
 };
 use crate::diagnostic::ParseError;
 use crate::lex::Token;
@@ -1891,8 +1891,17 @@ impl Parser {
             None
         };
         let mut asserts = Vec::new();
+        let mut returns = Vec::new();
         while !matches!(self.peek(), Some(Token::RBrace)) {
             match self.peek() {
+                Some(Token::Assert) if self.at_return_claim() => {
+                    let start = self.advance().1;
+                    self.advance();
+                    let path = self.event_path()?;
+                    let span = start.merge(path.span);
+                    returns.push(ReturnClaim { path, span });
+                    self.terminator()?;
+                }
                 Some(Token::Assert) => {
                     self.advance();
                     asserts.push(self.expr()?);
@@ -1915,8 +1924,17 @@ impl Parser {
             depth,
             assume_block,
             asserts,
+            returns,
             span: start.merge(end),
         })
+    }
+
+    /// `assert returns P` where `P` starts with a name: a return claim. Any
+    /// other use of `returns` after `assert` (`assert returns;`,
+    /// `assert returns == x;`) is an ordinary expression naming `returns`.
+    fn at_return_claim(&self) -> bool {
+        matches!(self.peek_at(1), Some(Token::Name(word)) if word == "returns")
+            && matches!(self.peek_at(2), Some(Token::Name(_)))
     }
 
     fn theorem_decl(&mut self) -> Result<TheoremDecl, ParseError> {

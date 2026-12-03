@@ -1523,6 +1523,7 @@ mod tests {
             asserts: Vec::new(),
             span: None,
             file: None,
+            returns: Vec::new(),
         }
     }
 

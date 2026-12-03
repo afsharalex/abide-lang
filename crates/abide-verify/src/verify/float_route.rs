@@ -430,6 +430,7 @@ mod tests {
             asserts: vec![float_lit()],
             span: None,
             file: None,
+            returns: Vec::new(),
         });
         cases.push(("verifies", program));
 

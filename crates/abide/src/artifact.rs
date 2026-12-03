@@ -1426,6 +1426,7 @@ mod tests {
             evidence_extraction_error: None,
             loop_start: 1,
             fairness_analysis: vec![],
+            pending_invocation: None,
             assumptions: vec![],
             span: None,
             file: None,

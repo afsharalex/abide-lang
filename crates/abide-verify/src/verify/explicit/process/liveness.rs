@@ -25,7 +25,11 @@
 //! interchangeable, so a walk that resumes a stack of content `F` can be
 //! realized resuming every live stack of content `F` in turn. Fairness of
 //! each continuation is therefore decided per content, which keeps the
-//! classical strongly-connected-component refinement exact. Configurations
+//! classical strongly-connected-component refinement exact. The exception is
+//! a return claim (`assert returns X;`): the product also tracks the watched
+//! invocation by stack position and frame depth, and the watched stack's
+//! steps are a fairness decision of their own, so an identical sibling never
+//! serves it. Configurations
 //! cut by a scope limit or left at the depth are never part of a cycle, so
 //! no cycle relies on unexplored behavior; their presence only prevents a
 //! proof.
@@ -61,6 +65,9 @@ pub(crate) struct ProcessLivenessScope<'p> {
     /// Idle self-loops (stuttering); without them a configuration with no
     /// transition is a deadlock.
     pub stutter: bool,
+    /// A return claim: every admitted invocation of this operation
+    /// eventually reaches its own completion.
+    pub returns: Option<(String, String)>,
 }
 
 /// How one fairness assumption behaves on the reported cycle.
@@ -87,6 +94,9 @@ pub(crate) enum ProcessLivenessOutcome {
         trace: Box<ProcessTrace>,
         loop_start: usize,
         fairness: Vec<CycleFairness>,
+        /// For a return claim: the invocation admitted in the stem that
+        /// stays live, never completing, throughout the cycle.
+        watched: Option<usize>,
     },
     Fault {
         schedule: Vec<ProcessScheduleStep>,
@@ -118,7 +128,96 @@ enum Status {
     Done,
 }
 
-/// A product edge. `Resume` names the resumed stack by content.
+/// The watched invocation of a return claim, as a product component.
+/// `Pending` names the live stack by its position among the non-empty stacks
+/// (the order `Configuration::key` lists them) and the frame by its depth,
+/// so an interchangeable sibling of equal content is never taken for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Watch {
+    Off,
+    Pending { ordinal: usize, frame: usize },
+}
+
+fn live_stacks(configuration: &Configuration) -> impl Iterator<Item = (&usize, &Vec<Frame>)> {
+    configuration
+        .stacks
+        .iter()
+        .filter(|(_, stack)| !stack.is_empty())
+}
+
+fn ordinal_of(configuration: &Configuration, root: usize) -> Option<usize> {
+    live_stacks(configuration).position(|(id, _)| *id == root)
+}
+
+fn root_at(configuration: &Configuration, ordinal: usize) -> Option<usize> {
+    live_stacks(configuration).nth(ordinal).map(|(id, _)| *id)
+}
+
+/// The invocation a pending watch denotes on `configuration`.
+fn watched_invocation(configuration: &Configuration, watch: Watch) -> Option<usize> {
+    let Watch::Pending { ordinal, frame } = watch else {
+        return None;
+    };
+    let root = root_at(configuration, ordinal)?;
+    configuration.stacks.get(&root)?.get(frame).map(|f| f.id)
+}
+
+/// Where invocation `id`'s frame is on `configuration`, if it is live.
+fn locate(configuration: &Configuration, id: usize) -> Option<Watch> {
+    live_stacks(configuration)
+        .enumerate()
+        .find_map(|(ordinal, (_, stack))| {
+            stack
+                .iter()
+                .position(|frame| frame.id == id)
+                .map(|frame| Watch::Pending { ordinal, frame })
+        })
+}
+
+fn is_operation(invocation: &ProcessInvocation, operation: &(String, String)) -> bool {
+    invocation.system == operation.0 && invocation.command == operation.1
+}
+
+/// The watches after a move from `before` to `after`. `Off` may start
+/// watching any invocation of `operation` the move admitted that is still
+/// live (one that completed within the move has already returned). A
+/// pending watch follows its own invocation and ends only when that
+/// invocation completes: no other completion discharges it.
+fn next_watches(
+    before: &Configuration,
+    after: &Configuration,
+    watch: Watch,
+    operation: &(String, String),
+) -> Result<Vec<Watch>, String> {
+    match watch {
+        Watch::Off => {
+            let mut out = vec![Watch::Off];
+            for invocation in &after.trace.invocations[before.trace.invocations.len()..] {
+                if is_operation(invocation, operation) && invocation.completed_at.is_none() {
+                    out.push(
+                        locate(after, invocation.id)
+                            .ok_or("an admitted live invocation has no frame")?,
+                    );
+                }
+            }
+            Ok(out)
+        }
+        Watch::Pending { .. } => {
+            let id =
+                watched_invocation(before, watch).ok_or("the watched invocation has no frame")?;
+            if after.trace.invocations[id].completed_at.is_some() {
+                return Ok(vec![]);
+            }
+            Ok(vec![locate(after, id).ok_or(
+                "the watched invocation left its stack without completing",
+            )?])
+        }
+    }
+}
+
+/// A product edge. `Resume` names the resumed stack by content, and by its
+/// position among the live stacks of the source configuration; `watched`
+/// marks the stack holding a return claim's watched invocation.
 #[derive(Clone, Debug)]
 enum Label {
     Idle,
@@ -129,6 +228,8 @@ enum Label {
     Resume {
         operation: (String, String),
         content: String,
+        ordinal: usize,
+        watched: bool,
         alternative: usize,
         /// The decision taken on the expanded representative.
         decision: ProcessScheduleStep,
@@ -138,26 +239,23 @@ enum Label {
 struct Node {
     configuration: Configuration,
     monitors: Vec<Status>,
+    watch: Watch,
     depth: usize,
     /// Expanded without any scope cut or unexplored alternative.
     complete: bool,
     expanded: bool,
     /// Root operations with an admission transition.
     admissible: HashSet<(String, String)>,
-    /// Live stacks with a transition: content and operation.
+    /// Live stacks with a transition: fairness key (see [`step_key`]) and
+    /// operation.
     resumable: HashSet<(String, (String, String))>,
     parent: Option<(usize, Label)>,
 }
 
 /// The live root stacks in position order (the order of the configuration
 /// key).
-fn live_stacks(configuration: &Configuration) -> Vec<usize> {
-    configuration
-        .stacks
-        .iter()
-        .filter(|(_, stack)| !stack.is_empty())
-        .map(|(root, _)| *root)
-        .collect()
+fn live_roots(configuration: &Configuration) -> Vec<usize> {
+    live_stacks(configuration).map(|(root, _)| *root).collect()
 }
 
 fn stack_key(stack: &[Frame]) -> String {
@@ -241,6 +339,10 @@ pub(crate) fn check_process_liveness(
             .into_execution(None, None));
         }
     }
+    if let Some((system, command)) = &scope.returns {
+        operation_index(&model, system, command)
+            .map_err(|error| error.into_execution(None, None))?;
+    }
     let footprints = footprint::infer(&model);
     let triggers: Vec<IRExpr> = scope.monitors.iter().map(|m| m.trigger.clone()).collect();
     let responses: Vec<IRExpr> = scope.monitors.iter().map(|m| m.response.clone()).collect();
@@ -270,6 +372,7 @@ pub(crate) fn check_process_liveness(
     let mut nodes = vec![Node {
         configuration: initial,
         monitors: start,
+        watch: Watch::Off,
         depth: 0,
         complete: false,
         expanded: false,
@@ -277,8 +380,14 @@ pub(crate) fn check_process_liveness(
         resumable: HashSet::new(),
         parent: None,
     }];
-    let mut index_of: HashMap<(String, Vec<Status>), usize> =
-        HashMap::from([((nodes[0].configuration.key(), nodes[0].monitors.clone()), 0)]);
+    let mut index_of: HashMap<(String, Vec<Status>, Watch), usize> = HashMap::from([(
+        (
+            nodes[0].configuration.key(),
+            nodes[0].monitors.clone(),
+            Watch::Off,
+        ),
+        0,
+    )]);
     let mut edges: Vec<Vec<(usize, Label)>> = vec![Vec::new()];
     let mut scope_limits = BTreeSet::new();
     let mut incomplete = false;
@@ -308,9 +417,20 @@ pub(crate) fn check_process_liveness(
                         executing_operation(&configuration, *invocation).ok_or_else(|| {
                             fail("a live invocation has no record".into(), &configuration)
                         })?;
+                    let ordinal = ordinal_of(&configuration, *invocation).ok_or_else(|| {
+                        fail("a live invocation has no stack".into(), &configuration)
+                    })?;
+                    let watched = matches!(
+                        nodes[current].watch,
+                        Watch::Pending { ordinal: w, .. } if w == ordinal
+                    );
                     (
                         operation,
-                        Some(stack_key(&configuration.stacks[invocation])),
+                        Some((
+                            stack_key(&configuration.stacks[invocation]),
+                            ordinal,
+                            watched,
+                        )),
                     )
                 }
                 ProcessScheduleStep::Idle => continue,
@@ -346,7 +466,9 @@ pub(crate) fn check_process_liveness(
                         moves = true;
                         match &content {
                             None => admissible.insert(operation.clone()),
-                            Some(content) => resumable.insert((content.clone(), operation.clone())),
+                            Some((content, _, watched)) => {
+                                resumable.insert((step_key(content, *watched), operation.clone()))
+                            }
                         };
                         if !monitors
                             .properties
@@ -368,33 +490,49 @@ pub(crate) fn check_process_liveness(
                                 decision: request.clone(),
                                 operation: operation.clone(),
                             },
-                            Some(content) => Label::Resume {
+                            Some((content, ordinal, watched)) => Label::Resume {
                                 operation: operation.clone(),
                                 content: content.clone(),
+                                ordinal: *ordinal,
+                                watched: *watched,
                                 alternative,
                                 decision: request.clone(),
                             },
                         };
-                        let key = (successor.key(), statuses.clone());
-                        let target = match index_of.get(&key) {
-                            Some(target) => *target,
-                            None => {
-                                nodes.push(Node {
-                                    configuration: successor,
-                                    monitors: statuses,
-                                    depth: depth + 1,
-                                    complete: false,
-                                    expanded: false,
-                                    admissible: HashSet::new(),
-                                    resumable: HashSet::new(),
-                                    parent: Some((current, label.clone())),
-                                });
-                                edges.push(Vec::new());
-                                index_of.insert(key, nodes.len() - 1);
-                                nodes.len() - 1
-                            }
+                        let watches = match &scope.returns {
+                            None => vec![nodes[current].watch],
+                            Some(watched) => next_watches(
+                                &configuration,
+                                &successor,
+                                nodes[current].watch,
+                                watched,
+                            )
+                            .map_err(|message| fail(message.into(), &successor))?,
                         };
-                        out.push((target, label));
+                        let successor_key = successor.key();
+                        for watch in watches {
+                            let key = (successor_key.clone(), statuses.clone(), watch);
+                            let target = match index_of.get(&key) {
+                                Some(target) => *target,
+                                None => {
+                                    nodes.push(Node {
+                                        configuration: successor.clone(),
+                                        monitors: statuses.clone(),
+                                        watch,
+                                        depth: depth + 1,
+                                        complete: false,
+                                        expanded: false,
+                                        admissible: HashSet::new(),
+                                        resumable: HashSet::new(),
+                                        parent: Some((current, label.clone())),
+                                    });
+                                    edges.push(Vec::new());
+                                    index_of.insert(key, nodes.len() - 1);
+                                    nodes.len() - 1
+                                }
+                            };
+                            out.push((target, label.clone()));
+                        }
                     }
                     Err(error) => match error.kind {
                         ProcessErrorKind::NoTransition(_) => break,
@@ -452,14 +590,22 @@ pub(crate) fn check_process_liveness(
             configurations: nodes.len(),
         });
     }
-    for monitor in 0..scope.monitors.len() {
-        let candidates: HashSet<usize> = (0..nodes.len())
-            .filter(|&n| {
-                nodes[n].expanded
-                    && nodes[n].complete
-                    && nodes[n].monitors[monitor] == Status::Pending
-            })
-            .collect();
+    let settled = |n: usize| nodes[n].expanded && nodes[n].complete;
+    let mut pending_sets: Vec<HashSet<usize>> = (0..scope.monitors.len())
+        .map(|monitor| {
+            (0..nodes.len())
+                .filter(|&n| settled(n) && nodes[n].monitors[monitor] == Status::Pending)
+                .collect()
+        })
+        .collect();
+    if scope.returns.is_some() {
+        pending_sets.push(
+            (0..nodes.len())
+                .filter(|&n| settled(n) && nodes[n].watch != Watch::Off)
+                .collect(),
+        );
+    }
+    for candidates in pending_sets {
         if let Some(component) = fair_component(&nodes, &edges, candidates, scope.fairness) {
             let entry = *component
                 .iter()
@@ -469,7 +615,7 @@ pub(crate) fn check_process_liveness(
                 .map_err(|message| fail(message.into(), &nodes[entry].configuration))?;
             let stem = labels_to(&nodes, entry);
             let loop_start = stem.len();
-            let (schedule, trace) = realize(
+            let (schedule, trace, watched) = realize(
                 &model,
                 &footprints,
                 &scope.config,
@@ -477,8 +623,26 @@ pub(crate) fn check_process_liveness(
                 &stem,
                 &walk,
                 entry,
+                scope.returns.as_ref(),
             )
             .map_err(|message| fail(message.into(), &nodes[entry].configuration))?;
+            // Independently: the watched invocation is admitted in the stem,
+            // stays live without completing through the cycle and two
+            // repetitions of it, and is in the same place when it closes.
+            if let (Some(operation), Some(watched)) = (&scope.returns, watched) {
+                validate_watched_cycle(
+                    ir,
+                    &scope.config,
+                    &schedule,
+                    loop_start,
+                    operation,
+                    watched,
+                    scope.max_alternatives,
+                    &scope.roots,
+                    scope.fairness,
+                )
+                .map_err(|message| fail(message.into(), &nodes[entry].configuration))?;
+            }
             // Independently: the realized cycle must satisfy every fairness
             // assumption, and its analysis is recomputed by re-execution.
             let fairness = validate_cycle_fairness(
@@ -496,6 +660,7 @@ pub(crate) fn check_process_liveness(
                 trace: Box::new(trace),
                 loop_start,
                 fairness,
+                watched,
             });
         }
     }
@@ -559,7 +724,7 @@ pub(crate) fn validate_cycle_fairness(
     for (index, decision) in schedule.iter().enumerate() {
         if index == loop_start {
             entry = Some(configuration.key());
-            entry_stacks = live_stacks(&configuration)
+            entry_stacks = live_roots(&configuration)
                 .into_iter()
                 .map(|root| (root, executing_operation(&configuration, root)))
                 .collect();
@@ -618,7 +783,7 @@ pub(crate) fn validate_cycle_fairness(
     if entry.as_deref() != Some(configuration.key().as_str()) {
         return Err("the lasso cycle does not return to its entry".into());
     }
-    let exit_stacks = live_stacks(&configuration);
+    let exit_stacks = live_roots(&configuration);
     let mut analysis = Vec::with_capacity(fairness.len());
     for constraint in fairness {
         if constraint.target == FairTarget::Step {
@@ -769,11 +934,29 @@ fn label_serves(label: &Label, fairness: &ProcessFairness) -> bool {
     }
 }
 
+/// The step decision a resume takes, for fairness: stacks of equal content
+/// are interchangeable, except the stack holding the watched invocation of a
+/// return claim, whose steps a sibling never serves.
+fn step_key(content: &str, watched: bool) -> String {
+    if watched {
+        format!("{content}#watched")
+    } else {
+        content.to_owned()
+    }
+}
+
 /// Whether `label` takes the specific decision `(fairness, content)`.
 fn label_takes(label: &Label, fairness: &ProcessFairness, content: &Option<String>) -> bool {
     label_serves(label, fairness)
         && match (label, content) {
-            (Label::Resume { content: taken, .. }, Some(content)) => taken == content,
+            (
+                Label::Resume {
+                    content: taken,
+                    watched,
+                    ..
+                },
+                Some(content),
+            ) => step_key(taken, *watched) == *content,
             (Label::Start { .. }, None) => true,
             _ => false,
         }
@@ -950,7 +1133,9 @@ fn closed_walk(
                     continue;
                 }
                 let decision = match label {
-                    Label::Resume { content, .. } => Some(content.clone()),
+                    Label::Resume {
+                        content, watched, ..
+                    } => Some(step_key(content, *watched)),
                     _ => None,
                 };
                 if served.insert(decision) {
@@ -987,9 +1172,12 @@ fn closed_walk(
 
 /// Re-execute the stem and one traversal of the cycle through the
 /// supplied-schedule executor, choosing for every edge the concrete
-/// decision it denotes (resuming the oldest live stack of the labelled
-/// content). Each step must reach the edge's configuration; the cycle must
-/// return to its entry configuration.
+/// decision it denotes (resuming the live stack at the labelled position,
+/// which has the labelled content). Each step must reach the edge's
+/// configuration and, for a return claim, keep the edge's watch; the cycle
+/// must return to its entry configuration. Returns the schedule, the trace
+/// and, for a return claim, the watched invocation at the cycle's entry.
+#[allow(clippy::too_many_arguments)]
 fn realize(
     model: &ExplicitModel<'_>,
     footprints: &[Footprint],
@@ -998,7 +1186,8 @@ fn realize(
     stem: &[(usize, usize, Label)],
     walk: &[(usize, usize, Label)],
     entry: usize,
-) -> Result<(Vec<ProcessScheduleStep>, ProcessTrace), String> {
+    returns: Option<&(String, String)>,
+) -> Result<(Vec<ProcessScheduleStep>, ProcessTrace, Option<usize>), String> {
     let steps = stem.len() + walk.len();
     let config = ProcessExecutionConfig {
         max_boundaries: steps + 1,
@@ -1007,20 +1196,23 @@ fn realize(
     let initial_state = nodes[0].configuration.state.clone();
     let mut configuration = Configuration::initial(model, initial_state, &config);
     let mut schedule = Vec::with_capacity(steps);
+    let mut watch = Watch::Off;
+    let mut watched = None;
     for (index, (_, to, label)) in stem.iter().chain(walk).enumerate() {
+        if index == stem.len() {
+            watched = watched_invocation(&configuration, watch);
+        }
         let decision = match label {
             Label::Idle => ProcessScheduleStep::Idle,
             Label::Start { decision, .. } => decision.clone(),
             Label::Resume {
                 content,
+                ordinal,
                 alternative,
                 ..
             } => {
-                let invocation = configuration
-                    .stacks
-                    .iter()
-                    .find(|(_, stack)| !stack.is_empty() && stack_key(stack) == *content)
-                    .map(|(id, _)| *id)
+                let invocation = root_at(&configuration, *ordinal)
+                    .filter(|root| stack_key(&configuration.stacks[root]) == *content)
                     .ok_or("the realized lasso has no live stack of the labelled content")?;
                 ProcessScheduleStep::Resume {
                     invocation,
@@ -1028,6 +1220,7 @@ fn realize(
                 }
             }
         };
+        let before = returns.map(|_| configuration.clone());
         apply_decision(
             model,
             footprints,
@@ -1040,10 +1233,157 @@ fn realize(
         if configuration.key() != nodes[*to].configuration.key() {
             return Err("the lasso replays to a different configuration".into());
         }
+        if let (Some(operation), Some(before)) = (returns, before) {
+            let options = match label {
+                Label::Idle => vec![watch],
+                _ => next_watches(&before, &configuration, watch, operation)?,
+            };
+            if !options.contains(&nodes[*to].watch) {
+                return Err("the lasso does not keep the watched invocation".into());
+            }
+            watch = nodes[*to].watch;
+        }
         schedule.push(decision);
     }
-    if configuration.key() != nodes[entry].configuration.key() {
+    if configuration.key() != nodes[entry].configuration.key() || watch != nodes[entry].watch {
         return Err("the lasso cycle does not return to its entry".into());
     }
-    Ok((schedule, configuration.trace))
+    Ok((schedule, configuration.trace, watched))
+}
+
+/// Independently re-execute a reported return-claim lasso: invocation
+/// `watched` of `operation` is admitted in the stem; it is live and never
+/// completes at every state of the cycle; the cycle closes on an equal
+/// configuration with the watched frame in the same place; and the cycle
+/// replays a second time (resuming stacks by position, as interchangeable
+/// stacks are renamed by the first traversal) with the same outcome and
+/// satisfying the declared fairness on that repetition too.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn validate_watched_cycle(
+    ir: &IRProgram,
+    config: &ProcessExecutionConfig,
+    schedule: &[ProcessScheduleStep],
+    loop_start: usize,
+    operation: &(String, String),
+    watched: usize,
+    max_alternatives: usize,
+    roots: &[ProcessRoot],
+    fairness: &[ProcessFairness],
+) -> Result<(), String> {
+    if loop_start >= schedule.len() {
+        return Err("the reported lasso has an empty cycle".into());
+    }
+    let (model, state) = process_model_with_capacity(ir, config.slots_per_entity)?;
+    let footprints = footprint::infer(&model);
+    let cycle = schedule.len() - loop_start;
+    let config = ProcessExecutionConfig {
+        max_boundaries: schedule.len() + cycle + 1,
+        ..config.clone()
+    };
+    let mut configuration = Configuration::initial(&model, state, &config);
+    let mut entry = None;
+    // Positions of the resumed stacks in the first traversal of the cycle.
+    let mut positions = Vec::with_capacity(cycle);
+    let check_live = |configuration: &Configuration| -> Result<Watch, String> {
+        if configuration.trace.invocations[watched]
+            .completed_at
+            .is_some()
+        {
+            return Err(format!(
+                "the watched invocation #{watched} completes within the cycle"
+            ));
+        }
+        locate(configuration, watched).ok_or_else(|| {
+            format!("the watched invocation #{watched} is not live throughout the cycle")
+        })
+    };
+    for (index, decision) in schedule.iter().enumerate() {
+        if index == loop_start {
+            let record = configuration
+                .trace
+                .invocations
+                .get(watched)
+                .ok_or_else(|| {
+                    format!("the watched invocation #{watched} is not admitted before the cycle")
+                })?;
+            if !is_operation(record, operation) {
+                return Err(format!(
+                    "the watched invocation #{watched} is {}::{}, not {}::{}",
+                    record.system, record.command, operation.0, operation.1
+                ));
+            }
+            entry = Some((configuration.key(), check_live(&configuration)?));
+        }
+        if index >= loop_start {
+            positions.push(match decision {
+                ProcessScheduleStep::Resume { invocation, .. } => Some(
+                    ordinal_of(&configuration, *invocation)
+                        .ok_or("the cycle resumes a stack that is not live")?,
+                ),
+                _ => None,
+            });
+        }
+        apply_decision(
+            &model,
+            &footprints,
+            &mut configuration,
+            index,
+            decision,
+            &config,
+        )
+        .map_err(|error| format!("the lasso does not replay: {}", error.message))?;
+        if index >= loop_start {
+            check_live(&configuration)?;
+        }
+    }
+    let (key, place) = entry.ok_or("the reported lasso has no cycle entry")?;
+    let closes = |configuration: &Configuration| {
+        configuration.key() == key && locate(configuration, watched) == Some(place)
+    };
+    if !closes(&configuration) {
+        return Err(
+            "the cycle does not return to its entry with the watched invocation in the same place"
+                .into(),
+        );
+    }
+    // Second traversal of the cycle.
+    let mut repeated = schedule.to_vec();
+    for (offset, (decision, position)) in schedule[loop_start..].iter().zip(&positions).enumerate()
+    {
+        let decision = match (decision, position) {
+            (ProcessScheduleStep::Resume { alternative, .. }, Some(position)) => {
+                ProcessScheduleStep::Resume {
+                    invocation: root_at(&configuration, *position)
+                        .ok_or("the repeated cycle has no live stack at a resumed position")?,
+                    alternative: *alternative,
+                }
+            }
+            _ => decision.clone(),
+        };
+        apply_decision(
+            &model,
+            &footprints,
+            &mut configuration,
+            schedule.len() + offset,
+            &decision,
+            &config,
+        )
+        .map_err(|error| format!("the repeated cycle does not replay: {}", error.message))?;
+        check_live(&configuration)?;
+        repeated.push(decision);
+    }
+    if !closes(&configuration) {
+        return Err("the repeated cycle does not return to its entry".into());
+    }
+    validate_cycle_fairness(
+        ir,
+        roots,
+        &config,
+        max_alternatives,
+        &repeated,
+        schedule.len(),
+        fairness,
+    )
+    .map_err(|message| format!("the repeated cycle: {message}"))?;
+    Ok(())
 }

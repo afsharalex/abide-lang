@@ -1559,6 +1559,11 @@ pub struct IRVerify {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub initial_constraints: Vec<IRExpr>,
     pub asserts: Vec<IRExpr>,
+    /// Operations of `assert returns X;` claims: every admitted invocation
+    /// of each eventually reaches its own successful completion. A block
+    /// with a return claim has no other assertions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub returns: Vec<IRCommandRef>,
     /// Source span of the verify block (not serialized — diagnostic use only).
     #[serde(default, skip_serializing_if = "omit_source_location")]
     pub span: Option<Span>,

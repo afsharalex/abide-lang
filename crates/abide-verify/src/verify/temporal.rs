@@ -1787,6 +1787,7 @@ mod tests {
             }],
             span: None,
             file: None,
+            returns: Vec::new(),
         };
         let defs = defenv::DefEnv::from_ir(&IRProgram {
             interfaces: vec![],

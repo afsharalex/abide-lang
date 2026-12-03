@@ -195,7 +195,10 @@ fn reported_schedule(behavior: &Value) -> Vec<Step> {
             };
             let alternative =
                 usize::try_from(observation(transition, "alternative").unwrap()).unwrap();
-            if step["step_name"] == "admission" || step["step_name"] == "atomic" {
+            // A nested call's admission (or atomic call) is labelled like a
+            // root's; only one of the root itself is an environment start.
+            let starts = step["step_name"] == "admission" || step["step_name"] == "atomic";
+            if starts && observation(transition, "invocation") == observation(transition, "root") {
                 Step::Start {
                     system: step["system"].as_str().unwrap().into(),
                     command: step["command"].as_str().unwrap().into(),
@@ -2087,5 +2090,326 @@ fn starred_fairness_on_atomic_operations_and_fixed_workloads() {
                 "{report}"
             );
         }
+    }
+}
+
+// ── abide-69cg.7.3: `assert returns X;` ──
+
+/// Two overlapping identical calls; the gate admits one of them.
+const RETURNS_OVERLAP: &str = r"system Gate { slots: int = 1; command enter() when slots > 0 = { slots' = slots - 1; } }
+system Job {
+    started: int = 0;
+    command run() when started < 2 { started' = started + 1; Gate::enter(); }
+}
+verify jobs_finish [depth: 8] {
+    assume { let j = Job {}; stutter; fair* Job::run; }
+    assert returns Job::run;
+}
+scene one_returns { given { let j = Job {}; } when { j.run(); } then { assert j.started == 1; } }
+";
+
+/// Sets its business flag, then waits at a call that never becomes enabled.
+const RETURNS_BLOCKED: &str = r"system Gate { open: bool = false; command pass() when open = { } }
+system Job {
+    started: bool = false;
+    done: bool = false;
+    command run() when not started { started' = true; done' = true; Gate::pass(); }
+}
+verify finishes [depth: 10] {
+    assume { let j = Job {}; stutter; fair* Job::run; }
+    assert eventually done;
+}
+verify jobs_finish [depth: 10] {
+    assume { let j = Job {}; stutter; fair* Job::run; }
+    assert returns Job::run;
+}
+verify jobs_finish_strong [depth: 10] {
+    assume { let j = Job {}; stutter; strong fair* Job::run; }
+    assert returns Job::run;
+}
+";
+
+const RETURNS_SUCCESS: &str = r"system Job {
+    started: bool = false;
+    done: bool = false;
+    command run() when not started { started' = true; done' = true; }
+}
+verify jobs_finish [depth: 10] {
+    assume { let j = Job {}; stutter; fair* Job::run; }
+    assert returns Job::run;
+}
+verify jobs_starve [depth: 10] {
+    assume { let j = Job {}; stutter; }
+    assert returns Job::run;
+}
+scene admitted { given { let j = Job {}; } when { j.run(); } then { assert j.done; } }
+";
+
+/// A child of the same system (root and nested invocations), and a callee
+/// of an unbound system (nested invocations only).
+const RETURNS_NESTED: &str = r"system Gate { open: bool = false; command pass() when open = { } }
+system Worker {
+    phase: int = 0;
+    command stuck() { phase' = 3; Gate::pass(); }
+}
+system Bank {
+    phase: int = 0;
+    command child() when phase == 0 { phase' = 1; phase' = 2; }
+    command outer() when phase == 0 { Bank::child(); }
+}
+system Job {
+    started: bool = false;
+    command outer_stuck() when not started { started' = true; Worker::stuck(); }
+}
+verify nested_returns [depth: 8] {
+    assume { let k = Bank {}; stutter; fair* Bank::child; fair* Bank::outer; }
+    assert returns Bank::child;
+}
+verify nested_blocks [depth: 12] {
+    assume { let j = Job {}; stutter; fair* Job::outer_stuck; }
+    assert returns Worker::stuck;
+}
+scene reaches_child { given { let k = Bank {}; } when { k.outer(); } then { assert k.phase == 2; } }
+";
+
+fn pending(result: &Value) -> (usize, String) {
+    let pending = &result["pending_invocation"];
+    (
+        usize::try_from(pending["invocation"].as_u64().unwrap()).unwrap(),
+        format!(
+            "{}::{}",
+            pending["system"].as_str().unwrap(),
+            pending["command"].as_str().unwrap()
+        ),
+    )
+}
+
+/// The reported lasso replays; the pending invocation is admitted in the
+/// stem and never completes, and the cycle closes on its entry state.
+fn pending_replays(source: &str, result: &Value) -> abide::verify::ProcessTrace {
+    let schedule = reported_schedule(behavior(result));
+    let loop_start = usize::try_from(result["loop_start"].as_u64().unwrap()).unwrap();
+    let ir = execution_ir(source);
+    let (id, operation) = pending(result);
+    let stem = execute_process_schedule(&ir, &schedule[..loop_start]).unwrap();
+    let admitted = stem
+        .invocations
+        .get(id)
+        .unwrap_or_else(|| panic!("#{id} is not admitted in the stem: {result}"));
+    assert_eq!(
+        format!("{}::{}", admitted.system, admitted.command),
+        operation
+    );
+    assert!(admitted.completed_at.is_none(), "{result}");
+    let trace = execute_process_schedule(&ir, &schedule).unwrap();
+    assert!(trace.invocations[id].completed_at.is_none(), "{result}");
+    let states = behavior(result)["states"].as_array().unwrap();
+    assert_eq!(states.last(), states.get(loop_start), "{result}");
+    trace
+}
+
+#[test]
+fn a_return_claim_names_the_invocation_that_never_completes() {
+    for solver in ["z3", "cvc5"] {
+        let report = verify(RETURNS_OVERLAP, solver);
+        let violated = result(&report, "jobs_finish");
+        assert_eq!(violated["kind"], "liveness_violation", "{report}");
+        let (id, operation) = pending(violated);
+        assert_eq!(operation, "Job::run", "{report}");
+        let trace = pending_replays(RETURNS_OVERLAP, violated);
+        // Both calls are admitted and the sibling returned: another
+        // invocation's return does not discharge the pending one.
+        let runs: Vec<_> = trace
+            .invocations
+            .iter()
+            .filter(|i| i.system == "Job" && i.command == "run")
+            .collect();
+        assert_eq!(runs.len(), 2, "{report}");
+        assert!(
+            runs.iter().any(|i| i.id != id && i.completed_at.is_some()),
+            "{report}"
+        );
+        // An admission witness, independent of the claim.
+        assert_eq!(
+            result(&report, "one_returns")["kind"],
+            "scene_pass",
+            "{report}"
+        );
+    }
+    let text = verify_text(RETURNS_OVERLAP);
+    assert!(
+        text.contains("of Job::run is admitted and never completes"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_return_claim_is_not_a_state_flag_and_fairness_does_not_unblock_a_call() {
+    for solver in ["z3", "cvc5"] {
+        let report = verify(RETURNS_BLOCKED, solver);
+        // The flag is set before the blocked call: the state claim holds.
+        assert_eq!(result(&report, "finishes")["kind"], "checked", "{report}");
+        for name in ["jobs_finish", "jobs_finish_strong"] {
+            let violated = result(&report, name);
+            assert_eq!(violated["kind"], "liveness_violation", "{name}: {report}");
+            assert_eq!(pending(violated).1, "Job::run");
+            pending_replays(RETURNS_BLOCKED, violated);
+        }
+
+        let report = verify(RETURNS_SUCCESS, solver);
+        let finish = result(&report, "jobs_finish");
+        assert_eq!(finish["kind"], "checked", "{report}");
+        assert!(
+            finish["method"]
+                .as_str()
+                .unwrap()
+                .contains("no fair cycle keeps an admitted invocation of Job::run from completing"),
+            "{report}"
+        );
+        // Without fairness the started call may starve.
+        let starved = result(&report, "jobs_starve");
+        assert_eq!(starved["kind"], "liveness_violation", "{report}");
+        pending_replays(RETURNS_SUCCESS, starved);
+        assert_eq!(
+            result(&report, "admitted")["kind"],
+            "scene_pass",
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn a_return_claim_covers_nested_invocations() {
+    for solver in ["z3", "cvc5"] {
+        let report = verify(RETURNS_NESTED, solver);
+        assert_eq!(
+            result(&report, "nested_returns")["kind"],
+            "checked",
+            "{report}"
+        );
+        assert_eq!(
+            result(&report, "reaches_child")["kind"],
+            "scene_pass",
+            "{report}"
+        );
+        let violated = result(&report, "nested_blocks");
+        assert_eq!(violated["kind"], "liveness_violation", "{report}");
+        let (id, operation) = pending(violated);
+        assert_eq!(operation, "Worker::stuck", "{report}");
+        let trace = pending_replays(RETURNS_NESTED, violated);
+        assert!(trace.invocations[id].parent.is_some(), "{report}");
+    }
+}
+
+#[test]
+fn a_pending_invocation_at_the_depth_limit_is_not_a_violation_or_a_proof() {
+    // At depth 2 the started call cannot finish within the scope.
+    let shallow = RETURNS_SUCCESS.replace("jobs_finish [depth: 10]", "jobs_finish [depth: 2]");
+    for solver in ["z3", "cvc5"] {
+        let bounded = result(&verify(&shallow, solver), "jobs_finish").clone();
+        assert_eq!(bounded["kind"], "checked", "{bounded}");
+        assert!(
+            bounded["method"].as_str().unwrap().contains("no proof"),
+            "{bounded}"
+        );
+        let exhaustive = result(&verify_exhaustive(&shallow, solver), "jobs_finish").clone();
+        assert_eq!(exhaustive["kind"], "checked", "{exhaustive}");
+        // An interleavable `run` may be admitted again before its first
+        // step sets `started`, so live roots reach the scope limit and the
+        // search cannot close. An atomic `run` returns at its admission:
+        // the claim is proved by closure in exhaustive mode only.
+        let atomic = RETURNS_SUCCESS.replace(
+            "command run() when not started {",
+            "command run() when not started = {",
+        );
+        let closed = result(&verify_exhaustive(&atomic, solver), "jobs_finish").clone();
+        assert_eq!(closed["kind"], "proved", "{closed}");
+        let bounded = result(&verify(&atomic, solver), "jobs_finish").clone();
+        assert_eq!(bounded["kind"], "checked", "{bounded}");
+    }
+}
+
+#[test]
+fn return_claims_stand_alone_and_name_an_operation() {
+    let mixed = RETURNS_SUCCESS.replace(
+        "    assert returns Job::run;\n}\nverify jobs_starve",
+        "    assert returns Job::run;\n    assert always true;\n}\nverify jobs_starve",
+    );
+    let (report, diagnostics) = verify_with_diagnostics(&mixed);
+    assert!(
+        diagnostics.contains("holds only that one claim"),
+        "{report}"
+    );
+    let unknown = RETURNS_SUCCESS.replace(
+        "assert returns Job::run;\n}\nverify jobs_starve",
+        "assert returns Job::walk;\n}\nverify jobs_starve",
+    );
+    let (report, diagnostics) = verify_with_diagnostics(&unknown);
+    assert!(
+        diagnostics.contains("must name a system operation"),
+        "{report}"
+    );
+    assert!(diagnostics.contains("Job::walk"), "{report}");
+    // `returns` stays an ordinary field name.
+    let field = r"system Job { returns: int = 0; command bump() = { returns' = returns + 1; } }
+verify uses_field [depth: 3] { assume { let j = Job {}; stutter; } assert always returns >= 0; }
+";
+    for solver in ["z3", "cvc5"] {
+        assert_eq!(
+            result(&verify(field, solver), "uses_field")["kind"],
+            "checked"
+        );
+    }
+}
+
+fn verify_text(source: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bank.ab");
+    std::fs::write(&path, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("verify")
+        .arg(&path)
+        .args(["--bounded-only", "--solver", "z3"])
+        .output()
+        .unwrap();
+    // Collapse the renderer's line wrapping and gutters.
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+    .replace('│', " ")
+    .split_whitespace()
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
+/// Identical calls keep starting and finishing while one of them has an
+/// enabled step: step fairness for the watched call is its own obligation.
+#[test]
+fn identical_siblings_do_not_discharge_the_watched_call_step() {
+    let source = r"system Job {
+    live: int = 0;
+    command run() when live < 2 { live' = live + 1; live' = live - 1; }
+}
+verify jobs_finish [depth: 8] {
+    assume { let j = Job {}; stutter; fair* Job::run; }
+    assert returns Job::run;
+}
+verify start_only [depth: 8] {
+    assume { let j = Job {}; stutter; fair Job::run; }
+    assert returns Job::run;
+}
+";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        assert_eq!(
+            result(&report, "jobs_finish")["kind"],
+            "checked",
+            "{report}"
+        );
+        let starved = result(&report, "start_only");
+        assert_eq!(starved["kind"], "liveness_violation", "{report}");
+        pending_replays(source, starved);
     }
 }

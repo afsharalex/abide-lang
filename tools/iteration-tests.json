@@ -1371,6 +1371,46 @@
       "binary": "abide::example_requirements",
       "name": "fairness_examples_distinguish_start_and_step_fairness",
       "purpose": "69cg.7.9: every verdict claimed by examples/fairness and the tutorial fairness lesson (delivery, dispatch, payments, open and fixed-workload handoff), both solvers"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "a_return_claim_names_the_invocation_that_never_completes",
+      "purpose": "69cg.7.3: two overlapping identical calls, one returns and one blocks after its last write: liveness_violation naming the pending Job::run invocation; stem admission, loop closure, no completion replayed; sibling returned; scene admission witness; text names the invocation"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "a_return_claim_is_not_a_state_flag_and_fairness_does_not_unblock_a_call",
+      "purpose": "69cg.7.3: eventually done CHECKED while assert returns is violated (flag set before a blocked call), weak and strong fair*; success CHECKED; starvation without fairness; scene witness"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "a_return_claim_covers_nested_invocations",
+      "purpose": "69cg.7.3: nested same-system child CHECKED under fair*; nested callee of an unbound system blocks: pending invocation has a parent"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "a_pending_invocation_at_the_depth_limit_is_not_a_violation_or_a_proof",
+      "purpose": "69cg.7.3: pending at the depth limit is CHECKED (no proof) in bounded and exhaustive mode; atomic target PROVED only by closure"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "return_claims_stand_alone_and_name_an_operation",
+      "purpose": "69cg.7.3: mixing a return claim with asserts and an unknown operation are diagnostics; a field named returns stays an identifier"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "identical_siblings_do_not_discharge_the_watched_call_step",
+      "purpose": "69cg.7.3/7.10: identical siblings cycling cannot serve the watched call's step: fair* returns CHECKED; start-only violation replays"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::a_watched_cycle_is_validated_for_the_watched_invocation_only",
+      "purpose": "69cg.7.3: validate_watched_cycle accepts the pending invocation, rejects the returned sibling and a non-closing cycle"
+    },
+    {
+      "binary": "abide-syntax",
+      "name": "parse::tests::return_claims_parse_and_returns_stays_an_identifier",
+      "purpose": "69cg.7.3: assert returns P parses as a return claim; assert returns; / returns == x / always returns stay expressions; missing ; is an error"
     }
   ]
 }

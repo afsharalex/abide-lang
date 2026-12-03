@@ -1444,6 +1444,14 @@ fn lower_verify(
         asserts: ev.asserts.iter().map(|e| lower_expr(e, ctx)).collect(),
         span: ev.span,
         file: ev.file.clone(),
+        returns: ev
+            .returns
+            .iter()
+            .map(|event| super::types::IRCommandRef {
+                system: event.system.clone(),
+                command: event.command.clone(),
+            })
+            .collect(),
     }
 }
 

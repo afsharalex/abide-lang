@@ -1848,6 +1848,7 @@ impl<'a> ExplicitModel<'a> {
                         evidence_extraction_error: None,
                         loop_start,
                         fairness_analysis,
+                        pending_invocation: None,
                         assumptions,
                         span: verify_block.span,
                         file: verify_block.file.clone(),

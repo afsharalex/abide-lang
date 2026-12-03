@@ -297,6 +297,7 @@ fn make_order_ir(assert_expr: IRExpr, bound: usize) -> IRProgram {
         asserts: vec![assert_expr],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -377,6 +378,7 @@ fn target_selector_test_ir() -> IRProgram {
             asserts: vec![bool_lit(true)],
             span: None,
             file: None,
+            returns: Vec::new(),
         }],
         theorems: vec![],
         axioms: vec![],
@@ -584,6 +586,7 @@ fn make_system_field_counter_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -739,6 +742,7 @@ fn make_system_field_enum_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -985,6 +989,7 @@ fn make_system_field_eventual_liveness_counterexample_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -1125,6 +1130,7 @@ fn make_system_field_bool_param_weak_fair_eventual_liveness_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -1399,6 +1405,7 @@ fn make_system_field_enum_param_per_tuple_weak_fair_liveness_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -1662,6 +1669,7 @@ fn make_system_field_strong_fair_eventual_liveness_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -1710,6 +1718,7 @@ fn make_past_time_negative_ir() -> IRProgram {
             asserts: vec![assert],
             span: None,
             file: None,
+            returns: Vec::new(),
         }
     }
 
@@ -1837,6 +1846,7 @@ fn make_system_action_with_bare_expr_stmt_ir(name: &str, expr: IRExpr) -> IRProg
             }],
             span: None,
             file: None,
+            returns: Vec::new(),
         }],
         theorems: vec![],
         axioms: vec![],
@@ -2083,6 +2093,7 @@ fn make_multi_system_field_counterexample_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -2331,6 +2342,7 @@ fn make_explicit_entity_store_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -2745,6 +2757,7 @@ fn make_explicit_entity_store_transition_arg_counterexample_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -3002,6 +3015,7 @@ fn make_explicit_entity_store_ref_counterexample_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -3436,6 +3450,7 @@ fn make_explicit_entity_store_ref_param_per_tuple_weak_fair_liveness_ir() -> IRP
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -4973,6 +4988,7 @@ fn make_explicit_multi_entity_store_counterexample_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -5127,6 +5143,7 @@ fn make_explicit_bare_entity_apply_counterexample_ir() -> IRProgram {
         asserts: vec![property],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -5317,6 +5334,7 @@ fn make_explicit_system_cross_call_counterexample_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -5582,6 +5600,7 @@ fn make_explicit_system_let_crosscall_counterexample_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -5872,6 +5891,7 @@ fn make_explicit_system_match_crosscall_counterexample_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -6307,6 +6327,7 @@ fn make_explicit_entity_store_param_per_tuple_weak_fair_liveness_ir() -> IRProgr
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -6443,6 +6464,7 @@ fn make_system_field_bool_param_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -6589,6 +6611,7 @@ fn make_system_field_enum_param_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -6722,6 +6745,7 @@ fn make_system_field_counter_with_invariant_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -6898,6 +6922,7 @@ fn make_system_field_match_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -7082,6 +7107,7 @@ fn make_pooled_counter_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -7299,6 +7325,7 @@ fn make_pooled_ticket_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -7506,6 +7533,7 @@ fn make_pooled_ref_counter_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -7722,6 +7750,7 @@ fn make_pooled_nested_ref_counter_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -7933,6 +7962,7 @@ fn make_pooled_forall_nested_ref_counter_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -8139,6 +8169,7 @@ fn make_pooled_arg_counter_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -8535,6 +8566,7 @@ fn make_pooled_match_crosscall_counter_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -8782,6 +8814,7 @@ fn make_pooled_let_crosscall_counter_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -9085,6 +9118,7 @@ fn make_pooled_match_var_crosscall_counter_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -9375,6 +9409,7 @@ fn make_pooled_let_crosscall_into_crosscall_arg_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -9632,6 +9667,7 @@ fn make_pooled_callee_field_crosscall_counter_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -9922,6 +9958,7 @@ fn make_pooled_callee_store_crosscall_counter_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -10228,6 +10265,7 @@ fn make_pooled_apply_chain_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -10423,6 +10461,7 @@ fn make_pooled_create_then_inc_ir_with_create_fields(
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -10604,6 +10643,7 @@ fn make_pooled_store_counter_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -11063,6 +11103,7 @@ fn make_multi_pooled_counter_marker_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -13209,6 +13250,7 @@ fn bmc_timeout_unknown_is_reported_as_unprovable_only() {
         asserts: vec![],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
     let config = VerifyConfig {
         bounded_only: true,
@@ -13524,6 +13566,7 @@ fn ic3_proves_property_induction_cannot() {
             asserts: vec![property.clone()],
             span: None,
             file: None,
+            returns: Vec::new(),
         }],
         theorems: vec![IRTheorem {
             assumption_set: crate::ir::types::IRAssumptionSet::default_for_theorem_or_lemma(),
@@ -13899,6 +13942,7 @@ fn make_two_counter_ir_with_verify_hi(verify_hi: i64) -> IRProgram {
             asserts: vec![property.clone()],
             span: None,
             file: None,
+            returns: Vec::new(),
         }],
         theorems: vec![IRTheorem {
             assumption_set: crate::ir::types::IRAssumptionSet::default_for_theorem_or_lemma(),
@@ -14004,6 +14048,7 @@ fn make_single_entity_ir(hi: i64) -> IRProgram {
             }],
             span: None,
             file: None,
+            returns: Vec::new(),
         }],
         theorems: vec![],
         axioms: vec![],
@@ -15003,6 +15048,7 @@ fn map_field_verify_index_after_update() {
                 asserts: vec![reflex_property],
                 span: None,
                 file: None,
+                returns: Vec::new(),
             },
             IRVerify {
                 stores: vec![],
@@ -15019,6 +15065,7 @@ fn map_field_verify_index_after_update() {
                 asserts: vec![post_put_property],
                 span: None,
                 file: None,
+                returns: Vec::new(),
             },
         ],
         theorems: vec![],
@@ -15187,6 +15234,7 @@ fn map_literal_in_property_encoding() {
             asserts: vec![property],
             span: None,
             file: None,
+            returns: Vec::new(),
         }],
         theorems: vec![],
         axioms: vec![],
@@ -15448,6 +15496,7 @@ fn primed_map_update_sugar_encoding() {
             asserts: vec![property],
             span: None,
             file: None,
+            returns: Vec::new(),
         }],
         theorems: vec![],
         axioms: vec![],
@@ -15687,6 +15736,7 @@ fn set_membership_via_index() {
             asserts: vec![membership_property],
             span: None,
             file: None,
+            returns: Vec::new(),
         }],
         theorems: vec![],
         axioms: vec![],
@@ -15854,6 +15904,7 @@ fn set_literal_in_property() {
             asserts: vec![property],
             span: None,
             file: None,
+            returns: Vec::new(),
         }],
         theorems: vec![],
         axioms: vec![],
@@ -16010,6 +16061,7 @@ fn set_literal_cardinality() {
             asserts: vec![property],
             span: None,
             file: None,
+            returns: Vec::new(),
         }],
         theorems: vec![],
         axioms: vec![],
@@ -16163,6 +16215,7 @@ fn set_literal_cardinality_deduplicates() {
             asserts: vec![property],
             span: None,
             file: None,
+            returns: Vec::new(),
         }],
         theorems: vec![],
         axioms: vec![],
@@ -16410,6 +16463,7 @@ fn set_comprehension_simple_form() {
             asserts: vec![property],
             span: None,
             file: None,
+            returns: Vec::new(),
         }],
         theorems: vec![],
         axioms: vec![],
@@ -16587,6 +16641,7 @@ fn set_comprehension_membership_check() {
             asserts: vec![property],
             span: None,
             file: None,
+            returns: Vec::new(),
         }],
         theorems: vec![],
         axioms: vec![],
@@ -16767,6 +16822,7 @@ fn set_comprehension_projection_form() {
             asserts: vec![property],
             span: None,
             file: None,
+            returns: Vec::new(),
         }],
         theorems: vec![],
         axioms: vec![],
@@ -17245,6 +17301,7 @@ fn seq_literal_index_and_cardinality() {
                 asserts: vec![index_prop],
                 span: None,
                 file: None,
+                returns: Vec::new(),
             },
             IRVerify {
                 stores: vec![],
@@ -17261,6 +17318,7 @@ fn seq_literal_index_and_cardinality() {
                 asserts: vec![card_prop],
                 span: None,
                 file: None,
+                returns: Vec::new(),
             },
         ],
         theorems: vec![],
@@ -17537,6 +17595,7 @@ fn seq_field_frame_across_transition() {
             asserts: vec![property],
             span: None,
             file: None,
+            returns: Vec::new(),
         }],
         theorems: vec![],
         axioms: vec![],
@@ -17811,6 +17870,7 @@ fn card_set_comp_bounded_sum() {
                 asserts: vec![non_neg_prop],
                 span: None,
                 file: None,
+                returns: Vec::new(),
             },
             IRVerify {
                 stores: vec![],
@@ -17827,6 +17887,7 @@ fn card_set_comp_bounded_sum() {
                 asserts: vec![bounded_prop],
                 span: None,
                 file: None,
+                returns: Vec::new(),
             },
         ],
         theorems: vec![],
@@ -18809,6 +18870,7 @@ fn multi_apply_sequential_chaining() {
             asserts: vec![property],
             span: None,
             file: None,
+            returns: Vec::new(),
         }],
         theorems: vec![],
         axioms: vec![],
@@ -19666,6 +19728,7 @@ fn multi_apply_step_scoping_no_intermediate_collision() {
             asserts: vec![property],
             span: None,
             file: None,
+            returns: Vec::new(),
         }],
         theorems: vec![],
         axioms: vec![],
@@ -19965,6 +20028,7 @@ fn multi_apply_active_flag_preserved_in_chain() {
             asserts: vec![property],
             span: None,
             file: None,
+            returns: Vec::new(),
         }],
         theorems: vec![],
         axioms: vec![],
@@ -20742,6 +20806,7 @@ fn trivial_verify_block(name: &str) -> IRVerify {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     }
 }
 
@@ -24332,6 +24397,7 @@ fn make_multi_system_duplicate_field_counterexample_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -24555,6 +24621,7 @@ fn make_explicit_pooled_let_crosscall_counterexample_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {
@@ -24814,6 +24881,7 @@ fn make_explicit_pooled_match_crosscall_counterexample_ir() -> IRProgram {
         }],
         span: None,
         file: None,
+        returns: Vec::new(),
     };
 
     IRProgram {

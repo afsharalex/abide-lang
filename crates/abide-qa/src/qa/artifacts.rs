@@ -1163,6 +1163,7 @@ mod tests {
                 evidence_extraction_error: Some("partial lasso".to_owned()),
                 loop_start: 1,
                 fairness_analysis: vec![],
+                pending_invocation: None,
                 assumptions: vec![],
                 span: None,
                 file: None,

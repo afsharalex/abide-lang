@@ -3798,6 +3798,7 @@ mod tests {
                 monitors: &monitors,
                 fairness: &fairness,
                 stutter: true,
+                returns: None,
             },
         )
         .unwrap()
@@ -3875,6 +3876,7 @@ mod tests {
                     monitors: &monitors,
                     fairness: &continue_child(strong),
                     stutter: true,
+                    returns: None,
                 },
             )
             .unwrap();
@@ -3974,6 +3976,7 @@ mod tests {
                 trace,
                 loop_start,
                 fairness,
+                ..
             } = job_liveness("", &[(Start, strong)])
             else {
                 panic!("the pending invocation must starve, strong={strong}");
@@ -4182,6 +4185,69 @@ mod tests {
             &fairness_of("Job", "run", &[(Start, false), (Step, false)]),
         )
         .is_ok());
+    }
+
+    /// Two overlapping identical calls; one enters the one-slot gate and
+    /// returns, the other blocks after its last write. Validation follows
+    /// the watched invocation by identity: the pending call validates, the
+    /// returned sibling does not, and neither does a cycle that does not
+    /// close.
+    #[test]
+    fn a_watched_cycle_is_validated_for_the_watched_invocation_only() {
+        use liveness::FairTarget::{Start, Step};
+        let ir = lower(
+            "system Gate { slots: int = 1; command enter() when slots > 0 = { slots' = slots - 1; } }
+             system Job { started: int = 0;
+               command run() when started < 2 { started' = started + 1; Gate::enter(); } }",
+        );
+        let roots = vec![ProcessRoot {
+            system: "Job".into(),
+            command: "run".into(),
+            args: vec![],
+        }];
+        let config = ProcessExecutionConfig {
+            slots_per_entity: 1,
+            max_boundaries: 16,
+            max_live_roots: 4,
+            max_call_depth: 8,
+        };
+        let start = || ProcessScheduleStep::Start {
+            system: "Job".into(),
+            command: "run".into(),
+            args: vec![],
+            alternative: 0,
+        };
+        let resume = |invocation| ProcessScheduleStep::Resume {
+            invocation,
+            alternative: 0,
+        };
+        // Both admitted and both written; #0 enters the gate and returns.
+        let mut schedule = vec![start(), start(), resume(0), resume(1)];
+        while !execute_process_schedule(&ir, &schedule)
+            .unwrap()
+            .completed
+            .contains(&0)
+        {
+            schedule.push(resume(0));
+            assert!(schedule.len() < 10, "#0 must return");
+        }
+        // #1 now waits at the disabled gate; the cycle idles.
+        assert!(execute_process_schedule(&ir, &[&schedule[..], &[resume(1)]].concat()).is_err());
+        let loop_start = schedule.len();
+        schedule.push(ProcessScheduleStep::Idle);
+        let operation = ("Job".to_owned(), "run".to_owned());
+        let fairness = fairness_of("Job", "run", &[(Start, false), (Step, false)]);
+        let validate = |schedule: &[ProcessScheduleStep], loop_start, watched| {
+            liveness::validate_watched_cycle(
+                &ir, &config, schedule, loop_start, &operation, watched, 8, &roots, &fairness,
+            )
+        };
+        assert_eq!(validate(&schedule, loop_start, 1), Ok(()));
+        let sibling = validate(&schedule, loop_start, 0).unwrap_err();
+        assert!(sibling.contains("#0"), "{sibling}");
+        // A cycle that starts before #0 returns does not close.
+        let open = validate(&schedule, loop_start - 1, 1).unwrap_err();
+        assert!(open.contains("does not return"), "{open}");
     }
 
     #[test]

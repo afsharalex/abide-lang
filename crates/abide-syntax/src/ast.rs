@@ -956,6 +956,17 @@ pub struct VerifyDecl {
     /// `assume { store...; let...; fair X; stutter;... }` block.
     pub assume_block: Option<AssumeBlock>,
     pub asserts: Vec<Expr>,
+    /// `assert returns Sys::op;` return claims: every admitted invocation of
+    /// the operation eventually reaches its own successful completion.
+    pub returns: Vec<ReturnClaim>,
+    pub span: Span,
+}
+
+/// `assert returns Sys::op;` in a verify block. `returns` is contextual: it
+/// is a return claim only when an operation path follows it.
+#[derive(Debug, Clone)]
+pub struct ReturnClaim {
+    pub path: EventPath,
     pub span: Span,
 }
 

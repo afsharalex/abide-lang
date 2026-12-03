@@ -39,6 +39,14 @@ pub const FAIR_CONTINUE_RETIRED: &str =
      eligible root calls of X start fairness, as `fair X` does \
      (`strong fair* X` for the strong form)";
 
+/// `assert returns X;` names something that is not a system operation.
+pub const RETURN_CLAIM_UNKNOWN_OPERATION: &str =
+    "`assert returns` must name a system operation as `System::operation` or `instance.operation`";
+
+/// A verify block mixes a return claim with other assertions.
+pub const RETURN_CLAIM_ALONE: &str =
+    "a verify block with `assert returns X;` holds only that one claim; put other assertions in their own verify block";
+
 /// `for System[0..N]` removed from verify/scene blocks.
 pub const FOR_SYSTEM_REMOVED: &str =
     "`for System[0..N]` has been replaced by `store` declarations and `let` bindings \

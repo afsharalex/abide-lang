@@ -733,6 +733,27 @@ or cut by a scope never form a cycle: when any exist, a claim with no fair
 violating cycle is `CHECKED` (the method states how many were excluded),
 never `PROVED`.
 
+Return claims. `assert returns X;` claims that on every execution allowed by
+the check's scope and assumptions, every admitted invocation of `X`, root or
+nested, eventually reaches its own successful completion: an explicit return,
+or falling through after its completion contract holds. It is matched by
+invocation identity: the return of another invocation of `X`, even with the
+same receiver and arguments, never discharges it, and a reported cycle is
+validated for the watched invocation itself. A fault keeps its contract
+category, and a call waiting at a disabled callee never returns under any
+fairness. `fair* X` is the usual assumption. A violation is a
+`liveness_violation` whose `pending_invocation` (`invocation`, `system`,
+`command`) names the call that is admitted in the stem and never completes;
+the text report says `invocation #N of X is admitted and never completes`.
+With no admitted invocation the claim holds vacuously, so pair it with a scene
+that admits `X`. A call still pending at the depth limit is not evidence: the
+result is `CHECKED` (no proof), and `PROVED` needs a closed search. An
+interleavable operation can be admitted again before its first step changes
+the state its `when` reads, so its live calls usually reach the scope limit and
+the search does not close. `returns` stays an ordinary name elsewhere, and a
+block with a return claim holds only that claim. A return claim is checked on
+the process route, also for atomic operations.
+
 A helper called by a claim keeps its `requires`: every call site the claim
 reaches is an obligation under its path condition (an `if` branch, the right
 side of `and`, `or` or `implies`), checked at every reached state before the
