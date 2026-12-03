@@ -1431,6 +1431,31 @@
       "binary": "abide-verify",
       "name": "verify::explicit::process::tests::a_lasso_that_does_not_close_is_rejected",
       "purpose": "69cg.7 gap: validate_cycle_fairness rejects non-closing and empty cycles and accepts the closing control"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "dotted_and_qualified_return_targets_keep_their_meaning",
+      "purpose": "69cg.7.13: `inst.op` names the bound instance's operation and `Sys::op` the type's when one name is both; colliding, renamed and qualified return targets agree and replay"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "dotted_and_qualified_fairness_targets_keep_their_meaning",
+      "purpose": "69cg.7.13: fair/fair*/strong forms on a colliding dotted target attach to the bound instance's operation (resolved target and verdict), the qualified target to the type's"
+    },
+    {
+      "binary": "abide-sema",
+      "name": "elab::resolve::tests::a_dotted_path_names_the_bound_instance_and_a_qualified_path_the_type",
+      "purpose": "69cg.7.13: the fairness resolver follows the separator for a name that is both an instance and a type"
+    },
+    {
+      "binary": "abide-sema",
+      "name": "elab::resolve::assumptions::tests::return_claim_targets_follow_their_separator",
+      "purpose": "69cg.7.13: the return-claim resolver follows the separator for a name that is both an instance and a type"
+    },
+    {
+      "binary": "abide-syntax",
+      "name": "parse::tests::event_paths_keep_their_separators",
+      "purpose": "69cg.7.13: event paths keep `.` and `::` separators through parsing"
     }
   ]
 }

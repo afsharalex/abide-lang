@@ -1798,6 +1798,33 @@ fair * Job::run;
     ));
 }
 
+/// Event paths keep the separator written between segments, so a name that
+/// is both a bound instance and a system type keeps its meaning.
+#[test]
+fn event_paths_keep_their_separators() {
+    let prog = parse_program(
+        r"verify v {
+  assume { let Worker = Fast {}; fair* Worker.run; fair Worker::run; }
+  assert returns Worker.run;
+}",
+    );
+    let TopDecl::Verify(v) = &prog.decls[0] else {
+        panic!("expected Verify");
+    };
+    let items = &v.assume_block.as_ref().expect("assume block").items;
+    let member = [crate::ast::PathSeparator::Member];
+    let qualified = [crate::ast::PathSeparator::Qualified];
+    assert!(matches!(
+        &items[1],
+        AssumeItem::FairStar { path, .. } if path.separators == member && path.display() == "Worker.run"
+    ));
+    assert!(matches!(
+        &items[2],
+        AssumeItem::Fair { path, .. } if path.separators == qualified && path.display() == "Worker::run"
+    ));
+    assert_eq!(v.returns[0].path.separators, member);
+}
+
 /// `assert returns Sys::op;` is a return claim; `returns` stays an ordinary
 /// name wherever no operation path follows it.
 #[test]

@@ -266,7 +266,8 @@ impl AssumeDelta {
 
 /// Resolve `assert returns X;` claims. `X` is `System::operation` (any
 /// declared system, so a callee of another system can be named) or
-/// `instance.operation` through a `let` binding. A block with a return
+/// `instance.operation` through a `let` binding; the separator decides
+/// when a name is both (see `path_owner`). A block with a return
 /// claim holds only that one claim.
 fn resolve_return_claims(
     verify: &mut crate::elab::types::EVerify,
@@ -295,20 +296,17 @@ fn resolve_return_claims(
         .collect();
     for claim in &verify.return_claims {
         let resolved = match claim.path.segments.as_slice() {
-            [first, operation] => {
-                let system = if systems.iter().any(|s| s == first) {
-                    Some(first.as_str())
-                } else {
-                    instances.get(first.as_str()).copied()
-                };
-                system
-                    .filter(|system| {
-                        system_events
-                            .get(*system)
-                            .is_some_and(|events| events.contains_key(operation))
-                    })
-                    .map(|system| EventRef::new(system, operation.clone()))
-            }
+            [_, operation] => super::path_owner(
+                &claim.path,
+                |name| systems.iter().any(|s| s == name),
+                |name| instances.get(name).map(|system| (*system).to_owned()),
+            )
+            .filter(|system| {
+                system_events
+                    .get(system)
+                    .is_some_and(|events| events.contains_key(operation))
+            })
+            .map(|system| EventRef::new(system, operation.clone())),
             _ => None,
         };
         match resolved {
@@ -318,7 +316,7 @@ fn resolve_return_claims(
                 format!(
                     "{}: `{}`",
                     crate::messages::RETURN_CLAIM_UNKNOWN_OPERATION,
-                    claim.path.segments.join("::")
+                    claim.path.display()
                 ),
                 "return claim",
                 claim.span,
@@ -856,13 +854,13 @@ mod tests {
     }
 
     fn event_path(segments: &[&str]) -> EventPath {
-        EventPath {
-            segments: segments
+        EventPath::qualified(
+            segments
                 .iter()
                 .map(|segment| (*segment).to_owned())
                 .collect(),
-            span: span(1),
-        }
+            span(1),
+        )
     }
 
     fn assume_block(items: Vec<AssumeItem>) -> AssumeBlock {
@@ -941,6 +939,52 @@ mod tests {
             span: None,
             file: None,
         }
+    }
+
+    /// The same colliding name resolves by its separator: `Worker.run` is
+    /// the bound `Fast` instance's operation, `Worker::run` the `Worker`
+    /// system's.
+    #[test]
+    fn return_claim_targets_follow_their_separator() {
+        let systems = vec!["Worker".to_owned(), "Fast".to_owned()];
+        let system_events = HashMap::from([
+            (
+                "Worker".to_owned(),
+                HashMap::from([("run".to_owned(), false)]),
+            ),
+            (
+                "Fast".to_owned(),
+                HashMap::from([("run".to_owned(), false)]),
+            ),
+        ]);
+        let resolve = |separator: crate::ast::PathSeparator| {
+            let mut verify = verify_with_assume(assume_block(vec![]));
+            verify.let_bindings = vec![ELetBinding {
+                name: "Worker".to_owned(),
+                system_type: "Fast".to_owned(),
+                store_bindings: vec![],
+            }];
+            verify.return_claims = vec![crate::ast::ReturnClaim {
+                path: EventPath {
+                    segments: vec!["Worker".to_owned(), "run".to_owned()],
+                    separators: vec![separator],
+                    span: span(1),
+                },
+                span: span(1),
+            }];
+            let mut errors = Vec::new();
+            resolve_return_claims(&mut verify, &systems, &system_events, &mut errors);
+            assert!(errors.is_empty(), "{errors:?}");
+            verify.returns
+        };
+        assert_eq!(
+            resolve(crate::ast::PathSeparator::Member),
+            vec![EventRef::new("Fast", "run")]
+        );
+        assert_eq!(
+            resolve(crate::ast::PathSeparator::Qualified),
+            vec![EventRef::new("Worker", "run")]
+        );
     }
 
     fn lemma(name: &str, set: AssumptionSet) -> ELemma {

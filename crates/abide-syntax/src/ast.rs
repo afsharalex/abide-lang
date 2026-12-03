@@ -943,7 +943,50 @@ pub enum AssumeItem {
 pub struct EventPath {
     /// Path segments, e.g. `["Commerce", "mark_paid"]` or `["mark_paid"]`.
     pub segments: Vec<String>,
+    /// The separator written before each segment after the first, so
+    /// `separators.len() + 1 == segments.len()`. `Sys::op` names the
+    /// operation of a system type; `inst.op` the operation of a bound
+    /// instance, which matters when the instance's name is also a type.
+    pub separators: Vec<PathSeparator>,
     pub span: Span,
+}
+
+/// How two segments of an [`EventPath`] were joined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathSeparator {
+    /// `::` — type-level scope.
+    Qualified,
+    /// `.` — instance member.
+    Member,
+}
+
+impl EventPath {
+    /// A path whose segments are all joined by `::`.
+    #[must_use]
+    pub fn qualified(segments: Vec<String>, span: Span) -> Self {
+        let separators = vec![PathSeparator::Qualified; segments.len().saturating_sub(1)];
+        Self {
+            segments,
+            separators,
+            span,
+        }
+    }
+
+    /// The path as written, with its separators.
+    #[must_use]
+    pub fn display(&self) -> String {
+        let mut out = String::new();
+        for (index, segment) in self.segments.iter().enumerate() {
+            if index > 0 {
+                out.push_str(match self.separators.get(index - 1) {
+                    Some(PathSeparator::Member) => ".",
+                    _ => "::",
+                });
+            }
+            out.push_str(segment);
+        }
+        out
+    }
 }
 
 /// verify blocks no longer use `for System[0..N]`.

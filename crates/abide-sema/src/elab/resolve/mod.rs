@@ -2479,6 +2479,25 @@ fn resolve_lemmas(env: &mut Env, ctx: &Ctx) {
     }
 }
 
+/// The system whose operation a two-segment path names. `inst.op` names
+/// the operation of the bound instance `inst` and `Sys::op` that of the
+/// system type `Sys`, so a name that is both an instance and a type
+/// resolves by its separator. A head that is only one of the two resolves
+/// to that one whichever separator was written.
+pub(super) fn path_owner(
+    path: &crate::ast::EventPath,
+    is_system: impl Fn(&str) -> bool,
+    instance_system: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let first = path.segments.first()?;
+    let as_system = || is_system(first).then(|| first.clone());
+    let as_instance = || instance_system(first);
+    match path.separators.first() {
+        Some(crate::ast::PathSeparator::Member) => as_instance().or_else(as_system),
+        _ => as_system().or_else(as_instance),
+    }
+}
+
 /// Resolve a parsed event path to a `(system, event)` reference and a
 /// flag indicating whether the event is parameterized (per ).
 /// Emits a diagnostic and returns `None` on failure.
@@ -2497,13 +2516,12 @@ fn resolve_event_path(
             let first = &segments[0];
             let event = &segments[1];
 
-            // Try type-level first: is `first` a system name in scope?
-            let sys = if scope.iter().any(|s| s == first) {
-                first.clone()
-            } else if let Some(sys_type) = let_bindings.get(first) {
-                // Instance-level: `first` is a let-binding name. Resolve
-                // to the bound system type (e.g., `billing` → `Billing`).
-                sys_type.clone()
+            let sys = if let Some(sys) = path_owner(
+                path,
+                |name| scope.iter().any(|s| s == name),
+                |name| let_bindings.get(name).cloned(),
+            ) {
+                sys
             } else {
                 errors.push(
                     ElabError::with_span(
@@ -2534,8 +2552,9 @@ fn resolve_event_path(
                 ElabError::with_span(
                     ErrorKind::UndefinedRef,
                     format!(
-                        "{}: `{first}::{event}` is not a declared event in system `{sys}`",
-                        crate::messages::UNKNOWN_FAIR_EVENT
+                        "{}: `{}` is not a declared event in system `{sys}`",
+                        crate::messages::UNKNOWN_FAIR_EVENT,
+                        path.display()
                     ),
                     "assumption set",
                     span,
@@ -3218,10 +3237,8 @@ verify target [depth: 2] {
         let mut errors = Vec::new();
         let span = crate::span::Span { start: 1, end: 2 };
 
-        let system_path = crate::ast::EventPath {
-            segments: vec!["S".to_owned(), "tick".to_owned()],
-            span,
-        };
+        let system_path =
+            crate::ast::EventPath::qualified(vec!["S".to_owned(), "tick".to_owned()], span);
         let resolved = resolve_event_path(
             &system_path,
             &scope,
@@ -3234,10 +3251,8 @@ verify target [depth: 2] {
         assert_eq!(resolved.0, crate::elab::types::EventRef::new("S", "tick"));
         assert!(!resolved.1);
 
-        let instance_path = crate::ast::EventPath {
-            segments: vec!["s".to_owned(), "param_tick".to_owned()],
-            span,
-        };
+        let instance_path =
+            crate::ast::EventPath::qualified(vec!["s".to_owned(), "param_tick".to_owned()], span);
         let resolved = resolve_event_path(
             &instance_path,
             &scope,
@@ -3255,6 +3270,49 @@ verify target [depth: 2] {
         assert!(errors.is_empty(), "unexpected errors: {errors:?}");
     }
 
+    /// `let Worker = Fast {};` beside a `Worker` system: `Worker.run` is the
+    /// instance's operation and `Worker::run` the type's, in the same scope.
+    #[test]
+    fn a_dotted_path_names_the_bound_instance_and_a_qualified_path_the_type() {
+        let system_events = HashMap::from([
+            (
+                "Worker".to_owned(),
+                HashMap::from([("run".to_owned(), false)]),
+            ),
+            (
+                "Fast".to_owned(),
+                HashMap::from([("run".to_owned(), false)]),
+            ),
+        ]);
+        let scope = vec!["Fast".to_owned(), "Worker".to_owned()];
+        let let_bindings = HashMap::from([
+            ("Worker".to_owned(), "Fast".to_owned()),
+            ("w".to_owned(), "Worker".to_owned()),
+        ]);
+        let span = crate::span::Span { start: 1, end: 2 };
+        let mut errors = Vec::new();
+        let path = |sep: crate::ast::PathSeparator| crate::ast::EventPath {
+            segments: vec!["Worker".to_owned(), "run".to_owned()],
+            separators: vec![sep],
+            span,
+        };
+        let resolve = |path: &crate::ast::EventPath, errors: &mut Vec<ElabError>| {
+            resolve_event_path(path, &scope, &system_events, &let_bindings, errors, span)
+                .map(|(event, _)| event)
+        };
+        let member = resolve(&path(crate::ast::PathSeparator::Member), &mut errors);
+        let qualified = resolve(&path(crate::ast::PathSeparator::Qualified), &mut errors);
+        assert_eq!(
+            member,
+            Some(crate::elab::types::EventRef::new("Fast", "run"))
+        );
+        assert_eq!(
+            qualified,
+            Some(crate::elab::types::EventRef::new("Worker", "run"))
+        );
+        assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+    }
+
     #[test]
     fn event_path_resolution_handles_unqualified_unknown_single_and_ambiguous_events() {
         let system_events = HashMap::from([
@@ -3269,10 +3327,7 @@ verify target [depth: 2] {
         let span = crate::span::Span { start: 3, end: 4 };
         let mut errors = Vec::new();
 
-        let single = crate::ast::EventPath {
-            segments: vec!["tick".to_owned()],
-            span,
-        };
+        let single = crate::ast::EventPath::qualified(vec!["tick".to_owned()], span);
         let resolved = resolve_event_path(
             &single,
             &scope,
@@ -3285,10 +3340,7 @@ verify target [depth: 2] {
         assert_eq!(resolved.0, crate::elab::types::EventRef::new("A", "tick"));
         assert!(!resolved.1);
 
-        let unknown = crate::ast::EventPath {
-            segments: vec!["missing".to_owned()],
-            span,
-        };
+        let unknown = crate::ast::EventPath::qualified(vec!["missing".to_owned()], span);
         assert!(
             resolve_event_path(
                 &unknown,
@@ -3302,10 +3354,7 @@ verify target [depth: 2] {
             "unknown unqualified event should fail"
         );
 
-        let ambiguous = crate::ast::EventPath {
-            segments: vec!["shared".to_owned()],
-            span,
-        };
+        let ambiguous = crate::ast::EventPath::qualified(vec!["shared".to_owned()], span);
         assert!(
             resolve_event_path(
                 &ambiguous,

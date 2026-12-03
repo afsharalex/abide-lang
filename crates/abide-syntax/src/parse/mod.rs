@@ -19,9 +19,9 @@ use crate::ast::{
     ActivateDecl, AssumeBlock, AssumeItem, AxiomDecl, ByLemmaRef, ConstDecl, Contract, DerivedDecl,
     EntityAction, EntityDecl, EntityItem, EventPath, Expr, ExprKind, FieldDecl, FieldDefault,
     FnDecl, FsmDecl, FsmRow, GivenItem, IncludeDecl, InvariantDecl, InvocArg, LemmaDecl,
-    LetBindingDecl, ModuleDecl, Param, PredDecl, Program, PropDecl, ReturnClaim, SceneDecl,
-    SceneItem, StoreBounds, StoreDecl, ThenItem, TheoremDecl, TopDecl, TypedParam, UnderBlock,
-    UseDecl, UseItem, VerifyDecl, Visibility, WhenItem,
+    LetBindingDecl, ModuleDecl, Param, PathSeparator, PredDecl, Program, PropDecl, ReturnClaim,
+    SceneDecl, SceneItem, StoreBounds, StoreDecl, ThenItem, TheoremDecl, TopDecl, TypedParam,
+    UnderBlock, UseDecl, UseItem, VerifyDecl, Visibility, WhenItem,
 };
 use crate::diagnostic::ParseError;
 use crate::lex::Token;
@@ -1790,24 +1790,31 @@ impl Parser {
 
     /// Parse an event path for use inside `assume { fair PATH }`. PATH is
     /// one or more identifiers separated by `::` (type-level) or `.`
-    /// (instance-level). Both forms produce the same `EventPath`:
-    ///
-    /// - `fair Billing::charge` → segments `["Billing", "charge"]`
-    /// - `fair billing.charge` → segments `["billing", "charge"]`
-    ///
-    /// The resolver differentiates by checking whether the first segment
-    /// is a system type name or a let-binding instance name.
+    /// (instance-level). The separators are kept, so the resolver can tell
+    /// `Billing::charge` (the `Billing` system's operation) from
+    /// `billing.charge` (the bound instance's) even when one name denotes
+    /// both a system type and an instance.
     fn event_path(&mut self) -> Result<EventPath, ParseError> {
         let (first, start) = self.expect_name()?;
         let mut segments = vec![first];
+        let mut separators = Vec::new();
         let mut end = start;
-        while self.eat(&Token::ColonColon).is_some() || self.eat(&Token::Dot).is_some() {
+        loop {
+            let separator = if self.eat(&Token::ColonColon).is_some() {
+                PathSeparator::Qualified
+            } else if self.eat(&Token::Dot).is_some() {
+                PathSeparator::Member
+            } else {
+                break;
+            };
             let (seg, seg_span) = self.expect_name()?;
             segments.push(seg);
+            separators.push(separator);
             end = seg_span;
         }
         Ok(EventPath {
             segments,
+            separators,
             span: start.merge(end),
         })
     }

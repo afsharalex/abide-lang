@@ -2522,3 +2522,101 @@ scene good_post { given { let k = Bank {}; } when { k.good(); } then { assert k.
         }
     }
 }
+
+/// `let Decoy = Job {};` binds an instance whose name is also a system type.
+/// `Decoy.run` is the instance's operation, `Job::run`; `Decoy::run` is the
+/// operation declared on the `Decoy` system.
+const COLLIDING_RETURN: &str = r"system Decoy { n: int = 0; command run() when false = { n' = 0; } }
+system Job {
+  started: bool = false;
+  command run() when not started { started' = true; }
+}
+verify colliding [depth: 4] { assume { let Decoy = Job {}; stutter; } assert returns Decoy.run; }
+verify renamed [depth: 4] { assume { let j = Job {}; stutter; } assert returns j.run; }
+verify qualified [depth: 4] { assume { let Decoy = Job {}; stutter; } assert returns Job::run; }
+";
+
+/// `Worker.run` is the bound `Fast` instance's atomic operation;
+/// `Worker::run` is the stalling interleavable operation of `Worker`.
+const COLLIDING_WITNESS: &str = r"system Worker {
+ started: bool = false;
+ command run() when not started { started' = true; }
+}
+system Fast { done: bool = false; command run() when not done = { done' = true; } }
+verify colliding [depth: 4] { assume { let Worker = Fast {}; let w = Worker {}; stutter; } assert returns Worker.run; }
+verify renamed [depth: 4] { assume { let f = Fast {}; let w = Worker {}; stutter; } assert returns f.run; }
+verify worker [depth: 4] { assume { let f = Fast {}; let w = Worker {}; stutter; } assert returns Worker::run; }
+verify both [depth: 4] { assume { let Worker = Fast {}; let w = Worker {}; stutter; } assert returns Worker::run; }
+";
+
+fn colliding_fairness(form: &str) -> String {
+    format!(
+        r"system Worker {{ ticks: int = 0; command run() when false = {{ ticks' = 1; }} }}
+system Fast {{
+ ended: bool = false;
+ command run() when not ended = {{ ended' = true; }}
+ command dormant() when false {{ ended' = false; }}
+}}
+verify colliding [depth: 4] {{ assume {{ let Worker = Fast {{}}; let w = Worker {{}}; stutter; {form} Worker.run; }} assert eventually ended; }}
+verify renamed [depth: 4] {{ assume {{ let f = Fast {{}}; let w = Worker {{}}; stutter; {form} f.run; }} assert eventually ended; }}
+verify typed [depth: 4] {{ assume {{ let Worker = Fast {{}}; let w = Worker {{}}; stutter; {form} Fast::run; }} assert eventually ended; }}
+verify worker [depth: 4] {{ assume {{ let Worker = Fast {{}}; let w = Worker {{}}; stutter; {form} Worker::run; }} assert eventually ended; }}
+"
+    )
+}
+
+/// A dotted target names the bound instance's operation, a qualified target
+/// the system type's, in the same scope and whatever the instance is called.
+#[test]
+fn dotted_and_qualified_return_targets_keep_their_meaning() {
+    for solver in ["z3", "cvc5"] {
+        let report = verify_exhaustive(COLLIDING_RETURN, solver);
+        for name in ["colliding", "renamed", "qualified"] {
+            let violated = result(&report, name);
+            assert_eq!(violated["kind"], "liveness_violation", "{name}: {report}");
+            assert_eq!(pending(violated), (0, "Job::run".to_owned()), "{name}");
+            pending_replays(COLLIDING_RETURN, violated);
+        }
+        let report = verify_exhaustive(COLLIDING_WITNESS, solver);
+        let renamed = result(&report, "renamed");
+        let colliding = result(&report, "colliding");
+        assert_eq!(colliding["kind"], renamed["kind"], "{report}");
+        assert_eq!(colliding["kind"], "checked", "{report}");
+        assert!(colliding["pending_invocation"].is_null(), "{report}");
+        for name in ["worker", "both"] {
+            let violated = result(&report, name);
+            assert_eq!(violated["kind"], "liveness_violation", "{name}: {report}");
+            assert_eq!(pending(violated), (0, "Worker::run".to_owned()), "{name}");
+            pending_replays(COLLIDING_WITNESS, violated);
+        }
+    }
+}
+
+#[test]
+fn dotted_and_qualified_fairness_targets_keep_their_meaning() {
+    for (form, strong) in [
+        ("fair", false),
+        ("fair*", false),
+        ("strong fair", true),
+        ("strong fair*", true),
+    ] {
+        let source = colliding_fairness(form);
+        for solver in ["z3", "cvc5"] {
+            let report = verify_exhaustive(&source, solver);
+            // Atomic `fair*` is start fairness: one target, `Fast::run`.
+            let fast = vec![("Fast::run".to_owned(), String::new(), strong)];
+            for name in ["colliding", "renamed", "typed"] {
+                let proved = result(&report, name);
+                assert_eq!(proved["kind"], "proved", "{form} {name}: {report}");
+                assert_eq!(fairness_assumptions(proved), fast, "{form} {name}");
+            }
+            let worker = result(&report, "worker");
+            assert_eq!(worker["kind"], "liveness_violation", "{form}: {report}");
+            assert_eq!(
+                fairness_assumptions(worker),
+                vec![("Worker::run".to_owned(), String::new(), strong)],
+                "{form}"
+            );
+        }
+    }
+}
