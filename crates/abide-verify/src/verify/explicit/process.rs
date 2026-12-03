@@ -6,7 +6,9 @@
 mod entities;
 mod footprint;
 mod instances;
+mod scene_stores;
 pub use instances::ProcessInstances;
+use scene_stores::SceneStores;
 pub(crate) mod liveness;
 pub(crate) mod obligations;
 pub(crate) mod verify;
@@ -239,11 +241,39 @@ pub fn execute_process_schedule_with_config(
 ) -> Result<ProcessTrace, ProcessExecutionError> {
     let (model, state) = process_model_with_capacity(ir, config.slots_per_entity)
         .map_err(|message| DecisionError::from(message).into_execution(None, None))?;
-    let footprints = footprint::infer(&model);
-    let mut configuration = Configuration::initial(&model, state, config);
+    Ok(execute_from(&model, state, schedule, config)?.trace)
+}
+
+/// Execute supplied boundaries from a scene's own initial bindings and stores.
+/// The caller supplies the schedule. Scene search separately checks event
+/// order, completion, and the final assertions.
+pub fn execute_process_schedule_in_scene(
+    ir: &IRProgram,
+    scene: &crate::ir::types::IRScene,
+    schedule: &[ProcessScheduleStep],
+) -> Result<ProcessTrace, ProcessExecutionError> {
+    let unsupported = |message| DecisionError::from(message).into_execution(None, None);
+    let layout = ProcessInstances::for_scene(scene).map_err(unsupported)?;
+    let stores = SceneStores::new(ir, scene).map_err(unsupported)?;
+    let ir = layout.execution_ir(ir).map_err(unsupported)?;
+    let config = verify::scene_config(scene);
+    let (model, state) = stores
+        .model(&ir, config.slots_per_entity)
+        .map_err(unsupported)?;
+    Ok(execute_from(&model, state, schedule, &config)?.trace)
+}
+
+fn execute_from(
+    model: &ExplicitModel<'_>,
+    state: ExplicitState,
+    schedule: &[ProcessScheduleStep],
+    config: &ProcessExecutionConfig,
+) -> Result<Configuration, ProcessExecutionError> {
+    let footprints = footprint::infer(model);
+    let mut configuration = Configuration::initial(model, state, config);
     for (index, decision) in schedule.iter().enumerate() {
         if let Err(error) = apply_decision(
-            &model,
+            model,
             &footprints,
             &mut configuration,
             index,
@@ -255,7 +285,7 @@ pub fn execute_process_schedule_with_config(
             );
         }
     }
-    Ok(configuration.trace)
+    Ok(configuration)
 }
 
 /// Shared state, live invocation stacks and the evidence recorded so far.
@@ -843,7 +873,7 @@ impl<'m, 'ir> StateProperties<'m, 'ir> {
                     entity_specs: &self.model.entity_specs,
                     store_ranges: &self.model.store_ranges,
                     value_locals: &HashMap::new(),
-                    slot_locals: &HashMap::new(),
+                    slot_locals: &self.model.initial_slot_locals,
                 },
                 property,
             )?;
@@ -870,22 +900,17 @@ pub(crate) fn replay_with_properties(
 ) -> Result<(ProcessTrace, bool), ProcessExecutionError> {
     let (model, state) = process_model_with_capacity(ir, config.slots_per_entity)
         .map_err(|message| DecisionError::from(message).into_execution(None, None))?;
-    let footprints = footprint::infer(&model);
-    let mut configuration = Configuration::initial(&model, state, config);
-    for (index, decision) in schedule.iter().enumerate() {
-        if let Err(error) = apply_decision(
-            &model,
-            &footprints,
-            &mut configuration,
-            index,
-            decision,
-            config,
-        ) {
-            return Err(
-                error.into_execution(Some(Box::new(configuration.trace)), Some(decision.clone()))
-            );
-        }
-    }
+    replay_from(model, state, schedule, config, properties)
+}
+
+fn replay_from(
+    model: ExplicitModel<'_>,
+    state: ExplicitState,
+    schedule: &[ProcessScheduleStep],
+    config: &ProcessExecutionConfig,
+    properties: &[IRExpr],
+) -> Result<(ProcessTrace, bool), ProcessExecutionError> {
+    let configuration = execute_from(&model, state, schedule, config)?;
     let holds = StateProperties::new(&model, properties)
         .holds(&configuration.state)
         .map_err(|error| error.into_execution(Some(Box::new(configuration.trace.clone())), None))?;
@@ -1031,16 +1056,14 @@ pub(crate) enum SceneSearch {
 /// completed and `assertions` hold. Configurations are identified by their
 /// key together with each event's status and frames, so a run repeated in
 /// another order is explored once.
-pub(crate) fn find_scene_run(
-    ir: &IRProgram,
+fn find_scene_run(
+    (model, state): (ExplicitModel<'_>, ExplicitState),
     events: &[ProcessRoot],
     after: &[Vec<usize>],
     config: &ProcessExecutionConfig,
     max_alternatives: usize,
     assertions: &[IRExpr],
 ) -> Result<SceneSearch, ProcessExecutionError> {
-    let (model, state) = process_model_with_capacity(ir, config.slots_per_entity)
-        .map_err(|message| DecisionError::from(message).into_execution(None, None))?;
     for event in events {
         root_invocation(&model, &event.system, &event.command, &event.args)
             .map_err(|error| error.into_execution(None, Some(root_step(event, 0))))?;
@@ -2457,6 +2480,14 @@ fn process_model_with_capacity(
     ir: &IRProgram,
     slots_per_entity: usize,
 ) -> Result<(ExplicitModel<'_>, ExplicitState), String> {
+    process_model_with_store_capacities(ir, slots_per_entity, &HashMap::new())
+}
+
+fn process_model_with_store_capacities<'a>(
+    ir: &'a IRProgram,
+    slots_per_entity: usize,
+    capacities: &HashMap<String, usize>,
+) -> Result<(ExplicitModel<'a>, ExplicitState), String> {
     let defs = defenv::DefEnv::from_ir(ir);
     let mut model = ExplicitModel {
         roots: vec![],
@@ -2481,7 +2512,14 @@ fn process_model_with_capacity(
         system_values: vec![],
         entity_slots: vec![],
     };
-    entities::install(ir, &defs, &mut model, &mut state, slots_per_entity)?;
+    entities::install(
+        ir,
+        &defs,
+        &mut model,
+        &mut state,
+        slots_per_entity,
+        capacities,
+    )?;
     let mut stores = HashSet::new();
     for system in &ir.systems {
         for store in &system.store_params {
@@ -2839,7 +2877,7 @@ mod tests {
         ));
     }
 
-    fn lower(source: &str) -> IRProgram {
+    pub(super) fn lower(source: &str) -> IRProgram {
         let ast = abide_syntax::parse::parse_string(source).unwrap();
         let (elaborated, errors) =
             abide_sema::elab::elaborate_env_for_execution(abide_sema::elab::collect::collect(&ast));
@@ -2847,6 +2885,33 @@ mod tests {
         let (ir, diagnostics) = abide_ir::ir::lower::lower_for_execution(&elaborated);
         assert!(!diagnostics.has_errors(), "{diagnostics:?}");
         ir
+    }
+
+    #[test]
+    fn payment_scene_initial_state_materializes_exact_active_stores_and_aliases() {
+        let ir = lower(
+            &include_str!("../../../../abide/tests/fixtures/payment_workers.ab")
+                .replace("attempts: int = 0", "attempts: int = 7"),
+        );
+        let stores = SceneStores::new(&ir, &ir.scenes[0]).unwrap();
+        let (model, state) = stores.model(&ir, 1).unwrap();
+        let workers = model.entity_indices["PaymentWorker"];
+        assert_eq!(state.entity_slots[workers].len(), 2);
+        assert!(state.entity_slots[workers].iter().all(|s| s.active));
+        for slot in &state.entity_slots[workers] {
+            assert_eq!(
+                slot.values[model.entity_specs[workers].field_indices["attempts"]],
+                ExplicitValue::Int(7)
+            );
+        }
+        assert_eq!(model.initial_slot_locals["east"].slot, 0);
+        assert_eq!(model.initial_slot_locals["west"].slot, 1);
+        for (alias, entity) in [("b", "Bill"), ("a", "ProviderAccount")] {
+            let owner = model.entity_indices[entity];
+            assert_eq!(state.entity_slots[owner].len(), 1);
+            assert!(state.entity_slots[owner][0].active);
+            assert_eq!(model.initial_slot_locals[alias].entity_index, owner);
+        }
     }
 
     fn root(command: &str, alternative: usize) -> ProcessScheduleStep {
@@ -3720,7 +3785,14 @@ mod tests {
             completed: 0,
             never_admitted,
             blocked: Some(reason),
-        }) = find_scene_run(&blocked_ir, &[go_root()], &[vec![]], &config, 8, &[])
+        }) = find_scene_run(
+            process_model_with_capacity(&blocked_ir, config.slots_per_entity).unwrap(),
+            &[go_root()],
+            &[vec![]],
+            &config,
+            8,
+            &[],
+        )
         else {
             panic!("the admitted invocation must block at Inner::pass");
         };
@@ -3728,7 +3800,7 @@ mod tests {
         assert!(never_admitted.is_empty());
         let never = lower(&GATED.replace("started: bool = false", "started: bool = true"));
         assert!(matches!(
-            find_scene_run(&never, &[go_root()], &[vec![]], &config, 8, &[]),
+            find_scene_run(process_model_with_capacity(&never, config.slots_per_entity).unwrap(), &[go_root()], &[vec![]], &config, 8, &[]),
             Ok(SceneSearch::Unwitnessed {
                 completed: 0,
                 ref never_admitted,
@@ -4463,14 +4535,19 @@ mod tests {
         let events = [transfer(), transfer()];
         // In sequence the second admission sees the first debit: disabled.
         assert!(matches!(
-            find_scene_run(&ir, &events, &[vec![], vec![0]], &config, 8, &overdrawn),
+            find_scene_run(process_model_with_capacity(&ir, config.slots_per_entity).unwrap(), &events, &[vec![], vec![0]], &config, 8, &overdrawn),
             Ok(SceneSearch::Unwitnessed { completed: 0, ref never_admitted, .. })
                 if never_admitted == &[1]
         ));
         // Unordered, both are admitted before either debits.
-        let Ok(SceneSearch::Witness { trace, .. }) =
-            find_scene_run(&ir, &events, &[vec![], vec![]], &config, 8, &overdrawn)
-        else {
+        let Ok(SceneSearch::Witness { trace, .. }) = find_scene_run(
+            process_model_with_capacity(&ir, config.slots_per_entity).unwrap(),
+            &events,
+            &[vec![], vec![]],
+            &config,
+            8,
+            &overdrawn,
+        ) else {
             panic!("overlapping admissions must witness the overdraft");
         };
         assert_eq!(trace.completed.len(), 2);

@@ -172,9 +172,9 @@ transitively) runs on the process interpreter for atomic definitions too,
 where an atomic body is one transition. It reports a false `when` as never
 admitted (no witness), and an invalid call or a broken postcondition as a
 `contract_violation` that names the operation. Such scenes have that route's
-limits: constant arguments, cardinality `one`, no entity givens, and only `->`
-and `||` orderings. A scene that reaches no contract keeps the symbolic route
-whatever else the program declares; a disabled call there is also a scene
+limits on initial stores, event arguments and ordering described under
+[system verification with interleavable operations](#system-verification-with-interleavable-operations). Otherwise an entirely atomic scene can use the symbolic route when it has
+no repeated flat-state receivers. A disabled call there is also a scene
 failure, though its reason does not name the guard. The
 [caller-obligation regressions](../crates/abide/tests/operation_contracts.rs)
 cover valid wrappers, insufficient funds, negative amounts with false guards,
@@ -793,10 +793,23 @@ expanded on this route (also unsupported, never a pass).
 This route is still deliberately narrow. Root command parameters must be
 unrefined `bool` (other types are not enumerated), and fairness on a
 parameterized operation is unsupported (it would be per argument tuple);
-scene events take constant arguments and cardinality `one`, and scenes take no
-entity givens.
-Quantified and `eventually always` liveness patterns, store ranges,
-activations and initial constraints are reported as unsupported, as are
+scene events take integer or Boolean constants and named entity references,
+with cardinality `one`. A process scene can wire one store per entity type,
+activate named slots, and bind the sole member of a singleton store. Every
+declared slot must be forced active by its store floor or named bindings.
+Active fields require deterministic defaults or an intrinsic identity.
+Given predicates that override defaults, ambiguous initial populations, and
+scenes exceeding 4,096 declared slots report an unsupported result.
+
+The [two-worker payment scene](../crates/abide/tests/fixtures/payment_workers.ab)
+shows two distinct workers debiting one provider account before either marks
+the same bill paid. A nested action's `receiver` identifies the entity it
+changed. Its `root` links to the admitted payment's worker argument.
+Library callers can replay the reported boundaries from the declared scene
+state using `execute_process_schedule_in_scene`.
+
+In process `verify` blocks, quantified and `eventually always` liveness
+patterns, store ranges, activations and initial constraints remain unsupported, as do
 `theorem` blocks and props over such programs. `abide run` still rejects
 interleavable bodies. Structural QA and the language server accept them: QA
 shows one edge per statement boundary and marks `explain` paths through them

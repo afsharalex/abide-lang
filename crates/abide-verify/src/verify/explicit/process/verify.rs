@@ -117,22 +117,32 @@ fn describe_limits(limits: &BTreeSet<ProcessScopeLimit>) -> String {
 
 /// Parameter names of an operation, for witness bindings.
 fn param_names(ir: &IRProgram, system: &str, command: &str) -> Result<Vec<String>, String> {
-    let params = if let Some(entity) = system.strip_prefix("$entity::") {
-        ir.entities
+    let unknown = || format!("process evidence names unknown operation {system}::{command}");
+    if let Some(entity) = system.strip_prefix("$entity::") {
+        let action = ir
+            .entities
             .iter()
             .find(|e| e.name == entity)
             .and_then(|e| e.transitions.iter().find(|t| t.name == command))
-            .map(|t| t.params.clone())
-    } else {
-        ir.systems
+            .ok_or_else(unknown)?;
+        return Ok(action
+            .refs
             .iter()
-            .find(|s| s.name == system)
-            .and_then(|s| s.actions.iter().find(|a| a.name == command))
-            .map(|a| a.params.clone())
-    };
-    params
-        .map(|params| params.into_iter().map(|param| param.name).collect())
-        .ok_or_else(|| format!("process evidence names unknown operation {system}::{command}"))
+            .map(|reference| reference.name.clone())
+            .chain(action.params.iter().map(|param| param.name.clone()))
+            .collect());
+    }
+    let action = ir
+        .systems
+        .iter()
+        .find(|s| s.name == system)
+        .and_then(|s| s.actions.iter().find(|a| a.name == command))
+        .ok_or_else(unknown)?;
+    Ok(action
+        .params
+        .iter()
+        .map(|param| param.name.clone())
+        .collect())
 }
 
 fn decision_alternative(decision: &ProcessScheduleStep) -> usize {
@@ -221,6 +231,12 @@ fn process_behavior(
                 int(decision_alternative(decision)),
             )?)
             .observation(observation("boundary", int(event.boundary))?);
+        if let Some(receiver) = &invocation.receiver {
+            transition = transition.observation(observation(
+                "receiver",
+                op::WitnessValue::SlotRef(receiver.clone()),
+            )?);
+        }
         if let Some(parent) = invocation.parent {
             transition = transition.observation(observation("parent", int(parent))?);
         }
@@ -1240,6 +1256,15 @@ fn literal_argument(expr: &IRExpr) -> Option<op::WitnessValue> {
     }
 }
 
+pub(super) fn scene_config(scene: &IRScene) -> ProcessExecutionConfig {
+    ProcessExecutionConfig {
+        slots_per_entity: 1,
+        max_boundaries: SCENE_BOUNDARIES,
+        max_live_roots: scene.events.len(),
+        max_call_depth: SCENE_BOUNDARIES,
+    }
+}
+
 /// Check one scene of a program with interleavable operations. A bare call
 /// denotes its completion: the run replays the invocation's admission, every
 /// intervening boundary and its completion before the final assertions.
@@ -1260,20 +1285,15 @@ pub(crate) fn check_scene(ir: &IRProgram, scene: &IRScene) -> VerificationResult
         Ok(layout) => layout,
         Err(reason) => return unsupported(reason),
     };
+    let stores = match SceneStores::new(ir, scene) {
+        Ok(stores) => stores,
+        Err(reason) => return unsupported(reason),
+    };
     let scoped_ir = match layout.execution_ir(ir) {
         Ok(ir) => ir,
         Err(reason) => return unsupported(reason),
     };
     let ir = scoped_ir.as_ref();
-    if !scene.givens.is_empty()
-        || !scene.given_constraints.is_empty()
-        || !scene.activations.is_empty()
-        || !scene.stores.is_empty()
-    {
-        return unsupported(
-            "scene entity givens, constraints, activations and stores are not yet supported on the process route".into(),
-        );
-    }
     if scene.events.is_empty() {
         return unsupported("a scene without events is not checked on the process route".into());
     }
@@ -1290,18 +1310,19 @@ pub(crate) fn check_scene(ir: &IRProgram, scene: &IRScene) -> VerificationResult
         let Some(args) = event
             .args
             .iter()
-            .map(literal_argument)
+            .map(|expr| stores.argument(expr).or_else(|| literal_argument(expr)))
             .collect::<Option<Vec<_>>>()
         else {
             return unsupported(
-                "scene event arguments other than integer and Boolean constants (literals and their negations) are not yet supported on the process route".into(),
+                "process scene arguments must be bound entity references or integer and Boolean constants (literals and their negations)".into(),
             );
         };
+        let system = match layout.owner(&event.system, event.instance.as_deref()) {
+            Ok(owner) => owner,
+            Err(reason) => return unsupported(reason),
+        };
         events.push(ProcessRoot {
-            system: match layout.owner(&event.system, event.instance.as_deref()) {
-                Ok(owner) => owner,
-                Err(reason) => return unsupported(reason),
-            },
+            system,
             command: event.event.clone(),
             args,
         });
@@ -1322,12 +1343,7 @@ pub(crate) fn check_scene(ir: &IRProgram, scene: &IRScene) -> VerificationResult
         .iter()
         .map(|assertion| resolve_scene_aliases(assertion, &aliases))
         .collect();
-    let config = ProcessExecutionConfig {
-        slots_per_entity: 1,
-        max_boundaries: SCENE_BOUNDARIES,
-        max_live_roots: events.len(),
-        max_call_depth: SCENE_BOUNDARIES,
-    };
+    let config = scene_config(scene);
     let label = |index: usize| {
         let event = &events[index];
         if events.len() == 1 {
@@ -1340,11 +1356,15 @@ pub(crate) fn check_scene(ir: &IRProgram, scene: &IRScene) -> VerificationResult
         }
     };
     let all = (0..events.len()).map(label).collect::<Vec<_>>().join(", ");
-    match find_scene_run(ir, &events, &after, &config, MAX_ALTERNATIVES, &assertions) {
+    let model = match stores.model(ir, config.slots_per_entity) {
+        Ok(initial) => initial,
+        Err(reason) => return unsupported(reason),
+    };
+    match find_scene_run(model, &events, &after, &config, MAX_ALTERNATIVES, &assertions) {
         Err(error) => unsupported(error.message),
         Ok(SceneSearch::Witness { schedule, trace }) => {
-            let replayed = replay_with_properties(ir, &schedule, &config, &assertions)
-                .map_err(|error| error.message)
+            let replayed = stores.model(ir, config.slots_per_entity)
+                .and_then(|(model, state)| replay_from(model, state, &schedule, &config, &assertions).map_err(|e| e.message))
                 .and_then(|(actual, holds)| {
                     same_process_trace(&trace, &actual)?;
                     if holds {
@@ -1418,6 +1438,15 @@ pub(crate) fn check_scene(ir: &IRProgram, scene: &IRScene) -> VerificationResult
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entity_evidence_parameters_follow_reference_then_value_order() {
+        let ir = super::super::tests::lower("entity Worker { n: int = 0; } entity Account { n: int = 0; action charge[agent: Worker](amount: int) = { n' = n + amount; } }");
+        assert_eq!(
+            param_names(&ir, "$entity::Account", "charge").unwrap(),
+            ["agent", "amount"]
+        );
+    }
 
     fn lit(value: LitVal) -> IRExpr {
         IRExpr::Lit {

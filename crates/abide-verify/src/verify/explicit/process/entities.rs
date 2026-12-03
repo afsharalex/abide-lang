@@ -13,9 +13,14 @@ pub(super) fn install<'a>(
     model: &mut ExplicitModel<'a>,
     state: &mut ExplicitState,
     slots_per_entity: usize,
+    capacities: &HashMap<String, usize>,
 ) -> Result<(), String> {
     for entity in &ir.entities {
-        let mut spec = build_entity_spec(entity, slots_per_entity, None)?;
+        let slots = capacities
+            .get(&entity.name)
+            .copied()
+            .unwrap_or(slots_per_entity);
+        let mut spec = build_entity_spec(entity, slots, None)?;
         // Atomic applications check entity `requires` with the same sound
         // helper expansion as system `requires`.
         for transition in spec.transitions.values_mut() {

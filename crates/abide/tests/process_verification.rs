@@ -173,11 +173,7 @@ fn reported_args(step: &Value) -> Vec<WitnessValue> {
         .map(|params| {
             params
                 .iter()
-                .map(|param| match param["value"]["kind"].as_str() {
-                    Some("bool") => WitnessValue::Bool(param["value"]["value"].as_bool().unwrap()),
-                    Some("int") => WitnessValue::Int(param["value"]["value"].as_i64().unwrap()),
-                    other => panic!("unexpected reported argument kind {other:?}: {param}"),
-                })
+                .map(|param| serde_json::from_value(param["value"].clone()).unwrap())
                 .collect()
         })
         .unwrap_or_default()
@@ -3033,5 +3029,166 @@ fn atomic_payment_replicas_retain_private_fields_and_shared_transactions() {
             scope["roots"],
             serde_json::json!(["Payments[east]::pay", "Payments[west]::pay"])
         );
+    }
+}
+
+#[test]
+fn payment_workers_charge_one_account_before_either_marks_the_shared_bill() {
+    let source = include_str!("fixtures/payment_workers.ab");
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        let scene = result(&report, "two_workers_one_bill");
+        assert_eq!(scene["kind"], "scene_pass", "{scene}");
+        let behavior = behavior(scene);
+        let ir = execution_ir(source);
+        let schedule = reported_schedule(behavior);
+        let run = |decisions: &[Step]| {
+            abide::verify::execute_process_schedule_in_scene(&ir, &ir.scenes[0], decisions).unwrap()
+        };
+        let replay = run(&schedule);
+        assert_eq!(
+            serde_json::to_value(&replay.states).unwrap(),
+            behavior["states"]
+        );
+        // Replace just west with east. The shared account still sees two
+        // charges, but the observed worker-state history must change.
+        let mut altered = schedule.clone();
+        for step in &mut altered {
+            if let Step::Start { args, .. } = step {
+                args[0] = WitnessValue::SlotRef(abide::witness::op::EntitySlotRef::new(
+                    "PaymentWorker",
+                    0,
+                ));
+            }
+        }
+        assert_ne!(run(&altered).states.last(), replay.states.last());
+        let transitions = behavior["transitions"].as_array().unwrap();
+        let mut workers = std::collections::BTreeMap::new();
+        let mut charged = Vec::new();
+        let mut marks = 0;
+        for (index, transition) in transitions.iter().enumerate() {
+            let step = &transition["atomic_steps"][0];
+            let root = observation(transition, "root").unwrap();
+            let receiver = || {
+                &transition["observations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|o| o["name"] == "receiver")
+                    .unwrap()["value"]["value"]
+            };
+            if step["step_name"] == "admission" && step["command"] == "pay" {
+                let args = &step["params"];
+                assert_eq!(args[0]["value"]["value"]["entity"], "PaymentWorker");
+                assert_eq!(
+                    args[1]["value"]["value"],
+                    serde_json::json!({"entity":"Bill","slot":0})
+                );
+                assert_eq!(
+                    args[2]["value"]["value"],
+                    serde_json::json!({"entity":"ProviderAccount","slot":0})
+                );
+                workers.insert(root, args[0]["value"]["value"]["slot"].as_u64().unwrap());
+            } else if step["command"] == "charge" {
+                assert_eq!(marks, 0);
+                assert_eq!(
+                    receiver(),
+                    &serde_json::json!({"entity":"ProviderAccount","slot":0})
+                );
+                charged.push(workers[&root]);
+                let slot = |entity| abide::witness::op::EntitySlotRef::new(entity, 0);
+                let state = replay.states[index + 1].entity_slots();
+                assert_eq!(
+                    state[&slot("Bill")].fields()["paid"],
+                    WitnessValue::Bool(false)
+                );
+                assert_eq!(
+                    state[&slot("ProviderAccount")].fields()["debits"],
+                    WitnessValue::Int(i64::try_from(charged.len()).unwrap())
+                );
+            } else if step["command"] == "mark_paid" {
+                assert_eq!(charged.len(), 2);
+                assert_eq!(receiver(), &serde_json::json!({"entity":"Bill","slot":0}));
+                marks += 1;
+            }
+        }
+        charged.sort_unstable();
+        assert_eq!(charged, [0, 1]);
+        assert_eq!(marks, 2);
+        for negative in [
+            source.replace("assume x || y", "assume x -> y"),
+            source.replace("p.pay(west,", "p.pay(east,"),
+            source.replace(
+                "account: ProviderAccount) {",
+                "account: ProviderAccount) = {",
+            ),
+        ] {
+            let report = verify(&negative, solver);
+            assert_eq!(
+                result(&report, "two_workers_one_bill")["kind"],
+                "scene_fail"
+            );
+        }
+    }
+}
+
+#[test]
+fn ambiguous_payment_scene_stores_cannot_produce_a_witness_or_refutation() {
+    let source = include_str!("fixtures/payment_workers.ab");
+    for (uncertain, reason) in [
+        (
+            source.replace("workers: PaymentWorker[2]", "workers: PaymentWorker[0..3]"),
+            "occupancy",
+        ),
+        (
+            source.replace("in bills;", "in bills where b.paid;"),
+            "singleton store",
+        ),
+        (
+            source.replace("paid: bool = false;", "paid: bool;"),
+            "concrete initial value",
+        ),
+    ] {
+        let report = verify(&uncertain, "z3");
+        let scene = result(&report, "two_workers_one_bill");
+        assert_eq!(scene["kind"], "scene_unknown", "{scene}");
+        assert_eq!(scene["category"], "unsupported");
+        assert!(
+            scene["reason"].as_str().unwrap().contains(reason),
+            "{scene}"
+        );
+    }
+}
+
+#[test]
+fn payment_charge_evidence_names_the_explicit_worker_reference_and_amount() {
+    let source = include_str!("fixtures/payment_workers.ab")
+        .replace(
+            "charge() = { debits' = debits + 1",
+            "charge[agent: PaymentWorker](amount: int) = { debits' = debits + amount",
+        )
+        .replace("account.charge();", "account.charge[worker](1);");
+    for solver in ["z3", "cvc5"] {
+        let report = verify(&source, solver);
+        let scene = result(&report, "two_workers_one_bill");
+        assert_eq!(scene["kind"], "scene_pass", "{scene}");
+        let mut roots = std::collections::BTreeMap::new();
+        let mut charged = Vec::new();
+        for t in behavior(scene)["transitions"].as_array().unwrap() {
+            let step = &t["atomic_steps"][0];
+            let root = observation(t, "root").unwrap();
+            if step["step_name"] == "admission" && step["command"] == "pay" {
+                roots.insert(root, step["params"][0]["value"].clone());
+            }
+            if step["command"] == "charge" {
+                assert_eq!(step["params"][0]["name"], "agent");
+                assert_eq!(step["params"][0]["value"], roots[&root]);
+                assert_eq!(step["params"][1]["name"], "amount");
+                assert_eq!(step["params"][1]["value"]["value"], 1);
+                charged.push(roots[&root]["value"]["slot"].as_u64().unwrap());
+            }
+        }
+        charged.sort_unstable();
+        assert_eq!(charged, [0, 1]);
     }
 }

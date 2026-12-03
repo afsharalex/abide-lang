@@ -36,11 +36,12 @@ mod temporal;
 mod temporal_relational;
 pub mod transition;
 pub use explicit::process::{
-    check_process_contracts, execute_process_schedule, execute_process_schedule_with_config,
-    operation_footprints, replay_process_schedule, FieldRef, Footprint, NoTransition,
-    ProcessContractOutcome, ProcessContractScope, ProcessErrorKind, ProcessEvent, ProcessEventKind,
-    ProcessExecutionConfig, ProcessExecutionError, ProcessInstances, ProcessInvocation,
-    ProcessRoot, ProcessScheduleStep, ProcessScopeLimit, ProcessTrace,
+    check_process_contracts, execute_process_schedule, execute_process_schedule_in_scene,
+    execute_process_schedule_with_config, operation_footprints, replay_process_schedule, FieldRef,
+    Footprint, NoTransition, ProcessContractOutcome, ProcessContractScope, ProcessErrorKind,
+    ProcessEvent, ProcessEventKind, ProcessExecutionConfig, ProcessExecutionError,
+    ProcessInstances, ProcessInvocation, ProcessRoot, ProcessScheduleStep, ProcessScopeLimit,
+    ProcessTrace,
 };
 pub use explicit::{
     explore_verify_state_space, ContractFault, ExplicitStateSpace, ExplicitStateSpaceStoreBound,

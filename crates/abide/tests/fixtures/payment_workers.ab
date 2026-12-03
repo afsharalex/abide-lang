@@ -1,0 +1,37 @@
+// A worker, bill and provider account each have one explicit state owner.
+entity PaymentWorker {
+  attempts: int = 0;
+  action record_attempt() = { attempts' = attempts + 1; }
+}
+entity Bill {
+  paid: bool = false;
+  marked_early: bool = false;
+  action mark_paid(debits: int) = {
+    marked_early' = marked_early or debits < 2;
+    paid' = true;
+  }
+}
+entity ProviderAccount {
+  debits: int = 0;
+  action charge() = { debits' = debits + 1; }
+}
+system Payments(workers: Store<PaymentWorker>, bills: Store<Bill>, accounts: Store<ProviderAccount>) {
+  command pay(worker: PaymentWorker, bill: Bill, account: ProviderAccount) {
+    worker.record_attempt();
+    account.charge();
+    bill.mark_paid(account.debits);
+  }
+}
+scene two_workers_one_bill {
+  given {
+    store workers: PaymentWorker[2];
+    store bills: Bill[1];
+    store accounts: ProviderAccount[1];
+    let p = Payments { workers: workers, bills: bills, accounts: accounts };
+    activate {east, west} in workers;
+    let b = one Bill in bills;
+    let a = one ProviderAccount in accounts;
+  }
+  when { let x = p.pay(east, b, a); let y = p.pay(west, b, a); assume x || y; }
+  then { assert east.attempts == 1 and west.attempts == 1 and a.debits == 2 and b.paid and not b.marked_early; }
+}
