@@ -1861,6 +1861,11 @@
       "binary": "abide-sema",
       "name": "elab::resolve::tests::module_field_resolution_preserves_generic_relation_columns_for_registration",
       "purpose": "Keep generic relation column uses available for monomorphization after module field resolution"
+    },
+    {
+      "binary": "abide::module_declaration_scope",
+      "name": "qualified_imported_constructor_matches_the_detached_head",
+      "purpose": "Check the declared enum owner for a qualified constructor in a scene"
     }
   ]
 }

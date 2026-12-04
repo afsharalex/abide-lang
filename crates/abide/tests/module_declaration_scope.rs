@@ -588,3 +588,22 @@ fn imported_operation_categories_and_caller_contracts_cannot_become_atomic_guard
         "{report}"
     );
 }
+
+#[test]
+fn qualified_imported_constructor_matches_the_detached_head() {
+    let library = r"type Oid = string;
+enum Head = Branch { refname: string } | Direct { target: Oid };";
+    let application = r#"use Library::Head;
+type Oid = int;
+system Checkout {
+  head: Head = @Head::Branch { refname: "main" };
+  command detach() = { head' = @Head::Direct { target: "root" }; }
+}
+scene moved { given { let repo = Checkout {}; } when { repo.detach(); } then { assert repo.head == @Head::Direct { target: "root" }; } }
+scene wrong { given { let repo = Checkout {}; } when { repo.detach(); } then { assert repo.head == @Head::Direct { target: "other" }; } }"#;
+    for solver in ["z3", "cvc5"] {
+        let (report, _) = verify(library, application, solver);
+        assert_result(&report, "moved", "scene_pass");
+        assert_result(&report, "wrong", "scene_fail");
+    }
+}

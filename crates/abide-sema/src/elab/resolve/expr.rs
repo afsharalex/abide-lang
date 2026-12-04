@@ -754,7 +754,8 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
             };
             EExpr::CtorRecord(
                 resolved_ty,
-                qual.clone(),
+                qual.as_ref()
+                    .map(|q| ctx.canonical_type_scope(q).to_owned()),
                 name.clone(),
                 fields
                     .iter()
