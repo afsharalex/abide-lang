@@ -548,7 +548,21 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
         }
         EExpr::Field(_ty, e, f, sp) => {
             let resolved_base = resolve_expr(ctx, bound, e);
-            let resolved_ty = infer_field_type(ctx, &resolved_base, f);
+            let instance_owner = match e.as_ref() {
+                EExpr::Var(_, name, _) if !bound.contains_key(name) => {
+                    ctx.observation_instances.get(name)
+                }
+                _ => None,
+            };
+            let resolved_ty = if let Some(owner) = instance_owner {
+                ctx.system_state
+                    .get(owner)
+                    .and_then(|fields| fields.get(f))
+                    .cloned()
+                    .unwrap_or(Ty::Error)
+            } else {
+                infer_field_type(ctx, &resolved_base, f)
+            };
             EExpr::Field(resolved_ty, Box::new(resolved_base), f.clone(), *sp)
         }
         EExpr::Prime(_, e, sp) => {
@@ -1124,12 +1138,20 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
                 .map(|a| a.as_ref().map(|e| Box::new(resolve_expr(ctx, bound, e))))
                 .collect();
 
-            let canonical_sys = if sys.is_empty() || sys.contains("::") {
-                // Unqualified or 3+ segment: pass through unchanged for the
-                // dedicated validation pass.
-                sys.clone()
-            } else {
-                ctx.canonical_name(sys).to_owned()
+            use crate::elab::types::ObservationOwner;
+            let canonical_sys = match sys {
+                ObservationOwner::External(name) if !name.is_empty() && !name.contains("::") => {
+                    ObservationOwner::External(ctx.canonical_name(name).to_owned())
+                }
+                ObservationOwner::External(_) => sys.clone(),
+                ObservationOwner::Bound { instance, .. } => ObservationOwner::Bound {
+                    instance: instance.clone(),
+                    system: ctx
+                        .observation_instances
+                        .get(instance)
+                        .filter(|_| !bound.contains_key(instance))
+                        .cloned(),
+                },
             };
 
             EExpr::Saw(ty.clone(), canonical_sys, evt.clone(), resolved_args, *sp)
@@ -1440,6 +1462,21 @@ mod tests {
             ),
         );
         Ctx::from_env(&env)
+    }
+
+    #[test]
+    fn bound_observation_argument_has_the_receiver_fields_type() {
+        let source = "system Pay { retries: int = 0; command charge(flag: bool) = {} }
+            verify v { assume { let east = Pay {}; let west = Pay {}; }
+            assert always not (saw east.charge(west.retries)); }";
+        let program = abide_syntax::parse::parse_string(source).unwrap();
+        let (_, errors) = crate::elab::elaborate(&program);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("expects bool, found int")),
+            "{errors:?}"
+        );
     }
 
     #[test]
@@ -2744,7 +2781,7 @@ mod tests {
             &HashMap::new(),
             &EExpr::Saw(
                 bool_ty(),
-                "Gateway::authorize".to_owned(),
+                crate::elab::types::ObservationOwner::External("Gateway::authorize".to_owned()),
                 "called".to_owned(),
                 vec![],
                 None,
@@ -2752,7 +2789,7 @@ mod tests {
         );
 
         assert!(
-            matches!(&resolved, EExpr::Saw(_, sys, _, _, _) if sys == "Gateway::authorize"),
+            matches!(&resolved, EExpr::Saw(_, crate::elab::types::ObservationOwner::External(sys), _, _, _) if sys == "Gateway::authorize"),
             "multi-segment saw paths should be preserved for validation, got {resolved:?}"
         );
     }

@@ -2723,11 +2723,13 @@ fn fairness_constraints_expand_per_tuple_entity_events() {
         stutter: false,
         stutter_provenance: IRStutterProvenance::ExplicitNoStutter,
         weak_fair: vec![IRCommandRef {
+            instance: None,
             system: "Shop".to_owned(),
             command: "tick".to_owned(),
         }],
         strong_fair: vec![],
         per_tuple: vec![IRCommandRef {
+            instance: None,
             system: "Shop".to_owned(),
             command: "tick".to_owned(),
         }],

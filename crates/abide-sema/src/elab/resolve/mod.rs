@@ -34,6 +34,7 @@ use validate::{
 
 /// Immutable context for expression resolution, cloned once from Env.
 pub(super) struct Ctx {
+    observation_instances: HashMap<String, String>,
     unresolved_scope: Option<String>,
     types: HashMap<String, Ty>,
     functions: HashMap<String, Ty>,
@@ -78,6 +79,7 @@ impl Ctx {
             constants: HashMap::new(),
             system_state: HashMap::new(),
             command_returns: HashMap::new(),
+            observation_instances: HashMap::new(),
             unresolved_scope: None,
             types: env
                 .types
@@ -314,12 +316,12 @@ pub fn resolve(env: &mut Env) {
     monomorphize_generics(env);
     resolve_type_refinement_predicates(env);
 
-    let ctx = Ctx::from_env(env);
+    let mut ctx = Ctx::from_env(env);
     resolve_entities(env, &ctx);
     resolve_systems(env, &ctx);
     resolve_externs(env, &ctx);
     resolve_interfaces(env, &ctx);
-    resolve_verifies(env, &ctx);
+    resolve_verifies(env, &mut ctx);
     resolve_scenes(env, &ctx);
     resolve_theorems(env, &ctx);
     resolve_lemmas(env, &ctx);
@@ -2365,7 +2367,7 @@ fn resolve_event_action(ctx: &Ctx, bound: &HashMap<String, Ty>, ea: &EEventActio
 
 // ── Pred/Prop/Verify/Scene/Theorem/Lemma resolution ─────────────────
 
-fn resolve_verifies(env: &mut Env, ctx: &Ctx) {
+fn resolve_verifies(env: &mut Env, ctx: &mut Ctx) {
     for verify in &mut env.verifies {
         let bound = verify
             .stores
@@ -2377,11 +2379,22 @@ fn resolve_verifies(env: &mut Env, ctx: &Ctx) {
                 )
             })
             .collect::<HashMap<_, _>>();
+        ctx.observation_instances = verify
+            .let_bindings
+            .iter()
+            .map(|b| {
+                (
+                    b.name.clone(),
+                    ctx.canonical_name(&b.system_type).to_owned(),
+                )
+            })
+            .collect();
         verify.asserts = verify
             .asserts
             .iter()
             .map(|e| resolve_expr(ctx, &bound, e))
             .collect();
+        ctx.observation_instances.clear();
         verify.initial_constraints = verify
             .initial_constraints
             .iter()
@@ -2504,6 +2517,22 @@ pub(super) fn path_owner(
     }
 }
 
+/// A binding is equivalent to its nominal owner only for a singleton.
+fn bound_event_ref(
+    path: &crate::ast::EventPath,
+    system: String,
+    command: &str,
+    bindings: &HashMap<String, String>,
+) -> crate::elab::types::EventRef {
+    let mut target = crate::elab::types::EventRef::new(system, command);
+    if path.separators.first() == Some(&crate::ast::PathSeparator::Member)
+        && bindings.values().filter(|ty| **ty == target.system).count() > 1
+    {
+        target.instance = path.segments.first().cloned();
+    }
+    target
+}
+
 /// Resolve a parsed event path to a `(system, event)` reference and a
 /// flag indicating whether the event is parameterized (per ).
 /// Emits a diagnostic and returns `None` on failure.
@@ -2551,7 +2580,7 @@ fn resolve_event_path(
 
             if let Some(events) = system_events.get(&sys) {
                 if let Some(&is_param) = events.get(event) {
-                    return Some((EventRef::new(sys, event.clone()), is_param));
+                    return Some((bound_event_ref(path, sys, event, let_bindings), is_param));
                 }
             }
             errors.push(

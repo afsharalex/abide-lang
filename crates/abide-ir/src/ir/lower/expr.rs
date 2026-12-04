@@ -1044,13 +1044,28 @@ fn lower_agg_kind(kind: crate::ast::AggKind) -> IRAggKind {
 }
 
 fn lower_saw_expr(
-    system_name: &str,
+    owner: &E::ObservationOwner,
     event_name: &str,
     args: &[Option<Box<E::EExpr>>],
     span: Option<crate::span::Span>,
     ctx: &LowerCtx<'_>,
 ) -> IRExpr {
+    let (system_name, instance) = match owner {
+        E::ObservationOwner::External(name) => (name, None),
+        E::ObservationOwner::Bound {
+            instance,
+            system: Some(system),
+        } => (system, Some(instance.clone())),
+        E::ObservationOwner::Bound {
+            instance,
+            system: None,
+        } => {
+            ctx.push_error(format!("unresolved observation receiver {instance}"), span);
+            (instance, Some(instance.clone()))
+        }
+    };
     IRExpr::Saw {
+        instance,
         system_name: system_name.to_owned(),
         event_name: event_name.to_owned(),
         args: args

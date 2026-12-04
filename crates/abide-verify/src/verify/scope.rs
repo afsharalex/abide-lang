@@ -914,9 +914,12 @@ pub(super) fn collect_crosscall_systems(actions: &[IRAction], targets: &mut Vec<
 pub(super) fn collect_saw_systems_expr(expr: &IRExpr, targets: &mut Vec<String>) {
     match expr {
         IRExpr::Saw {
-            system_name, args, ..
+            system_name,
+            instance,
+            args,
+            ..
         } => {
-            if !targets.contains(system_name) {
+            if instance.is_none() && !targets.contains(system_name) {
                 targets.push(system_name.clone());
             }
             for arg in args.iter().flatten() {
@@ -1296,6 +1299,7 @@ mod tests {
             activations: vec![],
             initial_constraints: vec![],
             asserts: vec![IRExpr::Saw {
+                instance: None,
                 system_name: "Audit".to_owned(),
                 event_name: "record".to_owned(),
                 args: vec![],
@@ -1519,9 +1523,11 @@ mod tests {
     #[test]
     fn collect_saw_systems_expr_walks_recursive_expression_shapes() {
         let saw = IRExpr::Saw {
+            instance: None,
             system_name: "Audit".to_owned(),
             event_name: "record".to_owned(),
             args: vec![Some(Box::new(IRExpr::Saw {
+                instance: None,
                 system_name: "Nested".to_owned(),
                 event_name: "seen".to_owned(),
                 args: vec![],
@@ -1556,6 +1562,7 @@ mod tests {
                         span: None,
                     }),
                     value: Box::new(IRExpr::Saw {
+                        instance: None,
                         system_name: "Guard".to_owned(),
                         event_name: "hit".to_owned(),
                         args: vec![],
@@ -1572,6 +1579,7 @@ mod tests {
                     domain: IRType::Bool,
                     source: None,
                     filter: Box::new(IRExpr::Saw {
+                        instance: None,
                         system_name: "Body".to_owned(),
                         event_name: "hit".to_owned(),
                         args: vec![],

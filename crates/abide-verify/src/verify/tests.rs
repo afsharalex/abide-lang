@@ -1015,6 +1015,7 @@ fn make_system_field_weak_fair_eventual_liveness_ir() -> IRProgram {
     let mut ir = make_system_field_eventual_liveness_counterexample_ir();
     ir.verifies[0].name = "workflow_eventually_finishes_under_weak_fair_finish".to_owned();
     ir.verifies[0].assumption_set.weak_fair = vec![IRCommandRef {
+        instance: None,
         system: "WorkflowLiveness".to_owned(),
         command: "finish".to_owned(),
     }];
@@ -1113,6 +1114,7 @@ fn make_system_field_bool_param_weak_fair_eventual_liveness_ir() -> IRProgram {
             stutter: true,
             stutter_provenance: IRStutterProvenance::Default,
             weak_fair: vec![IRCommandRef {
+                instance: None,
                 system: "ToggleLiveness".to_owned(),
                 command: "set_flag".to_owned(),
             }],
@@ -1158,6 +1160,7 @@ fn make_system_field_bool_param_strong_fair_eventual_liveness_ir() -> IRProgram 
     ir.verifies[0].name = "toggle_eventually_reaches_true_under_strong_fair_set_flag".to_owned();
     ir.verifies[0].assumption_set.weak_fair.clear();
     ir.verifies[0].assumption_set.strong_fair = vec![IRCommandRef {
+        instance: None,
         system: "ToggleLiveness".to_owned(),
         command: "set_flag".to_owned(),
     }];
@@ -1376,11 +1379,13 @@ fn make_system_field_enum_param_per_tuple_weak_fair_liveness_ir() -> IRProgram {
             stutter: true,
             stutter_provenance: IRStutterProvenance::Default,
             weak_fair: vec![IRCommandRef {
+                instance: None,
                 system: "TupleFairness".to_owned(),
                 command: "serve".to_owned(),
             }],
             strong_fair: Vec::new(),
             per_tuple: vec![IRCommandRef {
+                instance: None,
                 system: "TupleFairness".to_owned(),
                 command: "serve".to_owned(),
             }],
@@ -1434,6 +1439,7 @@ fn make_system_field_enum_param_per_tuple_strong_fair_liveness_ir() -> IRProgram
     ir.verifies[0].name = "both_sides_eventually_finish_under_per_tuple_strong_fairness".to_owned();
     ir.verifies[0].assumption_set.weak_fair.clear();
     ir.verifies[0].assumption_set.strong_fair = vec![IRCommandRef {
+        instance: None,
         system: "TupleFairness".to_owned(),
         command: "serve".to_owned(),
     }];
@@ -1649,6 +1655,7 @@ fn make_system_field_strong_fair_eventual_liveness_ir() -> IRProgram {
             stutter_provenance: IRStutterProvenance::ExplicitNoStutter,
             weak_fair: Vec::new(),
             strong_fair: vec![IRCommandRef {
+                instance: None,
                 system: "WorkflowStrongFair".to_owned(),
                 command: "finish".to_owned(),
             }],
@@ -1701,6 +1708,7 @@ fn make_system_field_weak_fair_intermittent_liveness_ir() -> IRProgram {
         "workflow_eventually_finishes_under_weak_fair_intermittent_finish".to_owned();
     ir.verifies[0].systems[0].name = "WorkflowWeakIntermittentFair".to_owned();
     ir.verifies[0].assumption_set.weak_fair = vec![IRCommandRef {
+        instance: None,
         system: "WorkflowWeakIntermittentFair".to_owned(),
         command: "finish".to_owned(),
     }];
@@ -3061,6 +3069,7 @@ fn make_explicit_entity_store_ref_weak_fair_liveness_ir() -> IRProgram {
     };
     ir.verifies[0].name = "tickets_eventually_finish_under_weak_fair_peer_finish".to_owned();
     ir.verifies[0].assumption_set.weak_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerOps".to_owned(),
         command: "finish_with_peer".to_owned(),
     }];
@@ -3103,6 +3112,7 @@ fn make_explicit_entity_store_ref_strong_fair_liveness_ir() -> IRProgram {
     ir.verifies[0].name = "tickets_eventually_finish_under_strong_fair_peer_finish".to_owned();
     ir.verifies[0].assumption_set.weak_fair.clear();
     ir.verifies[0].assumption_set.strong_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerOps".to_owned(),
         command: "finish_with_peer".to_owned(),
     }];
@@ -3174,6 +3184,7 @@ fn make_explicit_entity_store_ref_cross_call_weak_fair_liveness_ir() -> IRProgra
     ir.verifies[0].name = "tickets_eventually_finish_under_weak_fair_peer_relay_finish".to_owned();
     ir.verifies[0].systems[0].name = "TicketPeerRelayOps".to_owned();
     ir.verifies[0].assumption_set.weak_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerRelayOps".to_owned(),
         command: "relay_finish_with_peer".to_owned(),
     }];
@@ -3187,6 +3198,7 @@ fn make_explicit_entity_store_ref_cross_call_strong_fair_liveness_ir() -> IRProg
         "tickets_eventually_finish_under_strong_fair_peer_relay_finish".to_owned();
     ir.verifies[0].assumption_set.weak_fair.clear();
     ir.verifies[0].assumption_set.strong_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerRelayOps".to_owned(),
         command: "relay_finish_with_peer".to_owned(),
     }];
@@ -3420,11 +3432,13 @@ fn make_explicit_entity_store_ref_param_per_tuple_weak_fair_liveness_ir() -> IRP
             stutter: true,
             stutter_provenance: IRStutterProvenance::Default,
             weak_fair: vec![IRCommandRef {
+                instance: None,
                 system: "TicketPeerParamOps".to_owned(),
                 command: "set_one_with_peer".to_owned(),
             }],
             strong_fair: Vec::new(),
             per_tuple: vec![IRCommandRef {
+                instance: None,
                 system: "TicketPeerParamOps".to_owned(),
                 command: "set_one_with_peer".to_owned(),
             }],
@@ -3489,6 +3503,7 @@ fn make_explicit_entity_store_ref_param_per_tuple_strong_fair_liveness_ir() -> I
         "tickets_eventually_finish_under_ref_param_per_tuple_strong_fairness".to_owned();
     ir.verifies[0].assumption_set.weak_fair.clear();
     ir.verifies[0].assumption_set.strong_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamOps".to_owned(),
         command: "set_one_with_peer".to_owned(),
     }];
@@ -3572,11 +3587,13 @@ fn make_explicit_entity_store_ref_param_cross_call_per_tuple_weak_fair_liveness_
         "tickets_eventually_finish_under_ref_param_cross_call_per_tuple_weak_fairness".to_owned();
     ir.verifies[0].systems[0].name = "TicketPeerParamRelayOps".to_owned();
     ir.verifies[0].assumption_set.weak_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamRelayOps".to_owned(),
         command: "relay_set_one_with_peer".to_owned(),
     }];
     ir.verifies[0].assumption_set.strong_fair.clear();
     ir.verifies[0].assumption_set.per_tuple = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamRelayOps".to_owned(),
         command: "relay_set_one_with_peer".to_owned(),
     }];
@@ -3590,6 +3607,7 @@ fn make_explicit_entity_store_ref_param_cross_call_per_tuple_strong_fair_livenes
         "tickets_eventually_finish_under_ref_param_cross_call_per_tuple_strong_fairness".to_owned();
     ir.verifies[0].assumption_set.weak_fair.clear();
     ir.verifies[0].assumption_set.strong_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamRelayOps".to_owned(),
         command: "relay_set_one_with_peer".to_owned(),
     }];
@@ -3762,6 +3780,7 @@ fn make_explicit_entity_store_ref_result_cross_call_weak_fair_liveness_ir() -> I
         "tickets_eventually_finish_under_weak_fair_ref_result_relay_finish".to_owned();
     ir.verifies[0].systems[0].name = "TicketPeerParamDecisionRelayOps".to_owned();
     ir.verifies[0].assumption_set.weak_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamDecisionRelayOps".to_owned(),
         command: "relay_set_one_with_peer_from_call".to_owned(),
     }];
@@ -3776,6 +3795,7 @@ fn make_explicit_entity_store_ref_result_cross_call_strong_fair_liveness_ir() ->
         "tickets_eventually_finish_under_strong_fair_ref_result_relay_finish".to_owned();
     ir.verifies[0].assumption_set.weak_fair.clear();
     ir.verifies[0].assumption_set.strong_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamDecisionRelayOps".to_owned(),
         command: "relay_set_one_with_peer_from_call".to_owned(),
     }];
@@ -3940,11 +3960,13 @@ fn make_explicit_entity_store_ref_result_per_tuple_weak_fair_liveness_ir() -> IR
         "tickets_eventually_finish_under_ref_result_per_tuple_weak_fairness".to_owned();
     ir.verifies[0].systems[0].name = "TicketPeerParamDecisionTupleRelayOps".to_owned();
     ir.verifies[0].assumption_set.weak_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamDecisionTupleRelayOps".to_owned(),
         command: "relay_set_one_with_peer_from_decision".to_owned(),
     }];
     ir.verifies[0].assumption_set.strong_fair.clear();
     ir.verifies[0].assumption_set.per_tuple = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamDecisionTupleRelayOps".to_owned(),
         command: "relay_set_one_with_peer_from_decision".to_owned(),
     }];
@@ -3957,6 +3979,7 @@ fn make_explicit_entity_store_ref_result_per_tuple_strong_fair_liveness_ir() -> 
         "tickets_eventually_finish_under_ref_result_per_tuple_strong_fairness".to_owned();
     ir.verifies[0].assumption_set.weak_fair.clear();
     ir.verifies[0].assumption_set.strong_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamDecisionTupleRelayOps".to_owned(),
         command: "relay_set_one_with_peer_from_decision".to_owned(),
     }];
@@ -4029,6 +4052,7 @@ fn make_explicit_entity_store_ref_result_nested_cross_call_weak_fair_liveness_ir
         "tickets_eventually_finish_under_weak_fair_nested_ref_result_relay_finish".to_owned();
     ir.verifies[0].systems[0].name = "TicketPeerParamDecisionRelayChainOps".to_owned();
     ir.verifies[0].assumption_set.weak_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamDecisionRelayChainOps".to_owned(),
         command: "relay_set_one_with_peer_from_call_again".to_owned(),
     }];
@@ -4042,6 +4066,7 @@ fn make_explicit_entity_store_ref_result_nested_cross_call_strong_fair_liveness_
         "tickets_eventually_finish_under_strong_fair_nested_ref_result_relay_finish".to_owned();
     ir.verifies[0].assumption_set.weak_fair.clear();
     ir.verifies[0].assumption_set.strong_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamDecisionRelayChainOps".to_owned(),
         command: "relay_set_one_with_peer_from_call_again".to_owned(),
     }];
@@ -4127,11 +4152,13 @@ fn make_explicit_entity_store_ref_result_nested_cross_call_per_tuple_weak_fair_l
             .to_owned();
     ir.verifies[0].systems[0].name = "TicketPeerParamDecisionTupleRelayChainOps".to_owned();
     ir.verifies[0].assumption_set.weak_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamDecisionTupleRelayChainOps".to_owned(),
         command: "relay_set_one_with_peer_from_decision_again".to_owned(),
     }];
     ir.verifies[0].assumption_set.strong_fair.clear();
     ir.verifies[0].assumption_set.per_tuple = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamDecisionTupleRelayChainOps".to_owned(),
         command: "relay_set_one_with_peer_from_decision_again".to_owned(),
     }];
@@ -4147,6 +4174,7 @@ fn make_explicit_entity_store_ref_result_nested_cross_call_per_tuple_strong_fair
             .to_owned();
     ir.verifies[0].assumption_set.weak_fair.clear();
     ir.verifies[0].assumption_set.strong_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamDecisionTupleRelayChainOps".to_owned(),
         command: "relay_set_one_with_peer_from_decision_again".to_owned(),
     }];
@@ -4233,11 +4261,13 @@ fn make_explicit_entity_store_ref_result_deep_nested_cross_call_per_tuple_weak_f
             .to_owned();
     ir.verifies[0].systems[0].name = "TicketPeerParamDecisionTupleRelayDeepChainOps".to_owned();
     ir.verifies[0].assumption_set.weak_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamDecisionTupleRelayDeepChainOps".to_owned(),
         command: "relay_set_one_with_peer_from_decision_third".to_owned(),
     }];
     ir.verifies[0].assumption_set.strong_fair.clear();
     ir.verifies[0].assumption_set.per_tuple = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamDecisionTupleRelayDeepChainOps".to_owned(),
         command: "relay_set_one_with_peer_from_decision_third".to_owned(),
     }];
@@ -4253,6 +4283,7 @@ fn make_explicit_entity_store_ref_result_deep_nested_cross_call_per_tuple_strong
             .to_owned();
     ir.verifies[0].assumption_set.weak_fair.clear();
     ir.verifies[0].assumption_set.strong_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamDecisionTupleRelayDeepChainOps".to_owned(),
         command: "relay_set_one_with_peer_from_decision_third".to_owned(),
     }];
@@ -4493,6 +4524,7 @@ fn make_explicit_entity_store_ref_match_cross_call_weak_fair_liveness_ir() -> IR
         "tickets_eventually_finish_under_weak_fair_ref_match_relay_finish".to_owned();
     ir.verifies[0].systems[0].name = "TicketPeerParamMatchRelayOps".to_owned();
     ir.verifies[0].assumption_set.weak_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamMatchRelayOps".to_owned(),
         command: "relay_set_one_with_peer_by_match".to_owned(),
     }];
@@ -4507,6 +4539,7 @@ fn make_explicit_entity_store_ref_match_cross_call_strong_fair_liveness_ir() -> 
         "tickets_eventually_finish_under_strong_fair_ref_match_relay_finish".to_owned();
     ir.verifies[0].assumption_set.weak_fair.clear();
     ir.verifies[0].assumption_set.strong_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamMatchRelayOps".to_owned(),
         command: "relay_set_one_with_peer_by_match".to_owned(),
     }];
@@ -4592,11 +4625,13 @@ fn make_explicit_entity_store_ref_param_nested_cross_call_per_tuple_weak_fair_li
             .to_owned();
     ir.verifies[0].systems[0].name = "TicketPeerParamRelayChainOps".to_owned();
     ir.verifies[0].assumption_set.weak_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamRelayChainOps".to_owned(),
         command: "relay_set_one_with_peer_again".to_owned(),
     }];
     ir.verifies[0].assumption_set.strong_fair.clear();
     ir.verifies[0].assumption_set.per_tuple = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamRelayChainOps".to_owned(),
         command: "relay_set_one_with_peer_again".to_owned(),
     }];
@@ -4612,6 +4647,7 @@ fn make_explicit_entity_store_ref_param_nested_cross_call_per_tuple_strong_fair_
             .to_owned();
     ir.verifies[0].assumption_set.weak_fair.clear();
     ir.verifies[0].assumption_set.strong_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketPeerParamRelayChainOps".to_owned(),
         command: "relay_set_one_with_peer_again".to_owned(),
     }];
@@ -5375,6 +5411,7 @@ fn make_explicit_system_cross_call_weak_fair_liveness_ir() -> IRProgram {
     let mut ir = make_explicit_system_cross_call_counterexample_ir();
     ir.verifies[0].name = "target_gate_eventually_opens_under_weak_fair_invoke".to_owned();
     ir.verifies[0].assumption_set.weak_fair = vec![IRCommandRef {
+        instance: None,
         system: "Caller".to_owned(),
         command: "invoke".to_owned(),
     }];
@@ -5397,6 +5434,7 @@ fn make_explicit_system_cross_call_strong_fair_liveness_ir() -> IRProgram {
     ir.verifies[0].name = "target_gate_eventually_opens_under_strong_fair_invoke".to_owned();
     ir.verifies[0].assumption_set.weak_fair.clear();
     ir.verifies[0].assumption_set.strong_fair = vec![IRCommandRef {
+        instance: None,
         system: "Caller".to_owned(),
         command: "invoke".to_owned(),
     }];
@@ -5939,6 +5977,7 @@ fn make_explicit_entity_store_weak_fair_liveness_ir() -> IRProgram {
     let mut ir = make_explicit_entity_store_eventual_liveness_ir();
     ir.verifies[0].name = "tickets_eventually_finish_under_weak_fair_finish".to_owned();
     ir.verifies[0].assumption_set.weak_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketOps".to_owned(),
         command: "finish_one".to_owned(),
     }];
@@ -5949,6 +5988,7 @@ fn make_explicit_entity_store_strong_fair_liveness_ir() -> IRProgram {
     let mut ir = make_explicit_entity_store_eventual_liveness_ir();
     ir.verifies[0].name = "tickets_eventually_finish_under_strong_fair_finish".to_owned();
     ir.verifies[0].assumption_set.strong_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketOps".to_owned(),
         command: "finish_one".to_owned(),
     }];
@@ -6020,6 +6060,7 @@ fn make_explicit_entity_store_cross_call_weak_fair_liveness_ir() -> IRProgram {
     ir.verifies[0].name = "tickets_eventually_finish_under_weak_fair_relay_finish".to_owned();
     ir.verifies[0].systems[0].name = "TicketRelayOps".to_owned();
     ir.verifies[0].assumption_set.weak_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketRelayOps".to_owned(),
         command: "relay_finish".to_owned(),
     }];
@@ -6032,6 +6073,7 @@ fn make_explicit_entity_store_cross_call_strong_fair_liveness_ir() -> IRProgram 
     ir.verifies[0].name = "tickets_eventually_finish_under_strong_fair_relay_finish".to_owned();
     ir.verifies[0].assumption_set.weak_fair.clear();
     ir.verifies[0].assumption_set.strong_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketRelayOps".to_owned(),
         command: "relay_finish".to_owned(),
     }];
@@ -6104,6 +6146,7 @@ fn make_explicit_entity_store_nested_cross_call_weak_fair_liveness_ir() -> IRPro
         "tickets_eventually_finish_under_weak_fair_nested_relay_finish".to_owned();
     ir.verifies[0].systems[0].name = "TicketRelayChainOps".to_owned();
     ir.verifies[0].assumption_set.weak_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketRelayChainOps".to_owned(),
         command: "relay_finish_again".to_owned(),
     }];
@@ -6117,6 +6160,7 @@ fn make_explicit_entity_store_nested_cross_call_strong_fair_liveness_ir() -> IRP
         "tickets_eventually_finish_under_strong_fair_nested_relay_finish".to_owned();
     ir.verifies[0].assumption_set.weak_fair.clear();
     ir.verifies[0].assumption_set.strong_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketRelayChainOps".to_owned(),
         command: "relay_finish_again".to_owned(),
     }];
@@ -6306,11 +6350,13 @@ fn make_explicit_entity_store_param_per_tuple_weak_fair_liveness_ir() -> IRProgr
             stutter: true,
             stutter_provenance: IRStutterProvenance::Default,
             weak_fair: vec![IRCommandRef {
+                instance: None,
                 system: "TicketFairParamOps".to_owned(),
                 command: "set_one".to_owned(),
             }],
             strong_fair: Vec::new(),
             per_tuple: vec![IRCommandRef {
+                instance: None,
                 system: "TicketFairParamOps".to_owned(),
                 command: "set_one".to_owned(),
             }],
@@ -6375,6 +6421,7 @@ fn make_explicit_entity_store_param_per_tuple_strong_fair_liveness_ir() -> IRPro
         "tickets_eventually_finish_under_entity_per_tuple_strong_fairness".to_owned();
     ir.verifies[0].assumption_set.weak_fair.clear();
     ir.verifies[0].assumption_set.strong_fair = vec![IRCommandRef {
+        instance: None,
         system: "TicketFairParamOps".to_owned(),
         command: "set_one".to_owned(),
     }];
@@ -23445,10 +23492,12 @@ fn format_assumptions_marks_per_tuple_fairness() {
 #[test]
 fn build_assumptions_discloses_no_stutter_and_per_tuple_fairness() {
     let finish = IRCommandRef {
+        instance: None,
         system: "Workflow".to_owned(),
         command: "finish".to_owned(),
     };
     let schedule = IRCommandRef {
+        instance: None,
         system: "Workflow".to_owned(),
         command: "schedule".to_owned(),
     };

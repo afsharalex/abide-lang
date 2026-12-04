@@ -2407,7 +2407,7 @@ mod tests {
                 ),
                 EExpr::Saw(
                     Ty::Builtin(BuiltinTy::Bool),
-                    "Ext".to_string(),
+                    crate::elab::types::ObservationOwner::External("Ext".to_string()),
                     "event".to_string(),
                     vec![Some(Box::new(unresolved_var("SawState")))],
                     None,

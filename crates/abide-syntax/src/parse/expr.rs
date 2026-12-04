@@ -520,12 +520,14 @@ impl Parser {
     /// Each arg is either `_` (wildcard) or an expression (value match).
     /// Trailing `->` or `=>` after the call are rejected.
     fn parse_saw_expr(&mut self, start: Span) -> Result<Expr, ParseError> {
-        // Parse the event path: Name (:: Name)*
-        let (first, _) = self.expect_name()?;
-        let mut path = vec![first];
-        while self.eat(&Token::ColonColon).is_some() {
-            let (seg, _) = self.expect_name()?;
-            path.push(seg);
+        let path = self.event_path()?;
+        if path.separators.contains(&crate::ast::PathSeparator::Member)
+            && path.separators.as_slice() != [crate::ast::PathSeparator::Member]
+        {
+            return Err(ParseError::general(
+                "a bound occurrence has the form `saw instance.command(...)`",
+                path.span,
+            ));
         }
 
         // Parse argument list

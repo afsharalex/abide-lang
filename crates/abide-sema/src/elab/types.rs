@@ -580,6 +580,7 @@ pub struct EProp {
 /// ordering inside `AssumptionSet` normalization.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EventRef {
+    pub instance: Option<String>,
     pub system: String,
     pub command: String,
 }
@@ -587,6 +588,7 @@ pub struct EventRef {
 impl EventRef {
     pub fn new(system: impl Into<String>, command: impl Into<String>) -> Self {
         Self {
+            instance: None,
             system: system.into(),
             command: command.into(),
         }
@@ -605,7 +607,11 @@ pub struct ProcessFairRef {
 
 impl std::fmt::Display for EventRef {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}::{}", self.system, self.command)
+        if let Some(instance) = &self.instance {
+            write!(f, "{instance}.{}", self.command)
+        } else {
+            write!(f, "{}::{}", self.system, self.command)
+        }
     }
 }
 
@@ -999,6 +1005,15 @@ pub enum EContract {
 
 // ── Elaborated expressions ───────────────────────────────────────────
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ObservationOwner {
+    External(String),
+    Bound {
+        instance: String,
+        system: Option<String>,
+    },
+}
+
 /// Type-annotated expression after elaboration.
 ///
 /// Every variant carries the result [`Ty`] as its first field (so type
@@ -1153,7 +1168,7 @@ pub enum EExpr {
     /// Each arg is Some(expr) for value match or None for wildcard.
     Saw(
         Ty,
-        String,
+        ObservationOwner,
         String,
         Vec<Option<Box<EExpr>>>,
         Option<crate::span::Span>,

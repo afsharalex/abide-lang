@@ -3,6 +3,8 @@
 //! Frames retain their own locals. Each supplied decision advances exactly one
 //! boundary, including admission and void completion. Unsupported execution is
 //! an error, never a proof or an implicit atomic replacement.
+mod completions;
+pub(super) use completions::CompletionHistory;
 mod entities;
 mod footprint;
 mod instances;
@@ -517,6 +519,7 @@ fn apply_decision(
             }
         }
     }
+    state.completions.record(trace)?;
     trace.states.push(model.witness_state(state));
     Ok(())
 }
@@ -756,6 +759,11 @@ pub(crate) fn check_process_safety(
             .map_err(|error| error.into_execution(None, Some(root_step(root, 0))))?;
     }
     let footprints = footprint::infer(&model);
+    let mut state = state;
+    state
+        .completions
+        .register(&model, scope.properties)
+        .map_err(|reason| DecisionError::from(reason).into_execution(None, None))?;
     let initial = Configuration::initial(&model, state, &scope.config);
     let properties = StateProperties::new(&model, scope.properties);
     let mut holds = |state: &ExplicitState| properties.holds(state);
@@ -910,6 +918,11 @@ fn replay_from(
     config: &ProcessExecutionConfig,
     properties: &[IRExpr],
 ) -> Result<(ProcessTrace, bool), ProcessExecutionError> {
+    let mut state = state;
+    state
+        .completions
+        .register(&model, properties)
+        .map_err(|reason| DecisionError::from(reason).into_execution(None, None))?;
     let configuration = execute_from(&model, state, schedule, config)?;
     let holds = StateProperties::new(&model, properties)
         .holds(&configuration.state)
@@ -2509,6 +2522,7 @@ fn process_model_with_store_capacities<'a>(
         per_tuple_fair: vec![],
     };
     let mut state = ExplicitState {
+        completions: Default::default(),
         system_values: vec![],
         entity_slots: vec![],
     };
@@ -3657,6 +3671,50 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn completed_replica_observations_survive_idle_and_exclude_other_receivers() {
+        let ir = lower(
+            "system Payments { command pay(flag: bool) {} }
+            verify observed [depth: 5] { assume { let east = Payments {}; let west = Payments {}; }
+                assert always saw east.pay(true); }",
+        );
+        let block = &ir.verifies[0];
+        let IRExpr::Always { body, .. } = &block.asserts[0] else {
+            panic!("expected always")
+        };
+        let layout = ProcessInstances::for_verify(block).unwrap();
+        let model = layout.execution_ir(&ir).unwrap();
+        let start = |owner: &str, flag| ProcessScheduleStep::Start {
+            system: owner.into(),
+            command: "pay".into(),
+            args: vec![op::WitnessValue::Bool(flag)],
+            alternative: 0,
+        };
+        let resume = |invocation| ProcessScheduleStep::Resume {
+            invocation,
+            alternative: 0,
+        };
+        let schedule = [
+            start("Payments[west]", true),
+            resume(0),
+            start("Payments[east]", false),
+            resume(1),
+            start("Payments[east]", true),
+            resume(2),
+            ProcessScheduleStep::Idle,
+        ];
+        for length in 0..=schedule.len() {
+            let (_, seen) = replay_with_properties(
+                &model,
+                &schedule[..length],
+                &ProcessExecutionConfig::default(),
+                std::slice::from_ref(body.as_ref()),
+            )
+            .unwrap();
+            assert_eq!(seen, length >= 6, "at boundary {length}");
+        }
     }
 
     fn bank_balances(trace: &ProcessTrace) -> Vec<(op::WitnessValue, op::WitnessValue)> {

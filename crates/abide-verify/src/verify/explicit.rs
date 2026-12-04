@@ -99,6 +99,7 @@ struct ExplicitEntitySlotState {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct ExplicitState {
+    completions: process::CompletionHistory,
     system_values: Vec<ExplicitValue>,
     entity_slots: Vec<Vec<ExplicitEntitySlotState>>,
 }
@@ -2952,6 +2953,7 @@ fn enumerate_initial_states(
     let mut states = system_value_options
         .into_iter()
         .map(|system_values| ExplicitState {
+            completions: Default::default(),
             system_values,
             entity_slots: vec![Vec::new(); entity_specs.len()],
         })
@@ -3255,6 +3257,7 @@ fn field_values_satisfying_constraint(
     candidates: Vec<ExplicitValue>,
 ) -> Result<Vec<ExplicitValue>, String> {
     let empty_state = ExplicitState {
+        completions: Default::default(),
         system_values: vec![],
         entity_slots: vec![],
     };
@@ -5796,7 +5799,7 @@ fn execute_cross_call_like_result(
             }
         };
         for branch in outcomes {
-            let completed = branch.and_then(|(next, callee_locals, mut choices)| {
+            let completed = branch.and_then(|(mut next, callee_locals, mut choices)| {
                 let result = callee
                     .step
                     .return_expr
@@ -5847,6 +5850,19 @@ fn execute_cross_call_like_result(
                     &callee_locals,
                     result.as_ref(),
                 )?;
+                next.completions.record_call(system, command, || {
+                    callee
+                        .step
+                        .params
+                        .iter()
+                        .map(|p| {
+                            callee_bindings
+                                .get(&p.name)
+                                .cloned()
+                                .ok_or_else(|| format!("missing observed argument {}", p.name))
+                        })
+                        .collect()
+                })?;
                 if callee.external {
                     let args = callee
                         .step
@@ -7011,6 +7027,12 @@ fn eval_expr_with_store_ranges(
     let value_locals = ctx.value_locals;
     let slot_locals = ctx.slot_locals;
     match expr {
+        IRExpr::Saw {
+            instance: Some(alias),
+            event_name,
+            args,
+            ..
+        } => state.completions.matches(ctx, alias, event_name, args),
         IRExpr::Assert { expr, .. } => {
             if !expect_bool(eval_expr_with_store_ranges(ctx, expr)?)? {
                 return Err("explicit computation contract/assertion check failed".into());
@@ -9215,6 +9237,7 @@ mod tests {
         spec.slot_count = 4;
         let specs = vec![spec];
         let state = ExplicitState {
+            completions: Default::default(),
             system_values: vec![],
             entity_slots: vec![vec![
                 ExplicitEntitySlotState {
@@ -9813,6 +9836,7 @@ verify completion {{
     #[test]
     fn explicit_sequence_equality_preserves_order_and_multiplicity() {
         let state = ExplicitState {
+            completions: Default::default(),
             system_values: vec![],
             entity_slots: vec![],
         };
@@ -10155,6 +10179,7 @@ verify safety [depth: 3] {
     #[test]
     fn float_literal_evaluation_rejects_instead_of_quantizing() {
         let state = ExplicitState {
+            completions: Default::default(),
             system_values: vec![],
             entity_slots: vec![],
         };
@@ -10248,6 +10273,7 @@ verify safety [depth: 3] {
     fn real_literal_eval_preserves_exact_decimal_precision() {
         use std::collections::HashMap;
         let state = ExplicitState {
+            completions: Default::default(),
             system_values: vec![],
             entity_slots: vec![],
         };
@@ -10422,6 +10448,7 @@ verify safety [depth: 3] {
 
     fn sample_state() -> ExplicitState {
         ExplicitState {
+            completions: Default::default(),
             system_values: vec![ExplicitValue::Bool(false)],
             entity_slots: vec![vec![
                 ExplicitEntitySlotState {
@@ -10438,6 +10465,7 @@ verify safety [depth: 3] {
 
     fn empty_state() -> ExplicitState {
         ExplicitState {
+            completions: Default::default(),
             system_values: vec![],
             entity_slots: vec![],
         }
@@ -10507,6 +10535,7 @@ system Pair {
             ("y".to_owned(), 1),
         ]);
         let initial = ExplicitState {
+            completions: Default::default(),
             system_values: vec![
                 ExplicitValue::Int(1.into()),
                 ExplicitValue::Int(0.into()),
@@ -10868,6 +10897,7 @@ system Pair {
         );
 
         let inactive_only = ExplicitState {
+            completions: Default::default(),
             system_values: vec![],
             entity_slots: vec![vec![
                 ExplicitEntitySlotState {
@@ -11151,6 +11181,7 @@ system Pair {
             per_tuple_fair: vec![],
         };
         let state = ExplicitState {
+            completions: Default::default(),
             system_values: vec![],
             entity_slots: vec![vec![ExplicitEntitySlotState {
                 active: false,
@@ -11544,6 +11575,7 @@ system Pair {
     #[test]
     fn explicit_state_action_match_payload_bindings_scope_guards_and_bodies() {
         let state = ExplicitState {
+            completions: Default::default(),
             system_values: vec![ExplicitValue::Bool(false)],
             entity_slots: vec![],
         };
@@ -11766,6 +11798,7 @@ system Pair {
             per_tuple_fair: vec![],
         };
         let state = ExplicitState {
+            completions: Default::default(),
             system_values: vec![ExplicitValue::Bool(false)],
             entity_slots: vec![vec![ExplicitEntitySlotState {
                 active: true,
@@ -11875,6 +11908,7 @@ system Pair {
             per_tuple_fair: vec![],
         };
         let state = ExplicitState {
+            completions: Default::default(),
             system_values: vec![],
             entity_slots: vec![vec![ExplicitEntitySlotState {
                 active: true,
@@ -12010,6 +12044,7 @@ system Pair {
             per_tuple_fair: vec![],
         };
         let state = ExplicitState {
+            completions: Default::default(),
             system_values: vec![],
             entity_slots: vec![vec![
                 ExplicitEntitySlotState {
@@ -12185,6 +12220,7 @@ system Pair {
             per_tuple_fair: vec![],
         };
         let state = ExplicitState {
+            completions: Default::default(),
             system_values: vec![],
             entity_slots: vec![vec![ExplicitEntitySlotState {
                 active: true,
@@ -12987,6 +13023,7 @@ system Pair {
             span: None,
         };
         let lowered_system_state = ExplicitState {
+            completions: Default::default(),
             system_values: vec![ExplicitValue::Enum {
                 enum_name: "Decision".to_owned(),
                 variant: "Accept".to_owned(),

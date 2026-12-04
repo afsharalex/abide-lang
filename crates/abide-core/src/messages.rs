@@ -827,7 +827,7 @@ pub const HINT_THEOREM_SAW_UNSUPPORTED: &str =
 
 /// `saw` is currently restricted to explicit extern-boundary commands.
 pub const SAW_EXTERN_QUALIFIED_ONLY: &str =
-    "`saw` is currently restricted to extern boundary commands — use the explicit form `Extern::command(...)`";
+    "use `Extern::command(...)` for extern boundary commands or `instance.command(...)` for a bound system in a verify assertion";
 
 /// `saw` command path does not resolve to a known extern command.
 pub const SAW_UNKNOWN_EVENT: &str =

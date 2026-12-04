@@ -320,8 +320,8 @@ pub(crate) fn check_verify_block(
         Ok(layout) => layout,
         Err(reason) => return unsupported(reason),
     };
+    let mut scoped = block.clone();
     if !layout.is_empty() {
-        let mut scoped = block.clone();
         for system in &mut scoped.systems {
             system.name = match layout.owner(&system.name, system.instance.as_deref()) {
                 Ok(owner) => owner,
@@ -329,52 +329,70 @@ pub(crate) fn check_verify_block(
             };
         }
         // A type-level event is not the name of one of its runtime receivers.
-        let assumptions = &block.assumption_set;
-        if block
+        let set = &mut scoped.assumption_set;
+        for target in scoped
             .returns
-            .iter()
-            .chain(&assumptions.weak_fair)
-            .chain(&assumptions.strong_fair)
-            .any(|event| layout.replicated(&event.system))
-            || assumptions
-                .process_fair
-                .iter()
-                .any(|fair| layout.replicated(&fair.system))
-            || block.asserts.iter().any(|expr| {
-                observes_replica(&crate::verify::expand_through_defs(expr, defs), &layout)
-            })
+            .iter_mut()
+            .chain(&mut set.weak_fair)
+            .chain(&mut set.strong_fair)
+            .chain(&mut set.per_tuple)
         {
-            return unsupported("operation observations and fairness targeting a replicated system require receiver-specific semantics".into());
+            target.system = match layout.owner(&target.system, target.instance.as_deref()) {
+                Ok(owner) => owner,
+                Err(reason) => return unsupported(reason),
+            };
         }
-        let aliases = scoped
-            .systems
+        for fair in &mut set.process_fair {
+            fair.system = match layout.owner(&fair.system, fair.instance.as_deref()) {
+                Ok(owner) => owner,
+                Err(reason) => return unsupported(reason),
+            };
+        }
+        if block
+            .asserts
             .iter()
-            .filter_map(|s| s.instance.as_ref().map(|a| (a.clone(), s.name.clone())))
-            .collect();
-        for assertion in &mut scoped.asserts {
-            rewrite_alias_fields(assertion, &aliases);
+            .any(|expr| observes_replica(&crate::verify::expand_through_defs(expr, defs), &layout))
+        {
+            return unsupported(
+                "operation observation of a replicated system needs a specific receiver".into(),
+            );
         }
-        let model = match layout.execution_ir(ir) {
-            Ok(model) => model,
-            Err(reason) => return unsupported(reason),
-        };
-        let context = match VerifyContext::try_from_ir(&model) {
-            Ok(context) => context,
-            Err(reason) => return unsupported(reason),
-        };
-        return check_scoped_verify(
-            &model,
-            &context,
-            &defenv::DefEnv::from_ir(&model),
-            &scoped,
-            config,
-        );
     }
-    check_scoped_verify(ir, vctx, defs, block, config)
+    let aliases = scoped
+        .systems
+        .iter()
+        .filter_map(|s| s.instance.as_ref().map(|a| (a.clone(), s.name.clone())))
+        .collect();
+    for assertion in &mut scoped.asserts {
+        rewrite_alias_fields(assertion, &aliases);
+    }
+    if layout.is_empty() {
+        return check_scoped_verify(ir, vctx, defs, &scoped, config);
+    }
+    let model = match layout.execution_ir(ir) {
+        Ok(model) => model,
+        Err(reason) => return unsupported(reason),
+    };
+    let context = match VerifyContext::try_from_ir(&model) {
+        Ok(context) => context,
+        Err(reason) => return unsupported(reason),
+    };
+    check_scoped_verify(
+        &model,
+        &context,
+        &defenv::DefEnv::from_ir(&model),
+        &scoped,
+        config,
+    )
 }
 
 fn observes_replica(expr: &IRExpr, layout: &ProcessInstances) -> bool {
-    if let IRExpr::Saw { system_name, .. } = expr {
+    if let IRExpr::Saw {
+        instance: None,
+        system_name,
+        ..
+    } = expr
+    {
         if layout.replicated(system_name) {
             return true;
         }
@@ -1217,6 +1235,11 @@ fn rewrite_alias_fields(expr: &mut IRExpr, aliases: &BTreeMap<String, String>) {
             rewrite_alias_fields(left, aliases);
             rewrite_alias_fields(right, aliases);
         }
+        IRExpr::Saw { args, .. } => {
+            for arg in args.iter_mut().flatten() {
+                rewrite_alias_fields(arg, aliases);
+            }
+        }
         IRExpr::UnOp { operand, .. } => rewrite_alias_fields(operand, aliases),
         IRExpr::Field { expr, .. }
         | IRExpr::Always { body: expr, .. }
@@ -1445,6 +1468,26 @@ mod tests {
         assert_eq!(
             param_names(&ir, "$entity::Account", "charge").unwrap(),
             ["agent", "amount"]
+        );
+    }
+
+    #[test]
+    fn singleton_observation_resolves_current_fields_against_its_receiver() {
+        let ir = super::super::tests::lower(
+            "system Pay { flag: bool = true; command pay(retry: bool) = {} }
+            verify single [depth: 2] { assume { let east = Pay {}; }
+            assert always not (saw east.pay(east.flag)); }",
+        );
+        let result = check_verify_block(
+            &ir,
+            &VerifyContext::try_from_ir(&ir).unwrap(),
+            &defenv::DefEnv::from_ir(&ir),
+            &ir.verifies[0],
+            &VerifyConfig::default(),
+        );
+        assert!(
+            matches!(result, VerificationResult::Counterexample { .. }),
+            "{result:?}"
         );
     }
 

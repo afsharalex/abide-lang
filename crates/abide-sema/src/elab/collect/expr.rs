@@ -300,12 +300,25 @@ fn collect_rel_comp_expr(
     )
 }
 
-fn collect_saw_expr(path: &[String], args: &[ast::SawArg], sp: Option<crate::span::Span>) -> EExpr {
+fn collect_saw_expr(
+    path: &[String],
+    member: bool,
+    args: &[ast::SawArg],
+    sp: Option<crate::span::Span>,
+) -> EExpr {
     let (evt, prefix) = path
         .split_last()
         // abide-audit: allow-silent-fallback -- default branch is the documented absent or unresolved-type sentinel
         .map_or(("", &[][..]), |(last, prefix)| (last.as_str(), prefix));
-    let sys = prefix.join("::");
+    use crate::elab::types::ObservationOwner;
+    let owner = if member {
+        ObservationOwner::Bound {
+            instance: prefix.join("::"),
+            system: None,
+        }
+    } else {
+        ObservationOwner::External(prefix.join("::"))
+    };
     let elab_args = args
         .iter()
         .map(|a| match a {
@@ -313,7 +326,7 @@ fn collect_saw_expr(path: &[String], args: &[ast::SawArg], sp: Option<crate::spa
             ast::SawArg::Expr(e) => Some(Box::new(collect_expr(e))),
         })
         .collect();
-    EExpr::Saw(bool_ty(), sys, evt.to_owned(), elab_args, sp)
+    EExpr::Saw(bool_ty(), owner, evt.to_owned(), elab_args, sp)
 }
 
 fn collect_control_expr(kind: &ast::ExprKind, sp: Option<crate::span::Span>) -> Option<EExpr> {
@@ -474,7 +487,12 @@ pub(super) fn collect_expr(expr: &ast::Expr) -> EExpr {
             sp,
         ),
         // / — saw operator.
-        ast::ExprKind::Saw(path, args) => collect_saw_expr(path, args, sp),
+        ast::ExprKind::Saw(path, args) => collect_saw_expr(
+            &path.segments,
+            path.separators.as_slice() == [ast::PathSeparator::Member],
+            args,
+            sp,
+        ),
         ast::ExprKind::AssertExpr(e) => EExpr::Assert(u(), Box::new(collect_expr(e)), sp),
         ast::ExprKind::AssumeExpr(e) => EExpr::Assume(u(), Box::new(collect_expr(e)), sp),
 
@@ -862,14 +880,15 @@ mod tests {
 
     #[test]
     fn collect_saw_expr_preserves_path_shape_and_argument_kinds() {
-        let unqualified = collect_saw_expr(&["created".to_owned()], &[], None);
+        let unqualified = collect_saw_expr(&["created".to_owned()], false, &[], None);
         assert!(
-            matches!(unqualified, EExpr::Saw(_, ref system, ref event, ref args, _) if system.is_empty() && event == "created" && args.is_empty()),
+            matches!(unqualified, EExpr::Saw(_, crate::elab::types::ObservationOwner::External(ref system), ref event, ref args, _) if system.is_empty() && event == "created" && args.is_empty()),
             "unqualified saw path should use an empty system name, got {unqualified:?}"
         );
 
         let two_segment = collect_saw_expr(
             &["Gateway".to_owned(), "authorize".to_owned()],
+            false,
             &[
                 ast::SawArg::Wild(span()),
                 ast::SawArg::Expr(expr(ast::ExprKind::True)),
@@ -877,7 +896,7 @@ mod tests {
             None,
         );
         assert!(
-            matches!(two_segment, EExpr::Saw(_, ref system, ref event, ref args, _)
+            matches!(two_segment, EExpr::Saw(_, crate::elab::types::ObservationOwner::External(ref system), ref event, ref args, _)
                 if system == "Gateway"
                     && event == "authorize"
                     && args.len() == 2
@@ -892,11 +911,12 @@ mod tests {
                 "Gateway".to_owned(),
                 "authorize".to_owned(),
             ],
+            false,
             &[],
             None,
         );
         assert!(
-            matches!(scoped, EExpr::Saw(_, ref system, ref event, ref args, _) if system == "Commerce::Gateway" && event == "authorize" && args.is_empty()),
+            matches!(scoped, EExpr::Saw(_, crate::elab::types::ObservationOwner::External(ref system), ref event, ref args, _) if system == "Commerce::Gateway" && event == "authorize" && args.is_empty()),
             "multi-segment saw path should join all but the event name, got {scoped:?}"
         );
     }

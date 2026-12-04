@@ -1,0 +1,29 @@
+// Each replica stops accepting payments after its first write.
+system Payments {
+  paid: bool = false;
+  command pay() when not paid { paid' = true; }
+}
+verify east_returns [depth: 5] {
+  assume { let east = Payments {}; let west = Payments {}; stutter; fair* east.pay; }
+  assert returns east.pay;
+}
+verify west_can_starve [depth: 5] {
+  assume { let east = Payments {}; let west = Payments {}; stutter; fair* east.pay; }
+  assert returns west.pay;
+}
+verify west_returns [depth: 5] {
+  assume { let east = Payments {}; let west = Payments {}; stutter; strong fair* west.pay; }
+  assert returns west.pay;
+}
+verify east_can_starve [depth: 5] {
+  assume { let east = Payments {}; let west = Payments {}; stutter; strong fair* west.pay; }
+  assert returns east.pay;
+}
+verify east_start_only [depth: 5] {
+  assume { let east = Payments {}; let west = Payments {}; stutter; fair east.pay; }
+  assert returns east.pay;
+}
+verify type_is_ambiguous [depth: 5] {
+  assume { let east = Payments {}; let west = Payments {}; stutter; }
+  assert returns Payments::pay;
+}

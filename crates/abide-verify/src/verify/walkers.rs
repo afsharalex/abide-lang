@@ -3184,6 +3184,7 @@ extern Gateway { command notify(key: identity); may notify {} }",
                     },
                     body: Box::new(bool_lit(true)),
                     in_filter: Some(Box::new(IRExpr::Saw {
+                        instance: None,
                         system_name: "Commerce".to_owned(),
                         event_name: "confirm".to_owned(),
                         args: vec![Some(Box::new(assert_expr.clone()))],
@@ -3221,6 +3222,7 @@ extern Gateway { command notify(key: identity); may notify {} }",
             IRType::Bool,
         )));
         assert!(body_contains_assert(&IRExpr::Saw {
+            instance: None,
             system_name: "Commerce".to_owned(),
             event_name: "confirm".to_owned(),
             args: vec![Some(Box::new(assert_expr.clone())), None],
@@ -3261,6 +3263,7 @@ extern Gateway { command notify(key: identity); may notify {} }",
             span: None,
         }));
         assert!(body_contains_sorry(&IRExpr::Saw {
+            instance: None,
             system_name: "Commerce".to_owned(),
             event_name: "confirm".to_owned(),
             args: vec![Some(Box::new(sorry_expr.clone()))],
@@ -3679,6 +3682,7 @@ extern Gateway { command notify(key: identity); may notify {} }",
         );
         assert_eq!(
             find_unsupported_scene_expr(&IRExpr::Saw {
+                instance: None,
                 system_name: "Commerce".to_owned(),
                 event_name: "confirm".to_owned(),
                 args: vec![Some(Box::new(IRExpr::Sorry { span: None }))],

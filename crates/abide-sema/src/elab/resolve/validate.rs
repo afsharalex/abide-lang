@@ -392,14 +392,8 @@ pub(crate) fn walk_env_exprs(env: &Env, visit: &mut impl FnMut(&EExpr)) {
     }
 }
 
-/// Resolve and validate extern-boundary `saw` expressions.
-///
-/// Current policy:
-/// - only explicit `saw Extern::command(args)` is allowed
-/// - unqualified `saw command(...)` is rejected
-/// - system-qualified `saw System::command(...)` is rejected
-/// - the resolved target must name a known extern, including canonical module names
-/// - extern existence and arity are validated here
+/// Check external boundaries and verify-local instance commands against the
+/// declaration selected by their separator and lexical receiver.
 pub(super) fn validate_saw_expressions(env: &mut Env, ctx: &super::Ctx) {
     let mut errors = Vec::new();
 
@@ -407,12 +401,55 @@ pub(super) fn validate_saw_expressions(env: &mut Env, ctx: &super::Ctx) {
         expr: &EExpr,
         arities: &HashMap<(String, String), usize>,
         extern_names: &HashSet<String>,
+        env: &Env,
         errors: &mut Vec<(String, Option<crate::span::Span>)>,
     ) {
         let EExpr::Saw(_, sys, evt, args, sp) = expr else {
             return;
         };
 
+        use crate::elab::types::ObservationOwner;
+        let sys = match sys {
+            ObservationOwner::External(name) => name,
+            ObservationOwner::Bound { instance, system } => {
+                let Some(owner) = system.as_ref().and_then(|s| env.lookup_system(s)) else {
+                    errors.push((
+                        format!(
+                            "unknown bound observation receiver `{instance}` in this assertion"
+                        ),
+                        *sp,
+                    ));
+                    return;
+                };
+                match owner.commands.iter().find(|command| command.name == *evt) {
+                    None => {
+                        errors.push((format!("unknown observed command `{instance}.{evt}`"), *sp))
+                    }
+                    Some(command) if command.params.len() != args.len() => errors.push((
+                        crate::messages::saw_arity_mismatch(
+                            instance,
+                            evt,
+                            command.params.len(),
+                            args.len(),
+                        ),
+                        *sp,
+                    )),
+                    Some(command) => {
+                        for ((name, expected), argument) in command.params.iter().zip(args) {
+                            if let Some(argument) = argument {
+                                let actual = argument.ty();
+                                if matches!(actual, crate::elab::types::Ty::Error)
+                                    || !crate::elab::check::types_compatible(expected, &actual)
+                                {
+                                    errors.push((format!("observation argument `{name}` of {instance}.{evt} expects {}, found {}", expected.name(), actual.name()), *sp));
+                                }
+                            }
+                        }
+                    }
+                }
+                return;
+            }
+        };
         if sys.is_empty() {
             errors.push((crate::messages::SAW_EXTERN_QUALIFIED_ONLY.to_owned(), *sp));
         }
@@ -443,7 +480,7 @@ pub(super) fn validate_saw_expressions(env: &mut Env, ctx: &super::Ctx) {
         .map(|external| external.name.clone())
         .collect();
     walk_env_exprs(env, &mut |expr| {
-        validate_saw_expr(expr, &arities, &extern_names, &mut errors);
+        validate_saw_expr(expr, &arities, &extern_names, env, &mut errors);
     });
 
     for (msg, sp) in errors {
@@ -1908,35 +1945,35 @@ mod tests {
             whens: vec![
                 ESceneWhen::Assume(EExpr::Saw(
                     bool_ty(),
-                    String::new(),
+                    crate::elab::types::ObservationOwner::External(String::new()),
                     "authorize".to_owned(),
                     vec![],
                     None,
                 )),
                 ESceneWhen::Assume(EExpr::Saw(
                     bool_ty(),
-                    "Commerce::Gateway".to_owned(),
+                    crate::elab::types::ObservationOwner::External("Commerce::Gateway".to_owned()),
                     "authorize".to_owned(),
                     vec![],
                     None,
                 )),
                 ESceneWhen::Assume(EExpr::Saw(
                     bool_ty(),
-                    "Unknown::Gateway".to_owned(),
+                    crate::elab::types::ObservationOwner::External("Unknown::Gateway".to_owned()),
                     "authorize".to_owned(),
                     vec![],
                     None,
                 )),
                 ESceneWhen::Assume(EExpr::Saw(
                     bool_ty(),
-                    "Gateway".to_owned(),
+                    crate::elab::types::ObservationOwner::External("Gateway".to_owned()),
                     "authorize".to_owned(),
                     vec![],
                     None,
                 )),
                 ESceneWhen::Assume(EExpr::Saw(
                     bool_ty(),
-                    "Gateway".to_owned(),
+                    crate::elab::types::ObservationOwner::External("Gateway".to_owned()),
                     "missing".to_owned(),
                     vec![Some(Box::new(var_with_ty("amount", int_ty())))],
                     None,

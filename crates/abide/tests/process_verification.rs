@@ -3192,3 +3192,250 @@ fn payment_charge_evidence_names_the_explicit_worker_reference_and_amount() {
         assert_eq!(charged, [0, 1]);
     }
 }
+
+#[test]
+fn payment_replica_fairness_and_returns_follow_the_selected_receiver() {
+    let source = include_str!("fixtures/payment_replica_contracts.ab");
+    let ir = execution_ir(source);
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        for name in ["east_returns", "west_returns"] {
+            assert_eq!(
+                result(&report, name)["kind"],
+                "checked",
+                "{name}: {}",
+                result(&report, name)
+            );
+        }
+        for (name, owner) in [
+            ("west_can_starve", "Payments[west]"),
+            ("east_can_starve", "Payments[east]"),
+            ("east_start_only", "Payments[east]"),
+        ] {
+            let found = result(&report, name);
+            assert_eq!(found["kind"], "liveness_violation", "{found}");
+            let (id, target) = pending(found);
+            assert_eq!(target, format!("{owner}::pay"));
+            let block = ir.verifies.iter().find(|v| v.name == name).unwrap();
+            let layout = abide::verify::ProcessInstances::for_verify(block).unwrap();
+            let machine = layout.execution_ir(&ir).unwrap();
+            let witness = behavior(found);
+            let trace = execute_process_schedule(&machine, &reported_schedule(witness)).unwrap();
+            assert_eq!(
+                serde_json::to_value(&trace.states).unwrap(),
+                witness["states"]
+            );
+            let watched = trace.invocations.iter().find(|i| i.id == id).unwrap();
+            assert_eq!(watched.system, owner);
+            assert!(watched.completed_at.is_none());
+        }
+        assert_eq!(
+            result(&report, "type_is_ambiguous")["category"],
+            "unsupported"
+        );
+    }
+}
+
+const REPLICA_OBSERVATIONS: &str = r"
+system Payments {
+    paid: bool = false;
+    command pay() when not paid { paid' = true; }
+}
+verify east_only [depth: 4] {
+    assume { let east = Payments {}; let west = Payments {}; stutter; }
+    assert always not (saw east.pay());
+}
+verify after_write [depth: 4] {
+    assume { let east = Payments {}; let west = Payments {}; stutter; }
+    assert always (east.paid implies saw east.pay());
+}
+verify separate [depth: 4] {
+    assume { let east = Payments {}; let west = Payments {}; stutter; }
+    assert always ((saw east.pay()) implies west.paid);
+}
+verify remembered [depth: 5] {
+    assume { let east = Payments {}; let west = Payments {}; stutter; fair* east.pay; }
+    assert eventually saw east.pay();
+}
+";
+
+#[test]
+fn payment_observations_record_only_the_bound_replicas_successful_completion() {
+    for solver in ["z3", "cvc5"] {
+        let report = verify(REPLICA_OBSERVATIONS, solver);
+        assert_eq!(result(&report, "remembered")["kind"], "checked");
+        for (name, last) in [
+            ("east_only", "completion"),
+            ("separate", "completion"),
+            ("after_write", "step"),
+        ] {
+            let found = result(&report, name);
+            assert_eq!(found["kind"], "counterexample", "{found}");
+            let witness = behavior(found);
+            let transitions = witness["transitions"].as_array().unwrap();
+            let step = &transitions.last().unwrap()["atomic_steps"][0];
+            assert_eq!(step["system"], "Payments[east]");
+            assert_eq!(step["step_name"], last, "{found}");
+            let ir = execution_ir(REPLICA_OBSERVATIONS);
+            let block = ir.verifies.iter().find(|b| b.name == name).unwrap();
+            let layout = abide::verify::ProcessInstances::for_verify(block).unwrap();
+            let replay = execute_process_schedule(
+                &layout.execution_ir(&ir).unwrap(),
+                &reported_schedule(witness),
+            )
+            .unwrap();
+            assert_eq!(
+                serde_json::to_value(replay.states).unwrap(),
+                witness["states"]
+            );
+        }
+    }
+}
+
+#[test]
+fn stateless_atomic_payment_observation_and_fairness_keep_replica_identity() {
+    let source = r"system Pay { command charge(retry: bool) = {} command tick() = {} }
+    verify seen [depth: 3] { assume { let east = Pay {}; let west = Pay {}; }
+        assert always not (saw west.charge(true)); }
+    verify fair_tick [depth: 4] { assume { let east = Pay {}; let west = Pay {}; fair* east.tick; }
+        assert eventually saw east.tick(); }
+    verify other_tick [depth: 4] { assume { let east = Pay {}; let west = Pay {}; fair* east.tick; }
+        assert eventually saw west.tick(); }
+    verify ambiguous [depth: 4] { assume { let east = Pay {}; let west = Pay {}; fair Pay::tick; }
+        assert eventually saw east.tick(); }";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        let seen = result(&report, "seen");
+        assert_eq!(seen["kind"], "counterexample", "{seen}");
+        let step = &behavior(seen)["transitions"][0]["atomic_steps"][0];
+        assert_eq!(step["system"], "Pay[west]");
+        assert_eq!(step["step_name"], "atomic");
+        assert_eq!(reported_args(step), [WitnessValue::Bool(true)]);
+        assert_eq!(result(&report, "fair_tick")["kind"], "checked");
+        let unfair = result(&report, "other_tick");
+        assert_eq!(unfair["kind"], "liveness_violation", "{unfair}");
+        let ir = execution_ir(source);
+        let block = ir.verifies.iter().find(|v| v.name == "other_tick").unwrap();
+        let machine = abide::verify::ProcessInstances::for_verify(block)
+            .unwrap()
+            .execution_ir(&ir)
+            .unwrap();
+        let witness = behavior(unfair);
+        let trace = execute_process_schedule(&machine, &reported_schedule(witness)).unwrap();
+        assert_eq!(
+            serde_json::to_value(&trace.states).unwrap(),
+            witness["states"]
+        );
+        let cycle = usize::try_from(unfair["loop_start"].as_u64().unwrap()).unwrap();
+        assert_eq!(trace.states.last(), trace.states.get(cycle));
+        assert!(trace
+            .invocations
+            .iter()
+            .all(|i| i.system != "Pay[west]" || i.command != "tick"));
+        assert!(witness["transitions"].as_array().unwrap()[cycle..]
+            .iter()
+            .any(|t| t["atomic_steps"][0]["system"] == "Pay[east]"
+                && t["atomic_steps"][0]["command"] == "tick"));
+        assert_eq!(result(&report, "ambiguous")["category"], "unsupported");
+    }
+}
+
+#[test]
+fn bound_observations_reject_invalid_receivers_and_arguments() {
+    let base =
+        "system Pay { retries: int = 0; command charge(flag: bool) = {} command batch() = { Pay::charge(true); } }";
+    for (claim, text) in [
+        ("saw lost.charge(true)", "receiver"),
+        ("saw east.missing()", "unknown observed command"),
+        ("saw east.charge()", "expects 1"),
+        ("saw east.charge(7)", "argument"),
+        ("saw east.charge(west.retries)", "argument"),
+        ("saw east.charge(west.missing)", "argument"),
+    ] {
+        let source = format!("{base} verify v [depth: 3] {{ assume {{ let east = Pay {{}}; let west = Pay {{}}; }} assert always not ({claim}); }}");
+        let (report, diagnostics) = verify_with_diagnostics(&source);
+        assert!(diagnostics.contains(text), "{claim}: {report}");
+        assert!(report["results"].as_array().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn replica_observer_records_a_nested_atomic_charge_only_on_commit() {
+    let source = r"system Pay {
+        open: bool = false;
+        command charge(flag: bool) when open = {}
+        command batch() = { open' = true; Pay::charge(true); open' = false; }
+    }
+    verify east_batch [depth: 2] { assume { let east = Pay {}; let west = Pay {}; }
+        assert always not (saw east.charge(true)); }
+    verify different_argument [depth: 2] { assume { let east = Pay {}; let west = Pay {}; }
+        assert always not (saw east.charge(false)); }";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        let found = result(&report, "east_batch");
+        assert_eq!(found["kind"], "counterexample", "{found}");
+        let step = &behavior(found)["transitions"][0]["atomic_steps"][0];
+        assert_eq!(step["system"], "Pay[east]");
+        assert_eq!(step["command"], "batch");
+        assert_eq!(found["replay"]["checked"], true);
+        assert_eq!(result(&report, "different_argument")["kind"], "checked");
+    }
+}
+
+#[test]
+fn payment_observations_compare_past_arguments_to_current_values() {
+    let source = r"system Pay {
+  flag: bool = false;
+  command charge(value: bool) when value = { }
+  command toggle() = { flag' = not flag; }
+}
+verify current [depth: 4] { assume { let east = Pay {}; let west = Pay {}; }
+  assert always ((saw east.charge(west.flag)) == ((saw east.charge(true)) and west.flag));
+}
+verify observed [depth: 4] { assume { let east = Pay {}; let west = Pay {}; }
+  assert always not (saw east.charge(west.flag)); }
+";
+    let report = verify(source, "z3");
+    assert_eq!(result(&report, "current")["kind"], "checked", "{report}");
+    let reached = result(&report, "observed");
+    assert_eq!(reached["kind"], "counterexample", "{reached}");
+    let witness = behavior(reached);
+    let calls: Vec<_> = witness["transitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            let step = &t["atomic_steps"][0];
+            (
+                step["system"].as_str().unwrap(),
+                step["command"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert!(
+        calls.contains(&("Pay[east]", "charge")) && calls.contains(&("Pay[west]", "toggle")),
+        "{calls:?}"
+    );
+    let singleton = source
+        .replace(" let west = Pay {};", "")
+        .replace("west.flag", "east.flag");
+    let single = verify(&singleton, "z3");
+    assert_eq!(result(&single, "current")["kind"], "checked", "{single}");
+    let seen = result(&single, "observed");
+    assert_eq!(seen["kind"], "counterexample", "{seen}");
+    assert_eq!(seen["replay"]["property_violated"], true);
+}
+
+#[test]
+fn a_repeated_payment_binding_cannot_select_a_replica_by_declaration_order() {
+    let definitions = "system A { command run() = {} } system B { command run() = {} }";
+    for (first, second) in [("A", "B"), ("B", "A"), ("A", "A")] {
+        let source = format!("{definitions} verify ambiguous [depth: 3] {{ assume {{ let k = {first} {{}}; let k = {second} {{}}; fair* k.run; }} assert eventually saw k.run(); }}");
+        let (report, diagnostics) = verify_with_diagnostics(&source);
+        assert!(
+            diagnostics.contains("duplicate system instance binding `k`"),
+            "{report}"
+        );
+        assert!(report["results"].as_array().unwrap().is_empty());
+    }
+}

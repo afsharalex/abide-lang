@@ -1108,6 +1108,7 @@ pub(super) fn encode_prop_expr(
         // **Stutter clarification ():** stutter steps have
         // `stutter_t{k} = true` and no fire indicator is true, so
         // `saw` is naturally silent across stutter steps.
+        IRExpr::Saw { instance: Some(_), .. } => Err("bound operation histories require the process interpreter".into()),
         IRExpr::Saw {
             system_name,
             event_name,
@@ -1759,6 +1760,7 @@ pub(super) fn normalize_verifier_choose_expr(expr: &IRExpr) -> Result<IRExpr, St
             Ok(wrap_let_expr(bindings, agg))
         }
         IRExpr::Saw {
+            instance,
             system_name,
             event_name,
             args,
@@ -1778,6 +1780,7 @@ pub(super) fn normalize_verifier_choose_expr(expr: &IRExpr) -> Result<IRExpr, St
             Ok(wrap_let_expr(
                 bindings,
                 IRExpr::Saw {
+                    instance: instance.clone(),
                     system_name: system_name.clone(),
                     event_name: event_name.clone(),
                     args: new_args,

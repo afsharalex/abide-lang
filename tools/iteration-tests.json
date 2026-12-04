@@ -1601,6 +1601,66 @@
       "binary": "abide-verify",
       "name": "verify::explicit::process::verify::tests::entity_evidence_parameters_follow_reference_then_value_order",
       "purpose": "Entity witness bindings retain reference and value formals in invocation order"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "payment_replica_fairness_and_returns_follow_the_selected_receiver",
+      "purpose": "Fair and strong fair distinguish replica admission, progress and the pending invocation on replay"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "payment_observations_record_only_the_bound_replicas_successful_completion",
+      "purpose": "A payment write precedes completion and the sibling receiver never establishes the observation"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "stateless_atomic_payment_observation_and_fairness_keep_replica_identity",
+      "purpose": "Distinguish stateless atomic instances and completed argument values even on an unchanged state"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "bound_observations_reject_invalid_receivers_and_arguments",
+      "purpose": "Reject unknown receivers, commands, wrong arity and argument types before verification"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "replica_observer_records_a_nested_atomic_charge_only_on_commit",
+      "purpose": "A successful inner charge is visible at the committing outer boundary with its actual argument"
+    },
+    {
+      "binary": "abide-ir",
+      "name": "ir::lower::tests::replica_operations_remain_distinct_in_worker_transport",
+      "purpose": "Weak and strong assumptions, step promises and returns retain each replica in serialized IR"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::tests::completed_replica_observations_survive_idle_and_exclude_other_receivers",
+      "purpose": "Replay every prefix and distinguish completed argument tuples from admissions, idle and sibling returns"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "payment_observations_compare_past_arguments_to_current_values",
+      "purpose": "Match historical payment arguments against current sibling state with a reachable witness"
+    },
+    {
+      "binary": "abide::process_verification",
+      "name": "a_repeated_payment_binding_cannot_select_a_replica_by_declaration_order",
+      "purpose": "Reject ambiguous bindings for identical or different system types in either order"
+    },
+    {
+      "binary": "abide-sema",
+      "name": "elab::resolve::assumptions::tests::duplicate_instance_bindings_are_rejected_before_resolving_event_targets",
+      "purpose": "Diagnose duplicate receivers before verification"
+    },
+    {
+      "binary": "abide-sema",
+      "name": "elab::resolve::expr::tests::bound_observation_argument_has_the_receiver_fields_type",
+      "purpose": "Reject a sibling integer field passed to a Boolean observation"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::explicit::process::verify::tests::singleton_observation_resolves_current_fields_against_its_receiver",
+      "purpose": "Check a singleton receiver field in a completion observation and reproduce its negative twin"
     }
   ]
 }

@@ -314,11 +314,13 @@ pub(super) fn qualify_query_vars_scoped(
 
         // ── Saw — recurse into Some args ────────────────────────────
         IRExpr::Saw {
+            instance,
             system_name,
             event_name,
             args,
             span,
         } => IRExpr::Saw {
+            instance: instance.clone(),
             system_name: system_name.clone(),
             event_name: event_name.clone(),
             args: args

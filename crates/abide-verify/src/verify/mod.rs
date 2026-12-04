@@ -3034,11 +3034,7 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
                     // Return claims follow invocations, which only the process
                     // route records, also when every operation is atomic.
                     if self.processes
-                        || !verify_block.returns.is_empty()
-                        || ProcessInstances::requires_private_state(
-                            self.ir,
-                            verify_block.systems.iter().map(|s| s.name.as_str()),
-                        )
+                        || ProcessInstances::needs_verify_machine(self.ir, verify_block)
                     {
                         return explicit::process::verify::check_verify_block(
                             self.ir,
@@ -3877,7 +3873,7 @@ fn check_verify_block_tiered(
     deadline: Option<Instant>,
 ) -> VerificationResult {
     // A return claim is decided on the process route only.
-    if !verify_block.returns.is_empty() {
+    if ProcessInstances::needs_verify_machine(ir, verify_block) {
         return explicit::process::verify::check_verify_block(ir, vctx, defs, verify_block, config);
     }
     let (scope, system_names, _bound, _store_ranges) = compute_verify_scope(ir, verify_block);
@@ -7086,11 +7082,13 @@ pub(super) fn strip_assert_assume(expr: &IRExpr) -> IRExpr {
             span: *span,
         },
         IRExpr::Saw {
+            instance,
             system_name,
             event_name,
             args,
             span,
         } => IRExpr::Saw {
+            instance: instance.clone(),
             system_name: system_name.clone(),
             event_name: event_name.clone(),
             args: args.iter().map(opt).collect(),
@@ -7404,11 +7402,13 @@ fn expand_expr_node(expr: &IRExpr, defs: &defenv::DefEnv) -> IRExpr {
         },
         // / — saw operator: expand defs in args.
         IRExpr::Saw {
+            instance,
             system_name,
             event_name,
             args,
             span,
         } => IRExpr::Saw {
+            instance: instance.clone(),
             system_name: system_name.clone(),
             event_name: event_name.clone(),
             args: args

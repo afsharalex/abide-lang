@@ -949,6 +949,7 @@ fn display_ir_expr(expr: &IRExpr) -> String {
         }
         // / — saw operator.
         IRExpr::Saw {
+            instance,
             system_name,
             event_name,
             args,
@@ -961,6 +962,9 @@ fn display_ir_expr(expr: &IRExpr) -> String {
                     None => "_".to_string(),
                 })
                 .collect();
+            if let Some(alias) = instance {
+                return format!("saw {alias}.{event_name}({})", args_str.join(", "));
+            }
             if args_str.is_empty() {
                 format!("saw {system_name}::{event_name}")
             } else {
@@ -2018,6 +2022,7 @@ mod tests {
         );
         assert_eq!(
             display_ir_expr(&IRExpr::Saw {
+                instance: None,
                 system_name: "Commerce".to_owned(),
                 event_name: "ship".to_owned(),
                 args: vec![Some(Box::new(var("order"))), None],

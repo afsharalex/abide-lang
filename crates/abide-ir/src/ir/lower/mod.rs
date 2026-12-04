@@ -1449,6 +1449,7 @@ fn lower_verify(
             .returns
             .iter()
             .map(|event| super::types::IRCommandRef {
+                instance: event.instance.clone(),
                 system: event.system.clone(),
                 command: event.command.clone(),
             })

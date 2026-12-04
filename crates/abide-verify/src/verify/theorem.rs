@@ -2212,6 +2212,7 @@ mod tests {
             span: None,
         });
         assert_needs(IRExpr::Saw {
+            instance: None,
             system_name: "Orders".to_owned(),
             event_name: "submit".to_owned(),
             args: vec![None, Some(Box::new(choose.clone()))],

@@ -1093,11 +1093,13 @@ fn rewrite_self_field_refs_inner(
             }
         }
         IRExpr::Saw {
+            instance,
             system_name,
             event_name,
             args,
             span,
         } => IRExpr::Saw {
+            instance,
             system_name,
             event_name,
             args: args
@@ -1914,11 +1916,13 @@ fn substitute_var_inner(
         } => subst_aggregate(kind, var, domain, *body, in_filter, subst),
         // / — saw operator: substitute into non-wildcard args.
         IRExpr::Saw {
+            instance,
             system_name,
             event_name,
             args,
             span,
         } => IRExpr::Saw {
+            instance,
             system_name,
             event_name,
             args: args
@@ -3279,6 +3283,7 @@ mod tests {
                     span: None,
                 },
                 IRExpr::Saw {
+                    instance: None,
                     system_name: "Audit".to_owned(),
                     event_name: "seen".to_owned(),
                     args: vec![Some(Box::new(target.clone())), None],

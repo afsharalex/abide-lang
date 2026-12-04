@@ -1321,7 +1321,7 @@ pub enum ExprKind {
     /// True at step n iff E::f was fired with matching args at some step ≤ n.
     /// First field: scoped event path segments (e.g., `["Shop", "charge"]`).
     /// Second field: argument expressions (wildcard or value match).
-    Saw(Vec<String>, Vec<SawArg>),
+    Saw(EventPath, Vec<SawArg>),
     AssertExpr(Box<Expr>),
     AssumeExpr(Box<Expr>),
     /// Quantifiers: `all x: T | body` or `all x: T in coll | body`

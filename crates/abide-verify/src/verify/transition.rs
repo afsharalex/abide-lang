@@ -157,6 +157,7 @@ impl TransitionAssumptions {
                 .weak_fair_event_keys
                 .iter()
                 .map(|(system, command)| IRCommandRef {
+                    instance: None,
                     system: system.clone(),
                     command: command.clone(),
                 })
@@ -165,6 +166,7 @@ impl TransitionAssumptions {
                 .strong_fair_event_keys
                 .iter()
                 .map(|(system, command)| IRCommandRef {
+                    instance: None,
                     system: system.clone(),
                     command: command.clone(),
                 })
@@ -173,6 +175,7 @@ impl TransitionAssumptions {
                 .per_tuple_fair_event_keys
                 .iter()
                 .map(|(system, command)| IRCommandRef {
+                    instance: None,
                     system: system.clone(),
                     command: command.clone(),
                 })
@@ -1830,19 +1833,23 @@ verify check {{ assume {{ let s = Signal {{}}; stutter; }} assert {claim}; }}"
             stutter_provenance: IRStutterProvenance::ExplicitNoStutter,
             weak_fair: vec![
                 IRCommandRef {
+                    instance: None,
                     system: "Sys".to_owned(),
                     command: "step".to_owned(),
                 },
                 IRCommandRef {
+                    instance: None,
                     system: "Sys".to_owned(),
                     command: "other".to_owned(),
                 },
             ],
             strong_fair: vec![IRCommandRef {
+                instance: None,
                 system: "Sys".to_owned(),
                 command: "step".to_owned(),
             }],
             per_tuple: vec![IRCommandRef {
+                instance: None,
                 system: "Sys".to_owned(),
                 command: "other".to_owned(),
             }],

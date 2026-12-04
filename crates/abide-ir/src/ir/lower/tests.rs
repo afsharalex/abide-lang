@@ -2087,3 +2087,19 @@ fn repeated_system_bindings_retain_the_receiver_of_each_scene_event_and_verify_r
     assert_eq!(verify["systems"][0]["instance"], "east");
     assert_eq!(verify["systems"][1]["instance"], "west");
 }
+
+#[test]
+fn replica_operations_remain_distinct_in_worker_transport() {
+    let ast = abide_syntax::parse::parse_string("system Pay { command run() {} } verify v [depth: 4] { assume { let east = Pay {}; let west = Pay {}; fair* east.run; strong fair* west.run; } assert returns east.run; }").unwrap();
+    let (typed, errors) =
+        abide_sema::elab::elaborate_env_for_verification(abide_sema::elab::collect::collect(&ast));
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, errors) = super::lower_for_verification(&typed);
+    assert!(!errors.has_errors(), "{errors:?}");
+    let encoded = serde_json::to_value(&ir.verifies[0]).unwrap();
+    let assumptions = &encoded["assumption_set"];
+    assert_eq!(assumptions["weak_fair"][0]["instance"], "east", "{encoded}");
+    assert_eq!(assumptions["strong_fair"][0]["instance"], "west");
+    assert_eq!(assumptions["process_fair"].as_array().unwrap().len(), 2);
+    assert_eq!(encoded["returns"][0]["instance"], "east");
+}

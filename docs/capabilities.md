@@ -639,8 +639,31 @@ can reproduce the trace by constructing `ProcessInstances` from the reported
 scene or verification block and replaying its schedule on the scoped IR.
 Checks that bind multiple instances of a system with flat fields also use
 this interpreter when all bodies are atomic.
-Fairness, return claims and operation observations that identify a replicated
-system only by its type are unsupported on this route.
+A verification block can name the same receiver in its fairness assumption,
+completion observation and return claim.
+
+```abide
+verify east_finishes [depth: 5] {
+    assume { let east = Payments {}; let west = Payments {}; stutter; fair* east.pay; }
+    assert returns east.pay;
+}
+```
+
+The fairness assumption covers eligible starts on `east` and enabled steps of
+each live `east.pay` invocation. West can still starve. Replacing the claim
+with `assert returns west.pay;` checks that different obligation under the
+same assumptions. With several payment replicas, `Payments::pay` has no
+unique target for fairness or returns. Name the receiver explicitly.
+
+In a verification assertion, `saw east.pay()` becomes true at a successful
+completion on east and stays true through later steps and stuttering.
+Admission, a write setting `paid`, and a successful return on west leave the
+observation false until east completes. An atomic operation completes on its
+single committed transition. `saw east.pay(_)` matches any admitted argument
+of a one-parameter call that completed. `saw east.pay(true)` matches the
+recorded argument. Argument expressions are evaluated where the assertion
+is checked. The existing `saw Extern::command(...)` observes an external
+boundary on the supported external-call routes.
 
 Every reported counterexample and scene witness is replayed through the
 supplied-schedule executor before it is reported (`replay.engine` is

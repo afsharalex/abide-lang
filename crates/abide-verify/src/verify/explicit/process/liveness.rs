@@ -389,6 +389,19 @@ pub(crate) fn check_process_liveness(
         .iter()
         .map(|m| m.obligations.iter().map(|(_, expr)| expr.clone()).collect())
         .collect();
+    let mut state = state;
+    state
+        .completions
+        .register(
+            &model,
+            scope
+                .properties
+                .iter()
+                .chain(&triggers)
+                .chain(&responses)
+                .chain(obligations.iter().flatten()),
+        )
+        .map_err(|reason| DecisionError::from(reason).into_execution(None, None))?;
     let monitors = Monitors {
         properties: StateProperties::new(&model, scope.properties),
         triggers: StateProperties::new(&model, &triggers),

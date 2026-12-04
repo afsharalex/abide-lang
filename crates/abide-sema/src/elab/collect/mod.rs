@@ -630,11 +630,25 @@ fn collect_verify(env: &mut Env, vd: &ast::VerifyDecl) {
                     lo: sd.lo,
                     hi: sd.hi,
                 }),
-                ast::AssumeItem::Let(ld) => let_bindings.push(ELetBinding {
-                    name: ld.name.clone(),
-                    system_type: ld.system_type.clone(),
-                    store_bindings: ld.fields.clone(),
-                }),
+                ast::AssumeItem::Let(ld) => {
+                    if let_bindings
+                        .iter()
+                        .any(|binding: &ELetBinding| binding.name == ld.name)
+                    {
+                        env.errors.push(ElabError::with_span(
+                            ErrorKind::DuplicateDecl,
+                            format!("duplicate system instance binding `{}`", ld.name),
+                            name.clone(),
+                            ld.span,
+                        ));
+                    } else {
+                        let_bindings.push(ELetBinding {
+                            name: ld.name.clone(),
+                            system_type: ld.system_type.clone(),
+                            store_bindings: ld.fields.clone(),
+                        });
+                    }
+                }
                 ast::AssumeItem::Activate(ad) => activations.push(EActivation {
                     instances: ad.instances.clone(),
                     store_name: ad.store_name.clone(),
@@ -2009,7 +2023,7 @@ extern StripeGateway implements PaymentProcessor {
                 "Saw",
                 EExpr::Saw(
                     bool_ty(),
-                    "S".to_owned(),
+                    crate::elab::types::ObservationOwner::External("S".to_owned()),
                     "event".to_owned(),
                     vec![Some(Box::new(var("x"))), None],
                     None,

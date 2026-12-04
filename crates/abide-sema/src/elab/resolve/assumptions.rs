@@ -30,7 +30,7 @@ pub(super) fn resolve_assumption_sets(env: &mut Env) {
     // Snapshot the system → executable action index. The inner map is action-name →
     // `is_parameterized`. The flag is used to populate `per_tuple` per
     // parameterized fair actions default to per-tuple fairness.
-    let system_events: HashMap<String, HashMap<String, bool>> = env
+    let mut system_events: HashMap<String, HashMap<String, bool>> = env
         .systems
         .iter()
         .map(|(sys_name, sys)| {
@@ -42,6 +42,14 @@ pub(super) fn resolve_assumption_sets(env: &mut Env) {
             (sys_name.clone(), actions)
         })
         .collect();
+
+    // Imported names keep their lexical keys for qualified paths; bound
+    // receivers of the same declaration share its canonical type identity.
+    for (key, system) in &env.systems {
+        if key != &system.name && !system_events.contains_key(&system.name) {
+            system_events.insert(system.name.clone(), system_events[key].clone());
+        }
+    }
 
     // Lemma fallback scope, computed once outside the mutable lemma
     // iteration. Lemmas have no `for SystemList` header, so they
@@ -91,7 +99,6 @@ pub(super) fn resolve_assumption_sets(env: &mut Env) {
 
     let all_systems: Vec<String> = env.systems.keys().cloned().collect();
     for verify in &mut env.verifies {
-        resolve_return_claims(verify, &all_systems, &system_events, &mut new_errors);
         // derive scope from let bindings.
         let scope: Vec<String> = verify
             .let_bindings
@@ -102,8 +109,23 @@ pub(super) fn resolve_assumption_sets(env: &mut Env) {
         let lb_map: HashMap<String, String> = verify
             .let_bindings
             .iter()
-            .map(|lb| (lb.name.clone(), lb.system_type.clone()))
+            .map(|lb| {
+                (
+                    lb.name.clone(),
+                    env.aliases
+                        .get(&lb.system_type)
+                        .unwrap_or(&lb.system_type)
+                        .clone(),
+                )
+            })
             .collect();
+        resolve_return_claims(
+            verify,
+            &all_systems,
+            &system_events,
+            &lb_map,
+            &mut new_errors,
+        );
         populate_assumption_set(
             &mut verify.assumption_set,
             verify.assume_block.as_ref(),
@@ -199,6 +221,11 @@ pub(super) fn resolve_assumption_sets(env: &mut Env) {
     };
     for verify in &mut env.verifies {
         canonicalize(&mut verify.assumption_set);
+        for target in &mut verify.returns {
+            if let Some(system) = env.aliases.get(&target.system) {
+                target.system.clone_from(system);
+            }
+        }
     }
     for theorem in &mut env.theorems {
         canonicalize(&mut theorem.assumption_set);
@@ -273,9 +300,9 @@ fn resolve_return_claims(
     verify: &mut crate::elab::types::EVerify,
     systems: &[String],
     system_events: &HashMap<String, HashMap<String, bool>>,
+    instances: &HashMap<String, String>,
     errors: &mut Vec<ElabError>,
 ) {
-    use crate::elab::types::EventRef;
     if verify.return_claims.is_empty() {
         return;
     }
@@ -289,24 +316,19 @@ fn resolve_return_claims(
         ));
         return;
     }
-    let instances: HashMap<&str, &str> = verify
-        .let_bindings
-        .iter()
-        .map(|lb| (lb.name.as_str(), lb.system_type.as_str()))
-        .collect();
     for claim in &verify.return_claims {
         let resolved = match claim.path.segments.as_slice() {
             [_, operation] => super::path_owner(
                 &claim.path,
                 |name| systems.iter().any(|s| s == name),
-                |name| instances.get(name).map(|system| (*system).to_owned()),
+                |name| instances.get(name).cloned(),
             )
             .filter(|system| {
                 system_events
                     .get(system)
                     .is_some_and(|events| events.contains_key(operation))
             })
-            .map(|system| EventRef::new(system, operation.clone())),
+            .map(|system| super::bound_event_ref(&claim.path, system, operation, instances)),
             _ => None,
         };
         match resolved {
@@ -918,6 +940,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn duplicate_instance_bindings_are_rejected_before_resolving_event_targets() {
+        let program = abide_syntax::parse::parse_string("system A { command run() = {} } system B { command run() = {} } verify v { assume { let k = A {}; let k = B {}; fair k.run; } assert returns k.run; }").unwrap();
+        let (_, errors) = crate::elab::elaborate(&program);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("duplicate system instance binding `k`")),
+            "{errors:?}"
+        );
+    }
+
     fn verify_with_assume(block: AssumeBlock) -> EVerify {
         EVerify {
             name: "v".to_owned(),
@@ -973,7 +1007,13 @@ mod tests {
                 span: span(1),
             }];
             let mut errors = Vec::new();
-            resolve_return_claims(&mut verify, &systems, &system_events, &mut errors);
+            resolve_return_claims(
+                &mut verify,
+                &systems,
+                &system_events,
+                &HashMap::from([("Worker".into(), "Fast".into())]),
+                &mut errors,
+            );
             assert!(errors.is_empty(), "{errors:?}");
             verify.returns
         };

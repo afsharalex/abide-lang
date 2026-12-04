@@ -612,6 +612,7 @@ mod tests {
                 span: None,
             },
             IRExpr::Saw {
+                instance: None,
                 system_name: "System".to_owned(),
                 event_name: "event".to_owned(),
                 args: Vec::new(),

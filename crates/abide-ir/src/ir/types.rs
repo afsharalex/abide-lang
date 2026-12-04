@@ -600,6 +600,8 @@ pub enum IRExpr {
     /// True at step n iff the event fired with matching args at some step ≤ n.
     /// Each arg is Some(expr) for value match or None for wildcard.
     Saw {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instance: Option<String>,
         system_name: std::string::String,
         event_name: std::string::String,
         args: Vec<Option<Box<IRExpr>>>,
@@ -1625,6 +1627,8 @@ pub struct IRVerifySystem {
 /// assumption sets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IRCommandRef {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
     pub system: std::string::String,
     pub command: std::string::String,
 }
@@ -1633,6 +1637,8 @@ pub struct IRCommandRef {
 /// operation; its start component is in `weak_fair`/`strong_fair`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IRProcessFairness {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
     pub system: std::string::String,
     pub command: std::string::String,
     pub target: abide_core::operation::FairTarget,
@@ -1692,6 +1698,7 @@ impl IRAssumptionSet {
     /// trivially serializable while preserving canonical order.
     pub fn from_elab(set: &crate::elab::types::AssumptionSet) -> Self {
         let to_ref = |e: &crate::elab::types::EventRef| IRCommandRef {
+            instance: e.instance.clone(),
             system: e.system.clone(),
             command: e.command.clone(),
         };
@@ -1714,6 +1721,7 @@ impl IRAssumptionSet {
                 .process_fair
                 .iter()
                 .map(|fair| IRProcessFairness {
+                    instance: fair.event.instance.clone(),
                     system: fair.event.system.clone(),
                     command: fair.event.command.clone(),
                     target: fair.target,

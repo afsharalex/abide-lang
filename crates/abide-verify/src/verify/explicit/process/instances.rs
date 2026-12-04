@@ -4,6 +4,10 @@
 use super::*;
 use crate::ir::types::{IRScene, IRVerify};
 
+pub(super) fn replica_owner(system: &str, instance: &str) -> String {
+    format!("{system}[{instance}]")
+}
+
 #[derive(Default)]
 pub struct ProcessInstances {
     // Only replicated types need alternate machine owners; singleton owners
@@ -32,6 +36,41 @@ impl ProcessInstances {
         false
     }
 
+    /// Operation identity is observable even on stateless replicas.
+    pub(crate) fn needs_verify_machine(ir: &IRProgram, block: &IRVerify) -> bool {
+        fn observes_bound(expr: &IRExpr) -> bool {
+            if matches!(
+                expr,
+                IRExpr::Saw {
+                    instance: Some(_),
+                    ..
+                }
+            ) {
+                return true;
+            }
+            let mut found = false;
+            expr.for_each_child(&mut |child| found |= observes_bound(child));
+            found
+        }
+        if !block.returns.is_empty() || block.asserts.iter().any(observes_bound) {
+            return true;
+        }
+        let mut seen = HashSet::new();
+        block.systems.iter().any(|s| {
+            !seen.insert(&s.name)
+                && (block
+                    .assumption_set
+                    .weak_fair
+                    .iter()
+                    .chain(&block.assumption_set.strong_fair)
+                    .any(|target| target.system == s.name)
+                    || ir
+                        .systems
+                        .iter()
+                        .any(|owner| owner.name == s.name && !owner.fields.is_empty()))
+        })
+    }
+
     fn from_bindings<'a>(
         bindings: impl Iterator<Item = (&'a str, Option<&'a str>)>,
     ) -> Result<Self, String> {
@@ -48,7 +87,7 @@ impl ProcessInstances {
                         format!("missing process instance binding for replicated system {ty}")
                     })?;
                     if names
-                        .insert(alias.to_owned(), format!("{ty}[{alias}]"))
+                        .insert(alias.to_owned(), replica_owner(ty, alias))
                         .is_some()
                     {
                         return Err(format!(

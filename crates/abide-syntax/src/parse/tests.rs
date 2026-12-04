@@ -557,7 +557,10 @@ fn aggregate_variants_parse_to_distinct_ast_kinds() {
 fn saw_expr_accepts_wildcard_arguments() {
     match parse_expr_full("saw Store::reserve(_, order_id)").kind {
         ExprKind::Saw(path, args) => {
-            assert_eq!(path, vec!["Store".to_owned(), "reserve".to_owned()]);
+            assert_eq!(
+                path.segments,
+                vec!["Store".to_owned(), "reserve".to_owned()]
+            );
             assert_eq!(args.len(), 2);
             assert!(matches!(args[0], SawArg::Wild(_)));
             assert!(matches!(args[1], SawArg::Expr(_)));
