@@ -55,10 +55,24 @@ select the owner of a bare constructor such as `@Done`. An explicit owner
 such as `@TicketStatus::Done` must agree with the declared type.
 Binding a command result requires its explicit return expression; a final bare
 call does not implicitly forward a result. Existing limits on repeated external
-calls in one atomic step still apply. A cross-call `let` or outcome `match`
-inside a `choose`/`for` body remains explicitly unsupported; binding a result
+calls in one atomic step still apply. A nested `let` that calls a command and then matches its returned outcome
+has an unsupported encoding path. Mixed update bodies can bind an integer
+returned by a call and use it in later receiver updates. Binding a result
 before the nested block and using it inside is covered by the
 [imported command-result controls](../crates/abide/tests/module_declaration_scope.rs).
+In a scene, calling a program proc observes admission. Its component commands
+can run in later steps. A partial map read in a scene assertion reports the
+lookup and observed state when the solver finds that its key can be absent.
+In a verify block, an explicit pool bound on one proc leaves other procs of the
+selected program schedulable. To model a single command in isolation, give the
+other proc pools an upper bound of zero.
+
+Atomic command bodies can call entity actions in either arm of a statement
+`if`. Calls see earlier effects in the selected arm. A nested selection can
+read one entity while writing another, including when both have the same type.
+The [Git regression scenes](../crates/abide/tests/state_expression_soundness.rs)
+check the executed arm, an unreachable sibling fault and unchanged reader state.
+
 Parameterized proc and reused-proc pool-bound controls cover the tested cases,
 not every combination of types and workflow features.
 

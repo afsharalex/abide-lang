@@ -1,5 +1,6 @@
 //! System and program collection — systems, commands, actions, queries, procs.
 
+use abide_core::operation::OperationBodyKind;
 use std::collections::HashSet;
 
 use super::entity::{
@@ -525,9 +526,7 @@ pub(super) fn collect_command(c: &ast::CommandDecl) -> ECommand {
         body_kind: c
             .body
             .as_ref()
-            .map_or(abide_core::operation::OperationBodyKind::Atomic, |b| {
-                b.body_kind
-            }),
+            .map_or(OperationBodyKind::Atomic, |b| b.body_kind),
         preconditions: c
             .contracts
             .iter()
@@ -590,7 +589,7 @@ pub(super) fn collect_system_action(s: &ast::SystemActionDecl) -> ESystemAction 
             _ => None,
         })
         .collect();
-    let body = collect_event_items(&s.items);
+    let body = collect_event_items(&s.items, s.body_kind);
     ESystemAction {
         body_kind: s.body_kind,
         preconditions,
@@ -634,7 +633,7 @@ pub(super) fn collect_action_from_command(c: &ast::CommandDecl) -> ESystemAction
             _ => None,
         })
         .collect();
-    let body_items = collect_event_items(&body.items);
+    let body_items = collect_event_items(&body.items, body.body_kind);
     ESystemAction {
         body_kind: body.body_kind,
         preconditions,
@@ -648,8 +647,96 @@ pub(super) fn collect_action_from_command(c: &ast::CommandDecl) -> ESystemAction
     }
 }
 
-pub(super) fn collect_event_items(items: &[ast::EventItem]) -> Vec<EEventAction> {
-    items.iter().map(collect_event_item).collect()
+fn collect_event_items(items: &[ast::EventItem], kind: OperationBodyKind) -> Vec<EEventAction> {
+    let mut out = Vec::new();
+    for item in items {
+        collect_event_item(item, kind, &mut out);
+    }
+    out
+}
+
+fn collect_atomic_arm(body: &ast::Expr) -> Vec<EEventAction> {
+    let statements = match &body.kind {
+        ast::ExprKind::Block(items) => items.as_slice(),
+        _ => std::slice::from_ref(body),
+    };
+    let mut ops = Vec::new();
+    for statement in statements {
+        // A semicolon-terminated expression block has a trailing unit value.
+        if !matches!(&statement.kind, ast::ExprKind::TupleLit(values) if values.is_empty()) {
+            collect_statement(statement, OperationBodyKind::Atomic, &mut ops);
+        }
+    }
+    ops
+}
+
+// A statement arm that invokes an operation needs an action list. Bind the
+// condition once so a write inside the selected arm cannot change the choice.
+fn conditional_actions(expr: &ast::Expr) -> Option<[EEventAction; 2]> {
+    use crate::elab::types::{BuiltinTy, EPattern, UnOp};
+    let ast::ExprKind::IfElse {
+        cond,
+        then_body,
+        else_body,
+    } = &expr.kind
+    else {
+        return None;
+    };
+    let yes = collect_atomic_arm(then_body);
+    let no = match else_body.as_deref() {
+        Some(body) => collect_atomic_arm(body),
+        // With no else, the false branch performs no operations.
+        None => Vec::new(),
+    };
+    if yes
+        .iter()
+        .chain(&no)
+        .all(|op| matches!(op, EEventAction::Expr(_)))
+    {
+        return None;
+    }
+    let name = format!("$branch_at_{}", expr.span.start);
+    let span = Some(cond.span);
+    let boolean = Ty::Builtin(BuiltinTy::Bool);
+    let guard = EExpr::Var(boolean.clone(), name.clone(), span);
+    let binding = EExpr::Let(
+        vec![(name.clone(), Some(boolean.clone()), collect_expr(cond))],
+        Box::new(EExpr::TupleLit(Ty::Tuple(Vec::new()), Vec::new(), span)),
+        span,
+    );
+    let opposite = EExpr::UnOp(boolean, UnOp::Not, Box::new(guard.clone()), span);
+    Some([
+        EEventAction::Expr(binding),
+        EEventAction::Match(
+            EMatchScrutinee::Var(name),
+            vec![
+                EMatchArm {
+                    pattern: EPattern::Wild,
+                    guard: Some(guard),
+                    body: yes,
+                },
+                EMatchArm {
+                    pattern: EPattern::Wild,
+                    guard: Some(opposite),
+                    body: no,
+                },
+            ],
+        ),
+    ])
+}
+
+fn collect_statement(expr: &ast::Expr, kind: OperationBodyKind, out: &mut Vec<EEventAction>) {
+    if kind == OperationBodyKind::Atomic {
+        if let Some(actions) = conditional_actions(expr) {
+            out.extend(actions);
+            return;
+        }
+    }
+    let mut value = collect_expr(expr);
+    if let EExpr::VarDecl(_, _, _, rest, _) = &mut value {
+        **rest = EExpr::TupleLit(Ty::Tuple(Vec::new()), Vec::new(), Some(expr.span));
+    }
+    out.push(classify_expr(&value));
 }
 
 pub(super) fn collect_proc(p: &ast::ProcDecl) -> EProc {
@@ -748,18 +835,18 @@ pub(super) fn collect_query_sig(q: &ast::QuerySigDecl) -> EQuerySig {
     }
 }
 
-pub(super) fn collect_event_item(item: &ast::EventItem) -> EEventAction {
-    match item {
+fn collect_event_item(item: &ast::EventItem, kind: OperationBodyKind, out: &mut Vec<EEventAction>) {
+    let action = match item {
         ast::EventItem::Choose(cb) => EEventAction::Choose(
             cb.var.clone(),
             Ty::Named(cb.ty.clone()),
             collect_expr(&cb.condition),
-            cb.body.iter().map(collect_event_item).collect(),
+            collect_event_items(&cb.body, kind),
         ),
         ast::EventItem::For(fb) => EEventAction::ForAll(
             fb.var.clone(),
             Ty::Named(fb.ty.clone()),
-            fb.body.iter().map(collect_event_item).collect(),
+            collect_event_items(&fb.body, kind),
         ),
         ast::EventItem::Create(cb) => EEventAction::Create(
             cb.ty.clone(),
@@ -777,19 +864,15 @@ pub(super) fn collect_event_item(item: &ast::EventItem) -> EEventAction {
         ),
         ast::EventItem::Match(mb) => EEventAction::Match(
             collect_match_scrutinee(&mb.scrutinee),
-            mb.arms.iter().map(collect_match_arm).collect(),
+            mb.arms
+                .iter()
+                .map(|arm| collect_match_arm(arm, kind))
+                .collect(),
         ),
-        ast::EventItem::Expr(e) => {
-            let mut expr = collect_expr(e);
-            if let EExpr::VarDecl(_, _, _, rest, _) = &mut expr {
-                // Operational sequencing belongs to the action list. A local
-                // declaration has no expression continuation or admission.
-                **rest = EExpr::TupleLit(Ty::Tuple(Vec::new()), Vec::new(), Some(e.span));
-            }
-            classify_expr(&expr)
-        }
+        ast::EventItem::Expr(expr) => return collect_statement(expr, kind, out),
         ast::EventItem::Error(_) => EEventAction::Expr(EExpr::Todo(None)),
-    }
+    };
+    out.push(action);
 }
 
 fn collect_match_scrutinee(scrutinee: &ast::EventMatchScrutinee) -> EMatchScrutinee {
@@ -808,11 +891,11 @@ fn collect_match_scrutinee(scrutinee: &ast::EventMatchScrutinee) -> EMatchScruti
     }
 }
 
-fn collect_match_arm(arm: &ast::EventMatchArm) -> EMatchArm {
+fn collect_match_arm(arm: &ast::EventMatchArm, kind: OperationBodyKind) -> EMatchArm {
     EMatchArm {
         pattern: collect_pattern(&arm.pattern),
         guard: arm.guard.as_deref().map(collect_expr),
-        body: collect_event_items(&arm.items),
+        body: collect_event_items(&arm.items, kind),
     }
 }
 

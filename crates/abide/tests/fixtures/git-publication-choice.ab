@@ -1,0 +1,23 @@
+entity Ref {
+    tip: int = 0;
+    action write(n: int) requires n > 0 = { tip' = n; }
+}
+system Publish(refs: Store<Ref>) {
+    command publish(accept: bool) = {
+        choose r: Ref where true {
+            if accept { r.write(1); r.write(2); } else { r.write(3); }
+        }
+    }
+}
+scene accepted {
+    given { store refs: Ref[1]; let p = Publish { refs: refs }; let r = one Ref in refs; }
+    when { p.publish(true); } then { assert r.tip == 2; }
+}
+scene rejected {
+    given { store refs: Ref[1]; let p = Publish { refs: refs }; let r = one Ref in refs; }
+    when { p.publish(false); } then { assert r.tip == 3; }
+}
+scene skipped_tail {
+    given { store refs: Ref[1]; let p = Publish { refs: refs }; let r = one Ref in refs; }
+    when { p.publish(true); } then { assert r.tip == 1; }
+}

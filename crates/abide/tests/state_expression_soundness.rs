@@ -661,6 +661,18 @@ fn detached_checkout_preserves_the_oid_in_its_variant_payload() {
 }
 
 #[test]
+fn git_conditional_publication_executes_only_the_selected_actions_in_order() {
+    check_verdicts(
+        include_str!("fixtures/git-publication-choice.ab"),
+        &[
+            ("accepted", "scene_pass"),
+            ("rejected", "scene_pass"),
+            ("skipped_tail", "scene_fail"),
+        ],
+    );
+}
+
+#[test]
 fn a_git_proc_entry_reports_the_missing_ref_and_the_observation_step() {
     for solver in ["z3", "cvc5"] {
         let report = verify(include_str!("fixtures/git-proc-map.ab"), solver);
@@ -685,6 +697,25 @@ fn a_git_proc_entry_reports_the_missing_ref_and_the_observation_step() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn skipped_publication_arm_cannot_fault_its_sibling() {
+    let source =
+        include_str!("fixtures/git-publication-choice.ab").replace("r.write(3);", "r.write(0);");
+    for solver in ["z3", "cvc5"] {
+        let report = verify(&source, solver);
+        assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+        let rows = report["results"].as_array().unwrap();
+        let row = |name: &str| rows.iter().find(|r| r["name"] == name).unwrap();
+        assert_eq!(row("accepted")["kind"], "scene_pass");
+        assert_eq!(row("rejected")["kind"], "scene_unknown");
+        assert!(row("rejected")["reason"]
+            .as_str()
+            .unwrap()
+            .contains("operation precondition failed: Ref::write"));
+        assert_eq!(row("skipped_tail")["kind"], "scene_fail");
     }
 }
 

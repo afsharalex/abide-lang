@@ -1869,6 +1869,16 @@
     },
     {
       "binary": "abide::state_expression_soundness",
+      "name": "git_conditional_publication_executes_only_the_selected_actions_in_order",
+      "purpose": "Check both publication arms and reject an intermediate tip as a final value"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "skipped_publication_arm_cannot_fault_its_sibling",
+      "purpose": "Report a failing publication precondition only on its executable arm"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
       "name": "a_git_proc_entry_reports_the_missing_ref_and_the_observation_step",
       "purpose": "Distinguish a partial lookup after workflow admission from publication"
     },
