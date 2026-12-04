@@ -1635,6 +1635,13 @@ fn check_reference_capacity(
     value: &ExplicitValue,
 ) -> Result<(), DecisionError> {
     match value {
+        ExplicitValue::Set(values) => values
+            .iter()
+            .try_for_each(|v| check_reference_capacity(model, v)),
+        ExplicitValue::Map(entries) => entries.iter().try_for_each(|(k, v)| {
+            check_reference_capacity(model, k)?;
+            check_reference_capacity(model, v)
+        }),
         ExplicitValue::SlotRef(slot) => {
             let modeled = model
                 .entity_indices
@@ -2516,6 +2523,7 @@ fn process_model_with_store_capacities<'a>(
         initial_constraints: vec![],
         initial_slot_locals: HashMap::new(),
         store_ranges: HashMap::new(),
+        callee_store_ranges: HashMap::new(),
         stutter: false,
         weak_fair: vec![],
         strong_fair: vec![],

@@ -780,3 +780,90 @@ fn unrelated_system_state_does_not_block_scoped_process_scenes() {
             .contains("precondition failed: Callee::allowed"));
     }
 }
+
+#[test]
+fn workflow_witness_preserves_the_repository_ref_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("ref-name.ab");
+    let source = include_str!("fixtures/workflow-receiver.ab").replace(
+        "entity Item {",
+        "entity Item { ref_name: string = \"refs/heads/main\";",
+    );
+    std::fs::write(&file, source).unwrap();
+    for solver in ["z3", "cvc5"] {
+        let report = verify_report(&file, solver);
+        let rows = report["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            assert_eq!(row["kind"], "counterexample", "{solver}: {row}");
+            assert_eq!(row["replay"]["checked"], true, "{solver}: {row}");
+            assert_eq!(row["replay"]["property_violated"], true, "{solver}: {row}");
+            assert_eq!(row["replay"]["steps"], 3);
+        }
+    }
+}
+
+#[test]
+fn repository_workflow_replays_empty_commit_with_concrete_inputs() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../abide-verify/tests/fixtures/adversarial/git_workflow_replay.ab");
+    for solver in ["z3", "cvc5"] {
+        let report = verify_report(&file, solver);
+        let row = &report["results"][0];
+        assert_eq!(row["kind"], "counterexample", "{row}");
+        assert_eq!(row["replay"]["steps"], 2, "{row}");
+        assert_eq!(
+            row["replay"]["checked"], true,
+            "{solver}: {}",
+            row["replay"]
+        );
+        assert_eq!(row["replay"]["property_violated"], true);
+        let behavior = &row["evidence"]["payload"]["payload"]["payload"]["payload"]["behavior"];
+        let mut phases = Vec::new();
+        for state in behavior["states"].as_array().unwrap() {
+            let slots = state["entity_slots"].as_array().unwrap();
+            let case = slots
+                .iter()
+                .find(|slot| slot["slot_ref"]["entity"] == "Case")
+                .unwrap();
+            assert_eq!(case["state"]["active"], true);
+            phases.push(
+                case["state"]["fields"]["phase"]["value"]["variant"]
+                    .as_str()
+                    .unwrap(),
+            );
+        }
+        assert_eq!(phases, ["Fresh", "Fresh", "Empty"]);
+        let steps = behavior["transitions"].as_array().unwrap();
+        assert_eq!(steps[0]["atomic_steps"][0]["command"], "commit");
+        assert_eq!(
+            steps[1]["atomic_steps"][0]["command"],
+            "__abide_proc_commit__node__prepare"
+        );
+    }
+}
+
+#[test]
+fn repository_witness_never_decodes_populated_collections_as_empty() {
+    let source =
+        include_str!("../../abide-verify/tests/fixtures/adversarial/git_workflow_replay.ab")
+            .replace("refs: Map()", "refs: Map(\"unrelated\", \"tip\")")
+            .replace("= Set();", "= Set(\"topic\");");
+    for solver in ["z3", "cvc5"] {
+        let report = verify_source_report(&source, solver);
+        let result = &report["results"][0];
+        assert_eq!(result["kind"], "counterexample");
+        let slots = result["evidence"]["payload"]["payload"]["payload"]["payload"]["behavior"]
+            ["states"][0]["entity_slots"]
+            .as_array()
+            .unwrap();
+        let fields = &slots
+            .iter()
+            .find(|s| s["slot_ref"]["entity"] == "Case")
+            .unwrap()["state"]["fields"];
+        for array in [&fields["data"]["value"]["refs"], &fields["output"]] {
+            assert_eq!(array["kind"], "opaque", "{array}");
+        }
+        assert_eq!(result["replay"]["checked"], false);
+    }
+}

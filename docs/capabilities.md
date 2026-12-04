@@ -89,6 +89,17 @@ steps are rejected. This extends supplied-trace replay, not automatic explicit
 state-space exploration. Other replay restrictions still apply; inspect
 `replay.checked` and `replay.error` for each result.
 
+For a supplied workflow counterexample, replay evaluates the recorded commands and
+their callees against the original initial constraints, store capacities, active
+slot fields and safety assertion. It can resolve closed data initializers such
+as a function that constructs a repository. It checks string arguments and
+payload constructors, preserves literal strings and assigns distinct concrete
+strings to fresh solver atoms. An empty map or set is materialized when the
+producing model confirms equality with the empty collection. Other symbolic
+array values remain opaque. The replay result reports whether the trace executed
+and, separately, whether that execution violated the assertion.
+[Repository workflow regression](../crates/abide-verify/tests/fixtures/adversarial/git_workflow_replay.ab)
+
 [QA reporting regressions](../crates/abide/tests/qa_reporting.rs) require valid
 JSON for quoted contracts and distinguish declared entity/system invariants from
 action enabledness guards. `ask invariants` lists declarations; it does not prove them.

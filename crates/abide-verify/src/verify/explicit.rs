@@ -5,7 +5,7 @@
 pub mod process;
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
 use abide_witness::{
@@ -41,6 +41,8 @@ enum ExplicitValue {
         variant: String,
         fields: Vec<(String, ExplicitValue)>,
     },
+    Set(BTreeSet<ExplicitValue>),
+    Map(BTreeMap<ExplicitValue, ExplicitValue>),
     Record(BTreeMap<String, ExplicitValue>),
     Tuple(Vec<ExplicitValue>),
     Seq(Vec<ExplicitValue>),
@@ -52,6 +54,10 @@ impl ExplicitValue {
     fn has_abstract_integer(&self) -> bool {
         match self {
             Self::IntDomain(_) => true,
+            Self::Set(values) => values.iter().any(Self::has_abstract_integer),
+            Self::Map(values) => values
+                .iter()
+                .any(|(k, v)| k.has_abstract_integer() || v.has_abstract_integer()),
             Self::Record(fields) => fields.values().any(Self::has_abstract_integer),
             Self::Tuple(values) | Self::Seq(values) => {
                 values.iter().any(Self::has_abstract_integer)
@@ -61,6 +67,40 @@ impl ExplicitValue {
             }
             _ => false,
         }
+    }
+
+    /// Collection equality compares whole values, including named constructor
+    /// fields. Never use a representative of an abstract integer as a concrete key.
+    fn concrete_member(mut self) -> Result<Self, String> {
+        fn normalize(value: &mut ExplicitValue) -> Result<(), String> {
+            match value {
+                ExplicitValue::IntDomain(_) => {
+                    return Err("collection member requires a concrete integer".into())
+                }
+                ExplicitValue::Real(text) => *text = parse_replay_real(text)?.to_string(),
+                ExplicitValue::Enum { fields, .. } => {
+                    fields.sort_by(|a, b| a.0.cmp(&b.0));
+                    for (_, field) in fields {
+                        normalize(field)?;
+                    }
+                }
+                ExplicitValue::Record(fields) => {
+                    for field in fields.values_mut() {
+                        normalize(field)?;
+                    }
+                }
+                ExplicitValue::Seq(values) | ExplicitValue::Tuple(values) => {
+                    for element in values {
+                        normalize(element)?;
+                    }
+                }
+                // Nested collections already normalized their members at construction.
+                _ => {}
+            }
+            Ok(())
+        }
+        normalize(&mut self)?;
+        Ok(self)
     }
 
     fn as_integer(&self) -> Option<abide_core::integer::BigInt> {
@@ -277,6 +317,7 @@ struct ExplicitModel<'a> {
     initial_constraints: Vec<IRExpr>,
     initial_slot_locals: HashMap<String, ExplicitSlotBinding>,
     store_ranges: HashMap<String, VerifyStoreRange>,
+    callee_store_ranges: HashMap<String, VerifyStoreRange>,
     stutter: bool,
     weak_fair: Vec<(String, String)>,
     strong_fair: Vec<(String, String)>,
@@ -315,6 +356,22 @@ struct ExplicitCrossCall<'a> {
     refs: &'a [String],
     args: &'a [IRExpr],
     caller_system: Option<&'a str>,
+}
+
+/// An unqualified store formal denotes an unambiguous range when the entity
+/// type has only one allocated store. Leave other ranges unresolved in calls.
+fn unique_callee_store_ranges(
+    ranges: &HashMap<String, VerifyStoreRange>,
+) -> HashMap<String, VerifyStoreRange> {
+    let mut counts = HashMap::new();
+    for range in ranges.values() {
+        *counts.entry(&range.entity_type).or_insert(0usize) += 1;
+    }
+    ranges
+        .iter()
+        .filter(|(_, range)| counts.get(&range.entity_type) == Some(&1))
+        .map(|(name, range)| (name.clone(), range.clone()))
+        .collect()
 }
 
 fn qualified_system_field_name(system: &str, field: &str) -> String {
@@ -450,7 +507,7 @@ impl<'a> ExplicitModel<'a> {
         {
             return Ok(None);
         }
-        Self::build_with_extern_calls(obligation, vctx, false, None)
+        Self::build_with_extern_calls(obligation, vctx, false, None, None)
     }
 
     fn build_with_extern_calls(
@@ -458,6 +515,7 @@ impl<'a> ExplicitModel<'a> {
         vctx: &VerifyContext,
         include_extern_calls: bool,
         initial_witness: Option<&op::State>,
+        replay_operations: Option<&BTreeSet<(String, String)>>,
     ) -> Result<Option<(Self, Vec<ExplicitState>)>, String> {
         let system = obligation.system();
         // Verify dispatch discharges caller contracts before this route runs.
@@ -479,7 +537,7 @@ impl<'a> ExplicitModel<'a> {
                     entity,
                     slot_count,
                     vctx.entities.get(&entity.name),
-                    true,
+                    Some(&defs),
                 )
             } else {
                 build_entity_spec(entity, slot_count, vctx.entities.get(&entity.name))
@@ -491,7 +549,12 @@ impl<'a> ExplicitModel<'a> {
                 }
                 Err(err) => return Err(err),
             };
-            for transition in spec.transitions.values_mut() {
+            for (name, transition) in &mut spec.transitions {
+                if replay_operations.is_some_and(|ops| {
+                    !ops.contains(&(format!("entity {}", spec.name), name.clone()))
+                }) {
+                    continue;
+                }
                 let transition = transition.to_mut();
                 expand_entity_state_expr(&mut transition.guard, &defs)?;
                 for requirement in &mut transition.preconditions {
@@ -545,10 +608,10 @@ impl<'a> ExplicitModel<'a> {
                         system_field_types.insert(field.name.clone(), field.ty.clone());
                     }
                 }
-                let candidates = if let Some(witness) = initial_witness
-                    .filter(|_| matches!(explicit_runtime_type(&field.ty), IRType::Real))
+                let candidates = if let Some(witness) =
+                    initial_witness.filter(|_| replay_data_type(&field.ty))
                 {
-                    replay_real_initial_values(
+                    replay_initial_values(
                         field,
                         witness
                             .system_fields()
@@ -583,10 +646,16 @@ impl<'a> ExplicitModel<'a> {
                 continue;
             }
             for step in &sys.actions {
+                if replay_operations
+                    .is_some_and(|ops| !ops.contains(&(sys.name.clone(), step.name.clone())))
+                {
+                    continue;
+                }
                 for param in &step.params {
                     if !((external && matches!(explicit_runtime_type(&param.ty), IRType::Int))
                         || (include_extern_calls
-                            && matches!(explicit_runtime_type(&param.ty), IRType::Real)))
+                            && (matches!(explicit_runtime_type(&param.ty), IRType::Real)
+                                || initial_witness.is_some() && param.ty == IRType::String)))
                     {
                         ensure_supported_explicit_param_type(&param.ty)?;
                     }
@@ -898,6 +967,7 @@ impl<'a> ExplicitModel<'a> {
             initial_constraints,
             initial_slot_locals,
             store_ranges: system.store_ranges().clone(),
+            callee_store_ranges: unique_callee_store_ranges(system.store_ranges()),
             stutter: system.assumptions().stutter(),
             weak_fair: system.assumptions().weak_fair_event_keys().to_vec(),
             strong_fair: system.assumptions().strong_fair_event_keys().to_vec(),
@@ -1106,6 +1176,9 @@ impl<'a> ExplicitModel<'a> {
                 }
                 (IRType::Real, _) => {
                     return Err(format!("expected real witness parameter `{}`", param.name))
+                }
+                (IRType::String, op::WitnessValue::String(value)) if param.ty == IRType::String => {
+                    ExplicitValue::Str(value.clone())
                 }
                 _ => {
                     let value = witness_to_explicit_value(binding.value())
@@ -2213,11 +2286,20 @@ fn visit_counterexample_witness(
             "verify block does not lower to a transition obligation",
         );
     };
+    // Replay checks one concrete trace. Compile its named operations and all
+    // callees, retaining the entire original store layout, initial constraints,
+    // scheduling restrictions, state snapshots and property.
+    let operations = ir.reachable_operations(behavior.transitions().iter().flat_map(|t| {
+        t.atomic_steps()
+            .iter()
+            .map(|step| (step.system().to_owned(), step.command().to_owned()))
+    }));
     let (model, initial_states) = match ExplicitModel::build_with_extern_calls(
         &obligation,
         &vctx,
         true,
         behavior.states().first(),
+        Some(&operations),
     ) {
         Ok(Some(pair)) => pair,
         Ok(None) => {
@@ -2349,6 +2431,12 @@ fn witness_fields_match(
 
 fn witness_values_match(expected: &op::WitnessValue, actual: &op::WitnessValue) -> bool {
     match (expected, actual) {
+        (op::WitnessValue::Map(_), op::WitnessValue::Map(_))
+        | (op::WitnessValue::Set(_), op::WitnessValue::Set(_)) => {
+            witness_to_explicit_value(expected)
+                .is_some_and(|v| witness_to_explicit_value(actual) == Some(v))
+        }
+
         (op::WitnessValue::Real(left), op::WitnessValue::Real(right)) => {
             match (parse_replay_real(left), parse_replay_real(right)) {
                 (Ok(left), Ok(right)) => left == right,
@@ -2455,6 +2543,26 @@ fn params_match(expected: &[ExplicitParamBinding], actual: &[op::Binding]) -> bo
 
 fn witness_to_explicit_value(value: &op::WitnessValue) -> Option<ExplicitValue> {
     match value {
+        op::WitnessValue::Set(values) => values
+            .iter()
+            .map(|v| witness_to_explicit_value(v)?.concrete_member().ok())
+            .collect::<Option<_>>()
+            .map(ExplicitValue::Set),
+        op::WitnessValue::Map(entries) => {
+            let mut map = BTreeMap::new();
+            for (k, v) in entries {
+                if map
+                    .insert(
+                        witness_to_explicit_value(k)?.concrete_member().ok()?,
+                        witness_to_explicit_value(v)?.concrete_member().ok()?,
+                    )
+                    .is_some()
+                {
+                    return None;
+                }
+            }
+            Some(ExplicitValue::Map(map))
+        }
         op::WitnessValue::Record(fields) => fields
             .iter()
             .map(|(name, value)| Some((name.clone(), witness_to_explicit_value(value)?)))
@@ -3043,10 +3151,8 @@ fn enumerate_slot_initial_values(
 ) -> Result<Vec<Vec<ExplicitValue>>, String> {
     let mut out = vec![Vec::new()];
     for field in &spec.fields {
-        let values = if let Some(witness) =
-            witness.filter(|_| matches!(explicit_runtime_type(&field.ty), IRType::Real))
-        {
-            replay_real_initial_values(
+        let values = if let Some(witness) = witness.filter(|_| replay_data_type(&field.ty)) {
+            replay_initial_values(
                 field,
                 witness
                     .entity_slots()
@@ -3280,17 +3386,91 @@ fn field_values_satisfying_constraint(
     Ok(accepted)
 }
 
-fn replay_real_initial_values(
+// Only use supplied values for data whose concrete shape can be checked without
+// enumerating its domain. Entity slots and their activity use the pool checks.
+fn replay_data_type(ty: &IRType) -> bool {
+    match explicit_runtime_type(ty) {
+        IRType::String
+        | IRType::Real
+        | IRType::Set { .. }
+        | IRType::Map { .. }
+        | IRType::Record { .. } => true,
+        IRType::Enum { variants, .. } => variants.iter().any(|v| !v.fields.is_empty()),
+        _ => false,
+    }
+}
+
+fn replay_value_has_type(value: &ExplicitValue, ty: &IRType) -> bool {
+    match (value, ty) {
+        (ExplicitValue::Bool(_), IRType::Bool)
+        | (ExplicitValue::Int(_) | ExplicitValue::BigInt(_), IRType::Int)
+        | (ExplicitValue::Str(_), IRType::String)
+        | (ExplicitValue::Real(_), IRType::Real) => true,
+        (ExplicitValue::Record(values), IRType::Record { fields, .. }) => {
+            fields.len() == values.len()
+                && fields.iter().all(|f| {
+                    values
+                        .get(&f.name)
+                        .is_some_and(|v| replay_value_has_type(v, &f.ty))
+                })
+        }
+        (
+            ExplicitValue::Enum {
+                enum_name,
+                variant,
+                fields,
+            },
+            IRType::Enum { name, variants },
+        ) => {
+            name == enum_name
+                && variants.iter().any(|v| {
+                    v.name == *variant
+                        && v.fields.len() == fields.len()
+                        && v.fields.iter().all(|f| {
+                            fields
+                                .iter()
+                                .any(|(n, x)| n == &f.name && replay_value_has_type(x, &f.ty))
+                        })
+                })
+        }
+        (ExplicitValue::Map(entries), IRType::Map { key, value }) => entries
+            .iter()
+            .all(|(k, v)| replay_value_has_type(k, key) && replay_value_has_type(v, value)),
+        (ExplicitValue::Set(values), IRType::Set { element }) => {
+            values.iter().all(|v| replay_value_has_type(v, element))
+        }
+        (ExplicitValue::Seq(values), IRType::Seq { element }) => {
+            values.iter().all(|v| replay_value_has_type(v, element))
+        }
+        (ExplicitValue::Tuple(values), IRType::Tuple { elements }) => {
+            values.len() == elements.len()
+                && values
+                    .iter()
+                    .zip(elements)
+                    .all(|(v, t)| replay_value_has_type(v, t))
+        }
+        _ => false,
+    }
+}
+
+fn replay_initial_values(
     field: &IRField,
     supplied: Option<&op::WitnessValue>,
 ) -> Result<Vec<ExplicitValue>, String> {
-    let Some(op::WitnessValue::Real(text)) = supplied else {
-        return Err(format!(
-            "missing or non-real initial witness field `{}`",
-            field.name
-        ));
+    let value = match (explicit_runtime_type(&field.ty), supplied) {
+        (IRType::Real, Some(op::WitnessValue::Real(text))) => {
+            ExplicitValue::Real(parse_replay_real(text)?.to_string())
+        }
+        _ => supplied
+            .and_then(witness_to_explicit_value)
+            .filter(|v| replay_value_has_type(v, &field.ty))
+            .ok_or_else(|| {
+                format!(
+                    "missing or ill-typed initial witness field `{}`",
+                    field.name
+                )
+            })?,
     };
-    let value = ExplicitValue::Real(parse_replay_real(text)?.to_string());
     if let Some(default) = &field.default {
         if !expect_bool(eval_eq(
             value.clone(),
@@ -3760,14 +3940,14 @@ fn build_entity_spec<'a>(
     slot_count: usize,
     entity_info: Option<&EntityInfo>,
 ) -> Result<ExplicitEntitySpec<'a>, String> {
-    build_entity_spec_for_replay(entity, slot_count, entity_info, false)
+    build_entity_spec_for_replay(entity, slot_count, entity_info, None)
 }
 
 fn build_entity_spec_for_replay<'a>(
     entity: &'a IREntity,
     slot_count: usize,
     entity_info: Option<&EntityInfo>,
-    replay: bool,
+    replay_defs: Option<&defenv::DefEnv>,
 ) -> Result<ExplicitEntitySpec<'a>, String> {
     let fields = entity
         .fields
@@ -3780,17 +3960,22 @@ fn build_entity_spec_for_replay<'a>(
             {
                 field.default = Some(default.clone());
             }
+            if let (Some(defs), Some(IRExpr::Var { name, .. })) = (replay_defs, &field.default) {
+                if let Some(value) = defs.nullary_data_value(name) {
+                    field.default = Some(value);
+                }
+            }
             field
         })
         .collect::<Vec<_>>();
     let mut field_indices = HashMap::new();
     for (index, field) in fields.iter().enumerate() {
-        let supplied_real = replay && matches!(explicit_runtime_type(&field.ty), IRType::Real);
+        let supplied = replay_defs.is_some() && replay_data_type(&field.ty);
         if let Some(initial_constraint) = &field.initial_constraint {
             let value_locals = HashSet::from(["$".to_owned()]);
             let initial_constraint_field_types =
                 HashMap::from([("$".to_owned(), field.ty.clone())]);
-            if !supplied_real {
+            if !supplied {
                 constrained_initial_candidates(field, initial_constraint)?;
             }
             if !supports_state_expr(
@@ -3807,8 +3992,9 @@ fn build_entity_spec_for_replay<'a>(
                     field.name
                 ));
             }
-        } else if !supplied_real
-            && !(replay && matches!(explicit_runtime_type(&field.ty), IRType::Entity { .. }))
+        } else if !supplied
+            && !(replay_defs.is_some()
+                && matches!(explicit_runtime_type(&field.ty), IRType::Entity { .. }))
         {
             // Replay initializes active slots below. A reference in an inactive
             // workflow slot only acquires its value when the invocation starts.
@@ -4855,6 +5041,23 @@ fn check_argument_domain(
         return Ok(());
     }
     match (ty, value) {
+        (IRType::Set { element }, ExplicitValue::Set(values)) => {
+            for value in values {
+                check_argument_domain(name, element, value, holds)?;
+            }
+        }
+        (
+            IRType::Map {
+                key,
+                value: value_ty,
+            },
+            ExplicitValue::Map(entries),
+        ) => {
+            for (k, v) in entries {
+                check_argument_domain(name, key, k, holds)?;
+                check_argument_domain(name, value_ty, v, holds)?;
+            }
+        }
         (IRType::Seq { element }, ExplicitValue::Seq(values)) => {
             for value in values {
                 check_argument_domain(name, element, value, holds)?;
@@ -5710,6 +5913,21 @@ fn execute_cross_call_like_result(
         }
         // Each callee is its own alternative: an admission failure belongs
         // to the callee that raised it.
+        let slots = HashMap::new();
+        let check = |expr: &IRExpr, locals: &HashMap<String, ExplicitValue>| {
+            eval_bool_with_store_ranges(
+                ExplicitEvalCtx {
+                    state: &state,
+                    current_system: Some(&callee.system),
+                    system_fields: &model.system_field_indices,
+                    entity_specs: &model.entity_specs,
+                    store_ranges: &model.callee_store_ranges,
+                    value_locals: locals,
+                    slot_locals: &slots,
+                },
+                expr,
+            )
+        };
         let admitted = (|| -> Result<Option<HashMap<String, ExplicitValue>>, ExplicitError> {
             let callee_bindings = callee
                 .step
@@ -5739,43 +5957,19 @@ fn execute_cross_call_like_result(
                     &mut |predicate, value| {
                         let mut bindings = callee_bindings.clone();
                         bindings.insert("$".into(), value.clone());
-                        eval_bool_with_locals(
-                            &state,
-                            predicate,
-                            Some(&callee.system),
-                            &model.system_field_indices,
-                            &model.entity_specs,
-                            &bindings,
-                            &HashMap::new(),
-                        )
+                        check(predicate, &bindings)
                     },
                 )?;
             }
             for requirement in &callee.step.preconditions {
-                if !eval_bool_with_locals(
-                    &state,
-                    requirement,
-                    Some(&callee.system),
-                    &model.system_field_indices,
-                    &model.entity_specs,
-                    &callee_bindings,
-                    &HashMap::new(),
-                )? {
+                if !check(requirement, &callee_bindings)? {
                     return Err(ExplicitError::fault(
                         ContractFault::Precondition,
                         format!("operation precondition failed: {system}::{command}"),
                     ));
                 }
             }
-            if !eval_bool_with_locals(
-                &state,
-                &callee.step.guard,
-                Some(&callee.system),
-                &model.system_field_indices,
-                &model.entity_specs,
-                &callee_bindings,
-                &HashMap::new(),
-            )? {
+            if !check(&callee.step.guard, &callee_bindings)? {
                 return Ok(None);
             }
             Ok(Some(callee_bindings))
@@ -6206,6 +6400,9 @@ fn explicit_expr_type(expr: &IRExpr) -> Option<&IRType> {
         | IRExpr::Field { ty, .. }
         | IRExpr::App { ty, .. }
         | IRExpr::Tuple { ty, .. }
+        | IRExpr::MapLit { ty, .. }
+        | IRExpr::MapUpdate { ty, .. }
+        | IRExpr::SetLit { ty, .. }
         | IRExpr::SeqLit { ty, .. }
         | IRExpr::Index { ty, .. }
         | IRExpr::Choose { ty, .. }
@@ -6283,7 +6480,27 @@ fn supports_state_expr(
     value_locals: &HashSet<String>,
     slot_locals: &HashMap<String, usize>,
 ) -> bool {
+    let supported = |e: &IRExpr| {
+        supports_state_expr(
+            e,
+            current_system,
+            system_fields,
+            system_field_types,
+            entity_specs,
+            value_locals,
+            slot_locals,
+        )
+    };
     match expr {
+        IRExpr::SetLit { elements, .. } => elements.iter().all(supported),
+        IRExpr::MapLit { entries, .. } => entries.iter().all(|(k, v)| supported(k) && supported(v)),
+        IRExpr::MapUpdate {
+            map, key, value, ..
+        } => supported(map) && supported(key) && supported(value),
+        IRExpr::BinOp {
+            op, left, right, ..
+        } if op == "OpMapHas" => supported(left) && supported(right),
+        IRExpr::UnOp { op, operand, .. } if op == "OpMapDomain" => supported(operand),
         IRExpr::Assert { expr, .. } => supports_state_expr(
             expr,
             current_system,
@@ -6466,6 +6683,13 @@ fn supports_state_expr(
                     value_locals,
                     slot_locals,
                 )
+            }
+            _ if matches!(
+                explicit_expr_type(map),
+                Some(IRType::Map { .. } | IRType::Set { .. })
+            ) =>
+            {
+                supported(map) && supported(key)
             }
             _ => false,
         },
@@ -7058,6 +7282,41 @@ fn eval_expr_with_store_ranges(
     let value_locals = ctx.value_locals;
     let slot_locals = ctx.slot_locals;
     match expr {
+        IRExpr::SetLit { elements, .. } => elements
+            .iter()
+            .map(|e| eval_expr_with_store_ranges(ctx, e)?.concrete_member())
+            .collect::<Result<_, _>>()
+            .map(ExplicitValue::Set),
+        IRExpr::MapLit { entries, .. } => Ok(ExplicitValue::Map(eval_map_entries(ctx, entries)?)),
+        IRExpr::MapUpdate {
+            map, key, value, ..
+        } => {
+            let ExplicitValue::Map(mut entries) = eval_expr_with_store_ranges(ctx, map)? else {
+                return Err("expected map for update".into());
+            };
+            entries.insert(
+                eval_expr_with_store_ranges(ctx, key)?.concrete_member()?,
+                eval_expr_with_store_ranges(ctx, value)?.concrete_member()?,
+            );
+            Ok(ExplicitValue::Map(entries))
+        }
+        IRExpr::BinOp {
+            op, left, right, ..
+        } if op == "OpMapHas" => {
+            let ExplicitValue::Map(entries) = eval_expr_with_store_ranges(ctx, left)? else {
+                return Err("expected map for membership".into());
+            };
+            Ok(ExplicitValue::Bool(entries.contains_key(
+                &eval_expr_with_store_ranges(ctx, right)?.concrete_member()?,
+            )))
+        }
+        IRExpr::UnOp { op, operand, .. } if op == "OpMapDomain" => {
+            let ExplicitValue::Map(entries) = eval_expr_with_store_ranges(ctx, operand)? else {
+                return Err("expected map for domain".into());
+            };
+            Ok(ExplicitValue::Set(entries.into_keys().collect()))
+        }
+
         IRExpr::Saw {
             instance: Some(alias),
             event_name,
@@ -7167,13 +7426,28 @@ fn eval_expr_with_store_ranges(
             }
             IRExpr::MapLit { entries, .. } => {
                 let mut values = eval_map_entries(ctx, entries)?;
-                let key = eval_expr_with_store_ranges(ctx, key)?;
+                let key = eval_expr_with_store_ranges(ctx, key)?.concrete_member()?;
                 values
                     .remove(&key)
                     .ok_or_else(|| "map key not present in explicit-state Map literal".to_owned())
             }
             IRExpr::SetComp { .. } => {
                 Ok(ExplicitValue::Bool(eval_setcomp_membership(ctx, map, key)?))
+            }
+            _ if matches!(
+                explicit_expr_type(map),
+                Some(IRType::Map { .. } | IRType::Set { .. })
+            ) =>
+            {
+                let collection = eval_expr_with_store_ranges(ctx, map)?;
+                let key = eval_expr_with_store_ranges(ctx, key)?.concrete_member()?;
+                match collection {
+                    ExplicitValue::Map(mut entries) => entries
+                        .remove(&key)
+                        .ok_or_else(|| "map key not present in explicit-state Map".into()),
+                    ExplicitValue::Set(values) => Ok(ExplicitValue::Bool(values.contains(&key))),
+                    _ => Err("expected map or set for index".into()),
+                }
             }
             _ => Err("unsupported expression in explicit-state fragment".to_owned()),
         },
@@ -7424,12 +7698,12 @@ fn eval_finite_set_literal_values(
 fn eval_map_entries(
     ctx: ExplicitEvalCtx<'_, '_>,
     entries: &[(IRExpr, IRExpr)],
-) -> Result<HashMap<ExplicitValue, ExplicitValue>, String> {
-    let mut map = HashMap::new();
+) -> Result<BTreeMap<ExplicitValue, ExplicitValue>, String> {
+    let mut map = BTreeMap::new();
     for (key, value) in entries {
         map.insert(
-            eval_expr_with_store_ranges(ctx, key)?,
-            eval_expr_with_store_ranges(ctx, value)?,
+            eval_expr_with_store_ranges(ctx, key)?.concrete_member()?,
+            eval_expr_with_store_ranges(ctx, value)?.concrete_member()?,
         );
     }
     Ok(map)
@@ -8424,7 +8698,7 @@ fn finite_default_value(field: &IRField) -> Result<ExplicitValue, String> {
             value @ ExplicitValue::Real(_) => Ok(value),
             _ => Err(format!("unsupported explicit-state field `{}`; real default must evaluate to real", field.name)),
         },
-        (IRType::Seq { .. } | IRType::Record { .. }, Some(default)) => eval_static_finite_expr_for_type(default, &field.ty),
+        (IRType::Seq { .. } | IRType::Record { .. } | IRType::Set { .. } | IRType::Map { .. }, Some(default)) => eval_static_finite_expr_for_type(default, &field.ty),
         (IRType::Int, Some(default)) => match eval_static_finite_expr_for_type(default, &field.ty)?
         {
             value @ (ExplicitValue::Int(_) | ExplicitValue::BigInt(_)) => Ok(value),
@@ -8584,6 +8858,26 @@ fn eval_static_finite_expr_with_locals(
     expected_ty: Option<&IRType>,
 ) -> Result<ExplicitValue, String> {
     match expr {
+        IRExpr::MapLit { entries, .. } => entries
+            .iter()
+            .map(|(k, v)| {
+                Ok((
+                    eval_static_finite_expr_with_locals(k, value_locals, explicit_expr_type(k))?
+                        .concrete_member()?,
+                    eval_static_finite_expr_with_locals(v, value_locals, explicit_expr_type(v))?
+                        .concrete_member()?,
+                ))
+            })
+            .collect::<Result<_, _>>()
+            .map(ExplicitValue::Map),
+        IRExpr::SetLit { elements, .. } => elements
+            .iter()
+            .map(|v| {
+                eval_static_finite_expr_with_locals(v, value_locals, explicit_expr_type(v))?
+                    .concrete_member()
+            })
+            .collect::<Result<_, _>>()
+            .map(ExplicitValue::Set),
         IRExpr::Tuple { elements, ty, .. } => explicit_product_value(
             ty,
             elements
@@ -8760,7 +9054,8 @@ fn supports_explicit_param_type(ty: &IRType) -> bool {
 // Executing a supplied argument does not require enumerating its domain.
 // Root command enumeration still uses supports_explicit_param_type.
 fn supports_explicit_argument_type(ty: &IRType) -> bool {
-    matches!(explicit_runtime_type(ty), IRType::Int | IRType::Real)
+    matches!(explicit_runtime_type(ty), IRType::Int)
+        || replay_data_type(ty)
         || supports_explicit_param_type(ty)
 }
 
@@ -8942,6 +9237,15 @@ fn finite_values_for_fair_param(
 
 fn witness_value(value: &ExplicitValue) -> op::WitnessValue {
     match value {
+        ExplicitValue::Set(values) => {
+            op::WitnessValue::Set(values.iter().map(witness_value).collect())
+        }
+        ExplicitValue::Map(entries) => op::WitnessValue::Map(
+            entries
+                .iter()
+                .map(|(k, v)| (witness_value(k), witness_value(v)))
+                .collect(),
+        ),
         ExplicitValue::Record(fields) => op::WitnessValue::Record(
             fields
                 .iter()
@@ -9009,6 +9313,26 @@ fn render_choice_suffix(tuple: &[ExplicitChoiceBinding]) -> String {
 
 fn render_explicit_value(value: &ExplicitValue) -> String {
     match value {
+        ExplicitValue::Set(values) => format!(
+            "Set({})",
+            values
+                .iter()
+                .map(render_explicit_value)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        ExplicitValue::Map(values) => format!(
+            "Map({})",
+            values
+                .iter()
+                .map(|(key, value)| format!(
+                    "{}, {}",
+                    render_explicit_value(key),
+                    render_explicit_value(value)
+                ))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         ExplicitValue::Record(fields) => format!(
             "{{{}}}",
             fields
@@ -10604,6 +10928,7 @@ verify safety [depth: 3] {
             initial_constraints: vec![],
             initial_slot_locals: HashMap::new(),
             store_ranges: HashMap::new(),
+            callee_store_ranges: HashMap::new(),
             stutter: true,
             weak_fair: vec![],
             strong_fair: vec![],
@@ -10681,6 +11006,24 @@ system Pair {
         assert_eq!(model.step_successors(&empty_state()).unwrap().len(), 1);
         model.steps[0].external = true;
         assert!(model.step_successors(&empty_state()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn supplied_string_initialization_checks_defaults_and_preserves_unconstrained_values() {
+        let ir = crate::verify::tests::lower_source_file(
+            "string-fields.ab",
+            "entity Item { source: string; branch: string = \"main\"; }",
+        );
+        let source = &ir.entities[0].fields[0];
+        let branch = &ir.entities[0].fields[1];
+        let value = op::WitnessValue::String("topic".into());
+        let supplied = Some(&value);
+        assert_eq!(
+            replay_initial_values(source, supplied),
+            Ok(vec![ExplicitValue::Str("topic".into())])
+        );
+        assert_eq!(replay_initial_values(branch, supplied), Ok(Vec::new()));
+        assert!(replay_initial_values(source, Some(&op::WitnessValue::Int(1))).is_err());
     }
 
     #[test]
@@ -11273,6 +11616,7 @@ system Pair {
             initial_constraints: vec![],
             initial_slot_locals: HashMap::new(),
             store_ranges: HashMap::new(),
+            callee_store_ranges: HashMap::new(),
             stutter: true,
             weak_fair: vec![],
             strong_fair: vec![],
@@ -11486,6 +11830,7 @@ system Pair {
             initial_constraints: vec![],
             initial_slot_locals: HashMap::new(),
             store_ranges: HashMap::new(),
+            callee_store_ranges: HashMap::new(),
             stutter: true,
             weak_fair: vec![],
             strong_fair: vec![],
@@ -11550,6 +11895,7 @@ system Pair {
             initial_constraints: vec![],
             initial_slot_locals: HashMap::new(),
             store_ranges: HashMap::new(),
+            callee_store_ranges: HashMap::new(),
             stutter: true,
             weak_fair: vec![],
             strong_fair: vec![],
@@ -11616,6 +11962,7 @@ system Pair {
             initial_constraints: vec![],
             initial_slot_locals: HashMap::new(),
             store_ranges: HashMap::new(),
+            callee_store_ranges: HashMap::new(),
             stutter: true,
             weak_fair: vec![],
             strong_fair: vec![],
@@ -11703,6 +12050,7 @@ system Pair {
             initial_constraints: vec![],
             initial_slot_locals: HashMap::new(),
             store_ranges: HashMap::new(),
+            callee_store_ranges: HashMap::new(),
             stutter: true,
             weak_fair: vec![],
             strong_fair: vec![],
@@ -11890,6 +12238,7 @@ system Pair {
             initial_constraints: vec![],
             initial_slot_locals: HashMap::new(),
             store_ranges: HashMap::new(),
+            callee_store_ranges: HashMap::new(),
             stutter: true,
             weak_fair: vec![],
             strong_fair: vec![],
@@ -12000,6 +12349,7 @@ system Pair {
             initial_constraints: vec![],
             initial_slot_locals: HashMap::new(),
             store_ranges: HashMap::new(),
+            callee_store_ranges: HashMap::new(),
             stutter: true,
             weak_fair: vec![],
             strong_fair: vec![],
@@ -12136,6 +12486,7 @@ system Pair {
             initial_constraints: vec![],
             initial_slot_locals: HashMap::new(),
             store_ranges: HashMap::new(),
+            callee_store_ranges: HashMap::new(),
             stutter: true,
             weak_fair: vec![],
             strong_fair: vec![],
@@ -12312,6 +12663,7 @@ system Pair {
             initial_constraints: vec![],
             initial_slot_locals: HashMap::new(),
             store_ranges: HashMap::new(),
+            callee_store_ranges: HashMap::new(),
             stutter: true,
             weak_fair: vec![],
             strong_fair: vec![],
@@ -13591,6 +13943,44 @@ system Pair {
 #[cfg(test)]
 mod operation_result_tests {
     use super::*;
+
+    #[test]
+    fn materialized_collection_arguments_enforce_key_value_and_element_domains() {
+        let positive = IRType::Refinement {
+            base: Box::new(IRType::Int),
+            predicate: Box::new(IRExpr::Lit {
+                ty: IRType::Bool,
+                value: LitVal::Bool { value: true },
+                span: None,
+            }),
+        };
+        let map = IRType::Map {
+            key: Box::new(positive.clone()),
+            value: Box::new(positive.clone()),
+        };
+        let set = IRType::Set {
+            element: Box::new(positive),
+        };
+        let mut holds =
+            |_: &IRExpr, v: &ExplicitValue| Ok(matches!(v,ExplicitValue::Int(n) if *n > 0));
+        for (k, v, valid) in [(1, 2, true), (0, 2, false), (1, 0, false)] {
+            let entries = ExplicitValue::Map(BTreeMap::from([(
+                ExplicitValue::Int(k),
+                ExplicitValue::Int(v),
+            )]));
+            assert_eq!(
+                check_argument_domain("entries", &map, &entries, &mut holds).is_ok(),
+                valid
+            );
+        }
+        for n in [0, 1] {
+            let values = ExplicitValue::Set(BTreeSet::from([ExplicitValue::Int(n)]));
+            assert_eq!(
+                check_argument_domain("values", &set, &values, &mut holds).is_ok(),
+                n > 0
+            );
+        }
+    }
 
     #[test]
     fn declared_result_domains_are_checked_and_undeclared_results_are_not_invented() {

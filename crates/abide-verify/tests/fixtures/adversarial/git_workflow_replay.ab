@@ -1,0 +1,41 @@
+enum Head = Symbolic { branch_name: string } | Direct { target: string };
+enum Phase = Fresh | Empty | Stored;
+enum Preparation = Ready | NothingToCommit;
+struct Tree { blob: string }
+struct Repo { head: Head, refs: Map<string, string>, index: Tree }
+fn empty_tree(): Tree = Tree { blob: "" };
+fn initial_repo(): Repo = Repo { head: @Symbolic { branch_name: "main" }, refs: Map(), index: empty_tree() };
+fn tip(head: Head, refs: Map<string, string>): string {
+  match head {
+    Symbolic { branch_name: b } => if b in refs { refs[b] } else { "" }
+    Direct { target: h } => h
+  }
+}
+entity Case {
+  identity id;
+  data: Repo = initial_repo();
+  output: Set<string> = Set();
+  observed: Head;
+  writer: string;
+  phase: Phase = @Fresh;
+  action empty_commit() when phase == @Fresh = { phase' = @Empty; }
+  action store() when phase == @Fresh = { phase' = @Stored; }
+}
+system Files(cases: Store<Case>) {
+  command prepare() -> Preparation when exists c: Case in cases | tip(c.data.head, c.data.refs) == c.data.index.blob = {
+    choose c: Case where true { c.empty_commit(); }
+    return @NothingToCommit;
+  }
+  command prepare() -> Preparation when exists c: Case in cases | tip(c.data.head, c.data.refs) != c.data.index.blob = {
+    return @Ready;
+  }
+  command write(msg: string) = { choose c: Case where true { c.store(); } }
+}
+program Git(cases: Store<Case>) {
+  let files = Files { cases: cases };
+  proc commit(msg: string) { prepare = files.prepare(); write = files.write(msg); prepare.Ready -> write; }
+}
+verify no_empty [depth: 2] {
+  assume { store cases: Case[1]; let git = Git { cases: cases }; proc git.commit[0..1]; }
+  assert always all c: Case | c.phase != @Empty;
+}

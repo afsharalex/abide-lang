@@ -1670,6 +1670,31 @@ fn extract_witness_value_with_pool(
             name, index,
         )));
     }
+    // An array is empty only if the producing model establishes extensional equality.
+    // Other array models retain their opaque evidence until materialized exactly.
+    let empty = match ty {
+        IRType::Set { element } => Some((
+            element,
+            smt::bool_val(false).to_dynamic(),
+            op::WitnessValue::Set(vec![]),
+        )),
+        IRType::Map { key, value } => Some((
+            key,
+            smt::map_none_dynamic(value)?,
+            op::WitnessValue::Map(vec![]),
+        )),
+        _ => None,
+    };
+    if let Some((key, default, witness)) = empty {
+        let array = SmtValue::Array(smt::const_array(&smt::ir_type_to_sort(key)?, &default));
+        if model
+            .eval(&smt::smt_eq(val, &array)?, true)
+            .and_then(|v| v.as_bool())
+            == Some(true)
+        {
+            return Ok(witness);
+        }
+    }
     match ty {
         IRType::Bool => match val {
             SmtValue::Bool(b) => model
@@ -1720,7 +1745,10 @@ fn extract_witness_value_with_pool(
                 .ok_or_else(|| "failed to evaluate Float witness value".to_owned()),
             _ => Err("expected Float SMT value for Float witness extraction".to_owned()),
         },
-        IRType::Enum { name, .. } => match val {
+        IRType::Enum {
+            name,
+            variants: constructors,
+        } => match val {
             SmtValue::Int(i) => {
                 if let Some(id) = model.eval(i, true).and_then(|v| v.as_i64()) {
                     if let Some((enum_name, variant)) = variants.name_of(id) {
@@ -1738,13 +1766,36 @@ fn extract_witness_value_with_pool(
                     Err("failed to evaluate enum witness value".to_owned())
                 }
             }
-            SmtValue::Dynamic(d) => model
-                .eval(d, true)
-                .map(|v| op::WitnessValue::Opaque {
-                    display: format!("{v}"),
-                    ty: Some(name.clone()),
-                })
-                .ok_or_else(|| "failed to evaluate dynamic enum witness value".to_owned()),
+            SmtValue::Dynamic(d) => {
+                let sort = smt::enum_sort(name, constructors)?;
+                for (constructor, variant) in constructors.iter().zip(&sort.variants) {
+                    let tester = smt::func_decl_apply(&variant.tester, &[d]);
+                    let test = smt::dynamic_as_bool(&tester)
+                        .ok_or_else(|| format!("invalid constructor test for `{name}`"))?;
+                    if model.eval(&test, true).and_then(|value| value.as_bool()) != Some(true) {
+                        continue;
+                    }
+                    let mut fields = BTreeMap::new();
+                    for (field, accessor) in constructor.fields.iter().zip(&variant.accessors) {
+                        let value = smt::dynamic_to_typed_value(
+                            smt::func_decl_apply(accessor, &[d]),
+                            &field.ty,
+                        );
+                        fields.insert(
+                            field.name.clone(),
+                            extract_witness_value_with_pool(
+                                model, &value, variants, &field.ty, pool,
+                            )?,
+                        );
+                    }
+                    return Ok(op::WitnessValue::EnumVariant {
+                        enum_name: name.clone(),
+                        variant: constructor.name.clone(),
+                        fields,
+                    });
+                }
+                Err(format!("model did not identify a constructor for `{name}`"))
+            }
             _ => Err("expected Int or Dynamic SMT value for enum extraction".to_owned()),
         },
         IRType::Record { fields, .. } if pool.is_some() => {
@@ -1757,8 +1808,16 @@ fn extract_witness_value_with_pool(
             }
             Ok(op::WitnessValue::Record(members))
         }
-        IRType::String
-        | IRType::Record { .. }
+        IRType::String => {
+            let atom = model
+                .eval(val.as_int()?, true)
+                .and_then(|v| v.as_integer())
+                .ok_or_else(|| "failed to evaluate string witness atom".to_owned())?;
+            Ok(op::WitnessValue::String(
+                super::literal::string_from_model_atom(&atom),
+            ))
+        }
+        IRType::Record { .. }
         | IRType::Fn { .. }
         | IRType::Entity { .. }
         | IRType::Set { .. }
@@ -2706,6 +2765,39 @@ extern Gateway { command notify(key: identity); may notify {} }",
                     .unwrap(),
                 op::WitnessValue::Identity("0".to_owned())
             );
+        }
+        set_active_solver_family(SolverFamily::Z3).unwrap();
+    }
+
+    #[test]
+    fn string_witness_decodes_interned_values_and_distinguishes_fresh_symbols() {
+        use crate::verify::solver::{set_active_solver_family, SolverFamily};
+        let ir = crate::verify::tests::lower_source_file("strings.ab", "");
+        let vctx = VerifyContext::from_ir(&ir);
+        for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+            set_active_solver_family(family).unwrap();
+            let solver = AbideSolver::new();
+            assert_eq!(solver.check(), smt::SatResult::Sat);
+            let model = solver.get_model().unwrap();
+            let decode = |raw| {
+                extract_witness_value(&model, &smt::int_val(raw), &vctx.variants, &IRType::String)
+                    .unwrap()
+            };
+            let literal = "refs/heads/main";
+            let id = crate::verify::literal::string_literal_id(literal);
+            assert_eq!(decode(id), op::WitnessValue::String(literal.to_owned()));
+            let collision = "__abide_witness_string_-17";
+            let collision_id = crate::verify::literal::string_literal_id(collision);
+            let fresh = decode(-17);
+            assert_eq!(
+                decode(collision_id),
+                op::WitnessValue::String(collision.to_owned())
+            );
+            assert_ne!(decode(collision_id), fresh);
+            assert!(matches!(fresh, op::WitnessValue::String(_)));
+            assert_eq!(decode(-17), fresh);
+            assert_ne!(decode(-18), fresh);
+            assert_ne!(decode(id), fresh);
         }
         set_active_solver_family(SolverFamily::Z3).unwrap();
     }

@@ -11,9 +11,8 @@ use std::collections::HashMap;
 // Ids are assigned in first-seen order starting at 1 (so a string id is never
 // 0). The specific values are irrelevant to soundness — only that the mapping
 // is a stable bijection within a process: the same string always yields the
-// same id, and distinct strings always yield distinct ids. The id never
-// escapes into a witness (witnesses carry the original `String`), so the
-// first-seen ordering is invisible to users and to cross-process determinism.
+// same id, and distinct strings always yield distinct ids. The id
+// denotes an atom, and witness extraction maps that atom back to a string.
 thread_local! {
     static STRING_INTERNER: RefCell<HashMap<String, i64>> = RefCell::new(HashMap::new());
 }
@@ -34,6 +33,25 @@ pub(super) fn string_literal_id(value: &str) -> i64 {
         let id = next_string_literal_id(map.len());
         map.insert(value.to_owned(), id);
         id
+    })
+}
+
+/// Give each model atom a concrete string for this equality-based encoding.
+pub(super) fn string_from_model_atom(atom: &abide_core::integer::BigInt) -> String {
+    STRING_INTERNER.with(|interner| {
+        let literals = interner.borrow();
+        if let Ok(id) = i64::try_from(atom) {
+            if let Some((literal, _)) = literals.iter().find(|(_, value)| **value == id) {
+                return literal.clone();
+            }
+        }
+        // Decimal integer spellings cannot include '#', so escaping a collision
+        // with a literal keeps different fresh atoms distinct from each other.
+        let mut representative = format!("__abide_witness_string_{atom}");
+        while literals.contains_key(&representative) {
+            representative.push('#');
+        }
+        representative
     })
 }
 

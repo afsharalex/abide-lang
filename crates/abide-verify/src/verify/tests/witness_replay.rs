@@ -1089,3 +1089,111 @@ fn stored_workflow_receivers_reject_forged_parameters_and_stored_values() {
         }
     }
 }
+
+#[test]
+fn repository_replay_checks_initial_data_guard_and_successor_independently() {
+    let source = include_str!("../../../tests/fixtures/adversarial/git_workflow_replay.ab");
+    let ir = lower_source_file("git.ab", source);
+    let vctx = VerifyContext::from_ir(&ir);
+    let defs = defenv::DefEnv::from_ir(&ir);
+    let result = check_verify_block(
+        &ir,
+        &vctx,
+        &defs,
+        &ir.verifies[0],
+        &short_solver_regression_config(),
+    );
+    let witness = result
+        .operational_witness()
+        .expect("reachable empty commit");
+    let report = replay_counterexample_witness(&ir, &ir.verifies[0], witness);
+    assert!(report.checked && report.property_violated, "{report:?}");
+    for (original, changed) in [
+        ("branch_name: \"main\"", "branch_name: \"other\""),
+        ("refs: Map()", "refs: Map(\"main\", \"nonempty\")"),
+        ("phase' = @Empty", "phase' = @Stored"),
+        ("== c.data.index.blob", "!= c.data.index.blob"),
+    ] {
+        let changed = source.replace(original, changed);
+        assert_ne!(source, changed);
+        let ir = lower_source_file("changed.ab", &changed);
+        assert!(
+            !replay_counterexample_witness(&ir, &ir.verifies[0], witness).checked,
+            "{changed}"
+        );
+    }
+    let safe = lower_source_file(
+        "safe.ab",
+        &source.replace("c.phase != @Empty", "c.phase != @Stored"),
+    );
+    let replay = replay_counterexample_witness(&safe, &safe.verifies[0], witness);
+    assert!(replay.checked && !replay.property_violated, "{replay:?}");
+}
+
+#[test]
+fn repository_replay_rejects_forged_data_even_in_unchanged_fields() {
+    let source = include_str!("../../../tests/fixtures/adversarial/git_workflow_replay.ab");
+    let ir = lower_source_file("git.ab", source);
+    let vctx = VerifyContext::from_ir(&ir);
+    let result = check_verify_block(
+        &ir,
+        &vctx,
+        &defenv::DefEnv::from_ir(&ir),
+        &ir.verifies[0],
+        &short_solver_regression_config(),
+    );
+    let witness = result.operational_witness().unwrap();
+    let json = serde_json::to_value(witness).unwrap();
+    let state = &json["behavior"]["states"][0];
+    let index = state["entity_slots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|slot| slot["slot_ref"]["entity"] == "Case")
+        .unwrap();
+    let fields = &state["entity_slots"][index]["state"]["fields"];
+    assert_eq!(fields["data"]["value"]["refs"]["kind"], "map");
+    assert_eq!(fields["output"]["kind"], "set");
+    assert_eq!(fields["observed"]["kind"], "enum_variant");
+    let string = |value: &str| serde_json::json!({"kind":"string","value":value});
+    for (name, forged) in [
+        ("writer", serde_json::json!({"kind":"int","value":1})),
+        (
+            "output",
+            serde_json::json!({"kind":"set","value":[string("topic")]}),
+        ),
+        (
+            "observed",
+            serde_json::json!({"kind":"enum_variant","value":{
+            "enum_name":"Head","variant":"Symbolic","fields":{"branch_name":{"kind":"bool","value":false}}}}),
+        ),
+    ] {
+        // Change every snapshot, so checking frame equality alone cannot detect the forgery.
+        let mut changed = json.clone();
+        for state in changed["behavior"]["states"].as_array_mut().unwrap() {
+            state["entity_slots"][index]["state"]["fields"][name] = forged.clone();
+        }
+        let witness = serde_json::from_value(changed).unwrap();
+        assert!(
+            !replay_counterexample_witness(&ir, &ir.verifies[0], &witness).checked,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn repository_prepare_reachability_retains_callees_of_every_guarded_clause() {
+    let source = include_str!("../../../tests/fixtures/adversarial/git_workflow_replay.ab");
+    let source = source.replace(
+        "return @Ready;",
+        "choose c: Case where true { c.store(); } return @Ready;",
+    );
+    let ir = lower_source_file("overloads.ab", &source);
+    let callees = ir.reachable_operations([("Files".into(), "prepare".into())]);
+    for operation in ["empty_commit", "store"] {
+        assert!(
+            callees.contains(&("entity Case".into(), operation.into())),
+            "{callees:?}"
+        );
+    }
+}

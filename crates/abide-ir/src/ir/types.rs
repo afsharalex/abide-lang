@@ -2311,9 +2311,11 @@ impl IRProgram {
                         _ => None,
                     })
                     .collect();
-                let mut targets = Vec::new();
-                walk(&action.body, &scope, &mut targets);
-                calls.insert((system.name.clone(), action.name.clone()), targets);
+                // All guarded clauses are alternatives of the same operation.
+                let targets = calls
+                    .entry((system.name.clone(), action.name.clone()))
+                    .or_insert_with(Vec::new);
+                walk(&action.body, &scope, targets);
             }
         }
         calls
