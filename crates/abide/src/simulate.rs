@@ -396,7 +396,7 @@ fn system_projection_path(expr: &IRExpr) -> Option<String> {
     }
 }
 
-/// System IR stores record components under flat names. Reconstruct a value
+/// Simulation traces store record components under flat names. Reconstruct a value
 /// on read, keeping a single canonical state representation for frames/traces.
 fn system_record_value(
     fields: &BTreeMap<String, WitnessValue>,
@@ -598,6 +598,40 @@ impl AtomicCapture {
     }
 }
 
+fn initial_system_fields(
+    system: &IRSystem,
+    defaults: &crate::verify::defenv::DefEnv,
+) -> Result<BTreeMap<String, WitnessValue>, String> {
+    let mut fields = BTreeMap::new();
+    for field in &system.fields {
+        let value = match (&field.ty, &field.default) {
+            (IRType::Record { .. }, Some(IRExpr::Var { name, .. })) => {
+                let data = defaults
+                    .nullary_data_value(name)
+                    .ok_or_else(|| format!("unsupported record initializer `{name}`"))?;
+                if system.fields.iter().any(|f| &f.name == name) {
+                    return Err(format!(
+                        "ambiguous record initializer `{name}` also names a state field"
+                    ));
+                }
+                eval_static_expr(&data, None)?
+            }
+            _ => deterministic_field_value(field, None)?,
+        };
+        match value {
+            WitnessValue::Record(members) if !members.is_empty() => {
+                for (member, value) in members {
+                    fields.insert(format!("{}.{member}", field.name), value);
+                }
+            }
+            value => {
+                fields.insert(field.name.clone(), value);
+            }
+        }
+    }
+    Ok(fields)
+}
+
 impl<'a> Runtime<'a> {
     fn new(
         program: &'a IRProgram,
@@ -647,15 +681,12 @@ impl<'a> Runtime<'a> {
             })
             .collect::<Vec<_>>();
 
+        let defaults = crate::verify::defenv::DefEnv::from_ir(program);
         let mut state = RuntimeState::default();
         let mut required_entities = BTreeSet::new();
         for system in systems.values() {
             required_entities.extend(system.entities.iter().cloned());
-            let mut fields = BTreeMap::new();
-            for field in &system.fields {
-                let value = deterministic_field_value(field, None)?;
-                fields.insert(field.name.clone(), value);
-            }
+            let fields = initial_system_fields(system, &defaults)?;
             state.system_fields.insert(system.name.clone(), fields);
         }
 
@@ -3674,6 +3705,23 @@ system Demo(items: Store<Item>) {
             assert!(eval_binop("OpDiv", &a, &Int(0)).is_err());
             assert!(eval_binop("OpMod", &a, &Int(0)).is_err());
         }
+    }
+
+    #[test]
+    fn closed_record_initializer_supplies_the_initial_trace_fields() {
+        let program = lower_source("struct IndexState { staged: int } fn seed(): IndexState = IndexState { staged: 7 }; system S { index: IndexState = seed(); command idle() = {} }");
+        let simulation = super::simulate_program(
+            &program.ir_program,
+            &super::SimulateConfig {
+                steps: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            simulation.behavior.states()[0].system_fields()["S"]["index.staged"],
+            super::WitnessValue::Int(7)
+        );
     }
 
     #[test]

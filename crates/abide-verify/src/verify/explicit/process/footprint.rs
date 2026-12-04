@@ -204,29 +204,34 @@ fn record_target(
     target: &IRExpr,
     footprint: &mut Footprint,
 ) {
-    match (owner, target) {
-        (Owner::System(system), IRExpr::Var { name, .. }) => {
-            footprint
-                .system_fields
-                .insert((system.clone(), name.clone()));
-        }
-        (Owner::Entity(entity), IRExpr::Var { name, .. }) => {
-            footprint
-                .entity_fields
-                .insert((entity.clone(), name.clone()));
-        }
-        (_, IRExpr::Field { field, .. }) => {
-            // A receiver-qualified write: every entity type with that field.
-            for spec in &model.entity_specs {
-                if spec.field_indices.contains_key(field) {
-                    footprint
-                        .entity_fields
-                        .insert((spec.name.clone(), field.clone()));
-                }
+    let root = match target {
+        IRExpr::Var { name, .. } => Some(name.as_str()),
+        _ => target.record_root(),
+    };
+    if let Some(root) = root {
+        match owner {
+            Owner::System(system) => {
+                footprint
+                    .system_fields
+                    .insert((system.clone(), root.to_owned()));
+            }
+            Owner::Entity(entity) => {
+                footprint
+                    .entity_fields
+                    .insert((entity.clone(), root.to_owned()));
             }
         }
-        // abide-audit: allow-silent-fallback -- other primed targets are rejected by validation before execution
-        _ => {}
+        return;
+    }
+    if let IRExpr::Field { field, .. } = target {
+        // A receiver-qualified write: every entity type with that field.
+        for spec in &model.entity_specs {
+            if spec.field_indices.contains_key(field) {
+                footprint
+                    .entity_fields
+                    .insert((spec.name.clone(), field.clone()));
+            }
+        }
     }
 }
 

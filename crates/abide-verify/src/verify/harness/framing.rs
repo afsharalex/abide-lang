@@ -184,6 +184,23 @@ fn collect_primed_fields(
             IRExpr::Var { name, .. } if sys_fields.contains(name) => {
                 touched.insert(name.clone());
             }
+            IRExpr::Field { .. }
+                if inner
+                    .record_root()
+                    .is_some_and(|root| sys_fields.contains(root)) =>
+            {
+                let mut components = Vec::new();
+                let mut target = inner.as_ref();
+                while let IRExpr::Field { expr, field, .. } = target {
+                    components.push(field.as_str());
+                    target = expr;
+                }
+                if let IRExpr::Var { name, .. } = target {
+                    components.push(name);
+                    components.reverse();
+                    touched.insert(components.join("."));
+                }
+            }
             IRExpr::Field {
                 expr: recv, field, ..
             } => {
@@ -247,6 +264,68 @@ pub(super) fn system_field_name_sets(systems: &[IRSystem]) -> HashMap<String, Ha
         .collect()
 }
 
+// A write to a record member leaves the other members of that same record
+// unchanged. Frame those projections separately from whole system fields.
+pub(super) fn frame_updated_system_fields(
+    pool: &SlotPool,
+    system: &IRSystem,
+    touched: &HashSet<String>,
+    step: usize,
+) -> Result<Vec<Bool>, String> {
+    fn frame(
+        path: &str,
+        ty: &IRType,
+        before: &SmtValue,
+        after: &SmtValue,
+        touched: &HashSet<String>,
+        frames: &mut Vec<Bool>,
+    ) -> Result<(), String> {
+        if touched.contains(path) {
+            return Ok(());
+        }
+        if let IRType::Record { fields, .. } = ty {
+            let prefix = format!("{path}.");
+            if touched.iter().any(|target| target.starts_with(&prefix)) {
+                for field in fields {
+                    frame(
+                        &format!("{prefix}{}", field.name),
+                        &field.ty,
+                        &smt::record_field(before, ty, &field.name)?,
+                        &smt::record_field(after, ty, &field.name)?,
+                        touched,
+                        frames,
+                    )?;
+                }
+                return Ok(());
+            }
+        }
+        frames.push(smt::smt_eq(before, after)?);
+        Ok(())
+    }
+
+    let mut frames = Vec::new();
+    for field in &system.fields {
+        let at = |time| {
+            pool.system_field_at(&system.name, &field.name, time)
+                .ok_or_else(|| {
+                    format!(
+                        "missing field {}.{} at step {time}",
+                        system.name, field.name
+                    )
+                })
+        };
+        frame(
+            &field.name,
+            &field.ty,
+            at(step)?,
+            at(step + 1)?,
+            touched,
+            &mut frames,
+        )?;
+    }
+    Ok(frames)
+}
+
 pub(crate) fn system_field_frame_conjuncts(
     pool: &SlotPool,
     vctx: &VerifyContext,
@@ -255,16 +334,16 @@ pub(crate) fn system_field_frame_conjuncts(
     owner: &IRSystem,
     body: &[IRAction],
     step: usize,
-) -> Vec<Bool> {
+) -> Result<Vec<Bool>, String> {
     if step::requires_sequential_updates(body, systems, entities) {
         // The staged relation frames every system at each operation.
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let system_field_sets = system_field_name_sets(systems);
     let mut sys_frames = Vec::new();
     if let Some(field_set) = system_field_sets.get(&owner.name) {
         let touched = extract_primed_system_fields(body, field_set);
-        sys_frames.extend(frame_system_fields(pool, owner, &touched, step));
+        sys_frames.extend(frame_updated_system_fields(pool, owner, &touched, step)?);
         sys_frames.extend(system_field_fsm_conjuncts(
             pool, vctx, owner, &touched, step,
         ));
@@ -275,7 +354,7 @@ pub(crate) fn system_field_frame_conjuncts(
             sys_frames.extend(frame_system_fields(pool, other_sys, &empty, step));
         }
     }
-    sys_frames
+    Ok(sys_frames)
 }
 
 pub(super) fn system_field_fsm_conjuncts(

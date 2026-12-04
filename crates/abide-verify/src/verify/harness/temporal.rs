@@ -67,7 +67,7 @@ pub fn try_transition_constraints(
                 system,
                 &event.body,
                 step,
-            );
+            )?;
             if sys_frames.is_empty() {
                 disjuncts.push(event_formula);
             } else {
@@ -188,7 +188,7 @@ pub fn try_transition_constraints_with_fire(
                     system,
                     &event.body,
                     step,
-                );
+                )?;
                 let event_formula = if sys_frames.is_empty() {
                     event_formula
                 } else {

@@ -1,0 +1,8 @@
+struct Leaf { value: int, sibling: int }
+struct IndexState { leaf: Leaf, outer: int }
+system S {
+    index: IndexState = IndexState { leaf: Leaf { value: 0, sibling: 8 }, outer: 3 };
+    command stage() = { index.leaf.value' = 1; }
+}
+scene correct { given { let s = S {}; } when { s.stage(); } then { assert s.index.leaf.value == 1 and s.index.leaf.sibling == 8 and s.index.outer == 3; } }
+scene wrong { given { let s = S {}; } when { s.stage(); } then { assert s.index.leaf.sibling != 8 or s.index.outer != 3; } }

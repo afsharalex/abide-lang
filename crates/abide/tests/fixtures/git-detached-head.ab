@@ -1,0 +1,10 @@
+type Oid = string;
+enum Head = Symbolic { name: string } | Direct { target: Oid };
+system Checkout {
+    head: Head = @Symbolic { name: "main" };
+    command detach() = { head' = @Direct { target: "root" }; }
+}
+scene detached { given { let repo = Checkout {}; } when { repo.detach(); }
+    then { assert repo.head == @Direct { target: "root" }; } }
+scene wrong { given { let repo = Checkout {}; } when { repo.detach(); }
+    then { assert repo.head == @Direct { target: "different" }; } }

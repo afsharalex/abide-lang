@@ -349,6 +349,28 @@ impl DefEnv {
         }
     }
 
+    /// Resolve a closed data initializer without substituting caller state or
+    /// bypassing a function contract. Only total literal constructors qualify.
+    pub fn nullary_data_value(&self, name: &str) -> Option<IRExpr> {
+        fn resolve(defs: &DefEnv, name: &str, visiting: &mut HashSet<String>) -> Option<IRExpr> {
+            let entry = defs.get(name)?;
+            if !entry.params.is_empty()
+                || !entry.requires.is_empty()
+                || !visiting.insert(name.into())
+            {
+                return None;
+            }
+            let mut body = entry.body.clone();
+            for dependency in free_vars(&body) {
+                let value = resolve(defs, &dependency, visiting)?;
+                body = substitute_var(body, &dependency, &value);
+            }
+            visiting.remove(name);
+            super::encode::is_closed_value(&body).then_some(body)
+        }
+        resolve(self, name, &mut HashSet::new())
+    }
+
     /// Try to expand an `App` chain. Decomposes the chain, looks up the def,
     /// and performs beta-reduction if arity matches.
     pub fn expand_app(&self, expr: &IRExpr) -> Option<IRExpr> {

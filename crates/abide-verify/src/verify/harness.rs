@@ -75,6 +75,7 @@ pub struct SlotPool {
     /// (`system_name`, `field_name`) → vec of `SmtValue` per time step.
     /// Field names may be compound for struct fields: "ui.screen".
     pub system_field_vars: HashMap<(String, String), Vec<SmtValue>>,
+    system_field_types: std::rc::Rc<HashMap<(String, String), IRType>>,
     /// set of struct-typed system field base names per system.
     /// Used to detect `Field(Var("ui"), "screen")` as a system field access.
     pub system_struct_fields: HashMap<String, HashSet<String>>,
@@ -249,6 +250,7 @@ pub fn create_slot_pool_with_systems(
 
         // create Z3 variables for system flat state fields.
         let mut system_field_vars = HashMap::new();
+        let mut system_field_types = HashMap::new();
         let mut system_struct_fields: HashMap<String, HashSet<String>> = HashMap::new();
         for sys in systems {
             for field in &sys.fields {
@@ -258,7 +260,9 @@ pub fn create_slot_pool_with_systems(
                         state_field_var(&name, &field.ty)
                     })
                     .collect::<Result<Vec<_>, String>>()?;
-                system_field_vars.insert((sys.name.clone(), field.name.clone()), vars);
+                let key = (sys.name.clone(), field.name.clone());
+                system_field_types.insert(key.clone(), field.ty.clone());
+                system_field_vars.insert(key, vars);
                 // Track struct base names (fields with "." in their name).
                 if let Some(base) = field.name.split('.').next() {
                     if field.name.contains('.') {
@@ -278,6 +282,7 @@ pub fn create_slot_pool_with_systems(
             identity_labels,
             bound,
             system_field_vars,
+            system_field_types: std::rc::Rc::new(system_field_types),
             system_struct_fields,
             scheduled_systems: None,
         }
@@ -337,6 +342,16 @@ pub fn domain_constraints(
                         }
                     }
                 }
+            }
+        }
+
+        for (key, ty) in pool.system_field_types.iter() {
+            let values = pool
+                .system_field_vars
+                .get(key)
+                .ok_or_else(|| format!("missing state variables for {}.{}", key.0, key.1))?;
+            for value in values {
+                append_value_enum_domains(vctx, ty, value, &mut constraints)?;
             }
         }
 
@@ -666,6 +681,29 @@ fn try_encode_field_default_expr(
         }
     }
 
+    if let (IRType::Record { .. }, IRExpr::Var { name, .. }) = (field_ty, default_expr) {
+        if ctx.vctx.defs.get(name).is_some() {
+            if ctx
+                .pool
+                .system_field_at(ctx.system_name, name, step)
+                .is_some()
+                || ctx
+                    .pool
+                    .field_at(ctx.entity, ctx.slot, name, step)
+                    .is_some()
+            {
+                return Err(format!(
+                    "ambiguous record initializer `{name}` also names a state field"
+                ));
+            }
+            let data = ctx
+                .vctx
+                .defs
+                .nullary_data_value(name)
+                .ok_or_else(|| format!("unsupported record initializer `{name}`"))?;
+            return try_encode_slot_expr(ctx, &data, step);
+        }
+    }
     try_encode_slot_expr(ctx, default_expr, step)
 }
 

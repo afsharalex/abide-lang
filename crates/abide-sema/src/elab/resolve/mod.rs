@@ -58,6 +58,18 @@ pub(super) struct Ctx {
 }
 
 impl Ctx {
+    fn set_observation_instances(&mut self, instances: &[ELetBinding]) {
+        self.observation_instances = instances
+            .iter()
+            .map(|binding| {
+                (
+                    binding.name.clone(),
+                    self.canonical_name(&binding.system_type).to_owned(),
+                )
+            })
+            .collect();
+    }
+
     fn from_env(env: &Env) -> Self {
         let entity_canonical: HashMap<String, String> = env
             .entities
@@ -322,7 +334,7 @@ pub fn resolve(env: &mut Env) {
     resolve_externs(env, &ctx);
     resolve_interfaces(env, &ctx);
     resolve_verifies(env, &mut ctx);
-    resolve_scenes(env, &ctx);
+    resolve_scenes(env, &mut ctx);
     resolve_theorems(env, &ctx);
     resolve_lemmas(env, &ctx);
     resolve_axioms(env, &ctx);
@@ -1762,28 +1774,43 @@ fn resolve_all_types(env: &mut Env) {
         .iter()
         .map(|(key, entity)| (key.clone(), entity.name.clone()))
         .collect();
+    env.types = resolve_declarations(
+        &env.types,
+        &entity_canonical,
+        &env.generic_types,
+        &mut env.errors,
+    );
+}
+
+pub(super) fn resolve_declarations(
+    declarations: &HashMap<String, Ty>,
+    entities: &HashMap<String, String>,
+    generics: &HashMap<String, GenericTypeDef>,
+    errors: &mut Vec<ElabError>,
+) -> HashMap<String, Ty> {
     // Resolve declarations in dependency order. Substituting a raw Tree into
     // Commit would otherwise leave Tree's Oid fields unresolved inside Commit.
-    let declarations = std::mem::take(&mut env.types);
+    let mut resolved = HashMap::new();
     let mut visiting = std::collections::HashSet::new();
     let mut names: Vec<_> = declarations.keys().collect();
     names.sort_unstable();
     for name in names {
         if let Err(cycle) = resolve_type_declaration(
             name,
-            &declarations,
-            &entity_canonical,
-            &env.generic_types,
+            declarations,
+            entities,
+            generics,
             &mut visiting,
-            &mut env.types,
+            &mut resolved,
         ) {
-            env.errors.push(ElabError::new(
+            errors.push(ElabError::new(
                 ErrorKind::TypeMismatch,
                 format!("cyclic structural type definition involving `{cycle}`"),
                 "record and alias fields must have a finite structural type".to_owned(),
             ));
         }
     }
+    resolved
 }
 
 fn resolve_type_declaration(
@@ -2454,16 +2481,7 @@ fn resolve_verifies(env: &mut Env, ctx: &mut Ctx) {
                 ctx.resolve_ty(&Ty::Store(store.entity_type.clone())),
             )
         }));
-        ctx.observation_instances = verify
-            .let_bindings
-            .iter()
-            .map(|b| {
-                (
-                    b.name.clone(),
-                    ctx.canonical_name(&b.system_type).to_owned(),
-                )
-            })
-            .collect();
+        ctx.set_observation_instances(&verify.let_bindings);
         verify.asserts = verify
             .asserts
             .iter()
@@ -2478,11 +2496,12 @@ fn resolve_verifies(env: &mut Env, ctx: &mut Ctx) {
     }
 }
 
-fn resolve_scenes(env: &mut Env, ctx: &Ctx) {
+fn resolve_scenes(env: &mut Env, ctx: &mut Ctx) {
     for scene in &mut env.scenes {
         // Collect given variables as binders — they scope over when/then sections.
         // Given vars get Ty::Entity so that field accesses (o.status) carry the
         // entity type, enabling downstream checks like match exhaustiveness.
+        ctx.set_observation_instances(&scene.let_bindings);
         let mut scene_bound = property_state_bindings(ctx, &scene.let_bindings);
         for store in &scene.stores {
             scene_bound.insert(
@@ -2525,6 +2544,7 @@ fn resolve_scenes(env: &mut Env, ctx: &Ctx) {
             .iter()
             .map(|e| resolve_expr(ctx, &scene_bound, e))
             .collect();
+        ctx.observation_instances.clear();
     }
 }
 
@@ -3151,6 +3171,29 @@ verify target [depth: 2] {
             .contains("cyclic structural type definition involving `A`"));
         assert!(matches!(env.types["A"], Ty::Error));
         assert!(matches!(env.types["B"], Ty::Error));
+    }
+
+    #[test]
+    fn module_field_resolution_preserves_generic_relation_columns_for_registration() {
+        let program = abide_syntax::parse::parse_string(
+            "module T; enum Option<T> = Some(T) | None;
+             type Edges = Rel<Option<int>, int>;
+             entity Graph { id: identity; edges: Edges; }",
+        )
+        .unwrap();
+        let mut env = crate::elab::collect::collect(&program);
+        env.build_working_namespace();
+        let field = env.entities["Graph"]
+            .fields
+            .iter()
+            .find(|f| f.name == "edges")
+            .unwrap();
+        let mut uses = Vec::new();
+        collect_all_param_uses(&field.ty, &mut uses);
+        assert!(
+            matches!(uses.as_slice(), [(name, args)] if name == "Option" && matches!(args.as_slice(), [Ty::Builtin(BuiltinTy::Int)])),
+            "generic column before registration: {uses:?}"
+        );
     }
 
     #[test]

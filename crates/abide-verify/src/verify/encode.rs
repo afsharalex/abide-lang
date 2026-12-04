@@ -996,7 +996,7 @@ fn encode_pure_app(expr: &IRExpr, scope: PureEncodingScope<'_>) -> Result<SmtVal
 
 /// Literal data built only from literals and literal constructors. Such a value
 /// is total: evaluating it has no definedness or call obligations.
-fn is_closed_value(expr: &IRExpr) -> bool {
+pub(super) fn is_closed_value(expr: &IRExpr) -> bool {
     match expr {
         IRExpr::Lit { .. } => true,
         IRExpr::SeqLit { elements, .. }

@@ -755,6 +755,35 @@ impl Env {
             let module_generics: HashMap<String, GenericTypeDef> =
                 Self::flatten_sorted(&self.generic_types, module.as_deref());
 
+            // Variant payloads belong to their declaring module too. In particular,
+            // a private type alias must be resolved before importing its public enum.
+            // Other fields must retain their generic applications until the
+            // monomorphization pass registers their constructors and payloads.
+            let payload_types = super::resolve::resolve_declarations(
+                &module_types,
+                &module_entities,
+                &module_generics,
+                &mut self.errors,
+            );
+            for (key, ty) in &self.types {
+                if key.rsplit_once("::").map(|(owner, _)| owner) != module.as_deref() {
+                    continue;
+                }
+                let Ty::Enum(name, _) = ty else { continue };
+                if let Some(variants) = self.variant_fields.get_mut(name) {
+                    for (_, fields) in variants {
+                        for (_, ty) in fields {
+                            *ty = Self::resolve_ty_with(
+                                &payload_types,
+                                &module_entities,
+                                &module_generics,
+                                ty,
+                            );
+                        }
+                    }
+                }
+            }
+
             // Resolve entity field types for entities in this module.
             for (key, entity) in &mut self.entities {
                 if !Self::key_matches_module(key, module.as_deref()) {

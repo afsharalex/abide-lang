@@ -4737,3 +4737,45 @@ fn record_state_enum_domains_exclude_nonmembers() {
     solver.assert(smt::int_eq(status.as_int().unwrap(), &smt::int_lit(2)));
     assert_eq!(solver.check(), SatResult::Unsat);
 }
+
+#[test]
+fn system_enum_domain_applies_at_every_state() {
+    let vctx = make_vctx();
+    let status = make_order_entity().fields.remove(1);
+    let system = IRSystem {
+        fields: vec![status],
+        ..make_system_with_int_fields()
+    };
+    let pool = create_slot_pool_with_systems(&[], &HashMap::new(), 1, &[system]).unwrap();
+    let domains = domain_constraints(&pool, &vctx, &[]).unwrap();
+    let (first, last) = vctx.enum_ranges["OrderStatus"];
+    for step in 0..=1 {
+        for (id, expected) in [(first, SatResult::Sat), (last + 1, SatResult::Unsat)] {
+            let solver = AbideSolver::new();
+            for domain in &domains {
+                solver.assert(domain);
+            }
+            solver.assert(
+                smt::smt_eq(
+                    pool.system_field_at("Ui", "status", step).unwrap(),
+                    &smt::int_val(id),
+                )
+                .unwrap(),
+            );
+            assert_eq!(solver.check(), expected, "step {step}, id {id}");
+        }
+    }
+}
+
+#[test]
+fn nested_checkout_writes_name_the_full_primed_path() {
+    let ir = crate::verify::tests::lower_source_file(
+        "checkout.ab",
+        include_str!("../../../../abide/tests/fixtures/git-deep-update.ab"),
+    );
+    let action = &ir.systems[0].actions[0];
+    assert_eq!(
+        extract_primed_system_fields(&action.body, &HashSet::from(["index".to_owned()])),
+        HashSet::from(["index.leaf.value".to_owned()])
+    );
+}

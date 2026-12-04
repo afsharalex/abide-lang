@@ -2495,7 +2495,7 @@ fn scene_system_frames(
         .iter()
         .find(|system| system.name == event.scene_event.system)
         .ok_or_else(|| format!("scene system not found: {}", event.scene_event.system))?;
-    Ok(harness::system_field_frame_conjuncts(
+    harness::system_field_frame_conjuncts(
         ctx.pool,
         ctx.vctx,
         ctx.relevant_entities,
@@ -2503,7 +2503,7 @@ fn scene_system_frames(
         owner,
         &action.body,
         step,
-    ))
+    )
 }
 
 // Conservative state ownership for same-step composition, including callees.

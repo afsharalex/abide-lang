@@ -583,6 +583,14 @@ retry regression without a user-written helper. It is a narrow induction
 strategy, not general lemma discovery. Explicit checked helpers remain usable,
 including during targeted verification.
 
+A system can store a record and replace it as a whole. A scene can observe
+the updated value through its instance binding, for example
+`repo.index.staged`. Assigning one member preserves its siblings. A
+zero-argument initializer that builds closed data can call other such
+initializers. This case requires that each helper has no preconditions.
+The checkout regressions check the new value, reject the old value and verify
+that another system's index stays unchanged.
+
 [Quantified prefix and record temporal regressions](../crates/abide/tests/quantified_prefix.rs)
 exercise sequence construction identities and named record values. Sequence
 normalization retains native out-of-bounds terms and does not bound the input

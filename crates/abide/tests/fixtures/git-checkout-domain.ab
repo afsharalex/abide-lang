@@ -1,0 +1,5 @@
+enum Status = New | Clean;
+struct IndexState { status: Status }
+system Checkout { index: IndexState; command idle() = {} }
+scene genuine { given { let repo = Checkout {}; } when { repo.idle(); } then { assert repo.index.status == @New; } }
+scene impossible { given { let repo = Checkout {}; } when { repo.idle(); } then { assert repo.index.status != @New and repo.index.status != @Clean; } }

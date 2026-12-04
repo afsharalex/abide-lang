@@ -1,0 +1,20 @@
+struct IndexState { staged: int, unchanged: int }
+fn seed(): IndexState = IndexState { staged: 3, unchanged: 8 };
+system Checkout {
+    index: IndexState = seed();
+    command stage() when index.staged == 3 = { index.staged' = 5; }
+}
+system Mirror { index: IndexState = IndexState { staged: 17, unchanged: 19 }; }
+scene correct {
+    given { let repo = Checkout {}; let mirror = Mirror {}; }
+    when { repo.stage(); }
+    then { assert repo.index.staged == 5 and repo.index.unchanged == 8 and mirror.index.staged == 17; }
+}
+scene changed_sibling {
+    given { let repo = Checkout {}; } when { repo.stage(); }
+    then { assert repo.index.unchanged != 8; }
+}
+scene wrong_owner {
+    given { let repo = Checkout {}; let mirror = Mirror {}; }
+    when { repo.stage(); } then { assert mirror.index.staged == 5; }
+}

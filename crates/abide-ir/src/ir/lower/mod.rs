@@ -103,6 +103,7 @@ fn lower_with_mode(er: &E::ElabResult, mode: CompileMode) -> (IRProgram, LowerDi
     let variant_info: VariantInfo<'_> = er
         .types
         .iter()
+        .filter(|t| matches!(t.ty, E::Ty::Enum(..)))
         .map(|t| (t.name.clone(), t.variants.as_slice()))
         .collect();
     // Collect newtype names so constructor calls can be made transparent.
@@ -320,6 +321,7 @@ pub struct LowerCtx<'a> {
     /// Parameters keep their refinement types (execution typing).
     refined_params: bool,
     pub variants: &'a VariantInfo<'a>,
+    active_enums: std::cell::RefCell<std::collections::HashSet<String>>,
     /// Names of newtype declarations. Used to detect newtype constructor
     /// calls during lowering and make them transparent (identity).
     pub newtypes: std::collections::HashSet<String>,
@@ -337,6 +339,7 @@ impl<'a> LowerCtx<'a> {
             mode: CompileMode::Atomic,
             refined_params: false,
             variants,
+            active_enums: Default::default(),
             newtypes,
             command_returns: CommandReturns::new(),
             diagnostics: std::cell::RefCell::new(DiagnosticSink::new()),
@@ -368,6 +371,14 @@ fn lower_type(et: &E::EType, ctx: &LowerCtx<'_>) -> IRTypeEntry {
 fn lower_ty(ty: &E::Ty, ctx: &LowerCtx<'_>) -> IRType {
     match ty {
         E::Ty::Enum(n, cs) => {
+            // Recursive edges retain the nominal reference shape already used
+            // for named enum payloads instead of expanding an infinite tree.
+            if !ctx.active_enums.borrow_mut().insert(n.clone()) {
+                return IRType::Enum {
+                    name: n.clone(),
+                    variants: cs.iter().map(super::types::IRVariant::simple).collect(),
+                };
+            }
             // Look up field info from the elab variant map
             let variants = if let Some(elab_variants) = ctx.variants.get(n.as_str()) {
                 elab_variants
@@ -391,6 +402,7 @@ fn lower_ty(ty: &E::Ty, ctx: &LowerCtx<'_>) -> IRType {
                 // Fallback: no elab info, treat all constructors as fieldless
                 cs.iter().map(super::types::IRVariant::simple).collect()
             };
+            ctx.active_enums.borrow_mut().remove(n);
             IRType::Enum {
                 name: n.clone(),
                 variants,
@@ -723,56 +735,6 @@ fn lower_fsm(fsm: &E::EFsm) -> crate::ir::types::IRFsm {
         enum_name: fsm.enum_name.clone(),
         transitions,
     }
-}
-
-/// flatten system fields into IRFields.
-///
-/// Primitive fields (Int, bool, enum) produce one IRField each.
-/// Struct-typed fields are flattened: `ui: UiState = UiState { screen: @home, mode: @normal }`
-/// becomes `[IRField("ui.screen",...), IRField("ui.mode",...)]`.
-fn flatten_system_fields(fields: &[E::EField], ctx: &LowerCtx<'_>) -> Vec<IRField> {
-    let mut out = Vec::new();
-    for f in fields {
-        match &f.ty {
-            E::Ty::Record(_, sub_fields) => {
-                // Extract per-sub-field defaults from the struct constructor.
-                let ctor_defaults = extract_struct_ctor_defaults(&f.default);
-                for (sub_name, sub_ty) in sub_fields {
-                    let compound_name = format!("{}.{sub_name}", f.name);
-                    let sub_default = ctor_defaults.get(sub_name.as_str());
-                    let (default, initial_constraint) = match sub_default {
-                        Some(e) => (Some(lower_expr(e, ctx)), None),
-                        None => (None, None),
-                    };
-                    out.push(IRField {
-                        is_identity: false,
-                        name: compound_name,
-                        ty: lower_ty(sub_ty, ctx),
-                        default,
-                        initial_constraint,
-                    });
-                }
-            }
-            _ => {
-                out.push(lower_field(f, ctx));
-            }
-        }
-    }
-    out
-}
-
-/// Extract named field defaults from a StructCtor expression.
-/// Returns a map of sub-field name → expression.
-fn extract_struct_ctor_defaults(
-    default: &Option<E::EFieldDefault>,
-) -> std::collections::HashMap<&str, &E::EExpr> {
-    let mut map = std::collections::HashMap::new();
-    if let Some(E::EFieldDefault::Value(E::EExpr::StructCtor(_, _, fields, _))) = default {
-        for (name, expr) in fields {
-            map.insert(name.as_str(), expr);
-        }
-    }
-    map
 }
 
 fn lower_field(ef: &E::EField, ctx: &LowerCtx<'_>) -> IRField {

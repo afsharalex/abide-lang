@@ -914,7 +914,12 @@ impl Execution<'_> {
                 } else {
                     HashSet::new()
                 };
-                parts.extend(frame_system_fields(&pool, system, &touched, self.ctx.step));
+                parts.extend(frame_updated_system_fields(
+                    &pool,
+                    system,
+                    &touched,
+                    self.ctx.step,
+                )?);
                 parts.extend(system_field_fsm_conjuncts(
                     &pool,
                     self.ctx.vctx,

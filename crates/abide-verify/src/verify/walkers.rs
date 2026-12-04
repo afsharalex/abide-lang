@@ -1747,6 +1747,16 @@ fn extract_witness_value_with_pool(
                 .ok_or_else(|| "failed to evaluate dynamic enum witness value".to_owned()),
             _ => Err("expected Int or Dynamic SMT value for enum extraction".to_owned()),
         },
+        IRType::Record { fields, .. } if pool.is_some() => {
+            let mut members = BTreeMap::new();
+            for field in fields {
+                let projection = smt::record_field(val, ty, &field.name)?;
+                let member =
+                    extract_witness_value_with_pool(model, &projection, variants, &field.ty, pool)?;
+                members.insert(field.name.clone(), member);
+            }
+            Ok(op::WitnessValue::Record(members))
+        }
         IRType::String
         | IRType::Record { .. }
         | IRType::Fn { .. }
@@ -2548,6 +2558,33 @@ mod tests {
     };
     use crate::verify::find_unsupported_in_actions;
     use crate::verify::unsupported_corpus;
+
+    #[test]
+    fn operational_record_witness_decodes_named_fields() {
+        let ir = crate::verify::tests::lower_source_file("state.ab", "struct IndexState { staged: int } system S { index: IndexState = IndexState { staged: 7 }; }");
+        let ty = &ir.systems[0].fields[0].ty;
+        let context = VerifyContext::from_ir(&ir);
+        let pool =
+            harness::create_slot_pool_with_systems(&[], &HashMap::new(), 0, &ir.systems).unwrap();
+        let value = smt::product_value(ty, vec![smt::int_val(7)]).unwrap();
+        let solver = AbideSolver::new();
+        assert_eq!(solver.check(), smt::SatResult::Sat);
+        let actual = extract_operational_witness_value(
+            &solver.get_model().unwrap(),
+            &value,
+            &context.variants,
+            ty,
+            &pool,
+        )
+        .unwrap();
+        assert_eq!(
+            actual,
+            op::WitnessValue::Record(BTreeMap::from([(
+                "staged".into(),
+                op::WitnessValue::Int(7)
+            )]))
+        );
+    }
 
     #[test]
     fn owning_identity_extraction_preserves_slot_labels_and_command_arguments() {

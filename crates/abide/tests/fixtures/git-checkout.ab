@@ -1,0 +1,16 @@
+// Eliminate Git maps, strings, ADTs, command arguments and helper functions.
+struct IndexState { staged: int }
+system Checkout {
+  index: IndexState = IndexState { staged: 0 };
+  command stage() = { index' = IndexState { staged: 1 }; }
+}
+scene staged_is_visible {
+  given { let repo = Checkout {}; }
+  when { repo.stage(); }
+  then { assert repo.index.staged == 1; }
+}
+scene wrong_old_index {
+  given { let repo = Checkout {}; }
+  when { repo.stage(); }
+  then { assert repo.index.staged == 0; }
+}

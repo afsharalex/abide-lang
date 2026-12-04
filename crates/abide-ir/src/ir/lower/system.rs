@@ -10,7 +10,7 @@ use super::super::types::{
 use super::expr::{lower_pattern, lower_pattern_for_scrutinee};
 use super::qualify::{qualify_action_query_vars, qualify_query_vars_scoped};
 use super::{
-    canonical, extract_param_refinements, flatten_system_fields, lower_derived_field, lower_expr,
+    canonical, extract_param_refinements, lower_derived_field, lower_expr, lower_field,
     lower_guard_refs, lower_invariant, lower_pred, lower_ty, unwrap_alias, LowerCtx,
 };
 use crate::elab::types as E;
@@ -72,7 +72,11 @@ pub(super) fn lower_system(
                 hi: store.hi,
             })
             .collect(),
-        fields: flatten_system_fields(&es.fields, ctx),
+        fields: es
+            .fields
+            .iter()
+            .map(|field| lower_field(field, ctx))
+            .collect(),
         entities,
         commands: es
             .commands

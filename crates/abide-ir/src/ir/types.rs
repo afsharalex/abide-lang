@@ -1233,8 +1233,7 @@ pub struct IRSystem {
     pub name: std::string::String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub store_params: Vec<IRStoreParam>,
-    /// flat state fields declared on this system.
-    /// Struct-typed fields are flattened into sub-fields (e.g., "ui.screen").
+    /// State fields retain their declared types and complete initializers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<IRField>,
     pub entities: Vec<std::string::String>,
@@ -1492,6 +1491,9 @@ impl IRAction {
         };
         match expr.as_ref() {
             IRExpr::Var { .. } => Some(IRAtomicUpdateReceiver::System),
+            IRExpr::Field { expr, .. } if expr.record_root().is_some() => {
+                Some(IRAtomicUpdateReceiver::System)
+            }
             IRExpr::Field { expr, .. } => match expr.as_ref() {
                 IRExpr::Var { name, .. } => Some(IRAtomicUpdateReceiver::Entity(name)),
                 _ => None,
@@ -2020,6 +2022,20 @@ pub struct IRTypeEntry {
 }
 
 impl IRExpr {
+    /// Root of a path through a record value. Entity references take a
+    /// separate route, even when their fields have the same names.
+    pub fn record_root(&self) -> Option<&str> {
+        match self {
+            Self::Var {
+                name,
+                ty: IRType::Record { .. },
+                ..
+            } => Some(name),
+            Self::Field { expr, .. } => expr.record_root(),
+            _ => None,
+        }
+    }
+
     /// Visit every direct subexpression.
     pub fn for_each_child<'a>(&'a self, visit: &mut dyn FnMut(&'a IRExpr)) {
         match self {

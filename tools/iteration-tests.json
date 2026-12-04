@@ -1796,6 +1796,71 @@
       "binary": "abide-sema",
       "name": "elab::resolve::tests::nested_record_fields_resolve_through_declared_aliases",
       "purpose": "Preserve the declared OID type inside nested records"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "checkout_scene_sees_the_updated_index_and_refutes_the_old_value",
+      "purpose": "Require the updated Git index and reject its old value on both solvers"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "checkout_projected_write_preserves_its_sibling_and_the_other_owner",
+      "purpose": "Keep a record member and the other system's index unchanged"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "sampled_checkout_initializes_the_index_before_staging",
+      "purpose": "Replay the seeded index initializer and its member write"
+    },
+    {
+      "binary": "abide-ir",
+      "name": "ir::lower::tests::checkout_index_keeps_its_record_type_and_function_initializer",
+      "purpose": "Preserve the declared record field and its initializer in IR"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "an_unspecified_checkout_status_has_only_declared_variants",
+      "purpose": "Reject a scene whose witness would need a nonexistent enum variant"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::harness::tests::system_enum_domain_applies_at_every_state",
+      "purpose": "Check the declared enum domain on both endpoints of a step"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "a_record_initializer_cannot_hide_a_nested_precondition",
+      "purpose": "Refuse to synthesize a record from a helper with an unmet precondition"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "nested_checkout_update_changes_only_one_leaf",
+      "purpose": "Reach an updated nested leaf and rule out changes to either sibling"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::harness::tests::nested_checkout_writes_name_the_full_primed_path",
+      "purpose": "Retain both the record root and nested member names when collecting writes"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "checkout_witness_names_the_staged_field_before_and_after_the_command",
+      "purpose": "Read the typed index and stage command directly from the native witness"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "detached_checkout_preserves_the_oid_in_its_variant_payload",
+      "purpose": "Witness detachment to the requested OID and reject a different detached tip"
+    },
+    {
+      "binary": "abide-ir",
+      "name": "ir::lower::tests::a_detached_head_declares_a_string_object_id",
+      "purpose": "Retain the OID string alias when lowering a variant payload"
+    },
+    {
+      "binary": "abide-sema",
+      "name": "elab::resolve::tests::module_field_resolution_preserves_generic_relation_columns_for_registration",
+      "purpose": "Keep generic relation column uses available for monomorphization after module field resolution"
     }
   ]
 }

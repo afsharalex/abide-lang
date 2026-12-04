@@ -550,3 +550,112 @@ fn git_root_commit_preserves_the_tree_and_refutes_a_wrong_oid() {
         ],
     );
 }
+
+#[test]
+fn checkout_scene_sees_the_updated_index_and_refutes_the_old_value() {
+    check_verdicts(
+        include_str!("fixtures/git-checkout.ab"),
+        &[
+            ("staged_is_visible", "scene_pass"),
+            ("wrong_old_index", "scene_fail"),
+        ],
+    );
+}
+
+#[test]
+fn checkout_projected_write_preserves_its_sibling_and_the_other_owner() {
+    check_verdicts(
+        include_str!("fixtures/git-checkout-frames.ab"),
+        &[
+            ("correct", "scene_pass"),
+            ("changed_sibling", "scene_fail"),
+            ("wrong_owner", "scene_fail"),
+        ],
+    );
+}
+
+#[test]
+fn sampled_checkout_initializes_the_index_before_staging() {
+    let fields = run_refs_once(
+        "struct IndexState { staged: int, retained: int }
+        fn seed(): IndexState = IndexState { staged: 3, retained: 8 };
+        system Refs { index: IndexState = seed();
+        command stage() = { index.staged' = index.staged + 2; } }",
+    );
+    assert_eq!(fields["index.staged"], abide::witness::WitnessValue::Int(5));
+    assert_eq!(
+        fields["index.retained"],
+        abide::witness::WitnessValue::Int(8)
+    );
+}
+
+#[test]
+fn an_unspecified_checkout_status_has_only_declared_variants() {
+    check_verdicts(
+        include_str!("fixtures/git-checkout-domain.ab"),
+        &[("genuine", "scene_pass"), ("impossible", "scene_fail")],
+    );
+}
+
+#[test]
+fn nested_checkout_update_changes_only_one_leaf() {
+    check_verdicts(
+        include_str!("fixtures/git-deep-update.ab"),
+        &[("correct", "scene_pass"), ("wrong", "scene_fail")],
+    );
+}
+
+#[test]
+fn a_record_initializer_cannot_hide_a_nested_precondition() {
+    let source = "struct IndexState { staged: int }
+        fn forbidden(): IndexState requires false { IndexState { staged: 7 } }
+        fn seed(): IndexState = forbidden();
+        system Checkout { index: IndexState = seed(); command idle() = {} }
+        scene admitted { given { let repo = Checkout {}; } when { repo.idle(); }
+            then { assert repo.index.staged == 7; } }";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        let row = &report["results"][0];
+        assert_eq!(row["name"], "admitted", "{report}");
+        assert_eq!(row["kind"], "verification_error", "{row}");
+        assert_eq!(
+            row["reason"], "unsupported record initializer `seed`",
+            "{row}"
+        );
+    }
+}
+
+#[test]
+fn checkout_witness_names_the_staged_field_before_and_after_the_command() {
+    for solver in ["z3", "cvc5"] {
+        let report = verify(include_str!("fixtures/git-checkout.ab"), solver);
+        let row = &report["results"][0];
+        assert_eq!(row["name"], "staged_is_visible", "{report}");
+        assert_eq!(row["kind"], "scene_pass", "{row}");
+        let behavior = row
+            .pointer("/evidence/payload/payload/payload/payload/behavior")
+            .unwrap();
+        let states = behavior["states"].as_array().unwrap();
+        assert_eq!(states.len(), 2);
+        for (index, state) in states.iter().enumerate() {
+            assert_eq!(
+                state["system_fields"]["Checkout"]["index"],
+                serde_json::json!({
+                    "kind":"record", "value":{"staged":{"kind":"int", "value":index}}
+                }),
+                "{state}"
+            );
+        }
+        let step = &behavior["transitions"][0]["atomic_steps"][0];
+        assert_eq!(step["system"], "Checkout");
+        assert_eq!(step["command"], "stage");
+    }
+}
+
+#[test]
+fn detached_checkout_preserves_the_oid_in_its_variant_payload() {
+    check_verdicts(
+        include_str!("fixtures/git-detached-head.ab"),
+        &[("detached", "scene_pass"), ("wrong", "scene_fail")],
+    );
+}

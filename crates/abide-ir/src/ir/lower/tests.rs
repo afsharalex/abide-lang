@@ -2103,3 +2103,38 @@ fn replica_operations_remain_distinct_in_worker_transport() {
     assert_eq!(assumptions["process_fair"].as_array().unwrap().len(), 2);
     assert_eq!(encoded["returns"][0]["instance"], "east");
 }
+
+#[test]
+fn checkout_index_keeps_its_record_type_and_function_initializer() {
+    let ast = abide_syntax::parse::parse_string(
+        "struct IndexState { staged: int } fn initial(): IndexState = IndexState { staged: 7 }; system Checkout { index: IndexState = initial(); }"
+    ).unwrap();
+    let (typed, errors) = abide_sema::elab::elaborate(&ast);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, errors) = super::lower(&typed);
+    assert!(!errors.has_errors(), "{errors:?}");
+    let fields = &ir.systems[0].fields;
+    assert!(
+        matches!(&fields[..], [IRField { name, ty: IRType::Record { .. }, default: Some(IRExpr::Var { name: init, .. }), .. }] if name == "index" && init == "initial"),
+        "{fields:?}"
+    );
+}
+
+#[test]
+fn a_detached_head_declares_a_string_object_id() {
+    let ast = abide_syntax::parse::parse_string(include_str!(
+        "../../../../abide/tests/fixtures/git-detached-head.ab"
+    ))
+    .unwrap();
+    let (typed, errors) = abide_sema::elab::elaborate(&ast);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, diagnostics) = super::lower(&typed);
+    assert!(!diagnostics.has_errors(), "{diagnostics:?}");
+    let IRType::Enum { variants, .. } = &ir.systems[0].fields[0].ty else {
+        panic!("expected Head")
+    };
+    assert_eq!(
+        variants.iter().find(|v| v.name == "Direct").unwrap().fields[0].ty,
+        IRType::String
+    );
+}
