@@ -1,0 +1,28 @@
+enum Status = Fresh | Stored | Published | Vetoed;
+entity Item {
+  phase: Status = @Fresh;
+  action store() when phase == @Fresh = { phase' = @Stored; }
+  action publish() when phase == @Stored = { phase' = @Published; }
+  action veto() when phase == @Stored = { phase' = @Vetoed; }
+}
+system Files(items: Store<Item>) {
+  command write(c: Item) = { c.store(); }
+  command finish(c: Item, vetoed: bool) when vetoed = { c.veto(); }
+  command finish(c: Item, vetoed: bool) when not vetoed = { c.publish(); }
+}
+program Root(items: Store<Item>) {
+  let files = Files { items: items };
+  proc commit(c: Item, vetoed: bool) {
+    write = files.write(c);
+    publish = files.finish(c, vetoed);
+    write -> publish;
+  }
+}
+verify published [depth: 3] {
+  assume { store items: Item[2]; let root = Root { items: items }; proc root.commit[0..1]; }
+  assert always all c: Item | c.phase != @Published;
+}
+verify vetoed [depth: 3] {
+  assume { store items: Item[2]; let root = Root { items: items }; proc root.commit[0..1]; }
+  assert always all c: Item | c.phase != @Vetoed;
+}

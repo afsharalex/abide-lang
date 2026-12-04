@@ -1,0 +1,24 @@
+system Unused { marker: int; command tick() = {} }
+system Callee {
+  command allowed() requires false = {}
+}
+system Selected {
+  total: int = 0;
+  command bump() { total' = total + 1; }
+  command refuse() { Callee::allowed(); }
+}
+scene completed {
+  given { let s = Selected {}; }
+  when { s.bump(); }
+  then { assert s.total == 1; }
+}
+scene wrong_state {
+  given { let s = Selected {}; }
+  when { s.bump(); }
+  then { assert s.total == 0; }
+}
+scene refused {
+  given { let s = Selected {}; }
+  when { s.refuse(); }
+  then { assert true; }
+}

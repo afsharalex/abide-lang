@@ -475,7 +475,7 @@ impl<'a> ExplicitModel<'a> {
                 continue;
             };
             let built = if initial_witness.is_some() {
-                build_entity_spec_with_real_witness(
+                build_entity_spec_for_replay(
                     entity,
                     slot_count,
                     vctx.entities.get(&entity.name),
@@ -3090,6 +3090,7 @@ fn inactive_field_placeholder_value(
     slot: usize,
 ) -> Result<ExplicitValue, String> {
     match explicit_runtime_type(&field.ty) {
+        IRType::Entity { name } => Ok(ExplicitValue::SlotRef(op::EntitySlotRef::new(name, 0))),
         IRType::Real => Ok(ExplicitValue::Real("0.0".to_owned())),
         IRType::Int => Ok(ExplicitValue::Int(0)),
         IRType::String => Ok(ExplicitValue::Str(String::new())),
@@ -3759,14 +3760,14 @@ fn build_entity_spec<'a>(
     slot_count: usize,
     entity_info: Option<&EntityInfo>,
 ) -> Result<ExplicitEntitySpec<'a>, String> {
-    build_entity_spec_with_real_witness(entity, slot_count, entity_info, false)
+    build_entity_spec_for_replay(entity, slot_count, entity_info, false)
 }
 
-fn build_entity_spec_with_real_witness<'a>(
+fn build_entity_spec_for_replay<'a>(
     entity: &'a IREntity,
     slot_count: usize,
     entity_info: Option<&EntityInfo>,
-    real_witness: bool,
+    replay: bool,
 ) -> Result<ExplicitEntitySpec<'a>, String> {
     let fields = entity
         .fields
@@ -3784,8 +3785,7 @@ fn build_entity_spec_with_real_witness<'a>(
         .collect::<Vec<_>>();
     let mut field_indices = HashMap::new();
     for (index, field) in fields.iter().enumerate() {
-        let supplied_real =
-            real_witness && matches!(explicit_runtime_type(&field.ty), IRType::Real);
+        let supplied_real = replay && matches!(explicit_runtime_type(&field.ty), IRType::Real);
         if let Some(initial_constraint) = &field.initial_constraint {
             let value_locals = HashSet::from(["$".to_owned()]);
             let initial_constraint_field_types =
@@ -3807,7 +3807,11 @@ fn build_entity_spec_with_real_witness<'a>(
                     field.name
                 ));
             }
-        } else if !supplied_real {
+        } else if !supplied_real
+            && !(replay && matches!(explicit_runtime_type(&field.ty), IRType::Entity { .. }))
+        {
+            // Replay initializes active slots below. A reference in an inactive
+            // workflow slot only acquires its value when the invocation starts.
             field_initial_values(field, &entity.name, 0)?;
         }
         field_indices.insert(field.name.clone(), index);

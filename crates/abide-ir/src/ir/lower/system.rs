@@ -647,6 +647,26 @@ fn synthesize_proc_workflow(
             params: proc_params.clone(),
             return_type: None,
         });
+        let predecessors = incoming
+            .get(node.name.as_str())
+            .map(Vec::as_slice)
+            // abide-audit: allow-silent-fallback -- a node with no incoming edges has no predecessor requirement
+            .unwrap_or(&[]);
+        let filter = proc_instance_filter(proc, node, predecessors, &hidden_entity, ctx);
+        // A result-bearing call precedes the match that records its outcome.
+        // An eligible invocation must exist before the callee's contracts apply.
+        let guard = if outcome_ports.contains_key(&node.name) {
+            IRExpr::Exists {
+                var: proc_instance_var(proc),
+                domain: IRType::Entity {
+                    name: hidden_entity.clone(),
+                },
+                body: Box::new(filter.clone()),
+                span: proc.span,
+            }
+        } else {
+            bool_lit_expr(true, proc.span)
+        };
         ir_system.actions.push(IRSystemAction {
             body_kind: abide_core::operation::OperationBodyKind::Atomic,
             preconditions: Vec::new(),
@@ -654,7 +674,7 @@ fn synthesize_proc_workflow(
             postcondition: None,
             name: step_name,
             params: proc_params.clone(),
-            guard: bool_lit_expr(true, proc.span),
+            guard,
             body: lower_proc_node_actions(
                 proc,
                 node,
@@ -679,11 +699,7 @@ fn synthesize_proc_workflow(
                         .unwrap_or_default(),
                 },
                 &hidden_entity,
-                incoming
-                    .get(node.name.as_str())
-                    .cloned()
-                    // abide-audit: allow-silent-fallback -- empty collection/string is the documented neutral value for this path
-                    .unwrap_or_default(),
+                filter,
                 ctx,
             ),
             return_expr: None,
@@ -712,10 +728,9 @@ fn lower_proc_node_actions(
     node: &E::EProcNode,
     node_info: ProcNodeLowerInfo,
     hidden_entity: &str,
-    incoming: Vec<&E::EProcEdge>,
+    filter: IRExpr,
     ctx: &LowerCtx<'_>,
 ) -> Vec<IRAction> {
-    let filter = proc_instance_filter(proc, node, &incoming, hidden_entity, ctx);
     let args: Vec<IRExpr> = node.args.iter().map(|arg| lower_expr(arg, ctx)).collect();
 
     if !node_info.outcome_ports.is_empty() {

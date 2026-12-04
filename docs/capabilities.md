@@ -73,12 +73,18 @@ read one entity while writing another, including when both have the same type.
 The [Git regression scenes](../crates/abide/tests/state_expression_soundness.rs)
 check the executed arm, an unreachable sibling fault and unchanged reader state.
 
+A workflow node that branches on a command result checks the command's
+`requires` when an active invocation with matching arguments can reach the
+node. A zero-capacity invocation pool leaves that call unreachable.
+
 Parameterized proc and reused-proc pool-bound controls cover the tested cases,
 not every combination of types and workflow features.
 
 The tested bounded workflow witnesses replay independently, including approved
 and declined outcomes. Replay checks initial state, selected roots, commands,
-completion/outcome flags and unchanged fields. Corrupted outcomes and reordered
+completion/outcome flags and unchanged fields. A proc can retain a selected
+entity as an argument across nodes. Replay checks both the invocation's
+argument and its stored receiver against the modeled slot. Corrupted outcomes and reordered
 steps are rejected. This extends supplied-trace replay, not automatic explicit
 state-space exploration. Other replay restrictions still apply; inspect
 `replay.checked` and `replay.error` for each result.
@@ -674,6 +680,8 @@ receivers `Payments[east]` and `Payments[west]`. Follow a charge's root
 invocation to its admission to see which replica charged. Library callers
 can reproduce the trace by constructing `ProcessInstances` from the reported
 scene or verification block and replaying its schedule on the scoped IR.
+Process scenes initialize the bound systems and their transitive callees.
+An unrelated system's fields do not require initial values for that scene.
 Checks that bind multiple instances of a system with flat fields also use
 this interpreter when all bodies are atomic.
 A verification block can name the same receiver in its fairness assumption,

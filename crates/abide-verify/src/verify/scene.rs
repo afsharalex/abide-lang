@@ -1114,6 +1114,21 @@ fn scene_event_bound(scene: &IRScene) -> (usize, usize) {
     (total.max(1), some_budget)
 }
 
+/// Process scenes instantiate the same systems as symbolic scenes, including
+/// transitive callees. Apply this selection before expanding bound replicas.
+pub(super) fn process_scene_ir<'a>(
+    ir: &'a IRProgram,
+    scene: &IRScene,
+) -> SceneCheckResult<std::borrow::Cow<'a, IRProgram>> {
+    let scope = build_scene_scope(ir, scene)?;
+    if scope.relevant_systems.len() == ir.systems.len() {
+        return Ok(std::borrow::Cow::Borrowed(ir));
+    }
+    let mut scoped = ir.clone();
+    scoped.systems = scope.relevant_systems;
+    Ok(std::borrow::Cow::Owned(scoped))
+}
+
 fn build_scene_scope(ir: &IRProgram, scene: &IRScene) -> SceneCheckResult<SceneScopePlan> {
     let (bound, some_budget) = scene_event_bound(scene);
     let mut scope = initial_scene_scope(scene);

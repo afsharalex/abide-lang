@@ -718,3 +718,65 @@ fn proc_mixed_commands_do_not_implicitly_forward_bare_call_returns() {
         );
     }
 }
+
+#[test]
+fn outcome_call_contract_needs_an_eligible_workflow_instance() {
+    let file =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/workflow-outcome-admission.ab");
+    for solver in ["z3", "cvc5"] {
+        let report = verify_report(&file, solver);
+        let rows = report["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        let row = |name| rows.iter().find(|r| r["name"] == name).unwrap();
+        assert_eq!(row("no_instances")["kind"], "checked", "{solver}: {rows:?}");
+        assert_eq!(
+            row("reached_call")["kind"],
+            "unprovable",
+            "{solver}: {rows:?}"
+        );
+        assert!(row("reached_call")["hint"]
+            .as_str()
+            .unwrap()
+            .contains("Service::inspect"));
+    }
+}
+
+#[test]
+fn stored_workflow_receivers_replay_publication_and_veto() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/workflow-receiver.ab");
+    for solver in ["z3", "cvc5"] {
+        let report = verify_report(&file, solver);
+        let rows = report["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for name in ["published", "vetoed"] {
+            let row = rows.iter().find(|row| row["name"] == name).unwrap();
+            assert_eq!(row["kind"], "counterexample", "{row}");
+            assert_eq!(row["replay"]["steps"], 3, "{row}");
+            assert_eq!(row["replay"]["checked"], true, "{row}");
+            assert_eq!(row["replay"]["property_violated"], true, "{row}");
+        }
+    }
+}
+
+#[test]
+fn unrelated_system_state_does_not_block_scoped_process_scenes() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/scene-scope-calls.ab");
+    for solver in ["z3", "cvc5"] {
+        let report = verify_report(&file, solver);
+        let row = |name| {
+            report["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["name"] == name)
+                .unwrap()
+        };
+        assert_eq!(row("completed")["kind"], "scene_pass", "{report}");
+        assert_eq!(row("wrong_state")["kind"], "scene_fail", "{report}");
+        assert_eq!(row("refused")["kind"], "scene_unknown", "{report}");
+        assert!(row("refused")["reason"]
+            .as_str()
+            .unwrap()
+            .contains("precondition failed: Callee::allowed"));
+    }
+}

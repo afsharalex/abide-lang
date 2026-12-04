@@ -1,0 +1,21 @@
+enum Decision = Yes | No;
+system Service {
+  command inspect() -> Decision requires false = { return @Yes; }
+  command follow() = {}
+}
+program App {
+  let service = Service {};
+  proc go() {
+    inspection = service.inspect();
+    follow = service.follow();
+    inspection.Yes -> follow;
+  }
+}
+verify no_instances [depth: 1] {
+  assume { let app = App {}; proc app.go[0..0]; }
+  assert always true;
+}
+verify reached_call [depth: 2] {
+  assume { let app = App {}; proc app.go[0..1]; }
+  assert always true;
+}

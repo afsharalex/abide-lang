@@ -1312,7 +1312,11 @@ pub(crate) fn check_scene(ir: &IRProgram, scene: &IRScene) -> VerificationResult
         Ok(stores) => stores,
         Err(reason) => return unsupported(reason),
     };
-    let scoped_ir = match layout.execution_ir(ir) {
+    let scene_ir = match crate::verify::scene::process_scene_ir(ir, scene) {
+        Ok(scoped) => scoped,
+        Err(result) => return *result,
+    };
+    let scoped_ir = match layout.execution_ir(&scene_ir) {
         Ok(ir) => ir,
         Err(reason) => return unsupported(reason),
     };
@@ -1461,6 +1465,20 @@ pub(crate) fn check_scene(ir: &IRProgram, scene: &IRScene) -> VerificationResult
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn process_scene_preserves_reachable_callee_fault_beside_an_unrelated_system() {
+        let ir = super::super::tests::lower(include_str!(
+            "../../../../../abide/tests/fixtures/scene-scope-calls.ab"
+        ));
+        let scene = ir.scenes.iter().find(|s| s.name == "refused").unwrap();
+        let result = check_scene(&ir, scene);
+        assert!(
+            matches!(&result, VerificationResult::SceneUnknown { reason, .. }
+            if reason.contains("precondition failed: Callee::allowed")),
+            "{result:?}"
+        );
+    }
 
     #[test]
     fn entity_evidence_parameters_follow_reference_then_value_order() {

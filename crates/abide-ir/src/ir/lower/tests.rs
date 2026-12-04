@@ -1015,6 +1015,26 @@ fn lower_program_proc_synthesizes_refined_params_and_outcome_actions() {
         "outcome-bearing proc node should synthesize match arms for return variants and fallback: {:?}",
         charge_action.body
     );
+    let Some(IRAction::Choose {
+        var,
+        entity,
+        filter,
+        ..
+    }) = charge_action.body.iter().find_map(|op| {
+        if let IRAction::Match { arms, .. } = op {
+            arms.first()?.body.first()
+        } else {
+            None
+        }
+    })
+    else {
+        panic!("outcome node selects its instance")
+    };
+    assert!(
+        matches!(&charge_action.guard, IRExpr::Exists { var: binder, domain: IRType::Entity { name }, body, .. }
+        if binder == var && name == entity && body == filter),
+        "the call must be enabled for precisely the instances it can advance"
+    );
     let ok_arm_transition = charge_action.body.iter().find_map(|step| {
         let IRAction::Match { arms, .. } = step else {
             return None;

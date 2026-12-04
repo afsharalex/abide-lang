@@ -1044,3 +1044,48 @@ fn bmc_counterexample_replay_rejects_corrupted_operational_trace() {
         "expected successor mismatch, got {replay:?}"
     );
 }
+
+#[test]
+fn stored_workflow_receivers_reject_forged_parameters_and_stored_values() {
+    let ir = lower_source_file(
+        "workflow.ab",
+        include_str!("../../../../abide/tests/fixtures/workflow-receiver.ab"),
+    );
+    for verify in &ir.verifies {
+        let result = check_verify_block(
+            &ir,
+            &VerifyContext::from_ir(&ir),
+            &defenv::DefEnv::from_ir(&ir),
+            verify,
+            &short_solver_regression_config(),
+        );
+        let witness = result
+            .operational_witness()
+            .expect("reachable terminal outcome");
+        let report = replay_counterexample_witness(&ir, verify, witness);
+        assert!(report.checked && report.property_violated, "{report:?}");
+        let original = serde_json::to_value(witness).unwrap();
+        for stored in [true, false] {
+            let mut mutant = original.clone();
+            let arg = if stored {
+                let slots = mutant["behavior"]["states"][1]["entity_slots"]
+                    .as_array_mut()
+                    .unwrap();
+                &mut slots
+                    .iter_mut()
+                    .find(|s| s["state"]["fields"].get("param__c").is_some())
+                    .unwrap()["state"]["fields"]["param__c"]
+            } else {
+                let params = mutant["behavior"]["transitions"][0]["atomic_steps"][0]["params"]
+                    .as_array_mut()
+                    .unwrap();
+                &mut params.iter_mut().find(|p| p["name"] == "c").unwrap()["value"]
+            };
+            assert_eq!(arg["value"]["entity"], "Item");
+            let slot = &mut arg["value"]["slot"];
+            *slot = serde_json::json!(1 - slot.as_u64().unwrap());
+            let mutant = serde_json::from_value(mutant).unwrap();
+            assert!(!replay_counterexample_witness(&ir, verify, &mutant).checked);
+        }
+    }
+}
