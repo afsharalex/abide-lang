@@ -162,9 +162,14 @@ false contract or an impossible scene.
 With `no stutter`, bounded safety includes terminal and initial prefixes, as
 enforced by [the terminal-prefix regressions](../crates/abide/tests/terminal_prefix.rs).
 Deadlock evidence reports trace depth, checked by [the depth regression](../crates/abide/tests/deadlock_depth.rs).
-General quantified or uninterpreted transition functions and CVC5 symbolic
-deadlock probing remain restricted and may return `UNPROVABLE`; the finite VM
-acceptance uses complete explicit-state graphs instead.
+On Z3 and CVC5 the two-account transfer can debit and credit distinct accounts
+or the same account in one atomic step. From balances 10 and 10, debiting 3
+and crediting 5 reaches total 22 in either case. The counterexample replays
+the receiver arguments and sums the balances of the active accounts. CVC5
+also detects a reachable terminal state beside a live branch for the tested
+Boolean and integer transitions. Symbolic deadlock checks outside the supported
+term fragment may return `UNPROVABLE`. The finite VM acceptance uses complete
+explicit-state graphs. [Transfer and deadlock controls](../crates/abide/tests/state_expression_soundness.rs)
 
 ## Atomic actions and imperative functions
 

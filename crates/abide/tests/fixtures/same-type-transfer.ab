@@ -1,0 +1,33 @@
+module Probe;
+entity Acct {
+  bal: int = 10;
+  action debit(n: int) requires bal >= n = { bal' = bal - n; }
+  action credit(n: int) = { bal' = bal + n; }
+}
+system Bank(accts: Store<Acct>) {
+  command move(a: Acct, b: Acct) = { a.debit(3); b.credit(5); }
+}
+verify sum_never22 [depth: 2] {
+  assume { store accts: Acct[2]; activate {left, right} in accts; let bank = Bank { accts: accts }; }
+  assert always ((sum x: Acct | x.bal) != 22);
+}
+verify sum_stays20 [depth: 2] {
+  assume { store accts: Acct[2]; activate {left, right} in accts; let bank = Bank { accts: accts }; no stutter; }
+  assert always ((sum x: Acct | x.bal) == 20);
+}
+verify sum_at_least20 [depth: 2] {
+  assume { store accts: Acct[2]; activate {left, right} in accts; let bank = Bank { accts: accts }; no stutter; }
+  assert always ((sum x: Acct | x.bal) >= 20);
+}
+scene both_distinct {
+ given {store accts: Acct[2]; let bank = Bank { accts: accts }; activate {x, y} in accts;}
+ when {bank.move(x, y);} then {assert x.bal == 7 and y.bal == 15;}
+}
+scene both_aliased {
+ given {store accts: Acct[2]; let bank = Bank { accts: accts }; activate {x, y} in accts;}
+ when {bank.move(x, x);} then {assert x.bal == 12 and y.bal == 10;}
+}
+scene wrong_total {
+ given {store accts: Acct[2]; let bank = Bank { accts: accts }; activate {x, y} in accts;}
+ when {bank.move(x, y);} then {assert x.bal + y.bal == 20;}
+}

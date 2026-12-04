@@ -4819,3 +4819,53 @@ fn branch_listing_relation_frames_the_read_only_repository() {
     );
     assert_eq!(solver.check(), SatResult::Unsat);
 }
+
+#[test]
+fn atomic_transfer_encodes_both_receiver_calls_in_one_step() {
+    let ir = super::super::tests::lower_source_file(
+        "bank.ab",
+        include_str!("../../../../abide/tests/fixtures/same-type-transfer.ab"),
+    );
+    let pool = create_slot_pool_with_systems(
+        &ir.entities,
+        &HashMap::from([("Acct".into(), 2)]),
+        1,
+        &ir.systems,
+    )
+    .unwrap();
+    let event = &ir.systems[0].actions[0];
+    let relation = try_encode_step(
+        &pool,
+        &VerifyContext::from_ir(&ir),
+        &ir.entities,
+        &ir.systems,
+        event,
+        0,
+    )
+    .unwrap();
+    for balances in [[7, 15], [12, 10], [10, 10]] {
+        let solver = AbideSolver::new();
+        solver.assert(&relation);
+        for (slot, after) in balances.into_iter().enumerate() {
+            solver.assert(pool.active_at("Acct", slot, 0).unwrap().to_bool().unwrap());
+            for (time, balance) in [(0, 10), (1, after)] {
+                solver.assert(
+                    smt::smt_eq(
+                        pool.field_at("Acct", slot, "bal", time).unwrap(),
+                        &smt::int_val(balance),
+                    )
+                    .unwrap(),
+                );
+            }
+        }
+        assert_eq!(
+            solver.check(),
+            if balances == [10, 10] {
+                SatResult::Unsat
+            } else {
+                SatResult::Sat
+            },
+            "{balances:?}"
+        );
+    }
+}

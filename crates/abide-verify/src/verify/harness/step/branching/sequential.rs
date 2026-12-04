@@ -27,7 +27,7 @@ pub(in crate::verify::harness) fn required(
     systems: &[IRSystem],
     entities: &[IREntity],
 ) -> bool {
-    // Keep primitive same-receiver chains on the established compact encoder.
+    // Only a selection block has a compact encoder for chained calls on its bound receiver.
     // Rich computation needs the full slot environment; allocating a complete
     // private pool for every primitive apply can overwhelm otherwise small BMCs.
     // Prefix obligations always use the independent staged path, on either route.
@@ -46,6 +46,7 @@ pub(in crate::verify::harness) fn required(
     }
     fn scan(
         body: &[IRAction],
+        compact_receiver: Option<&str>,
         systems: &[IRSystem],
         entities: &[IREntity],
         seen: &mut HashSet<(String, String)>,
@@ -57,9 +58,13 @@ pub(in crate::verify::harness) fn required(
             > 1
             && body.iter().any(|op| match op {
                 IRAction::Apply {
-                    transition, args, ..
+                    target,
+                    transition,
+                    args,
+                    ..
                 } => {
-                    args.iter().any(|arg| !compact(arg))
+                    Some(target.as_str()) != compact_receiver
+                        || args.iter().any(|arg| !compact(arg))
                         || entities
                             .iter()
                             .flat_map(|e| &e.transitions)
@@ -111,7 +116,7 @@ pub(in crate::verify::harness) fn required(
                         _ => false,
                     })
                     || writes_system_fields(ops)
-                    || scan(ops, systems, entities, seen)
+                    || scan(ops, Some(var), systems, entities, seen)
             }
             IRAction::CrossCall {
                 system, command, ..
@@ -128,7 +133,8 @@ pub(in crate::verify::harness) fn required(
                 };
                 called
                     || arms.iter().any(|arm| {
-                        writes_system_fields(&arm.body) || scan(&arm.body, systems, entities, seen)
+                        writes_system_fields(&arm.body)
+                            || scan(&arm.body, None, systems, entities, seen)
                     })
             }
             _ => false,
@@ -159,9 +165,11 @@ pub(in crate::verify::harness) fn required(
                 .filter(|s| s.name == system)
                 .flat_map(|s| &s.actions)
                 .filter(|a| a.name == command)
-                .any(|a| writes_system_fields(&a.body) || scan(&a.body, systems, entities, seen))
+                .any(|a| {
+                    writes_system_fields(&a.body) || scan(&a.body, None, systems, entities, seen)
+                })
     }
-    scan(body, systems, entities, &mut HashSet::new())
+    scan(body, None, systems, entities, &mut HashSet::new())
 }
 
 #[derive(Clone)]

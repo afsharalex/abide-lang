@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn transfer_replay_rejects_a_changed_debit_receiver() {
+    let ir = lower_source_file(
+        "transfer.ab",
+        include_str!("../../../../abide/tests/fixtures/same-type-transfer.ab"),
+    );
+    let verify = &ir.verifies[0];
+    let result = check_verify_block(
+        &ir,
+        &VerifyContext::from_ir(&ir),
+        &defenv::DefEnv::from_ir(&ir),
+        verify,
+        &short_solver_regression_config(),
+    );
+    let witness = result.operational_witness().unwrap();
+    let actual = replay_counterexample_witness(&ir, verify, witness);
+    assert!(actual.checked && actual.property_violated, "{actual:?}");
+    let mut changed = serde_json::to_value(witness).unwrap();
+    let debit = &mut changed["behavior"]["transitions"][0]["atomic_steps"][0]["params"][0];
+    assert_eq!(debit["name"], "a");
+    assert_eq!(debit["value"]["value"]["entity"], "Acct");
+    let slot = &mut debit["value"]["value"]["slot"];
+    *slot = serde_json::json!(1 - slot.as_u64().unwrap());
+    let forged = serde_json::from_value(changed).unwrap();
+    assert!(!replay_counterexample_witness(&ir, verify, &forged).checked);
+}
+
+#[test]
 fn mixed_nested_receiver_witness_replays_integer_call_arguments() {
     let source = include_str!("../../../tests/fixtures/adversarial/mixed_nested_receivers.ab");
     let ir = lower_source_file("nested.ab", source);

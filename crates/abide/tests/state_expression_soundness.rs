@@ -734,3 +734,59 @@ fn listing_refs_can_write_output_but_cannot_move_the_selected_ref() {
         ],
     );
 }
+
+#[test]
+fn same_type_transfer_reaches_the_new_total_without_deadlocking() {
+    let source = include_str!("fixtures/same-type-transfer.ab");
+    check_verdicts(
+        source,
+        &[
+            ("sum_never22", "counterexample"),
+            ("sum_stays20", "counterexample"),
+            ("sum_at_least20", "checked"),
+            ("both_distinct", "scene_pass"),
+            ("both_aliased", "scene_pass"),
+            ("wrong_total", "scene_fail"),
+        ],
+    );
+}
+
+#[test]
+fn transfer_balance_counterexample_replays_its_receiver_arguments() {
+    for solver in ["z3", "cvc5"] {
+        let report = verify(include_str!("fixtures/same-type-transfer.ab"), solver);
+        let row = &report["results"][0];
+        assert_eq!(row["name"], "sum_never22");
+        assert_eq!(row["kind"], "counterexample");
+        assert_eq!(
+            row["replay"]["checked"], true,
+            "{solver}: {}",
+            row["replay"]
+        );
+        assert_eq!(row["replay"]["property_violated"], true);
+        assert_eq!(row["replay"]["steps"], 1);
+    }
+}
+
+#[test]
+fn symbolic_deadlock_probe_distinguishes_a_dead_branch_from_its_live_sibling() {
+    let source = r"
+system Choice {
+  marker: int;
+  phase: int = 0;
+  command stay_live() when phase == 0 = {}
+  command stop() when phase == 0 = { phase' = 1; }
+}
+verify reachable_dead_branch [depth: 2] {
+  assume { let choice = Choice {}; no stutter; }
+  assert always true;
+}
+";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        assert_eq!(report["diagnostics"], serde_json::json!([]));
+        let row = &report["results"][0];
+        assert_eq!(row["kind"], "deadlock", "{solver}: {row}");
+        assert_eq!(row["step"], 1, "{solver}: {row}");
+    }
+}

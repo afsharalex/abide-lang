@@ -2808,6 +2808,52 @@ impl RuntimeDynamic {
     }
 }
 
+/// Collect every free constant in the supported scalar relation. An unfamiliar
+/// term must be refused, since missing a choice changes the deadlock verdict.
+fn cvc5_deadlock_constants(root: &NativeCvc5Term) -> Result<BTreeMap<u64, NativeCvc5Term>, String> {
+    use Cvc5Kind as K;
+    let mut pending = vec![root.clone()];
+    let mut visited = std::collections::HashSet::new();
+    let mut constants = BTreeMap::new();
+    while let Some(term) = pending.pop() {
+        if !visited.insert(term.id()) {
+            continue;
+        }
+        match term.kind() {
+            K::Constant if term.sort().is_integer() || term.sort().is_boolean() => {
+                constants.insert(term.id(), term);
+            }
+            K::ConstBoolean | K::ConstInteger => {}
+            K::Equal
+            | K::Distinct
+            | K::Not
+            | K::And
+            | K::Or
+            | K::Xor
+            | K::Ite
+            | K::Implies
+            | K::Add
+            | K::Sub
+            | K::Neg
+            | K::Mult
+            | K::Gt
+            | K::Geq
+            | K::Lt
+            | K::Leq => {
+                for i in 0..term.num_children() {
+                    pending.push(term.child(i).map_err(|error| error.to_string())?);
+                }
+            }
+            kind => {
+                return Err(format!(
+                    "unsupported cvc5 term {kind:?} in symbolic deadlock probe"
+                ))
+            }
+        }
+    }
+    Ok(constants)
+}
+
 impl RuntimeBool {
     /// Existentially close a quantifier-free relation except for its state inputs.
     /// Unsupported term forms must fail closed: omitting a choice variable could
@@ -2837,8 +2883,26 @@ impl RuntimeBool {
             Ok(constants)
         }
 
-        let Self::Z3(body) = self else {
-            return Err("symbolic deadlock probing is not yet supported by cvc5".to_owned());
+        let body = match self {
+            Self::Z3(body) => body,
+            Self::Cvc5(body) => {
+                let body = cvc5_value(body).map_err(|err| err.to_string())?;
+                let mut bound = cvc5_deadlock_constants(body)?;
+                for input in inputs {
+                    let RuntimeDynamic::Cvc5(input) = input else {
+                        return Err("mixed solver families in deadlock state inputs".to_owned());
+                    };
+                    let input = cvc5_value(input).map_err(|err| err.to_string())?;
+                    for id in cvc5_deadlock_constants(input)?.keys() {
+                        bound.remove(id);
+                    }
+                }
+                let ctx = Cvc5Backend::context_new();
+                let variables = bound.values().collect::<Vec<_>>();
+                let quantified = cvc5_binder(&ctx, Cvc5Kind::Exists, &variables, body)
+                    .map_err(|err| err.to_string())?;
+                return Ok(Self::Cvc5(Ok(quantified)));
+            }
         };
         let mut bound = constants(&Z3Dynamic::from_ast(body))?;
         for input in inputs {
@@ -5282,6 +5346,25 @@ mod tests {
     }
 
     #[test]
+    fn cvc5_deadlock_closure_preserves_inputs_and_quantifies_choices() {
+        type B = Cvc5Backend;
+        let ctx = B::context_new();
+        let x = B::int_var(&ctx, "current");
+        let y = B::int_var(&ctx, "choice");
+        let domain = B::int_eq(&ctx, &x, &B::int_lit(&ctx, 3));
+        let relation = B::bool_and(&ctx, &[&domain, &B::int_eq(&ctx, &x, &y)]);
+        let closed = RuntimeBool::Cvc5(relation)
+            .exists_except(&[RuntimeDynamic::Cvc5(x)])
+            .unwrap();
+        let RuntimeBool::Cvc5(closed) = closed else {
+            panic!("changed solver family")
+        };
+        let solver = AbideSolver::<B>::new();
+        solver.assert(B::bool_not(&ctx, &B::bool_eq(&ctx, &closed, &domain)));
+        assert_eq!(solver.check(), SatResult::Unsat);
+    }
+
+    #[test]
     fn deadlock_quantification_rejects_unsupported_relations() {
         let x = Z3Backend::dynamic_const(&(), "deadlock_x", &Z3Backend::int_sort(&()));
         let body = Z3Backend::dynamic_eq(&(), &x, &x);
@@ -5302,7 +5385,10 @@ mod tests {
             .contains("uninterpreted transition functions"));
 
         let ctx = Cvc5Backend::context_new();
-        assert!(RuntimeBool::Cvc5(Cvc5Backend::bool_const(&ctx, true))
+        let constant = Cvc5Backend::int_var(&ctx, "choice");
+        let body = Cvc5Backend::int_eq(&ctx, &constant, &constant);
+        let quantified = Cvc5Backend::forall(&ctx, &[&constant], &body);
+        assert!(RuntimeBool::Cvc5(quantified)
             .exists_except(&[])
             .unwrap_err()
             .contains("cvc5"));

@@ -6663,6 +6663,33 @@ fn supports_state_expr(
                 slot_locals,
             )
         }
+        IRExpr::Aggregate {
+            kind: crate::ir::types::IRAggKind::Sum,
+            var,
+            domain: IRType::Entity { name },
+            body,
+            in_filter: None,
+            ..
+        } if matches!(
+            super::property::expr_type(body).map(explicit_runtime_type),
+            Some(IRType::Int)
+        ) =>
+        {
+            let Some(index) = entity_specs.iter().position(|spec| &spec.name == name) else {
+                return false;
+            };
+            let mut slots = slot_locals.clone();
+            slots.insert(var.clone(), index);
+            supports_state_expr(
+                body,
+                current_system,
+                system_fields,
+                system_field_types,
+                entity_specs,
+                value_locals,
+                &slots,
+            )
+        }
         IRExpr::Forall {
             var, domain, body, ..
         }
@@ -7238,6 +7265,36 @@ fn eval_expr_with_store_ranges(
                     .ok_or_else(|| "unsupported expression in explicit-state fragment".to_owned())?
             };
             eval_expr_with_store_ranges(ctx, selected)
+        }
+        IRExpr::Aggregate {
+            kind: crate::ir::types::IRAggKind::Sum,
+            var,
+            domain: domain @ IRType::Entity { .. },
+            body,
+            in_filter: None,
+            ..
+        } if matches!(
+            super::property::expr_type(body).map(explicit_runtime_type),
+            Some(IRType::Int)
+        ) =>
+        {
+            let mut sum = abide_core::integer::BigInt::from(0);
+            for (values, slots) in
+                quantifier_bindings(state, var, domain, entity_specs, value_locals, slot_locals)?
+            {
+                let value = eval_expr_with_store_ranges(
+                    ExplicitEvalCtx {
+                        value_locals: &values,
+                        slot_locals: &slots,
+                        ..ctx
+                    },
+                    body,
+                )?;
+                sum += value
+                    .as_integer()
+                    .ok_or("entity sum needs a concrete integer")?;
+            }
+            Ok(ExplicitValue::from_integer(sum))
         }
         IRExpr::Forall {
             var, domain, body, ..
@@ -9280,6 +9337,42 @@ mod tests {
             ),
         ]);
         (state, specs, stores)
+    }
+
+    #[test]
+    fn entity_balance_sum_uses_only_active_slots_and_exact_integers() {
+        let (mut state, specs, stores) = store_quantifier_fixture();
+        let sum = IRExpr::Aggregate {
+            kind: crate::ir::types::IRAggKind::Sum,
+            var: "account".into(),
+            domain: IRType::Entity {
+                name: specs[0].name.clone(),
+            },
+            body: Box::new(int_lit(i64::MAX)),
+            in_filter: None,
+            span: None,
+        };
+        for (active, expected) in [(true, i128::from(i64::MAX) * 2), (false, 0)] {
+            if !active {
+                for slot in &mut state.entity_slots[0] {
+                    slot.active = false;
+                }
+            }
+            let result = eval_expr_with_store_ranges(
+                ExplicitEvalCtx {
+                    state: &state,
+                    current_system: None,
+                    system_fields: &HashMap::new(),
+                    entity_specs: &specs,
+                    store_ranges: &stores,
+                    value_locals: &HashMap::new(),
+                    slot_locals: &HashMap::new(),
+                },
+                &sum,
+            )
+            .unwrap();
+            assert_eq!(result.as_integer(), Some(expected.into()));
+        }
     }
 
     #[test]
