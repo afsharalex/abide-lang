@@ -419,20 +419,20 @@ pub(super) fn try_eval_expr_with_vars(
             let arr = try_eval_expr_with_vars(map, entity, vars, vctx, params)?;
             let k = try_eval_expr_with_vars(key, entity, vars, vctx, params)?;
             let v = try_eval_expr_with_vars(value, entity, vars, vctx, params)?;
-            Ok(SmtValue::Array(
-                arr.as_array()
-                    .map_err(|e| format!("chained map update array encoding failed: {e}"))?
-                    .store(&k.to_dynamic(), &v.to_dynamic()),
-            ))
+            crate::verify::collections::encode_collection_update_guarded(
+                &arr,
+                &k,
+                &v,
+                crate::verify::property::expr_type(map),
+                &[crate::verify::property::current_harness_div_guard()],
+            )
         }
-        IRExpr::Index { map, key, .. } => {
+        IRExpr::Index { map, key, ty, .. } => {
             let arr = try_eval_expr_with_vars(map, entity, vars, vctx, params)?;
             let k = try_eval_expr_with_vars(key, entity, vars, vctx, params)?;
-            Ok(SmtValue::Dynamic(
-                arr.as_array()
-                    .map_err(|e| format!("chained index array encoding failed: {e}"))?
-                    .select(&k.to_dynamic()),
-            ))
+            let map_ty = crate::verify::property::expr_type(map);
+            crate::verify::collections::record_slot_map_read(&arr, &k, map_ty)?;
+            crate::verify::collections::encode_collection_index(&arr, &k, map_ty, ty)
         }
         _ => Err(format!(
             "unsupported expression in chained action encoding: {:?}",

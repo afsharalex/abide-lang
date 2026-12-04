@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-use super::smt::{AbideSolver, Bool, Dynamic, FuncDecl, Int, SatResult, Sort};
+use super::smt::{AbideSolver, Bool, Dynamic, FuncDecl, SatResult, Sort};
 
 use crate::ir::types::{IRExpr, IRType};
 
@@ -84,7 +84,9 @@ pub(super) fn make_z3_bound_var_ctx(
         IRType::Refinement { base, .. } => return make_z3_bound_var_ctx(name, base, vctx),
         _ => smt::ir_type_to_sort(ty)?,
     };
-    Ok(dynamic_to_smt_value(smt::dynamic_bound_var(name, &sort)))
+    // A fresh constant is legal in an independent definedness query. Both
+    // backends abstract that same constant when constructing the quantifier.
+    Ok(dynamic_to_smt_value(smt::dynamic_fresh(name, &sort)))
 }
 
 pub(super) fn make_z3_var_ctx(
@@ -404,6 +406,12 @@ pub(super) fn encode_pure_expr_inner(
             };
             smt::map_merge(&left_val, &right_val, key, value)
         }
+        IRExpr::BinOp { op, left, right, .. } if matches!(op.as_str(), "OpAnd" | "OpOr" | "OpImplies") => {
+            let lhs = encode_pure_expr_inner(left, env, vctx, defs, precheck)?;
+            let guard = if op == "OpOr" { smt::bool_not(&lhs.to_bool()?) } else { lhs.to_bool()? };
+            let rhs = encode_pure_guarded(right, PureEncodingScope { env, vctx, defs, precheck }, &guard)?;
+            smt::binop(op, &lhs, &rhs)
+        }
         IRExpr::BinOp {
             op,
             left,
@@ -620,9 +628,28 @@ pub(super) fn encode_pure_expr_inner(
             },
         ),
 
-        IRExpr::Index { map, key, ty, .. } => {
+        IRExpr::Index { map, key, ty, span } => {
             let map_val = encode_pure_expr_inner(map, env, vctx, defs, precheck)?;
             let key_val = encode_pure_expr_inner(key, env, vctx, defs, precheck)?;
+            if let Some(IRType::Map { value, .. }) = expr_type(map) {
+                let present = smt::map_has(&map_val, &key_val, value)?.to_bool()?;
+                let solver = super::fn_verify::new_timed_solver();
+                super::assert_lambda_axioms_on(&solver);
+                solver.assert(super::property::current_harness_div_guard());
+                if let Some(ctx) = precheck {
+                    for req in ctx.fn_requires {
+                        solver.assert(encode_pure_expr(req, env, vctx, defs)?.to_bool()?);
+                    }
+                    for assumption in ctx.extra_assumptions {
+                        solver.assert(assumption);
+                    }
+                }
+                solver.assert(smt::bool_not(&present));
+                if super::fn_verify::check_with_fn_domains(&solver) != SatResult::Unsat {
+                    record_fn_precondition_failure_span(*span);
+                    return Err(super::call_domains::MAP_KEY_DOMAIN.to_owned());
+                }
+            }
             let selected = collections::encode_collection_index(&map_val, &key_val, expr_type(map), ty)?;
             // Ground instances of sequence element domains avoid asking the
             // solver to discover the index instantiation in every call-domain
@@ -1166,50 +1193,13 @@ fn decompose_curried_app(expr: &IRExpr) -> (&IRExpr, Vec<&IRExpr>) {
 
 fn encode_pure_card(inner: &IRExpr, scope: PureEncodingScope<'_>) -> Result<SmtValue, String> {
     match inner {
-        IRExpr::SetLit { elements, .. } => encode_distinct_cardinality(elements.iter(), scope),
-        IRExpr::SeqLit { elements, .. } => {
-            // abide-audit: allow-silent-fallback -- bounded count or slot conversion intentionally collapses invalid capacity to zero
-            Ok(smt::int_val(i64::try_from(elements.len()).unwrap_or(0)))
-        }
-        IRExpr::MapLit { entries, .. } => {
-            encode_distinct_cardinality(entries.iter().map(|(key, _)| key), scope)
+        IRExpr::SetLit { .. } | IRExpr::MapLit { .. } | IRExpr::SeqLit { .. } => {
+            super::collections::encode_literal_count(inner, |expr| {
+                encode_pure_expr_inner(expr, scope.env, scope.vctx, scope.defs, scope.precheck)
+            })
         }
         _ => encode_nonliteral_cardinality(inner, scope),
     }
-}
-
-fn encode_distinct_cardinality<'a>(
-    elements: impl IntoIterator<Item = &'a IRExpr>,
-    scope: PureEncodingScope<'_>,
-) -> Result<SmtValue, String> {
-    let elements = elements.into_iter().collect::<Vec<_>>();
-    if elements.is_empty() {
-        return Ok(smt::int_val(0));
-    }
-    let values = elements
-        .iter()
-        .map(|e| encode_pure_expr_inner(e, scope.env, scope.vctx, scope.defs, scope.precheck))
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let one = smt::int_lit(1);
-    let zero = smt::int_lit(0);
-    let mut terms = Vec::new();
-    for (i, value) in values.iter().enumerate() {
-        if i == 0 {
-            terms.push(one.clone());
-            continue;
-        }
-        let mut diff_from_prior = Vec::new();
-        for prior in &values[..i] {
-            diff_from_prior.push(smt::smt_neq(value, prior)?);
-        }
-        let refs: Vec<&Bool> = diff_from_prior.iter().collect();
-        let is_first = smt::bool_and(&refs);
-        terms.push(smt::int_ite(&is_first, &one, &zero));
-    }
-
-    let refs: Vec<&Int> = terms.iter().collect();
-    Ok(SmtValue::Int(smt::int_add(&refs)))
 }
 
 fn encode_nonliteral_cardinality(

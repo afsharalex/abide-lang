@@ -7135,14 +7135,11 @@ fn eval_expr_with_store_ranges(
                 Ok(ExplicitValue::Bool(false))
             }
             IRExpr::MapLit { entries, .. } => {
+                let mut values = eval_map_entries(ctx, entries)?;
                 let key = eval_expr_with_store_ranges(ctx, key)?;
-                for (entry_key, entry_value) in entries {
-                    let candidate = eval_expr_with_store_ranges(ctx, entry_key)?;
-                    if candidate == key {
-                        return eval_expr_with_store_ranges(ctx, entry_value);
-                    }
-                }
-                Err("map key not present in explicit-state Map literal".to_owned())
+                values
+                    .remove(&key)
+                    .ok_or_else(|| "map key not present in explicit-state Map literal".to_owned())
             }
             IRExpr::SetComp { .. } => {
                 Ok(ExplicitValue::Bool(eval_setcomp_membership(ctx, map, key)?))
@@ -7363,6 +7360,20 @@ fn eval_finite_set_literal_values(
     Ok(values)
 }
 
+fn eval_map_entries(
+    ctx: ExplicitEvalCtx<'_, '_>,
+    entries: &[(IRExpr, IRExpr)],
+) -> Result<HashMap<ExplicitValue, ExplicitValue>, String> {
+    let mut map = HashMap::new();
+    for (key, value) in entries {
+        map.insert(
+            eval_expr_with_store_ranges(ctx, key)?,
+            eval_expr_with_store_ranges(ctx, value)?,
+        );
+    }
+    Ok(map)
+}
+
 fn is_finite_set_expr(expr: &IRExpr) -> bool {
     matches!(
         expr,
@@ -7391,11 +7402,7 @@ fn eval_finite_set_values(
             let IRExpr::MapLit { entries, .. } = operand.as_ref() else {
                 unreachable!("guard checked MapLit")
             };
-            let mut values = HashSet::new();
-            for (key, _) in entries {
-                values.insert(eval_expr_with_store_ranges(ctx, key)?);
-            }
-            Ok(values)
+            Ok(eval_map_entries(ctx, entries)?.into_keys().collect())
         }
         IRExpr::SetComp {
             var,
@@ -7597,14 +7604,8 @@ fn eval_cardinality_expr(ctx: ExplicitEvalCtx<'_, '_>, expr: &IRExpr) -> Result<
         }
         // abide-audit: allow-silent-fallback -- bounded count or slot conversion intentionally collapses invalid capacity to zero
         IRExpr::SeqLit { elements, .. } => Ok(i64::try_from(elements.len()).unwrap_or(0)),
-        IRExpr::MapLit { entries, .. } => {
-            let mut unique = HashSet::new();
-            for (key, _) in entries {
-                unique.insert(eval_expr_with_store_ranges(ctx, key)?);
-            }
-            // abide-audit: allow-silent-fallback -- bounded count or slot conversion intentionally collapses invalid capacity to zero
-            Ok(i64::try_from(unique.len()).unwrap_or(0))
-        }
+        IRExpr::MapLit { entries, .. } => i64::try_from(eval_map_entries(ctx, entries)?.len())
+            .map_err(|_| "map cardinality exceeds the execution range".to_owned()),
         IRExpr::SetComp {
             var,
             domain,
@@ -12746,6 +12747,49 @@ system Pair {
             .unwrap(),
             ExplicitValue::Bool(true)
         );
+    }
+
+    #[test]
+    fn literal_map_lookup_evaluates_all_entries_in_store_order() {
+        let lookup = |entries| IRExpr::Index {
+            map: Box::new(IRExpr::MapLit {
+                entries,
+                ty: IRType::Map {
+                    key: Box::new(IRType::Int),
+                    value: Box::new(IRType::Int),
+                },
+                span: None,
+            }),
+            key: Box::new(int_lit(1)),
+            ty: IRType::Int,
+            span: None,
+        };
+        let eval = |e: &IRExpr| {
+            eval_expr(
+                &sample_state(),
+                e,
+                None,
+                &HashMap::new(),
+                &[],
+                &HashMap::new(),
+                &HashMap::new(),
+            )
+        };
+        assert_eq!(
+            eval(&lookup(vec![
+                (int_lit(1), int_lit(3)),
+                (int_lit(1), int_lit(8))
+            ]))
+            .unwrap(),
+            ExplicitValue::Int(8)
+        );
+        let missing = lookup(vec![]);
+        assert!(eval(&lookup(vec![
+            (int_lit(1), int_lit(3)),
+            (int_lit(2), missing)
+        ]))
+        .unwrap_err()
+        .contains("map key not present"));
     }
 
     #[test]

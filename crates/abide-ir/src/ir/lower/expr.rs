@@ -724,8 +724,6 @@ fn lower_in_expr(
             ctx.push_error(crate::messages::IN_NOT_SUPPORTED_FOR_SEQ.to_owned(), span);
             bool_lit_false(span)
         }
-        // A prior type error already produced a diagnostic — do not cascade.
-        E::Ty::Error => bool_lit_false(span),
         _ => {
             ctx.push_error(
                 crate::messages::IN_REQUIRES_MEMBERSHIP_COLLECTION.to_owned(),

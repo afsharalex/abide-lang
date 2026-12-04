@@ -656,6 +656,7 @@ fn try_encode_slot_index_expr(
     }
     let arr = try_encode_slot_expr(ctx, map, step)?;
     let k = try_encode_slot_expr(ctx, key, step)?;
+    collections::record_slot_map_read(&arr, &k, expr_type(map))?;
     collections::encode_collection_index(&arr, &k, expr_type(map), ty)
         .map_err(|e| format!("slot index encoding failed: {e}"))
 }
@@ -742,10 +743,7 @@ fn try_encode_slot_card_expr(
 ) -> Result<SmtValue, String> {
     Ok(match inner {
         IRExpr::SetLit { .. } | IRExpr::SeqLit { .. } | IRExpr::MapLit { .. } => {
-            // abide-audit: allow-silent-fallback -- bounded count or slot conversion intentionally collapses invalid capacity to zero
-            let count = collections::finite_literal_cardinality(inner).unwrap_or(0);
-            // abide-audit: allow-silent-fallback -- bounded count or slot conversion intentionally collapses invalid capacity to zero
-            smt::int_val(i64::try_from(count).unwrap_or(0))
+            collections::encode_literal_count(inner, |expr| try_encode_slot_expr(ctx, expr, step))?
         }
         IRExpr::SetComp {
             var,

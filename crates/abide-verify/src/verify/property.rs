@@ -12,7 +12,7 @@
 //! - Thread-local state for precondition obligation tracking and path guards
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::smt::{AbideSolver, Bool, Dynamic, Int, SatResult};
@@ -386,13 +386,18 @@ pub(super) fn check_prop_precondition_obligations() -> Option<String> {
 
 // ── Property encoding context ────────────────────────────────────────
 
+type MapReadObligations = std::rc::Rc<RefCell<Vec<(Bool, String)>>>;
+
 /// Tracks quantifier-bound variables mapping `var_name` → (`entity_name`, `slot_index`).
 ///
 /// When encoding nested multi-entity quantifiers like
 /// `all s: Session | all u: User | u.status == @Locked and s.user_id == u.id`
 /// the context accumulates bindings for each enclosing quantifier so that
 /// field references from ANY bound entity can be resolved correctly.
+#[derive(Clone)]
 pub(super) struct PropertyCtx {
+    /// Collected only when the caller has an independent solver for this trace prefix.
+    map_reads: Option<MapReadObligations>,
     /// Explicit scene system aliases; never inferred from an unknown receiver.
     pub(super) system_aliases: std::collections::BTreeMap<String, String>,
     /// Quantifier-bound variables: `var_name` → (`entity_name`, `slot_index`)
@@ -424,6 +429,7 @@ fn property_ctx_with_locals(ctx: &PropertyCtx, locals: HashMap<String, SmtValue>
         system_fields: ctx.system_fields.clone(),
         system_struct_bases: ctx.system_struct_bases.clone(),
         system_aliases: ctx.system_aliases.clone(),
+        map_reads: ctx.map_reads.clone(),
     }
 }
 
@@ -472,7 +478,25 @@ impl PropertyCtx {
             system_fields: HashMap::new(),
             system_struct_bases: HashMap::new(),
             system_aliases: Default::default(),
+            map_reads: None,
         }
+    }
+
+    /// Check every read before the caller asserts the desired result. A SAT
+    /// witness for that result could otherwise select a fabricated payload.
+    pub(super) fn at_reached_state(
+        &self,
+        solver: &AbideSolver,
+        encode: impl FnOnce(&Self) -> Result<Bool, String>,
+    ) -> Result<Bool, String> {
+        let reads = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let context = Self {
+            map_reads: Some(reads.clone()),
+            ..self.clone()
+        };
+        let result = encode(&context)?;
+        super::call_domains::violation(solver, &reads.borrow())?;
+        Ok(result)
     }
 
     /// Set store ranges on this context. Returns self for chaining.
@@ -495,6 +519,7 @@ impl PropertyCtx {
             system_fields: self.system_fields.clone(),
             system_struct_bases: self.system_struct_bases.clone(),
             system_aliases: self.system_aliases.clone(),
+            map_reads: self.map_reads.clone(),
         }
     }
 
@@ -512,6 +537,7 @@ impl PropertyCtx {
             system_fields: self.system_fields.clone(),
             system_struct_bases: self.system_struct_bases.clone(),
             system_aliases: self.system_aliases.clone(),
+            map_reads: self.map_reads.clone(),
         }
     }
 
@@ -526,6 +552,7 @@ impl PropertyCtx {
             system_fields: self.system_fields.clone(),
             system_struct_bases: self.system_struct_bases.clone(),
             system_aliases: self.system_aliases.clone(),
+            map_reads: self.map_reads.clone(),
         }
     }
 
@@ -723,7 +750,19 @@ fn encode_entity_quantifier_expr(
             continue;
         };
         let inner_ctx = ctx.with_binding(parts.var, entity_name, slot);
+        // At a reached state, a finite-map lookup in the quantified body is
+        // evaluated only for an active slot. Scope these collected reads to
+        // this slot, including reads in nested quantifiers.
+        let slot_reads = ctx
+            .map_reads
+            .as_ref()
+            .map(|reads| (reads, reads.borrow().len()));
         let body_bool = encode_prop_expr(pool, vctx, defs, &inner_ctx, body, step)?;
+        if let Some((reads, start)) = slot_reads {
+            for (condition, _) in &mut reads.borrow_mut()[start..] {
+                *condition = smt::bool_implies(active, condition);
+            }
+        }
         let pred = match parts.kind {
             PropertyQuantifierKind::Forall => smt::bool_implies(active, &body_bool),
             PropertyQuantifierKind::Exists
@@ -926,7 +965,7 @@ pub(super) fn encode_prop_expr(
         property: ctx,
         step,
     };
-    if let Some(expanded) = expand_prop_expr(enc, expr) {
+    if let Some(expanded) = expand_prop_expr(enc, expr)? {
         return encode_prop_expr(pool, vctx, defs, ctx, &expanded, step);
     }
 
@@ -989,12 +1028,16 @@ pub(super) fn encode_prop_expr(
             // inside the RHS are guarded by it. Use a scope guard to ensure
             // pop happens even if encoding the RHS returns an error.
             let logical_op = IRBinOp::try_from(op.as_str())?;
-            let is_implies = matches!(logical_op, IRBinOp::OpImplies);
-            if is_implies {
-                push_path_guard(l.clone());
+            let rhs_guard = match logical_op {
+                IRBinOp::OpAnd | IRBinOp::OpImplies => Some(l.clone()),
+                IRBinOp::OpOr => Some(smt::bool_not(&l)),
+                _ => None,
+            };
+            if let Some(guard) = &rhs_guard {
+                push_path_guard(guard.clone());
             }
             let r_result = encode_prop_expr(pool, vctx, defs, ctx, right, step);
-            if is_implies {
+            if rhs_guard.is_some() {
                 pop_path_guard();
             }
             let r = r_result?;
@@ -2781,17 +2824,17 @@ fn encode_prop_value_expr(enc: PropertyEncodingCtx<'_>, expr: &IRExpr) -> Result
     }
 }
 
-fn expand_prop_expr(enc: PropertyEncodingCtx<'_>, expr: &IRExpr) -> Option<IRExpr> {
-    match expr {
+fn expand_prop_expr(enc: PropertyEncodingCtx<'_>, expr: &IRExpr) -> Result<Option<IRExpr>, String> {
+    Ok(match expr {
         IRExpr::Var { name, .. } if !enc.property.bindings.contains_key(name) => {
             enc.defs.expand_var(name)
         }
         IRExpr::App { .. } => {
-            record_prop_app_preconditions(enc, expr);
+            record_prop_app_preconditions(enc, expr)?;
             enc.defs.expand_app(expr)
         }
         _ => None,
-    }
+    })
 }
 
 fn expand_prop_value_expr(enc: PropertyEncodingCtx<'_>, expr: &IRExpr) -> Option<IRExpr> {
@@ -2804,22 +2847,36 @@ fn expand_prop_value_expr(enc: PropertyEncodingCtx<'_>, expr: &IRExpr) -> Option
     }
 }
 
-fn record_prop_app_preconditions(enc: PropertyEncodingCtx<'_>, expr: &IRExpr) {
-    let Some(preconditions) = enc.defs.call_preconditions(expr) else {
-        return;
+fn record_prop_app_preconditions(
+    enc: PropertyEncodingCtx<'_>,
+    expr: &IRExpr,
+) -> Result<(), String> {
+    let Some((fn_name, args)) = defenv::decompose_app_chain_public(expr) else {
+        return Ok(());
     };
-    let fn_name = defenv::decompose_app_chain_name(expr).unwrap_or_else(|| "(unknown)".to_owned());
-    let path_guard = current_path_guard();
-    for pre in &preconditions {
-        if let Ok(pre_bool) =
-            encode_prop_expr(enc.pool, enc.vctx, enc.defs, enc.property, pre, enc.step)
-        {
-            record_prop_precondition_obligation(
-                smt::bool_implies(&path_guard, &pre_bool),
-                fn_name.clone(),
-            );
+    for arg in &args {
+        if enc.defs.may_read_map(arg) {
+            encode_prop_value(enc.pool, enc.vctx, enc.defs, enc.property, arg, enc.step)?;
         }
     }
+    // Applications outside the definition table (such as built-ins) are
+    // checked by their own encoders. A known declaration must bind all formals.
+    if enc.defs.get(&fn_name).is_none() {
+        return Ok(());
+    }
+    let preconditions = enc.defs.call_preconditions(expr).ok_or_else(|| {
+        format!("cannot instantiate preconditions for application of `{fn_name}`")
+    })?;
+    let path_guard = current_path_guard();
+    for pre in preconditions {
+        let condition =
+            encode_prop_expr(enc.pool, enc.vctx, enc.defs, enc.property, &pre, enc.step)?;
+        record_prop_precondition_obligation(
+            smt::bool_implies(&path_guard, &condition),
+            fn_name.clone(),
+        );
+    }
+    Ok(())
 }
 
 fn encode_prop_constructor_field_or_call_value(
@@ -2847,7 +2904,7 @@ fn encode_prop_constructor_field_or_call_value(
             ..
         } => Ok(Some(encode_prop_ctor_value(enc, enum_name, ctor, args)?)),
         IRExpr::App { func, .. } => {
-            record_prop_app_preconditions(enc, expr);
+            record_prop_app_preconditions(enc, expr)?;
             if let Some(expanded) = enc.defs.expand_app(expr) {
                 return Ok(Some(encode_prop_value(
                     enc.pool,
@@ -3261,6 +3318,7 @@ fn encode_prop_value_for_comparison(
     {
         let ctor_name = unqualify_ctor_name(ctor);
         if args.is_empty()
+            && variants.iter().all(|variant| variant.fields.is_empty())
             && enum_name == name
             && variants
                 .iter()
@@ -3537,6 +3595,16 @@ fn encode_prop_index_value(
     }
     let arr = encode_prop_value(enc.pool, enc.vctx, enc.defs, enc.property, map, enc.step)?;
     let k = encode_prop_value(enc.pool, enc.vctx, enc.defs, enc.property, key, enc.step)?;
+    if let Some(IRType::Map { value, .. }) = expr_type(map) {
+        let present = smt::map_has(&arr, &k, value)?.to_bool()?;
+        let obligation = smt::bool_implies(&current_path_guard(), &present);
+        let name = super::call_domains::MAP_KEY_DOMAIN.to_owned();
+        if let Some(reads) = &enc.property.map_reads {
+            reads.borrow_mut().push((obligation, name));
+        } else {
+            super::call_domains::violation(&AbideSolver::new(), &[(obligation, name)])?;
+        }
+    }
     collections::encode_collection_index(&arr, &k, expr_type(map), ty)
 }
 
@@ -4611,17 +4679,15 @@ pub(super) fn encode_card(
     inner: &IRExpr,
     step: usize,
 ) -> Result<SmtValue, String> {
-    if let Some(keys) = finite_set_algebra_keys(inner) {
-        // abide-audit: allow-silent-fallback -- bounded count or slot conversion intentionally collapses invalid capacity to zero
-        return Ok(smt::int_val(i64::try_from(keys.len()).unwrap_or(0)));
+    if let Some(count) = collections::finite_literal_cardinality(inner) {
+        return collections::count_value(count);
     }
 
     match inner {
         IRExpr::SetLit { .. } | IRExpr::SeqLit { .. } | IRExpr::MapLit { .. } => {
-            // abide-audit: allow-silent-fallback -- bounded count or slot conversion intentionally collapses invalid capacity to zero
-            let count = collections::finite_literal_cardinality(inner).unwrap_or(0);
-            // abide-audit: allow-silent-fallback -- bounded count or slot conversion intentionally collapses invalid capacity to zero
-            Ok(smt::int_val(i64::try_from(count).unwrap_or(0)))
+            collections::encode_literal_count(inner, |expr| {
+                encode_prop_value(pool, vctx, defs, ctx, expr, step)
+            })
         }
         IRExpr::SetComp {
             var,
@@ -4731,34 +4797,6 @@ pub(super) fn encode_card(
     }
 }
 
-fn finite_set_algebra_keys(expr: &IRExpr) -> Option<HashSet<String>> {
-    match expr {
-        IRExpr::SetLit { elements, .. } => Some(
-            elements
-                .iter()
-                .map(|element| format!("{element:?}"))
-                .collect(),
-        ),
-        IRExpr::BinOp {
-            op, left, right, ..
-        } if matches!(
-            op.as_str(),
-            "OpDiamond" | "OpSetUnion" | "OpSetIntersect" | "OpSetDiff"
-        ) =>
-        {
-            let left_keys = finite_set_algebra_keys(left)?;
-            let right_keys = finite_set_algebra_keys(right)?;
-            match op.as_str() {
-                "OpDiamond" | "OpSetUnion" => Some(left_keys.union(&right_keys).cloned().collect()),
-                "OpSetIntersect" => Some(left_keys.intersection(&right_keys).cloned().collect()),
-                "OpSetDiff" => Some(left_keys.difference(&right_keys).cloned().collect()),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::needless_borrows_for_generic_args)]
 mod tests {
@@ -4789,6 +4827,52 @@ mod tests {
     fn empty_pool() -> SlotPool {
         let scopes = HashMap::new();
         create_slot_pool(&[], &scopes, 0).expect("empty test pool")
+    }
+
+    #[test]
+    fn inactive_entity_quantifier_does_not_evaluate_its_map_read() {
+        let entity = make_order_entity();
+        let ir = empty_ir();
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let pool =
+            create_slot_pool(&[entity], &HashMap::from([("Order".to_owned(), 1)]), 0).unwrap();
+        let property = IRExpr::Forall {
+            var: "o".to_owned(),
+            domain: IRType::Entity {
+                name: "Order".to_owned(),
+            },
+            body: Box::new(IRExpr::Index {
+                map: Box::new(IRExpr::MapLit {
+                    entries: vec![],
+                    ty: IRType::Map {
+                        key: Box::new(IRType::Bool),
+                        value: Box::new(IRType::Bool),
+                    },
+                    span: None,
+                }),
+                key: Box::new(bool_literal(true)),
+                ty: IRType::Bool,
+                span: None,
+            }),
+            span: None,
+        };
+        let active = pool.active_at("Order", 0, 0).unwrap().to_bool().unwrap();
+        let check = |active_slot| {
+            let solver = AbideSolver::new();
+            solver.assert(if active_slot {
+                active.clone()
+            } else {
+                smt::bool_not(&active)
+            });
+            PropertyCtx::new().at_reached_state(&solver, |ctx| {
+                encode_prop_expr(&pool, &vctx, &defs, ctx, &property, 0)
+            })
+        };
+        check(false).expect("the quantified domain is empty");
+        assert!(check(true)
+            .unwrap_err()
+            .contains(super::super::call_domains::MAP_KEY_DOMAIN));
     }
 
     fn make_order_entity() -> IREntity {

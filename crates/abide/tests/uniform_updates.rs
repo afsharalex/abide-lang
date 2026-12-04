@@ -121,7 +121,8 @@ fn edit(s: Snapshot): Snapshot
 fn map_update(m: Map<int, int>): Map<int, int>
   ensures result[1] == 9
   ensures 1 in result
-  ensures all k: int | k != 1 implies result[k] == m[k]
+  ensures all k: int | k != 1 implies ((k in result) == (k in m))
+  ensures all k: int | k != 1 and k in m implies result[k] == m[k]
 { m[1 := 7][1 := 9] }
 ";
     for solver in ["z3", "cvc5"] {

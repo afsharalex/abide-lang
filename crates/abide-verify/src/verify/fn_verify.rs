@@ -75,7 +75,7 @@ fn set_fn_solver_timeout_ms(timeout_ms: u64) {
     FN_SOLVER_TIMEOUT_MS.with(|cell| cell.set(timeout_ms));
 }
 
-fn new_timed_solver() -> AbideSolver {
+pub(super) fn new_timed_solver() -> AbideSolver {
     let solver = AbideSolver::new();
     let timeout_ms = FN_SOLVER_TIMEOUT_MS.with(Cell::get);
     if timeout_ms > 0 {
@@ -596,8 +596,13 @@ pub(super) fn verify_single_fn_contract(
     // Freeze type domains and requires before parameters can mutate.
     let mut entry_assumptions = Vec::new();
     for req in &func.requires {
-        let req_val =
-            encode_pure_expr(req, &env, vctx, defs).map_err(FnContractError::EncodingError)?;
+        let context = PrecheckCtx {
+            fn_requires: &[],
+            extra_assumptions: &entry_assumptions,
+            self_fn: None,
+            self_measures: None,
+        };
+        let req_val = encode_pure_expr_checked(req, &env, vctx, defs, &context)?;
         let req_bool = req_val.to_bool().map_err(FnContractError::EncodingError)?;
         solver.assert(&req_bool);
         entry_assumptions.push(req_bool);
@@ -2186,11 +2191,15 @@ fn verify_fn_termination(
 
     FN_TYPE_DOMAINS.with(|slot| *slot.borrow_mut() = domains);
 
+    for req in &func.requires {
+        let value = encode_termination_at_path(req, &env, vctx, defs, &requires_bools)?;
+        requires_bools.push(value.to_bool()?);
+    }
     // Find all recursive call sites with their path conditions
     // call_sites: (path_conditions, actual_args, env_at_call_site)
     let mut call_sites: Vec<RecursiveCallSite> = Vec::new();
     let mut body_env = env.clone();
-    let mut path_conds = Vec::new();
+    let mut path_conds = requires_bools.clone();
     let mut search = RecursiveCallSearch {
         fn_name: &func.name,
         params,
@@ -2205,17 +2214,11 @@ fn verify_fn_termination(
         return Ok(()); // no recursive calls — trivially terminating
     }
 
-    // Add explicit preconditions to the typed input domain.
-    for req in &func.requires {
-        let req_val = encode_pure_expr(req, &env, vctx, defs)?;
-        requires_bools.push(req_val.to_bool()?);
-    }
-
     // Encode the decreases measures for the formal parameters
     let pre_measures: Vec<SmtValue> = dec
         .measures
         .iter()
-        .map(|m| encode_pure_expr(m, &env, vctx, defs))
+        .map(|m| encode_termination_at_path(m, &env, vctx, defs, &requires_bools))
         .collect::<Result<_, _>>()?;
 
     // Check each recursive call site
@@ -2228,7 +2231,8 @@ fn verify_fn_termination(
         );
         let mut substituted_env = env.clone();
         for (i, (param_name, _)) in params.iter().enumerate() {
-            let val = encode_pure_expr(&actual_args[i], call_env, vctx, defs)?;
+            let val =
+                encode_termination_at_path(&actual_args[i], call_env, vctx, defs, path_conds)?;
             substituted_env.insert(param_name.clone(), val);
         }
 
@@ -2236,13 +2240,14 @@ fn verify_fn_termination(
         let post_measures: Vec<SmtValue> = dec
             .measures
             .iter()
-            .map(|m| encode_pure_expr(m, &substituted_env, vctx, defs))
+            .map(|m| encode_termination_at_path(m, &substituted_env, vctx, defs, path_conds))
             .collect::<Result<_, _>>()?;
 
         // Evaluate callee requires with actual args (for precondition check)
         let mut callee_requires_bools: Vec<Bool> = Vec::new();
         for req in &func.requires {
-            let req_val = encode_pure_expr(req, &substituted_env, vctx, defs)?;
+            let req_val =
+                encode_termination_at_path(req, &substituted_env, vctx, defs, path_conds)?;
             callee_requires_bools.push(req_val.to_bool()?);
         }
 
@@ -2251,9 +2256,6 @@ fn verify_fn_termination(
         {
             let vc_solver = new_timed_solver();
             assert_lambda_axioms_on(&vc_solver);
-            for req_bool in &requires_bools {
-                vc_solver.assert(req_bool);
-            }
             for pc in path_conds {
                 vc_solver.assert(pc);
             }
@@ -2274,9 +2276,6 @@ fn verify_fn_termination(
         {
             let vc_solver = new_timed_solver();
             assert_lambda_axioms_on(&vc_solver);
-            for req_bool in &requires_bools {
-                vc_solver.assert(req_bool);
-            }
             for pc in path_conds {
                 vc_solver.assert(pc);
             }
@@ -2326,6 +2325,22 @@ fn verify_fn_termination(
     Ok(())
 }
 
+/// Evaluate a partial argument or measure in the caller state where it is
+/// reached. The callee contract and the decrease being checked are unavailable.
+fn encode_termination_at_path(
+    expr: &IRExpr,
+    env: &HashMap<String, SmtValue>,
+    vctx: &VerifyContext,
+    defs: &defenv::DefEnv,
+    path: &[Bool],
+) -> Result<SmtValue, String> {
+    if path.is_empty() || !defs.may_read_map(expr) {
+        return encode_pure_expr(expr, env, vctx, defs);
+    }
+    let guard = smt::bool_and(&path.iter().collect::<Vec<_>>());
+    super::call_domains::with_guard(guard, || encode_pure_expr(expr, env, vctx, defs))
+}
+
 // A recursive initializer's value is unavailable until its contract and
 // termination have been proved. Use an unconstrained value of its declared
 // type, never a stale shadowed binding or an assumed recursive postcondition.
@@ -2339,7 +2354,7 @@ fn termination_binding_value(
         let id = LOOP_VAR_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         make_z3_var(&format!("__termination_result_{id}"), ty)
     } else {
-        encode_pure_expr(expr, env, search.vctx, search.defs)
+        encode_termination_at_path(expr, env, search.vctx, search.defs, search.path_conds)
     }
 }
 
@@ -2394,7 +2409,13 @@ fn collect_recursive_calls(
                 return Err("unsupported assignment target in termination checking".to_owned());
             };
             collect_recursive_calls(right, env, search)?;
-            let value = encode_pure_expr(right, env, search.vctx, search.defs)?;
+            let value = encode_termination_at_path(
+                right,
+                env,
+                search.vctx,
+                search.defs,
+                search.path_conds,
+            )?;
             env.insert(name.clone(), value);
         }
         IRExpr::BinOp { left, right, .. } => {
@@ -2417,7 +2438,8 @@ fn collect_recursive_calls(
             else_body,
             ..
         } => {
-            let cond_val = encode_pure_expr(cond, env, search.vctx, search.defs)?;
+            let cond_val =
+                encode_termination_at_path(cond, env, search.vctx, search.defs, search.path_conds)?;
             let cond_bool = cond_val.to_bool()?;
 
             let mut then_env = env.clone();
@@ -2439,7 +2461,13 @@ fn collect_recursive_calls(
             scrutinee, arms, ..
         } => {
             collect_recursive_calls(scrutinee, env, search)?;
-            let scrut_val = encode_pure_expr(scrutinee, env, search.vctx, search.defs)?;
+            let scrut_val = encode_termination_at_path(
+                scrutinee,
+                env,
+                search.vctx,
+                search.defs,
+                search.path_conds,
+            )?;
 
             // Match arms are sequential: arm k is reached only if all prior
             // arm conditions (pattern ∧ guard) were false. Accumulate the
@@ -2449,7 +2477,13 @@ fn collect_recursive_calls(
                 let pat_cond =
                     encode_pattern_cond(&scrut_val, &arm.pattern, &HashMap::new(), search.vctx)?;
                 let full_arm_cond = if let Some(guard) = &arm.guard {
-                    let guard_val = encode_pure_expr(guard, env, search.vctx, search.defs)?;
+                    let guard_val = encode_termination_at_path(
+                        guard,
+                        env,
+                        search.vctx,
+                        search.defs,
+                        search.path_conds,
+                    )?;
                     let guard_bool = guard_val.to_bool()?;
                     smt::bool_and(&[&pat_cond, &guard_bool])
                 } else {
@@ -2463,7 +2497,13 @@ fn collect_recursive_calls(
                 }
                 search.path_conds.push(pat_cond);
                 if let Some(guard) = &arm.guard {
-                    let guard_val = encode_pure_expr(guard, env, search.vctx, search.defs)?;
+                    let guard_val = encode_termination_at_path(
+                        guard,
+                        env,
+                        search.vctx,
+                        search.defs,
+                        search.path_conds,
+                    )?;
                     search.path_conds.push(guard_val.to_bool()?);
                     collect_recursive_calls(&arm.body, env, search)?;
                     search.path_conds.pop(); // guard
@@ -2829,6 +2869,33 @@ ensures #result == #xs and result[i] == v { put(put(xs, i, v), i, v) }",
         let defs = defenv::DefEnv::from_ir(&ir);
         let retry = ir.functions.iter().find(|f| f.name == "retry").unwrap();
         assert!(verify_single_fn_contract(retry, &vctx, &defs).is_ok());
+    }
+
+    #[test]
+    fn recursive_argument_domain_uses_the_reached_branch() {
+        let ir = super::super::tests::lower_source_file(
+            "walk.ab",
+            "fn walk(m: Map<int, int>, k: int, fuel: int): int requires fuel >= 0 decreases fuel {
+                if fuel == 0 or not (k in m) { k } else { walk(m, m[k], fuel - 1) }
+            }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        verify_fn_termination(&ir.functions[0], &vctx, &vctx.defs)
+            .map_err(|error| error.into_message_and_span().0)
+            .unwrap();
+    }
+
+    #[test]
+    fn absent_key_in_a_function_body_cannot_establish_an_ensures() {
+        let ir = super::super::tests::lower_source_file(
+            "partial.ab",
+            "fn missing(): int ensures result == 0 { Map(1, 0)[2] }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let error = verify_single_fn_contract(&ir.functions[0], &vctx, &defs)
+            .expect_err("the absent key must have a definedness obligation");
+        assert!(error.into_message_and_span().0.contains("map key"));
     }
 
     #[test]

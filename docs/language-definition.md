@@ -104,6 +104,14 @@ index; out-of-bounds/unknown bounds cannot be assumed safe. Nested updates do
 not mutate aliases implicitly. State changes remain explicit assignments of
 the resulting value.
 
+**TYPE-3 — Finite map lookup.** A read `m[k]` requires `k in m` on the path
+that evaluates it. Reading a missing key is undefined, including when the
+value type has a zero or an empty value. An update `m[k := v]` establishes
+membership and stores `v`. A map literal evaluates key/value pairs in source order. A later entry replaces the previous value at the same key. Cardinality counts distinct keys.
+Use a guard when absence is expected, for example
+`if k in m { m[k] } else { fallback }`. A map frame preserves both membership
+of untouched keys and the stored values at untouched keys that exist.
+
 **NUM-1 — Contract.** `int` denotes mathematical integers and `real` mathematical
 reals, including irrationals. Decimal real literals are exact rational values.
 `float` is a distinct binary64 domain. There is no implicit real/float conversion.

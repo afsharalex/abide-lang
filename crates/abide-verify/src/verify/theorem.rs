@@ -251,8 +251,8 @@ fn theorem_reachable_div_by_zero(
         Ok(value) => value,
         Err(reason) => return Some(super::encoding_failure_result(&theorem.name, reason)),
     };
-    for prop in safety.step_properties() {
-        let _ = encode_property_at_step(
+    for prop in &theorem.shows {
+        if let Err(error) = encode_property_at_step(
             &pool0,
             vctx,
             defs,
@@ -260,7 +260,17 @@ fn theorem_reachable_div_by_zero(
             0,
             system.store_ranges(),
             system.relevant_systems(),
-        );
+        ) {
+            if error.contains(super::call_domains::MAP_KEY_DOMAIN) {
+                return Some(VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
+                    name: theorem.name.clone(),
+                    hint: error,
+                    file: theorem.file.clone(),
+                    span: theorem.span,
+                });
+            }
+        }
     }
     // The single-step encoding detects div in non-temporal positions; the
     // structural scans additionally catch div inside temporal `show` bodies and
@@ -334,7 +344,8 @@ pub(super) fn check_theorem_block(
     // Well-definedness: a `show` that evaluates an integer `/` or `%` with a
     // reachable zero divisor must not be PROVED on the solver's total div/mod.
     // Checked before any proof technique so it cannot be proved around.
-    let operation_contracts = super::call_domains::operation_contracts_present(ir)
+    let operation_contracts = super::call_domains::operation_map_reads(ir)
+        || super::call_domains::operation_contracts_present(ir)
         || super::operation_postconditions_present(ir);
     if operation_contracts
         || ir
@@ -801,6 +812,49 @@ fn handle_theorem_liveness(
         file: theorem.file.clone(),
         returns: Vec::new(),
     };
+    if virtual_verify
+        .asserts
+        .iter()
+        .any(|expr| defs.may_read_map(expr))
+        || super::call_domains::operation_map_reads(ir)
+    {
+        if let Err(hint) =
+            super::record_verify_assert_precondition_obligations(ir, vctx, defs, &virtual_verify)
+        {
+            return Some(super::verify_unprovable(
+                &virtual_verify,
+                hint,
+                theorem.span,
+            ));
+        }
+        if let Some(system) =
+            super::transition::TransitionSystemSpec::for_verify(ir, vctx, &virtual_verify, defs)
+        {
+            match super::call_domains::check_system(&system, &VerifyConfig::default()) {
+                Ok(super::call_domains::Scope::Unbounded) => {}
+                Ok(super::call_domains::Scope::Bounded) => {
+                    return Some(super::verify_unprovable(
+                        &virtual_verify,
+                        "operation domains established only within the bounded scope".to_owned(),
+                        theorem.span,
+                    ))
+                }
+                Err(hint) => {
+                    return Some(super::verify_unprovable(
+                        &virtual_verify,
+                        hint,
+                        theorem.span,
+                    ))
+                }
+            }
+        } else {
+            return Some(super::verify_unprovable(
+                &virtual_verify,
+                "could not establish map lookup domains in the theorem scope".to_owned(),
+                theorem.span,
+            ));
+        }
+    }
     let config = VerifyConfig::default();
     try_liveness_reduction(ir, vctx, defs, &virtual_verify, &config).or_else(|| {
         Some(VerificationResult::Unprovable {

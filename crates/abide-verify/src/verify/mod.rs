@@ -3765,18 +3765,46 @@ fn record_verify_assert_precondition_obligations(
     let pool =
         create_slot_pool_with_systems(&relevant_entities, &scope, pool_bound, &relevant_systems)?;
 
-    for assert_expr in &verify_block.asserts {
-        let _ = encode_property_at_step(
-            &pool,
-            vctx,
-            defs,
-            assert_expr,
-            0,
-            &store_ranges,
-            &relevant_systems,
-        );
+    let encode = |expr: &IRExpr| {
+        encode_property_at_step(&pool, vctx, defs, expr, 0, &store_ranges, &relevant_systems)
+            .map(|_| ())
+    };
+    for expr in &verify_block.asserts {
+        if defs.may_read_map(expr) {
+            check_source_map_domains(expr, defs, &encode)?;
+        } else {
+            // Record other call and division obligations where the state encoder applies.
+            let _ = encode(expr);
+        }
     }
     Ok(())
+}
+
+/// A liveness reduction may inline and discard strict helper arguments. Check
+/// its state predicates before reduction. A future state's presence cannot
+/// be inferred from the trigger in an earlier state.
+fn check_source_map_domains(
+    expr: &IRExpr,
+    defs: &defenv::DefEnv,
+    encode: &impl Fn(&IRExpr) -> Result<(), String>,
+) -> Result<(), String> {
+    if temporal::contains_liveness(expr) {
+        let mut result = Ok(());
+        expr.for_each_child(&mut |child| {
+            if result.is_ok() && defs.may_read_map(child) {
+                result = check_source_map_domains(child, defs, encode);
+            }
+        });
+        result
+    } else {
+        encode(expr).map_err(|err| {
+            if err.contains(call_domains::MAP_KEY_DOMAIN) {
+                err
+            } else {
+                format!("{}: {err}", call_domains::MAP_KEY_DOMAIN)
+            }
+        })
+    }
 }
 
 /// Check a verify block using tiered dispatch ():
@@ -3889,7 +3917,8 @@ fn check_verify_block_tiered(
     let config = if call_domains::needs_prefix_check(ir) {
         let system = transition::TransitionSystemSpec::for_verify(ir, vctx, effective_block, defs);
         if system.is_none()
-            && (call_domains::operation_contracts_present(ir)
+            && (call_domains::operation_map_reads(ir)
+                || call_domains::operation_contracts_present(ir)
                 || operation_postconditions_present(ir))
         {
             // Caller contracts cannot be skipped merely because no transition
@@ -3932,11 +3961,12 @@ fn check_verify_block_tiered(
         .is_some_and(transition::TransitionVerifyObligation::has_liveness);
 
     clear_prop_div_obligations();
-    if let Err(reason) =
-        record_verify_assert_precondition_obligations(ir, vctx, defs, effective_block)
-    {
-        return encoding_failure_result(&effective_block.name, reason);
-    }
+    let map_reads_need_reachability =
+        match record_verify_assert_precondition_obligations(ir, vctx, defs, effective_block) {
+            Ok(()) => false,
+            Err(reason) if reason.contains(call_domains::MAP_KEY_DOMAIN) => true,
+            Err(reason) => return encoding_failure_result(&effective_block.name, reason),
+        };
 
     // Well-definedness: surface a reachable integer div-by-zero before any proof
     // technique runs, so it cannot be silently absorbed or proved around. Only
@@ -3953,6 +3983,17 @@ fn check_verify_block_tiered(
         if let Some(result) = check_div_by_zero_reachable(ir, vctx, defs, effective_block, config) {
             return result;
         }
+    }
+
+    if map_reads_need_reachability {
+        if config.unbounded_only || has_liveness {
+            return verify_unprovable(
+                effective_block,
+                call_domains::MAP_KEY_DOMAIN.to_owned(),
+                effective_block.span,
+            );
+        }
+        return check_verify_block_with_depth_search(ir, vctx, defs, effective_block, config);
     }
 
     if !config.unbounded_only
@@ -5865,14 +5906,20 @@ fn check_verify_block(
     let system = safety.system();
     let bound = system.bound();
 
-    if let Some(result) = relational::try_check_verify_block_relational(
-        ir,
-        verify_block,
-        bound,
-        config.witness_semantics,
-        config.relational_symmetry_breaking,
-    ) {
-        return materialize_relational_verify_outcome(ir, verify_block, bound, result);
+    let needs_map_check = verify_block
+        .asserts
+        .iter()
+        .any(|expr| defs.may_read_map(expr));
+    if !needs_map_check {
+        if let Some(result) = relational::try_check_verify_block_relational(
+            ir,
+            verify_block,
+            bound,
+            config.witness_semantics,
+            config.relational_symmetry_breaking,
+        ) {
+            return materialize_relational_verify_outcome(ir, verify_block, bound, result);
+        }
     }
 
     if let Some(result) = validate_bmc_inputs(verify_block, &safety) {
@@ -5904,7 +5951,29 @@ fn check_verify_block(
         return result;
     }
 
-    let property_at_all_steps = match bmc_properties_all_steps(pool, vctx, defs, &safety) {
+    let property_result = if needs_map_check {
+        // Check the source assertions before expansion or simplification can
+        // erase a strict argument. Presence is proved against this prefix,
+        // before the property itself is asserted.
+        let ctx = PropertyCtx::new()
+            .with_system_fields(system.relevant_systems())
+            .with_store_ranges(system.store_ranges().clone());
+        let mut properties = Vec::new();
+        for property in &verify_block.asserts {
+            for step in 0..=bound {
+                match ctx.at_reached_state(&solver, |ctx| {
+                    property::encode_prop_expr_with_ctx(pool, vctx, defs, ctx, property, step)
+                }) {
+                    Ok(value) => properties.push(value),
+                    Err(error) => return verify_unprovable(verify_block, error, verify_block.span),
+                }
+            }
+        }
+        Ok(smt::bool_and(&properties.iter().collect::<Vec<_>>()))
+    } else {
+        bmc_properties_all_steps(pool, vctx, defs, &safety)
+    };
+    let property_at_all_steps = match property_result {
         Ok(prop) => prop,
         Err(msg) => return verify_unprovable(verify_block, format!("encoding error: {msg}"), None),
     };

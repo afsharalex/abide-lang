@@ -15035,94 +15035,56 @@ fn map_field_verify_index_after_update() {
         procs: vec![],
     };
 
-    // Helper: build s.data[42] expression
-    let data_at_42 = |var: &str| -> IRExpr {
-        IRExpr::Index {
-            map: Box::new(IRExpr::Field {
-                expr: Box::new(IRExpr::Var {
-                    name: var.to_owned(),
-                    ty: IRType::Entity {
-                        name: "Store".to_owned(),
-                    },
-
-                    span: None,
-                }),
-                field: "data".to_owned(),
-                ty: IRType::Map {
-                    key: Box::new(IRType::Int),
-                    value: Box::new(IRType::Int),
-                },
-
-                span: None,
-            }),
-            key: Box::new(IRExpr::Lit {
-                ty: IRType::Int,
-                value: LitVal::Int { value: 42 },
-
-                span: None,
-            }),
-            ty: IRType::Int,
-
+    let data = || IRExpr::Field {
+        expr: Box::new(IRExpr::Var {
+            name: "s".to_owned(),
+            ty: IRType::Entity {
+                name: "Store".to_owned(),
+            },
             span: None,
-        }
+        }),
+        field: "data".to_owned(),
+        ty: IRType::Map {
+            key: Box::new(IRType::Int),
+            value: Box::new(IRType::Int),
+        },
+        span: None,
     };
-
-    // Property: always all s: Store | s.data[42] == s.data[42]
-    // Tautological — tests that Index encodes correctly in properties
-    // without depending on initial/transition values. Z3 should prove
-    // this by reflexivity of array select.
-    let reflex_property = IRExpr::Always {
+    let int = |value| IRExpr::Lit {
+        ty: IRType::Int,
+        value: LitVal::Int { value },
+        span: None,
+    };
+    let read = || IRExpr::Index {
+        map: Box::new(data()),
+        key: Box::new(int(42)),
+        ty: IRType::Int,
+        span: None,
+    };
+    let binary = |op: &str, left, right| IRExpr::BinOp {
+        op: op.to_owned(),
+        left: Box::new(left),
+        right: Box::new(right),
+        ty: IRType::Bool,
+        span: None,
+    };
+    let present = || binary("OpMapHas", data(), int(42));
+    let always = |body| IRExpr::Always {
         body: Box::new(IRExpr::Forall {
             var: "s".to_owned(),
             domain: IRType::Entity {
                 name: "Store".to_owned(),
             },
-            body: Box::new(IRExpr::BinOp {
-                op: "OpEq".to_owned(),
-                left: Box::new(data_at_42("s")),
-                right: Box::new(data_at_42("s")),
-                ty: IRType::Bool,
-
-                span: None,
-            }),
-
+            body: Box::new(body),
             span: None,
         }),
-
         span: None,
     };
+    let reflexive = || binary("OpEq", read(), read());
+    let reflex_property = always(binary("OpImplies", present(), reflexive()));
+    let post_put_property = always(binary("OpAnd", present(), binary("OpEq", read(), int(100))));
 
-    // Property: data[42] == 100 — false for newly created entities,
-    // but CHECKED at depth 0 shows no violation with no active entities.
-    // After create + put it holds. BMC validates the full encoding
-    // path (MapUpdate in action → Index in property → comparison).
-    let post_put_property = IRExpr::Always {
-        body: Box::new(IRExpr::Forall {
-            var: "s".to_owned(),
-            domain: IRType::Entity {
-                name: "Store".to_owned(),
-            },
-            body: Box::new(IRExpr::BinOp {
-                op: "OpEq".to_owned(),
-                left: Box::new(data_at_42("s")),
-                right: Box::new(IRExpr::Lit {
-                    ty: IRType::Int,
-                    value: LitVal::Int { value: 100 },
-
-                    span: None,
-                }),
-                ty: IRType::Bool,
-
-                span: None,
-            }),
-
-            span: None,
-        }),
-
-        span: None,
-    };
-
-    let ir = IRProgram {
+    let mut ir = IRProgram {
         interfaces: vec![],
         types: vec![],
         constants: vec![],
@@ -15173,23 +15135,27 @@ fn map_field_verify_index_after_update() {
         scenes: vec![],
     };
 
-    let results = verify_all(&ir, &proof_search_regression_config());
-    assert_eq!(results.len(), 2, "expected 2 verify results");
+    let mut unguarded = ir.verifies[0].clone();
+    unguarded.name = "unguarded_reflex".to_owned();
+    unguarded.asserts = vec![always(reflexive())];
+    ir.verifies.push(unguarded);
 
-    // Reflexivity: data[42] == data[42] — PROVED by induction (trivially true)
+    let results = verify_all(&ir, &proof_search_regression_config());
+    assert_eq!(results.len(), 3);
     assert!(
         matches!(&results[0], VerificationResult::Proved { .. }),
-        "reflexive map property should be PROVED: got {}",
+        "the guarded read should prove: {}",
         results[0]
     );
-
-    // Post-put: data[42] == 100 — COUNTEREXAMPLE expected (create_store
-    // event creates entities with unconstrained data, so data[42] != 100
-    // before first put). Validates full MapUpdate→Index→comparison path.
     assert!(
         matches!(&results[1], VerificationResult::Counterexample { .. }),
-        "post-put map property should find COUNTEREXAMPLE: got {}",
+        "a fresh store need not contain 42 mapped to 100: {}",
         results[1]
+    );
+    assert!(
+        matches!(&results[2], VerificationResult::Unprovable { hint, .. } if hint.contains("map key")),
+        "unguarded reflexivity must establish presence: {}",
+        results[2]
     );
 }
 

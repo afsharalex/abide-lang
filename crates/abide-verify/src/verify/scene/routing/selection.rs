@@ -58,14 +58,7 @@ pub(super) fn prepare(
                 let value = if let Some(value) = merged {
                     value
                 } else {
-                    // SlotPool still represents standalone entity enum fields
-                    // with integer variant IDs. Preserve that pooled sort for
-                    // this unreachable placeholder; pure record payloads use ADTs.
-                    let sort = if matches!(ty, crate::ir::types::IRType::Enum { .. }) {
-                        smt::sort_int()
-                    } else {
-                        smt::ir_type_to_sort(ty)?
-                    };
+                    let sort = smt::ir_type_to_sort(ty)?;
                     smt::dynamic_to_typed_value(
                         smt::dynamic_fresh("scene_empty_selection", &sort),
                         ty,

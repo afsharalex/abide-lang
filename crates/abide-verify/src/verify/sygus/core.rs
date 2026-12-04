@@ -1897,13 +1897,16 @@ where
     match map_expr {
         IRExpr::MapLit { entries, .. } => {
             let mut matches = Vec::with_capacity(entries.len());
-            for (key, _) in entries {
+            for (key, value) in entries {
                 let key_term = encode_with_vars(key, vars)?;
+                encode_with_vars(value, vars)?;
                 matches.push(tm.mk_term(Cvc5Kind::Equal, &[key_term, candidate.clone()])?);
             }
             Ok(Some(mk_or(tm, &matches)?))
         }
-        IRExpr::MapUpdate { map, key, .. } => {
+        IRExpr::MapUpdate {
+            map, key, value, ..
+        } => {
             let prior = encode_finite_map_key_membership_expr(
                 tm,
                 map,
@@ -1916,6 +1919,7 @@ where
                     .to_owned()
             })?;
             let key_term = encode_with_vars(key, vars)?;
+            encode_with_vars(value, vars)?;
             let updated_key = tm.mk_term(Cvc5Kind::Equal, &[key_term, candidate.clone()])?;
             Ok(Some(mk_or(tm, &[updated_key, prior])?))
         }
@@ -1964,7 +1968,12 @@ where
     F: FnMut(&IRExpr, &HashMap<String, Cvc5Term>) -> Result<Cvc5Term, String>,
 {
     match expr {
-        IRExpr::SeqLit { elements, .. } => Ok(tm.mk_integer(elements.len() as i64)?),
+        IRExpr::SeqLit { elements, .. } => {
+            for element in elements {
+                encode_with_vars(element, vars)?;
+            }
+            Ok(tm.mk_integer(elements.len() as i64)?)
+        }
         IRExpr::SetLit {
             elements,
             ty: IRType::Set {
@@ -2000,12 +2009,16 @@ where
                         .to_owned(),
                 );
             };
+            let mut keys = Vec::with_capacity(entries.len());
+            for (key, value) in entries {
+                keys.push(encode_with_vars(key, vars)?);
+                encode_with_vars(value, vars)?;
+            }
             let mut memberships = Vec::with_capacity(candidates.len());
             for candidate in candidates {
-                let mut matches = Vec::with_capacity(entries.len());
-                for (key, _) in entries {
-                    let key_term = encode_with_vars(key, vars)?;
-                    matches.push(tm.mk_term(Cvc5Kind::Equal, &[key_term, candidate.clone()])?);
+                let mut matches = Vec::with_capacity(keys.len());
+                for key in &keys {
+                    matches.push(tm.mk_term(Cvc5Kind::Equal, &[key.clone(), candidate.clone()])?);
                 }
                 memberships.push(mk_or(tm, &matches)?);
             }
@@ -2430,58 +2443,51 @@ fn encode_finite_map_lookup_expr_inner<F>(
 where
     F: FnMut(&IRExpr, &HashMap<String, Cvc5Term>) -> Result<Cvc5Term, String>,
 {
-    let key_term = encode_with_vars(key_expr, vars)?;
-    match map_expr {
-        IRExpr::MapLit {
-            entries,
-            ty: IRType::Map { value, .. },
-            ..
-        } => {
-            let mut choice = default_term_for_type(tm, value, enum_catalog)?;
-            for (entry_key, entry_value) in entries {
-                let entry_key_term = encode_with_vars(entry_key, vars)?;
-                let entry_value_term = encode_with_vars(entry_value, vars)?;
-                if entry_value_term.sort() != choice.sort() {
-                    return Err(
-                        "cvc5 SyGuS map literal lookup entry value has incompatible sort"
-                            .to_owned(),
-                    );
-                }
-                let key_eq = tm.mk_term(Cvc5Kind::Equal, &[entry_key_term, key_term.clone()])?;
-                choice = tm.mk_term(Cvc5Kind::Ite, &[key_eq, entry_value_term, choice])?;
-            }
-            Ok(Some(choice))
-        }
-        IRExpr::MapUpdate {
-            map, key, value, ..
-        } => {
-            let prior = encode_finite_map_lookup_expr_inner(
-                tm,
-                map,
-                key_expr,
-                vars,
-                enum_catalog,
-                encode_with_vars,
-            )?
-            .ok_or_else(|| {
-                "cvc5 SyGuS map update lookup only supports finite MapLit/MapUpdate bases"
-                    .to_owned()
-            })?;
-            let update_key = encode_with_vars(key, vars)?;
-            let update_value = encode_with_vars(value, vars)?;
-            if update_value.sort() != prior.sort() {
-                return Err("cvc5 SyGuS map update lookup value has incompatible sort".to_owned());
-            }
-            let key_eq = tm.mk_term(Cvc5Kind::Equal, &[update_key, key_term])?;
-            Ok(Some(
-                tm.mk_term(Cvc5Kind::Ite, &[key_eq, update_value, prior])?,
-            ))
-        }
-        IRExpr::MapLit { ty, .. } => Err(format!(
-            "cvc5 SyGuS map literal lookup requires Map type, got {ty:?}"
-        )),
-        _ => Ok(None),
+    let mut entries = Vec::new();
+    let mut base = map_expr;
+    while let IRExpr::MapUpdate {
+        map, key, value, ..
+    } = base
+    {
+        entries.push((key.as_ref(), value.as_ref()));
+        base = map;
     }
+    let IRExpr::MapLit {
+        entries: initial,
+        ty,
+        ..
+    } = base
+    else {
+        return Ok(None);
+    };
+    let IRType::Map { value, .. } = ty else {
+        return Err(format!(
+            "cvc5 SyGuS map literal lookup requires Map type, got {ty:?}"
+        ));
+    };
+    entries.reverse();
+    let selected_key = encode_with_vars(key_expr, vars)?;
+    let mut present = false;
+    let mut result = None;
+    let shape = default_term_for_type(tm, value, enum_catalog)?.sort();
+    for (key, value) in initial.iter().map(|(k, v)| (k, v)).chain(entries) {
+        let key = encode_with_vars(key, vars)?;
+        let value = encode_with_vars(value, vars)?;
+        if value.sort() != shape {
+            return Err("cvc5 SyGuS map lookup value has incompatible sort".to_owned());
+        }
+        present |= key == selected_key;
+        result = Some(if let Some(previous) = result {
+            let equal = tm.mk_term(Cvc5Kind::Equal, &[key, selected_key.clone()])?;
+            tm.mk_term(Cvc5Kind::Ite, &[equal, value, previous])?
+        } else {
+            value
+        });
+    }
+    if !present {
+        return Err(crate::verify::call_domains::MAP_KEY_DOMAIN.to_owned());
+    }
+    Ok(result)
 }
 
 pub(super) fn sygus_expr_type(expr: &IRExpr) -> Option<&IRType> {
@@ -3469,6 +3475,59 @@ mod tests {
             )
             .expect(label);
             assert_cvc5_bool_unsat_when_asserted(&tm, membership, label);
+        }
+    }
+
+    #[test]
+    fn finite_map_lookup_rejects_an_absent_literal_key() {
+        let tm = Cvc5Tm::new();
+        let map = IRExpr::MapLit {
+            entries: vec![(int_lit(1), int_lit(0))],
+            ty: IRType::Map {
+                key: Box::new(IRType::Int),
+                value: Box::new(IRType::Int),
+            },
+            span: None,
+        };
+        let catalog = EnumCatalog::new();
+        let error = encode_finite_map_lookup_expr(
+            &tm,
+            &map,
+            &int_lit(2),
+            &HashMap::new(),
+            &catalog,
+            |expr, vars| encode_expr(&tm, expr, vars, &catalog),
+        )
+        .unwrap_err();
+        assert!(error.contains("map key"), "{error}");
+        let read = IRExpr::Index {
+            map: Box::new(map),
+            key: Box::new(int_lit(2)),
+            ty: IRType::Int,
+            span: None,
+        };
+        let sequence = IRExpr::SeqLit {
+            elements: vec![read.clone()],
+            ty: IRType::Seq {
+                element: Box::new(IRType::Int),
+            },
+            span: None,
+        };
+        let entries = IRExpr::MapLit {
+            entries: vec![(bool_lit(true), read)],
+            ty: IRType::Map {
+                key: Box::new(IRType::Bool),
+                value: Box::new(IRType::Int),
+            },
+            span: None,
+        };
+        for literal in [sequence, entries] {
+            let error =
+                encode_finite_card_expr(&tm, &literal, &HashMap::new(), &catalog, |expr, vars| {
+                    encode_expr(&tm, expr, vars, &catalog)
+                })
+                .unwrap_err();
+            assert!(error.contains("map key"), "{error}");
         }
     }
 

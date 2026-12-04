@@ -11,8 +11,25 @@ use std::collections::HashSet;
 // This display name cannot collide with a source function identifier.
 pub(in crate::verify) const DIVISION_DOMAIN: &str = "division/modulo";
 
+pub(in crate::verify) const MAP_KEY_DOMAIN: &str = "map key presence could not be established";
+
+pub(super) fn operation_map_reads(ir: &crate::ir::types::IRProgram) -> bool {
+    let reads = super::collections::contains_map_read;
+    super::temporal::transitions_contain_expr(&ir.entities, &ir.systems, reads)
+        || ir.functions.iter().any(|f| reads(&f.body))
+        || ir
+            .entities
+            .iter()
+            .any(|e| e.derived_fields.iter().any(|f| reads(&f.body)))
+        || ir.systems.iter().any(|s| {
+            s.derived_fields.iter().any(|f| reads(&f.body))
+                || s.queries.iter().any(|q| reads(&q.body))
+        })
+}
+
 pub(super) fn needs_prefix_check(ir: &crate::ir::types::IRProgram) -> bool {
-    operation_contracts_present(ir)
+    operation_map_reads(ir)
+        || operation_contracts_present(ir)
         || super::operation_postconditions_present(ir)
         || ir
             .functions
@@ -346,6 +363,9 @@ fn individual_violation(
         match result {
             SatResult::Unsat => {}
             SatResult::Sat => {
+                if name == MAP_KEY_DOMAIN {
+                    return Err(MAP_KEY_DOMAIN.to_owned());
+                }
                 if name == DIVISION_DOMAIN {
                     return Err(crate::messages::REACHABLE_DIVISION_BY_ZERO.to_owned());
                 }
@@ -617,6 +637,35 @@ mod tests {
         let system =
             TransitionSystemSpec::for_verify(&ir, &vctx, &ir.verifies[verify], &vctx.defs).unwrap();
         check_system(&system, &VerifyConfig::default())
+    }
+
+    #[test]
+    fn temporal_preflight_checks_the_domain_of_an_erased_argument() {
+        let source = "fn ignore(x: int): bool = true;
+            fn erase(): bool = ignore(Map(1, 7)[2]);
+            system S { command noop() = {} }
+            verify future [depth: 2] { assume { let s = S {}; } assert eventually erase(); }";
+        let ir = crate::verify::tests::lower_source_file("temporal.ab", source);
+        let vctx = super::super::context::VerifyContext::from_ir(&ir);
+        let result = super::super::record_verify_assert_precondition_obligations(
+            &ir,
+            &vctx,
+            &vctx.defs,
+            &ir.verifies[0],
+        );
+        assert_eq!(result.unwrap_err(), MAP_KEY_DOMAIN);
+    }
+
+    #[test]
+    fn reached_command_map_read_requires_a_present_key() {
+        let source =
+            "system S { n: int = 0; command read() requires true = { n' = Map(1, 0)[2]; } }
+            verify run [depth: 2] { assume { let s = S {}; } assert always true; }";
+        assert_eq!(contract_check(source, 0).unwrap_err(), MAP_KEY_DOMAIN);
+        assert!(matches!(
+            contract_check(&source.replace("[2]", "[1]"), 0),
+            Ok(Scope::Unbounded)
+        ));
     }
 
     /// abide-69cg.6: `requires` is a reached-prefix obligation, checked

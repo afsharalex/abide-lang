@@ -236,6 +236,30 @@ impl DefEnv {
         self.defs.get(name)
     }
 
+    /// Follow source arguments and original definitions before substitution can
+    /// erase a strict read. Visit each definition once, including recursive ones.
+    pub(super) fn may_read_map(&self, expr: &IRExpr) -> bool {
+        fn visit(defs: &DefEnv, expr: &IRExpr, seen: &mut HashSet<String>) -> bool {
+            if super::collections::is_map_read(expr) {
+                return true;
+            }
+            if let IRExpr::Var { name, .. } = expr {
+                if let Some(entry) = defs.get(name) {
+                    if seen.insert(name.clone())
+                        && (visit(defs, &entry.body, seen)
+                            || entry.requires.iter().any(|req| visit(defs, req, seen)))
+                    {
+                        return true;
+                    }
+                }
+            }
+            let mut found = false;
+            expr.for_each_child(&mut |child| found = found || visit(defs, child, seen));
+            found
+        }
+        visit(self, expr, &mut HashSet::new())
+    }
+
     pub(super) fn register_exact_helper(&self, name: &str, body: IRExpr) {
         self.exact_helpers
             .borrow_mut()
@@ -1321,8 +1345,32 @@ fn decompose_app_chain(expr: &IRExpr) -> Option<(String, Vec<IRExpr>)> {
 /// Beta-reduce: substitute all parameters with arguments in body.
 fn substitute_all(body: &IRExpr, params: &[(String, IRType)], args: &[IRExpr]) -> IRExpr {
     let mut result = body.clone();
-    for (i, (param_name, _)) in params.iter().enumerate() {
-        result = substitute_var(result, param_name, &args[i]);
+    // Defer actuals containing a later formal until all formals have been
+    // replaced. Those names belong to the caller, even when spellings coincide.
+    let mut deferred = Vec::new();
+    for (index, ((param, ty), arg)) in params.iter().zip(args).enumerate() {
+        let names = free_vars(arg);
+        if params[index + 1..]
+            .iter()
+            .any(|(later, _)| names.contains(later))
+        {
+            let fresh = fresh_name(param);
+            result = substitute_var(
+                result,
+                param,
+                &IRExpr::Var {
+                    name: fresh.clone(),
+                    ty: ty.clone(),
+                    span: None,
+                },
+            );
+            deferred.push((fresh, arg));
+        } else {
+            result = substitute_var_inner(result, param, arg, &names);
+        }
+    }
+    for (fresh, arg) in deferred {
+        result = substitute_var(result, &fresh, arg);
     }
     result
 }
@@ -1347,7 +1395,12 @@ fn free_vars_inner(expr: &IRExpr, bound: &mut HashSet<String>, fv: &mut HashSet<
                 fv.insert(name.clone());
             }
         }
-        IRExpr::Lit { .. } | IRExpr::Ctor { .. } | IRExpr::Sorry { .. } | IRExpr::Todo { .. } => {}
+        IRExpr::Lit { .. } | IRExpr::Sorry { .. } | IRExpr::Todo { .. } => {}
+        IRExpr::Ctor { args, .. } => {
+            for (_, value) in args {
+                free_vars_inner(value, bound, fv);
+            }
+        }
         IRExpr::Field { expr, .. } | IRExpr::Card { expr, .. } => free_vars_inner(expr, bound, fv),
         IRExpr::BinOp { left, right, .. }
         | IRExpr::Until { left, right, .. }
@@ -1610,11 +1663,28 @@ fn substitute_var_inner(
     };
     match expr {
         IRExpr::Var { ref name, .. } if name == var_name => replacement.clone(),
-        IRExpr::Var { .. }
-        | IRExpr::Lit { .. }
-        | IRExpr::Ctor { .. }
-        | IRExpr::Sorry { .. }
-        | IRExpr::Todo { .. } => expr,
+        IRExpr::Var { .. } | IRExpr::Lit { .. } | IRExpr::Sorry { .. } | IRExpr::Todo { .. } => {
+            expr
+        }
+        IRExpr::Ctor {
+            enum_name,
+            ctor,
+            args,
+            span,
+        } => IRExpr::Ctor {
+            enum_name,
+            ctor,
+            args: args
+                .into_iter()
+                .map(|(field, value)| {
+                    (
+                        field,
+                        substitute_var_inner(value, var_name, replacement, repl_fv),
+                    )
+                })
+                .collect(),
+            span,
+        },
         IRExpr::Field {
             expr: inner,
             field,
@@ -2719,6 +2789,35 @@ mod tests {
             key: Box::new(IRType::Int),
             value: Box::new(IRType::Bool),
         }
+    }
+
+    #[test]
+    fn substituting_arguments_does_not_rewrite_an_earlier_actual() {
+        let params = [("a".into(), IRType::Int), ("b".into(), IRType::Int)];
+        let actual = var("b", IRType::Int);
+        assert_eq!(
+            substitute_all(
+                &var("a", IRType::Int),
+                &params,
+                &[actual.clone(), int_lit(9)]
+            ),
+            actual
+        );
+    }
+
+    #[test]
+    fn constructor_payload_free_variables_are_substituted() {
+        let ctor = IRExpr::Ctor {
+            enum_name: "Box".to_owned(),
+            ctor: "Value".to_owned(),
+            args: vec![("field".to_owned(), var("x", IRType::Int))],
+            span: None,
+        };
+        assert!(free_vars(&ctor).contains("x"));
+        let IRExpr::Ctor { args, .. } = substitute_var(ctor, "x", &int_lit(42)) else {
+            panic!("expected a constructor");
+        };
+        assert_eq!(args[0].1, int_lit(42));
     }
 
     #[test]

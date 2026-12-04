@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "filter": "package(abide-core) | package(abide-syntax) | package(abide-sema) | package(abide-ir) | package(sequent-core) | test(verify::solver::) | test(verify::finite_bmc::engine::tests::) | test(verify::call_domains::tests::) | test(verify::collections::tests::) | test(backend_failures::) | test(revalidate_backend_failures) | test(shared_unsupported_ir_corpus) | test(verify::tests::fn_contract_) | test(verify::tests::verify_all_explicit_state_) | test(verify::smt::tests::) | test(verify::property::tests::) | test(verify::harness::tests::) | test(verify::recursive::tests::) | test(verify::scene::tests::) | package(abide) | package(abide-qa) | package(abide-witness) | test(verify::fn_verify::fn_contract_residual_mutation_tests::) | test(verify::tests::witness_replay::) | test(finite_route_rejects_process_and_caller_contract_ir_instead_of_proving_it) | test(relational_scene_cannot_accept_process_or_caller_contract_ir_as_atomic) | test(verify::fn_verify::exact_helper_tests::) | package(abide-native-lifecycle) | test(verify::computation::tests::) | test(explicit_flat_atomic_groups_read_one_prestate_and_reject_conflicts) | test(explicit_direct_atomic) | test(explicit_computations_keep) | test(atomic_body_without_postcondition) | test(verify::explicit::process::tests::) | test(verify::encode::operational_scope_tests::) | test(explicit_search_reports_reachable_postcondition_failures_instead_of_filtering) | test(verify::explicit::operation_result_tests::) | test(nested_system_writes) | test(caller_obligations) | test(valid_entity_caller_obligations) | test(two_state_postconditions) | test(postcondition_failures_are_faults) | test(process_postconditions_relate) | test(nested_postconditions_use) | test(verify::postconditions::) | test(explicit_search_checks_two_state) | test(withdrawal_contract_holds) | test(unstable_process_contract) | test(stable_process_contract_holds) | test(entity_process_contract_counterexamples) | test(inferred_footprints_cover) | test(frames_constrain_own) | test(verify::explicit::process::footprint::) | test(process_loop_) | test(a_process_loop_then_return) | test(early_returns_from_process_loops) | test(caller_contracts_are_detected_on_every_operation_kind) | test(verify::explicit::process::obligations::) | test(scenes_reach_contracts_only_through) | test(verify::explicit::process::verify::tests::) | test(attaching_a_source_keeps_the_assumptions) | test(verifier_lowering_code_documents_silent_fallback_patterns) | test(the_process_route_checks_declared_invariants) | test(atomic_explicit_monitor_checks_the_response_domain_before_a_verdict) | test(terminator_quickfix_preserves_operation_kind_and_trailing_comment) | test(terminator_offsets_use_utf16_editor_positions) | test(payment_replicas_keep_local_state_and_replay_charges_to_shared_provider) | test(atomic_payment_replicas_retain_private_fields_and_shared_transactions) | test(payment_workers_charge_one_account_before_either_marks_the_shared_bill) | test(payment_scene_initial_state_materializes_exact_active_stores_and_aliases) | test(ambiguous_payment_scene_stores_cannot_produce_a_witness_or_refutation) | test(payment_charge_evidence_names_the_explicit_worker_reference_and_amount) | test(entity_evidence_parameters_follow_reference_then_value_order)",
+  "filter": "package(abide-core) | package(abide-syntax) | package(abide-sema) | package(abide-ir) | package(sequent-core) | test(verify::solver::) | test(verify::finite_bmc::engine::tests::) | test(verify::call_domains::tests::) | test(verify::collections::tests::) | test(backend_failures::) | test(revalidate_backend_failures) | test(shared_unsupported_ir_corpus) | test(verify::tests::fn_contract_) | test(verify::tests::verify_all_explicit_state_) | test(verify::smt::tests::) | test(verify::property::tests::) | test(verify::harness::tests::) | test(verify::recursive::tests::) | test(verify::scene::tests::) | package(abide) | package(abide-qa) | package(abide-witness) | test(verify::fn_verify::fn_contract_residual_mutation_tests::) | test(verify::tests::witness_replay::) | test(finite_route_rejects_process_and_caller_contract_ir_instead_of_proving_it) | test(relational_scene_cannot_accept_process_or_caller_contract_ir_as_atomic) | test(verify::fn_verify::exact_helper_tests::) | package(abide-native-lifecycle) | test(verify::computation::tests::) | test(explicit_flat_atomic_groups_read_one_prestate_and_reject_conflicts) | test(explicit_direct_atomic) | test(explicit_computations_keep) | test(atomic_body_without_postcondition) | test(verify::explicit::process::tests::) | test(verify::encode::operational_scope_tests::) | test(explicit_search_reports_reachable_postcondition_failures_instead_of_filtering) | test(verify::explicit::operation_result_tests::) | test(nested_system_writes) | test(caller_obligations) | test(valid_entity_caller_obligations) | test(two_state_postconditions) | test(postcondition_failures_are_faults) | test(process_postconditions_relate) | test(nested_postconditions_use) | test(verify::postconditions::) | test(explicit_search_checks_two_state) | test(withdrawal_contract_holds) | test(unstable_process_contract) | test(stable_process_contract_holds) | test(entity_process_contract_counterexamples) | test(inferred_footprints_cover) | test(frames_constrain_own) | test(verify::explicit::process::footprint::) | test(process_loop_) | test(a_process_loop_then_return) | test(early_returns_from_process_loops) | test(caller_contracts_are_detected_on_every_operation_kind) | test(verify::explicit::process::obligations::) | test(scenes_reach_contracts_only_through) | test(verify::explicit::process::verify::tests::) | test(attaching_a_source_keeps_the_assumptions) | test(verifier_lowering_code_documents_silent_fallback_patterns) | test(the_process_route_checks_declared_invariants) | test(atomic_explicit_monitor_checks_the_response_domain_before_a_verdict) | test(terminator_quickfix_preserves_operation_kind_and_trailing_comment) | test(terminator_offsets_use_utf16_editor_positions) | test(payment_replicas_keep_local_state_and_replay_charges_to_shared_provider) | test(atomic_payment_replicas_retain_private_fields_and_shared_transactions) | test(payment_workers_charge_one_account_before_either_marks_the_shared_bill) | test(payment_scene_initial_state_materializes_exact_active_stores_and_aliases) | test(ambiguous_payment_scene_stores_cannot_produce_a_witness_or_refutation) | test(payment_charge_evidence_names_the_explicit_worker_reference_and_amount) | test(entity_evidence_parameters_follow_reference_then_value_order) | test(finite_map_lookup_rejects_an_absent_literal_key) | test(map_field_verify_index_after_update) | test(scene_chosen_initializers_empty_selection_keeps_payload_enum_types) | test(theorem_reachable_division_by_zero_is_not_proved)",
   "required": [
     {
       "binary": "abide-core",
@@ -1661,6 +1661,131 @@
       "binary": "abide-verify",
       "name": "verify::explicit::process::verify::tests::singleton_observation_resolves_current_fields_against_its_receiver",
       "purpose": "Check a singleton receiver field in a completion observation and reproduce its negative twin"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "recursive_lookup_proves_only_with_membership_and_decreasing_fuel",
+      "purpose": "Check recursive Git parent reads at their reached call sites"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "present_map_entries_preserve_record_fields_across_contracts_and_scenes",
+      "purpose": "Check exact published record fields without fabricating a record for absence"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "mixed_enum_store_defaults_preserve_tag_and_payload",
+      "purpose": "Require the exact constructor and payload in active entity defaults"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "duplicate_keys_observe_the_last_write_in_contracts_and_system_checks",
+      "purpose": "Unify literal store order across function and system verification"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "execution_counts_each_map_key_once_and_reads_the_last_value",
+      "purpose": "Check duplicate-key cardinality and the simulation trace"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "system_set_membership_observes_writes_in_verify_and_scene",
+      "purpose": "Check state membership against actual writes and impossible scene twins"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "unresolved_membership_cannot_prove_a_property",
+      "purpose": "Require an unresolved collection to stop verification"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "system_map_read_observes_publication_in_verify_and_scene",
+      "purpose": "Read the real map at the observed state"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "adt_helper_arguments_remain_in_the_callers_scope",
+      "purpose": "Preserve constructor arguments through nested calls and binder renaming"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "later_formals_do_not_capture_state_in_earlier_arguments",
+      "purpose": "Ensure simultaneous substitution preserves caller state"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "payload_state_scenes_agree_on_the_written_value",
+      "purpose": "Keep tagged system state and its written payload observable"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "temporal_verdicts_check_map_reads_before_inlining_helpers",
+      "purpose": "Preserve strict reads inside helper calls across safety and temporal reductions"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "map_lookup_needs_a_present_key_on_the_executed_path",
+      "purpose": "Require key presence at each reached contract expression"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "missing_map_keys_cannot_supply_a_property_or_a_scene_witness",
+      "purpose": "Prevent undefined state reads from proving even a reflexive claim"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "a_command_cannot_read_a_missing_key_even_when_its_result_is_discarded",
+      "purpose": "Check partial lookup at each reached command prefix"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "undefined_arguments_and_initializers_cannot_disappear_from_state_checks",
+      "purpose": "Check initialization and strict caller arguments before simplification"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::sygus::core::tests::finite_map_lookup_rejects_an_absent_literal_key",
+      "purpose": "Refuse a SyGuS finite lookup without established key presence"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "consecutive_entity_actions_read_the_present_map_entry",
+      "purpose": "Observe a key written by a preceding entity action and reject a different absent key"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "scenes_count_map_keys_by_value",
+      "purpose": "Distinguish duplicate and distinct concrete or symbolic keys in relational witnesses"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "counting_a_collection_evaluates_its_values",
+      "purpose": "Require the domains of reads used to construct a collection even if only its size is observed"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "simulated_branch_table_distinguishes_missing_names_from_stored_zero",
+      "purpose": "Exercise guarded partial lookup and an explicit fallback in the CLI simulator"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::map_field_verify_index_after_update",
+      "purpose": "Prove guarded indexed reflexivity, refute an unconditional value guarantee and reject the unguarded read"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::scene_stores::scene_chosen_initializers_empty_selection_keeps_payload_enum_types",
+      "purpose": "Preserve optional and required empty-choice verdicts with a payload-enum field"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "only_active_policies_require_map_entries",
+      "purpose": "Check defined and absent reads in active policies without imposing a domain on inactive slots"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::tests::theorem_reachable_division_by_zero_is_not_proved",
+      "purpose": "Preserve the independent division-domain check in quantified theorems"
     }
   ]
 }

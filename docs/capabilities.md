@@ -125,6 +125,16 @@ instruction enums with a parallel exact operand sequence. Payload enums are
 separately covered in record/function contracts; that does not certify every
 payload-enum temporal/backend combination.
 
+Finite map indexing is partial. A function can require membership, read
+after inserting the key, or handle absence in a conditional. A bounded
+safety check or a scene can establish membership from the reached state.
+A verification route that cannot establish presence must report that limit.
+The Git regressions cover both a stored zero and an absent key, including
+an assertion comparing an absent lookup with itself. Temporal checks can
+establish a literal lookup before reducing a helper. A lookup in a future
+response that needs a state-specific membership proof may remain unprovable.
+[Map and state-expression checks](../crates/abide/tests/state_expression_soundness.rs)
+
 CVC5 supports the tested symbolic `Set::union`, `Map::domain`, `Map::range` and
 right-biased `Map::merge` contracts. [Collection regressions](../crates/abide/tests/cvc5_binders.rs)
 require both true contracts to prove and deliberately false contracts to fail on

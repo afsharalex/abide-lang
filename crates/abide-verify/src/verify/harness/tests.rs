@@ -126,6 +126,28 @@ fn make_vctx() -> VerifyContext {
 }
 
 #[test]
+fn payload_enum_state_slots_have_the_constructor_sort() {
+    let mut entity = make_order_entity();
+    let ty = IRType::Enum {
+        name: "Head".into(),
+        variants: vec![IRVariant {
+            name: "Direct".into(),
+            fields: vec![IRVariantField {
+                name: "oid".into(),
+                ty: IRType::Int,
+            }],
+        }],
+    };
+    entity.fields[1].ty = ty.clone();
+    let pool = create_slot_pool(&[entity], &HashMap::new(), 1).unwrap();
+    let value = pool.field_at("Order", 0, "status", 0).unwrap();
+    assert_eq!(
+        smt::dynamic_sort(&value.to_dynamic()),
+        smt::ir_type_to_sort(&ty).unwrap()
+    );
+}
+
+#[test]
 fn intrinsic_identity_is_unique_stable_and_separate_from_references() {
     let mut user = make_order_entity();
     user.name = "User".to_owned();
@@ -1218,6 +1240,28 @@ fn initial_state_activates_only_explicit_slots() {
         SatResult::Unsat,
         "explicitly activated slots must start active"
     );
+}
+
+#[test]
+fn nullary_default_of_payload_enum_uses_the_field_datatype() {
+    let ir = super::super::tests::lower_source_file(
+        "default.ab",
+        "enum Head = Empty | Direct { oid: int }; entity Repo { head: Head = @Empty; }",
+    );
+    let vctx = VerifyContext::from_ir(&ir);
+    let pool = create_slot_pool(&ir.entities, &HashMap::from([("Repo".to_owned(), 1)]), 1).unwrap();
+    let initial = try_entity_field_initial_constraints(
+        &pool,
+        &vctx,
+        &ir.entities,
+        &HashSet::from([("Repo".to_owned(), 0)]),
+    )
+    .unwrap();
+    let solver = AbideSolver::new();
+    for c in initial {
+        solver.assert(c);
+    }
+    assert_eq!(solver.check(), SatResult::Sat);
 }
 
 #[test]
@@ -3780,7 +3824,10 @@ fn try_eval_expr_with_vars_supports_field_fallback_and_map_ops() {
     let entity = make_order_entity();
     let vctx = make_vctx();
     let int_sort = smt::ir_type_to_sort(&IRType::Int).expect("valid test encoding");
-    let base = smt::const_array(&int_sort, &smt::int_val(0).to_dynamic());
+    let base = smt::const_array(
+        &int_sort,
+        &smt::map_none_dynamic(&IRType::Int).expect("empty finite map"),
+    );
     let vars = HashMap::from([
         ("total".to_owned(), smt::int_val(9)),
         ("items".to_owned(), SmtValue::Array(base)),

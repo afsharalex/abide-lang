@@ -377,6 +377,11 @@ pub(super) fn check_field(entity_name: &str, field: &EField) -> Vec<ElabError> {
             };
             vec![err.with_help(help)]
         }
+        (Ty::Enum(expected, members), EExpr::CtorRecord(Ty::Enum(actual, _), _, ctor, _, _))
+            if actual == expected && members.contains(ctor) =>
+        {
+            Vec::new()
+        }
         // Enum field with non-constructor expression (e.g., numeric literal)
         (Ty::Enum(name, ctors), _) if !matches!(def_expr, EExpr::Var(_, _, _)) => {
             vec![ElabError::new(

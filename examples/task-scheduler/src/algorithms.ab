@@ -41,7 +41,8 @@ fn reserve_units(r: Reservation, units: PositiveUnits): Reservation
 
 fn update_budget(budgets: Map<int, int>, tenant: int, amount: Natural): Map<int, int>
   ensures result[tenant] == amount
-  ensures all other: int | other != tenant implies result[other] == budgets[other]
+  ensures all other: int | other != tenant implies ((other in result) == (other in budgets))
+  ensures all other: int | other != tenant and other in budgets implies result[other] == budgets[other]
 { budgets[tenant := amount] }
 
 fn decode_attempt(attempt: Attempt<int>): int

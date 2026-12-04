@@ -1922,7 +1922,9 @@ impl<'a> Runtime<'a> {
             IRExpr::SetLit { elements, .. } => self.eval_set_lit_expr(elements, env),
             IRExpr::SeqLit { elements, .. } => self.eval_seq_lit_expr(elements, env),
             IRExpr::Tuple { elements, ty, .. } => self.eval_tuple_expr(elements, ty, env),
-            IRExpr::MapLit { entries, .. } => self.eval_map_lit_expr(entries, env),
+            IRExpr::MapLit { entries, .. } => {
+                eval_map_literal(entries, |expr| self.eval_expr(expr, env))
+            }
             IRExpr::MapUpdate {
                 map, key, value, ..
             } => self.eval_map_update_expr(map, key, value, env),
@@ -2177,19 +2179,6 @@ impl<'a> Runtime<'a> {
         ))
     }
 
-    fn eval_map_lit_expr(
-        &self,
-        entries: &[(IRExpr, IRExpr)],
-        env: &EvalEnv<'_>,
-    ) -> Result<WitnessValue, String> {
-        Ok(WitnessValue::Map(
-            entries
-                .iter()
-                .map(|(key, value)| Ok((self.eval_expr(key, env)?, self.eval_expr(value, env)?)))
-                .collect::<Result<Vec<_>, String>>()?,
-        ))
-    }
-
     fn eval_map_update_expr(
         &self,
         map: &IRExpr,
@@ -2211,11 +2200,7 @@ impl<'a> Runtime<'a> {
                 Ok(WitnessValue::Seq(elements))
             }
             WitnessValue::Map(mut entries) => {
-                if let Some(entry) = entries.iter_mut().find(|(existing, _)| existing == &key) {
-                    entry.1 = value;
-                } else {
-                    entries.push((key, value));
-                }
+                store_map_value(&mut entries, key, value);
                 Ok(WitnessValue::Map(entries))
             }
             other => Err(format!(
@@ -2641,6 +2626,9 @@ fn product_witness_value(ty: &IRType, values: Vec<WitnessValue>) -> Result<Witne
 
 fn eval_static_expr(expr: &IRExpr, fresh_identity: Option<usize>) -> Result<WitnessValue, String> {
     match expr {
+        IRExpr::MapLit { entries, .. } => {
+            eval_map_literal(entries, |expr| eval_static_expr(expr, fresh_identity))
+        }
         IRExpr::SeqLit { elements, .. } => Ok(WitnessValue::Seq(
             elements
                 .iter()
@@ -3053,6 +3041,29 @@ fn try_integer_binop(
     })
 }
 
+fn eval_map_literal(
+    entries: &[(IRExpr, IRExpr)],
+    mut eval: impl FnMut(&IRExpr) -> Result<WitnessValue, String>,
+) -> Result<WitnessValue, String> {
+    let mut result = Vec::with_capacity(entries.len());
+    for (key, value) in entries {
+        store_map_value(&mut result, eval(key)?, eval(value)?);
+    }
+    Ok(WitnessValue::Map(result))
+}
+
+fn store_map_value(
+    entries: &mut Vec<(WitnessValue, WitnessValue)>,
+    key: WitnessValue,
+    value: WitnessValue,
+) {
+    if let Some(entry) = entries.iter_mut().find(|(existing, _)| existing == &key) {
+        entry.1 = value;
+    } else {
+        entries.push((key, value));
+    }
+}
+
 fn eval_binop(op: &str, left: &WitnessValue, right: &WitnessValue) -> Result<WitnessValue, String> {
     // `real` operands use exact-rational arithmetic and `float` operands use
     // host f64 (IEEE-754 binary64) — both matching the SMT backend — before the
@@ -3106,6 +3117,15 @@ fn eval_binop(op: &str, left: &WitnessValue, right: &WitnessValue) -> Result<Wit
                 "unsupported `+` operands: {} and {}",
                 render_value(left),
                 render_value(right)
+            )),
+        },
+        "OpMapHas" => match left {
+            WitnessValue::Map(entries) => Ok(WitnessValue::Bool(
+                entries.iter().any(|(key, _)| key == right),
+            )),
+            _ => Err(format!(
+                "map membership requires a map, found {}",
+                render_value(left)
             )),
         },
         "in" => match right {
@@ -3629,6 +3649,14 @@ system Demo(items: Store<Item>) {
             eval_binop("OpLt", &Int(i64::MAX), &large),
             Ok(WitnessValue::Bool(true))
         );
+    }
+
+    #[test]
+    fn simulation_map_membership_tests_keys_including_a_stored_false_value() {
+        use WitnessValue::{Bool, Int, Map};
+        let map = Map(vec![(Int(1), Bool(false))]);
+        assert_eq!(eval_binop("OpMapHas", &map, &Int(1)), Ok(Bool(true)));
+        assert_eq!(eval_binop("OpMapHas", &map, &Int(2)), Ok(Bool(false)));
     }
 
     #[test]

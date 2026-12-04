@@ -940,20 +940,17 @@ pub fn map_is_some(value_ty: &IRType, opt: &Dynamic) -> Result<Bool, String> {
     })
 }
 
-pub fn map_unwrap_or_default(value_ty: &IRType, opt: &Dynamic) -> Result<SmtValue, String> {
-    Ok({
-        let option = map_option_sort(value_ty)?;
-        let some_guard = map_is_some(value_ty, opt)?;
-        let payload = func_decl_apply(&option.variants[1].accessors[0], &[opt]);
-        let then_val = dynamic_to_typed_value(payload, value_ty);
-        let else_val = dynamic_to_typed_value(default_dynamic(value_ty)?, value_ty);
-        smt_ite(&some_guard, &then_val, &else_val)
-    })
+/// Return the payload selector. Its value on None is unspecified by SMT.
+/// Callers must establish presence before exposing it as a language value.
+fn map_payload(value_ty: &IRType, opt: &Dynamic) -> Result<SmtValue, String> {
+    let option = map_option_sort(value_ty)?;
+    let payload = func_decl_apply(&option.variants[1].accessors[0], &[opt]);
+    Ok(dynamic_to_typed_value(payload, value_ty))
 }
 
 pub fn map_lookup(map: &SmtValue, key: &SmtValue, value_ty: &IRType) -> Result<SmtValue, String> {
     let opt = map.as_array()?.select(&key.to_dynamic());
-    map_unwrap_or_default(value_ty, &opt)
+    map_payload(value_ty, &opt)
 }
 
 pub fn map_store(
@@ -1005,7 +1002,7 @@ pub fn map_range(map: &SmtValue, key_ty: &IRType, value_ty: &IRType) -> Result<S
     let key = dynamic_fresh("mk", &key_sort);
     let opt = arr.select(&key);
     let present = map_is_some(value_ty, &opt)?;
-    let candidate = map_unwrap_or_default(value_ty, &opt)?;
+    let candidate = map_payload(value_ty, &opt)?;
     let value_expr = dynamic_to_typed_value(value.clone(), value_ty);
     let matches = smt_eq(&candidate, &value_expr)?;
     let witness = exists(&[&key], &bool_and(&[&present, &matches]));
@@ -2582,11 +2579,12 @@ mod tests {
         let map_has_key = map_has(&map_default, &int_val(1), &IRType::Bool).expect("map has");
         let map_has_eq = smt_eq(&map_has_key, &bool_val(false)).expect("map default has");
         assert_unsat_with(&bool_not(&map_has_eq));
-        let map_lookup_value =
-            map_lookup(&map_default, &int_val(1), &IRType::Bool).expect("map lookup");
-        let map_lookup_eq =
-            smt_eq(&map_lookup_value, &bool_val(false)).expect("map default lookup");
-        assert_unsat_with(&bool_not(&map_lookup_eq));
+        let stored = map_store(&map_default, &int_val(1), &bool_val(false), &IRType::Bool)
+            .expect("store an actual false value");
+        let present = map_has(&stored, &int_val(1), &IRType::Bool).unwrap();
+        assert_unsat_with(&bool_not(present.as_bool().unwrap()));
+        let value = map_lookup(&stored, &int_val(1), &IRType::Bool).unwrap();
+        assert_unsat_with(value.as_bool().unwrap());
     }
 
     #[test]

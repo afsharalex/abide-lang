@@ -19,7 +19,8 @@ fn replace_value(c: Cell, value: int): Cell
 fn put(m: Map<int, int>, key: int, value: int): Map<int, int>
   ensures key in result
   ensures result[key] == value
-  ensures all k: int | k != key implies result[k] == m[k]
+  ensures all k: int | k != key implies ((k in result) == (k in m))
+  ensures all k: int | k != key and k in m implies result[k] == m[k]
 { m[key := value] }
 
 entity Register {

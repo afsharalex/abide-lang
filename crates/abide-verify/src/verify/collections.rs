@@ -5,6 +5,31 @@ use std::collections::HashSet;
 use crate::ir::types::{IRExpr, IRType};
 use crate::verify::smt::{self, SmtValue};
 
+pub(super) fn is_map_read(expr: &IRExpr) -> bool {
+    matches!(expr, IRExpr::Index { map, .. } if matches!(super::property::expr_type(map), Some(IRType::Map { .. })))
+}
+
+pub(super) fn contains_map_read(expr: &IRExpr) -> bool {
+    if is_map_read(expr) {
+        return true;
+    }
+    let mut found = false;
+    expr.for_each_child(&mut |child| found = found || contains_map_read(child));
+    found
+}
+
+pub(super) fn record_slot_map_read(
+    map: &SmtValue,
+    key: &SmtValue,
+    map_ty: Option<&IRType>,
+) -> Result<(), String> {
+    if let Some(IRType::Map { value, .. }) = map_ty {
+        let present = smt::map_has(map, key, value)?.to_bool()?;
+        super::call_domains::record(present, super::call_domains::MAP_KEY_DOMAIN.to_owned());
+    }
+    Ok(())
+}
+
 pub(super) fn encode_set_literal<F>(
     elements: &[IRExpr],
     ty: &IRType,
@@ -136,14 +161,84 @@ pub(super) fn encode_collection_update_guarded(
     ))
 }
 
+/// Fold only known values. Source locations and the spelling of expressions
+/// carry no information about whether two runtime keys are equal.
 pub(super) fn finite_literal_cardinality(expr: &IRExpr) -> Option<usize> {
     match expr {
-        IRExpr::SetLit { elements, .. } => Some(unique_expr_count(elements.iter())),
-        IRExpr::SeqLit { elements, .. } => Some(elements.len()),
-        IRExpr::MapLit { entries, .. } => {
-            Some(unique_expr_count(entries.iter().map(|(key, _)| key)))
+        IRExpr::SeqLit { elements, .. } if elements.iter().all(is_constant) => Some(elements.len()),
+        IRExpr::MapLit { entries, .. } if entries.iter().all(|(_, value)| is_constant(value)) => {
+            entries
+                .iter()
+                .map(|(key, _)| literal_key(key))
+                .collect::<Option<HashSet<_>>>()
+                .map(|keys| keys.len())
+        }
+        _ => finite_set_algebra_keys(expr).map(|keys| keys.len()),
+    }
+}
+
+fn is_constant(expr: &IRExpr) -> bool {
+    matches!(expr, IRExpr::Lit { .. })
+        || matches!(expr, IRExpr::Ctor { args, .. } if args.is_empty())
+}
+
+fn literal_key(expr: &IRExpr) -> Option<String> {
+    use crate::ir::types::LitVal;
+    match expr {
+        IRExpr::Lit { value, .. } => Some(match value {
+            LitVal::Int { value } => format!("int:{value}"),
+            LitVal::BigInt { value } => format!("int:{value}"),
+            LitVal::Real { value } => format!("real:{value}"),
+            LitVal::Bool { value } => format!("bool:{value}"),
+            LitVal::Str { value } => format!("str:{value}"),
+            LitVal::Float { .. } => return None,
+        }),
+        IRExpr::Ctor {
+            enum_name,
+            ctor,
+            args,
+            ..
+        } if args.is_empty() => {
+            let name = ctor.rsplit("::").next()?;
+            Some(format!("ctor:{enum_name}::{name}"))
         }
         _ => None,
+    }
+}
+
+pub(super) fn count_value(count: usize) -> Result<SmtValue, String> {
+    i64::try_from(count)
+        .map(smt::int_val)
+        .map_err(|error| error.to_string())
+}
+
+pub(super) fn encode_literal_count(
+    expr: &IRExpr,
+    mut encode: impl FnMut(&IRExpr) -> Result<SmtValue, String>,
+) -> Result<SmtValue, String> {
+    if let Some(count) = finite_literal_cardinality(expr) {
+        return count_value(count);
+    }
+    match expr {
+        IRExpr::MapLit { entries, .. } => {
+            encode_unique_projected_cardinality(entries, |(key, value)| {
+                let key = encode(key)?;
+                encode(value)?;
+                Ok((smt::bool_const(true), key))
+            })
+        }
+        IRExpr::SetLit { elements, .. } => {
+            encode_unique_projected_cardinality(elements, |element| {
+                Ok((smt::bool_const(true), encode(element)?))
+            })
+        }
+        IRExpr::SeqLit { elements, .. } => {
+            for element in elements {
+                encode(element)?;
+            }
+            count_value(elements.len())
+        }
+        _ => Err("expected a collection literal".to_owned()),
     }
 }
 
@@ -184,12 +279,27 @@ pub(super) fn int_sum_or_zero(terms: Vec<smt::Int>) -> SmtValue {
     }
 }
 
-fn unique_expr_count<'a>(exprs: impl IntoIterator<Item = &'a IRExpr>) -> usize {
-    exprs
-        .into_iter()
-        .map(|expr| format!("{expr:?}"))
-        .collect::<HashSet<_>>()
-        .len()
+fn finite_set_algebra_keys(expr: &IRExpr) -> Option<HashSet<String>> {
+    match expr {
+        IRExpr::SetLit { elements, .. } => elements.iter().map(literal_key).collect(),
+        IRExpr::BinOp {
+            op, left, right, ..
+        } if matches!(
+            op.as_str(),
+            "OpDiamond" | "OpSetUnion" | "OpSetIntersect" | "OpSetDiff"
+        ) =>
+        {
+            let left_keys = finite_set_algebra_keys(left)?;
+            let right_keys = finite_set_algebra_keys(right)?;
+            match op.as_str() {
+                "OpDiamond" | "OpSetUnion" => Some(left_keys.union(&right_keys).cloned().collect()),
+                "OpSetIntersect" => Some(left_keys.intersection(&right_keys).cloned().collect()),
+                "OpSetDiff" => Some(left_keys.difference(&right_keys).cloned().collect()),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -325,6 +435,24 @@ mod tests {
             }),
             Some(2)
         );
+    }
+
+    #[test]
+    fn literal_cardinality_cannot_assume_unknown_keys_are_distinct() {
+        let key = IRExpr::Var {
+            name: "k".to_owned(),
+            ty: IRType::Int,
+            span: None,
+        };
+        let map = IRExpr::MapLit {
+            entries: vec![(key, int_lit(3)), (int_lit(1), int_lit(8))],
+            ty: IRType::Map {
+                key: Box::new(IRType::Int),
+                value: Box::new(IRType::Int),
+            },
+            span: None,
+        };
+        assert_eq!(finite_literal_cardinality(&map), None);
     }
 
     #[test]

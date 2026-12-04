@@ -176,6 +176,22 @@ pub fn create_slot_pool(
     create_slot_pool_with_systems(entities, scopes, bound, &[])
 }
 
+fn state_field_var(name: &str, ty: &IRType) -> Result<SmtValue, String> {
+    Ok(match ty {
+        IRType::Bool => smt::bool_var(name),
+        IRType::Real => smt::real_var(name),
+        IRType::Float => smt::float_var(name),
+        IRType::Map { .. } | IRType::Set { .. } => smt::array_var(name, ty)?,
+        IRType::Seq { .. } | IRType::Record { .. } | IRType::Tuple { .. } => {
+            SmtValue::Dynamic(smt::dynamic_const(name, &smt::ir_type_to_sort(ty)?))
+        }
+        IRType::Enum { .. } if ty.has_variant_fields() => {
+            SmtValue::Dynamic(smt::dynamic_const(name, &smt::ir_type_to_sort(ty)?))
+        }
+        _ => smt::int_var(name),
+    })
+}
+
 /// Create a multi-slot pool with system flat state fields ().
 #[allow(clippy::implicit_hasher)]
 pub fn create_slot_pool_with_systems(
@@ -220,22 +236,7 @@ pub fn create_slot_pool_with_systems(
                             }
                             let name =
                                 format!("{}_s{}_{}_t{}", entity.name, slot, field.name, step);
-                            Ok(match &field.ty {
-                                IRType::Bool => smt::bool_var(&name),
-                                IRType::Real => smt::real_var(&name),
-                                IRType::Float => smt::float_var(&name),
-                                IRType::Map { .. } | IRType::Set { .. } => {
-                                    smt::array_var(&name, &field.ty)?
-                                }
-                                IRType::Seq { element } => SmtValue::Dynamic(smt::dynamic_const(
-                                    &name,
-                                    &smt::seq_sort(element)?,
-                                )),
-                                IRType::Record { .. } | IRType::Tuple { .. } => SmtValue::Dynamic(
-                                    smt::dynamic_const(&name, &smt::ir_type_to_sort(&field.ty)?),
-                                ),
-                                _ => smt::int_var(&name),
-                            })
+                            state_field_var(&name, &field.ty)
                         })
                         .collect::<Result<Vec<_>, String>>()?;
                     field_vars.insert((entity.name.clone(), slot, field.name.clone()), vars);
@@ -254,22 +255,7 @@ pub fn create_slot_pool_with_systems(
                 let vars: Vec<SmtValue> = (0..=bound)
                     .map(|step| {
                         let name = format!("{}__{}_t{}", sys.name, field.name, step);
-                        Ok(match &field.ty {
-                            IRType::Bool => smt::bool_var(&name),
-                            IRType::Real => smt::real_var(&name),
-                            IRType::Float => smt::float_var(&name),
-                            IRType::Map { .. } | IRType::Set { .. } => {
-                                smt::array_var(&name, &field.ty)?
-                            }
-                            IRType::Seq { element } => SmtValue::Dynamic(smt::dynamic_const(
-                                &name,
-                                &smt::seq_sort(element)?,
-                            )),
-                            IRType::Record { .. } | IRType::Tuple { .. } => SmtValue::Dynamic(
-                                smt::dynamic_const(&name, &smt::ir_type_to_sort(&field.ty)?),
-                            ),
-                            _ => smt::int_var(&name),
-                        })
+                        state_field_var(&name, &field.ty)
                     })
                     .collect::<Result<Vec<_>, String>>()?;
                 system_field_vars.insert((sys.name.clone(), field.name.clone()), vars);
@@ -613,10 +599,25 @@ pub(super) fn try_encode_field_initial_condition(
     field: &IRField,
     initial_value: &SmtValue,
 ) -> Result<Option<Bool>, String> {
+    let saved = crate::verify::call_domains::take();
+    let encoded = encode_field_initial_condition(&mut ctx, field, initial_value);
+    let obligations = crate::verify::call_domains::take();
+    crate::verify::call_domains::restore(saved);
+    if !obligations.is_empty() {
+        crate::verify::call_domains::violation(&smt::AbideSolver::new(), &obligations)?;
+    }
+    encoded
+}
+
+fn encode_field_initial_condition(
+    ctx: &mut SlotEncodeCtx<'_>,
+    field: &IRField,
+    initial_value: &SmtValue,
+) -> Result<Option<Bool>, String> {
     if let Some(predicate) = &field.initial_constraint {
         ctx.params.insert("$".to_owned(), initial_value.clone());
         ctx.params.insert(field.name.clone(), initial_value.clone());
-        return match try_encode_slot_expr(&ctx, predicate, 0)? {
+        return match try_encode_slot_expr(ctx, predicate, 0)? {
             SmtValue::Bool(condition) => Ok(Some(condition)),
             _ => Err(format!(
                 "initial constraint for `{}` must be boolean",
@@ -627,7 +628,7 @@ pub(super) fn try_encode_field_initial_condition(
     let Some(default) = &field.default else {
         return Ok(None);
     };
-    let value = try_encode_field_default_expr(&ctx, default, &field.ty, 0)?;
+    let value = try_encode_field_default_expr(ctx, default, &field.ty, 0)?;
     smt::smt_eq(initial_value, &value).map(Some)
 }
 
@@ -647,7 +648,7 @@ fn try_encode_field_default_expr(
         IRType::Enum { name, .. },
     ) = (default_expr, field_ty)
     {
-        if args.is_empty() {
+        if args.is_empty() && !field_ty.has_variant_fields() {
             return ctx
                 .vctx
                 .variants

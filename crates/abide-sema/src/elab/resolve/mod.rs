@@ -2367,18 +2367,35 @@ fn resolve_event_action(ctx: &Ctx, bound: &HashMap<String, Ty>, ea: &EEventActio
 
 // ── Pred/Prop/Verify/Scene/Theorem/Lemma resolution ─────────────────
 
+/// Bare state names in a property belong to its selected systems. Lexical
+/// binders (stores, givens and quantifiers) are added afterwards and shadow them.
+fn property_state_bindings(ctx: &Ctx, instances: &[ELetBinding]) -> HashMap<String, Ty> {
+    let mut bound = HashMap::new();
+    for instance in instances {
+        if let Some(fields) = ctx
+            .system_state
+            .get(ctx.canonical_name(&instance.system_type))
+        {
+            for (name, ty) in fields {
+                bound
+                    .entry(name.clone())
+                    .and_modify(|t| *t = Ty::Error)
+                    .or_insert_with(|| ty.clone());
+            }
+        }
+    }
+    bound
+}
+
 fn resolve_verifies(env: &mut Env, ctx: &mut Ctx) {
     for verify in &mut env.verifies {
-        let bound = verify
-            .stores
-            .iter()
-            .map(|store| {
-                (
-                    store.name.clone(),
-                    ctx.resolve_ty(&Ty::Store(store.entity_type.clone())),
-                )
-            })
-            .collect::<HashMap<_, _>>();
+        let mut bound = property_state_bindings(ctx, &verify.let_bindings);
+        bound.extend(verify.stores.iter().map(|store| {
+            (
+                store.name.clone(),
+                ctx.resolve_ty(&Ty::Store(store.entity_type.clone())),
+            )
+        }));
         ctx.observation_instances = verify
             .let_bindings
             .iter()
@@ -2408,7 +2425,7 @@ fn resolve_scenes(env: &mut Env, ctx: &Ctx) {
         // Collect given variables as binders — they scope over when/then sections.
         // Given vars get Ty::Entity so that field accesses (o.status) carry the
         // entity type, enabling downstream checks like match exhaustiveness.
-        let mut scene_bound: HashMap<String, Ty> = HashMap::new();
+        let mut scene_bound = property_state_bindings(ctx, &scene.let_bindings);
         for store in &scene.stores {
             scene_bound.insert(
                 store.name.clone(),
@@ -2788,6 +2805,20 @@ mod tests {
         env.build_working_namespace();
         resolve(&mut env);
         env
+    }
+
+    #[test]
+    fn property_membership_resolves_the_selected_system_field_type() {
+        let env = elaborate_src(
+            "system S { xs: Set<int> = Set(); } verify v { assume { let s = S {}; } assert 1 in xs; }
+             scene w { given { let s = S {}; } when {} then { assert 1 in xs; } }",
+        );
+        for expr in [&env.verifies[0].asserts[0], &env.scenes[0].thens[0]] {
+            let EExpr::In(_, _, collection, _) = expr else {
+                panic!("{expr:?}")
+            };
+            assert!(matches!(collection.ty(), Ty::Set(_)), "{collection:?}");
+        }
     }
 
     #[test]

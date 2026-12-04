@@ -1164,30 +1164,33 @@ pub(super) fn contains_integer_div(expr: &IRExpr) -> bool {
 
 /// Whether any integer `/`/`%` appears in a body-level action (a command/action
 /// body statement), descending through nested `choose`/`for`/`match` blocks.
-fn action_contains_integer_div(action: &IRAction) -> bool {
+fn action_contains_expr(action: &IRAction, predicate: fn(&IRExpr) -> bool) -> bool {
     match action {
-        IRAction::ExprStmt { expr } => contains_integer_div(expr),
+        IRAction::ExprStmt { expr } => predicate(expr),
         IRAction::Choose { filter, ops, .. } => {
-            contains_integer_div(filter) || ops.iter().any(action_contains_integer_div)
+            predicate(filter)
+                || ops
+                    .iter()
+                    .any(|action| action_contains_expr(action, predicate))
         }
-        IRAction::ForAll { ops, .. } | IRAction::UpdateGroup { ops } => {
-            ops.iter().any(action_contains_integer_div)
-        }
-        IRAction::Create { fields, .. } => fields.iter().any(|f| contains_integer_div(&f.value)),
+        IRAction::ForAll { ops, .. } | IRAction::UpdateGroup { ops } => ops
+            .iter()
+            .any(|action| action_contains_expr(action, predicate)),
+        IRAction::Create { fields, .. } => fields.iter().any(|f| predicate(&f.value)),
         IRAction::Apply { args, .. }
         | IRAction::CrossCall { args, .. }
-        | IRAction::LetCrossCall { args, .. } => args.iter().any(contains_integer_div),
+        | IRAction::LetCrossCall { args, .. } => args.iter().any(predicate),
         IRAction::Match { scrutinee, arms } => {
             let scrutinee_div = match scrutinee {
                 IRActionMatchScrutinee::Var { .. } => false,
-                IRActionMatchScrutinee::CrossCall { args, .. } => {
-                    args.iter().any(contains_integer_div)
-                }
+                IRActionMatchScrutinee::CrossCall { args, .. } => args.iter().any(predicate),
             };
             scrutinee_div
                 || arms.iter().any(|a| {
-                    a.guard.as_ref().is_some_and(contains_integer_div)
-                        || a.body.iter().any(action_contains_integer_div)
+                    a.guard.as_ref().is_some_and(predicate)
+                        || a.body
+                            .iter()
+                            .any(|action| action_contains_expr(action, predicate))
                 })
         }
     }
@@ -1198,22 +1201,30 @@ fn action_contains_integer_div(action: &IRAction) -> bool {
 /// transition-side div/mod (a division in `x' = a / b` that never appears in a
 /// property).
 pub(super) fn transitions_contain_integer_div(entities: &[IREntity], systems: &[IRSystem]) -> bool {
+    transitions_contain_expr(entities, systems, contains_integer_div)
+}
+
+pub(super) fn transitions_contain_expr(
+    entities: &[IREntity],
+    systems: &[IRSystem],
+    predicate: fn(&IRExpr) -> bool,
+) -> bool {
     entities.iter().any(|entity| {
         entity.transitions.iter().any(|transition| {
-            contains_integer_div(&transition.guard)
+            predicate(&transition.guard)
                 || transition
                     .updates
                     .iter()
-                    .any(|update| contains_integer_div(&update.value))
+                    .any(|update| predicate(&update.value))
         })
     }) || systems.iter().any(|system| {
         system.actions.iter().any(|action| {
-            contains_integer_div(&action.guard)
-                || action.body.iter().any(action_contains_integer_div)
+            predicate(&action.guard)
                 || action
-                    .return_expr
-                    .as_ref()
-                    .is_some_and(contains_integer_div)
+                    .body
+                    .iter()
+                    .any(|action| action_contains_expr(action, predicate))
+                || action.return_expr.as_ref().is_some_and(predicate)
         })
     })
 }

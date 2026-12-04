@@ -2834,16 +2834,19 @@ fn assert_scene_then_assertions(ctx: &SceneTransitionCtx<'_>) -> SceneCheckResul
     then_ctx.system_aliases = ctx.scene.system_aliases.clone();
     let mut assertions = Vec::new();
     for assertion in &ctx.scene.assertions {
-        let prop = encode_prop_expr_with_ctx(
-            ctx.pool, ctx.vctx, ctx.defs, &then_ctx, assertion, final_step,
-        )
-        .map_err(|msg| {
-            scene_encoding_error(
-                ctx.scene,
-                format!("encoding error in then assertion: {msg}"),
-                expr_span(assertion),
-            )
-        })?;
+        let prop = then_ctx
+            .at_reached_state(ctx.solver, |property| {
+                encode_prop_expr_with_ctx(
+                    ctx.pool, ctx.vctx, ctx.defs, property, assertion, final_step,
+                )
+            })
+            .map_err(|msg| {
+                scene_encoding_error(
+                    ctx.scene,
+                    format!("encoding error in then assertion: {msg}"),
+                    expr_span(assertion),
+                )
+            })?;
         assertions.push(prop);
     }
     let obligations = super::property::take_prop_precondition_obligations();
