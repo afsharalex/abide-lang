@@ -1,0 +1,12 @@
+// Positive and deliberately false tests of a commit record containing a tree
+// and a sequence of object IDs. No repository or branch map is involved.
+type Oid = string;
+struct Tree { code: Oid, notes: Oid }
+struct CommitObject { snapshot: Tree, parents: Seq<Oid>, message: string }
+fn make_root(t: Tree): CommitObject {
+  CommitObject { snapshot: t, parents: Seq(), message: "root" }
+}
+fn preserves_tree(t: Tree): bool ensures result { make_root(t).snapshot == t }
+fn wrong_tree(): bool ensures result {
+  make_root(Tree { code: "staged", notes: "" }).snapshot.code == "unstaged"
+}

@@ -1786,6 +1786,16 @@
       "binary": "abide-verify",
       "name": "verify::tests::theorem_reachable_division_by_zero_is_not_proved",
       "purpose": "Preserve the independent division-domain check in quantified theorems"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "git_root_commit_preserves_the_tree_and_refutes_a_wrong_oid",
+      "purpose": "Prove Git root commit construction and refute a different snapshot"
+    },
+    {
+      "binary": "abide-sema",
+      "name": "elab::resolve::tests::nested_record_fields_resolve_through_declared_aliases",
+      "purpose": "Preserve the declared OID type inside nested records"
     }
   ]
 }

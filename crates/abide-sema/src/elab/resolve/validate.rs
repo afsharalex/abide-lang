@@ -1495,7 +1495,7 @@ fn case_mismatch_type_candidate(env: &Env, name: &str) -> Option<String> {
 }
 
 /// Collect user-visible named type references from a `Ty`.
-fn collect_named_in_ty(ty: &Ty, out: &mut Vec<String>) {
+pub(super) fn collect_named_in_ty(ty: &Ty, out: &mut Vec<String>) {
     match ty {
         Ty::Named(n) => {
             out.push(n.clone());

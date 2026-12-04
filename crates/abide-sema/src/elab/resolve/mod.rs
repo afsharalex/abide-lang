@@ -1757,16 +1757,74 @@ fn check_import_target(
 // ── Type resolution ──────────────────────────────────────────────────
 
 fn resolve_all_types(env: &mut Env) {
-    let snapshot = env.types.clone();
     let entity_canonical: HashMap<String, String> = env
         .entities
         .iter()
         .map(|(key, entity)| (key.clone(), entity.name.clone()))
         .collect();
-    let generic_types = env.generic_types.clone();
-    for ty in env.types.values_mut() {
-        *ty = resolve_ty(&snapshot, &entity_canonical, &generic_types, ty);
+    // Resolve declarations in dependency order. Substituting a raw Tree into
+    // Commit would otherwise leave Tree's Oid fields unresolved inside Commit.
+    let declarations = std::mem::take(&mut env.types);
+    let mut visiting = std::collections::HashSet::new();
+    let mut names: Vec<_> = declarations.keys().collect();
+    names.sort_unstable();
+    for name in names {
+        if let Err(cycle) = resolve_type_declaration(
+            name,
+            &declarations,
+            &entity_canonical,
+            &env.generic_types,
+            &mut visiting,
+            &mut env.types,
+        ) {
+            env.errors.push(ElabError::new(
+                ErrorKind::TypeMismatch,
+                format!("cyclic structural type definition involving `{cycle}`"),
+                "record and alias fields must have a finite structural type".to_owned(),
+            ));
+        }
     }
+}
+
+fn resolve_type_declaration(
+    name: &str,
+    declarations: &HashMap<String, Ty>,
+    entities: &HashMap<String, String>,
+    generics: &HashMap<String, GenericTypeDef>,
+    visiting: &mut std::collections::HashSet<String>,
+    resolved: &mut HashMap<String, Ty>,
+) -> Result<(), String> {
+    let Some(ty) = declarations.get(name) else {
+        return Ok(());
+    };
+    if resolved.contains_key(name) {
+        return Ok(());
+    }
+    if !visiting.insert(name.to_owned()) {
+        return Err(name.to_owned());
+    }
+    let mut dependencies = Vec::new();
+    validate::collect_named_in_ty(ty, &mut dependencies);
+    for dependency in dependencies {
+        if let Err(cycle) = resolve_type_declaration(
+            &dependency,
+            declarations,
+            entities,
+            generics,
+            visiting,
+            resolved,
+        ) {
+            visiting.remove(name);
+            resolved.insert(name.to_owned(), Ty::Error);
+            return Err(cycle);
+        }
+    }
+    visiting.remove(name);
+    resolved.insert(
+        name.to_owned(),
+        resolve_ty(resolved, entities, generics, ty),
+    );
+    Ok(())
 }
 
 /// Resolve `$` in refinement predicates of type aliases.
@@ -3075,6 +3133,57 @@ verify target [depth: 2] {
             panic!("expected Set alias body, got {numbers:?}");
         };
         assert_builtin_int(inner, "set element");
+    }
+
+    #[test]
+    fn cyclic_structural_aliases_have_a_stable_diagnostic() {
+        let mut env = Env::new();
+        for (name, target) in [("A", "B"), ("B", "A")] {
+            env.types.insert(
+                name.into(),
+                Ty::Alias(name.into(), Box::new(Ty::Named(target.into()))),
+            );
+        }
+        resolve_all_types(&mut env);
+        assert_eq!(env.errors.len(), 1);
+        assert!(env.errors[0]
+            .message
+            .contains("cyclic structural type definition involving `A`"));
+        assert!(matches!(env.types["A"], Ty::Error));
+        assert!(matches!(env.types["B"], Ty::Error));
+    }
+
+    #[test]
+    fn nested_record_fields_resolve_through_declared_aliases() {
+        let mut env = Env::new();
+        let string = Ty::Builtin(BuiltinTy::String);
+        let oid = Ty::Alias("Oid".into(), Box::new(string));
+        env.types.insert("Oid".into(), oid.clone());
+        env.types.insert(
+            "Tree".into(),
+            Ty::Record("Tree".into(), vec![("tip".into(), Ty::Named("Oid".into()))]),
+        );
+        env.types.insert(
+            "Commit".into(),
+            Ty::Record(
+                "Commit".into(),
+                vec![("snapshot".into(), Ty::Named("Tree".into()))],
+            ),
+        );
+        resolve_all_types(&mut env);
+        let Ty::Record(_, commit_fields) = &env.types["Commit"] else {
+            panic!("expected Commit")
+        };
+        for tree in [&env.types["Tree"], &commit_fields[0].1] {
+            let Ty::Record(_, fields) = tree else {
+                panic!("expected Tree, got {tree:?}")
+            };
+            assert!(
+                matches!(&fields[0].1, Ty::Alias(name, base)
+                if name == "Oid" && matches!(**base, Ty::Builtin(BuiltinTy::String))),
+                "{fields:?}"
+            );
+        }
     }
 
     #[test]

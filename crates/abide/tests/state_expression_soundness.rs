@@ -539,3 +539,14 @@ fn only_active_policies_require_map_entries() {
         &[("limits", "unprovable")],
     );
 }
+
+#[test]
+fn git_root_commit_preserves_the_tree_and_refutes_a_wrong_oid() {
+    check_verdicts(
+        include_str!("fixtures/git-parents.ab"),
+        &[
+            ("preserves_tree", "fn_contract_proved"),
+            ("wrong_tree", "fn_contract_failed"),
+        ],
+    );
+}
