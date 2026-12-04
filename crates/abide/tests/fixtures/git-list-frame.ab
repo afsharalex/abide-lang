@@ -1,0 +1,44 @@
+entity RepoCell { tip: int = 7; action set(n: int) = { tip' = n; } }
+entity Output { value: int = 0; action emit(n: int) = { value' = n; } }
+system Listing(repos: Store<RepoCell>, outputs: Store<Output>) {
+    command list() = { choose r: RepoCell where true { choose out: Output where true { out.emit(r.tip); } } }
+    command inspect() = { choose r: RepoCell where true {} }
+    command each() = { for r: RepoCell {} }
+    command move() = { choose r: RepoCell where true { r.set(9); } }
+}
+scene lists { given { store repos: RepoCell[1]; store outputs: Output[1]; let l = Listing { repos: repos, outputs: outputs }; let r = one RepoCell in repos; let o = one Output in outputs; }
+    when { l.list(); } then { assert o.value == 7 and r.tip == 7; } }
+scene invented_write { given { store repos: RepoCell[1]; store outputs: Output[1]; let l = Listing { repos: repos, outputs: outputs }; let r = one RepoCell in repos; }
+    when { l.list(); } then { assert r.tip == 9; } }
+scene real_write { given { store repos: RepoCell[1]; store outputs: Output[1]; let l = Listing { repos: repos, outputs: outputs }; let r = one RepoCell in repos; }
+    when { l.move(); } then { assert r.tip == 9; } }
+
+// The selected reader and writer may also have the same entity type.
+entity Cell { x: int = 0; action bump() = { x' = x + 1; } }
+system Cells(cells: Store<Cell>) {
+    command run() = { choose a: Cell where true { choose b: Cell where true { b.bump(); } } }
+}
+scene one_change {
+    given {
+        store cells: Cell[2]; let s = Cells { cells: cells };
+        let a = one Cell in cells where a.x == 0;
+        let b = one Cell in cells where b.x == 3;
+    }
+    when { s.run(); } then { assert a.x + b.x == 4; }
+}
+scene phantom {
+    given {
+        store cells: Cell[2]; let s = Cells { cells: cells };
+        let a = one Cell in cells where a.x == 0;
+        let b = one Cell in cells where b.x == 3;
+    }
+    when { s.run(); } then { assert a.x + b.x == 8; }
+}
+scene inspect_writes {
+    given { store repos: RepoCell[1]; store outputs: Output[1]; let l = Listing { repos: repos, outputs: outputs }; let r = one RepoCell in repos; }
+    when { l.inspect(); } then { assert r.tip != 7; }
+}
+scene each_writes {
+    given { store repos: RepoCell[1]; store outputs: Output[1]; let l = Listing { repos: repos, outputs: outputs }; let r = one RepoCell in repos; }
+    when { l.each(); } then { assert r.tip != 7; }
+}

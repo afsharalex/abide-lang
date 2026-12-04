@@ -4779,3 +4779,43 @@ fn nested_checkout_writes_name_the_full_primed_path() {
         HashSet::from(["index.leaf.value".to_owned()])
     );
 }
+
+#[test]
+fn branch_listing_relation_frames_the_read_only_repository() {
+    let ir = super::super::tests::lower_source_file(
+        "listing.ab",
+        include_str!("../../../../abide/tests/fixtures/git-list-frame.ab"),
+    );
+    let scopes = HashMap::from([("RepoCell".into(), 1), ("Output".into(), 1)]);
+    let pool = create_slot_pool_with_systems(&ir.entities, &scopes, 1, &ir.systems).unwrap();
+    let event = ir
+        .systems
+        .iter()
+        .find(|s| s.name == "Listing")
+        .unwrap()
+        .actions
+        .iter()
+        .find(|a| a.name == "list")
+        .unwrap();
+    let solver = AbideSolver::new();
+    solver.assert(
+        try_encode_step(
+            &pool,
+            &VerifyContext::from_ir(&ir),
+            &ir.entities,
+            &ir.systems,
+            event,
+            0,
+        )
+        .unwrap(),
+    );
+    assert_eq!(solver.check(), SatResult::Sat);
+    solver.assert(
+        smt::smt_neq(
+            pool.field_at("RepoCell", 0, "tip", 0).unwrap(),
+            pool.field_at("RepoCell", 0, "tip", 1).unwrap(),
+        )
+        .unwrap(),
+    );
+    assert_eq!(solver.check(), SatResult::Unsat);
+}

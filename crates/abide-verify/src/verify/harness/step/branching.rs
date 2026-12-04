@@ -869,7 +869,11 @@ fn encode_legacy_choose(
     }
     if !slot_options.is_empty() {
         state.conjuncts.push(bool_or_all(slot_options));
-        state.mark_entity_slots(entity_name, n_slots);
+        // An empty selection binds the reader for later operations, but does
+        // not write a slot. Its frame is supplied by the enclosing transition.
+        if !ops.is_empty() {
+            state.mark_entity_slots(entity_name, n_slots);
+        }
     }
     state.touched.extend(nested_touched);
     if let Some(entity) = entity {
@@ -921,12 +925,14 @@ fn encode_legacy_choose_slot(
     crate::verify::property::pop_harness_div_guard();
     ops_result?;
     constrain_legacy_choose_slot_params(ctx, bound, &mut parts)?;
-    parts.extend(frame_entity_slots_except(
-        ctx.step.pool,
-        bound.entity,
-        bound.slot,
-        ctx.step.step,
-    ));
+    if !bound.ops.is_empty() {
+        parts.extend(frame_entity_slots_except(
+            ctx.step.pool,
+            bound.entity,
+            bound.slot,
+            ctx.step.step,
+        ));
+    }
     Ok(and_all(parts))
 }
 
@@ -974,6 +980,9 @@ fn encode_legacy_forall(
     entity_name: &str,
     ops: &[IRAction],
 ) -> Result<(), String> {
+    if ops.is_empty() {
+        return Ok(());
+    }
     let n_slots = ctx.step.pool.slots_for(entity_name);
     let Some(entity) = ctx.step.entities.iter().find(|e| e.name == *entity_name) else {
         return Ok(());
@@ -3086,7 +3095,25 @@ fn apply_macro_apply(
     let target_param_eq = event_param_is_entity(apply.target, ctx.entity_param_types)
         .then(|| params.get(apply.target))
         .flatten();
-    for slot in 0..ctx.step.pool.slots_for(&ent.name) {
+    // A selected receiver is already a literal slot. Encoding every other
+    // receiver would only add branches guarded by unequal integer literals.
+    let capacity = ctx.step.pool.slots_for(&ent.name);
+    let literal_slot = match target_param_eq {
+        Some(SmtValue::Int(id)) => id.as_i64(),
+        _ => None,
+    };
+    let slots = if let Some(id) = literal_slot {
+        let Ok(slot) = usize::try_from(id) else {
+            return Ok(());
+        };
+        if slot >= capacity {
+            return Ok(());
+        }
+        slot..slot + 1
+    } else {
+        0..capacity
+    };
+    for slot in slots {
         next.push(encode_macro_apply_slot(
             ctx,
             MacroApplySlot {

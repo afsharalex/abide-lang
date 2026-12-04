@@ -93,8 +93,25 @@ pub(in crate::verify::harness) fn required(
             } if op == "OpAssign" => true,
             // Root framing reads top-level writes only; nested-block system
             // writes need the staged relation (abide-qhln).
-            IRAction::Choose { ops, .. } | IRAction::ForAll { ops, .. } => {
-                writes_system_fields(ops) || scan(ops, systems, entities, seen)
+            IRAction::Choose { var, ops, .. } | IRAction::ForAll { var, ops, .. } => {
+                // A bound slot can be read by an inner operation without being
+                // written. Keep both bindings in scope and frame the actual
+                // receiver, including when both selections name the same type.
+                let writes_selected = ops.iter().any(|op| {
+                    matches!(op, IRAction::Apply { target, .. } if target == var)
+                        || receiver(op) == Some(var.as_str())
+                });
+                // Preserve result-bearing call routing. Mixed updates below
+                // still require staging; a bare nested call/outcome match
+                // retains its existing capability check.
+                (!ops.is_empty() && !writes_selected && !contains_macro_actions(ops))
+                    || ops.iter().any(|op| match op {
+                        IRAction::Choose { .. } | IRAction::ForAll { .. } => true,
+                        IRAction::Apply { target, .. } => target != var,
+                        _ => false,
+                    })
+                    || writes_system_fields(ops)
+                    || scan(ops, systems, entities, seen)
             }
             IRAction::CrossCall {
                 system, command, ..
@@ -164,22 +181,62 @@ fn each_values(pool: &mut SlotPool, mut f: impl FnMut(&mut Vec<SmtValue>)) {
     }
 }
 
+fn freshen(values: &mut [SmtValue], step: usize, symbols: Option<&RefCell<Vec<smt::Dynamic>>>) {
+    let symbol = smt::dynamic_fresh(
+        "operation_state",
+        &smt::dynamic_sort(&values[step].to_dynamic()),
+    );
+    if let Some(symbols) = symbols {
+        symbols.borrow_mut().push(symbol.clone());
+    }
+    values[step + 1] = walkers::dynamic_to_smt_value(symbol);
+}
+
 fn fresh_post(
     pool: &SlotPool,
     step: usize,
     symbols: Option<&RefCell<Vec<smt::Dynamic>>>,
 ) -> SlotPool {
     let mut next = pool.clone();
-    each_values(&mut next, |values| {
-        let symbol = smt::dynamic_fresh(
-            "operation_state",
-            &smt::dynamic_sort(&values[step].to_dynamic()),
-        );
-        if let Some(symbols) = symbols {
-            symbols.borrow_mut().push(symbol.clone());
+    each_values(&mut next, |values| freshen(values, step, symbols));
+    next
+}
+
+// An entity action can only change its receiver. Reuse the existing SMT
+// terms for all other slots and system fields, exactly as their frame
+// equalities require. Leave the receiver's full transition to the encoder.
+fn receiver_post(
+    pool: &SlotPool,
+    (entity, slot): &(String, usize),
+    step: usize,
+    symbols: Option<&RefCell<Vec<smt::Dynamic>>>,
+) -> SlotPool {
+    // Symbolic names for compound values keep record and collection terms
+    // shared across call-domain queries. Inlining them through many workflow
+    // steps makes the Git object/ref obligations substantially harder.
+    if pool
+        .field_vars
+        .values()
+        .chain(pool.system_field_vars.values())
+        .any(|values| {
+            !matches!(
+                &values[step],
+                SmtValue::Int(_) | SmtValue::Bool(_) | SmtValue::Real(_) | SmtValue::Float(_)
+            )
+        })
+    {
+        return fresh_post(pool, step, symbols);
+    }
+    let mut next = pool.clone();
+    each_values(&mut next, |values| values[step + 1] = values[step].clone());
+    for ((owner, index, _), values) in &mut next.field_vars {
+        if owner == entity && index == slot {
+            freshen(values, step, symbols);
         }
-        values[step + 1] = walkers::dynamic_to_smt_value(symbol);
-    });
+    }
+    if let Some(values) = next.active_vars.get_mut(&(entity.clone(), *slot)) {
+        freshen(values, step, symbols);
+    }
     next
 }
 
@@ -839,7 +896,15 @@ impl Execution<'_> {
                 return Ok(result);
             }
         }
-        let pool = fresh_post(&state.pool, self.ctx.step, self.symbols);
+        let selected = match &ops[0] {
+            IRAction::Apply { target, .. } => bindings.get(target),
+            op => receiver(op).and_then(|name| bindings.get(name)),
+        };
+        let pool = if let Some(slot) = selected {
+            receiver_post(&state.pool, slot, self.ctx.step, self.symbols)
+        } else {
+            fresh_post(&state.pool, self.ctx.step, self.symbols)
+        };
         let slot_ctx = self.slot_ctx(&pool, &state.branch, bindings);
         let mut types = self.scope.entity_param_types.clone();
         types.extend(

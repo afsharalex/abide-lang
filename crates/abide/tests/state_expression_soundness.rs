@@ -687,3 +687,19 @@ fn a_git_proc_entry_reports_the_missing_ref_and_the_observation_step() {
         }
     }
 }
+
+#[test]
+fn listing_refs_can_write_output_but_cannot_move_the_selected_ref() {
+    check_verdicts(
+        include_str!("fixtures/git-list-frame.ab"),
+        &[
+            ("lists", "scene_pass"),
+            ("invented_write", "scene_fail"),
+            ("real_write", "scene_pass"),
+            ("one_change", "scene_pass"),
+            ("phantom", "scene_fail"),
+            ("inspect_writes", "scene_fail"),
+            ("each_writes", "scene_fail"),
+        ],
+    );
+}
