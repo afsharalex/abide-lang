@@ -2841,6 +2841,9 @@ fn assert_scene_then_assertions(ctx: &SceneTransitionCtx<'_>) -> SceneCheckResul
                 )
             })
             .map_err(|msg| {
+                if msg.starts_with(super::call_domains::ABSENT_MAP_KEY) {
+                    return scene_input_error(ctx.scene, msg, expr_span(assertion));
+                }
                 scene_encoding_error(
                     ctx.scene,
                     format!("encoding error in then assertion: {msg}"),

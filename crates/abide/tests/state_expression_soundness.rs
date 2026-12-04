@@ -659,3 +659,31 @@ fn detached_checkout_preserves_the_oid_in_its_variant_payload() {
         &[("detached", "scene_pass"), ("wrong", "scene_fail")],
     );
 }
+
+#[test]
+fn a_git_proc_entry_reports_the_missing_ref_and_the_observation_step() {
+    for solver in ["z3", "cvc5"] {
+        let report = verify(include_str!("fixtures/git-proc-map.ab"), solver);
+        assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+        let rows = report["results"].as_array().unwrap();
+        for (name, kind) in [
+            ("at_entry", "scene_pass"),
+            ("entry_read", "verification_error"),
+            ("published", "scene_pass"),
+            ("wrong_tip", "scene_fail"),
+        ] {
+            let row = rows.iter().find(|row| row["name"] == name).unwrap();
+            assert_eq!(row["kind"], kind, "{row}");
+            if name == "entry_read" {
+                assert_eq!(row["category"], "invalid_input", "{row}");
+                let reason = row["reason"].as_str().unwrap();
+                assert!(
+                    reason.contains(r#"r.refs["main"]"#)
+                        && reason.contains("at state 1")
+                        && reason.contains("can be absent"),
+                    "{reason}"
+                );
+            }
+        }
+    }
+}

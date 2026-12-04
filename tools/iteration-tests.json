@@ -1866,6 +1866,11 @@
       "binary": "abide::module_declaration_scope",
       "name": "qualified_imported_constructor_matches_the_detached_head",
       "purpose": "Check the declared enum owner for a qualified constructor in a scene"
+    },
+    {
+      "binary": "abide::state_expression_soundness",
+      "name": "a_git_proc_entry_reports_the_missing_ref_and_the_observation_step",
+      "purpose": "Distinguish a partial lookup after workflow admission from publication"
     }
   ]
 }

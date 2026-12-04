@@ -3584,6 +3584,28 @@ fn encode_prop_map_update_value(
     )
 }
 
+fn lookup_operand(expr: &IRExpr) -> String {
+    use crate::ir::types::LitVal;
+    match expr {
+        IRExpr::Var { name, .. } => name.clone(),
+        IRExpr::Field { expr, field, .. } => format!("{}.{field}", lookup_operand(expr)),
+        IRExpr::MapLit { .. } => "map literal".into(),
+        IRExpr::Lit {
+            value: LitVal::Str { value },
+            ..
+        } => format!("{value:?}"),
+        IRExpr::Lit {
+            value: LitVal::Int { value },
+            ..
+        } => value.to_string(),
+        IRExpr::Lit {
+            value: LitVal::Bool { value },
+            ..
+        } => value.to_string(),
+        _ => "expression".into(),
+    }
+}
+
 fn encode_prop_index_value(
     enc: PropertyEncodingCtx<'_>,
     map: &IRExpr,
@@ -3600,7 +3622,14 @@ fn encode_prop_index_value(
         let obligation = smt::bool_implies(&current_path_guard(), &present);
         let name = super::call_domains::MAP_KEY_DOMAIN.to_owned();
         if let Some(reads) = &enc.property.map_reads {
-            reads.borrow_mut().push((obligation, name));
+            let lookup = format!(
+                "{}{}[{}] at state {}",
+                super::call_domains::MAP_READ_AT,
+                lookup_operand(map),
+                lookup_operand(key),
+                enc.step
+            );
+            reads.borrow_mut().push((obligation, lookup));
         } else {
             super::call_domains::violation(&AbideSolver::new(), &[(obligation, name)])?;
         }
@@ -4870,9 +4899,9 @@ mod tests {
             })
         };
         check(false).expect("the quantified domain is empty");
-        assert!(check(true)
-            .unwrap_err()
-            .contains(super::super::call_domains::MAP_KEY_DOMAIN));
+        let error = check(true).unwrap_err();
+        assert!(error.starts_with(super::super::call_domains::ABSENT_MAP_KEY));
+        assert!(error.contains("map literal[true] at state 0"), "{error}");
     }
 
     fn make_order_entity() -> IREntity {

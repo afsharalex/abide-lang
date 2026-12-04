@@ -12,6 +12,8 @@ use std::collections::HashSet;
 pub(in crate::verify) const DIVISION_DOMAIN: &str = "division/modulo";
 
 pub(in crate::verify) const MAP_KEY_DOMAIN: &str = "map key presence could not be established";
+pub(super) const ABSENT_MAP_KEY: &str = "map key can be absent for ";
+pub(super) const MAP_READ_AT: &str = "map lookup ";
 
 pub(super) fn operation_map_reads(ir: &crate::ir::types::IRProgram) -> bool {
     let reads = super::collections::contains_map_read;
@@ -363,6 +365,9 @@ fn individual_violation(
         match result {
             SatResult::Unsat => {}
             SatResult::Sat => {
+                if let Some(lookup) = name.strip_prefix(MAP_READ_AT) {
+                    return Err(format!("{ABSENT_MAP_KEY}{lookup}"));
+                }
                 if name == MAP_KEY_DOMAIN {
                     return Err(MAP_KEY_DOMAIN.to_owned());
                 }
