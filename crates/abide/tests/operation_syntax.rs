@@ -260,3 +260,54 @@ fn command_return_enum_owner_preserves_scene_verdicts() {
         }
     }
 }
+
+#[test]
+fn migrated_withdrawal_keeps_two_account_trace_frames_and_enabledness() {
+    // The pre-migration executable returns this same scene vector and trace.
+    // Either slot can be chosen. Both balances and both frame values matter.
+    let source = include_str!("fixtures/two_account_withdrawal.ab");
+    let (report, success) = verify(source);
+    assert!(!success);
+    assert_eq!(report["diagnostics"], serde_json::json!([]));
+    let rows = report["results"].as_array().unwrap();
+    let verdicts: Vec<_> = rows
+        .iter()
+        .map(|r| (r["name"].as_str().unwrap(), r["kind"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        verdicts,
+        [
+            ("one_debit", "scene_pass"),
+            ("impossible_double_debit", "scene_fail"),
+            ("third_withdraw_disabled", "scene_fail")
+        ]
+    );
+    let behavior = &rows[0]["evidence"]["payload"]["payload"]["payload"]["payload"]["behavior"];
+    let states = behavior["states"].as_array().unwrap();
+    assert_eq!(states.len(), 2);
+    for (state, expected) in states.iter().zip([[10, 10], [9, 10]]) {
+        let slots = state["entity_slots"].as_array().unwrap();
+        let mut balances = Vec::new();
+        for (index, slot) in slots.iter().enumerate() {
+            assert_eq!(
+                slot["slot_ref"],
+                serde_json::json!({"entity":"Account","slot":index})
+            );
+            assert_eq!(slot["state"]["active"], true);
+            let fields = &slot["state"]["fields"];
+            assert_eq!(
+                fields["marker"],
+                serde_json::json!({"kind":"int","value":7})
+            );
+            balances.push(fields["balance"]["value"].as_i64().unwrap());
+        }
+        balances.sort_unstable();
+        assert_eq!(balances, expected);
+    }
+    let transitions = behavior["transitions"].as_array().unwrap();
+    assert_eq!(transitions.len(), 1);
+    let steps = transitions[0]["atomic_steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0]["system"], "Bank");
+    assert_eq!(steps[0]["command"], "withdraw");
+}

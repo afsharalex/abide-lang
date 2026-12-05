@@ -31,6 +31,9 @@ cargo build --workspace --bin abide --locked
 abide_target="${CARGO_TARGET_DIR:-target}"
 if [[ "$abide_target" != /* ]]; then abide_target="$PWD/$abide_target"; fi
 abide_binary="$abide_target/debug/abide"
-ABIDE="$abide_binary" VM_SOLVER=cvc5 VM_TIMEOUT=15 python3 tools/check_vm.py
+for solver in z3 cvc5; do
+    ABIDE="$abide_binary" VM_SOLVER="$solver" VM_TIMEOUT=15 \
+        VM_REPORT_DIR="$abide_target/vm-conformance/$solver" python3 tools/check_vm.py
+done
 python3 examples/task-scheduler/check.py --abide "$abide_binary"
 python3 examples/task-scheduler/processes/check_processes.py --abide "$abide_binary"

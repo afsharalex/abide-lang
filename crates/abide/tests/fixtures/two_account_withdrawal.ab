@@ -1,0 +1,43 @@
+enum Receipt = Paid | Refused;
+entity Account {
+  balance: int = 10;
+  marker: int = 7;
+  action debit() when balance == 10 = {
+    balance' = balance - 1;
+  }
+}
+system Bank(accounts: Store<Account>) {
+  command withdraw() -> Receipt = {
+    choose a: Account where a.balance == 10 { a.debit(); }
+    return @Paid;
+  }
+}
+scene one_debit {
+  given {
+    store accounts: Account[2];
+    let bank = Bank { accounts: accounts };
+  }
+  when { bank.withdraw(); }
+  then { assert (exists a: Account | a.balance == 9) and (exists b: Account | b.balance == 10) and (all a: Account | a.marker == 7); }
+}
+scene impossible_double_debit {
+  given {
+    store accounts: Account[2];
+    let bank = Bank { accounts: accounts };
+  }
+  when { bank.withdraw(); }
+  then { assert all a: Account | a.balance == 9; }
+}
+scene third_withdraw_disabled {
+  given {
+    store accounts: Account[2];
+    let bank = Bank { accounts: accounts };
+  }
+  when {
+    let first = bank.withdraw();
+    let second = bank.withdraw();
+    let third = bank.withdraw();
+    assume first -> second -> third;
+  }
+  then { assert all a: Account | a.balance == 9; }
+}

@@ -71,6 +71,13 @@ system Client(machines: Store<Machine>) {
   command resume() = { choose m: Machine where true { m.resume(); } }
 }
 '''
+expected_verdicts = {
+    'contracts': dict.fromkeys(('arithmetic', 'next_output', 'next_pc', 'push_value',
+                                'next_stack', 'remaining_steps'), 'fn_contract_proved'),
+    'capabilities': {'count_to': 'fn_contract_proved', 'countdown': 'fn_contract_proved',
+                     'addition_identity': 'proved', 'bounded_safety': 'checked'},
+    'state': {'empty_run': 'proved', 'empty_termination': 'proved', 'empty_execution': 'scene_pass'},
+}
 expected_scenes = 0
 for c in cases['cases'] + cases['resetCases']:
     p = seq(['@' + x['op'] for x in c['program']])
@@ -89,6 +96,7 @@ for c in cases['cases'] + cases['resetCases']:
     else:
         e = c['expected']
         scenarios.append(('run', ['runner.tick()'] * (e['pc'] - i['pc'] + 1), expected(e)))
+    expected_verdicts[c['name']] = {f"fixture_{c['name']}_{label}": 'scene_pass' for label, _, _ in scenarios}
     for label, actions, assertion in scenarios:
         expected_scenes += 1
         calls = '\n    '.join(f'let action_{index} = {action};' for index, action in enumerate(actions))
@@ -120,18 +128,25 @@ report['repros'] = {name: command(name, args) for name, args in repros.items()}
 def results(check):
     return [result for item in check['reports'] for result in item.get('results', [])]
 
-expected_contracts = {'push_value', 'arithmetic', 'remaining_steps', 'next_pc', 'next_stack', 'next_output'}
-contracts = results(report['checks']['contracts'])
-contract_gate = {r['name'] for r in contracts if r['kind'] == 'fn_contract_proved'} == expected_contracts
+def exact_verdicts(row, wanted):
+    observed = results(row)
+    return (row['exit_code'] == 0 and len(row['reports']) == 1
+            and not row['reports'][0].get('diagnostics')
+            and row['reports'][0].get('summary', {}).get('failure_count', 0) == 0
+            and row['reports'][0].get('summary', {}).get('diagnostic_count', 0) == 0
+            and len(observed) == len(wanted)
+            and {item['name']: item['kind'] for item in observed} == wanted)
+
+
 fixture_results = [r for case in cases['cases'] + cases['resetCases'] for r in results(report['checks'][case['name']])]
-fixture_gate = len(fixture_results) == expected_scenes == 22 and all(r['kind'] == 'scene_pass' for r in fixture_results)
 report['expected_fixture_count'] = expected_scenes
 report['passed_fixture_count'] = sum(r['kind'] == 'scene_pass' for r in fixture_results)
-report['regression_gate_passed'] = contract_gate and fixture_gate and all(
-    x['exit_code'] == 0 and x['reports'] and results(x)
-    and all(r.get('summary', {}).get('failure_count', 0) == 0
-            and r.get('summary', {}).get('diagnostic_count', 0) == 0 for r in x['reports'])
-    for x in report['checks'].values())
+report['regression_gate_passed'] = (
+    expected_scenes == 22
+    and all(exact_verdicts(report['checks'][name], wanted) for name, wanted in expected_verdicts.items())
+    and all(row['exit_code'] == 0 for row in report['repros'].values())
+    and exact_verdicts(report['repros']['symbolic-tail'], {'drop': 'fn_contract_proved'})
+)
 # This is a regression gate. General run refinement and comparative temporal
 # guarantees require their own proof/model-checking evidence, not fixture SAT.
 (BUILD / 'verification.json').write_text(json.dumps(report, indent=2) + '\n')

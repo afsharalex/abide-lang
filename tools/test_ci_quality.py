@@ -26,6 +26,32 @@ class QualityGateFailureTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.strip(), f"{ROOT}/tools/macos:{inherited}")
 
+    def test_release_runs_both_vm_solvers_with_separate_receipts_and_propagates_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = Path(tmp)
+            log = tools / "calls"
+            for name in ("cargo", "git", "python3"):
+                tool = tools / name
+                tool.write_text("""#!/bin/bash
+if [[ "$1" == tools/check_vm.py ]]; then
+    echo "$VM_SOLVER $VM_TIMEOUT $VM_REPORT_DIR" >> "$GATE_LOG"
+    if [[ "$VM_SOLVER" == "$FAIL_SOLVER" ]]; then exit 26; fi
+fi
+exit 0
+""")
+                tool.chmod(0o755)
+            for failure, expected in [("", ["z3", "cvc5"]), ("z3", ["z3"]), ("cvc5", ["z3", "cvc5"])]:
+                with self.subTest(failure=failure):
+                    log.write_text("")
+                    env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}", GATE_LOG=str(log),
+                               CARGO_TARGET_DIR=tmp, FAIL_SOLVER=failure)
+                    result = subprocess.run(["bash", str(ROOT / "tools/ci_quality.sh")], env=env,
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 26 if failure else 0, result.stderr)
+                    self.assertEqual(log.read_text().splitlines(), [
+                        f"{solver} 15 {tmp}/vm-conformance/{solver}" for solver in expected
+                    ])
+
     def test_default_test_failure_stops_before_later_gates(self):
         with tempfile.TemporaryDirectory() as tmp:
             tools = Path(tmp)

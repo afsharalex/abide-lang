@@ -2036,6 +2036,11 @@
       "binary": "abide-verify",
       "name": "verify::unused_reference::tests::identity_projection_refuses_reads_writes_guards_and_effective_assertions",
       "purpose": "Field observations, updates, guards and the effective obligation prevent projection"
+    },
+    {
+      "binary": "abide::operation_syntax",
+      "name": "migrated_withdrawal_keeps_two_account_trace_frames_and_enabledness",
+      "purpose": "Legacy two-account withdrawal has one atomic successor, frames the sibling and disables a third withdrawal"
     }
   ]
 }

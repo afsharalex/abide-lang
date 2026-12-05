@@ -91,7 +91,11 @@ Python tooling tests, all default workspace tests, doctests, ignored-test
 inventory, static fallback audit and strict induction smoke tests. The full test
 selection has no iteration filter: it includes general VM proofs, semantic
 mutation controls, all 585 TLA-family programs and all 22,300 Alloy-scope inputs.
-It then builds a fresh CLI, runs the 22-fixture VM acceptance checker, and runs
+It builds a fresh CLI and checks the 22 VM fixture scenes on Z3 and CVC5
+with a 15-second solver deadline. Each run checks the named proof, bounded
+check and scene verdicts, including the symbolic sequence-tail proof.
+The receipts are saved separately under `$CARGO_TARGET_DIR/vm-conformance/`
+(or `target/vm-conformance/` by default). The milestone then runs
 the scheduler and process example checks. The default test worker limit is two;
 the strict proof smokes remain serial. Scheduled CI proof campaigns remain
 additional checks with their existing budgets.
