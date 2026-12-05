@@ -2318,6 +2318,9 @@ fn relational_verify_spec(
     verify: &IRVerify,
 ) -> Result<Option<RelationalVerifySpec>, String> {
     if has_identity_references(ir) {
+        if let Some(projected) = super::unused_reference::project(ir, verify) {
+            return relational_verify_spec(&projected, verify);
+        }
         return Ok(None);
     }
     if verify.assumption_set.has_fair_events() {

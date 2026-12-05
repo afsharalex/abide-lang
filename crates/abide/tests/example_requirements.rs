@@ -609,3 +609,49 @@ fn fairness_examples_distinguish_start_and_step_fairness() {
         }
     }
 }
+
+#[test]
+fn tutorial_unused_reference_preserves_fair_exhaustion_and_until_bound() {
+    let source = include_str!("../../abide-verify/tests/fixtures/tutorial/job-progress.ab");
+    for solver in ["z3", "cvc5"] {
+        assert_eq!(
+            verify_on(source, "queued_jobs_eventually_run", true, solver)["kind"],
+            "proved"
+        );
+        assert_eq!(
+            verify_on(
+                source,
+                "queued_jobs_remain_queued_until_running",
+                true,
+                solver
+            )["kind"],
+            "checked"
+        );
+        let unfair = source.replace("fair Progress::start_job;", "");
+        assert_eq!(
+            verify_on(&unfair, "queued_jobs_eventually_run", true, solver)["kind"],
+            "liveness_violation"
+        );
+    }
+}
+
+#[test]
+fn tutorial_unused_reference_preserves_relational_projection_and_refutation() {
+    let source =
+        include_str!("../../abide-verify/tests/fixtures/tutorial/filesystem-comprehensions.ab");
+    let reachable = source.replace("name: EntryName = @Slash;", "name: EntryName = @TempName;");
+    let wrong = reachable.replace(
+        "Rel::project(Rel::field(nodes, FsNode::name), 1)",
+        "Rel((n.name) | n: FsNode in nodes where n.name == @Slash)",
+    );
+    let name = "deleted_nodes_appear_in_field_name_relation";
+    for solver in ["z3", "cvc5"] {
+        for spec in [source, reachable.as_str()] {
+            assert_eq!(verify_on(spec, name, true, solver)["kind"], "checked");
+        }
+        assert_eq!(
+            verify_on(&wrong, name, true, solver)["kind"],
+            "counterexample"
+        );
+    }
+}

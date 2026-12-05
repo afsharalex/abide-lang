@@ -33,7 +33,9 @@ remove those population bounds.
 
 **CORE-3 — Contract: observable granularity.** An entity action written with `= { ... }` describes an
 atomic next-state relation. Plain operation braces denote an interleavable
-process; current execution routes reject that category explicitly. A pure helper used to compute a next value does not
+process. Its shared effects can be observed between scheduled steps. The bounded
+process checker explores admissions and continuations within its reported scope.
+A pure helper used to compute a next value does not
 add system steps. Imperative local variables and loop iterations inside a
 helper are internal to that call. The current bridge from imperative helpers to
 system checks requires a separately proved exact result and termination in its
@@ -62,7 +64,7 @@ coverage evidence is linked below.
 | Collections and relations | `Seq`, `Set`, `Map`, `Rel`, comprehensions, indexing, `<>`, `!*`, `#` | Typed values and operations; definedness and backend limits remain observable. |
 | Functional computation | `fn`, calls, lambdas, `let`, `if`, `match`, patterns | Pure computation and contract verification; higher-order support is route-dependent. |
 | Imperative computation | `var`, assignment, blocks, `while`, `invariant`, `decreases` | Sequential local state and loop obligations, distinct from primed system-state assignments. |
-| Entity structure | `entity`, fields, `identity`, `derived`, `invariant`, `fsm`, `action` | Persistent state, computed observations and atomic transitions; a parsed FSM form is not a universal backend promise. |
+| Entity structure | `entity`, fields, `identity`, `derived`, `invariant`, `fsm`, `action` | Persistent state, computed observations and atomic or interleavable actions; a parsed FSM form is not a universal backend promise. |
 | System behavior | `system`, `command`, `action`, `query`, `pred`, `prop` | Public behavior/observations, internal implementation and properties. |
 | Action selection and allocation | `choose`, `for`, `create`, guards, primed assignment | Selection over declared domains and state changes subject to capacity and definedness. |
 | External boundaries | `interface`, `implements`, `extern`, `dep`, `may`, `return` | Declared call interfaces and allowed outcomes; declarations do not prove external implementations. |
@@ -268,11 +270,11 @@ new syntax for those features and makes no claim that they already exist.
 
 ## Operation syntax migration (29 November 2026)
 
-The grammar now requires statement terminators and explicit `= { ... }` for
-atomic operation bodies. Availability is written `when`; function/caller
-contracts use `requires`. Plain operation braces identify a process and are
-rejected until process execution is implemented. This is one clean-break grammar,
-with no legacy syntax mode. See [the grammar](grammar.md#statement-termination-and-value-blocks)
-and [capability limits](capabilities.md#atomic-actions-and-imperative-functions).
-The separate tutorial book has not yet been migrated; its older syntax should
-not be copied into this compiler until that documentation migration is complete.
+An operation written with `= { ... }` takes one atomic step. Plain operation
+braces introduce an interleavable body. A simple statement ends in `;`.
+Compound control statements and final value expressions follow the exceptions
+in the grammar. `when` determines whether an operation is enabled. A caller
+must establish `requires`; a reached false precondition reports a contract
+fault. The runnable examples and tutorial use this syntax.
+See the [grammar](grammar.md#statement-termination-and-value-blocks) and
+[process verification limits](capabilities.md#system-verification-with-interleavable-operations).

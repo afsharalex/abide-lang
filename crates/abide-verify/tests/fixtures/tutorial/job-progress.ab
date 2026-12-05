@@ -1,0 +1,48 @@
+module TutorialJobProgress;
+
+enum JobStatus = Queued | Running;
+
+entity Job {
+  id: identity;
+  status: JobStatus = @Queued;
+
+  action start()
+    when status == @Queued = {
+    status' = @Running;
+  }
+}
+
+system Progress(jobs: Store<Job>) {
+  command create_job() = {
+    create Job {}
+  }
+
+  command start_job() = {
+    choose job: Job where job.status == @Queued {
+      job.start();
+    }
+  }
+}
+
+verify queued_jobs_eventually_run {
+  assume {
+    store jobs: Job[0..2];
+    let progress = Progress { jobs: jobs };
+    fair Progress::create_job;
+    fair Progress::start_job;
+  }
+  assert all job: Job |
+    job.status == @Queued implies eventually job.status == @Running;
+}
+
+verify queued_jobs_remain_queued_until_running {
+  assume {
+    store jobs: Job[0..2];
+    let progress = Progress { jobs: jobs };
+    fair Progress::create_job;
+    fair Progress::start_job;
+  }
+  assert all job: Job |
+    job.status == @Queued implies
+      job.status == @Queued until job.status == @Running;
+}

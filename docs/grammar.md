@@ -204,7 +204,8 @@ A bodyless command signature denotes an abstract atomic operation. Operation
 headers parse repeated `when` and `requires` clauses separately, with no clause
 terminators. `when` is availability; `requires` is a caller contract, checked by
 verification as an obligation at every reached call and never treated as a
-guard (scenes and simulation diagnose it as unsupported). Guards on bodyless declarations are likewise diagnosed until supported.
+guard. On the process route a reached precondition fault retains the already
+committed prefix. Route-specific limits are listed in the [capability matrix](capabilities.md).
 Defined commands, system actions and entity actions accept `ensures`. In an
 operation `ensures`, a bare field denotes its value when the operation is
 admitted and a primed field (`balance'`) its value at actual completion; the
@@ -214,9 +215,8 @@ rule is uniform, so `ensures balance >= 0` constrains admission and
 `invariant` and `decreases` clauses, and contracts on interface or extern
 signatures, are not currently supported.
 
-`= { ... }` marks an atomic body. A plain `{ ... }` marks a process body, whose
-execution is currently rejected explicitly. No compatibility interpretation of
-old plain atomic bodies remains. Interface and extern declarations have no
+`= { ... }` marks an atomic body. A plain `{ ... }` marks an interleavable process body. The bounded process
+checker schedules admission and subsequent steps separately. Interface and extern declarations have no
 bodies. A command body's optional return must be final.
 
 `EventItem` dispatches `choose`, `for`, `create`, call-result `let`, and event

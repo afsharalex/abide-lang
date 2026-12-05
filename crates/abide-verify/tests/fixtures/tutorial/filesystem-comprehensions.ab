@@ -1,0 +1,60 @@
+module TutorialFilesystemComprehensions;
+
+enum EntryName = Slash | HomeName | DocsName | ReadmeName | NotesName | TempName;
+
+entity FsNode {
+  id: identity;
+  name: EntryName = @Slash;
+  deleted: bool = false;
+
+  action mark_deleted() = {
+    deleted' = true;
+  }
+}
+
+system DocStore(nodes: Store<FsNode>) {
+  command delete_temp() = {
+    choose node: FsNode where node.name == @TempName {
+      node.mark_deleted();
+    }
+  }
+}
+
+// Form 1: set filter over a finite type. The binder IS the value
+// picked from the domain.
+verify reserved_names_match_filter {
+  assume {
+    store nodes: FsNode[0..1];
+    let tree = DocStore { nodes: nodes };
+  }
+
+  assert { e: EntryName where e == @Slash or e == @HomeName }
+      == Set(@Slash, @HomeName);
+}
+
+// Form 2: finite-source projection. Map each binder that satisfies
+// the predicate to a derived expression. The source is a literal
+// finite collection.
+verify doubled_small_indices_are_known {
+  assume {
+    store nodes: FsNode[0..1];
+    let tree = DocStore { nodes: nodes };
+  }
+
+  assert { i * 2 | i: int in Set(1, 2, 3, 4) where i >= 2 }
+      == Set(4, 6, 8);
+}
+
+// Form 3: tuple-relation comprehension. Use this when the source is
+// a store of active entities, or when you want the result to feed
+// into Rel::join, Rel::project, Rel::closure, or Rel::field.
+verify deleted_nodes_appear_in_field_name_relation {
+  assume {
+    store nodes: FsNode[1..4];
+    let tree = DocStore { nodes: nodes };
+  }
+
+  assert always
+    Rel((n.name) | n: FsNode in nodes where n.deleted)
+    <= Rel::project(Rel::field(nodes, FsNode::name), 1);
+}

@@ -2615,6 +2615,24 @@ pub(super) fn try_check_verify_block_explicit(
     config: &super::VerifyConfig,
     deadline: Option<Instant>,
 ) -> Option<VerificationResult> {
+    // Only transfer exhaustive proofs. Replay and refutations retain every
+    // field from the original model, even when a property does not read it.
+    if !config.bounded_only {
+        if let Some(projected) = super::unused_reference::project(ir, verify_block) {
+            let ctx = VerifyContext::try_from_ir(&projected).ok()?;
+            let result = try_check_verify_block_explicit(
+                &projected,
+                &ctx,
+                &defenv::DefEnv::from_ir(&projected),
+                verify_block,
+                config,
+                deadline,
+            );
+            if matches!(result, Some(VerificationResult::Proved { .. })) {
+                return result;
+            }
+        }
+    }
     let obligation =
         transition::TransitionVerifyObligation::for_verify(ir, vctx, verify_block, defs)?;
     let bounded_depth = obligation.system().bound();
@@ -10367,6 +10385,31 @@ verify growing {
         assert!(
             result.is_none(),
             "a sequence of fixed length can still have infinitely many states: {result:?}"
+        );
+    }
+
+    #[test]
+    fn fair_exhaustion_and_relational_encoding_accept_unused_reference_fields() {
+        let job = crate::verify::tests::lower_source_file(
+            "job.ab",
+            include_str!("../../tests/fixtures/tutorial/job-progress.ab"),
+        );
+        let fs = crate::verify::tests::lower_source_file(
+            "fs.ab",
+            include_str!("../../tests/fixtures/tutorial/filesystem-comprehensions.ab"),
+        );
+        assert!(super::super::relational::supports_verify_fragment(&fs, &fs.verifies[2]).unwrap());
+        let result = try_check_verify_block_explicit(
+            &job,
+            &VerifyContext::from_ir(&job),
+            &defenv::DefEnv::from_ir(&job),
+            &job.verifies[0],
+            &super::super::VerifyConfig::default(),
+            None,
+        );
+        assert!(
+            matches!(result, Some(VerificationResult::Proved { .. })),
+            "{result:?}"
         );
     }
 

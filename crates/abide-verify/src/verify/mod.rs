@@ -84,6 +84,7 @@ mod relational;
 pub mod solver;
 #[cfg_attr(not(test), allow(dead_code))]
 mod support;
+mod unused_reference;
 
 #[cfg(test)]
 mod unsupported_corpus;

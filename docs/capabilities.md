@@ -105,6 +105,13 @@ JSON for quoted contracts and distinguish declared entity/system invariants from
 action enabledness guards. `ask invariants` lists declarations; it does not prove them.
 An owner with no invariants yields an empty list; an unknown owner yields an error.
 
+For simple atomic store models the exhaustive and bounded relational checkers can
+ignore an ordinary uninitialized `identity` field when the transitions, guards
+and claim are independent of it. Its values may alias. Reading or writing that
+field requires a route that supports reference values. A fair progress proof
+covers every fair execution in the reported store capacity. A bounded relational
+check covers only the reported depth and store scope.
+
 ## Numeric and collection boundaries
 
 `int` uses exact mathematical integers in the tested parser, simulator, function
