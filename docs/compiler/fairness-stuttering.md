@@ -70,6 +70,13 @@ starts must not discharge a live invocation's step, and a reported cycle is
 validated per invocation, so a sibling with identical content does not serve a
 starving invocation.
 
+A qualified starred target can name a process called transitively by a bound
+system. For example, if only `Job` is bound and `Job::run` calls
+`Worker::work`, `fair* Worker::work` schedules enabled steps of each live
+child. Only `Job` can start a root invocation. A child waiting permanently
+on a disabled operation can therefore violate `assert returns Worker::work;`
+even under strong fairness. An unreachable target is rejected.
+
 Parameterized fair commands use per-tuple fairness (not yet supported on the
 process route, where it is reported as unsupported). The fairness obligation is
 checked for each finite `(command, args)` tuple that the backend can enumerate,

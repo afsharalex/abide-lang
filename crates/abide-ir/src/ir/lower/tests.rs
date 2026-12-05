@@ -2158,3 +2158,39 @@ fn a_detached_head_declares_a_string_object_id() {
         IRType::String
     );
 }
+
+#[test]
+fn nested_fairness_resolves_a_transitive_process_without_adding_a_scheduled_system() {
+    let source = "system Leaf { phase: int = 0; command run() { phase' = 1; } command unused() { phase' = 2; } }
+        system Middle { command visit() { Leaf::run(); } }
+        system Root { command start() { Middle::visit(); } }
+        verify nested { assume { let r = Root {}; strong fair* Leaf::run; } assert returns Leaf::run; }";
+    for (target, valid) in [("Leaf::run", true), ("Leaf::unused", false)] {
+        let ast = abide_syntax::parse::parse_string(
+            &source.replace("strong fair* Leaf::run", &format!("strong fair* {target}")),
+        )
+        .unwrap();
+        let (typed, errors) = abide_sema::elab::elaborate_env_for_verification(
+            abide_sema::elab::collect::collect(&ast),
+        );
+        let (ir, diagnostics) = super::lower_for_verification(&typed);
+        assert_eq!(
+            errors
+                .iter()
+                .all(|e| e.severity != abide_sema::elab::error::Severity::Error)
+                && !diagnostics.has_errors(),
+            valid,
+            "{errors:?} {diagnostics:?}"
+        );
+        if valid {
+            let v = &ir.verifies[0];
+            assert_eq!(v.systems.len(), 1);
+            assert_eq!(v.systems[0].name, "Root");
+            assert!(v
+                .assumption_set
+                .process_fair
+                .iter()
+                .any(|f| f.system == "Leaf" && f.command == "run" && f.strong));
+        }
+    }
+}

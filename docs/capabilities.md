@@ -857,8 +857,10 @@ block with a return claim holds only that claim. A return claim is checked on
 the process route, also for atomic operations.
 
 For fairness and return targets, `instance.operation` resolves the instance
-binding and `System::operation` resolves the declared system type. A qualified
-fairness target must belong to the verification scope.
+binding and `System::operation` resolves the declared system type. Bare fairness targets a bound system. A qualified starred target can also name
+an interleavable operation reachable through calls from a bound system. Its
+live invocations receive step fairness and the callee gains no independent
+root admissions.
 
 A named temporal predicate or proposition carries the same response helper
 obligations as its inline definition. The atomic explicit and process monitors

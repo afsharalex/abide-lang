@@ -318,14 +318,26 @@ impl Configuration {
         }
     }
 
+    /// Different root operations have no observable admission order once their
+    /// state and live frames agree. Within one operation preserve admission
+    /// order, including multiplicity and the position of a watched sibling.
+    fn live_stacks(&self) -> Vec<(&usize, &Vec<Frame>)> {
+        let mut live: Vec<_> = self
+            .stacks
+            .iter()
+            .filter(|(_, stack)| !stack.is_empty())
+            .collect();
+        live.sort_by_key(|(_, stack)| stack[0].step);
+        live
+    }
+
     /// Identity of the configuration for exploration: shared state and every
     /// live frame, independent of invocation numbering and history.
     fn key(&self) -> String {
         let frames = self
-            .stacks
-            .values()
-            .filter(|stack| !stack.is_empty())
-            .map(|stack| stack.iter().map(Frame::key).collect::<Vec<_>>().join(">"))
+            .live_stacks()
+            .into_iter()
+            .map(|(_, stack)| stack.iter().map(Frame::key).collect::<Vec<_>>().join(">"))
             .collect::<Vec<_>>();
         format!("{:?}|{}", self.state, frames.join("|"))
     }
@@ -1517,7 +1529,26 @@ enum Continuation {
 }
 
 #[derive(Clone)]
-struct Frame {
+struct Frame(std::rc::Rc<FrameState>);
+
+impl std::ops::Deref for Frame {
+    type Target = FrameState;
+    fn deref(&self) -> &FrameState {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Frame {
+    fn deref_mut(&mut self) -> &mut FrameState {
+        let state = std::rc::Rc::make_mut(&mut self.0);
+        state.key.take();
+        state
+    }
+}
+
+#[derive(Clone)]
+struct FrameState {
+    key: std::cell::OnceCell<String>,
     id: usize,
     boundary: usize,
     step: usize,
@@ -1684,7 +1715,8 @@ fn new_frame(
     id: usize,
     entry: &ExplicitState,
 ) -> Frame {
-    Frame {
+    Frame(std::rc::Rc::new(FrameState {
+        key: std::cell::OnceCell::new(),
         entry: entry.clone(),
         measures: BTreeMap::new(),
         id,
@@ -1696,19 +1728,21 @@ fn new_frame(
             .collect(),
         locals,
         bind_result,
-    }
+    }))
 }
 
 impl Frame {
     /// Exploration identity: everything that determines future behavior, but
     /// not the invocation number or the evidence boundary counter.
-    fn key(&self) -> String {
-        let mut locals: Vec<_> = self.locals.iter().collect();
-        locals.sort_by(|a, b| a.0.cmp(b.0));
-        format!(
-            "{}:{:?}:{:?}:{:?}:{:?}:{:?}",
-            self.step, self.pending, locals, self.bind_result, self.entry, self.measures
-        )
+    fn key(&self) -> &str {
+        self.0.key.get_or_init(|| {
+            let mut locals: Vec<_> = self.locals.iter().collect();
+            locals.sort_by(|a, b| a.0.cmp(b.0));
+            format!(
+                "{}:{:?}:{:?}:{:?}:{:?}:{:?}",
+                self.step, self.pending, locals, self.bind_result, self.entry, self.measures
+            )
+        })
     }
 }
 
@@ -4120,6 +4154,22 @@ mod tests {
             ),
             "{outcome:?}"
         );
+    }
+
+    #[test]
+    fn independent_admissions_have_the_same_configuration_up_to_root_numbering() {
+        let ir = lower("system Counter { phase: int = 0; command a() { phase' = 1; } command b() { phase' = 2; } }");
+        let (model, state) = process_model(&ir).unwrap();
+        let cfg = ProcessExecutionConfig::default();
+        let key = |names: &[&str]| {
+            let schedule: Vec<_> = names.iter().map(|name| root(name, 0)).collect();
+            execute_from(&model, state.clone(), &schedule, &cfg)
+                .unwrap()
+                .key()
+        };
+        assert_eq!(key(&["a", "b"]), key(&["b", "a"]));
+        assert_ne!(key(&["a", "a"]), key(&["a", "b"]));
+        assert_ne!(key(&["a"]), key(&["a", "a"]));
     }
 
     #[test]

@@ -63,6 +63,10 @@ fn verify_exhaustive(source: &str, solver: &str) -> Value {
 }
 
 fn verify_with(source: &str, solver: &str, mode: &[&str]) -> Value {
+    verify_with_deadline(source, solver, mode, "15")
+}
+
+fn verify_with_deadline(source: &str, solver: &str, mode: &[&str], seconds: &str) -> Value {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("bank.ab");
     std::fs::write(&path, source).unwrap();
@@ -70,7 +74,7 @@ fn verify_with(source: &str, solver: &str, mode: &[&str]) -> Value {
         .arg("verify")
         .arg(&path)
         .args(mode)
-        .args(["--solver", solver, "--timeout", "15", "--report", "json"])
+        .args(["--solver", solver, "--timeout", seconds, "--report", "json"])
         .arg(dir.path())
         .output()
         .unwrap();
@@ -3438,4 +3442,27 @@ fn a_repeated_payment_binding_cannot_select_a_replica_by_declaration_order() {
         );
         assert!(report["results"].as_array().unwrap().is_empty());
     }
+}
+
+#[test]
+fn nested_step_fairness_covers_only_reachable_invocations_without_adding_roots() {
+    let source = include_str!("fixtures/nested_process_fairness.ab");
+    let report = verify_with_deadline(source, "z3", &["--bounded-only"], "90");
+    assert_eq!(
+        result(&report, "nested_returns")["kind"],
+        "checked",
+        "{report}"
+    );
+    let blocked = result(&report, "nested_blocks");
+    assert_eq!(blocked["kind"], "liveness_violation", "{blocked}");
+    let (id, operation) = pending(blocked);
+    assert_eq!(operation, "Worker::stuck");
+    let trace = pending_replays(source, blocked);
+    assert!(trace.invocations[id].parent.is_some());
+    assert!(trace
+        .invocations
+        .iter()
+        .filter(|inv| inv.parent.is_none())
+        .all(|inv| inv.system == "Job"));
+    assert_eq!(result(&report, "reaches_ok")["kind"], "scene_pass");
 }

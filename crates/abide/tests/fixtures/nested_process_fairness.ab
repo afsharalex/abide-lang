@@ -1,0 +1,20 @@
+system Gate { open: bool = false; command pass() when open = { } }
+system Worker {
+    phase: int = 0;
+    command ok() { phase' = 1; phase' = 2; }
+    command stuck() { phase' = 3; Gate::pass(); }
+}
+system Job {
+    started: bool = false;
+    command outer_ok() when not started { started' = true; Worker::ok(); }
+    command outer_stuck() when not started { started' = true; Worker::stuck(); }
+}
+verify nested_returns [depth: 12] {
+    assume { let j = Job {}; stutter; fair* Job::outer_ok; fair* Worker::ok; }
+    assert returns Worker::ok;
+}
+verify nested_blocks [depth: 12] {
+    assume { let j = Job {}; stutter; fair* Job::outer_stuck; fair* Worker::stuck; }
+    assert returns Worker::stuck;
+}
+scene reaches_ok { given { let j = Job {}; } when { j.outer_ok(); } then { assert j.started; } }

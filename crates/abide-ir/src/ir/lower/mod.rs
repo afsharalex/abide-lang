@@ -202,6 +202,40 @@ fn lower_with_mode(er: &E::ElabResult, mode: CompileMode) -> (IRProgram, LowerDi
     for scene in &mut program.scenes {
         inline_scene_queries(scene, &program.systems);
     }
+    for verify in &program.verifies {
+        let root_owners: std::collections::HashSet<_> =
+            verify.systems.iter().map(|s| &s.name).collect();
+        let nested: Vec<_> = verify
+            .assumption_set
+            .process_fair
+            .iter()
+            .filter(|f| !root_owners.contains(&f.system))
+            .collect();
+        if nested.is_empty() {
+            continue;
+        }
+        let reachable = program.reachable_operations(
+            program
+                .systems
+                .iter()
+                .filter(|s| root_owners.contains(&s.name))
+                .flat_map(|s| s.actions.iter().map(|a| (s.name.clone(), a.name.clone()))),
+        );
+        for fair in nested {
+            let process = program
+                .systems
+                .iter()
+                .filter(|s| s.name == fair.system)
+                .flat_map(|s| &s.actions)
+                .any(|a| {
+                    a.name == fair.command
+                        && a.body_kind == abide_core::operation::OperationBodyKind::Process
+                });
+            if !process || !reachable.contains(&(fair.system.clone(), fair.command.clone())) {
+                ctx.push_error(format!("nested fairness target {}::{} must be an interleavable operation reachable from a bound system", fair.system, fair.command), verify.span);
+            }
+        }
+    }
     program.drop_atomic_step_fairness();
     if mode == CompileMode::Verification {
         for (system, operation, message) in program.process_call_errors() {

@@ -126,14 +126,16 @@ pub(super) fn resolve_assumption_sets(env: &mut Env) {
             &lb_map,
             &mut new_errors,
         );
-        populate_assumption_set(
-            &mut verify.assumption_set,
-            verify.assume_block.as_ref(),
-            &scope,
-            &system_events,
-            &lb_map,
-            &mut new_errors,
-        );
+        if let Some(block) = &verify.assume_block {
+            populate_scoped_assumptions(
+                &mut verify.assumption_set,
+                &block.items,
+                (&scope, &all_systems),
+                &system_events,
+                &lb_map,
+                &mut new_errors,
+            );
+        }
     }
     for theorem in &mut env.theorems {
         let scope: Vec<String> = theorem.targets.clone();
@@ -779,6 +781,24 @@ pub(super) fn populate_assumption_set_from_items(
     let_bindings: &HashMap<String, String>,
     errors: &mut Vec<ElabError>,
 ) {
+    populate_scoped_assumptions(
+        set,
+        items,
+        (scope, scope),
+        system_events,
+        let_bindings,
+        errors,
+    );
+}
+
+fn populate_scoped_assumptions(
+    set: &mut crate::elab::types::AssumptionSet,
+    items: &[crate::ast::AssumeItem],
+    (scope, nested_scope): (&[String], &[String]),
+    system_events: &HashMap<String, HashMap<String, bool>>,
+    let_bindings: &HashMap<String, String>,
+    errors: &mut Vec<ElabError>,
+) {
     use crate::ast::AssumeItem;
     for item in items {
         match item {
@@ -824,7 +844,13 @@ pub(super) fn populate_assumption_set_from_items(
             AssumeItem::FairStar { strong, path, span } => {
                 if let Some((event, is_param)) = super::resolve_event_path(
                     path,
-                    scope,
+                    // Lowering checks transitive reachability for a qualified
+                    // starred target. Receiver names remain in the root scope.
+                    if path.separators == [crate::ast::PathSeparator::Qualified] {
+                        nested_scope
+                    } else {
+                        scope
+                    },
                     system_events,
                     let_bindings,
                     errors,

@@ -153,10 +153,7 @@ enum Watch {
 }
 
 fn live_stacks(configuration: &Configuration) -> impl Iterator<Item = (&usize, &Vec<Frame>)> {
-    configuration
-        .stacks
-        .iter()
-        .filter(|(_, stack)| !stack.is_empty())
+    configuration.live_stacks().into_iter()
 }
 
 fn ordinal_of(configuration: &Configuration, root: usize) -> Option<usize> {
