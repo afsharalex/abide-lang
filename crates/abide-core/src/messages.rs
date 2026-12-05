@@ -297,9 +297,6 @@ pub fn label_deadlock(name: &str, step: usize) -> String {
     )
 }
 
-/// BMC: Z3 returned unknown without timeout.
-pub const BMC_UNKNOWN: &str = "Z3 returned unknown — try reducing bound or simplifying property";
-
 /// Liveness: the negated property's Büchi automaton could not be constructed
 /// (its subformula closure exceeds the 128-bit state width), so the lasso
 /// search would check nothing. Report this instead of a vacuous CHECKED.

@@ -663,3 +663,29 @@ fn ordinary_finite_liveness_search_does_not_prove_an_unexpanded_frontier() {
         "{result:?}"
     );
 }
+
+#[test]
+fn bmc_unknown_keeps_the_native_backend_and_actual_reason() {
+    let original = solver::active_solver_family();
+    let ir = lower_source_file("reason.ab", INITIAL_ONLY);
+    let config = VerifyConfig {
+        bmc_timeout_ms: 1000,
+        ..VerifyConfig::default()
+    };
+    for family in [SolverFamily::Cvc5, SolverFamily::Z3] {
+        solver::set_active_solver_family(family).unwrap();
+        for reason in ["incomplete", "timeout", ""] {
+            let VerificationResult::Unprovable { hint, .. } =
+                bmc_unknown_result(&ir.verifies[0], &config, reason)
+            else {
+                panic!("unknown became a verdict")
+            };
+            assert!(hint.to_lowercase().contains(solver_label(family)), "{hint}");
+            assert_eq!(hint.contains("timed out"), reason == "timeout", "{hint}");
+            if reason == "incomplete" {
+                assert!(hint.contains(reason), "{hint}");
+            }
+        }
+    }
+    solver::set_active_solver_family(original).unwrap();
+}

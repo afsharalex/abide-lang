@@ -5860,25 +5860,28 @@ fn check_verify_block_with_depth_search(
     check_verify_block(ir, vctx, defs, verify_block, config)
 }
 
+fn bmc_unknown_hint(config: &VerifyConfig, solver_reason: &str) -> String {
+    let backend = solver_label(solver::active_solver_family());
+    let reason = solver_reason.trim();
+    if reason.eq_ignore_ascii_case("timeout") {
+        if config.bmc_timeout_ms == 0 {
+            format!("{backend} timed out")
+        } else {
+            format!("{backend} timed out after {}ms", config.bmc_timeout_ms)
+        }
+    } else if reason.is_empty() {
+        format!("{backend} returned unknown")
+    } else {
+        format!("{backend} returned unknown: {reason}")
+    }
+}
+
 fn bmc_unknown_result(
     verify_block: &IRVerify,
     config: &VerifyConfig,
     solver_reason: &str,
 ) -> VerificationResult {
-    let hint = if config.bmc_timeout_ms > 0 {
-        let timeout_display = if config.bmc_timeout_ms >= 1000 {
-            format!("{}s", config.bmc_timeout_ms / 1000)
-        } else {
-            format!("{}ms", config.bmc_timeout_ms)
-        };
-        format!(
-            "Z3 timed out after {timeout_display} — try reducing bound, increasing --bmc-timeout, or simplifying property"
-        )
-    } else if solver_reason.is_empty() {
-        crate::messages::BMC_UNKNOWN.to_owned()
-    } else {
-        format!("{}: {solver_reason}", crate::messages::BMC_UNKNOWN)
-    };
+    let hint = bmc_unknown_hint(config, solver_reason);
 
     VerificationResult::Unprovable {
         assumptions: Vec::new(),
@@ -6638,9 +6641,9 @@ fn check_lasso_asserts(
         let result = match solver.check() {
             SatResult::Sat => Some(lasso_violation_result(ctx, solver, assert_expr)),
             SatResult::Error(error) => Some(backend_failure_result(&ctx.verify_block.name, &error)),
-            SatResult::Unknown(_) => Some(verify_unprovable(
+            SatResult::Unknown(reason) => Some(verify_unprovable(
                 ctx.verify_block,
-                crate::messages::BMC_UNKNOWN.to_owned(),
+                bmc_unknown_hint(ctx.config, &reason),
                 expr_span(assert_expr),
             )),
             SatResult::Unsat => None,
