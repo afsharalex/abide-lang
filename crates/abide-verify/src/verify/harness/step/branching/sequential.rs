@@ -219,19 +219,19 @@ fn receiver_post(
     step: usize,
     symbols: Option<&RefCell<Vec<smt::Dynamic>>>,
 ) -> SlotPool {
-    // Symbolic names for compound values keep record and collection terms
-    // shared across call-domain queries. Inlining them through many workflow
-    // steps makes the Git object/ref obligations substantially harder.
-    if pool
-        .field_vars
-        .values()
-        .chain(pool.system_field_vars.values())
-        .any(|values| {
-            !matches!(
-                &values[step],
-                SmtValue::Int(_) | SmtValue::Bool(_) | SmtValue::Real(_) | SmtValue::Float(_)
-            )
-        })
+    // Named compound intermediates give the native array/datatype engine a
+    // shared term across prefix obligations. Scalar-only pools need no alias.
+    if crate::verify::active_solver_family() == crate::verify::SolverFamily::Cvc5
+        && pool
+            .field_vars
+            .values()
+            .chain(pool.system_field_vars.values())
+            .any(|values| {
+                !matches!(
+                    &values[step],
+                    SmtValue::Int(_) | SmtValue::Real(_) | SmtValue::Bool(_) | SmtValue::Float(_)
+                )
+            })
     {
         return fresh_post(pool, step, symbols);
     }
@@ -343,6 +343,24 @@ fn encode_with_symbols(
     params: HashMap<String, SmtValue>,
     symbols: Option<&RefCell<Vec<smt::Dynamic>>>,
 ) -> Result<Vec<MacroBranch>, String> {
+    let states = execute_event(ctx, event, params, symbols, true)?;
+    let mut branches: Vec<_> = states.into_iter().map(|s| s.branch).collect();
+    if ctx.depth == 0 && symbols.is_none() {
+        complete_macro_extern_calls(ctx.all_systems, ctx.step, &mut branches)?;
+    }
+    Ok(branches)
+}
+
+// A nested call can pass its actual successor terms directly to its caller.
+// Only public transition endpoints and two-state contracts need a separate
+// successor pool tied to these terms by frame equalities.
+fn execute_event(
+    ctx: &StepEncodingCtx<'_>,
+    event: &IRSystemAction,
+    params: HashMap<String, SmtValue>,
+    symbols: Option<&RefCell<Vec<smt::Dynamic>>>,
+    connect_output: bool,
+) -> Result<Vec<State>, String> {
     event.body_kind.require_atomic_body()?;
     validate_legacy_step_context(ctx)?;
     if let Some(reason) =
@@ -388,10 +406,12 @@ fn encode_with_symbols(
             state.branch.formula = and_all([vec![state.branch.formula], constraints].concat());
             state.branch.return_value = Some(value);
         }
-        state.branch.formula = and_all(vec![
-            state.branch.formula,
-            connect(&state.pool, ctx.pool, ctx.step, ctx.step + 1)?,
-        ]);
+        if connect_output {
+            state.branch.formula = and_all(vec![
+                state.branch.formula,
+                connect(&state.pool, ctx.pool, ctx.step, ctx.step + 1)?,
+            ]);
+        }
         // Two-state postcondition of this invocation: admission is `ctx.step`
         // of its (possibly private) pool, completion is `ctx.step + 1`.
         if let Some(postcondition) = &event.postcondition {
@@ -419,10 +439,7 @@ fn encode_with_symbols(
         // Every slot, active flag and system field has an exact frame at every
         // operation. Outer legacy framing must not override these effects.
         state.branch.touched = ctx.pool.active_vars.keys().cloned().collect();
-        result.push(state.branch);
-    }
-    if ctx.depth == 0 && symbols.is_none() {
-        complete_macro_extern_calls(ctx.all_systems, ctx.step, &mut result)?;
+        result.push(state);
     }
     Ok(result)
 }
@@ -756,8 +773,7 @@ impl Execution<'_> {
             .iter()
             .find(|s| s.name == system)
             .ok_or_else(|| format!("unknown mixed call system {system}"))?;
-        let pool = fresh_post(&state.pool, self.ctx.step, self.symbols);
-        let arg_ctx = self.slot_ctx(&pool, &state.branch, bindings);
+        let arg_ctx = self.slot_ctx(&state.pool, &state.branch, bindings);
         let mut result = Vec::new();
         let mut found = false;
         for event in target
@@ -776,18 +792,21 @@ impl Execution<'_> {
                 .zip(&values)
                 .map(|(p, v)| (p.name.clone(), v.clone()))
                 .collect();
+            let endpoint = event
+                .postcondition
+                .as_ref()
+                .map(|_| fresh_post(&state.pool, self.ctx.step, self.symbols));
             let ctx = StepEncodingCtx {
-                pool: &pool,
+                pool: endpoint.as_ref().unwrap_or(&state.pool),
                 depth: self.ctx.depth + 1,
                 ..self.ctx
             };
-            for call in encode_with_symbols(&ctx, event, params, self.symbols)? {
+            for call in execute_event(&ctx, event, params, self.symbols, endpoint.is_some())? {
                 let mut next = state.clone();
-                next.pool = pool.clone();
-                advance(&mut next.pool, self.ctx.step);
-                next.branch.formula = and_all(vec![next.branch.formula, call.formula]);
-                next.branch.return_value = call.return_value;
-                next.branch.extern_calls.extend(call.extern_calls);
+                next.pool = call.pool;
+                next.branch.formula = and_all(vec![next.branch.formula, call.branch.formula]);
+                next.branch.return_value = call.branch.return_value;
+                next.branch.extern_calls.extend(call.branch.extern_calls);
                 if is_extern_boundary_system(target) {
                     next.branch.extern_calls.push(extern_call_from_params(
                         system,
@@ -1010,5 +1029,39 @@ impl Execution<'_> {
             result.push(next);
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn receiver_frame_reuses_the_unaffected_slots_of_a_compound_store() {
+        let ir = crate::verify::tests::lower_source_file(
+            "frame.ab",
+            "struct Data { n: int } entity Cell { data: Data; }",
+        );
+        let pool = create_slot_pool_with_systems(
+            &ir.entities,
+            &HashMap::from([("Cell".into(), 2)]),
+            1,
+            &ir.systems,
+        )
+        .unwrap();
+        let symbols = RefCell::new(Vec::new());
+        let next = receiver_post(&pool, &("Cell".into(), 0), 0, Some(&symbols));
+        let held = |slot, step| {
+            next.field_at("Cell", slot, "data", step)
+                .unwrap()
+                .to_dynamic()
+                .to_string()
+        };
+        assert_eq!(
+            held(1, 0),
+            held(1, 1),
+            "an untouched record acquired a private name"
+        );
+        assert_ne!(held(0, 0), held(0, 1), "the writable receiver was frozen");
     }
 }

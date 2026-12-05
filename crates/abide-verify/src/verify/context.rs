@@ -623,6 +623,7 @@ fn collect_enum_types_from_decreases<'a>(decreases: &'a IRDecreases, out: &mut V
 ///
 /// Built once per verification run. Shared across all verify/scene/theorem checks.
 pub struct VerifyContext {
+    pub(super) invariant_candidates: std::cell::RefCell<Option<(Vec<IRExpr>, Vec<IRExpr>)>>,
     /// Enum variant → integer ID mapping (for fieldless enums)
     pub variants: VariantMap,
     /// Enum type → (`min_id`, `max_id`) for domain constraints
@@ -732,6 +733,7 @@ impl VerifyContext {
         }
 
         Ok(Self {
+            invariant_candidates: Default::default(),
             variants,
             enum_ranges,
             entities,

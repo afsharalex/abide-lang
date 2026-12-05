@@ -1,5 +1,7 @@
 //! Call-domain and primitive definedness obligations at reached execution prefixes.
 
+pub(super) mod invariants;
+
 use super::smt::{self, AbideSolver, Bool, SatResult};
 use super::transition::{TransitionSmtEncoding, TransitionSystemSpec};
 use super::VerifyConfig;
@@ -474,6 +476,20 @@ pub(super) fn check_system(
     if all_hold(&solver, &obligations) {
         return Ok(Scope::Unbounded);
     }
+    if let Some(facts) =
+        invariants::established(system, config, &encoding, invariants::defaults(system))
+    {
+        // Use a proved state conjunction only for this exact transition scope.
+        if let Some(before) = invariant_predicate(system, &encoding, &facts, 0) {
+            solver.push();
+            solver.assert(before);
+            let covered = all_hold(&solver, &obligations);
+            solver.pop();
+            if covered {
+                return Ok(Scope::Unbounded);
+            }
+        }
+    }
     // Include prefixes that cannot be extended to the requested maximum.
     for bound in 0..system.bound() {
         take();
@@ -595,6 +611,7 @@ fn invariant_predicate(
 ) -> Option<Bool> {
     // Isolate this proof's well-definedness obligations from the enclosing
     // property check. Include them in the candidate, rather than assume them.
+    let saved_operations = take();
     let saved_calls = super::property::take_prop_precondition_obligations();
     let saved_divisors = super::property::take_prop_div_obligations();
     let encoded: Result<Vec<_>, _> = predicates
@@ -611,6 +628,8 @@ fn invariant_predicate(
             )
         })
         .collect();
+    let operations = take();
+    restore(saved_operations);
     let calls = super::property::take_prop_precondition_obligations();
     let divisors = super::property::take_prop_div_obligations();
     for (condition, name) in saved_calls {
@@ -620,6 +639,7 @@ fn invariant_predicate(
         super::property::record_prop_div_obligation(guard, divisor);
     }
     let mut conditions = encoded.ok()?;
+    conditions.extend(operations.into_iter().map(|(condition, _)| condition));
     conditions.extend(calls.into_iter().map(|(condition, _)| condition));
     for (guard, divisor) in divisors {
         let zero = super::property::divisor_zero_condition(&divisor)?;
@@ -1025,6 +1045,64 @@ verify safe [depth: 3] {{
                     "an unproved candidate cannot justify an invalid call"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn unreachable_record_update_discharges_call_domains_by_induction() {
+        let source = "struct Payload { value: int, stamp: int }
+        enum Phase = Ready | Done;
+        entity Cell { data: Payload = Payload { value: 0, stamp: 1 }; phase: Phase = @Ready;
+            action tick() = { data' = data[stamp := 2]; }
+            action finish() when data.value != 0 = { phase' = @Done; }
+            action demand(v: int) requires v > 0 = {} }
+        system S(cells: Store<Cell>) {
+            command tick() = { choose c: Cell where true { c.tick(); } }
+            command finish() = { choose c: Cell where true { c.finish(); } }
+            command test() = { choose c: Cell where c.phase == @Done { c.demand(0); } }
+        }
+        verify check_it [depth: 3] { assume { store cells: Cell[1]; let s = S { cells: cells }; } assert always true; }";
+        // Keep one verifier context alive across two blocks. The candidate list
+        // learned for S is identical in T, but T has an additional writer.
+        let second = source[source.find("system S").unwrap()..]
+            .replace("system S", "system T")
+            .replace("let s = S", "let s = T")
+            .replace("verify check_it", "verify reachable")
+            .replace(
+                "command finish()",
+                "command mutate() = { choose c: Cell where true { c.mutate(); } } command finish()",
+            );
+        let combined = format!("{source} {second}").replace(
+            "action finish()",
+            "action mutate() = { data' = data[value := 1]; } action finish()",
+        );
+        let ir = crate::verify::tests::lower_source_file("covered.ab", &combined);
+        for backend in [
+            crate::verify::SolverFamily::Z3,
+            crate::verify::SolverFamily::Cvc5,
+        ] {
+            let prior = crate::verify::solver::active_solver_family();
+            crate::verify::set_active_solver_family(backend).unwrap();
+            {
+                let vctx = crate::verify::context::VerifyContext::from_ir(&ir);
+                let system = |i: usize| {
+                    TransitionSystemSpec::for_verify(&ir, &vctx, &ir.verifies[i], &vctx.defs)
+                        .unwrap()
+                };
+                assert_eq!(
+                    check_system(&system(0), &VerifyConfig::default()),
+                    Ok(Scope::Unbounded)
+                );
+                assert!(vctx.invariant_candidates.borrow().is_some());
+                assert_eq!(
+                    invariants::defaults(&system(0)),
+                    invariants::defaults(&system(1))
+                );
+                assert!(check_system(&system(1), &VerifyConfig::default())
+                    .unwrap_err()
+                    .contains("demand"));
+            }
+            crate::verify::set_active_solver_family(prior).unwrap();
         }
     }
 }

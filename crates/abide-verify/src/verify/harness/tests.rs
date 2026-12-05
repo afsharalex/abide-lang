@@ -86,6 +86,7 @@ fn make_order_entity() -> IREntity {
 
 fn make_vctx() -> VerifyContext {
     let mut vctx = VerifyContext {
+        invariant_candidates: Default::default(),
         variants: super::super::context::VariantMap::new(),
         enum_ranges: HashMap::new(),
         entities: HashMap::new(),
@@ -1674,6 +1675,7 @@ fn make_account_entity() -> IREntity {
 
 fn make_account_vctx() -> VerifyContext {
     VerifyContext {
+        invariant_candidates: Default::default(),
         variants: super::super::context::VariantMap::new(),
         enum_ranges: HashMap::new(),
         entities: HashMap::new(),

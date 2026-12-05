@@ -5955,6 +5955,9 @@ fn check_verify_block(
         return result;
     }
 
+    if !needs_map_check {
+        call_domains::invariants::strengthen(&safety, config, &encoding, &solver);
+    }
     let property_result = if needs_map_check {
         // Check the source assertions before expansion or simplification can
         // erase a strict argument. Presence is proved against this prefix,
