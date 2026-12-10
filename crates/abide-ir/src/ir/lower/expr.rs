@@ -322,6 +322,15 @@ fn lower_binop_expr(
 }
 
 fn resolved_binop_name(op: E::BinOp, left_ty: E::Ty, right_ty: E::Ty) -> String {
+    if op == E::BinOp::Diamond {
+        // `<>` is concatenation on sequences and right-biased merge on maps:
+        // the operations `Seq::concat` and `Map::merge` lower to.
+        match (peel_collection_ty(&left_ty), peel_collection_ty(&right_ty)) {
+            (E::Ty::Seq(_), E::Ty::Seq(_)) => return "OpSeqConcat".to_owned(),
+            (E::Ty::Map(_, _), E::Ty::Map(_, _)) => return "OpMapMerge".to_owned(),
+            _ => {}
+        }
+    }
     match (op, left_ty, right_ty) {
         (E::BinOp::Mul, E::Ty::Set(_), E::Ty::Set(_))
         | (E::BinOp::Mul, E::Ty::Relation(_), E::Ty::Relation(_)) => "OpSetIntersect".to_owned(),
@@ -1319,5 +1328,32 @@ mod tests {
             peel_collection_ty(&scalar),
             E::Ty::Builtin(E::BuiltinTy::String)
         ));
+    }
+
+    /// `<>` is concatenation on sequences and right-biased merge on maps, so
+    /// it lowers to the same operations as `Seq::concat` and `Map::merge`.
+    /// On sets it stays the union operator.
+    #[test]
+    fn diamond_resolves_to_the_named_collection_operation() {
+        let int = || E::Ty::Builtin(E::BuiltinTy::Int);
+        let seq = E::Ty::Seq(Box::new(int()));
+        let map = E::Ty::Map(Box::new(int()), Box::new(int()));
+        let set = E::Ty::Set(Box::new(int()));
+        let name = |ty: &E::Ty| resolved_binop_name(E::BinOp::Diamond, ty.clone(), ty.clone());
+
+        assert_eq!(name(&seq), "OpSeqConcat");
+        assert_eq!(name(&map), "OpMapMerge");
+        assert_eq!(name(&set), "OpDiamond");
+        // Aliases and wrappers of a collection resolve like the collection.
+        let bytes = E::Ty::Alias("Bytes".to_owned(), Box::new(seq));
+        assert_eq!(name(&bytes), "OpSeqConcat");
+        let table = E::Ty::Newtype("Table".to_owned(), Box::new(map));
+        assert_eq!(name(&table), "OpMapMerge");
+        // Other operators on sequences are not redirected.
+        let seq = E::Ty::Seq(Box::new(int()));
+        assert_eq!(
+            resolved_binop_name(E::BinOp::Eq, seq.clone(), seq),
+            format!("{:?}", lower_binop(E::BinOp::Eq))
+        );
     }
 }

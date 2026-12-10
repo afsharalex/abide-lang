@@ -1776,6 +1776,16 @@ pub(super) fn check_lemma_block(
     // both cases without conflating them with the theorem-path
     // past-time message (which is about induction unsoundness, not
     // pure-expression encoding).
+    // Claims that call a proved recursive function cannot be expanded by
+    // definition. They are proved through the function-contract route below.
+    let calls_recursive = lemma.body.iter().any(|body_expr| {
+        let called = defenv::free_vars(&expand_through_defs(body_expr, defs));
+        defs.recursive_functions
+            .borrow()
+            .keys()
+            .any(|name| called.contains(name))
+    });
+
     for body_expr in &lemma.body {
         let expanded = expand_through_defs(body_expr, defs);
         if contains_temporal(&expanded) {
@@ -1791,6 +1801,9 @@ pub(super) fn check_lemma_block(
                 file: lemma.file.clone(),
             };
         }
+        if calls_recursive {
+            continue;
+        }
         if let Some(kind) = find_unsupported_scene_expr(&strip_assert_assume(&expanded)) {
             return VerificationResult::Unprovable {
                 assumptions: Vec::new(),
@@ -1800,6 +1813,66 @@ pub(super) fn check_lemma_block(
                 file: lemma.file.clone(),
             };
         }
+    }
+
+    if calls_recursive {
+        let claims = lemma
+            .body
+            .iter()
+            .map(|body_expr| strip_assert_assume(&expand_through_defs(body_expr, defs)))
+            .collect();
+        let outcome = super::fn_verify::verify_claims_as_contract(
+            &lemma.name,
+            claims,
+            lemma.span,
+            lemma.file.clone(),
+            vctx,
+            defs,
+            config,
+        );
+        let elapsed = elapsed_ms(&start);
+        return match outcome {
+            Ok(()) => VerificationResult::Proved {
+                name: lemma.name.clone(),
+                method: "lemma (recursive function contracts)".to_owned(),
+                time_ms: elapsed,
+                assumptions: super::build_assumptions(&lemma.assumption_set, &[]),
+                span: lemma.span,
+                file: lemma.file.clone(),
+            },
+            Err(super::fn_verify::FnContractError::Counterexample(_)) => {
+                let (evidence, evidence_extraction_error) = match super::countermodel_evidence(
+                    Countermodel::new()
+                        .backend(match super::solver::active_solver_family() {
+                            super::solver::SolverFamily::Z3 => "z3",
+                            super::solver::SolverFamily::Cvc5 => "cvc5",
+                        })
+                        .summary("satisfying model for negated lemma body"),
+                ) {
+                    Ok(evidence) => (Some(evidence), None),
+                    Err(err) => (None, Some(err)),
+                };
+                VerificationResult::Counterexample {
+                    name: lemma.name.clone(),
+                    evidence,
+                    replay: None,
+                    evidence_extraction_error,
+                    assumptions: super::build_assumptions(&lemma.assumption_set, &[]),
+                    span: lemma.span,
+                    file: lemma.file.clone(),
+                }
+            }
+            Err(error) => {
+                let (hint, obligation_span) = error.into_message_and_span();
+                VerificationResult::Unprovable {
+                    assumptions: Vec::new(),
+                    name: lemma.name.clone(),
+                    hint,
+                    span: obligation_span.or(lemma.span),
+                    file: lemma.file.clone(),
+                }
+            }
+        };
     }
 
     // Encode each body expression and conjoin

@@ -532,7 +532,7 @@ impl FnContractError {
         }
     }
 
-    fn into_message_and_span(self) -> (String, Option<crate::span::Span>) {
+    pub(super) fn into_message_and_span(self) -> (String, Option<crate::span::Span>) {
         match self {
             Self::EncodingError(message) => (message, None),
             Self::SpannedEncodingError { message, span } => (message, span),
@@ -563,6 +563,65 @@ pub(super) fn verify_single_fn_contract(
     vctx: &VerifyContext,
     defs: &defenv::DefEnv,
 ) -> Result<(), FnContractError> {
+    let entry = defs.get(&func.name).ok_or_else(|| {
+        FnContractError::EncodingError(format!("function '{}' not found in DefEnv", func.name))
+    })?;
+    verify_contract_of(func, &entry.params, &entry.body, vctx, defs)
+}
+
+/// Prove claims that call proved recursive functions.
+///
+/// The claims are checked as the postconditions of a function with no
+/// parameters whose body is `true`. They therefore get what a function
+/// contract gets: each call's precondition is an obligation, the callee's
+/// proved contract is available, and its definition is unfolded on demand.
+pub(super) fn verify_claims_as_contract(
+    name: &str,
+    claims: Vec<IRExpr>,
+    span: Option<crate::span::Span>,
+    file: Option<String>,
+    vctx: &VerifyContext,
+    defs: &defenv::DefEnv,
+    config: &VerifyConfig,
+) -> Result<(), FnContractError> {
+    let body = IRExpr::Lit {
+        ty: crate::ir::types::IRType::Bool,
+        value: crate::ir::types::LitVal::Bool { value: true },
+        span,
+    };
+    let claim = crate::ir::types::IRFunction {
+        is_atomic_computation: false,
+        name: name.to_owned(),
+        ty: crate::ir::types::IRType::Bool,
+        body: body.clone(),
+        prop_target: None,
+        requires: Vec::new(),
+        ensures: claims,
+        decreases: None,
+        span,
+        file,
+    };
+    clear_lambda_axioms();
+    take_recursive_call_constraints();
+    FN_TYPE_DOMAINS.with(|domains| domains.borrow_mut().clear());
+    set_fn_solver_timeout_ms(fn_solver_timeout_ms(config, None));
+    panic::catch_unwind(AssertUnwindSafe(|| {
+        verify_contract_of(&claim, &[], &body, vctx, defs)
+    }))
+    .unwrap_or_else(|payload| {
+        Err(FnContractError::EncodingError(
+            super::internal_verifier_hint("proving lemma", &super::panic_message(payload)),
+        ))
+    })
+}
+
+fn verify_contract_of(
+    func: &crate::ir::types::IRFunction,
+    params: &[(String, crate::ir::types::IRType)],
+    body: &IRExpr,
+    vctx: &VerifyContext,
+    defs: &defenv::DefEnv,
+) -> Result<(), FnContractError> {
     let solver = new_timed_solver();
 
     // Clear lambda axioms from any prior verification target
@@ -573,14 +632,6 @@ pub(super) fn verify_single_fn_contract(
     super::recursive::clear_pending_unfolds();
     PARTIAL_LOOP_REACH.with(|guards| guards.borrow_mut().clear());
     SELF_CALL_REACH.with(|guards| guards.borrow_mut().clear());
-
-    // Uncurry the function to get params and body
-    let entry = defs.get(&func.name).ok_or_else(|| {
-        FnContractError::EncodingError(format!("function '{}' not found in DefEnv", func.name))
-    })?;
-
-    let params = &entry.params;
-    let body = &entry.body;
 
     // Create Z3 variables for each parameter (using vctx for ADT-encoded enums)
     let mut env: HashMap<String, SmtValue> = HashMap::new();
@@ -2805,6 +2856,47 @@ fn bad(): int ensures result < 0 { countup(2) }",
             &mut |r| results.push(r),
         );
         results
+    }
+
+    fn lemma_results(source: &str) -> Vec<(String, String)> {
+        let ir = super::super::tests::lower_source_file("lemmas.ab", source);
+        super::super::verify_all(&ir, &VerifyConfig::default())
+            .iter()
+            .map(|result| {
+                let kind = match result {
+                    VerificationResult::Proved { .. } => "proved".to_owned(),
+                    VerificationResult::Counterexample { .. } => "counterexample".to_owned(),
+                    VerificationResult::Unprovable { hint, .. } => format!("unprovable: {hint}"),
+                    other => format!("{other:?}"),
+                };
+                (result.name().to_owned(), kind)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn lemma_bodies_use_proved_recursive_functions() {
+        let results = lemma_results(
+            "fn sumto(n: int): int requires n >= 0 ensures result >= 0 decreases n
+{ if n == 0 { 0 } else { n + sumto(n - 1) } }
+lemma from_the_contract { sumto(3) >= 0; }
+lemma by_unfolding { sumto(2) == 3; }
+lemma wrong_value { sumto(2) == 4; }
+lemma outside_the_domain { sumto(0 - 1) >= 0; }",
+        );
+        let kind = |name: &str| {
+            results.iter().find(|(found, _)| found == name).map_or_else(
+                || panic!("no result for {name}: {results:?}"),
+                |(_, k)| k.clone(),
+            )
+        };
+        assert_eq!(kind("from_the_contract"), "proved");
+        assert_eq!(kind("by_unfolding"), "proved");
+        assert_eq!(kind("wrong_value"), "counterexample");
+        assert!(
+            kind("outside_the_domain").contains(crate::messages::FN_CALL_PRECONDITION_FAILED),
+            "{results:?}"
+        );
     }
 
     #[test]

@@ -550,6 +550,19 @@ also verify their transitive prerequisites.
 The obligation inventory includes termination-only recursive prerequisites even
 when they have no `ensures` clause.
 
+A lemma body may call a recursive function whose contract was proved in the
+same run. Such a lemma is checked like a function contract: each call's
+`requires` is an obligation, the callee's contract is available, and its
+definition is unfolded as needed. The
+[lemma call regressions](../crates/abide/tests/lemma_recursive_calls.rs) cover
+proofs from the contract and by unfolding, refuted claims, and a call outside
+the callee's precondition, on both solvers.
+
+On sequences `a <> b` is `Seq::concat(a, b)`, and on maps it is the
+right-biased `Map::merge(a, b)`; on sets it is union. The
+[diamond regressions](../crates/abide/tests/diamond_operator.rs) check these in
+lemmas and function bodies on both solvers.
+
 Inside function-contract proofs, a call to a non-recursive function with a loop
 first tries exact execution of the actual body; literal arguments, such as a
 sequence literal, stay available for this. If a loop remains undetermined, the

@@ -2206,6 +2206,31 @@
       "binary": "abide-verify",
       "name": "verify::smt::tests::a_sequence_field_holds_values_of_the_datatype",
       "purpose": "A sequence field of a recursive enum holds values of the datatype"
+    },
+    {
+      "binary": "abide::diamond_operator",
+      "name": "diamond_concatenates_sequences_and_merges_maps_in_lemmas",
+      "purpose": "<> is concatenation and right-biased merge in lemmas, with false controls refuted"
+    },
+    {
+      "binary": "abide::diamond_operator",
+      "name": "diamond_concatenates_sequences_and_merges_maps_in_function_bodies",
+      "purpose": "<> matches Seq::concat and Map::merge in function bodies"
+    },
+    {
+      "binary": "abide-ir",
+      "name": "ir::lower::expr::tests::diamond_resolves_to_the_named_collection_operation",
+      "purpose": "<> lowers to the named collection operation by operand type"
+    },
+    {
+      "binary": "abide::lemma_recursive_calls",
+      "name": "lemmas_call_proved_recursive_functions",
+      "purpose": "Lemmas calling proved recursive functions are proved, refuted or stopped at a precondition"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::fn_verify::fn_contract_residual_mutation_tests::lemma_bodies_use_proved_recursive_functions",
+      "purpose": "Lemma bodies use proved recursive functions through the contract route"
     }
   ]
 }
