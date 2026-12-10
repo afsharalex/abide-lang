@@ -2959,6 +2959,118 @@ fn wrap_changes(e: Expr): Expr ensures result == e { @Neg { inner: e } }",
         assert_eq!(outcome("wrap_changes"), "failed");
     }
 
+    #[test]
+    fn nested_refinement_domains_are_entry_assumptions_for_collections() {
+        // The declared domain of each parameter is a precondition that reads
+        // elements under their membership or bounds guard, on the same value
+        // sorts as the body.
+        let results = contract_results(
+            "type Byte = int { $ >= 0 and $ <= 255 };
+fn value(m: Map<int, Byte>, k: int): int
+  requires k in m
+  ensures result >= 0 and result <= 255
+{ m[k] }
+fn value_too_tight(m: Map<int, Byte>, k: int): int
+  requires k in m
+  ensures result < 255
+{ m[k] }
+fn first(bs: Seq<Byte>): int
+  requires #bs > 0
+  ensures result >= 0 and result <= 255
+{ bs[0] }
+fn first_too_tight(bs: Seq<Byte>): int
+  requires #bs > 0
+  ensures result > 0
+{ bs[0] }",
+        );
+        let outcome = |wanted: &str| {
+            results
+                .iter()
+                .find_map(|result| match result {
+                    VerificationResult::FnContractProved { name, .. } if name == wanted => {
+                        Some("proved")
+                    }
+                    VerificationResult::FnContractFailed { name, .. } if name == wanted => {
+                        Some("failed")
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("no contract verdict for {wanted}: {results:?}"))
+        };
+        assert_eq!(outcome("value"), "proved");
+        assert_eq!(outcome("first"), "proved");
+        assert_eq!(outcome("value_too_tight"), "failed");
+        assert_eq!(outcome("first_too_tight"), "failed");
+    }
+
+    #[test]
+    fn constructor_obligations_cover_declared_refinements_not_enum_encodings() {
+        // `cells` has no refinement. The finite range of the integer-encoded
+        // `Phase` is a property of the encoding, not a user obligation, so a
+        // value returned by a recursive function may be stored without proof.
+        let results = contract_results(
+            "enum Phase = Fresh | Held;
+struct Cell { phase: Phase, qty: int }
+struct Ledger { stock: int, cells: Seq<Cell> }
+fn copy(cs: Seq<Cell>): Seq<Cell>
+  ensures #result == #cs
+  decreases #cs
+{ if #cs == 0 { cs } else { Seq::concat(Seq(cs[0]), copy(Seq::tail(cs))) } }
+fn rebuild(s: Ledger): Ledger
+  ensures #result.cells == #s.cells
+{ Ledger { stock: s.stock, cells: copy(s.cells) } }",
+        );
+        assert!(
+            results.iter().any(|result| matches!(result,
+                VerificationResult::FnContractProved { name, .. } if name == "rebuild")),
+            "{results:?}"
+        );
+    }
+
+    #[test]
+    fn constructor_fields_must_be_proved_inside_their_declared_domain() {
+        let results = contract_results(
+            "type Byte = int { $ >= 0 and $ <= 255 };
+struct Pixel { r: Byte, g: Byte }
+struct Row { cells: Seq<Byte> }
+enum Packet = Data { len: Byte } | Ack;
+fn in_range(n: Byte): int ensures result == n { Pixel { r: n, g: 255 }.r }
+fn guarded(n: int): int ensures result >= 0
+{ if n >= 0 and n <= 255 { Pixel { r: n, g: 0 }.r } else { 0 } }
+fn over(): int ensures result == 256 { Pixel { r: 256, g: 0 }.r }
+fn unguarded(n: int): int ensures result == n { Pixel { r: n, g: 0 }.r }
+fn cells_ok(): int ensures result == 2 { #Row { cells: Seq(0, 255) }.cells }
+fn cells_over(): int ensures result == 2 { #Row { cells: Seq(0, 256) }.cells }
+fn payload_ok(n: Byte): int ensures result == 0
+{ match @Data { len: n } { Data { len: k } => 0  _ => 0 } }
+fn payload_over(n: int): int ensures result == 0
+{ match @Data { len: n } { Data { len: k } => 0  _ => 0 } }",
+        );
+        let outcome = |wanted: &str| {
+            results
+                .iter()
+                .find_map(|result| match result {
+                    VerificationResult::FnContractProved { name, .. } if name == wanted => {
+                        Some("proved".to_owned())
+                    }
+                    VerificationResult::Unprovable { name, hint, .. }
+                        if name == &format!("fn_{wanted}") =>
+                    {
+                        Some(hint.clone())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("no verdict for {wanted}: {results:?}"))
+        };
+        for name in ["in_range", "guarded", "cells_ok", "payload_ok"] {
+            assert_eq!(outcome(name), "proved", "{name}");
+        }
+        assert!(outcome("over").contains("field `r` of `Pixel`"));
+        assert!(outcome("unguarded").contains("field `r` of `Pixel`"));
+        assert!(outcome("cells_over").contains("field `cells` of `Row`"));
+        assert!(outcome("payload_over").contains("field `len` of `Packet`"));
+    }
+
     const COUNTING_CALLEE: &str = r"fn count_positive(q: Seq<int>): int
   ensures result >= 0 and result <= #q
 { var n = 0; var i = 0;

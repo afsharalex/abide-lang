@@ -633,6 +633,8 @@ pub struct VerifyContext {
     /// Z3 algebraic datatypes for enums with constructor fields.
     /// Maps enum name → `DatatypeSort` (sort + variant constructors/testers/accessors).
     pub adt_sorts: HashMap<String, Rc<DatatypeSort>>,
+    /// Enum name → declared type, for the declared types of constructor fields.
+    pub enum_types: HashMap<String, IRType>,
     /// command parameter metadata for `saw` encoding.
     /// Maps `(system_name, command_name)` → parameter list.
     /// Populated from declared commands, with executable action clauses as a
@@ -684,8 +686,14 @@ impl VerifyContext {
             }
         }
         smt::set_enum_definitions(definitions);
+        let mut enum_types_by_name = HashMap::new();
         for ty in enum_types {
             register_enum_type(ty, &mut variants, &mut enum_ranges, &mut adt_sorts)?;
+            if let IRType::Enum { name, .. } = ty {
+                enum_types_by_name
+                    .entry(name.clone())
+                    .or_insert_with(|| ty.clone());
+            }
         }
 
         // Register all entities
@@ -754,6 +762,7 @@ impl VerifyContext {
             enum_ranges,
             entities,
             adt_sorts,
+            enum_types: enum_types_by_name,
             command_params,
             extern_systems: ir
                 .systems

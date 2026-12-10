@@ -338,7 +338,14 @@ pub fn domain_constraints(
                 for field in &entity.fields {
                     for step in 0..=pool.bound {
                         if let Some(value) = pool.field_at(&entity.name, slot, &field.name, step) {
-                            append_enum_domains(vctx, &field.ty, value, &mut constraints, false)?;
+                            append_enum_domains(
+                                vctx,
+                                &field.ty,
+                                value,
+                                &mut constraints,
+                                false,
+                                None,
+                            )?;
                         }
                     }
                 }
@@ -369,8 +376,25 @@ pub(super) fn append_value_enum_domains(
     value: &SmtValue,
     constraints: &mut Vec<Bool>,
 ) -> Result<(), String> {
-    append_enum_domains(vctx, ty, value, constraints, true)?;
+    append_enum_domains(vctx, ty, value, constraints, true, None)?;
     Ok(())
+}
+
+/// Encodes a refinement predicate for a value standing in for `$`.
+pub(super) type RefinementEncoder<'a> = &'a dyn Fn(&IRExpr, &SmtValue) -> Result<Bool, String>;
+
+/// The declared refinements of `value`: every refinement predicate of its
+/// type, including those nested in records, tuples, enum payloads and
+/// collections. The finite ranges of integer-encoded enums are a property of
+/// the encoding, not a declared restriction, and are not included.
+pub(super) fn append_declared_refinements(
+    vctx: &VerifyContext,
+    ty: &IRType,
+    value: &SmtValue,
+    constraints: &mut Vec<Bool>,
+    refine: RefinementEncoder<'_>,
+) -> Result<(), String> {
+    append_enum_domains(vctx, ty, value, constraints, true, Some(refine))
 }
 
 // Keep the state encoder's established product-domain fragment. Whole-value
@@ -382,14 +406,19 @@ fn append_enum_domains(
     value: &SmtValue,
     constraints: &mut Vec<Bool>,
     collections: bool,
+    refine: Option<RefinementEncoder<'_>>,
 ) -> Result<(), String> {
     match ty {
         IRType::Enum { name, .. } => {
             if let (Some(&(min_id, max_id)), SmtValue::Int(var)) =
                 (vctx.enum_ranges.get(name), value)
             {
-                constraints.push(smt::int_ge(var, &smt::int_lit(min_id)));
-                constraints.push(smt::int_le(var, &smt::int_lit(max_id)));
+                // With a refinement encoder the caller asks for declared
+                // refinements only; the encoding range is not one of them.
+                if refine.is_none() {
+                    constraints.push(smt::int_ge(var, &smt::int_lit(min_id)));
+                    constraints.push(smt::int_le(var, &smt::int_lit(max_id)));
+                }
             } else if let Some(sort) = vctx.adt_sorts.get(name).filter(|_| collections) {
                 let IRType::Enum { variants, .. } = ty else {
                     unreachable!()
@@ -407,6 +436,7 @@ fn append_enum_domains(
                             &projected,
                             &mut payload_domains,
                             collections,
+                            refine,
                         )?;
                     }
                     if !payload_domains.is_empty() {
@@ -427,8 +457,8 @@ fn append_enum_domains(
             let key_value = smt::dynamic_to_typed_value(index.clone(), key);
             let selected = smt::map_lookup(value, &key_value, value_ty)?;
             let mut domains = Vec::new();
-            append_enum_domains(vctx, key, &key_value, &mut domains, collections)?;
-            append_enum_domains(vctx, value_ty, &selected, &mut domains, collections)?;
+            append_enum_domains(vctx, key, &key_value, &mut domains, collections, refine)?;
+            append_enum_domains(vctx, value_ty, &selected, &mut domains, collections, refine)?;
             if !domains.is_empty() {
                 let present = smt::map_has(value, &key_value, value_ty)?
                     .to_bool()
@@ -444,7 +474,14 @@ fn append_enum_domains(
             let member = smt::dynamic_fresh("enum_set_member", &smt::ir_type_to_sort(element)?);
             let member_value = smt::dynamic_to_typed_value(member.clone(), element);
             let mut domains = Vec::new();
-            append_enum_domains(vctx, element, &member_value, &mut domains, collections)?;
+            append_enum_domains(
+                vctx,
+                element,
+                &member_value,
+                &mut domains,
+                collections,
+                refine,
+            )?;
             if !domains.is_empty() {
                 let selected = value.as_array().expect("typed set array").select(&member);
                 let present = smt::dynamic_as_bool(&selected).expect("boolean set membership");
@@ -460,7 +497,14 @@ fn append_enum_domains(
             let index_value = smt::dynamic_to_typed_value(index.clone(), &IRType::Int);
             let projected = smt::seq_index(value, &index_value, element)?;
             let mut element_domains = Vec::new();
-            append_enum_domains(vctx, element, &projected, &mut element_domains, collections)?;
+            append_enum_domains(
+                vctx,
+                element,
+                &projected,
+                &mut element_domains,
+                collections,
+                refine,
+            )?;
             if !element_domains.is_empty() {
                 let length = smt::seq_length(value, element).expect("sequence length");
                 let index_int = index_value.as_int().expect("integer sequence index");
@@ -478,7 +522,14 @@ fn append_enum_domains(
         IRType::Record { fields, .. } => {
             for field in fields {
                 let projected = smt::record_field(value, ty, &field.name)?;
-                append_enum_domains(vctx, &field.ty, &projected, constraints, collections)?;
+                append_enum_domains(
+                    vctx,
+                    &field.ty,
+                    &projected,
+                    constraints,
+                    collections,
+                    refine,
+                )?;
             }
         }
         IRType::Tuple { elements } => {
@@ -491,11 +542,14 @@ fn append_enum_domains(
                     ),
                     element,
                 );
-                append_enum_domains(vctx, element, &projected, constraints, collections)?;
+                append_enum_domains(vctx, element, &projected, constraints, collections, refine)?;
             }
         }
-        IRType::Refinement { base, .. } => {
-            append_enum_domains(vctx, base, value, constraints, collections)?
+        IRType::Refinement { base, predicate } => {
+            append_enum_domains(vctx, base, value, constraints, collections, refine)?;
+            if let Some(refine) = refine {
+                constraints.push(refine(predicate, value)?);
+            }
         }
         _ => {}
     }

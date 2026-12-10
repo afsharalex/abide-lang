@@ -3,6 +3,7 @@
 //! Desugars, resolves primed variables, computes frame conditions,
 //! and produces a flat `IRProgram`.
 
+mod domains;
 mod expr;
 mod qualify;
 #[cfg(test)]
@@ -603,18 +604,26 @@ fn lower_fn(ef: &E::EFn, ctx: &LowerCtx<'_>) -> IRFunction {
             _ => (n.clone(), t.clone()),
         })
         .collect();
+    // Each parameter's full declared domain (direct refinements and those
+    // nested in records, payloads and collections) is a precondition: an
+    // assumption inside the body and an obligation at every call site.
+    let domains = domains::DomainCtx::new(ctx.variants);
     let refinement_requires: Vec<IRExpr> = ef
         .params
         .iter()
-        // abide-audit: allow-silent-fallback -- iterator intentionally projects supported variants and drops nonmatching shapes
+        // abide-audit: allow-silent-fallback -- parameters whose type places no restriction contribute no precondition
         .filter_map(|(name, ty)| {
-            if let E::Ty::Refinement(_, pred) = unwrap_alias(ty) {
-                Some(lower_expr(&subst_dollar_elab(name, pred), ctx))
-            } else {
-                None
-            }
+            let value = E::EExpr::Var(ty.clone(), name.clone(), None);
+            domains::domain_predicate(ty, &value, &domains).map(|domain| lower_expr(&domain, ctx))
         })
         .collect();
+    // The declared result domain is an obligation of this definition; callers
+    // rely on it only through the function's checked postcondition.
+    let result_domain = {
+        let value = E::EExpr::Var(ef.ret_ty.clone(), "result".to_owned(), None);
+        domains::domain_predicate(&ef.ret_ty, &value, &domains)
+            .map(|domain| lower_expr(&domain, ctx))
+    };
     let ret_ty = lower_ty(&ef.ret_ty, ctx);
     let fn_ty = stripped_params
         .iter()
@@ -623,19 +632,30 @@ fn lower_fn(ef: &E::EFn, ctx: &LowerCtx<'_>) -> IRFunction {
             param: Box::new(lower_ty(pt, ctx)),
             result: Box::new(acc),
         });
-    let body = stripped_params
+    // Stores into typed locals and parameters must stay in their domain.
+    let mut local_scope: domains::LocalScope = ef
+        .params
         .iter()
-        .rev()
-        .fold(lower_expr(&ef.body, ctx), |acc, (pn, pt)| IRExpr::Lam {
-            param: pn.clone(),
-            param_type: lower_ty(pt, ctx),
-            body: Box::new(acc),
-            span: ef.span,
-        });
-    let (mut requires, ensures, decreases) = lower_contracts(&ef.contracts, ctx);
+        .map(|(name, ty)| (name.clone(), Some(ty.clone())))
+        .collect();
+    let checked_body = domains::enforce_local_domains(&ef.body, &mut local_scope, &domains);
+    let body =
+        stripped_params
+            .iter()
+            .rev()
+            .fold(lower_expr(&checked_body, ctx), |acc, (pn, pt)| {
+                IRExpr::Lam {
+                    param: pn.clone(),
+                    param_type: lower_ty(pt, ctx),
+                    body: Box::new(acc),
+                    span: ef.span,
+                }
+            });
+    let (mut requires, mut ensures, decreases) = lower_contracts(&ef.contracts, ctx);
     // Prepend refinement-derived requires before explicit contracts
     let mut all_requires = refinement_requires;
     all_requires.append(&mut requires);
+    ensures.extend(result_domain);
     IRFunction {
         name: ef.name.clone(),
         ty: fn_ty,
@@ -821,7 +841,7 @@ fn lower_field(ef: &E::EField, ctx: &LowerCtx<'_>) -> IRField {
 fn lower_action(ea: &E::EAction, ctx: &LowerCtx<'_>) -> IRTransition {
     check_operation_capability(ea.body_kind, false, ea.span, ctx);
     // Extract refinement predicates from params and add to guard
-    let refinement_reqs = extract_param_refinements(&ea.params);
+    let refinement_reqs = extract_param_refinements(&ea.params, ctx);
     let mut all_requires: Vec<&E::EExpr> = refinement_reqs.iter().collect();
     all_requires.extend(ea.guards.iter());
     IRTransition {
@@ -874,25 +894,43 @@ fn lower_action(ea: &E::EAction, ctx: &LowerCtx<'_>) -> IRTransition {
     }
 }
 
-/// Extract refinement predicates from params, substituting $ with param name.
-fn extract_param_refinements(params: &[(String, E::Ty)]) -> Vec<E::EExpr> {
+/// The declared domain of each parameter, as a predicate over the parameter.
+fn extract_param_refinements(params: &[(String, E::Ty)], ctx: &LowerCtx<'_>) -> Vec<E::EExpr> {
+    let domains = domains::DomainCtx::new(ctx.variants);
     params
         .iter()
-        // abide-audit: allow-silent-fallback -- iterator intentionally projects supported variants and drops nonmatching shapes
+        // abide-audit: allow-silent-fallback -- parameters whose type places no restriction contribute no domain
         .filter_map(|(name, ty)| {
-            if let E::Ty::Refinement(_, pred) = unwrap_alias(ty) {
-                Some(subst_dollar_elab(name, pred))
-            } else {
-                None
-            }
+            let value = E::EExpr::Var(ty.clone(), name.clone(), None);
+            domains::domain_predicate(ty, &value, &domains)
         })
         .collect()
 }
 
-/// Substitute $ with a parameter name in an elaborated expression.
-fn subst_dollar_elab(name: &str, expr: &E::EExpr) -> E::EExpr {
+/// What the refinement placeholder `$` stands for.
+#[derive(Clone, Copy)]
+enum DollarTarget<'a> {
+    /// A named variable; the occurrence keeps its own type and span.
+    Name(&'a str),
+    /// An arbitrary value expression (an element, field or payload).
+    Value(&'a E::EExpr),
+}
+
+/// Substitute $ with a value expression. A plain variable keeps the
+/// established renaming form.
+fn subst_dollar_value(value: &E::EExpr, expr: &E::EExpr) -> E::EExpr {
+    match value {
+        E::EExpr::Var(_, name, _) => subst_dollar(DollarTarget::Name(name), expr),
+        _ => subst_dollar(DollarTarget::Value(value), expr),
+    }
+}
+
+fn subst_dollar(name: DollarTarget<'_>, expr: &E::EExpr) -> E::EExpr {
     match expr {
-        E::EExpr::Var(ty, n, sp) if n == "$" => E::EExpr::Var(ty.clone(), name.to_owned(), *sp),
+        E::EExpr::Var(ty, n, sp) if n == "$" => match name {
+            DollarTarget::Name(name) => E::EExpr::Var(ty.clone(), name.to_owned(), *sp),
+            DollarTarget::Value(value) => value.clone(),
+        },
         E::EExpr::Lit(_, _, _)
         | E::EExpr::Var(_, _, _)
         | E::EExpr::Qual(_, _, _, _)
@@ -900,42 +938,35 @@ fn subst_dollar_elab(name: &str, expr: &E::EExpr) -> E::EExpr {
         | E::EExpr::Todo(_) => expr.clone(),
         E::EExpr::Field(ty, inner, field, span) => E::EExpr::Field(
             ty.clone(),
-            Box::new(subst_dollar_elab(name, inner)),
+            Box::new(subst_dollar(name, inner)),
             field.clone(),
             *span,
         ),
         E::EExpr::Prime(ty, inner, span) => {
-            E::EExpr::Prime(ty.clone(), Box::new(subst_dollar_elab(name, inner)), *span)
+            E::EExpr::Prime(ty.clone(), Box::new(subst_dollar(name, inner)), *span)
         }
         E::EExpr::BinOp(ty, op, a, b, sp) => E::EExpr::BinOp(
             ty.clone(),
             *op,
-            Box::new(subst_dollar_elab(name, a)),
-            Box::new(subst_dollar_elab(name, b)),
+            Box::new(subst_dollar(name, a)),
+            Box::new(subst_dollar(name, b)),
             *sp,
         ),
-        E::EExpr::UnOp(ty, op, inner, span) => E::EExpr::UnOp(
-            ty.clone(),
-            *op,
-            Box::new(subst_dollar_elab(name, inner)),
-            *span,
-        ),
+        E::EExpr::UnOp(ty, op, inner, span) => {
+            E::EExpr::UnOp(ty.clone(), *op, Box::new(subst_dollar(name, inner)), *span)
+        }
         E::EExpr::Call(ty, func, args, span) => E::EExpr::Call(
             ty.clone(),
-            Box::new(subst_dollar_elab(name, func)),
-            args.iter()
-                .map(|arg| subst_dollar_elab(name, arg))
-                .collect(),
+            Box::new(subst_dollar(name, func)),
+            args.iter().map(|arg| subst_dollar(name, arg)).collect(),
             *span,
         ),
         E::EExpr::CallR(ty, func, args, refs, span) => E::EExpr::CallR(
             ty.clone(),
-            Box::new(subst_dollar_elab(name, func)),
-            args.iter()
-                .map(|arg| subst_dollar_elab(name, arg))
-                .collect(),
+            Box::new(subst_dollar(name, func)),
+            args.iter().map(|arg| subst_dollar(name, arg)).collect(),
             refs.iter()
-                .map(|reference| subst_dollar_elab(name, reference))
+                .map(|reference| subst_dollar(name, reference))
                 .collect(),
             *span,
         ),
@@ -947,65 +978,65 @@ fn subst_dollar_elab(name: &str, expr: &E::EExpr) -> E::EExpr {
             if var == "$" {
                 body.clone()
             } else {
-                Box::new(subst_dollar_elab(name, body))
+                Box::new(subst_dollar(name, body))
             },
             *span,
         ),
         E::EExpr::Always(ty, inner, span) => {
-            E::EExpr::Always(ty.clone(), Box::new(subst_dollar_elab(name, inner)), *span)
+            E::EExpr::Always(ty.clone(), Box::new(subst_dollar(name, inner)), *span)
         }
         E::EExpr::Eventually(ty, inner, span) => {
-            E::EExpr::Eventually(ty.clone(), Box::new(subst_dollar_elab(name, inner)), *span)
+            E::EExpr::Eventually(ty.clone(), Box::new(subst_dollar(name, inner)), *span)
         }
         E::EExpr::Until(ty, left, right, span) => E::EExpr::Until(
             ty.clone(),
-            Box::new(subst_dollar_elab(name, left)),
-            Box::new(subst_dollar_elab(name, right)),
+            Box::new(subst_dollar(name, left)),
+            Box::new(subst_dollar(name, right)),
             *span,
         ),
         E::EExpr::Historically(ty, inner, span) => {
-            E::EExpr::Historically(ty.clone(), Box::new(subst_dollar_elab(name, inner)), *span)
+            E::EExpr::Historically(ty.clone(), Box::new(subst_dollar(name, inner)), *span)
         }
         E::EExpr::Once(ty, inner, span) => {
-            E::EExpr::Once(ty.clone(), Box::new(subst_dollar_elab(name, inner)), *span)
+            E::EExpr::Once(ty.clone(), Box::new(subst_dollar(name, inner)), *span)
         }
         E::EExpr::Previously(ty, inner, span) => {
-            E::EExpr::Previously(ty.clone(), Box::new(subst_dollar_elab(name, inner)), *span)
+            E::EExpr::Previously(ty.clone(), Box::new(subst_dollar(name, inner)), *span)
         }
         E::EExpr::Since(ty, left, right, span) => E::EExpr::Since(
             ty.clone(),
-            Box::new(subst_dollar_elab(name, left)),
-            Box::new(subst_dollar_elab(name, right)),
+            Box::new(subst_dollar(name, left)),
+            Box::new(subst_dollar(name, right)),
             *span,
         ),
         E::EExpr::Assert(ty, inner, span) => {
-            E::EExpr::Assert(ty.clone(), Box::new(subst_dollar_elab(name, inner)), *span)
+            E::EExpr::Assert(ty.clone(), Box::new(subst_dollar(name, inner)), *span)
         }
         E::EExpr::Assume(ty, inner, span) => {
-            E::EExpr::Assume(ty.clone(), Box::new(subst_dollar_elab(name, inner)), *span)
+            E::EExpr::Assume(ty.clone(), Box::new(subst_dollar(name, inner)), *span)
         }
         E::EExpr::Assign(ty, left, right, span) => E::EExpr::Assign(
             ty.clone(),
-            Box::new(subst_dollar_elab(name, left)),
-            Box::new(subst_dollar_elab(name, right)),
+            Box::new(subst_dollar(name, left)),
+            Box::new(subst_dollar(name, right)),
             *span,
         ),
         E::EExpr::NamedPair(ty, pair_name, inner, span) => E::EExpr::NamedPair(
             ty.clone(),
             pair_name.clone(),
-            Box::new(subst_dollar_elab(name, inner)),
+            Box::new(subst_dollar(name, inner)),
             *span,
         ),
         E::EExpr::Seq(ty, left, right, span) => E::EExpr::Seq(
             ty.clone(),
-            Box::new(subst_dollar_elab(name, left)),
-            Box::new(subst_dollar_elab(name, right)),
+            Box::new(subst_dollar(name, left)),
+            Box::new(subst_dollar(name, right)),
             *span,
         ),
         E::EExpr::SameStep(ty, left, right, span) => E::EExpr::SameStep(
             ty.clone(),
-            Box::new(subst_dollar_elab(name, left)),
-            Box::new(subst_dollar_elab(name, right)),
+            Box::new(subst_dollar(name, left)),
+            Box::new(subst_dollar(name, right)),
             *span,
         ),
         E::EExpr::Let(bindings, body, span) => {
@@ -1016,7 +1047,7 @@ fn subst_dollar_elab(name: &str, expr: &E::EExpr) -> E::EExpr {
                     let value = if shadowed {
                         value.clone()
                     } else {
-                        subst_dollar_elab(name, value)
+                        subst_dollar(name, value)
                     };
                     if binding_name == "$" {
                         shadowed = true;
@@ -1029,7 +1060,7 @@ fn subst_dollar_elab(name: &str, expr: &E::EExpr) -> E::EExpr {
                 if shadowed {
                     body.clone()
                 } else {
-                    Box::new(subst_dollar_elab(name, body))
+                    Box::new(subst_dollar(name, body))
                 },
                 *span,
             )
@@ -1040,39 +1071,40 @@ fn subst_dollar_elab(name: &str, expr: &E::EExpr) -> E::EExpr {
             if params.iter().any(|(param, _)| param == "$") {
                 body.clone()
             } else {
-                Box::new(subst_dollar_elab(name, body))
+                Box::new(subst_dollar(name, body))
             },
             *span,
         ),
-        E::EExpr::Unresolved(unresolved, span) if unresolved == "$" => {
-            E::EExpr::Unresolved(name.to_owned(), *span)
-        }
+        E::EExpr::Unresolved(unresolved, span) if unresolved == "$" => match name {
+            DollarTarget::Name(name) => E::EExpr::Unresolved(name.to_owned(), *span),
+            DollarTarget::Value(value) => value.clone(),
+        },
         E::EExpr::Unresolved(_, _) => expr.clone(),
         E::EExpr::TupleLit(ty, elements, span) => E::EExpr::TupleLit(
             ty.clone(),
             elements
                 .iter()
-                .map(|element| subst_dollar_elab(name, element))
+                .map(|element| subst_dollar(name, element))
                 .collect(),
             *span,
         ),
         E::EExpr::In(ty, left, right, span) => E::EExpr::In(
             ty.clone(),
-            Box::new(subst_dollar_elab(name, left)),
-            Box::new(subst_dollar_elab(name, right)),
+            Box::new(subst_dollar(name, left)),
+            Box::new(subst_dollar(name, right)),
             *span,
         ),
         E::EExpr::Card(ty, inner, span) => {
-            E::EExpr::Card(ty.clone(), Box::new(subst_dollar_elab(name, inner)), *span)
+            E::EExpr::Card(ty.clone(), Box::new(subst_dollar(name, inner)), *span)
         }
         E::EExpr::Pipe(ty, left, right, span) => E::EExpr::Pipe(
             ty.clone(),
-            Box::new(subst_dollar_elab(name, left)),
-            Box::new(subst_dollar_elab(name, right)),
+            Box::new(subst_dollar(name, left)),
+            Box::new(subst_dollar(name, right)),
             *span,
         ),
         E::EExpr::Match(scrutinee, arms, span) => E::EExpr::Match(
-            Box::new(subst_dollar_elab(name, scrutinee)),
+            Box::new(subst_dollar(name, scrutinee)),
             arms.iter()
                 .map(|(pattern, guard, body)| {
                     if pattern_binds_elab_var(pattern, "$") {
@@ -1080,8 +1112,8 @@ fn subst_dollar_elab(name: &str, expr: &E::EExpr) -> E::EExpr {
                     } else {
                         (
                             pattern.clone(),
-                            guard.as_ref().map(|guard| subst_dollar_elab(name, guard)),
-                            subst_dollar_elab(name, body),
+                            guard.as_ref().map(|guard| subst_dollar(name, guard)),
+                            subst_dollar(name, body),
                         )
                     }
                 })
@@ -1097,27 +1129,27 @@ fn subst_dollar_elab(name: &str, expr: &E::EExpr) -> E::EExpr {
             } else {
                 filter
                     .as_ref()
-                    .map(|filter| Box::new(subst_dollar_elab(name, filter)))
+                    .map(|filter| Box::new(subst_dollar(name, filter)))
             },
             *span,
         ),
         E::EExpr::MapUpdate(ty, map, key, value, span) => E::EExpr::MapUpdate(
             ty.clone(),
-            Box::new(subst_dollar_elab(name, map)),
-            Box::new(subst_dollar_elab(name, key)),
-            Box::new(subst_dollar_elab(name, value)),
+            Box::new(subst_dollar(name, map)),
+            Box::new(subst_dollar(name, key)),
+            Box::new(subst_dollar(name, value)),
             *span,
         ),
         E::EExpr::Index(ty, map, key, span) => E::EExpr::Index(
             ty.clone(),
-            Box::new(subst_dollar_elab(name, map)),
-            Box::new(subst_dollar_elab(name, key)),
+            Box::new(subst_dollar(name, map)),
+            Box::new(subst_dollar(name, key)),
             *span,
         ),
         E::EExpr::SetComp(ty, projection, binder, domain_ty, source, filter, span) => {
             let source = source
                 .as_ref()
-                .map(|source| Box::new(subst_dollar_elab(name, source)));
+                .map(|source| Box::new(subst_dollar(name, source)));
             let shadows_dollar = binder.binds("$");
             E::EExpr::SetComp(
                 ty.clone(),
@@ -1126,7 +1158,7 @@ fn subst_dollar_elab(name: &str, expr: &E::EExpr) -> E::EExpr {
                 } else {
                     projection
                         .as_ref()
-                        .map(|projection| Box::new(subst_dollar_elab(name, projection)))
+                        .map(|projection| Box::new(subst_dollar(name, projection)))
                 },
                 binder.clone(),
                 domain_ty.clone(),
@@ -1134,7 +1166,7 @@ fn subst_dollar_elab(name: &str, expr: &E::EExpr) -> E::EExpr {
                 Box::new(if shadows_dollar {
                     filter.as_ref().clone()
                 } else {
-                    subst_dollar_elab(name, filter)
+                    subst_dollar(name, filter)
                 }),
                 *span,
             )
@@ -1150,7 +1182,7 @@ fn subst_dollar_elab(name: &str, expr: &E::EExpr) -> E::EExpr {
                         binding
                             .source
                             .as_ref()
-                            .map(|source| Box::new(subst_dollar_elab(name, source)))
+                            .map(|source| Box::new(subst_dollar(name, source)))
                     };
                     if binding.var == "$" {
                         shadowed = true;
@@ -1167,13 +1199,13 @@ fn subst_dollar_elab(name: &str, expr: &E::EExpr) -> E::EExpr {
                 if shadowed {
                     projection.clone()
                 } else {
-                    Box::new(subst_dollar_elab(name, projection))
+                    Box::new(subst_dollar(name, projection))
                 },
                 bindings,
                 if shadowed {
                     filter.clone()
                 } else {
-                    Box::new(subst_dollar_elab(name, filter))
+                    Box::new(subst_dollar(name, filter))
                 },
                 *span,
             )
@@ -1182,7 +1214,7 @@ fn subst_dollar_elab(name: &str, expr: &E::EExpr) -> E::EExpr {
             ty.clone(),
             elements
                 .iter()
-                .map(|element| subst_dollar_elab(name, element))
+                .map(|element| subst_dollar(name, element))
                 .collect(),
             *span,
         ),
@@ -1190,7 +1222,7 @@ fn subst_dollar_elab(name: &str, expr: &E::EExpr) -> E::EExpr {
             ty.clone(),
             elements
                 .iter()
-                .map(|element| subst_dollar_elab(name, element))
+                .map(|element| subst_dollar(name, element))
                 .collect(),
             *span,
         ),
@@ -1198,7 +1230,7 @@ fn subst_dollar_elab(name: &str, expr: &E::EExpr) -> E::EExpr {
             ty.clone(),
             entries
                 .iter()
-                .map(|(key, value)| (subst_dollar_elab(name, key), subst_dollar_elab(name, value)))
+                .map(|(key, value)| (subst_dollar(name, key), subst_dollar(name, value)))
                 .collect(),
             *span,
         ),
@@ -1206,44 +1238,42 @@ fn subst_dollar_elab(name: &str, expr: &E::EExpr) -> E::EExpr {
             ty.clone(),
             qualifier.clone(),
             func.clone(),
-            args.iter()
-                .map(|arg| subst_dollar_elab(name, arg))
-                .collect(),
+            args.iter().map(|arg| subst_dollar(name, arg)).collect(),
             *span,
         ),
         E::EExpr::Block(expressions, span) => E::EExpr::Block(
             expressions
                 .iter()
-                .map(|expression| subst_dollar_elab(name, expression))
+                .map(|expression| subst_dollar(name, expression))
                 .collect(),
             *span,
         ),
         E::EExpr::VarDecl(var, ty, init, rest, span) => E::EExpr::VarDecl(
             var.clone(),
             ty.clone(),
-            Box::new(subst_dollar_elab(name, init)),
+            Box::new(subst_dollar(name, init)),
             if var == "$" {
                 rest.clone()
             } else {
-                Box::new(subst_dollar_elab(name, rest))
+                Box::new(subst_dollar(name, rest))
             },
             *span,
         ),
         E::EExpr::While(cond, contracts, body, span) => E::EExpr::While(
-            Box::new(subst_dollar_elab(name, cond)),
+            Box::new(subst_dollar(name, cond)),
             contracts
                 .iter()
                 .map(|contract| subst_dollar_elab_contract(name, contract))
                 .collect(),
-            Box::new(subst_dollar_elab(name, body)),
+            Box::new(subst_dollar(name, body)),
             *span,
         ),
         E::EExpr::IfElse(cond, then_body, else_body, span) => E::EExpr::IfElse(
-            Box::new(subst_dollar_elab(name, cond)),
-            Box::new(subst_dollar_elab(name, then_body)),
+            Box::new(subst_dollar(name, cond)),
+            Box::new(subst_dollar(name, then_body)),
             else_body
                 .as_ref()
-                .map(|else_body| Box::new(subst_dollar_elab(name, else_body))),
+                .map(|else_body| Box::new(subst_dollar(name, else_body))),
             *span,
         ),
         E::EExpr::Aggregate(ty, kind, var, domain_ty, body, in_filter, span) => {
@@ -1255,14 +1285,14 @@ fn subst_dollar_elab(name: &str, expr: &E::EExpr) -> E::EExpr {
                 if var == "$" {
                     body.clone()
                 } else {
-                    Box::new(subst_dollar_elab(name, body))
+                    Box::new(subst_dollar(name, body))
                 },
                 if var == "$" {
                     in_filter.clone()
                 } else {
                     in_filter
                         .as_ref()
-                        .map(|in_filter| Box::new(subst_dollar_elab(name, in_filter)))
+                        .map(|in_filter| Box::new(subst_dollar(name, in_filter)))
                 },
                 *span,
             )
@@ -1272,10 +1302,7 @@ fn subst_dollar_elab(name: &str, expr: &E::EExpr) -> E::EExpr {
             system.clone(),
             event.clone(),
             args.iter()
-                .map(|arg| {
-                    arg.as_ref()
-                        .map(|arg| Box::new(subst_dollar_elab(name, arg)))
-                })
+                .map(|arg| arg.as_ref().map(|arg| Box::new(subst_dollar(name, arg))))
                 .collect(),
             *span,
         ),
@@ -1285,7 +1312,7 @@ fn subst_dollar_elab(name: &str, expr: &E::EExpr) -> E::EExpr {
             ctor.clone(),
             fields
                 .iter()
-                .map(|(field, value)| (field.clone(), subst_dollar_elab(name, value)))
+                .map(|(field, value)| (field.clone(), subst_dollar(name, value)))
                 .collect(),
             *span,
         ),
@@ -1294,22 +1321,22 @@ fn subst_dollar_elab(name: &str, expr: &E::EExpr) -> E::EExpr {
             struct_name.clone(),
             fields
                 .iter()
-                .map(|(field, value)| (field.clone(), subst_dollar_elab(name, value)))
+                .map(|(field, value)| (field.clone(), subst_dollar(name, value)))
                 .collect(),
             *span,
         ),
     }
 }
 
-fn subst_dollar_elab_contract(name: &str, contract: &E::EContract) -> E::EContract {
+fn subst_dollar_elab_contract(name: DollarTarget<'_>, contract: &E::EContract) -> E::EContract {
     match contract {
-        E::EContract::Requires(expr) => E::EContract::Requires(subst_dollar_elab(name, expr)),
-        E::EContract::Ensures(expr) => E::EContract::Ensures(subst_dollar_elab(name, expr)),
-        E::EContract::Invariant(expr) => E::EContract::Invariant(subst_dollar_elab(name, expr)),
+        E::EContract::Requires(expr) => E::EContract::Requires(subst_dollar(name, expr)),
+        E::EContract::Ensures(expr) => E::EContract::Ensures(subst_dollar(name, expr)),
+        E::EContract::Invariant(expr) => E::EContract::Invariant(subst_dollar(name, expr)),
         E::EContract::Decreases { measures, star } => E::EContract::Decreases {
             measures: measures
                 .iter()
-                .map(|measure| subst_dollar_elab(name, measure))
+                .map(|measure| subst_dollar(name, measure))
                 .collect(),
             star: *star,
         },

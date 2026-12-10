@@ -888,7 +888,7 @@ fn bool_or(left: IRExpr, right: IRExpr) -> IRExpr {
 }
 
 fn proc_requires_guard(proc: &E::EProc, ctx: &LowerCtx<'_>) -> Option<IRExpr> {
-    let refinement_reqs = extract_param_refinements(&proc.params);
+    let refinement_reqs = extract_param_refinements(&proc.params, ctx);
     let mut all_requires: Vec<&E::EExpr> = refinement_reqs.iter().collect();
     if let Some(req) = &proc.requires {
         all_requires.push(req);
@@ -1094,7 +1094,7 @@ pub(super) fn lower_query(q: &E::EQuery, ctx: &LowerCtx<'_>) -> super::super::ty
                 }
             })
             .collect(),
-        requires: extract_param_refinements(&q.params)
+        requires: extract_param_refinements(&q.params, ctx)
             .iter()
             .map(|req| lower_expr(req, ctx))
             .collect(),
@@ -1110,7 +1110,7 @@ pub(super) fn lower_system_action(
 ) -> IRSystemAction {
     super::check_operation_capability(action.body_kind, false, action.span, ctx);
     // Extract refinement predicates from params and add to guard
-    let refinement_reqs = extract_param_refinements(&action.params);
+    let refinement_reqs = extract_param_refinements(&action.params, ctx);
     let mut all_requires: Vec<&E::EExpr> = refinement_reqs.iter().collect();
     all_requires.extend(action.guards.iter());
     IRSystemAction {

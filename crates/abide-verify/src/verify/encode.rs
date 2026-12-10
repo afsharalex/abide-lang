@@ -358,11 +358,23 @@ pub(super) fn encode_pure_expr_inner(
         IRExpr::RelComp { .. } => {
             Err("relation comprehension is not supported in fn contract encoding".to_owned())
         }
-        IRExpr::Tuple { elements, ty, .. } => {
+        IRExpr::Tuple { elements, ty, span } => {
             let encoded = elements
                 .iter()
                 .map(|element| encode_pure_expr_inner(element, env, vctx, defs, precheck))
                 .collect::<Result<Vec<_>, _>>()?;
+            // A record literal must establish each field's declared domain.
+            if let (Some(ctx), IRType::Record { name, fields }) = (precheck, ty) {
+                for (field, value) in fields.iter().zip(&encoded) {
+                    check_fn_field_domain(
+                        (name, &field.name, &field.ty),
+                        value,
+                        PureEncodingScope { env, vctx, defs, precheck },
+                        ctx,
+                        *span,
+                    )?;
+                }
+            }
             smt::product_value(ty, encoded)
         }
 
@@ -895,6 +907,19 @@ fn encode_adt_ctor(
             scope.defs,
             scope.precheck,
         )?;
+        // A constructor must establish each payload field's declared domain.
+        if let (Some(ctx), Some(field_ty)) = (
+            scope.precheck,
+            declared_payload_type(scope.vctx, enum_name, ctor, decl_name),
+        ) {
+            check_fn_field_domain(
+                (enum_name, decl_name, field_ty),
+                &val,
+                scope,
+                ctx,
+                super::expr_span(field_expr),
+            )?;
+        }
         z3_args.push(val.to_dynamic());
     }
 
@@ -1097,6 +1122,72 @@ fn verify_call_preconditions(expr: &IRExpr, scope: PureEncodingScope<'_>) -> Res
 /// encoding: the divisor `d` must be provably non-zero under the function's
 /// preconditions and accumulated assumptions. If `d == 0` is satisfiable, the
 /// division is undefined and the contract must not be proved.
+fn declared_payload_type<'a>(
+    vctx: &'a VerifyContext,
+    enum_name: &str,
+    ctor: &str,
+    field: &str,
+) -> Option<&'a IRType> {
+    let IRType::Enum { variants, .. } = vctx.enum_types.get(enum_name)? else {
+        return None;
+    };
+    let ctor = unqualify_ctor_name(ctor);
+    variants
+        .iter()
+        .find(|variant| variant.name == ctor)?
+        .fields
+        .iter()
+        .find(|declared| declared.name == field)
+        .map(|declared| &declared.ty)
+}
+
+/// Prove that a constructor field value lies in the field's declared domain
+/// under the assumptions reaching the construction. `field` is the owning
+/// type name, the field name and the field's declared type.
+fn check_fn_field_domain(
+    field: (&str, &str, &IRType),
+    value: &SmtValue,
+    scope: PureEncodingScope<'_>,
+    ctx: &PrecheckCtx<'_>,
+    span: Option<crate::span::Span>,
+) -> Result<(), String> {
+    let (type_name, field_name, field_ty) = field;
+    let refine = |predicate: &IRExpr, subject: &SmtValue| {
+        let mut bound = scope.env.clone();
+        bound.insert("$".to_owned(), subject.clone());
+        encode_pure_expr(predicate, &bound, scope.vctx, scope.defs)?.to_bool()
+    };
+    let mut domains = Vec::new();
+    super::harness::append_declared_refinements(
+        scope.vctx,
+        field_ty,
+        value,
+        &mut domains,
+        &refine,
+    )?;
+    if domains.is_empty() {
+        return Ok(());
+    }
+    let vc = super::fn_verify::new_timed_solver();
+    super::assert_lambda_axioms_on(&vc);
+    for req in ctx.fn_requires {
+        let req_val = encode_pure_expr(req, scope.env, scope.vctx, scope.defs)?;
+        vc.assert(req_val.to_bool()?);
+    }
+    for assumption in ctx.extra_assumptions {
+        vc.assert(assumption);
+    }
+    let refs: Vec<_> = domains.iter().collect();
+    vc.assert(smt::bool_not(&smt::bool_and(&refs)));
+    if super::fn_verify::check_with_fn_domains(&vc) != SatResult::Unsat {
+        record_fn_precondition_failure_span(span);
+        return Err(crate::messages::constructor_field_outside_domain(
+            type_name, field_name,
+        ));
+    }
+    Ok(())
+}
+
 fn check_fn_div_well_defined(
     divisor: &SmtValue,
     env: &HashMap<String, SmtValue>,

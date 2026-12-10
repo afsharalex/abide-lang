@@ -1,0 +1,419 @@
+//! A refinement type restricts every value of that type, wherever the type
+//! appears. A producer (argument, return, local, constructor field) must
+//! establish the full declared domain, including domains nested in records,
+//! enum payloads and collections; only then may a consumer rely on it.
+
+use serde_json::Value;
+use std::process::Command;
+
+const TYPES: &str = r"module Domains;
+type Byte = int { $ >= 0 and $ <= 255 };
+type U16 = int { $ >= 0 and $ <= 65535 };
+type Natural = int { $ >= 0 };
+struct Pixel { r: Byte, g: Byte }
+struct Row { cells: Seq<Byte>, width: Natural }
+enum Packet = Data { len: Byte } | Ack;
+";
+
+fn report(body: &str, solver: &str) -> Value {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("domains.ab");
+    std::fs::write(&path, format!("{TYPES}{body}")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("verify")
+        .arg(&path)
+        .args(["--solver", solver, "--timeout", "20", "--report", "json"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    serde_json::from_str(
+        &std::fs::read_to_string(dir.path().join("domains.report.json"))
+            .unwrap_or_else(|error| panic!("{error}: {output:?}")),
+    )
+    .unwrap()
+}
+
+/// Verify `body` on both solvers and require exactly the listed verdicts.
+/// `proved` names must be `fn_contract_proved`; `rejected` names must have a
+/// result that is not a proof. Every reported function must be listed.
+fn expect(body: &str, proved: &[&str], rejected: &[&str]) {
+    for solver in ["z3", "cvc5"] {
+        let report = report(body, solver);
+        assert_eq!(
+            report["diagnostics"],
+            serde_json::json!([]),
+            "{body}\n{report}"
+        );
+        let results = report["results"].as_array().unwrap();
+        let kind = |name: &str| {
+            results
+                .iter()
+                // A function that is not proved for an encoding or obligation
+                // reason is reported under `fn_<name>`.
+                .find(|result| result["name"] == name || result["name"] == format!("fn_{name}"))
+                .unwrap_or_else(|| panic!("{solver}: no result for `{name}`\n{body}\n{report}"))
+                ["kind"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        for name in proved {
+            assert_eq!(
+                kind(name),
+                "fn_contract_proved",
+                "{solver}: `{name}`\n{body}\n{report}"
+            );
+        }
+        for name in rejected {
+            assert!(
+                matches!(kind(name).as_str(), "fn_contract_failed" | "unprovable"),
+                "{solver}: `{name}` must not be accepted, got {}\n{body}\n{report}",
+                kind(name)
+            );
+        }
+        assert_eq!(
+            results.len(),
+            proved.len() + rejected.len(),
+            "{solver}: unexpected result set\n{body}\n{report}"
+        );
+    }
+}
+
+#[test]
+fn sequence_elements_satisfy_their_declared_domain() {
+    // Previously refuted with the out-of-domain witness `bs = [-1]`.
+    expect(
+        r"fn first(bs: Seq<Byte>): int
+  requires #bs > 0
+  ensures result >= 0 and result <= 255
+{ bs[0] }
+fn any(bs: Seq<Byte>, i: int): int
+  requires i >= 0 and i < #bs
+  ensures result >= 0 and result <= 255
+{ bs[i] }
+fn length(bs: Seq<Byte>): int
+  ensures result >= 0
+{ #bs }
+fn too_tight(bs: Seq<Byte>): int
+  requires #bs > 0
+  ensures result <= 254
+{ bs[0] }
+fn empty_gives_nothing(bs: Seq<Byte>): int
+  ensures result > 0
+{ #bs }
+",
+        &["first", "any", "length"],
+        &["too_tight", "empty_gives_nothing"],
+    );
+}
+
+#[test]
+fn nested_argument_domains_are_caller_obligations() {
+    expect(
+        r"fn first(bs: Seq<Byte>): int
+  requires #bs > 0
+  ensures result >= 0 and result <= 255
+{ bs[0] }
+fn low(): int
+  ensures result == 0
+{ first(Seq(0)) }
+fn high(): int
+  ensures result == 255
+{ first(Seq(255, 7)) }
+fn negative(): int
+  ensures true
+{ first(Seq(0 - 1)) }
+fn above(): int
+  ensures true
+{ first(Seq(7, 256)) }
+fn forwarded(bs: Seq<Byte>): int
+  requires #bs > 0
+  ensures result <= 255
+{ first(bs) }
+fn unconstrained(xs: Seq<int>): int
+  requires #xs > 0
+  ensures true
+{ first(xs) }
+",
+        &["first", "low", "high", "forwarded"],
+        &["negative", "above", "unconstrained"],
+    );
+}
+
+#[test]
+fn map_and_set_domains_cover_keys_values_and_members() {
+    expect(
+        r"fn value(m: Map<int, Byte>, k: int): int
+  requires k in m
+  ensures result >= 0 and result <= 255
+{ m[k] }
+fn key(m: Map<Byte, int>, k: int): bool
+  ensures result implies k <= 255
+{ k in m }
+fn member(s: Set<Byte>, x: int): bool
+  ensures result implies x >= 0 and x <= 255
+{ x in s }
+fn stored_ok(): int
+  ensures result == 255
+{ value(Map(1, 255), 1) }
+fn stored_bad(): int
+  ensures true
+{ value(Map(1, 300), 1) }
+fn member_bad(): bool
+  ensures true
+{ member(Set(1, 256), 1) }
+fn value_too_tight(m: Map<int, Byte>, k: int): int
+  requires k in m
+  ensures result < 255
+{ m[k] }
+",
+        &["value", "key", "member", "stored_ok"],
+        &["stored_bad", "member_bad", "value_too_tight"],
+    );
+}
+
+#[test]
+fn record_fields_and_enum_payloads_carry_their_domains() {
+    expect(
+        r"fn red(p: Pixel): int
+  ensures result >= 0 and result <= 255
+{ p.r }
+fn cell(row: Row, i: int): int
+  requires i >= 0 and i < #row.cells
+  ensures result <= 255 and row.width >= 0
+{ row.cells[i] }
+fn length(p: Packet): int
+  ensures result >= 0 and result <= 255
+{ match p { Data { len: n } => n  _ => 0 } }
+fn red_too_tight(p: Pixel): int
+  ensures result < 255
+{ p.r }
+",
+        &["red", "cell", "length"],
+        &["red_too_tight"],
+    );
+}
+
+#[test]
+fn constructors_must_establish_field_domains() {
+    expect(
+        r"fn boundary(): Pixel
+  ensures result.r == 255 and result.g == 0
+{ Pixel { r: 255, g: 0 } }
+fn from_byte(n: Byte): Pixel
+  ensures result.r == n
+{ Pixel { r: n, g: n } }
+fn guarded(n: int): Pixel
+  ensures result.g == 0
+{ if n >= 0 and n <= 255 { Pixel { r: n, g: 0 } } else { Pixel { r: 0, g: 0 } } }
+fn literal_over(): Pixel
+  ensures result.r == 256
+{ Pixel { r: 256, g: 0 } }
+fn from_int(n: int): Pixel
+  ensures result.r == n
+{ Pixel { r: n, g: 0 } }
+fn internal_ok(n: Byte): int
+  ensures result == n
+{ var p = Pixel { r: n, g: 0 }; p.r }
+fn internal_over(): int
+  ensures result == 300
+{ var p = Pixel { r: 300, g: 0 }; p.r }
+fn internal_packet_over(n: int): int
+  ensures result == 0
+{ var p = @Data { len: n }; 0 }
+fn expression_ok(n: Byte): int
+  ensures result == n
+{ Pixel { r: n, g: 0 }.r }
+fn expression_over(): int
+  ensures result == 300
+{ Pixel { r: 300, g: 0 }.r }
+fn expression_packet_over(n: int): int
+  ensures true
+{ match @Data { len: n } { Data { len: k } => k  _ => 0 } }
+fn row_ok(): Row
+  ensures #result.cells == 2
+{ Row { cells: Seq(0, 255), width: 2 } }
+fn row_bad_cell(): Row
+  ensures #result.cells == 2
+{ Row { cells: Seq(0, 256), width: 2 } }
+fn row_bad_width(): Row
+  ensures true
+{ Row { cells: Seq(), width: 0 - 1 } }
+fn packet_ok(n: Byte): Packet
+  ensures true
+{ @Data { len: n } }
+fn packet_bad(n: int): Packet
+  ensures true
+{ @Data { len: n } }
+",
+        &[
+            "boundary",
+            "from_byte",
+            "guarded",
+            "internal_ok",
+            "expression_ok",
+            "row_ok",
+            "packet_ok",
+        ],
+        &[
+            "literal_over",
+            "from_int",
+            "internal_over",
+            "internal_packet_over",
+            "expression_over",
+            "expression_packet_over",
+            "row_bad_cell",
+            "row_bad_width",
+            "packet_bad",
+        ],
+    );
+}
+
+#[test]
+fn a_return_type_domain_is_an_obligation_of_the_definition() {
+    // Functions without an explicit `ensures` are checked too.
+    expect(
+        r"fn doubled(a: Byte): U16 { a * 2 }
+fn top(): U16 { 65535 }
+fn over(): U16 { 65536 }
+fn add(a: U16, b: U16): U16 { a + b }
+fn add_with_contract(a: U16, b: U16): U16
+  ensures result == a + b
+{ a + b }
+fn wrapped(a: U16, b: U16): U16
+  ensures result == (a + b) % 65536
+{ (a + b) % 65536 }
+fn bytes(n: Byte): Seq<Byte>
+  ensures #result == 2
+{ Seq(n, 255) }
+fn bytes_over(n: Byte): Seq<Byte>
+  ensures #result == 2
+{ Seq(n, n + 1) }
+",
+        &["doubled", "top", "wrapped", "bytes"],
+        &["over", "add", "add_with_contract", "bytes_over"],
+    );
+}
+
+#[test]
+fn callers_rely_on_a_return_domain_only_through_a_checked_producer() {
+    expect(
+        r"fn countdown(n: Natural): Natural
+  decreases n
+{ if n == 0 { 0 } else { countdown(n - 1) } }
+fn uses_countdown(n: Natural): int
+  ensures result >= 0
+{ countdown(n) }
+fn doubled(a: Byte): U16 { a * 2 }
+fn uses_doubled(a: Byte): int
+  ensures result <= 65535
+{ doubled(a) }
+fn uses_doubled_too_tight(a: Byte): int
+  ensures result < 510
+{ doubled(a) }
+",
+        &["countdown", "uses_countdown", "doubled", "uses_doubled"],
+        &["uses_doubled_too_tight"],
+    );
+    // An unproved producer gives its callers nothing to rely on.
+    expect(
+        r"fn broken(a: U16): U16 { a + 1 }
+fn relies_on_broken(a: U16): int
+  ensures result <= 65535
+{ broken(a) }
+",
+        &[],
+        &["broken", "relies_on_broken"],
+    );
+}
+
+#[test]
+fn typed_locals_are_checked_at_initialization_and_reassignment() {
+    expect(
+        r"fn init_ok(a: Byte): int
+  ensures result <= 65535
+{ var x: U16 = a * 2; x }
+fn init_boundary(): int
+  ensures result == 65535
+{ var x: U16 = 65535; x }
+fn init_bad(a: U16): int
+  ensures true
+{ var x: U16 = a + 65535; x }
+fn assign_ok(a: Byte): int
+  ensures result <= 65535
+{ var x: U16 = a; x = x * 2; x }
+fn assign_bad(a: U16): int
+  ensures true
+{ var x: U16 = a; x = x + 65535; x }
+fn branch_bad(a: U16, flag: bool): int
+  ensures true
+{ var x: U16 = a; if flag { x = 0 - 1; } x }
+fn loop_ok(): int
+  ensures result == 255
+{
+  var x: Byte = 0;
+  while x < 255
+    invariant x >= 0 and x <= 255
+    decreases 255 - x
+  { x = x + 1; }
+  x
+}
+fn loop_bad(): int
+  ensures true
+{
+  var x: Byte = 0;
+  while x < 300
+    invariant x >= 0 and x <= 300
+    decreases 300 - x
+  { x = x + 1; }
+  x
+}
+fn untyped_local(a: U16): int
+  ensures result == a + 65535
+{ var x = a + 65535; x }
+",
+        &[
+            "init_ok",
+            "init_boundary",
+            "assign_ok",
+            "loop_ok",
+            "untyped_local",
+        ],
+        &["init_bad", "assign_bad", "branch_bad", "loop_bad"],
+    );
+}
+
+#[test]
+fn existing_parameter_and_binder_domains_are_preserved() {
+    expect(
+        r"fn half(n: Natural): int
+  ensures result >= 0
+{ n / 2 }
+fn call_ok(): int
+  ensures result == 2
+{ half(4) }
+fn call_bad(): int
+  ensures true
+{ half(0 - 4) }
+",
+        &["half", "call_ok"],
+        &["call_bad"],
+    );
+    for solver in ["z3", "cvc5"] {
+        let report = report(
+            "lemma all_bytes { all b: Byte | b >= 0 and b <= 255; }\nlemma no_big_byte { exists b: Byte | b > 255; }\n",
+            solver,
+        );
+        let kinds: Vec<_> = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (r["name"].as_str().unwrap(), r["kind"].as_str().unwrap()))
+            .collect();
+        assert!(kinds.contains(&("all_bytes", "proved")), "{report}");
+        assert!(
+            kinds.contains(&("no_big_byte", "counterexample")),
+            "{report}"
+        );
+    }
+}

@@ -842,6 +842,15 @@ pub fn blocked_by_unproved_functions(functions: &str) -> String {
     )
 }
 
+/// A constructor field is given a value that is not provably inside the
+/// field's declared domain at that point.
+pub fn constructor_field_outside_domain(type_name: &str, field: &str) -> String {
+    format!(
+        "field `{field}` of `{type_name}` may be given a value outside its declared type here — \
+         establish the field's refinement before constructing the value"
+    )
+}
+
 /// A function body/contract evaluates a checked division/modulo whose divisor
 /// is not provably non-zero under the function's preconditions.
 pub const FN_DIVISION_BY_ZERO: &str =
