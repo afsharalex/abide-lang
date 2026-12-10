@@ -754,6 +754,11 @@ pub trait SolverBackend: Sized {
     /// before its sort exists. This is how a datatype refers to itself or to
     /// a mutually recursive sibling.
     fn datatype_accessor_datatype(ctx: &Self::Context, name: &str) -> Self::DatatypeAccessor;
+    /// A placeholder for the sort of a datatype of the group being built,
+    /// for a nested occurrence such as the element of a sequence field. It is
+    /// valid only inside the accessor sorts of that group, before it is
+    /// finished.
+    fn datatype_forward_sort(ctx: &Self::Context, name: &str) -> Self::Sort;
     /// Finish datatypes that may refer to one another. The result has one
     /// sort per builder, in the order given.
     fn datatype_builder_finish_group(
@@ -1425,6 +1430,10 @@ impl SolverBackend for Z3Backend {
 
     fn datatype_accessor_datatype(_ctx: &Self::Context, name: &str) -> Z3DatatypeAccessor {
         Z3DatatypeAccessor::datatype(name)
+    }
+
+    fn datatype_forward_sort(_ctx: &Self::Context, name: &str) -> Z3Sort {
+        Z3Sort::datatype_forward(name.into())
     }
 
     // ── Params ──────────────────────────────────────────────────────
@@ -2715,6 +2724,10 @@ impl SolverBackend for Cvc5Backend {
 
     fn datatype_accessor_datatype(_ctx: &Self::Context, name: &str) -> Self::DatatypeAccessor {
         Cvc5DatatypeAccessor::Datatype(name.to_owned())
+    }
+
+    fn datatype_forward_sort(ctx: &Self::Context, name: &str) -> Self::Sort {
+        ctx.tm.mk_unresolved_dt_sort(name)
     }
 
     fn params_new() -> Self::Params {
@@ -4900,6 +4913,15 @@ impl SolverBackend for RuntimeBackend {
                     .collect()
             }
         })
+    }
+
+    fn datatype_forward_sort(ctx: &Self::Context, name: &str) -> Self::Sort {
+        match ctx {
+            RuntimeContext::Z3(ctx) => RuntimeSort::Z3(Z3Backend::datatype_forward_sort(ctx, name)),
+            RuntimeContext::Cvc5(ctx) => {
+                RuntimeSort::Cvc5(Cvc5Backend::datatype_forward_sort(ctx, name))
+            }
+        }
     }
 
     fn datatype_accessor_datatype(ctx: &Self::Context, name: &str) -> Self::DatatypeAccessor {

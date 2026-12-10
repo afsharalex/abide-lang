@@ -925,10 +925,17 @@ pub fn ambiguous_generic_constructor(ctor_name: &str, candidates: &[String]) -> 
     )
 }
 
+pub fn nested_recursive_enum_needs_z3(name: &str) -> String {
+    format!(
+        "enum `{name}` occurs inside a sequence field of itself, which the CVC5 route does not \
+         support; use the Z3 route"
+    )
+}
+
 pub fn recursive_enum_through_container(name: &str) -> String {
     format!(
-        "enum `{name}` refers to itself inside a collection, record or tuple field; \
-         only direct recursive fields are supported"
+        "enum `{name}` refers to itself inside a set, map, record or tuple field; \
+         recursion is supported in direct fields and in sequence elements"
     )
 }
 

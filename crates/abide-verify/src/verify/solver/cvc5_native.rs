@@ -110,6 +110,12 @@ impl Manager {
             Ok(tm.mk_uninterpreted_sort(name))
         })
     }
+    pub(crate) fn mk_unresolved_dt_sort(&self, name: &str) -> BackendResult<Sort> {
+        Self::name("mk_unresolved_dt_sort", name)?;
+        self.call("mk_unresolved_dt_sort", |tm| {
+            Ok(tm.mk_unresolved_dt_sort(name, 0))
+        })
+    }
     pub(crate) fn mk_dt_decl(&self, name: &str, codata: bool) -> BackendResult<DatatypeDecl> {
         Self::name("mk_dt_decl", name)?;
         self.call("mk_dt_decl", |tm| Ok(tm.mk_dt_decl(name, codata)))

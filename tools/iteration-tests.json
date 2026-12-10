@@ -2169,8 +2169,8 @@
     },
     {
       "binary": "abide::recursive_types",
-      "name": "recursion_through_a_container_is_reported_not_approximated",
-      "purpose": "Recursion through a collection or record field is an error, not an integer field"
+      "name": "recursion_through_other_containers_is_reported_not_approximated",
+      "purpose": "Recursion through a set, map, record or tuple field is an error, not an integer field"
     },
     {
       "binary": "abide::recursive_types",
@@ -2196,6 +2196,16 @@
       "binary": "abide-verify",
       "name": "verify::fn_verify::fn_contract_residual_mutation_tests::contracts_construct_and_inspect_recursive_enum_values",
       "purpose": "Function contracts over recursive enum values get exact verdicts"
+    },
+    {
+      "binary": "abide::recursive_types",
+      "name": "recursive_values_nest_inside_sequences",
+      "purpose": "Enums recursive through sequence elements get exact Z3 verdicts; CVC5 agrees or declines"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::smt::tests::a_sequence_field_holds_values_of_the_datatype",
+      "purpose": "A sequence field of a recursive enum holds values of the datatype"
     }
   ]
 }

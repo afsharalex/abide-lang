@@ -67,6 +67,10 @@ thread_local! {
     /// Enums whose sorts are under construction.
     static ENUM_SORTS_IN_PROGRESS: RefCell<BTreeSet<String>> =
         const { RefCell::new(BTreeSet::new()) };
+    /// Placeholder sorts for enums under construction that occur inside a
+    /// sequence field of their own group.
+    static ENUM_SORT_PLACEHOLDERS: RefCell<HashMap<String, Sort>> =
+        RefCell::new(HashMap::new());
 }
 
 fn with_backend_context<R>(f: impl FnOnce(&<AB as SolverBackend>::Context) -> R) -> R {
@@ -664,13 +668,84 @@ fn direct_enum(ty: &IRType) -> Option<(&str, &[IRVariant])> {
     }
 }
 
+/// The enums a field links to for recursion: held directly, or as the
+/// elements of a sequence, looking through refinements.
+fn linked_enum(ty: &IRType) -> Option<(&str, &[IRVariant])> {
+    match ty {
+        IRType::Enum { name, variants } => Some((name, variants)),
+        IRType::Refinement { base, .. } => linked_enum(base),
+        IRType::Seq { element } => linked_enum(element),
+        _ => None,
+    }
+}
+
+/// Whether a type mentions one of `members` anywhere inside it.
+fn mentions_enum(ty: &IRType, members: &[&str], visiting: &mut BTreeSet<String>) -> bool {
+    match ty {
+        IRType::Enum { name, variants } => {
+            if members.contains(&name.as_str()) {
+                return true;
+            }
+            if !visiting.insert(name.clone()) {
+                return false;
+            }
+            resolved_enum_definition(name, variants)
+                .iter()
+                .flat_map(|variant| &variant.fields)
+                .any(|field| mentions_enum(&field.ty, members, visiting))
+        }
+        IRType::Record { fields, .. } => fields
+            .iter()
+            .any(|field| mentions_enum(&field.ty, members, visiting)),
+        IRType::Tuple { elements } => elements
+            .iter()
+            .any(|element| mentions_enum(element, members, visiting)),
+        IRType::Set { element } | IRType::Seq { element } => {
+            mentions_enum(element, members, visiting)
+        }
+        IRType::Map { key, value } => {
+            mentions_enum(key, members, visiting) || mentions_enum(value, members, visiting)
+        }
+        IRType::Fn { param, result } => {
+            mentions_enum(param, members, visiting) || mentions_enum(result, members, visiting)
+        }
+        IRType::Refinement { base, .. } => mentions_enum(base, members, visiting),
+        IRType::Int
+        | IRType::Bool
+        | IRType::String
+        | IRType::Identity
+        | IRType::Real
+        | IRType::Float
+        | IRType::Entity { .. } => false,
+    }
+}
+
+/// A recursive occurrence must be a direct field or a sequence element.
+/// Report the enum that occurs anywhere else.
+fn check_recursive_positions(ty: &IRType, members: &[&str]) -> Result<(), String> {
+    match ty {
+        IRType::Enum { name, .. } if members.contains(&name.as_str()) => Ok(()),
+        IRType::Refinement { base, .. } => check_recursive_positions(base, members),
+        IRType::Seq { element } => check_recursive_positions(element, members),
+        _ => {
+            for member in members {
+                if mentions_enum(ty, &[member], &mut BTreeSet::new()) {
+                    return Err(crate::messages::recursive_enum_through_container(member));
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
 /// The definition to use for an enum seen with these variants.
 fn resolved_enum_definition(name: &str, variants: &[IRVariant]) -> Vec<IRVariant> {
     enum_definition(name).unwrap_or_else(|| variants.to_vec())
 }
 
 /// The enums that must be declared together with `root`: those it reaches
-/// through direct fields that reach it back. `root` is first.
+/// through direct fields and sequence elements that reach it back. `root` is
+/// first.
 fn recursive_enum_group(root: &str, definition: &[IRVariant]) -> Vec<(String, Vec<IRVariant>)> {
     fn reachable(
         name: &str,
@@ -687,7 +762,7 @@ fn recursive_enum_group(root: &str, definition: &[IRVariant]) -> Vec<(String, Ve
                 .iter()
                 .flat_map(|variant| &variant.fields)
             {
-                let Some((target, inline)) = direct_enum(&field.ty) else {
+                let Some((target, inline)) = linked_enum(&field.ty) else {
                     continue;
                 };
                 if seen.insert(target.to_owned()) {
@@ -740,6 +815,13 @@ impl Drop for EnumSortsInProgress {
             if let Ok(mut active) = slot.try_borrow_mut() {
                 for name in &self.0 {
                     active.remove(name);
+                }
+            }
+        });
+        let _ = ENUM_SORT_PLACEHOLDERS.try_with(|slot| {
+            if let Ok(mut placeholders) = slot.try_borrow_mut() {
+                for name in &self.0 {
+                    placeholders.remove(name);
                 }
             }
         });
@@ -812,9 +894,9 @@ pub fn tuple_sort(elements: &[IRType]) -> Result<Rc<DatatypeSort>, String> {
 /// The datatype sort of a payload enum.
 ///
 /// An enum that refers to itself, or to enums that refer back to it, through
-/// direct fields is declared as one group of recursive datatypes, so a
-/// recursive field holds a value of the datatype. Recursion through a
-/// collection, record or tuple field is reported, not approximated.
+/// direct fields or sequence elements is declared as one group of recursive
+/// datatypes, so a recursive field holds values of the datatype. Recursion
+/// through a set, map, record or tuple field is reported, not approximated.
 pub fn enum_sort(name: &str, variants: &[IRVariant]) -> Result<Rc<DatatypeSort>, String> {
     let family = AB::family();
     let definition = resolved_enum_definition(name, variants);
@@ -830,6 +912,38 @@ pub fn enum_sort(name: &str, variants: &[IRVariant]) -> Result<Rc<DatatypeSort>,
     let group = recursive_enum_group(name, &definition);
     let _in_progress =
         EnumSortsInProgress::enter(group.iter().map(|(member, _)| member.clone()).collect())?;
+    let members = group
+        .iter()
+        .map(|(member, _)| member.as_str())
+        .collect::<Vec<_>>();
+    let mut nested = false;
+    for field in group
+        .iter()
+        .flat_map(|(_, definition)| definition)
+        .flat_map(|variant| &variant.fields)
+    {
+        check_recursive_positions(&field.ty, &members)?;
+        nested |= direct_enum(&field.ty).is_none()
+            && mentions_enum(&field.ty, &members, &mut BTreeSet::new());
+    }
+    if nested && family == SolverFamily::Cvc5 {
+        // CVC5 rejects some obligations over such a datatype at check time
+        // and aborts while building models for others, so the route declines
+        // the type as a whole.
+        return Err(crate::messages::nested_recursive_enum_needs_z3(name));
+    }
+    if nested {
+        // A sequence of a member needs the member's sort before it exists.
+        ENUM_SORT_PLACEHOLDERS.with(|slot| {
+            let mut placeholders = slot.borrow_mut();
+            for member in &members {
+                placeholders.insert(
+                    (*member).to_owned(),
+                    backend!(datatype_forward_sort, member),
+                );
+            }
+        });
+    }
     let mut builders = Vec::with_capacity(group.len());
     for (member, member_definition) in &group {
         let mut builder = datatype_builder(member);
@@ -1453,7 +1567,12 @@ pub fn ir_type_to_sort(ty: &IRType) -> Result<Sort, String> {
             IRType::Float => backend!(float_sort),
             IRType::String => backend!(int_sort), // strings as uninterpreted ints for now
             IRType::Enum { name, variants } if enum_has_payload(ty) => {
-                enum_sort(name, variants)?.sort()
+                let placeholder =
+                    ENUM_SORT_PLACEHOLDERS.with(|slot| slot.borrow().get(name).cloned());
+                match placeholder {
+                    Some(sort) => sort,
+                    None => enum_sort(name, variants)?.sort(),
+                }
             }
             IRType::Enum { .. } => backend!(int_sort),
             IRType::Entity { .. } => backend!(int_sort), // entity refs as slot indices
@@ -2234,7 +2353,44 @@ mod tests {
         ];
         assert_eq!(group_names("Stmt", &stmt), ["Stmt", "Term"]);
 
-        // A recursive occurrence inside a sequence is not a direct field.
+        // A sequence element links enums into one group, as a direct field
+        // does.
+        let bush = vec![variant("Bud", &[("rose", reference("Rose"))])];
+        let rose = [
+            variant("Tip", &[]),
+            variant(
+                "Branch",
+                &[(
+                    "sub",
+                    IRType::Seq {
+                        element: Box::new(IRType::Enum {
+                            name: "Bush".to_owned(),
+                            variants: bush,
+                        }),
+                    },
+                )],
+            ),
+        ];
+        assert_eq!(group_names("Rose", &rose), ["Rose", "Bush"]);
+
+        // A set element does not: such recursion is rejected separately.
+        let tree = [
+            variant("Leaf", &[]),
+            variant(
+                "Node",
+                &[(
+                    "kids",
+                    IRType::Set {
+                        element: Box::new(reference("Tree")),
+                    },
+                )],
+            ),
+        ];
+        assert_eq!(group_names("Tree", &tree), ["Tree"]);
+    }
+
+    #[test]
+    fn a_sequence_field_holds_values_of_the_datatype() {
         let json = [
             variant("Null", &[]),
             variant(
@@ -2247,7 +2403,18 @@ mod tests {
                 )],
             ),
         ];
-        assert_eq!(group_names("Json", &json), ["Json"]);
+        set_enum_definitions(HashMap::from([("Json".to_owned(), json.to_vec())]));
+        let sort = enum_sort("Json", &json).expect("nested recursive enum sort");
+        let arr = &sort.variants[1];
+        let element = dynamic_const("nested_element", &sort.sort());
+        let items = seq_literal(&reference("Json"), &[SmtValue::Dynamic(element.clone())])
+            .expect("sequence of the datatype");
+        let wrapped = func_decl_apply(&arr.constructor, &[&items.to_dynamic()]);
+        let unwrapped = SmtValue::Dynamic(func_decl_apply(&arr.accessors[0], &[&wrapped]));
+        let head = seq_head(&unwrapped, &reference("Json")).expect("head of the field");
+        set_enum_definitions(HashMap::new());
+        assert_value_eq(&head, &SmtValue::Dynamic(element));
+        assert!(ENUM_SORT_PLACEHOLDERS.with(|slot| slot.borrow().is_empty()));
     }
 
     #[test]
@@ -2271,11 +2438,12 @@ mod tests {
         let json = [
             variant("Null", &[]),
             variant(
-                "Arr",
+                "Obj",
                 &[(
-                    "items",
-                    IRType::Seq {
-                        element: Box::new(reference("Json")),
+                    "members",
+                    IRType::Map {
+                        key: Box::new(IRType::Int),
+                        value: Box::new(reference("Json")),
                     },
                 )],
             ),
@@ -2289,6 +2457,7 @@ mod tests {
         );
         // The failed construction leaves no enum marked as in progress.
         assert!(ENUM_SORTS_IN_PROGRESS.with(|slot| slot.borrow().is_empty()));
+        assert!(ENUM_SORT_PLACEHOLDERS.with(|slot| slot.borrow().is_empty()));
     }
 
     fn assert_value_eq(actual: &SmtValue, expected: &SmtValue) {

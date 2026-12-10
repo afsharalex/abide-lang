@@ -312,13 +312,65 @@ fn wrong(s: Stmt): Stmt ensures result == s { @Eval { e: @Do { body: s } } }";
 }
 
 #[test]
-fn recursion_through_a_container_is_reported_not_approximated() {
+fn recursive_values_nest_inside_sequences() {
+    let source = "module Recursive;
+enum Json = Null | Num { n: int } | Arr { items: Seq<Json> };
+enum Rose = Tip | Branch { sub: Seq<Bush> };
+enum Bush = Bud { r: Rose };
+fn single(j: Json): Json ensures result != @Null { @Arr { items: Seq(j) } }
+fn first_back(j: Json): Json ensures result == j
+{ match @Arr { items: Seq(j) } {
+    Arr { items: xs } => if #xs > 0 { xs[0] } else { @Null }
+    _ => @Null
+} }
+fn width(j: Json): int ensures result >= 0 { match j { Arr { items: xs } => #xs  _ => 0 } }
+fn bush(r: Rose): Rose ensures result != @Tip { @Branch { sub: Seq(@Bud { r: r }) } }
+fn contains_itself(j: Json): Json ensures result != j { @Arr { items: Seq(j, j) } }
+fn wrong(j: Json): Json ensures result == j { @Arr { items: Seq(j) } }
+fn empty_array_is_null(): bool ensures result
+{ @Arr { items: Seq::tail(Seq(@Null)) } == @Null }";
+    let expected = [
+        ("single", "fn_contract_proved"),
+        ("first_back", "fn_contract_proved"),
+        ("width", "fn_contract_proved"),
+        ("bush", "fn_contract_proved"),
+        ("contains_itself", "fn_contract_proved"),
+        ("wrong", "fn_contract_failed"),
+        ("empty_array_is_null", "fn_contract_failed"),
+    ];
+    let (report, z3) = verdicts(source, "z3");
+    for (name, kind) in expected {
+        assert_eq!(kind_of(&z3, name), kind, "z3 {name}: {report}");
+    }
+    // The CVC5 route declines such a type as a whole, with a reason, and
+    // reports no verdict about it.
+    let (report, cvc5) = verdicts(source, "cvc5");
+    assert!(
+        !cvc5.is_empty() && cvc5.iter().all(|(_, kind)| kind == "verification_error"),
+        "{report}"
+    );
+    let reason = report["results"][0]["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("occurs inside a sequence field of itself")
+            && reason.contains("use the Z3 route"),
+        "{report}"
+    );
+}
+
+#[test]
+fn recursion_through_other_containers_is_reported_not_approximated() {
     for (source, name) in [
         (
             "module Recursive;
-enum Json = Null | Num { n: int } | Arr { items: Seq<Json> };
-fn single(j: Json): Json ensures true { @Arr { items: Seq(j) } }",
+enum Json = Null | Obj { members: Map<int, Json> };
+fn null(): Json ensures true { @Null }",
             "Json",
+        ),
+        (
+            "module Recursive;
+enum T = Leaf | Node { kids: Set<T> };
+fn leaf(): T ensures true { @Leaf }",
+            "T",
         ),
         (
             "module Recursive;
@@ -339,7 +391,7 @@ fn leaf(): Tree ensures true { @Leaf }",
             let reason = report["results"][0]["reason"].as_str().unwrap();
             assert!(
                 reason.contains(&format!(
-                    "enum `{name}` refers to itself inside a collection"
+                    "enum `{name}` refers to itself inside a set, map, record or tuple field"
                 )),
                 "{solver}: {report}"
             );

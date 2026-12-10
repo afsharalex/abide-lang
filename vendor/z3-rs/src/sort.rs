@@ -35,6 +35,27 @@ impl Sort {
         }
     }
 
+    /// A forward reference to a datatype that is about to be declared with
+    /// this name. It may be used only inside the accessor sorts of that
+    /// declaration, for a nested occurrence such as the element sort of a
+    /// sequence.
+    pub fn datatype_forward(name: Symbol) -> Sort {
+        let ctx = &Context::thread_local();
+
+        unsafe {
+            Self::wrap(
+                ctx,
+                Z3_mk_datatype_sort(
+                    ctx.z3_ctx.as_ptr(),
+                    name.as_z3_symbol(),
+                    0,
+                    std::ptr::null(),
+                )
+                .unwrap(),
+            )
+        }
+    }
+
     pub fn bool() -> Sort {
         unsafe {
             let ctx = &Context::thread_local();
