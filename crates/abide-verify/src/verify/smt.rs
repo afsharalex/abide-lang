@@ -1528,6 +1528,26 @@ pub fn seq_tail(value: &SmtValue, element_ty: &IRType) -> Result<SmtValue, Strin
     })
 }
 
+/// Ground sequence identity for a native tail term. Recursive proof queries can
+/// then use congruence instead of searching for the split point of an extract.
+/// The guard is essential: an empty sequence has no first element.
+pub(super) fn native_tail_decomposition(tail: &SmtValue) -> Option<Bool> {
+    let SmtValue::SeqView { value, view } = tail else {
+        return None;
+    };
+    let SequenceView::Tail(original) = view.as_ref() else {
+        return None;
+    };
+    let original = original.to_dynamic();
+    let length = backend!(seq_length, &original);
+    let head = backend!(seq_nth, &original, &int_lit(0));
+    let rebuilt = backend!(seq_concat, &backend!(seq_unit, &head), value);
+    Some(bool_implies(
+        &int_gt(&length, &int_lit(0)),
+        &dynamic_eq(&original, &rebuilt),
+    ))
+}
+
 pub fn seq_concat(
     left: &SmtValue,
     right: &SmtValue,

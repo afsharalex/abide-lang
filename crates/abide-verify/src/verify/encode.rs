@@ -466,7 +466,11 @@ pub(super) fn encode_pure_expr_inner(
             let Some(IRType::Seq { element }) = expr_type(operand) else {
                 return smt::unop(op, &val);
             };
-            smt::seq_tail(&val, element)
+            let tail = smt::seq_tail(&val, element)?;
+            if let Some(fact) = smt::native_tail_decomposition(&tail) {
+                super::fn_verify::push_lambda_axiom(fact);
+            }
+            Ok(tail)
         }
         IRExpr::UnOp { op, operand, .. } if op == "OpSeqLength" => {
             let val = encode_pure_expr_inner(operand, env, vctx, defs, precheck)?;
@@ -2335,6 +2339,34 @@ mod tests {
             }],
             ..empty_ir()
         }
+    }
+
+    #[test]
+    fn symbolic_tail_supplies_a_valid_decomposition_for_recursive_proofs() {
+        use super::super::fn_verify::{clear_lambda_axioms, clone_lambda_axioms};
+        let ir = super::super::tests::lower_source_file(
+            "tail.ab",
+            "fn tail_of(xs: Seq<int>): Seq<int> = Seq::tail(xs);",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let entry = defs.get("tail_of").unwrap();
+        let xs = make_z3_var_ctx("xs", &entry.params[0].1, Some(&vctx)).unwrap();
+        clear_lambda_axioms();
+        encode_pure_expr(
+            &entry.body,
+            &HashMap::from([("xs".into(), xs)]),
+            &vctx,
+            &defs,
+        )
+        .unwrap();
+        let facts = clone_lambda_axioms();
+        clear_lambda_axioms();
+        assert_eq!(facts.len(), 1, "expected a ground head/tail decomposition");
+        // Discharge the encoder's fact independently, including the empty case.
+        let solver = AbideSolver::new();
+        solver.assert(smt::bool_not(&facts[0]));
+        assert_eq!(solver.check(), SatResult::Unsat);
     }
 
     #[test]

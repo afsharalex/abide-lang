@@ -43,14 +43,18 @@ fn cli_proves_exact_escrow_bulk_retry_and_rejects_added_stock() {
         );
         assert_ne!(mutant, source);
         let bad = verify_with_timeout(&mutant, solver, &[], "15");
-        assert!(
-            bad["results"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|r| r["name"] == "cancel_retry" && r["kind"] == "fn_contract_failed"),
-            "{bad}"
-        );
+        let rows = bad["results"].as_array().unwrap();
+        assert_eq!(rows.len(), results.len(), "{bad}");
+        for good in results {
+            let name = &good["name"];
+            let row = rows.iter().find(|row| row["name"] == *name).unwrap();
+            if name == "cancel_retry" {
+                assert_eq!(row["kind"], "fn_contract_failed", "{bad}");
+                assert_eq!(row["counterexample"][0][0], "s", "{bad}");
+            } else {
+                assert_eq!(row["kind"], "fn_contract_proved", "{bad}");
+            }
+        }
     }
 }
 
