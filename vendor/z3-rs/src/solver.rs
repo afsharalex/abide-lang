@@ -102,6 +102,11 @@ impl Solver {
         unsafe { Z3_solver_assert(self.ctx.z3_ctx.as_ptr(), self.z3_slv, ast.z3_ast) };
     }
 
+    /// Assert a constraint and propagate any native error to the caller.
+    pub fn try_assert(&self, ast: &Bool) -> Result<(), Error> {
+        self.ctx.checked(|ctx| unsafe { Z3_solver_assert(ctx, self.z3_slv, ast.z3_ast) })
+    }
+
     /// Assert a constraint `a` into the solver, and track it (in the
     /// unsat) core using the Boolean constant `p`.
     ///
@@ -260,6 +265,11 @@ impl Solver {
     /// - [`Solver::pop()`]
     pub fn push(&self) {
         unsafe { Z3_solver_push(self.ctx.z3_ctx.as_ptr(), self.z3_slv) };
+    }
+
+    /// Push a scope and report if Z3 could not create it (for example after cancellation).
+    pub fn try_push(&self) -> Result<(), Error> {
+        self.ctx.checked(|ctx| unsafe { Z3_solver_push(ctx, self.z3_slv) })
     }
 
     /// Backtrack `n` backtracking points.

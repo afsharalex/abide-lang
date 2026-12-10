@@ -2316,6 +2316,21 @@
       "binary": "abide::escrow_contracts",
       "name": "cli_proves_exact_escrow_bulk_retry_and_rejects_added_stock",
       "purpose": "Both backends prove all escrow contracts and return the added-stock counterexample at the 15-second deadline"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::solver::failure_tests::interrupted_push_cannot_return_sat_for_a_contradiction",
+      "purpose": "A failed native push latches an error and suppresses contradictory SAT evidence"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::solver::failure_tests::z3_backend_propagates_native_push_cancellation",
+      "purpose": "The actual Z3 push error is preserved at the backend boundary"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::solver::failure_tests::z3_timeout_keeps_the_next_incremental_scope_usable",
+      "purpose": "A real solver timeout leaves later checks and their scopes intact"
     }
   ]
 }

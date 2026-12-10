@@ -106,3 +106,57 @@ fn backend_failure_scopes_do_not_leak_between_runs() {
     }
     assert_eq!(pending_error().unwrap().operation, "assert");
 }
+
+#[test]
+fn interrupted_push_cannot_return_sat_for_a_contradiction() {
+    let solver = AbideSolver::<Z3Backend>::new();
+    let x = Z3Bool::new_const("interrupt_x");
+    solver.assert(&x);
+    // Reproduce a context deadline firing after a different check has ended.
+    z3::Context::thread_local().handle().interrupt();
+    solver.push();
+    solver.assert(x.not());
+    let result = solver.check();
+    assert!(
+        matches!(result, SatResult::Error(ref e) if e.operation == "push"),
+        "{result:?}"
+    );
+    assert!(solver.try_get_model().is_err());
+    assert_eq!(solver.depth.get(), 0);
+}
+
+#[test]
+fn z3_backend_propagates_native_push_cancellation() {
+    let backend = Z3Backend::solver_new(&()).unwrap();
+    backend.solver_assert(&Z3Bool::new_const("base")).unwrap();
+    z3::Context::thread_local().handle().interrupt();
+    let error = backend.solver_push().unwrap_err();
+    assert_eq!(error.operation, "push");
+    assert!(error.message.contains("cancel"), "{error}");
+}
+
+#[test]
+fn z3_timeout_keeps_the_next_incremental_scope_usable() {
+    let expensive = AbideSolver::<Z3Backend>::new();
+    let pigeons: Vec<_> = (0..32)
+        .map(|i| Z3Int::new_const(format!("pigeon_{i}")))
+        .collect();
+    for pigeon in &pigeons {
+        expensive.assert(pigeon.ge(0));
+        expensive.assert(pigeon.lt(31));
+    }
+    expensive.assert(Z3Int::distinct(&pigeons.iter().collect::<Vec<_>>()));
+    assert!(
+        matches!(expensive.check_with_limits(SolverLimits::from_timeout_ms(1)),
+        SatResult::Unknown(reason) if reason.contains("timeout") || reason.contains("canceled"))
+    );
+
+    let next = AbideSolver::<Z3Backend>::new();
+    let x = Z3Bool::new_const("next_x");
+    next.assert(&x);
+    next.push();
+    next.assert(x.not());
+    assert_eq!(next.check(), SatResult::Unsat);
+    next.pop();
+    assert_eq!(next.check(), SatResult::Sat);
+}

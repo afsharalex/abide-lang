@@ -26,8 +26,6 @@ use std::fmt;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc;
-use std::time::Duration;
 
 // ── Z3 imports (the ONLY place in verify/ that touches z3::) ─────────
 use z3::ast::RoundingMode as Z3RoundingMode;
@@ -111,10 +109,6 @@ impl SolverLimits {
         } else {
             Some(self.timeout_ms)
         }
-    }
-
-    fn timeout_duration(self) -> Option<Duration> {
-        self.timeout_ms().map(Duration::from_millis)
     }
 }
 
@@ -400,26 +394,6 @@ pub fn backend_score(
     }
 
     score
-}
-
-fn with_z3_interrupt_after<R>(limits: SolverLimits, f: impl FnOnce() -> R) -> R {
-    let Some(timeout) = limits.timeout_duration() else {
-        return f();
-    };
-
-    let ctx = z3::Context::thread_local();
-    std::thread::scope(|scope| {
-        let handle = ctx.handle();
-        let (done_tx, done_rx) = mpsc::channel();
-        scope.spawn(move || {
-            if done_rx.recv_timeout(timeout).is_err() {
-                handle.interrupt();
-            }
-        });
-        let result = f();
-        let _ = done_tx.send(());
-        result
-    })
 }
 
 // ── SolverBackend trait ─────────────────────────────────────────────
@@ -841,8 +815,11 @@ impl SolverBackend for Z3Backend {
     }
 
     fn solver_assert(&self, c: &Z3Bool) -> BackendResult<()> {
-        self.solver.assert(c);
-        Ok(())
+        self.solver.try_assert(c).map_err(|error| BackendError {
+            backend: SolverFamily::Z3,
+            operation: "assert",
+            message: error.to_string(),
+        })
     }
 
     fn solver_check(&self) -> BackendResult<SatResult> {
@@ -853,21 +830,24 @@ impl SolverBackend for Z3Backend {
         if let Some(timeout_ms) = limits.timeout_ms() {
             self.solver_set_timeout(timeout_ms)?;
         }
-        Ok(with_z3_interrupt_after(limits, || {
-            match self.solver.check() {
-                Z3SatResult::Sat => SatResult::Sat,
-                Z3SatResult::Unsat => SatResult::Unsat,
-                Z3SatResult::Unknown => {
-                    // abide-audit: allow-silent-fallback -- empty collection/string is the documented neutral value for this path
-                    SatResult::Unknown(self.solver.get_reason_unknown().unwrap_or_default())
-                }
+        // Z3 scopes the configured timeout to this check. A second watchdog
+        // calling Z3_interrupt can instead cancel a later scope push on this context.
+        Ok(match self.solver.check() {
+            Z3SatResult::Sat => SatResult::Sat,
+            Z3SatResult::Unsat => SatResult::Unsat,
+            Z3SatResult::Unknown => {
+                // abide-audit: allow-silent-fallback -- empty collection/string is the documented neutral value for this path
+                SatResult::Unknown(self.solver.get_reason_unknown().unwrap_or_default())
             }
-        }))
+        })
     }
 
     fn solver_push(&self) -> BackendResult<()> {
-        self.solver.push();
-        Ok(())
+        self.solver.try_push().map_err(|error| BackendError {
+            backend: SolverFamily::Z3,
+            operation: "push",
+            message: error.to_string(),
+        })
     }
 
     fn solver_pop(&self) -> BackendResult<()> {
@@ -5013,7 +4993,6 @@ impl SolverBackend for RuntimeBackend {
 }
 
 pub(crate) fn z3_check_chc(chc_text: &str, error_relation: &str, timeout_ms: u64) -> ChcResult {
-    let limits = SolverLimits::from_timeout_ms(timeout_ms);
     let fp = Z3Fixedpoint::new();
 
     let mut params = Z3Params::new();
@@ -5040,7 +5019,7 @@ pub(crate) fn z3_check_chc(chc_text: &str, error_relation: &str, timeout_ms: u64
     fp.register_relation(&error_rel);
 
     let error_query = error_rel.apply(&[]);
-    match with_z3_interrupt_after(limits, || fp.query(&error_query)) {
+    match fp.query(&error_query) {
         Z3SatResult::Unsat => ChcResult::Proved,
         Z3SatResult::Sat => {
             let answer = fp.get_answer().map_or_else(String::new, |a| format!("{a}"));
