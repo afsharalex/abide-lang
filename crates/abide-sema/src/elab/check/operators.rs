@@ -194,6 +194,89 @@ pub(super) fn check_operator_operands(expr: &EExpr, env: &Env, errors: &mut Vec<
     }
 }
 
+/// Built-in collection operations: namespace, name, argument count.
+const COLLECTION_OPERATIONS: &[(&str, &str, usize)] = &[
+    ("Set", "union", 2),
+    ("Set", "intersect", 2),
+    ("Set", "diff", 2),
+    ("Set", "member", 2),
+    ("Set", "subset", 2),
+    ("Set", "disjoint", 2),
+    ("Seq", "head", 1),
+    ("Seq", "tail", 1),
+    ("Seq", "length", 1),
+    ("Seq", "empty", 1),
+    ("Seq", "concat", 2),
+    ("Map", "has", 2),
+    ("Map", "domain", 1),
+    ("Map", "range", 1),
+    ("Map", "merge", 2),
+];
+
+/// Report a call into a built-in collection namespace that names no
+/// operation, or passes the wrong number of arguments. Without this the call
+/// has no type and fails later with an unrelated lowering diagnostic.
+pub(super) fn check_collection_operation(expr: &EExpr, errors: &mut Vec<ElabError>) {
+    let EExpr::QualCall(_, namespace, name, args, span) = expr else {
+        return;
+    };
+    if !matches!(namespace.as_str(), "Set" | "Seq" | "Map") {
+        return;
+    }
+    let message = match COLLECTION_OPERATIONS
+        .iter()
+        .find(|(owner, operation, _)| owner == namespace && operation == name)
+    {
+        Some((_, _, arity)) if *arity == args.len() => return,
+        Some((_, _, arity)) => {
+            messages::collection_operation_arity(namespace, name, *arity, args.len())
+        }
+        None => {
+            let available = COLLECTION_OPERATIONS
+                .iter()
+                .filter(|(owner, _, _)| owner == namespace)
+                .map(|(_, operation, _)| format!("`{operation}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            messages::unknown_collection_operation(namespace, name, &available)
+        }
+    };
+    let mut error = ElabError::new(ErrorKind::TypeMismatch, message, "collection operation");
+    error.span = *span;
+    errors.push(error);
+}
+
+/// Report a step-composition operator applied to a plain value. Call only on
+/// pure definitions (functions, predicates, lemmas, constants), where there
+/// are no steps to compose; in scenes and workflows an operand names a step
+/// whatever its result type.
+pub(super) fn check_composition_operands(expr: &EExpr, env: &Env, errors: &mut Vec<ElabError>) {
+    let (symbol, left, right, span) = match expr {
+        EExpr::BinOp(_, BinOp::Unord, left, right, span) => ("|", left, right, span),
+        EExpr::BinOp(_, BinOp::Conc, left, right, span) => ("||", left, right, span),
+        EExpr::BinOp(_, BinOp::Xor, left, right, span) => ("^|", left, right, span),
+        EExpr::SameStep(_, left, right, span) => ("&", left, right, span),
+        EExpr::Seq(_, left, right, span) => ("->", left, right, span),
+        _ => return,
+    };
+    for operand in [left, right] {
+        let source_ty = operand.ty();
+        let value_ty = underlying(&source_ty, env);
+        let is_condition = matches!(value_ty, Ty::Builtin(BuiltinTy::Bool));
+        if !is_condition && classify(value_ty) != OperandClass::Unknown {
+            let mut error = ElabError::new(
+                ErrorKind::TypeMismatch,
+                messages::composition_operator_on_value(symbol, source_ty.name()),
+                "operator",
+            );
+            error.span = *span;
+            error.help = Some(messages::HELP_COMPOSITION_OPERANDS.into());
+            errors.push(error);
+            return;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -449,5 +532,85 @@ mod tests {
             span,
         );
         assert!(messages_for(&not, &env).is_empty());
+    }
+
+    #[test]
+    fn composition_operators_reject_plain_values_in_pure_definitions() {
+        let env = Env::new();
+        let span = Some(crate::span::Span { start: 3, end: 9 });
+        let compose = |symbol: &str, ty: Ty| {
+            let left = Box::new(var(ty.clone(), "a"));
+            let right = Box::new(var(ty.clone(), "b"));
+            match symbol {
+                "&" => EExpr::SameStep(ty, left, right, span),
+                "->" => EExpr::Seq(ty, left, right, span),
+                "|" => EExpr::BinOp(ty, BinOp::Unord, left, right, span),
+                "||" => EExpr::BinOp(ty, BinOp::Conc, left, right, span),
+                _ => EExpr::BinOp(ty, BinOp::Xor, left, right, span),
+            }
+        };
+        for symbol in ["&", "->", "|", "||", "^|"] {
+            for ty in [int_ty(), string_ty(), Ty::Seq(Box::new(int_ty()))] {
+                let mut errors = Vec::new();
+                check_composition_operands(&compose(symbol, ty.clone()), &env, &mut errors);
+                assert_eq!(errors.len(), 1, "{symbol} {ty:?}");
+                assert!(errors[0].message.contains(&format!("`{symbol}`")));
+                assert!(errors[0].message.contains("composes"));
+                assert_eq!(errors[0].span, span);
+            }
+            for ty in [
+                Ty::Builtin(BuiltinTy::Bool),
+                Ty::Error,
+                Ty::Named("Step".into()),
+            ] {
+                let mut errors = Vec::new();
+                check_composition_operands(&compose(symbol, ty.clone()), &env, &mut errors);
+                assert!(errors.is_empty(), "{symbol} {ty:?}");
+            }
+        }
+        // Ordinary operators are not this rule's concern.
+        let mut errors = Vec::new();
+        check_composition_operands(
+            &binop(BinOp::Add, var(int_ty(), "a"), var(int_ty(), "b")),
+            &env,
+            &mut errors,
+        );
+        assert!(errors.is_empty());
+    }
+
+    #[test]
+    fn collection_namespaces_reject_unknown_operations_and_wrong_arity() {
+        let call = |namespace: &str, name: &str, count: usize| {
+            EExpr::QualCall(
+                Ty::Error,
+                namespace.to_owned(),
+                name.to_owned(),
+                vec![var(Ty::Seq(Box::new(int_ty())), "xs"); count],
+                Some(crate::span::Span { start: 3, end: 9 }),
+            )
+        };
+        let messages = |expr: &EExpr| {
+            let mut errors = Vec::new();
+            check_collection_operation(expr, &mut errors);
+            errors.into_iter().map(|e| e.message).collect::<Vec<_>>()
+        };
+        for (namespace, name, arity) in COLLECTION_OPERATIONS {
+            assert!(
+                messages(&call(namespace, name, *arity)).is_empty(),
+                "{namespace}::{name}"
+            );
+            assert_eq!(messages(&call(namespace, name, arity + 1)).len(), 1);
+        }
+        assert_eq!(
+            messages(&call("Seq", "slice", 3)),
+            vec!["`Seq::slice` is not a collection operation; `Seq` provides `head`, `tail`, `length`, `empty`, `concat`"]
+        );
+        assert_eq!(
+            messages(&call("Seq", "tail", 2)),
+            vec!["`Seq::tail` takes 1 argument, got 2"]
+        );
+        // Other namespaces (relations, user types) are not this rule's concern.
+        assert!(messages(&call("Rel", "slice", 3)).is_empty());
+        assert!(messages(&call("Ledger", "total", 1)).is_empty());
     }
 }

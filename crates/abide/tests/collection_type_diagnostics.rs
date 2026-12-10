@@ -86,3 +86,83 @@ fn set_membership_updates_preserve_insertion_deletion_and_other_members() {
         }
     }
 }
+
+#[test]
+fn unknown_collection_operations_name_the_operation_and_the_alternatives() {
+    // `Seq::slice` previously surfaced as "named type `Seq` reached IR lowering".
+    for (call, operation, alternative) in [
+        ("Seq::slice(xs, 0, 2)", "Seq::slice", "`tail`"),
+        ("Seq::reverse(xs)", "Seq::reverse", "`concat`"),
+        ("Set::size(Set(1, 2))", "Set::size", "`union`"),
+        ("Map::keys(Map(1, 2))", "Map::keys", "`domain`"),
+    ] {
+        let source = format!(
+            "module Ops;\nfn f(xs: Seq<int>): bool\n  ensures true\n{{ {call} == {call} }}\n"
+        );
+        let (report, success) = report(&source, "z3", false);
+        assert!(!success, "{source}\n{report}");
+        let messages: Vec<&str> = report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["severity"] == "Error")
+            .map(|d| d["message"].as_str().unwrap())
+            .collect();
+        assert!(
+            messages
+                .iter()
+                .any(|message| message.contains(&format!("`{operation}`"))
+                    && message.contains(alternative)),
+            "{source}\n{messages:?}"
+        );
+        assert!(
+            !messages
+                .iter()
+                .any(|message| message.contains("reached IR lowering")),
+            "{messages:?}"
+        );
+        assert!(report["results"].as_array().unwrap().is_empty(), "{report}");
+    }
+    // A known operation with the wrong number of arguments says so.
+    let source =
+        "module Ops;\nfn f(xs: Seq<int>): Seq<int>\n  ensures true\n{ Seq::tail(xs, 1) }\n";
+    let (report, success) = report(source, "z3", false);
+    assert!(!success, "{report}");
+    assert!(
+        report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("`Seq::tail`") && m.contains("1 argument"))),
+        "{report}"
+    );
+}
+
+#[test]
+fn supported_collection_operations_still_verify() {
+    let source = "module Ops;
+fn parts(xs: Seq<int>, ys: Seq<int>): int
+  requires #xs > 0
+  ensures result == #xs + #ys
+{ if Seq::empty(ys) { 1 + Seq::length(Seq::tail(xs)) } else { #Seq::concat(xs, ys) } }
+fn first(xs: Seq<int>): int
+  requires #xs > 0
+  ensures result == xs[0]
+{ Seq::head(xs) }
+fn keys(m: Map<int, int>, k: int): bool
+  ensures result == (k in m)
+{ Map::has(m, k) }
+";
+    for solver in ["z3", "cvc5"] {
+        let (report, _) = report(source, solver, false);
+        assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+        let results = report["results"].as_array().unwrap();
+        assert_eq!(results.len(), 3, "{report}");
+        assert!(
+            results.iter().all(|r| r["kind"] == "fn_contract_proved"),
+            "{report}"
+        );
+    }
+}

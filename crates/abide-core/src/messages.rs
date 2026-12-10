@@ -725,6 +725,23 @@ pub fn enum_default_not_constructor(enum_name: &str, ctors: &str) -> String {
 
 // ── Collection operations ───────────────────────────────────────────
 
+/// A built-in collection namespace has no operation of this name.
+/// `available` lists the operations it does provide, already formatted.
+pub fn unknown_collection_operation(type_name: &str, func_name: &str, available: &str) -> String {
+    format!("`{type_name}::{func_name}` is not a collection operation; `{type_name}` provides {available}")
+}
+
+/// A built-in collection operation is called with the wrong number of arguments.
+pub fn collection_operation_arity(
+    type_name: &str,
+    func_name: &str,
+    expected: usize,
+    actual: usize,
+) -> String {
+    let plural = if expected == 1 { "" } else { "s" };
+    format!("`{type_name}::{func_name}` takes {expected} argument{plural}, got {actual}")
+}
+
 pub fn collection_op_unsupported_arity(type_name: &str, func_name: &str, n: usize) -> String {
     format!("{type_name}::{func_name} takes {n} arguments, which is not supported")
 }
@@ -766,6 +783,17 @@ pub fn operator_undefined_for_type(operator: &str, ty: &str, underlying: Option<
     }
 }
 
+/// A step-composition operator (`&`, `|`, `||`, `^|`, `->`) is applied to a
+/// plain value in a pure definition, e.g. `a & b` on integers.
+pub fn composition_operator_on_value(operator: &str, ty: &str) -> String {
+    format!(
+        "operator `{operator}` composes steps and conditions; it is not defined for an operand of type `{ty}`"
+    )
+}
+
+pub const HELP_COMPOSITION_OPERANDS: &str = "use `and`, `or` and `implies` for boolean logic; \
+     `&`, `|`, `||`, `^|` and `->` are not bitwise or arithmetic operators";
+
 pub const HELP_ARITHMETIC_OPERANDS: &str = "arithmetic and ordering operators take `int`, `real` \
      or `float` operands; `+`, `-`, `*` and the comparison operators also apply to two sets or relations";
 
@@ -804,6 +832,15 @@ pub const DIVISION_WELL_DEFINEDNESS_INCONCLUSIVE: &str =
     "could not prove division/modulo well-definedness: a `/` or `%` operation is \
      present but the solver could not establish that the divisor is non-zero in \
      every reachable state";
+
+/// A target was not checked because function contracts it may rely on were
+/// not proved. `functions` lists them, already formatted.
+pub fn blocked_by_unproved_functions(functions: &str) -> String {
+    format!(
+        "not checked: this target may rely on {functions}, whose contract was not proved — \
+         fix the function contract first"
+    )
+}
 
 /// A function body/contract evaluates a checked division/modulo whose divisor
 /// is not provably non-zero under the function's preconditions.

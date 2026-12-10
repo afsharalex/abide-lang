@@ -21010,6 +21010,23 @@ fn admitted_todo_fn_contract() -> IRFunction {
     }
 }
 
+/// After a hard preflight failure the target is not dispatched: its only
+/// result says it was not checked and names the unproved function.
+fn assert_blocked_without_a_verdict(results: &[VerificationResult], target: &str, function: &str) {
+    let for_target = results
+        .iter()
+        .filter(|result| result_name(result) == target)
+        .collect::<Vec<_>>();
+    assert!(
+        matches!(
+            for_target.as_slice(),
+            [VerificationResult::Unprovable { hint, .. }]
+                if hint.contains("not checked") && hint.contains(&format!("`{function}`"))
+        ),
+        "`{target}` should be reported as blocked by `{function}` and nothing else: {results:#?}"
+    );
+}
+
 #[test]
 fn failing_fn_contract_preflight_stops_verify_dispatch() {
     let mut ir = make_fn_ir(bad_identity_fn_contract());
@@ -21021,12 +21038,7 @@ fn failing_fn_contract_preflight_stops_verify_dispatch() {
         matches!(&results[0], VerificationResult::FnContractFailed { name, .. } if name == "bad"),
         "function contract should be checked before verify blocks: {results:#?}"
     );
-    assert!(
-        !results
-            .iter()
-            .any(|result| result_name(result) == "should_not_run"),
-        "verify block should not run after hard preflight failure: {results:#?}"
-    );
+    assert_blocked_without_a_verdict(&results, "should_not_run", "bad");
 }
 
 #[test]
@@ -21101,12 +21113,7 @@ fn failing_fn_contract_preflight_stops_targeted_verify_dispatch() {
         matches!(&results[0], VerificationResult::FnContractFailed { name, .. } if name == "bad"),
         "function contract should gate targeted verify blocks: {results:#?}"
     );
-    assert!(
-        !results
-            .iter()
-            .any(|result| result_name(result) == "should_not_run"),
-        "targeted verify block should not run after hard preflight failure: {results:#?}"
-    );
+    assert_blocked_without_a_verdict(&results, "should_not_run", "bad");
 }
 
 #[test]
@@ -21155,12 +21162,7 @@ fn admitted_fn_contract_does_not_suppress_other_fn_preflight() {
         )),
         "other functions must still be checked after a scoped sorry: {results:#?}"
     );
-    assert!(
-        !results
-            .iter()
-            .any(|result| result_name(result) == "should_not_run"),
-        "hard failures in other functions should still gate verify blocks: {results:#?}"
-    );
+    assert_blocked_without_a_verdict(&results, "should_not_run", "bad");
 }
 
 #[test]
@@ -21209,12 +21211,7 @@ fn todo_fn_contract_does_not_suppress_other_fn_preflight() {
         )),
         "other functions must still be checked after a scoped todo: {results:#?}"
     );
-    assert!(
-        !results
-            .iter()
-            .any(|result| result_name(result) == "should_not_run"),
-        "hard failures in other functions should still gate verify blocks: {results:#?}"
-    );
+    assert_blocked_without_a_verdict(&results, "should_not_run", "bad");
 }
 
 #[test]

@@ -176,6 +176,7 @@ pub(crate) fn check_with_mode(
     super::resolve::validate::walk_env_exprs(env, &mut |expr| {
         check_ctor_record_node(expr, &env.variant_fields, &mut errors);
         operators::check_operator_operands(expr, env, &mut errors);
+        operators::check_collection_operation(expr, &mut errors);
         if let EExpr::Var(Ty::Error, name, span) = expr {
             let mut owners = env
                 .types
@@ -199,6 +200,41 @@ pub(crate) fn check_with_mode(
             }
         }
     });
+
+    // Pure definitions have no steps to compose: a composition operator on a
+    // plain value there is a misuse, not a workflow.
+    {
+        let mut visit =
+            |expr: &EExpr| operators::check_composition_operands(expr, env, &mut errors);
+        for function in env.fns.values() {
+            super::resolve::validate::walk_expr(&function.body, &mut visit);
+            for contract in &function.contracts {
+                match contract {
+                    EContract::Requires(expr)
+                    | EContract::Ensures(expr)
+                    | EContract::Invariant(expr) => {
+                        super::resolve::validate::walk_expr(expr, &mut visit);
+                    }
+                    EContract::Decreases { measures, .. } => {
+                        for measure in measures {
+                            super::resolve::validate::walk_expr(measure, &mut visit);
+                        }
+                    }
+                }
+            }
+        }
+        for lemma in &env.lemmas {
+            for expr in &lemma.body {
+                super::resolve::validate::walk_expr(expr, &mut visit);
+            }
+        }
+        for pred in env.preds.values() {
+            super::resolve::validate::walk_expr(&pred.body, &mut visit);
+        }
+        for constant in env.consts.values() {
+            super::resolve::validate::walk_expr(&constant.body, &mut visit);
+        }
+    }
 
     // Check for cyclic pred/prop definitions
     errors.extend(check_pred_prop_cycles(env));

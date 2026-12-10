@@ -2873,6 +2873,12 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
     fn run(mut self) -> Vec<VerificationResult> {
         self.verify_function_contracts();
         if self.has_blocking_function_preflight_failure() {
+            // Nothing that may rely on an unproved function is checked, but
+            // every selected target is still reported, and lemmas that do not
+            // reach an unproved function run as usual.
+            let unproved = self.unproved_function_names();
+            self.verify_lemmas_blocked_by(&unproved);
+            self.report_blocked_system_targets(&unproved);
             return self.finish();
         }
         self.verify_lemmas();
@@ -2933,8 +2939,137 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
         Some(effective_config)
     }
 
+    /// Functions whose contract verification did not end in a proof.
+    fn unproved_function_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .results
+            .iter()
+            .filter(|result| {
+                matches!(
+                    result,
+                    VerificationResult::FnContractFailed { .. }
+                        | VerificationResult::Unprovable { .. }
+                        | VerificationResult::VerificationError { .. }
+                )
+            })
+            .map(|result| {
+                let name = result_name(result);
+                let function = name.strip_prefix("fn_").unwrap_or(name);
+                if self.ir.functions.iter().any(|f| f.name == function) {
+                    function.to_owned()
+                } else {
+                    name.to_owned()
+                }
+            })
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// The unproved functions reachable from `exprs` through definitions.
+    fn unproved_functions_reached_by(&self, exprs: &[IRExpr], unproved: &[String]) -> Vec<String> {
+        let mut reached = HashSet::new();
+        collect_def_refs_in_exprs(exprs, &mut reached);
+        let mut pending: Vec<String> = reached.iter().cloned().collect();
+        while let Some(name) = pending.pop() {
+            let Some(function) = self.ir.functions.iter().find(|f| f.name == name) else {
+                continue;
+            };
+            let mut inner = HashSet::new();
+            collect_def_refs_in_exprs(std::slice::from_ref(&function.body), &mut inner);
+            collect_def_refs_in_exprs(&function.requires, &mut inner);
+            collect_def_refs_in_exprs(&function.ensures, &mut inner);
+            for callee in inner {
+                if reached.insert(callee.clone()) {
+                    pending.push(callee);
+                }
+            }
+        }
+        unproved
+            .iter()
+            .filter(|name| reached.contains(*name))
+            .cloned()
+            .collect()
+    }
+
+    fn push_blocked(
+        &mut self,
+        name: &str,
+        functions: &[String],
+        span: Option<crate::span::Span>,
+        file: Option<String>,
+    ) {
+        let listed = functions
+            .iter()
+            .map(|function| format!("`{function}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.push_result(VerificationResult::Unprovable {
+            name: name.to_owned(),
+            hint: crate::messages::blocked_by_unproved_functions(&listed),
+            assumptions: Vec::new(),
+            span,
+            file,
+        });
+    }
+
+    /// Run the lemmas that reach no unproved function; report the others.
+    fn verify_lemmas_blocked_by(&mut self, unproved: &[String]) {
+        let blocked: HashMap<String, Vec<String>> = self
+            .ir
+            .lemmas
+            .iter()
+            .filter_map(|lemma| {
+                let reached = self.unproved_functions_reached_by(&lemma.body, unproved);
+                (!reached.is_empty()).then(|| (lemma.name.clone(), reached))
+            })
+            .collect();
+        self.verify_lemmas_except(&blocked);
+        for lemma in &self.ir.lemmas {
+            if !should_run_target(self.config, VerifyTargetKind::Lemma, &lemma.name) {
+                continue;
+            }
+            if let Some(functions) = blocked.get(&lemma.name) {
+                self.push_blocked(&lemma.name, functions, lemma.span, lemma.file.clone());
+            }
+        }
+    }
+
+    /// System-level targets may call any function through commands, actions
+    /// and queries, so each selected one is reported as blocked.
+    fn report_blocked_system_targets(&mut self, unproved: &[String]) {
+        let config = self.config;
+        let mut blocked = Vec::new();
+        for block in &self.ir.verifies {
+            if should_run_target(config, VerifyTargetKind::Verify, &block.name) {
+                blocked.push((block.name.clone(), block.span, block.file.clone()));
+            }
+        }
+        for block in &self.ir.scenes {
+            if should_run_target(config, VerifyTargetKind::Scene, &block.name) {
+                blocked.push((block.name.clone(), block.span, block.file.clone()));
+            }
+        }
+        for block in &self.ir.theorems {
+            if should_run_target(config, VerifyTargetKind::Theorem, &block.name) {
+                blocked.push((block.name.clone(), block.span, block.file.clone()));
+            }
+        }
+        for (name, span, file) in blocked {
+            self.push_blocked(&name, unproved, span, file);
+        }
+    }
+
     fn verify_lemmas(&mut self) {
+        self.verify_lemmas_except(&HashMap::new());
+    }
+
+    fn verify_lemmas_except(&mut self, blocked: &HashMap<String, Vec<String>>) {
         for lemma_block in &self.ir.lemmas {
+            if blocked.contains_key(&lemma_block.name) {
+                continue;
+            }
             let selected =
                 should_run_target(self.config, VerifyTargetKind::Lemma, &lemma_block.name);
             if !selected && !should_prepare_lemma_dependency(self.config) {

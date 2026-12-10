@@ -5924,6 +5924,21 @@ fn identity(x: int): int
     );
 }
 
+/// The target was not checked, and says so: it is reported as blocked by the
+/// function whose contract was not proved, never dropped from the results.
+fn assert_blocked_by(results: &[abide::verify::VerificationResult], target: &str, function: &str) {
+    assert!(
+        results.iter().any(|r| matches!(
+            r,
+            abide::verify::VerificationResult::Unprovable { name, hint, .. }
+                if name == target
+                    && hint.contains("not checked")
+                    && hint.contains(&format!("`{function}`"))
+        )),
+        "`{target}` should be reported as blocked by `{function}`: {results:#?}"
+    );
+}
+
 #[test]
 fn failing_fn_contract_gates_verify_blocks() {
     let dir = tempfile::tempdir().expect("create tempdir");
@@ -5963,12 +5978,12 @@ verify should_not_run {
                 abide::verify::VerificationResult::Proved { name, .. }
                     | abide::verify::VerificationResult::Checked { name, .. }
                     | abide::verify::VerificationResult::Counterexample { name, .. }
-                    | abide::verify::VerificationResult::Unprovable { name, .. }
                     if name == "should_not_run"
             )
         }),
         "verify block should not run after a failing function preflight: {results:#?}"
     );
+    assert_blocked_by(&results, "should_not_run", "bad");
 }
 
 #[test]
@@ -6014,8 +6029,21 @@ verify should_not_run {
         combined.contains("bad"),
         "CLI output should name the failing function\n{combined}"
     );
+    // The selected block is not checked against the unproved function: it
+    // is reported as blocked, with no verdict of its own.
+    let block_lines = combined
+        .lines()
+        .filter(|line| line.contains("should_not_run"))
+        .collect::<Vec<_>>();
     assert!(
-        !combined.contains("should_not_run"),
+        combined.contains("not checked") && !block_lines.is_empty(),
+        r"selected verify block should be reported as blocked
+{combined}"
+    );
+    assert!(
+        !block_lines
+            .iter()
+            .any(|line| line.contains("CHECKED") || line.contains("PROVED")),
         r"selected verify block should not run after a failing function preflight
 {combined}"
     );
@@ -6127,12 +6155,12 @@ verify should_not_run {
                 abide::verify::VerificationResult::Proved { name, .. }
                     | abide::verify::VerificationResult::Checked { name, .. }
                     | abide::verify::VerificationResult::Counterexample { name, .. }
-                    | abide::verify::VerificationResult::Unprovable { name, .. }
                     if name == "should_not_run"
             )
         }),
         "hard failures in other functions should still gate verify blocks: {results:#?}"
     );
+    assert_blocked_by(&results, "should_not_run", "bad");
 }
 
 #[test]
@@ -6288,12 +6316,12 @@ verify should_not_run {
                 abide::verify::VerificationResult::Proved { name, .. }
                     | abide::verify::VerificationResult::Checked { name, .. }
                     | abide::verify::VerificationResult::Counterexample { name, .. }
-                    | abide::verify::VerificationResult::Unprovable { name, .. }
                     if name == "should_not_run"
             )
         }),
         "hard failures in other functions should still gate verify blocks: {results:#?}"
     );
+    assert_blocked_by(&results, "should_not_run", "bad");
 }
 
 #[test]

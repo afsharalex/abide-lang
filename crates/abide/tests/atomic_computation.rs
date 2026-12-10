@@ -685,7 +685,22 @@ fn collection_loop_computation_is_exact_on_both_solver_routes() {
                 .contains("loop invariant is not preserved"),
             "{report}"
         );
-        assert_eq!(report["results"].as_array().unwrap().len(), 1, "{report}");
+        // The system targets are not checked against an unproved helper, and
+        // each is reported as blocked rather than dropped.
+        let results = report["results"].as_array().unwrap();
+        assert_eq!(results.len(), 3, "{report}");
+        for blocked in ["exact", "chosen"] {
+            let result = results
+                .iter()
+                .find(|result| result["name"] == blocked)
+                .unwrap_or_else(|| panic!("{blocked}: {report}"));
+            assert_eq!(result["kind"], "unprovable", "{report}");
+            let hint = result["hint"].as_str().unwrap();
+            assert!(
+                hint.contains("not checked") && hint.contains("`score`"),
+                "{report}"
+            );
+        }
     }
 }
 

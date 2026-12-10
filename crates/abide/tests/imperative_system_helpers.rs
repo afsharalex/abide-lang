@@ -269,7 +269,22 @@ fn cli_system_verification_uses_exact_imperative_helpers() {
                 solver,
             );
             assert_kind(&wrong, "increment", "fn_contract_failed");
-            assert_eq!(wrong["results"].as_array().unwrap().len(), 1, "{wrong}");
+            // The system targets are not checked against an unproved helper,
+            // and each is reported as blocked rather than dropped.
+            let results = wrong["results"].as_array().unwrap();
+            assert_eq!(results.len(), 3, "{wrong}");
+            for blocked in ["bounded", "one_tick"] {
+                assert_kind(&wrong, blocked, "unprovable");
+                let hint = results
+                    .iter()
+                    .find(|result| result["name"] == blocked)
+                    .and_then(|result| result["hint"].as_str())
+                    .unwrap_or_else(|| panic!("{blocked}: {wrong}"));
+                assert!(
+                    hint.contains("not checked") && hint.contains("`increment`"),
+                    "{wrong}"
+                );
+            }
         }
     }
 }

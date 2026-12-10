@@ -377,6 +377,25 @@ pub(super) fn matrix_exhaustive(
     };
 
     if let Some((enum_name, ctors)) = resolve_to_enum_info(head_ty, types) {
+        // An uninhabited enum has no value to cover.
+        if ctors.is_empty() {
+            return true;
+        }
+        // No row can cover any value of the remaining columns.
+        if matrix.is_empty() {
+            return false;
+        }
+        // When no row inspects this column, every row covers all of its
+        // values: drop the column instead of enumerating constructors.
+        // Constructor specialization therefore happens only when it consumes
+        // a constructor pattern, so the check terminates on recursive enums.
+        if matrix.iter().all(|row| {
+            row.first()
+                .is_some_and(|head| pattern_is_catchall(head, ctors))
+        }) {
+            let rest: Vec<Vec<EPattern>> = matrix.iter().map(|row| row[1..].to_vec()).collect();
+            return matrix_exhaustive(rest_types, &rest, types, variant_fields);
+        }
         ctors.iter().all(|ctor| {
             let field_types = variant_field_types(enum_name, ctor, variant_fields);
             let mut sub = Vec::new();
@@ -846,5 +865,81 @@ mod tests {
             check(&binding_covers).is_empty(),
             "a binding at a nested field must cover the entire variant"
         );
+    }
+
+    fn list_types() -> (HashMap<String, Ty>, VariantFieldsMap, Ty) {
+        let list = Ty::Enum("L".to_string(), vec!["Nil".to_string(), "Cons".to_string()]);
+        let mut types = HashMap::new();
+        types.insert("L".to_string(), list.clone());
+        let mut variant_fields = VariantFieldsMap::new();
+        variant_fields.insert(
+            "L".to_string(),
+            vec![
+                ("Nil".to_string(), vec![]),
+                (
+                    "Cons".to_string(),
+                    vec![
+                        ("head".to_string(), Ty::Builtin(BuiltinTy::Int)),
+                        ("tail".to_string(), list.clone()),
+                    ],
+                ),
+            ],
+        );
+        (types, variant_fields, list)
+    }
+
+    fn nil() -> EPattern {
+        EPattern::Var("Nil".to_string())
+    }
+
+    fn cons(tail: EPattern) -> EPattern {
+        EPattern::Ctor("Cons".to_string(), vec![("tail".to_string(), tail)])
+    }
+
+    #[test]
+    fn recursive_enum_matrices_terminate_and_decide_coverage() {
+        let (types, variant_fields, list) = list_types();
+        let covers = |rows: Vec<EPattern>| {
+            let matrix: Vec<Vec<EPattern>> = rows.into_iter().map(|row| vec![row]).collect();
+            matrix_exhaustive(
+                std::slice::from_ref(&list),
+                &matrix,
+                &types,
+                &variant_fields,
+            )
+        };
+        // Every constructor listed; payloads unconstrained.
+        assert!(covers(vec![nil(), cons(EPattern::Wild)]));
+        assert!(covers(vec![EPattern::Wild]));
+        assert!(covers(vec![nil(), cons(nil()), cons(cons(EPattern::Wild))]));
+        assert!(covers(vec![
+            cons(cons(cons(EPattern::Wild))),
+            cons(cons(nil())),
+            cons(nil()),
+            nil(),
+        ]));
+        // A missing constructor, at the top or inside a payload.
+        assert!(!covers(vec![nil()]));
+        assert!(!covers(vec![cons(EPattern::Wild)]));
+        assert!(!covers(vec![nil(), cons(cons(EPattern::Wild))]));
+        assert!(!covers(vec![
+            nil(),
+            cons(nil()),
+            cons(cons(cons(EPattern::Wild)))
+        ]));
+        assert!(!covers(vec![]));
+    }
+
+    #[test]
+    fn an_uninhabited_enum_column_is_vacuously_covered() {
+        let empty = Ty::Enum("Never".to_string(), vec![]);
+        let mut types = HashMap::new();
+        types.insert("Never".to_string(), empty.clone());
+        assert!(matrix_exhaustive(
+            &[empty],
+            &[],
+            &types,
+            &VariantFieldsMap::new()
+        ));
     }
 }

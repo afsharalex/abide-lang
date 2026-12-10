@@ -2358,6 +2358,18 @@ fn termination_binding_value(
     }
 }
 
+fn pattern_binds(pattern: &crate::ir::types::IRPattern, name: &str) -> bool {
+    use crate::ir::types::IRPattern;
+    match pattern {
+        IRPattern::PVar { name: bound } => bound == name,
+        IRPattern::PWild => false,
+        IRPattern::PCtor { fields, .. } => fields
+            .iter()
+            .any(|field| pattern_binds(&field.pattern, name)),
+        IRPattern::POr { left, right } => pattern_binds(left, name) || pattern_binds(right, name),
+    }
+}
+
 /// Recursively walk a function body to find all recursive call sites.
 ///
 /// Collects `(path_conditions, actual_arguments)` for each call to `fn_name`.
@@ -2476,6 +2488,10 @@ fn collect_recursive_calls(
             for arm in arms {
                 let pat_cond =
                     encode_pattern_cond(&scrut_val, &arm.pattern, &HashMap::new(), search.vctx)?;
+                // The arm's guard and body see the variables its pattern
+                // binds; they go out of scope again after the arm.
+                let outer_env = env.clone();
+                super::encode::bind_pattern_vars(&arm.pattern, &scrut_val, env, search.vctx)?;
                 let full_arm_cond = if let Some(guard) = &arm.guard {
                     let guard_val = encode_termination_at_path(
                         guard,
@@ -2514,6 +2530,17 @@ fn collect_recursive_calls(
                                          // Pop prior negations
                 for _ in 0..n_prior {
                     search.path_conds.pop();
+                }
+
+                // Restore the pattern's names; keep assignments the arm made
+                // to variables that exist outside it.
+                let arm_env = std::mem::replace(env, outer_env);
+                for (name, value) in arm_env {
+                    if let Some(outer) = env.get_mut(&name) {
+                        if !pattern_binds(&arm.pattern, &name) {
+                            *outer = value;
+                        }
+                    }
                 }
 
                 // For subsequent arms: this arm's condition was false
@@ -2778,6 +2805,30 @@ fn bad(): int ensures result < 0 { countup(2) }",
             &mut |r| results.push(r),
         );
         results
+    }
+
+    #[test]
+    fn termination_analysis_binds_match_arm_variables() {
+        let source = "enum Tree = Leaf | Node { left: Tree, right: Tree };
+fn size(t: Tree, fuel: int): int requires fuel >= 0 decreases fuel
+{ if fuel == 0 { 0 } else { match t { Node { left: l, right: r } => 1 + size(l, fuel - 1) + size(r, fuel - 1)  _ => 1 } } }
+fn guarded(t: Tree, fuel: int): int requires fuel >= 0 decreases fuel
+{ match t { Node { left: l, right: r } if fuel > 0 => guarded(r, fuel - 1)  _ => 0 } }
+fn stuck(t: Tree, fuel: int): int requires fuel >= 0 decreases fuel
+{ if fuel == 0 { 0 } else { match t { Node { left: l, right: r } => 1 + stuck(l, fuel)  _ => 1 } } }";
+        let results = contract_results(source);
+        let unproved: Vec<_> = results
+            .iter()
+            .filter_map(|result| match result {
+                VerificationResult::Unprovable { name, hint, .. } => {
+                    Some((name.as_str(), hint.as_str()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(unproved.len(), 1, "{results:?}");
+        assert_eq!(unproved[0].0, "fn_stuck", "{results:?}");
+        assert!(!unproved[0].1.contains("unbound variable"), "{results:?}");
     }
 
     const COUNTING_CALLEE: &str = r"fn count_positive(q: Seq<int>): int

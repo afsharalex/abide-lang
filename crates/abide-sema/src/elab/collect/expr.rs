@@ -43,6 +43,9 @@ pub(super) fn collect_qualified_call(
         // Map operations
         ("Map", "has") => qc(bool_ty), // 2-arg: map × key → bool
         ("Map", "domain" | "range" | "merge") => qc(u), // map → set / map × map → map
+        // Any other name in a built-in collection namespace is kept as a
+        // qualified call so checking can report it as an unknown operation.
+        ("Set" | "Seq" | "Map", _) => qc(u),
         _ => None,
     }
 }
@@ -805,9 +808,19 @@ mod tests {
             );
         }
 
+        // An unknown name in a collection namespace is carried as an untyped
+        // qualified call so checking reports it as an unknown operation.
         assert!(
-            collect_qualified_call("Seq", "unknown", vec![], None).is_none(),
-            "unknown qualified collection calls should not be treated as builtins"
+            matches!(
+                collect_qualified_call("Seq", "unknown", vec![], None),
+                Some(EExpr::QualCall(Ty::Error, ref namespace, ref name, _, _))
+                    if namespace == "Seq" && name == "unknown"
+            ),
+            "unknown collection operations should reach the operation check"
+        );
+        assert!(
+            collect_qualified_call("Ledger", "unknown", vec![], None).is_none(),
+            "other namespaces are not collection builtins"
         );
     }
 
