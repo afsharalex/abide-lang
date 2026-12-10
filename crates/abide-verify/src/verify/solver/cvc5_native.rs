@@ -85,6 +85,7 @@ impl Manager {
     fallible!(mk_anonymous_var(sort: Sort) -> Term);
     fallible!(mk_real_from_rational(numerator: i64, denominator: i64) -> Term);
     fallible!(mk_dt_sort(declaration: &DatatypeDecl) -> Sort);
+    fallible!(mk_dt_sorts(declarations: &[DatatypeDecl]) -> Vec<Sort>);
 
     // Upstream CString conversion is infallible only for strings without NUL.
     pub(crate) fn name(operation: &'static str, name: &str) -> BackendResult<()> {

@@ -1405,7 +1405,7 @@ pub(super) fn encode_pure_aggregate(
         crate::ir::types::IRType::Bool => {
             vec![smt::bool_val(false), smt::bool_val(true)]
         }
-        crate::ir::types::IRType::Enum { .. } if !domain.has_variant_fields() => {
+        crate::ir::types::IRType::Enum { .. } if !smt::enum_has_payload(domain) => {
             let n = enum_variant_count(domain);
             (0..n).map(|i| smt::int_val(i as i64)).collect()
         }

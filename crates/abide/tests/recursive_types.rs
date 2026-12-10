@@ -176,3 +176,195 @@ fn stuck(t: Tree, fuel: int): int
         assert_eq!(unproved[0].0, "fn_stuck", "{solver}: {unproved:?}");
     }
 }
+
+const EXPR: &str = "module Recursive;
+enum Expr = Lit { value: int } | Add { left: Expr, right: Expr } | Neg { inner: Expr };
+";
+
+/// Verify `source` on one solver and return `(name, kind)` for every result.
+fn verdicts(source: &str, solver: &str) -> (Value, Vec<(String, String)>) {
+    let (output, report) = run("verify", source, &["--solver", solver]);
+    assert_no_crash(&output);
+    let report = report.unwrap_or_else(|| panic!("no report: {}", text(&output)));
+    let verdicts = report["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["name"].as_str().unwrap().to_owned(),
+                r["kind"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    (report, verdicts)
+}
+
+fn kind_of(verdicts: &[(String, String)], name: &str) -> String {
+    verdicts
+        .iter()
+        .find(|(found, _)| found == name)
+        .map_or_else(
+            || panic!("no result for {name}: {verdicts:?}"),
+            |(_, kind)| kind.clone(),
+        )
+}
+
+#[test]
+fn contracts_construct_and_inspect_recursive_values_on_both_solvers() {
+    let source = format!(
+        "{EXPR}
+fn wrap(e: Expr): Expr ensures true {{ @Neg {{ inner: e }} }}
+fn wrap_is_neg(e: Expr): bool ensures result
+{{ match @Neg {{ inner: e }} {{ Neg {{ .. }} => true  _ => false }} }}
+fn unwrap_wrapped(e: Expr): Expr ensures result == e
+{{ match @Neg {{ inner: e }} {{ Neg {{ inner: i }} => i  _ => e }} }}
+fn two(): Expr ensures result != @Lit {{ value: 2 }}
+{{ @Add {{ left: @Lit {{ value: 1 }}, right: @Lit {{ value: 1 }} }} }}
+fn nested(e: Expr): int ensures result == 1
+{{ match @Neg {{ inner: @Neg {{ inner: e }} }} {{ Neg {{ inner: Neg {{ .. }} }} => 1  _ => 0 }} }}
+fn wrap_changes(e: Expr): Expr ensures result == e {{ @Neg {{ inner: e }} }}
+fn shallow(e: Expr): int ensures result == 0
+{{ match e {{ Neg {{ inner: Neg {{ .. }} }} => 1  _ => 0 }} }}"
+    );
+    for solver in ["z3", "cvc5"] {
+        let (report, verdicts) = verdicts(&source, solver);
+        for proved in ["wrap", "wrap_is_neg", "unwrap_wrapped", "two", "nested"] {
+            assert_eq!(
+                kind_of(&verdicts, proved),
+                "fn_contract_proved",
+                "{solver}: {report}"
+            );
+        }
+        // A wrapped value is never the value it wraps, and a value can be a
+        // doubly nested negation: both false claims are refuted.
+        for failed in ["wrap_changes", "shallow"] {
+            assert_eq!(
+                kind_of(&verdicts, failed),
+                "fn_contract_failed",
+                "{solver}: {report}"
+            );
+        }
+        assert_eq!(verdicts.len(), 7, "{solver}: {report}");
+    }
+}
+
+#[test]
+fn recursive_functions_over_recursive_values_keep_their_verdicts() {
+    let source = format!(
+        "{EXPR}
+fn eval(e: Expr, fuel: int): int
+  requires fuel >= 0
+  decreases fuel
+{{ if fuel == 0 {{ 0 }} else {{ match e {{
+  Lit {{ value: v }} => v
+  Add {{ left: l, right: r }} => eval(l, fuel - 1) + eval(r, fuel - 1)
+  Neg {{ inner: i }} => 0 - eval(i, fuel - 1)
+}} }} }}
+fn lit_evaluates(n: int): int ensures result == n {{ eval(@Lit {{ value: n }}, 1) }}
+fn neg_evaluates(n: int): int ensures result == 0 - n
+{{ eval(@Neg {{ inner: @Lit {{ value: n }} }}, 2) }}
+fn neg_is_not_identity(n: int): int ensures result == n
+{{ eval(@Neg {{ inner: @Lit {{ value: n }} }}, 2) }}"
+    );
+    for solver in ["z3", "cvc5"] {
+        let (report, verdicts) = verdicts(&source, solver);
+        for proved in ["eval", "lit_evaluates", "neg_evaluates"] {
+            assert_eq!(
+                kind_of(&verdicts, proved),
+                "fn_contract_proved",
+                "{solver}: {report}"
+            );
+        }
+        assert_eq!(
+            kind_of(&verdicts, "neg_is_not_identity"),
+            "fn_contract_failed",
+            "{solver}: {report}"
+        );
+    }
+}
+
+#[test]
+fn mutually_recursive_enums_hold_values_of_each_other() {
+    let source = "module Recursive;
+enum Stmt = Skip | Block { first: Stmt, rest: Stmt } | Eval { e: Term };
+enum Term = Num { n: int } | Do { body: Stmt };
+fn lift(t: Term): Stmt ensures true { @Eval { e: t } }
+fn nest(s: Stmt): Term ensures result != @Num { n: 0 } { @Do { body: s } }
+fn roundtrip(s: Stmt): Stmt ensures result == s
+{ match @Do { body: s } { Do { body: b } => b  _ => @Skip } }
+fn wrong(s: Stmt): Stmt ensures result == s { @Eval { e: @Do { body: s } } }";
+    for solver in ["z3", "cvc5"] {
+        let (report, verdicts) = verdicts(source, solver);
+        for proved in ["lift", "nest", "roundtrip"] {
+            assert_eq!(
+                kind_of(&verdicts, proved),
+                "fn_contract_proved",
+                "{solver}: {report}"
+            );
+        }
+        assert_eq!(
+            kind_of(&verdicts, "wrong"),
+            "fn_contract_failed",
+            "{solver}: {report}"
+        );
+    }
+}
+
+#[test]
+fn recursion_through_a_container_is_reported_not_approximated() {
+    for (source, name) in [
+        (
+            "module Recursive;
+enum Json = Null | Num { n: int } | Arr { items: Seq<Json> };
+fn single(j: Json): Json ensures true { @Arr { items: Seq(j) } }",
+            "Json",
+        ),
+        (
+            "module Recursive;
+struct Pair { left: Tree, right: Tree }
+enum Tree = Leaf | Node { kids: Pair };
+fn leaf(): Tree ensures true { @Leaf }",
+            "Tree",
+        ),
+    ] {
+        for solver in ["z3", "cvc5"] {
+            let (report, verdicts) = verdicts(source, solver);
+            assert!(
+                verdicts
+                    .iter()
+                    .all(|(_, kind)| kind == "verification_error"),
+                "{solver}: {report}"
+            );
+            let reason = report["results"][0]["reason"].as_str().unwrap();
+            assert!(
+                reason.contains(&format!(
+                    "enum `{name}` refers to itself inside a collection"
+                )),
+                "{solver}: {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn non_recursive_payload_enums_are_unchanged() {
+    let source = "module Recursive;
+enum Colour = Red | Green | Blue;
+enum Shape = Dot | Box { side: int, fill: Colour };
+fn paint(c: Colour): Shape ensures result != @Dot { @Box { side: 1, fill: c } }
+fn bad(c: Colour): Colour ensures result == @Red { c }";
+    for solver in ["z3", "cvc5"] {
+        let (report, verdicts) = verdicts(source, solver);
+        assert_eq!(
+            kind_of(&verdicts, "paint"),
+            "fn_contract_proved",
+            "{solver}: {report}"
+        );
+        assert_eq!(
+            kind_of(&verdicts, "bad"),
+            "fn_contract_failed",
+            "{solver}: {report}"
+        );
+    }
+}

@@ -2831,6 +2831,42 @@ fn stuck(t: Tree, fuel: int): int requires fuel >= 0 decreases fuel
         assert!(!unproved[0].1.contains("unbound variable"), "{results:?}");
     }
 
+    #[test]
+    fn contracts_construct_and_inspect_recursive_enum_values() {
+        let results = contract_results(
+            "enum Expr = Lit { value: int } | Add { left: Expr, right: Expr } | Neg { inner: Expr };
+fn wrap(e: Expr): Expr ensures true { @Neg { inner: e } }
+fn wrap_is_neg(e: Expr): bool ensures result
+{ match @Neg { inner: e } { Neg { .. } => true  _ => false } }
+fn unwrap_wrapped(e: Expr): Expr ensures result == e
+{ match @Neg { inner: e } { Neg { inner: i } => i  _ => e } }
+fn wrap_changes(e: Expr): Expr ensures result == e { @Neg { inner: e } }",
+        );
+        let outcome = |wanted: &str| {
+            results
+                .iter()
+                .find_map(|result| match result {
+                    VerificationResult::FnContractProved { name, .. } if name == wanted => {
+                        Some("proved".to_owned())
+                    }
+                    VerificationResult::FnContractFailed { name, .. } if name == wanted => {
+                        Some("failed".to_owned())
+                    }
+                    VerificationResult::Unprovable { name, hint, .. }
+                        if name == &format!("fn_{wanted}") =>
+                    {
+                        Some(hint.clone())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("no verdict for {wanted}: {results:?}"))
+        };
+        assert_eq!(outcome("wrap"), "proved");
+        assert_eq!(outcome("wrap_is_neg"), "proved");
+        assert_eq!(outcome("unwrap_wrapped"), "proved");
+        assert_eq!(outcome("wrap_changes"), "failed");
+    }
+
     const COUNTING_CALLEE: &str = r"fn count_positive(q: Seq<int>): int
   ensures result >= 0 and result <= #q
 { var n = 0; var i = 0;

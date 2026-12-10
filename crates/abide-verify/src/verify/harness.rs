@@ -186,7 +186,7 @@ fn state_field_var(name: &str, ty: &IRType) -> Result<SmtValue, String> {
         IRType::Seq { .. } | IRType::Record { .. } | IRType::Tuple { .. } => {
             SmtValue::Dynamic(smt::dynamic_const(name, &smt::ir_type_to_sort(ty)?))
         }
-        IRType::Enum { .. } if ty.has_variant_fields() => {
+        IRType::Enum { .. } if smt::enum_has_payload(ty) => {
             SmtValue::Dynamic(smt::dynamic_const(name, &smt::ir_type_to_sort(ty)?))
         }
         _ => smt::int_var(name),
@@ -663,7 +663,7 @@ fn try_encode_field_default_expr(
         IRType::Enum { name, .. },
     ) = (default_expr, field_ty)
     {
-        if args.is_empty() && !field_ty.has_variant_fields() {
+        if args.is_empty() && !smt::enum_has_payload(field_ty) {
             return ctx
                 .vctx
                 .variants

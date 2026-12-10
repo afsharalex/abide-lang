@@ -84,7 +84,7 @@ fn propose(value: IRExpr, default: IRExpr, ty: &IRType, out: &mut Vec<IRExpr>) {
                 );
             }
         }
-        IRType::Enum { name, variants } if !ty.has_variant_fields() => {
+        IRType::Enum { name, variants } if !smt::enum_has_payload(ty) => {
             for variant in variants {
                 out.push(comparison(
                     "OpNEq",

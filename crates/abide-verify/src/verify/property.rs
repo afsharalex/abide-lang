@@ -114,7 +114,7 @@ pub(super) fn expr_type(expr: &IRExpr) -> Option<&IRType> {
 fn finite_domain_values(domain: &IRType) -> Option<Vec<SmtValue>> {
     match domain {
         IRType::Bool => Some(vec![smt::bool_val(false), smt::bool_val(true)]),
-        domain @ IRType::Enum { .. } if !domain.has_variant_fields() => Some(
+        domain @ IRType::Enum { .. } if !smt::enum_has_payload(domain) => Some(
             (0..enum_variant_count(domain))
                 .map(|idx| smt::int_val(idx as i64))
                 .collect(),
@@ -202,7 +202,7 @@ fn finite_payload_enum_values(vctx: &VerifyContext, domain: &IRType) -> Option<V
     let IRType::Enum { name, variants } = domain else {
         return None;
     };
-    if !domain.has_variant_fields() {
+    if !smt::enum_has_payload(domain) {
         return None;
     }
     let dt = vctx.adt_sorts.get(name)?;
@@ -717,7 +717,7 @@ fn encode_prop_quantifier_expr(
         IRType::Entity { name } => {
             encode_entity_quantifier_expr(pool, vctx, defs, ctx, parts, name, step)?
         }
-        domain @ IRType::Enum { .. } if !domain.has_variant_fields() => {
+        domain @ IRType::Enum { .. } if !smt::enum_has_payload(domain) => {
             encode_finite_enum_quantifier_expr(pool, vctx, defs, ctx, parts, step)?
         }
         _ => encode_native_quantifier_expr(pool, vctx, defs, ctx, parts, step)?,
@@ -4109,7 +4109,7 @@ fn encode_prop_aggregate_value(
             body,
             in_filter,
             ..
-        } if matches!(domain, IRType::Enum { .. }) && !domain.has_variant_fields() => {
+        } if matches!(domain, IRType::Enum { .. }) && !smt::enum_has_payload(domain) => {
             encode_aggregate_enum(
                 enc,
                 *kind,
@@ -4126,7 +4126,7 @@ fn encode_prop_aggregate_value(
             body,
             in_filter,
             ..
-        } if domain.has_variant_fields() => {
+        } if smt::enum_has_payload(domain) => {
             let Some(values) = finite_payload_enum_values(enc.vctx, domain) else {
                 return Err(format!(
                     "{kind:?} aggregator over ADT enum `{name}` is not supported — \

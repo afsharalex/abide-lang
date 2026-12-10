@@ -668,6 +668,22 @@ impl VerifyContext {
         // metadata too, so every encoder sees the same variant map.
         let mut enum_types = Vec::new();
         collect_program_enum_types(ir, &mut enum_types);
+        // A recursive occurrence of an enum is a field-less reference to it.
+        // Register payload definitions first so a reference met earlier does
+        // not stand in for the definition, and publish them for sort
+        // construction, which resolves references by name.
+        enum_types.sort_by_key(|ty| !ty.has_variant_fields());
+        let mut definitions = HashMap::new();
+        for ty in &enum_types {
+            if let IRType::Enum { name, variants } = ty {
+                if ty.has_variant_fields() {
+                    definitions
+                        .entry(name.clone())
+                        .or_insert_with(|| variants.clone());
+                }
+            }
+        }
+        smt::set_enum_definitions(definitions);
         for ty in enum_types {
             register_enum_type(ty, &mut variants, &mut enum_ranges, &mut adt_sorts)?;
         }

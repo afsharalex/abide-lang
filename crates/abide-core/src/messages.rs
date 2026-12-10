@@ -925,6 +925,13 @@ pub fn ambiguous_generic_constructor(ctor_name: &str, candidates: &[String]) -> 
     )
 }
 
+pub fn recursive_enum_through_container(name: &str) -> String {
+    format!(
+        "enum `{name}` refers to itself inside a collection, record or tuple field; \
+         only direct recursive fields are supported"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -35,6 +35,7 @@ use z3::ast::{
     Array as Z3Array, Ast as Z3Ast, Bool as Z3Bool, Dynamic as Z3Dynamic, Float as Z3Float,
     Int as Z3Int, Real as Z3Real, Seq as Z3Seq,
 };
+use z3::datatype_builder::create_datatypes as z3_create_datatypes;
 use z3::{
     DatatypeAccessor as Z3DatatypeAccessor, DatatypeBuilder as Z3DatatypeBuilder,
     Fixedpoint as Z3Fixedpoint, FuncDecl as Z3FuncDecl, Model as Z3Model, Params as Z3Params,
@@ -133,6 +134,18 @@ pub struct SolverDatatypeSort<S, F> {
     pub variants: Vec<DatatypeVariant<F>>,
 }
 
+/// The only sort of a one-element datatype group.
+fn single_datatype<D>(family: SolverFamily, mut group: Vec<D>) -> BackendResult<D> {
+    match (group.pop(), group.is_empty()) {
+        (Some(datatype), true) => Ok(datatype),
+        _ => Err(BackendError {
+            backend: family,
+            operation: "datatype",
+            message: "expected exactly one datatype sort".to_owned(),
+        }),
+    }
+}
+
 #[derive(Clone)]
 pub struct Cvc5Context {
     // Rust drops fields in declaration order: release cached terms before
@@ -213,7 +226,15 @@ impl fmt::Debug for Cvc5Params {
 pub struct Cvc5DatatypeBuilder {
     tm: Cvc5TermManager,
     name: String,
-    variants: Vec<(String, Vec<(String, Cvc5Sort)>)>,
+    variants: Vec<(String, Vec<(String, Cvc5DatatypeAccessor)>)>,
+}
+
+/// The codomain of a CVC5 datatype selector: a finished sort, or a datatype
+/// of the group under construction, named before its sort exists.
+#[derive(Clone, Debug)]
+pub enum Cvc5DatatypeAccessor {
+    Sort(Cvc5Sort),
+    Datatype(String),
 }
 
 impl fmt::Debug for Cvc5DatatypeBuilder {
@@ -729,6 +750,16 @@ pub trait SolverBackend: Sized {
         builder: Self::DatatypeBuilder,
     ) -> BackendResult<Self::DatatypeSort>;
     fn datatype_accessor_sort(ctx: &Self::Context, sort: Self::Sort) -> Self::DatatypeAccessor;
+    /// A field whose sort is a datatype of the group being built, named
+    /// before its sort exists. This is how a datatype refers to itself or to
+    /// a mutually recursive sibling.
+    fn datatype_accessor_datatype(ctx: &Self::Context, name: &str) -> Self::DatatypeAccessor;
+    /// Finish datatypes that may refer to one another. The result has one
+    /// sort per builder, in the order given.
+    fn datatype_builder_finish_group(
+        ctx: &Self::Context,
+        builders: Vec<Self::DatatypeBuilder>,
+    ) -> BackendResult<Vec<Self::DatatypeSort>>;
 
     // ── Params ──────────────────────────────────────────────────────
     fn params_new() -> Self::Params;
@@ -1349,32 +1380,51 @@ impl SolverBackend for Z3Backend {
     }
 
     fn datatype_builder_finish(
-        _ctx: &Self::Context,
+        ctx: &Self::Context,
         builder: Z3DatatypeBuilder,
     ) -> BackendResult<SolverDatatypeSort<Z3Sort, Z3FuncDecl>> {
-        let dt = builder.finish().map_err(|error| BackendError {
+        single_datatype(
+            SolverFamily::Z3,
+            Self::datatype_builder_finish_group(ctx, vec![builder])?,
+        )
+    }
+
+    fn datatype_builder_finish_group(
+        _ctx: &Self::Context,
+        builders: Vec<Z3DatatypeBuilder>,
+    ) -> BackendResult<Vec<SolverDatatypeSort<Z3Sort, Z3FuncDecl>>> {
+        if builders.is_empty() {
+            return Ok(Vec::new());
+        }
+        let datatypes = z3_create_datatypes(builders).map_err(|error| BackendError {
             backend: SolverFamily::Z3,
             operation: "datatype",
             message: error.to_string(),
         })?;
-        let variants = dt
-            .variants
+        Ok(datatypes
             .into_iter()
-            .map(|variant| DatatypeVariant {
-                name: variant.constructor.name(),
-                constructor: variant.constructor,
-                tester: variant.tester,
-                accessors: variant.accessors,
+            .map(|dt| SolverDatatypeSort {
+                sort: dt.sort,
+                variants: dt
+                    .variants
+                    .into_iter()
+                    .map(|variant| DatatypeVariant {
+                        name: variant.constructor.name(),
+                        constructor: variant.constructor,
+                        tester: variant.tester,
+                        accessors: variant.accessors,
+                    })
+                    .collect(),
             })
-            .collect();
-        Ok(SolverDatatypeSort {
-            sort: dt.sort,
-            variants,
-        })
+            .collect())
     }
 
     fn datatype_accessor_sort(_ctx: &Self::Context, sort: Z3Sort) -> Z3DatatypeAccessor {
         Z3DatatypeAccessor::Sort(sort)
+    }
+
+    fn datatype_accessor_datatype(_ctx: &Self::Context, name: &str) -> Z3DatatypeAccessor {
+        Z3DatatypeAccessor::datatype(name)
     }
 
     // ── Params ──────────────────────────────────────────────────────
@@ -1819,7 +1869,7 @@ impl SolverBackend for Cvc5Backend {
     type FuncDecl = Cvc5Term;
     type Model = Cvc5Model;
     type DatatypeSort = SolverDatatypeSort<Cvc5Sort, Cvc5Term>;
-    type DatatypeAccessor = Cvc5Sort;
+    type DatatypeAccessor = Cvc5DatatypeAccessor;
     type DatatypeBuilder = Cvc5DatatypeBuilder;
     type Params = Cvc5Params;
 
@@ -2577,52 +2627,94 @@ impl SolverBackend for Cvc5Backend {
             name.to_owned(),
             fields
                 .into_iter()
-                .map(|(field_name, sort)| (field_name.to_owned(), sort))
+                .map(|(field_name, accessor)| (field_name.to_owned(), accessor))
                 .collect(),
         ));
         builder
     }
 
     fn datatype_builder_finish(
-        _ctx: &Self::Context,
+        ctx: &Self::Context,
         builder: Self::DatatypeBuilder,
     ) -> BackendResult<Self::DatatypeSort> {
-        let mut decl = builder.tm.mk_dt_decl(&builder.name, false)?;
-        for (ctor_name, fields) in &builder.variants {
-            let mut ctor = builder.tm.mk_dt_cons_decl(ctor_name)?;
-            for (field_name, sort) in fields {
-                Cvc5TermManager::name("add_selector", field_name)?;
-                cvc5_native::native(
-                    "add_selector",
-                    ctor.add_selector(field_name, cvc5_value(sort)?.clone()),
-                )?;
+        single_datatype(
+            SolverFamily::Cvc5,
+            Self::datatype_builder_finish_group(ctx, vec![builder])?,
+        )
+    }
+
+    fn datatype_builder_finish_group(
+        _ctx: &Self::Context,
+        builders: Vec<Self::DatatypeBuilder>,
+    ) -> BackendResult<Vec<Self::DatatypeSort>> {
+        let Some(tm) = builders.first().map(|builder| builder.tm.clone()) else {
+            return Ok(Vec::new());
+        };
+        let mut decls = Vec::with_capacity(builders.len());
+        for builder in &builders {
+            let mut decl = tm.mk_dt_decl(&builder.name, false)?;
+            for (ctor_name, fields) in &builder.variants {
+                let mut ctor = tm.mk_dt_cons_decl(ctor_name)?;
+                for (field_name, accessor) in fields {
+                    Cvc5TermManager::name("add_selector", field_name)?;
+                    match accessor {
+                        Cvc5DatatypeAccessor::Sort(sort) => cvc5_native::native(
+                            "add_selector",
+                            ctor.add_selector(field_name, cvc5_value(sort)?.clone()),
+                        )?,
+                        Cvc5DatatypeAccessor::Datatype(datatype) => {
+                            Cvc5TermManager::name("add_selector", datatype)?;
+                            ctor.add_selector_unresolved(field_name, datatype);
+                        }
+                    }
+                }
+                cvc5_native::native("add_constructor", decl.add_constructor(&ctor))?;
             }
-            cvc5_native::native("add_constructor", decl.add_constructor(&ctor))?;
+            decls.push(decl);
         }
-        let sort = builder.tm.mk_dt_sort(&decl)?;
-        let dt = sort.datatype()?;
-        let mut variants = Vec::with_capacity(dt.num_constructors());
-        for idx in 0..dt.num_constructors() {
-            let ctor = dt.constructor(idx)?;
-            let mut accessors = Vec::with_capacity(ctor.num_selectors());
-            for i in 0..ctor.num_selectors() {
-                accessors.push(Ok(ctor.selector(i)?.term()));
-            }
-            variants.push(DatatypeVariant {
-                name: ctor.name().to_owned(),
-                constructor: Ok(ctor.term()),
-                tester: Ok(ctor.tester_term()),
-                accessors,
+        let sorts = tm.mk_dt_sorts(&decls)?;
+        if sorts.len() != builders.len() {
+            return Err(BackendError {
+                backend: SolverFamily::Cvc5,
+                operation: "datatype",
+                message: format!(
+                    "expected {} datatype sorts, the solver returned {}",
+                    builders.len(),
+                    sorts.len()
+                ),
             });
         }
-        Ok(SolverDatatypeSort {
-            sort: Ok(sort),
-            variants,
-        })
+        let mut finished = Vec::with_capacity(sorts.len());
+        for sort in sorts {
+            let dt = sort.datatype()?;
+            let mut variants = Vec::with_capacity(dt.num_constructors());
+            for idx in 0..dt.num_constructors() {
+                let ctor = dt.constructor(idx)?;
+                let mut accessors = Vec::with_capacity(ctor.num_selectors());
+                for i in 0..ctor.num_selectors() {
+                    accessors.push(Ok(ctor.selector(i)?.term()));
+                }
+                variants.push(DatatypeVariant {
+                    name: ctor.name().to_owned(),
+                    constructor: Ok(ctor.term()),
+                    tester: Ok(ctor.tester_term()),
+                    accessors,
+                });
+            }
+            finished.push(SolverDatatypeSort {
+                sort: Ok(sort),
+                variants,
+            });
+        }
+        Ok(finished)
     }
 
     fn datatype_accessor_sort(_ctx: &Self::Context, sort: Self::Sort) -> Self::DatatypeAccessor {
-        sort
+        Cvc5DatatypeAccessor::Sort(sort)
+    }
+
+    fn datatype_accessor_datatype(_ctx: &Self::Context, name: &str) -> Self::DatatypeAccessor {
+        Cvc5DatatypeAccessor::Datatype(name.to_owned())
     }
 
     fn params_new() -> Self::Params {
@@ -2735,7 +2827,7 @@ pub struct RuntimeDatatypeSort {
 #[derive(Debug)]
 pub enum RuntimeDatatypeAccessor {
     Z3(Z3DatatypeAccessor),
-    Cvc5(Cvc5Sort),
+    Cvc5(Cvc5DatatypeAccessor),
 }
 
 #[derive(Debug)]
@@ -4747,50 +4839,78 @@ impl SolverBackend for RuntimeBackend {
         ctx: &Self::Context,
         builder: Self::DatatypeBuilder,
     ) -> BackendResult<Self::DatatypeSort> {
-        Ok(match (ctx, builder) {
-            (RuntimeContext::Z3(ctx), RuntimeDatatypeBuilder::Z3(builder)) => {
-                let dt = Z3Backend::datatype_builder_finish(ctx, builder)?;
-                RuntimeDatatypeSort {
-                    sort: RuntimeSort::Z3(dt.sort),
-                    variants: dt
-                        .variants
-                        .into_iter()
-                        .map(|variant| DatatypeVariant {
-                            name: variant.name,
-                            constructor: RuntimeFuncDecl::Z3(variant.constructor),
-                            tester: RuntimeFuncDecl::Z3(variant.tester),
-                            accessors: variant
-                                .accessors
-                                .into_iter()
-                                .map(RuntimeFuncDecl::Z3)
-                                .collect(),
-                        })
-                        .collect(),
-                }
+        single_datatype(
+            Self::family(),
+            Self::datatype_builder_finish_group(ctx, vec![builder])?,
+        )
+    }
+
+    fn datatype_builder_finish_group(
+        ctx: &Self::Context,
+        builders: Vec<Self::DatatypeBuilder>,
+    ) -> BackendResult<Vec<Self::DatatypeSort>> {
+        fn runtime_sort<S, F>(
+            dt: SolverDatatypeSort<S, F>,
+            sort: fn(S) -> RuntimeSort,
+            decl: fn(F) -> RuntimeFuncDecl,
+        ) -> RuntimeDatatypeSort {
+            RuntimeDatatypeSort {
+                sort: sort(dt.sort),
+                variants: dt
+                    .variants
+                    .into_iter()
+                    .map(|variant| DatatypeVariant {
+                        name: variant.name,
+                        constructor: decl(variant.constructor),
+                        tester: decl(variant.tester),
+                        accessors: variant.accessors.into_iter().map(decl).collect(),
+                    })
+                    .collect(),
             }
-            (RuntimeContext::Cvc5(ctx), RuntimeDatatypeBuilder::Cvc5(builder)) => {
-                let dt = Cvc5Backend::datatype_builder_finish(ctx, builder)?;
-                RuntimeDatatypeSort {
-                    sort: RuntimeSort::Cvc5(dt.sort),
-                    variants: dt
-                        .variants
-                        .into_iter()
-                        .map(|variant| DatatypeVariant {
-                            name: variant.name,
-                            constructor: RuntimeFuncDecl::Cvc5(variant.constructor),
-                            tester: RuntimeFuncDecl::Cvc5(variant.tester),
-                            accessors: variant
-                                .accessors
-                                .into_iter()
-                                .map(RuntimeFuncDecl::Cvc5)
-                                .collect(),
-                        })
-                        .collect(),
-                }
+        }
+        Ok(match ctx {
+            RuntimeContext::Z3(ctx) => {
+                let builders = builders
+                    .into_iter()
+                    .map(|builder| match builder {
+                        RuntimeDatatypeBuilder::Z3(builder) => builder,
+                        RuntimeDatatypeBuilder::Cvc5(_) => {
+                            panic_mixed_solver_terms(SolverFamily::Z3)
+                        }
+                    })
+                    .collect();
+                Z3Backend::datatype_builder_finish_group(ctx, builders)?
+                    .into_iter()
+                    .map(|dt| runtime_sort(dt, RuntimeSort::Z3, RuntimeFuncDecl::Z3))
+                    .collect()
             }
-            (RuntimeContext::Z3(_), _) => panic_mixed_solver_terms(SolverFamily::Z3),
-            (RuntimeContext::Cvc5(_), _) => panic_mixed_solver_terms(SolverFamily::Cvc5),
+            RuntimeContext::Cvc5(ctx) => {
+                let builders = builders
+                    .into_iter()
+                    .map(|builder| match builder {
+                        RuntimeDatatypeBuilder::Cvc5(builder) => builder,
+                        RuntimeDatatypeBuilder::Z3(_) => {
+                            panic_mixed_solver_terms(SolverFamily::Cvc5)
+                        }
+                    })
+                    .collect();
+                Cvc5Backend::datatype_builder_finish_group(ctx, builders)?
+                    .into_iter()
+                    .map(|dt| runtime_sort(dt, RuntimeSort::Cvc5, RuntimeFuncDecl::Cvc5))
+                    .collect()
+            }
         })
+    }
+
+    fn datatype_accessor_datatype(ctx: &Self::Context, name: &str) -> Self::DatatypeAccessor {
+        match ctx {
+            RuntimeContext::Z3(ctx) => {
+                RuntimeDatatypeAccessor::Z3(Z3Backend::datatype_accessor_datatype(ctx, name))
+            }
+            RuntimeContext::Cvc5(ctx) => {
+                RuntimeDatatypeAccessor::Cvc5(Cvc5Backend::datatype_accessor_datatype(ctx, name))
+            }
+        }
     }
 
     fn datatype_accessor_sort(ctx: &Self::Context, sort: Self::Sort) -> Self::DatatypeAccessor {

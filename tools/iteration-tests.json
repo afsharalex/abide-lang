@@ -2151,6 +2151,51 @@
       "binary": "abide::blocked_targets",
       "name": "an_explicitly_requested_target_always_gets_a_result",
       "purpose": "An explicitly requested target always gets a result"
+    },
+    {
+      "binary": "abide::recursive_types",
+      "name": "contracts_construct_and_inspect_recursive_values_on_both_solvers",
+      "purpose": "Recursive enum values are built and inspected with exact verdicts on both solvers"
+    },
+    {
+      "binary": "abide::recursive_types",
+      "name": "recursive_functions_over_recursive_values_keep_their_verdicts",
+      "purpose": "Recursive functions over recursive enum values prove true claims and refute a false one"
+    },
+    {
+      "binary": "abide::recursive_types",
+      "name": "mutually_recursive_enums_hold_values_of_each_other",
+      "purpose": "Mutually recursive enums hold values of each other on both solvers"
+    },
+    {
+      "binary": "abide::recursive_types",
+      "name": "recursion_through_a_container_is_reported_not_approximated",
+      "purpose": "Recursion through a collection or record field is an error, not an integer field"
+    },
+    {
+      "binary": "abide::recursive_types",
+      "name": "non_recursive_payload_enums_are_unchanged",
+      "purpose": "Control: non-recursive payload enums keep their verdicts"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::smt::tests::recursive_enum_groups_follow_direct_fields_only",
+      "purpose": "Recursive datatype groups contain exactly the enums that refer back through direct fields"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::smt::tests::a_recursive_field_holds_a_value_of_the_datatype",
+      "purpose": "A recursive enum field has the datatype's own sort"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::smt::tests::recursion_through_a_container_is_an_error_not_an_integer_field",
+      "purpose": "Nested recursion fails sort construction and leaves no state behind"
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::fn_verify::fn_contract_residual_mutation_tests::contracts_construct_and_inspect_recursive_enum_values",
+      "purpose": "Function contracts over recursive enum values get exact verdicts"
     }
   ]
 }
