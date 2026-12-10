@@ -114,6 +114,19 @@ check covers only the reported depth and store scope.
 
 ## Numeric and collection boundaries
 
+Arithmetic and ordering operators take `int`, `real` or `float` operands;
+`+`, `-`, `*` and the comparison operators also apply to two sets or relations.
+A `string` supports only `==` and `!=`: concatenation, ordering, length and
+indexing have no specified meaning, so `"a" + "b"`, `"a" < "b"`, `#s` and
+`s[i]` are rejected with a diagnostic before any verification or execution
+route runs. The same rule rejects ordering or arithmetic on enum constructors,
+identities, booleans and nominal wrappers of non-numeric types.
+[String operator controls](../crates/abide/tests/string_operators.rs) require
+the rejection on Z3 and CVC5 in functions, lemmas, system expressions, scenes
+and execution commands, and preserve string equality, distinct literals and
+collection operations over string elements. Model text whose content matters
+as a `Seq<int>` of code units.
+
 `int` uses exact mathematical integers in the tested parser, simulator, function
 VCs, scene encoders and specialized IC3 paths. [Integer regressions](../crates/abide/tests/exact_integers.rs)
 require exact counterexample values as well as proofs; [runtime regressions](../crates/abide/tests/exact_integer_runtime.rs)

@@ -7,6 +7,7 @@ mod ctors;
 mod entity;
 mod functions;
 mod matches;
+mod operators;
 mod system;
 
 use ctors::check_ctor_record_node;
@@ -174,6 +175,7 @@ pub(crate) fn check_with_mode(
     // verification expressions. The shared walk visits each node only once.
     super::resolve::validate::walk_env_exprs(env, &mut |expr| {
         check_ctor_record_node(expr, &env.variant_fields, &mut errors);
+        operators::check_operator_operands(expr, env, &mut errors);
         if let EExpr::Var(Ty::Error, name, span) = expr {
             let mut owners = env
                 .types

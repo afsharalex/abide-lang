@@ -751,6 +751,33 @@ pub fn membership_type_mismatch(elem_ty: &str, collection_kind: &str, expected_t
     )
 }
 
+// ── Operator operand types ──────────────────────────────────────────
+
+/// A value operator is applied to an operand whose type gives it no
+/// specified meaning, e.g. `"a" + "b"`, `"a" < "b"`, `@Red < @Green` or
+/// `#"abc"`. `ty` is the operand's source type name; `underlying` is the
+/// type it stands for when that differs (alias, refinement or wrapper).
+pub fn operator_undefined_for_type(operator: &str, ty: &str, underlying: Option<&str>) -> String {
+    match underlying {
+        Some(underlying) if underlying != ty => format!(
+            "operator `{operator}` is not defined for an operand of type `{ty}` (`{underlying}`)"
+        ),
+        _ => format!("operator `{operator}` is not defined for an operand of type `{ty}`"),
+    }
+}
+
+pub const HELP_ARITHMETIC_OPERANDS: &str = "arithmetic and ordering operators take `int`, `real` \
+     or `float` operands; `+`, `-`, `*` and the comparison operators also apply to two sets or relations";
+
+pub const HELP_STRING_OPERATORS: &str = "`string` values support only `==` and `!=`; \
+     concatenation, ordering, length and indexing have no specified meaning yet. \
+     Model text as a `Seq<int>` of code units when its content matters";
+
+pub const HELP_DIAMOND_OPERANDS: &str = "`<>` combines two sets, sequences or maps";
+
+pub const HELP_COLLECTION_OPERAND: &str =
+    "`#` and indexing take a set, sequence, map or relation operand";
+
 /// A single expression nests deeper than the parser's structural-depth budget.
 /// Emitted as a diagnostic instead of overflowing the stack on a pathologically
 /// deep (usually machine-generated) expression. `limit` is the configured cap.
@@ -931,6 +958,19 @@ mod tests {
             membership_type_mismatch("bool", "map key", "int"),
             "`in` left operand has type `bool`, but map key membership expects `int`"
         );
+        assert_eq!(
+            operator_undefined_for_type("+", "string", None),
+            "operator `+` is not defined for an operand of type `string`"
+        );
+        assert_eq!(
+            operator_undefined_for_type("<", "Name", Some("string")),
+            "operator `<` is not defined for an operand of type `Name` (`string`)"
+        );
+        assert_eq!(
+            operator_undefined_for_type("<", "string", Some("string")),
+            "operator `<` is not defined for an operand of type `string`"
+        );
+        assert!(HELP_STRING_OPERATORS.contains("`==` and `!=`"));
         assert_eq!(
             expression_too_deeply_nested(512),
             "expression is too deeply nested (exceeds the 512-level limit)"
