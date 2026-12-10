@@ -417,3 +417,62 @@ fn call_bad(): int
         );
     }
 }
+
+#[test]
+fn predicate_binders_do_not_capture_the_refined_value() {
+    // `Small`'s predicate has its own binder `x`. Applying it to a value that
+    // is also named `x` previously put that value under the binder, turned
+    // the precondition false, and proved `result > 100`.
+    let types = "type Small = int { (all x: int | x == x) and (all x: int | x >= 0 implies $ < 10 + x) };\n";
+    expect(
+        &format!(
+            "{types}fn same_name(x: Small): int
+  ensures result < 10
+{{ x }}
+fn same_name_wrong(x: Small): int
+  ensures result > 100
+{{ x }}
+fn other_name(n: Small): int
+  ensures result < 10
+{{ n }}
+fn other_name_wrong(n: Small): int
+  ensures result > 100
+{{ n }}
+fn local_same_name(n: Small): int
+  ensures result < 10
+{{ var x: Small = n; x }}
+fn local_same_name_wrong(n: int): int
+  ensures true
+{{ var x: Small = n; x }}
+fn elements(x: Seq<Small>): int
+  requires #x > 0
+  ensures result < 10
+{{ x[0] }}
+fn elements_wrong(x: Seq<Small>): int
+  requires #x > 0
+  ensures result > 100
+{{ x[0] }}
+fn call_ok(): int
+  ensures result == 9
+{{ same_name(9) }}
+fn call_bad(): int
+  ensures true
+{{ same_name(10) }}
+"
+        ),
+        &[
+            "same_name",
+            "other_name",
+            "local_same_name",
+            "elements",
+            "call_ok",
+        ],
+        &[
+            "same_name_wrong",
+            "other_name_wrong",
+            "local_same_name_wrong",
+            "elements_wrong",
+            "call_bad",
+        ],
+    );
+}

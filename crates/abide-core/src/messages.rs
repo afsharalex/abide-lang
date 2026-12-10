@@ -842,6 +842,16 @@ pub fn blocked_by_unproved_functions(functions: &str) -> String {
     )
 }
 
+/// A refinement predicate binds a name that is also the name of the value
+/// the refinement is applied to, in a binder form that is not renamed
+/// automatically.
+pub fn refinement_binder_captures_value(binder: &str) -> String {
+    format!(
+        "a refinement predicate binds `{binder}`, which is also the name of the value it restricts here — \
+         rename the predicate's binder or the value"
+    )
+}
+
 /// A constructor field is given a value that is not provably inside the
 /// field's declared domain at that point.
 pub fn constructor_field_outside_domain(type_name: &str, field: &str) -> String {

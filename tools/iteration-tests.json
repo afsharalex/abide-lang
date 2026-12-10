@@ -2286,6 +2286,26 @@
       "binary": "abide-verify",
       "name": "verify::fn_verify::fn_contract_residual_mutation_tests::constructor_obligations_cover_declared_refinements_not_enum_encodings",
       "purpose": "Constructor obligations are declared refinements, not enum encoding ranges"
+    },
+    {
+      "binary": "abide::refinement_domains",
+      "name": "predicate_binders_do_not_capture_the_refined_value",
+      "purpose": "A refinement predicate's own binder never captures a same-named value; false claims stay refuted"
+    },
+    {
+      "binary": "abide-ir",
+      "name": "ir::lower::domains::tests::a_quantifier_in_the_predicate_is_renamed_away_from_the_value",
+      "purpose": "Capturing quantifier binders are renamed before substitution"
+    },
+    {
+      "binary": "abide-ir",
+      "name": "ir::lower::domains::tests::a_quantifier_over_another_name_is_left_alone",
+      "purpose": "Control: non-capturing binders are unchanged"
+    },
+    {
+      "binary": "abide-ir",
+      "name": "ir::lower::domains::tests::a_non_quantifier_binder_that_would_capture_is_reported",
+      "purpose": "Capture by a binder that is not renamed is reported"
     }
   ]
 }

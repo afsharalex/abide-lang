@@ -651,6 +651,12 @@ fn lower_fn(ef: &E::EFn, ctx: &LowerCtx<'_>) -> IRFunction {
                     span: ef.span,
                 }
             });
+    if let Some(binder) = domains.take_captured_binder() {
+        ctx.push_error(
+            crate::messages::refinement_binder_captures_value(&binder),
+            ef.span,
+        );
+    }
     let (mut requires, mut ensures, decreases) = lower_contracts(&ef.contracts, ctx);
     // Prepend refinement-derived requires before explicit contracts
     let mut all_requires = refinement_requires;
@@ -897,14 +903,21 @@ fn lower_action(ea: &E::EAction, ctx: &LowerCtx<'_>) -> IRTransition {
 /// The declared domain of each parameter, as a predicate over the parameter.
 fn extract_param_refinements(params: &[(String, E::Ty)], ctx: &LowerCtx<'_>) -> Vec<E::EExpr> {
     let domains = domains::DomainCtx::new(ctx.variants);
-    params
+    let predicates = params
         .iter()
         // abide-audit: allow-silent-fallback -- parameters whose type places no restriction contribute no domain
         .filter_map(|(name, ty)| {
             let value = E::EExpr::Var(ty.clone(), name.clone(), None);
             domains::domain_predicate(ty, &value, &domains)
         })
-        .collect()
+        .collect();
+    if let Some(binder) = domains.take_captured_binder() {
+        ctx.push_error(
+            crate::messages::refinement_binder_captures_value(&binder),
+            None,
+        );
+    }
+    predicates
 }
 
 /// What the refinement placeholder `$` stands for.
@@ -916,18 +929,118 @@ enum DollarTarget<'a> {
     Value(&'a E::EExpr),
 }
 
-/// Substitute $ with a value expression. A plain variable keeps the
-/// established renaming form.
-fn subst_dollar_value(value: &E::EExpr, expr: &E::EExpr) -> E::EExpr {
-    match value {
-        E::EExpr::Var(_, name, _) => subst_dollar(DollarTarget::Name(name), expr),
-        _ => subst_dollar(DollarTarget::Value(value), expr),
+/// One substitution: replace free occurrences of `placeholder` by `target`
+/// without letting a binder inside the expression capture a name the target
+/// mentions.
+#[derive(Clone, Copy)]
+struct Subst<'a> {
+    placeholder: &'a str,
+    target: DollarTarget<'a>,
+    /// Set to the binder name when capture could not be avoided by renaming.
+    captured: &'a std::cell::RefCell<Option<String>>,
+}
+
+impl Subst<'_> {
+    /// Variable names the target mentions.
+    fn target_names(&self) -> Vec<String> {
+        fn collect(expr: &E::EExpr, names: &mut Vec<String>) {
+            match expr {
+                E::EExpr::Var(_, name, _) => names.push(name.clone()),
+                E::EExpr::Index(_, base, index, _) => {
+                    collect(base, names);
+                    collect(index, names);
+                }
+                E::EExpr::Field(_, base, _, _) => collect(base, names),
+                _ => {}
+            }
+        }
+        match self.target {
+            DollarTarget::Name(name) => vec![name.to_owned()],
+            DollarTarget::Value(value) => {
+                let mut names = Vec::new();
+                collect(value, &mut names);
+                names
+            }
+        }
     }
 }
 
-fn subst_dollar(name: DollarTarget<'_>, expr: &E::EExpr) -> E::EExpr {
+/// Whether this node itself binds `name` for (part of) its subexpressions.
+/// Quantifiers are handled separately by renaming.
+fn node_binds(expr: &E::EExpr, name: &str) -> bool {
     match expr {
-        E::EExpr::Var(ty, n, sp) if n == "$" => match name {
+        E::EExpr::Let(bindings, _, _) => bindings.iter().any(|(bound, _, _)| bound == name),
+        E::EExpr::Lam(params, _, _, _) => params.iter().any(|(param, _)| param == name),
+        E::EExpr::Match(_, arms, _) => arms
+            .iter()
+            .any(|(pattern, _, _)| pattern_binds_elab_var(pattern, name)),
+        E::EExpr::Choose(_, var, _, _, _)
+        | E::EExpr::VarDecl(var, _, _, _, _)
+        | E::EExpr::Aggregate(_, _, var, _, _, _, _) => var == name,
+        E::EExpr::SetComp(_, _, binder, _, _, _, _) => binder.binds(name),
+        E::EExpr::RelComp(_, _, bindings, _, _) => {
+            bindings.iter().any(|binding| binding.var == name)
+        }
+        _ => false,
+    }
+}
+
+/// Substitute `$` with a value expression. A plain variable keeps the
+/// established renaming form. `captured` reports a binder that would have
+/// captured the value and could not be renamed.
+fn subst_dollar_value(
+    value: &E::EExpr,
+    expr: &E::EExpr,
+    captured: &std::cell::RefCell<Option<String>>,
+) -> E::EExpr {
+    let target = match value {
+        E::EExpr::Var(_, name, _) => DollarTarget::Name(name),
+        _ => DollarTarget::Value(value),
+    };
+    subst_dollar(
+        Subst {
+            placeholder: "$",
+            target,
+            captured,
+        },
+        expr,
+    )
+}
+
+fn subst_dollar(name: Subst<'_>, expr: &E::EExpr) -> E::EExpr {
+    // A quantifier that binds a name the target mentions is renamed first,
+    // so the substituted value is never read as the quantified variable.
+    if let E::EExpr::Quant(ty, quant, var, domain_ty, body, span) = expr {
+        if var != name.placeholder && name.target_names().iter().any(|n| n == var) {
+            let fresh = format!("$bound_{var}");
+            let renamed_body = subst_dollar(
+                Subst {
+                    placeholder: var,
+                    target: DollarTarget::Name(&fresh),
+                    captured: name.captured,
+                },
+                body,
+            );
+            let renamed = E::EExpr::Quant(
+                ty.clone(),
+                *quant,
+                fresh,
+                domain_ty.clone(),
+                Box::new(renamed_body),
+                *span,
+            );
+            return subst_dollar(name, &renamed);
+        }
+    }
+    // Other binders are not renamed: report the capture instead of
+    // producing a predicate about the wrong variable.
+    for mentioned in name.target_names() {
+        if mentioned != name.placeholder && node_binds(expr, &mentioned) {
+            name.captured.borrow_mut().get_or_insert(mentioned);
+        }
+    }
+    match expr {
+        E::EExpr::Var(ty, n, sp) if n == name.placeholder => match name.target {
             DollarTarget::Name(name) => E::EExpr::Var(ty.clone(), name.to_owned(), *sp),
             DollarTarget::Value(value) => value.clone(),
         },
@@ -975,7 +1088,7 @@ fn subst_dollar(name: DollarTarget<'_>, expr: &E::EExpr) -> E::EExpr {
             *quant,
             var.clone(),
             domain_ty.clone(),
-            if var == "$" {
+            if var == name.placeholder {
                 body.clone()
             } else {
                 Box::new(subst_dollar(name, body))
@@ -1049,7 +1162,7 @@ fn subst_dollar(name: DollarTarget<'_>, expr: &E::EExpr) -> E::EExpr {
                     } else {
                         subst_dollar(name, value)
                     };
-                    if binding_name == "$" {
+                    if binding_name == name.placeholder {
                         shadowed = true;
                     }
                     (binding_name.clone(), ty.clone(), value)
@@ -1068,17 +1181,19 @@ fn subst_dollar(name: DollarTarget<'_>, expr: &E::EExpr) -> E::EExpr {
         E::EExpr::Lam(params, ret_ty, body, span) => E::EExpr::Lam(
             params.clone(),
             ret_ty.clone(),
-            if params.iter().any(|(param, _)| param == "$") {
+            if params.iter().any(|(param, _)| param == name.placeholder) {
                 body.clone()
             } else {
                 Box::new(subst_dollar(name, body))
             },
             *span,
         ),
-        E::EExpr::Unresolved(unresolved, span) if unresolved == "$" => match name {
-            DollarTarget::Name(name) => E::EExpr::Unresolved(name.to_owned(), *span),
-            DollarTarget::Value(value) => value.clone(),
-        },
+        E::EExpr::Unresolved(unresolved, span) if unresolved == name.placeholder => {
+            match name.target {
+                DollarTarget::Name(name) => E::EExpr::Unresolved(name.to_owned(), *span),
+                DollarTarget::Value(value) => value.clone(),
+            }
+        }
         E::EExpr::Unresolved(_, _) => expr.clone(),
         E::EExpr::TupleLit(ty, elements, span) => E::EExpr::TupleLit(
             ty.clone(),
@@ -1107,7 +1222,7 @@ fn subst_dollar(name: DollarTarget<'_>, expr: &E::EExpr) -> E::EExpr {
             Box::new(subst_dollar(name, scrutinee)),
             arms.iter()
                 .map(|(pattern, guard, body)| {
-                    if pattern_binds_elab_var(pattern, "$") {
+                    if pattern_binds_elab_var(pattern, name.placeholder) {
                         (pattern.clone(), guard.clone(), body.clone())
                     } else {
                         (
@@ -1124,7 +1239,7 @@ fn subst_dollar(name: DollarTarget<'_>, expr: &E::EExpr) -> E::EExpr {
             ty.clone(),
             var.clone(),
             domain_ty.clone(),
-            if var == "$" {
+            if var == name.placeholder {
                 filter.clone()
             } else {
                 filter
@@ -1150,7 +1265,7 @@ fn subst_dollar(name: DollarTarget<'_>, expr: &E::EExpr) -> E::EExpr {
             let source = source
                 .as_ref()
                 .map(|source| Box::new(subst_dollar(name, source)));
-            let shadows_dollar = binder.binds("$");
+            let shadows_dollar = binder.binds(name.placeholder);
             E::EExpr::SetComp(
                 ty.clone(),
                 if shadows_dollar {
@@ -1184,7 +1299,7 @@ fn subst_dollar(name: DollarTarget<'_>, expr: &E::EExpr) -> E::EExpr {
                             .as_ref()
                             .map(|source| Box::new(subst_dollar(name, source)))
                     };
-                    if binding.var == "$" {
+                    if binding.var == name.placeholder {
                         shadowed = true;
                     }
                     E::ERelCompBinding {
@@ -1252,7 +1367,7 @@ fn subst_dollar(name: DollarTarget<'_>, expr: &E::EExpr) -> E::EExpr {
             var.clone(),
             ty.clone(),
             Box::new(subst_dollar(name, init)),
-            if var == "$" {
+            if var == name.placeholder {
                 rest.clone()
             } else {
                 Box::new(subst_dollar(name, rest))
@@ -1282,12 +1397,12 @@ fn subst_dollar(name: DollarTarget<'_>, expr: &E::EExpr) -> E::EExpr {
                 *kind,
                 var.clone(),
                 domain_ty.clone(),
-                if var == "$" {
+                if var == name.placeholder {
                     body.clone()
                 } else {
                     Box::new(subst_dollar(name, body))
                 },
-                if var == "$" {
+                if var == name.placeholder {
                     in_filter.clone()
                 } else {
                     in_filter
@@ -1328,7 +1443,7 @@ fn subst_dollar(name: DollarTarget<'_>, expr: &E::EExpr) -> E::EExpr {
     }
 }
 
-fn subst_dollar_elab_contract(name: DollarTarget<'_>, contract: &E::EContract) -> E::EContract {
+fn subst_dollar_elab_contract(name: Subst<'_>, contract: &E::EContract) -> E::EContract {
     match contract {
         E::EContract::Requires(expr) => E::EContract::Requires(subst_dollar(name, expr)),
         E::EContract::Ensures(expr) => E::EContract::Ensures(subst_dollar(name, expr)),

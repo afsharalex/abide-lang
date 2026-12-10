@@ -18,6 +18,8 @@ use crate::elab::types as E;
 pub(super) struct DomainCtx<'a> {
     variants: &'a VariantInfo<'a>,
     next: Cell<usize>,
+    /// A predicate binder that would capture the refined value.
+    captured: std::cell::RefCell<Option<String>>,
 }
 
 impl<'a> DomainCtx<'a> {
@@ -25,7 +27,15 @@ impl<'a> DomainCtx<'a> {
         Self {
             variants,
             next: Cell::new(0),
+            captured: std::cell::RefCell::new(None),
         }
+    }
+
+    /// The first predicate binder (other than a quantifier, which is
+    /// renamed) that shares its name with the value a refinement was applied
+    /// to. The predicate built for it must not be used.
+    pub(super) fn take_captured_binder(&self) -> Option<String> {
+        self.captured.borrow_mut().take()
     }
 
     fn fresh(&self, role: &str) -> String {
@@ -108,7 +118,7 @@ fn domain_of(
         }
         E::Ty::Refinement(base, predicate) => conjoin(
             domain_of(base, value, ctx, active_enums),
-            Some(subst_dollar_value(value, predicate)),
+            Some(subst_dollar_value(value, predicate, &ctx.captured)),
         ),
         E::Ty::Seq(element) => {
             let index = ctx.fresh("i");
@@ -563,5 +573,115 @@ mod tests {
             1
         );
         assert_eq!(scope.len(), 1);
+    }
+
+    /// `int { <binder> and $ < 10 }`, where the binder names `x`.
+    fn small_with_binder(binder: impl Fn(E::EExpr) -> E::EExpr) -> E::Ty {
+        let x = || var(int_ty(), "x");
+        let bound = binder(binop(E::BinOp::Eq, x(), x()));
+        let below = binop(
+            E::BinOp::Lt,
+            var(int_ty(), "$"),
+            E::EExpr::Lit(int_ty(), E::Literal::Int(10), None),
+        );
+        E::Ty::Refinement(
+            Box::new(int_ty()),
+            Box::new(binop(E::BinOp::And, bound, below)),
+        )
+    }
+
+    #[test]
+    fn a_quantifier_in_the_predicate_is_renamed_away_from_the_value() {
+        // type Small = int { (all x: int | x == x) and $ < 10 }, about a value
+        // that is itself named `x`.
+        let ty = small_with_binder(|body| {
+            E::EExpr::Quant(
+                bool_ty(),
+                E::Quantifier::All,
+                "x".into(),
+                int_ty(),
+                Box::new(body),
+                None,
+            )
+        });
+        let variants = VariantInfo::new();
+        let ctx = DomainCtx::new(&variants);
+        let predicate = domain_predicate(&ty, &var(int_ty(), "x"), &ctx).unwrap();
+        assert_eq!(ctx.take_captured_binder(), None);
+
+        let E::EExpr::BinOp(_, E::BinOp::And, quantified, bound, _) = &predicate else {
+            panic!("expected a conjunction: {predicate:?}");
+        };
+        // The quantifier binds a fresh name and its body follows the rename.
+        let E::EExpr::Quant(_, _, binder, _, body, _) = quantified.as_ref() else {
+            panic!("expected a quantifier: {quantified:?}");
+        };
+        assert_eq!(binder, "$bound_x");
+        assert!(
+            matches!(
+                body.as_ref(),
+                E::EExpr::BinOp(_, E::BinOp::Eq, l, r, _)
+                    if matches!(l.as_ref(), E::EExpr::Var(_, n, _) if n == "$bound_x")
+                        && matches!(r.as_ref(), E::EExpr::Var(_, n, _) if n == "$bound_x")
+            ),
+            "{body:?}"
+        );
+        // The bound on the value is about the free `x`, outside the binder.
+        assert!(
+            matches!(
+                bound.as_ref(),
+                E::EExpr::BinOp(_, E::BinOp::Lt, l, _, _)
+                    if matches!(l.as_ref(), E::EExpr::Var(_, n, _) if n == "x")
+            ),
+            "{bound:?}"
+        );
+    }
+
+    #[test]
+    fn a_quantifier_over_another_name_is_left_alone() {
+        let ty = small_with_binder(|body| {
+            E::EExpr::Quant(
+                bool_ty(),
+                E::Quantifier::All,
+                "x".into(),
+                int_ty(),
+                Box::new(body),
+                None,
+            )
+        });
+        let variants = VariantInfo::new();
+        let ctx = DomainCtx::new(&variants);
+        let predicate = domain_predicate(&ty, &var(int_ty(), "y"), &ctx).unwrap();
+        assert_eq!(ctx.take_captured_binder(), None);
+        let E::EExpr::BinOp(_, E::BinOp::And, quantified, _, _) = &predicate else {
+            panic!("expected a conjunction: {predicate:?}");
+        };
+        assert!(
+            matches!(quantified.as_ref(), E::EExpr::Quant(_, _, binder, _, _, _) if binder == "x"),
+            "{quantified:?}"
+        );
+    }
+
+    #[test]
+    fn a_non_quantifier_binder_that_would_capture_is_reported() {
+        // type Small = int { (let x = 0 in x == x) and $ < 10 }
+        let ty = small_with_binder(|body| {
+            E::EExpr::Let(
+                vec![(
+                    "x".into(),
+                    None,
+                    E::EExpr::Lit(int_ty(), E::Literal::Int(0), None),
+                )],
+                Box::new(body),
+                None,
+            )
+        });
+        let variants = VariantInfo::new();
+        let ctx = DomainCtx::new(&variants);
+        let _ = domain_predicate(&ty, &var(int_ty(), "x"), &ctx);
+        assert_eq!(ctx.take_captured_binder(), Some("x".to_owned()));
+        // The same type about a differently named value captures nothing.
+        let _ = domain_predicate(&ty, &var(int_ty(), "y"), &ctx);
+        assert_eq!(ctx.take_captured_binder(), None);
     }
 }
