@@ -6001,7 +6001,7 @@ fn bad(x: int): int
 }
 
 verify should_not_run {
-  assert true;
+  assert bad(0) > 0;
 }
 ",
     )

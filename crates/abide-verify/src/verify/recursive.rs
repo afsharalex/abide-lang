@@ -664,17 +664,25 @@ pub(super) fn function_dependencies(f: &IRFunction) -> HashSet<String> {
 
 /// Selected functions need the same proved prerequisites as whole-file runs.
 /// Keep unrelated functions out of targeted execution and obligation planning.
-pub(super) fn required_function_names(
-    ir: &IRProgram,
-    config: &super::VerifyConfig,
-) -> HashSet<String> {
+#[must_use]
+pub fn required_function_names(ir: &IRProgram, config: &super::VerifyConfig) -> HashSet<String> {
     let functions: HashMap<_, _> = ir.functions.iter().map(|f| (f.name.as_str(), f)).collect();
-    let mut pending: Vec<_> = ir
-        .functions
-        .iter()
-        .filter(|f| super::should_run_target(config, super::VerifyTargetKind::Fn, &f.name))
-        .map(|f| f.name.clone())
-        .collect();
+    use super::VerifyTargetKind;
+    let mut pending: Vec<String> = match super::obligation::selected_target_kind(ir, config) {
+        Some(VerifyTargetKind::Fn) => ir
+            .functions
+            .iter()
+            .filter(|f| super::should_run_target(config, VerifyTargetKind::Fn, &f.name))
+            .map(|f| f.name.clone())
+            .collect(),
+        Some(VerifyTargetKind::Verify) => ir
+            .verifies
+            .iter()
+            .filter(|v| super::should_run_target(config, VerifyTargetKind::Verify, &v.name))
+            .flat_map(|v| super::preflight::verify_roots(ir, v))
+            .collect(),
+        _ => ir.functions.iter().map(|f| f.name.clone()).collect(),
+    };
     let mut required = HashSet::new();
     while let Some(name) = pending.pop() {
         if let Some(f) = functions.get(name.as_str()) {

@@ -978,11 +978,7 @@ fn collect_function_obligations(
     if config.no_fn_verify {
         return;
     }
-    let mut fn_config = config.clone();
-    if selected_target_kind(ir, config) != Some(VerifyTargetKind::Fn) {
-        fn_config.target = None;
-    }
-    let required = super::recursive::required_function_names(ir, &fn_config);
+    let required = super::required_function_names(ir, config);
     let mutual = super::recursive::mutual_members(ir);
     for func in &ir.functions {
         let peer = mutual.contains_key(&func.name);
@@ -1065,9 +1061,15 @@ fn collect_lemma_obligations(
     config: &VerifyConfig,
     out: &mut Vec<VerificationObligation>,
 ) {
+    let dependencies = super::preflight::selected_verify_dependencies(ir, config);
     for lemma in &ir.lemmas {
         let selected = should_run_target(config, VerifyTargetKind::Lemma, &lemma.name);
-        if !selected && !should_prepare_lemma_dependency(config) {
+        if !selected
+            && (!should_prepare_lemma_dependency(config)
+                || dependencies
+                    .as_ref()
+                    .is_some_and(|deps| !deps.contains(&lemma.name)))
+        {
             continue;
         }
         let obligation = VerificationObligation::new(
@@ -1238,7 +1240,10 @@ fn covered_prop_names(ir: &IRProgram) -> HashSet<String> {
     covered
 }
 
-fn selected_target_kind(ir: &IRProgram, config: &VerifyConfig) -> Option<VerifyTargetKind> {
+pub(super) fn selected_target_kind(
+    ir: &IRProgram,
+    config: &VerifyConfig,
+) -> Option<VerifyTargetKind> {
     let selector = config.target.as_ref()?;
     let matches: Vec<_> = super::available_verify_targets(ir)
         .into_iter()
@@ -1315,6 +1320,43 @@ fn ordinary(n: int): int decreases n { n }
             ..VerifyConfig::default()
         };
         assert!(collect_verification_obligations(&ir, &config).is_empty());
+    }
+
+    #[test]
+    fn selected_verify_plan_keeps_transitive_update_callees() {
+        let ir = crate::verify::tests::lower_source_file(
+            "selection.ab",
+            include_str!("../../../abide/tests/fixtures/selected_functions.ab"),
+        );
+        let config = VerifyConfig {
+            target: Some("verify:positive".parse().unwrap()),
+            ..VerifyConfig::default()
+        };
+        let plan = collect_verification_obligations(&ir, &config);
+        let functions: Vec<_> = plan
+            .iter()
+            .filter(|o| o.id.as_str().starts_with("fn:"))
+            .map(|o| o.id.as_str())
+            .collect();
+        assert_eq!(functions, ["fn:next/postcondition"]);
+    }
+
+    #[test]
+    fn selected_verify_plan_includes_inline_binder_refinements() {
+        let ir = crate::verify::tests::lower_source_file(
+            "selection.ab",
+            "fn wrong(n:int):int ensures result == n + 2 {n + 1}
+                system Clock { command tick() = {} }
+                verify claim [depth:1] { assume {let c=Clock{};}
+                assert always all i:int {wrong($) > 0} | i >= 0; }",
+        );
+        let config = VerifyConfig {
+            target: Some("verify:claim".parse().unwrap()),
+            ..VerifyConfig::default()
+        };
+        assert!(collect_verification_obligations(&ir, &config)
+            .iter()
+            .any(|o| o.id.as_str() == "fn:wrong/postcondition"));
     }
 
     #[test]

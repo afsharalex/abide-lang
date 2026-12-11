@@ -172,8 +172,14 @@ class Suite:
                     if name == "charge_sign":
                         path, target, expected = "src/algorithms.ab", "fn:charge", {"charge": "fn_contract_failed"}
                     elif name in {"publication_without_tuning", "priority_neighbor_corruption"}:
-                        path, target = "checks/planning.ab", "verify:policy_updates_preserve_frames"
-                        expected = FUNCTIONS | {"policy_updates_preserve_frames": "counterexample"}
+                        # These controls also require every algorithm contract.
+                        # Request the whole file to keep that independent proof coverage.
+                        path, target = "checks/planning.ab", None
+                        expected = FUNCTIONS | {
+                            "policy_updates_preserve_frames": "counterexample",
+                            "create_policy": "scene_pass",
+                            "publish_policy": "scene_fail" if name == "priority_neighbor_corruption" else "scene_pass",
+                        }
                     else:
                         path, target = "checks/safety.ab", "verify:ownership_and_accounting"
                         expected = {"ownership_and_accounting": "counterexample"}

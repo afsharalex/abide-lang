@@ -1,0 +1,12 @@
+fn wrong(n:int):int ensures result == n + 2 { n + 1 }
+fn next(n:int):int ensures result == n + 1 { n + 1 }
+fn through(n:int):int = next(n);
+entity Meter { ticks:int = 0; action tick() = { ticks' = through(ticks); } }
+system Clock(ms:Store<Meter>) { command tick() = { choose m:Meter where true { m.tick(); } } }
+verify positive [depth:2] { assume {store ms:Meter[1]; let c=Clock{ms:ms};}
+  assert always all m:Meter | m.ticks >= 0; }
+verify never_ticks [depth:2] { assume {store ms:Meter[1]; let c=Clock{ms:ms};}
+  assert always all m:Meter | m.ticks == 0; }
+lemma uses_wrong { wrong(0) == 2; }
+verify needs_fact [depth:1] { assume {store ms:Meter[1]; let c=Clock{ms:ms};}
+  assert always uses_wrong; }

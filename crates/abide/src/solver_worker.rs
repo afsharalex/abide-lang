@@ -389,22 +389,13 @@ fn complete_failed_run(
         return results;
     };
     let targets = crate::verify::available_verify_targets(ir);
-    let selected_fn = config.target.as_ref().is_some_and(|selector| {
-        targets
-            .iter()
-            .any(|t| t.kind == VerifyTargetKind::Fn && selector.matches(t.kind, &t.name))
-    });
+    let required_functions = crate::verify::required_function_names(ir, config);
     let missing: Vec<_> = targets
         .iter()
         .filter(|target| {
             let enabled = match target.kind {
                 VerifyTargetKind::Fn => {
-                    !config.no_fn_verify
-                        && (!selected_fn
-                            || config
-                                .target
-                                .as_ref()
-                                .is_none_or(|s| s.matches(target.kind, &target.name)))
+                    !config.no_fn_verify && required_functions.contains(&target.name)
                 }
                 VerifyTargetKind::Prop if config.no_prop_verify => false,
                 _ => config

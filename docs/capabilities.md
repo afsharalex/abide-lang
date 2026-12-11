@@ -591,6 +591,11 @@ subsequent calls within their proved preconditions. The
 exact arbitrary-length bulk cancellation and retry idempotency on both solvers,
 plus accounting and termination mutation controls. Targeted function checks
 also verify their transitive prerequisites.
+A selected `verify` block checks the function contracts it depends on through
+its assertions, scoped operations, input domains and named lemmas. A failed
+prerequisite blocks the selected result. An unrelated function can be checked
+separately or as part of whole-file verification.
+
 The obligation inventory includes termination-only recursive prerequisites even
 when they have no `ensures` clause.
 

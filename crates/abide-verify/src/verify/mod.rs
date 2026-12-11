@@ -51,7 +51,9 @@ pub use explicit::{
 use temporal::*;
 pub use temporal::{export_verify_temporal_formulas, TemporalFormulaExport, VerifyTemporalExport};
 mod postconditions;
+mod preflight;
 mod recursive;
+pub use recursive::required_function_names;
 mod summaries;
 mod walkers;
 #[allow(clippy::wildcard_imports)]
@@ -3066,13 +3068,19 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
     }
 
     fn verify_lemmas_except(&mut self, blocked: &HashMap<String, Vec<String>>) {
+        let dependencies = preflight::selected_verify_dependencies(self.ir, self.config);
         for lemma_block in &self.ir.lemmas {
             if blocked.contains_key(&lemma_block.name) {
                 continue;
             }
             let selected =
                 should_run_target(self.config, VerifyTargetKind::Lemma, &lemma_block.name);
-            if !selected && !should_prepare_lemma_dependency(self.config) {
+            if !selected
+                && (!should_prepare_lemma_dependency(self.config)
+                    || dependencies
+                        .as_ref()
+                        .is_some_and(|deps| !deps.contains(&lemma_block.name)))
+            {
                 continue;
             }
             let Some(effective_config) = self.effective_config_for_selected(
@@ -3332,14 +3340,13 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
         if let Err(hint) = set_active_solver_family(self.solver_family) {
             self.push_result(unavailable_solver_result("fn_verification", hint));
         } else {
-            let config = self.function_preflight_config();
             let event_sink = &mut self.event_sink;
             let results = &mut self.results;
             verify_fn_contracts(
                 self.ir,
                 &self.vctx,
                 &self.defs,
-                &config,
+                self.config,
                 self.deadline,
                 &mut |result| {
                     let result = match solver::pending_error() {
@@ -3351,26 +3358,6 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
                     results.push(result);
                 },
             );
-        }
-    }
-
-    fn function_preflight_config(&self) -> VerifyConfig {
-        let mut config = self.config.clone();
-        if self.selected_target_kind() != Some(VerifyTargetKind::Fn) {
-            config.target = None;
-        }
-        config
-    }
-
-    fn selected_target_kind(&self) -> Option<VerifyTargetKind> {
-        let selector = self.config.target.as_ref()?;
-        let matches: Vec<_> = available_verify_targets(self.ir)
-            .into_iter()
-            .filter(|entry| selector.matches(entry.kind, &entry.name))
-            .collect();
-        match matches.as_slice() {
-            [entry] => Some(entry.kind),
-            _ => None,
         }
     }
 

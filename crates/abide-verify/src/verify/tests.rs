@@ -21100,8 +21100,11 @@ fn verify_all_with_events_streams_blocking_preflight_failure_before_stopping() {
 
 #[test]
 fn failing_fn_contract_preflight_stops_targeted_verify_dispatch() {
-    let mut ir = make_fn_ir(bad_identity_fn_contract());
-    ir.verifies.push(trivial_verify_block("should_not_run"));
+    let ir = lower_source_file(
+        "target.ab",
+        "fn bad(x:int):int ensures result > x {x}
+        verify should_not_run { assert bad(0) > 0; }",
+    );
     let config = VerifyConfig {
         target: Some("verify:should_not_run".parse().unwrap()),
         ..VerifyConfig::default()

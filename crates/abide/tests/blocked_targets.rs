@@ -49,7 +49,11 @@ fn results(extra: &[&str]) -> Vec<(String, String, String)> {
     )
     .unwrap();
     assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
-    assert!(!output.status.success(), "{report}");
+    if extra.contains(&"verify:stays_valid") {
+        assert!(output.status.success(), "{report}");
+    } else {
+        assert!(!output.status.success(), "{report}");
+    }
     report["results"]
         .as_array()
         .unwrap()
@@ -109,9 +113,74 @@ fn an_explicitly_requested_target_always_gets_a_result() {
     assert!(!dependent.iter().any(|(name, _, _)| name == "independent"));
 
     let block = results(&["--target", "verify:stays_valid"]);
-    assert_blocked(&block, "stays_valid");
+    assert_eq!(find(&block, "stays_valid").1, "checked", "{block:?}");
+    assert!(!block.iter().any(|(name, _, _)| name == "bad"));
     assert!(!block.iter().any(|(name, _, _)| name == "switched"));
 
     let scene = results(&["--target", "scene:switched"]);
     assert_blocked(&scene, "switched");
+}
+
+#[test]
+fn a_selected_system_checks_only_reachable_function_contracts() {
+    let source = include_str!("fixtures/selected_functions.ab");
+    for solver in ["z3", "cvc5"] {
+        for (target, body, expected) in [
+            ("positive", source.to_owned(), "checked"),
+            ("needs_fact", source.to_owned(), "unprovable"),
+            (
+                "positive",
+                source.replace("m.ticks >= 0", "all i:int {wrong($) > 0} | i >= 0"),
+                "unprovable",
+            ),
+            ("never_ticks", source.to_owned(), "counterexample"),
+            (
+                "positive",
+                source.replace("= next(n);", "= wrong(n);"),
+                "unprovable",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("selected.ab");
+            std::fs::write(&path, body).unwrap();
+            let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+                .arg("verify")
+                .arg(&path)
+                .args([
+                    "--solver",
+                    solver,
+                    "--timeout",
+                    "15",
+                    "--target",
+                    &format!("verify:{target}"),
+                    "--report",
+                    "json",
+                ])
+                .arg(dir.path())
+                .output()
+                .unwrap();
+            let report: Value = serde_json::from_slice(
+                &std::fs::read(dir.path().join("selected.report.json"))
+                    .unwrap_or_else(|e| panic!("{e}: {output:?}")),
+            )
+            .unwrap();
+            assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+            let rows = report["results"].as_array().unwrap();
+            let row = rows.iter().find(|r| r["name"] == target).unwrap();
+            assert_eq!(row["kind"], expected, "{solver}: {report}");
+            if expected == "unprovable" {
+                assert!(row["hint"].as_str().unwrap().contains("wrong"), "{row}");
+                assert!(rows
+                    .iter()
+                    .any(|r| r["name"] == "wrong" && r["kind"] == "fn_contract_failed"));
+            } else {
+                assert!(
+                    rows.iter()
+                        .any(|r| r["name"] == "next" && r["kind"] == "fn_contract_proved"),
+                    "{report}"
+                );
+                assert!(rows.iter().all(|r| r["name"] != "wrong"), "{report}");
+            }
+        }
+    }
 }
