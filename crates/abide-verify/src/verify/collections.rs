@@ -5,6 +5,61 @@ use std::collections::HashSet;
 use crate::ir::types::{IRExpr, IRType};
 use crate::verify::smt::{self, SmtValue};
 
+/// Compare optional cells on a finite source key domain, or constrain raw
+/// array support when a map domain must be a subset of a finite literal.
+pub(super) fn finite_map_predicate(
+    variants: &super::context::VariantMap,
+    expr: &IRExpr,
+    mut encode: impl FnMut(&IRExpr) -> Result<SmtValue, String>,
+) -> Result<Option<smt::Bool>, String> {
+    let IRExpr::BinOp {
+        op, left, right, ..
+    } = expr
+    else {
+        return Ok(None);
+    };
+    if matches!(op.as_str(), "OpEq" | "OpNEq") {
+        let Some(IRType::Map { key, .. }) = super::property::expr_type(left) else {
+            return Ok(None);
+        };
+        let Some(keys) = super::harness::enum_map_keys(variants, key)? else {
+            return Ok(None);
+        };
+        let lhs = encode(left)?;
+        let rhs = encode(right)?;
+        let (a, b) = (lhs.as_array()?, rhs.as_array()?);
+        let cells: Vec<_> = keys
+            .iter()
+            .map(|k| {
+                let index = k.to_dynamic();
+                smt::dynamic_eq(&a.select(&index), &b.select(&index))
+            })
+            .collect();
+        let equal = smt::bool_and(&cells.iter().collect::<Vec<_>>());
+        return Ok(Some(if op == "OpEq" {
+            equal
+        } else {
+            smt::bool_not(&equal)
+        }));
+    }
+    if op != "OpSetSubset" {
+        return Ok(None);
+    }
+    let (IRExpr::UnOp { op, operand, .. }, IRExpr::SetLit { elements, .. }) = (&**left, &**right)
+    else {
+        return Ok(None);
+    };
+    if op != "OpMapDomain" {
+        return Ok(None);
+    }
+    let Some(IRType::Map { key, value }) = super::property::expr_type(operand) else {
+        return Ok(None);
+    };
+    let map = encode(operand)?;
+    let keys = elements.iter().map(encode).collect::<Result<Vec<_>, _>>()?;
+    smt::map_supported_at(&map, key, value, &keys).map(Some)
+}
+
 pub(super) fn is_map_read(expr: &IRExpr) -> bool {
     matches!(expr, IRExpr::Index { map, .. } if matches!(super::property::expr_type(map), Some(IRType::Map { .. })))
 }

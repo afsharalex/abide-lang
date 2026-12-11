@@ -695,3 +695,93 @@ fn no_total(): bool ensures not result { exists m: Map<int,int> | all k: int | k
         }
     }
 }
+
+#[test]
+fn empty_enum_keyed_maps_are_equal() {
+    expect(
+        include_str!("fixtures/enum_map_domains/empty.ab"),
+        &["unique_empty", "no_distinct_empty", "empty_nested"],
+        &[],
+    );
+}
+
+#[test]
+fn a_real_difference_at_an_enum_key_refutes_equality() {
+    for solver in ["z3", "cvc5"] {
+        let actual = report(include_str!("fixtures/enum_map_domains/red-key.ab"), solver);
+        let results = actual["results"].as_array().unwrap();
+        assert_eq!(results.len(), 1, "{actual}");
+        assert_eq!(
+            results[0]["kind"], "fn_contract_failed",
+            "{solver}: {actual}"
+        );
+        assert_eq!(
+            results[0]["counterexample"],
+            serde_json::json!([["a", "{@Color::Red -> 7}"], ["b", "{@Color::Red -> 8}"]]),
+            "{solver}: {actual}"
+        );
+    }
+}
+
+#[test]
+fn distinct_empty_enum_maps_have_no_existential_witness() {
+    for solver in ["z3", "cvc5"] {
+        let actual = report(
+            include_str!("fixtures/enum_map_domains/distinct-empty.ab"),
+            solver,
+        );
+        let row = &actual["results"][0];
+        assert_eq!(row["name"], "distinct_empty", "{solver}: {actual}");
+        assert_eq!(row["kind"], "fn_contract_failed", "{solver}: {actual}");
+        assert_eq!(
+            row["counterexample"],
+            serde_json::json!([]),
+            "{solver}: {actual}"
+        );
+    }
+}
+
+#[test]
+fn quantified_enum_maps_admit_both_constructors_and_distinct_values() {
+    for solver in ["z3", "cvc5"] {
+        let actual = report(
+            include_str!("fixtures/enum_map_domains/inhabited.ab"),
+            solver,
+        );
+        let rows = actual["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 5, "{actual}");
+        for (name, kind) in [
+            ("both_keys", "fn_contract_proved"),
+            ("two_maps_exist", "fn_contract_proved"),
+            ("red_differs", "counterexample"),
+            ("empty_tables", "checked"),
+            ("differing_tables", "counterexample"),
+        ] {
+            assert!(
+                rows.iter().any(|r| r["name"] == name && r["kind"] == kind),
+                "{solver}: {actual}"
+            );
+        }
+    }
+}
+
+#[test]
+fn enum_keyed_entity_maps_exclude_hidden_keys_and_replay_valid_differences() {
+    for solver in ["z3", "cvc5"] {
+        let actual = report(include_str!("fixtures/enum_map_domains/fields.ab"), solver);
+        let rows = actual["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 2, "{actual}");
+        let named = |name| rows.iter().find(|r| r["name"] == name).unwrap();
+        assert_eq!(
+            named("empty_fields")["kind"],
+            "checked",
+            "{solver}: {actual}"
+        );
+        let difference = named("red_fields");
+        assert_eq!(difference["kind"], "counterexample", "{actual}");
+        assert_eq!(
+            difference["replay"]["property_violated"], true,
+            "{solver}: {difference}"
+        );
+    }
+}

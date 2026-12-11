@@ -146,6 +146,11 @@ the declared range in its own proof. A quantifier over the list ranges over
 values satisfying the refinement throughout their subtrees. Diagnostic work
 limits can leave a candidate input unconfirmed. Mutual recursion across
 different refined enum types can reach an unsupported termination obligation.
+A map keyed by a fieldless enum can contain an entry only at a declared
+constructor. Two such maps with no entries compare equal. Two maps that
+assign 7 and 8 to the same key compare unequal, even though their key sets
+match. Function diagnostics can display both maps, and bounded checks can
+replay a difference in an entity's enum-keyed map fields.
 For quantified integer-keyed maps, finite support means that every present
 key lies between two integer bounds. These bounds belong to the quantified
 map and impose no global limit on keys or map size. Quantified map

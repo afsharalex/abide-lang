@@ -783,9 +783,13 @@ fn encode_finite_enum_quantifier_expr(
     parts: PropertyQuantifierParts<'_>,
     step: usize,
 ) -> Result<Bool, String> {
-    let mut predicates = Vec::new();
-    for idx in 0..enum_variant_count(parts.domain) {
-        let inner_ctx = ctx.with_local(parts.var, smt::int_val(idx as i64));
+    let IRType::Enum { name, variants } = parts.domain else {
+        return Err("expected an enum quantifier domain".into());
+    };
+    let mut predicates = Vec::with_capacity(variants.len());
+    for ctor in variants {
+        let tag = vctx.variants.try_id_of(name, &ctor.name)?;
+        let inner_ctx = ctx.with_local(parts.var, smt::int_val(tag));
         predicates.push(encode_prop_expr(
             pool, vctx, defs, &inner_ctx, parts.body, step,
         )?);
@@ -859,27 +863,19 @@ fn encode_native_quantifier_expr(
     step: usize,
 ) -> Result<Bool, String> {
     match parts.kind {
-        PropertyQuantifierKind::Forall => {
-            let bound_var = make_z3_bound_var_ctx(parts.var, parts.domain, Some(vctx))?;
-            let inner_ctx = ctx.with_local(parts.var, bound_var.clone());
-            let body_bool = encode_prop_expr(pool, vctx, defs, &inner_ctx, parts.body, step)?;
-            let dp = prop_domain_predicate(parts.domain, &bound_var, &inner_ctx, vctx, defs)?;
-            let guarded = match dp {
-                Some(d) => smt::bool_implies(&d, &body_bool),
-                None => body_bool,
-            };
-            build_z3_quantifier(true, &bound_var, &guarded, parts.var, parts.domain)
-        }
-        PropertyQuantifierKind::Exists => {
-            let bound_var = make_z3_bound_var_ctx(parts.var, parts.domain, Some(vctx))?;
-            let inner_ctx = ctx.with_local(parts.var, bound_var.clone());
-            let body_bool = encode_prop_expr(pool, vctx, defs, &inner_ctx, parts.body, step)?;
-            let dp = prop_domain_predicate(parts.domain, &bound_var, &inner_ctx, vctx, defs)?;
-            let guarded = match dp {
-                Some(d) => smt::bool_and(&[&d, &body_bool]),
-                None => body_bool,
-            };
-            build_z3_quantifier(false, &bound_var, &guarded, parts.var, parts.domain)
+        PropertyQuantifierKind::Forall | PropertyQuantifierKind::Exists => {
+            let universal = parts.kind == PropertyQuantifierKind::Forall;
+            super::encode::quantify_value(universal, parts.var, parts.domain, vctx, |bound| {
+                let inner = ctx.with_local(parts.var, bound.clone());
+                let body = encode_prop_expr(pool, vctx, defs, &inner, parts.body, step)?;
+                Ok(
+                    match prop_domain_predicate(parts.domain, &bound, &inner, vctx, defs)? {
+                        Some(guard) if universal => smt::bool_implies(&guard, &body),
+                        Some(guard) => smt::bool_and(&[&guard, &body]),
+                        None => body,
+                    },
+                )
+            })
         }
         PropertyQuantifierKind::One => {
             let x_var = make_z3_bound_var_ctx(parts.var, parts.domain, Some(vctx))?;
@@ -958,6 +954,12 @@ pub(super) fn encode_prop_expr(
     expr: &IRExpr,
     step: usize,
 ) -> Result<Bool, String> {
+    if let Some(value) = collections::finite_map_predicate(&vctx.variants, expr, |child| {
+        encode_prop_value(pool, vctx, defs, ctx, child, step)
+    })? {
+        return Ok(value);
+    }
+
     let enc = PropertyEncodingCtx {
         pool,
         vctx,
@@ -2740,6 +2742,12 @@ pub(super) fn encode_prop_value(
 }
 
 fn encode_prop_value_expr(enc: PropertyEncodingCtx<'_>, expr: &IRExpr) -> Result<SmtValue, String> {
+    if let Some(value) = collections::finite_map_predicate(&enc.vctx.variants, expr, |child| {
+        encode_prop_value_expr(enc, child)
+    })? {
+        return Ok(SmtValue::Bool(value));
+    }
+
     if let Some(expanded) = expand_prop_value_expr(enc, expr) {
         return encode_prop_value(
             enc.pool,
@@ -7946,6 +7954,31 @@ mod tests {
         ));
         solver.assert(&smt::bool_not(&encoded));
         assert_eq!(solver.check(), SatResult::Sat);
+    }
+
+    #[test]
+    fn quantified_keys_include_constructors_with_nonzero_tags() {
+        let ir = crate::verify::tests::lower_source_file(
+            "colors.ab",
+            "enum Color = Red | Blue; fn has_blue(): bool { exists k: Color | k == @Blue }",
+        );
+        let mut vctx = VerifyContext::from_ir(&ir);
+        let mut variants = crate::verify::context::VariantMap::new();
+        variants.register_enum("Other", &["First".into(), "Second".into()]);
+        variants.register_enum("Color", &["Red".into(), "Blue".into()]);
+        vctx.variants = variants;
+        let property = encode_prop_expr(
+            &empty_pool(),
+            &vctx,
+            &defenv::DefEnv::from_ir(&ir),
+            &PropertyCtx::new(),
+            &ir.functions[0].body,
+            0,
+        )
+        .unwrap();
+        let solver = smt::AbideSolver::new();
+        solver.assert(smt::bool_not(&property));
+        assert_eq!(solver.check(), SatResult::Unsat);
     }
 
     #[test]

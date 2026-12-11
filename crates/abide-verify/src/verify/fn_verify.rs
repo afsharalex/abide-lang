@@ -1210,8 +1210,12 @@ fn append_counterexample_probes(
 fn total_logic_expression(expr: &IRExpr) -> bool {
     match expr {
         IRExpr::Lit { .. } | IRExpr::Var { .. } => true,
+        IRExpr::Ctor { args, .. } => args.is_empty(),
+        IRExpr::SetLit { elements, .. } => elements.iter().all(total_logic_expression),
         IRExpr::Exists { body, .. } | IRExpr::Forall { body, .. } => total_logic_expression(body),
-        IRExpr::UnOp { op, operand, .. } if op == "OpNot" => total_logic_expression(operand),
+        IRExpr::UnOp { op, operand, .. } if matches!(op.as_str(), "OpNot" | "OpMapDomain") => {
+            total_logic_expression(operand)
+        }
         IRExpr::BinOp {
             op, left, right, ..
         } if matches!(
@@ -1226,6 +1230,7 @@ fn total_logic_expression(expr: &IRExpr) -> bool {
                 | "OpOr"
                 | "OpImplies"
                 | "OpMapHas"
+                | "OpSetSubset"
         ) =>
         {
             total_logic_expression(left) && total_logic_expression(right)
@@ -3093,6 +3098,22 @@ mod fn_contract_residual_mutation_tests {
             axioms: vec![],
             lemmas: vec![],
             scenes: vec![],
+        }
+    }
+
+    #[test]
+    fn closed_enum_map_domain_is_total_but_partial_reads_are_not() {
+        let ir = crate::verify::tests::lower_source_file(
+            "closed.ab",
+            "
+enum Color = Red | Blue;
+fn closed(): bool { exists m:Map<Color,int> | true }
+fn partial(): bool { exists m:Map<Color,int> | m[@Red] == 7 }
+",
+        );
+        for (name, total) in [("closed", true), ("partial", false)] {
+            let f = ir.functions.iter().find(|f| f.name == name).unwrap();
+            assert_eq!(total_logic_expression(&f.body), total, "{name}");
         }
     }
 

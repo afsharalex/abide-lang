@@ -1274,6 +1274,23 @@ pub fn map_has(map: &SmtValue, key: &SmtValue, value_ty: &IRType) -> Result<SmtV
     Ok(SmtValue::Bool(map_is_some(value_ty, &opt)?))
 }
 
+/// Compare the entire array with its restriction to the supplied keys. Copy
+/// optional cells verbatim so an absent cell stays distinct from Some(0).
+pub fn map_supported_at(
+    map: &SmtValue,
+    key: &IRType,
+    value: &IRType,
+    keys: &[SmtValue],
+) -> Result<Bool, String> {
+    let array = map.as_array()?;
+    let mut projected = const_array(&ir_type_to_sort(key)?, &map_none_dynamic(value)?);
+    for key in keys {
+        let index = key.to_dynamic();
+        projected = projected.store(&index, &array.select(&index));
+    }
+    Ok(array_eq(array, &projected))
+}
+
 pub fn map_domain(map: &SmtValue, key_ty: &IRType, value_ty: &IRType) -> Result<SmtValue, String> {
     let arr = map.as_array()?;
     let key_sort = ir_type_to_sort(key_ty)?;

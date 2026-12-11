@@ -323,6 +323,12 @@ pub(super) fn encode_pure_expr_inner(
     defs: &defenv::DefEnv,
     precheck: Option<&PrecheckCtx<'_>>,
 ) -> Result<SmtValue, String> {
+    if let Some(value) = collections::finite_map_predicate(&vctx.variants, expr, |child| {
+        encode_pure_expr_inner(child, env, vctx, defs, precheck)
+    })? {
+        return Ok(SmtValue::Bool(value));
+    }
+
     match expr {
         IRExpr::Lit { value, ty, .. } => encode_pure_lit(value, ty),
 
@@ -1643,42 +1649,54 @@ pub(super) fn encode_z3_quantifier(
     body: &IRExpr,
     scope: PureEncodingScope<'_>,
 ) -> Result<SmtValue, String> {
-    // Create a solver-native bound variable (ADT-aware via vctx).
-    let bound_var = make_z3_bound_var_ctx(var, domain, Some(scope.vctx))?;
-
-    // Extend environment with the bound variable
-    let mut inner_env = scope.env.clone();
-    inner_env.insert(var.to_owned(), bound_var.clone());
-
-    // Encode the body with the bound variable in scope
-    let inner_scope = scope.with_env(&inner_env);
-    let body_val = encode_pure_expr_inner(
-        body,
-        inner_scope.env,
-        inner_scope.vctx,
-        inner_scope.defs,
-        inner_scope.precheck,
-    )?;
-    let body_bool = body_val.to_bool()?;
-
-    let domain_pred = build_domain_predicate(domain, &bound_var, inner_scope)?;
-
-    // Combine body with domain predicate:
-    // forall: domain_pred implies body
-    // exists: domain_pred and body
-    let quantified_body = match domain_pred {
-        Some(dp) => {
-            if is_forall {
-                smt::bool_implies(&dp, &body_bool)
-            } else {
-                smt::bool_and(&[&dp, &body_bool])
-            }
-        }
-        None => body_bool,
-    };
-
-    let result = build_z3_quantifier(is_forall, &bound_var, &quantified_body, var, domain)?;
+    let result = quantify_value(is_forall, var, domain, scope.vctx, |bound| {
+        let mut env = scope.env.clone();
+        env.insert(var.to_owned(), bound.clone());
+        let inner = scope.with_env(&env);
+        let body = encode_pure_expr_inner(body, &env, inner.vctx, inner.defs, inner.precheck)?
+            .to_bool()?;
+        Ok(match build_domain_predicate(domain, &bound, inner)? {
+            Some(guard) if is_forall => smt::bool_implies(&guard, &body),
+            Some(guard) => smt::bool_and(&[&guard, &body]),
+            None => body,
+        })
+    })?;
     Ok(SmtValue::Bool(result))
+}
+
+/// A map over N enum constructors is in bijection with N optional cells.
+/// Binding the cells directly avoids quantifying over all integer-indexed
+/// arrays and asking the solver to rediscover finite support.
+pub(super) fn quantify_value(
+    is_forall: bool,
+    var: &str,
+    domain: &IRType,
+    vctx: &VerifyContext,
+    body: impl FnOnce(SmtValue) -> Result<Bool, String>,
+) -> Result<Bool, String> {
+    if let IRType::Map { key, value } = domain {
+        if let Some(keys) = super::harness::enum_map_keys(&vctx.variants, key)? {
+            let absent = smt::map_none_dynamic(value)?;
+            let sort = smt::dynamic_sort(&absent);
+            let mut array = smt::const_array(&smt::ir_type_to_sort(key)?, &absent);
+            let mut cells = Vec::with_capacity(keys.len());
+            for key in keys {
+                let cell = smt::dynamic_fresh(var, &sort);
+                array = array.store(&key.to_dynamic(), &cell);
+                cells.push(cell);
+            }
+            let formula = body(SmtValue::Array(array))?;
+            let bounds: Vec<_> = cells.iter().collect();
+            return Ok(if is_forall {
+                smt::forall(&bounds, &formula)
+            } else {
+                smt::exists(&bounds, &formula)
+            });
+        }
+    }
+    let var_value = make_z3_bound_var_ctx(var, domain, Some(vctx))?;
+    let formula = body(var_value.clone())?;
+    build_z3_quantifier(is_forall, &var_value, &formula, var, domain)
 }
 
 /// Return the number of variants in an enum IR type.
@@ -2592,6 +2610,63 @@ mod tests {
             &smt::smt_eq(&encoded, &smt::real_val(9, 10_000_000)).unwrap(),
         ));
         assert_eq!(solver.check(), smt::SatResult::Unsat);
+    }
+
+    #[test]
+    fn enum_map_quantifiers_admit_independent_optional_cells() {
+        use crate::verify::solver::{set_active_solver_family, SolverFamily};
+        let ir = crate::verify::tests::lower_source_file(
+            "both.ab", "enum Color = Red | Blue; fn both(): bool { exists m:Map<Color,int> | @Red in m and @Blue in m }");
+        for family in [SolverFamily::Cvc5, SolverFamily::Z3] {
+            set_active_solver_family(family).unwrap();
+            let vctx = VerifyContext::from_ir(&ir);
+            let defs = defenv::DefEnv::from_ir(&ir);
+            let exists = encode_pure_expr(&ir.functions[0].body, &HashMap::new(), &vctx, &defs)
+                .unwrap()
+                .to_bool()
+                .unwrap();
+            let solver = AbideSolver::new();
+            solver.set_timeout(2000);
+            solver.assert(smt::bool_not(&exists));
+            assert_eq!(solver.check(), SatResult::Unsat, "{family:?}");
+        }
+    }
+
+    #[test]
+    fn quantified_enum_map_support_excludes_nonconstructor_slots() {
+        let ir = crate::verify::tests::lower_source_file(
+            "keys.ab",
+            "enum Color = Red | Blue; fn exists_map(): bool { exists m: Map<Color,int> | true }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let IRExpr::Exists { var, body, .. } = &ir.functions[0].body else {
+            panic!("expected map binder")
+        };
+        let red = vctx.variants.try_id_of("Color", "Red").unwrap();
+        let absent = smt::map_none_dynamic(&IRType::Int).unwrap();
+        let present = smt::map_some_dynamic(&IRType::Int, &smt::int_val(7)).unwrap();
+        let empty = smt::const_array(&smt::ir_type_to_sort(&IRType::Int).unwrap(), &absent);
+        for (tag, valid) in [(red, true), (-1, false)] {
+            let map = SmtValue::Array(empty.store(&smt::int_val(tag).to_dynamic(), &present));
+            let env = HashMap::from([(var.clone(), map)]);
+            let admitted = encode_pure_expr(body, &env, &vctx, &defs)
+                .unwrap()
+                .to_bool()
+                .unwrap();
+            let solver = smt::AbideSolver::new();
+            solver.set_timeout(1500);
+            solver.assert(if valid {
+                smt::bool_not(&admitted)
+            } else {
+                admitted
+            });
+            assert_eq!(
+                solver.check(),
+                smt::SatResult::Unsat,
+                "constructor tag {tag}"
+            );
+        }
     }
 
     #[test]

@@ -336,6 +336,8 @@ pub fn domain_constraints(
             let n_slots = pool.slots_for(&entity.name);
             for slot in 0..n_slots {
                 for field in &entity.fields {
+                    // Visit nested collections when needed to exclude nonconstructor keys.
+                    let collection_domains = contains_enum_map(&field.ty);
                     for step in 0..=pool.bound {
                         if let Some(value) = pool.field_at(&entity.name, slot, &field.name, step) {
                             append_enum_domains(
@@ -343,7 +345,7 @@ pub fn domain_constraints(
                                 &field.ty,
                                 value,
                                 &mut constraints,
-                                false,
+                                collection_domains,
                                 None,
                             )?;
                         }
@@ -397,9 +399,63 @@ pub(super) fn append_declared_refinements(
     append_enum_domains(vctx, ty, value, constraints, true, Some(refine))
 }
 
-// Keep the state encoder's established product-domain fragment. Whole-value
-// collection domains are requested at function entry; eagerly quantifying all
-// transition-state collections also obstructs the existing VM temporal gate.
+fn fieldless_key(ty: &IRType) -> Option<(&str, &[crate::ir::types::IRVariant])> {
+    match ty {
+        IRType::Enum { name, variants } if !variants.is_empty() && !smt::enum_has_payload(ty) => {
+            Some((name, variants))
+        }
+        IRType::Refinement { base, .. } => fieldless_key(base),
+        _ => None,
+    }
+}
+
+pub(super) fn enum_map_keys(
+    variants: &super::context::VariantMap,
+    key: &IRType,
+) -> Result<Option<Vec<SmtValue>>, String> {
+    let Some((name, constructors)) = fieldless_key(key) else {
+        return Ok(None);
+    };
+    let keys = constructors
+        .iter()
+        .map(|ctor| variants.try_id_of(name, &ctor.name).map(smt::int_val))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Some(keys))
+}
+
+/// An enum-domain map is exactly the array obtained by copying the optional
+/// cells at its constructors onto an absent default. Copying the cell keeps
+/// absence distinct from every payload, including zero.
+pub(super) fn enum_map_support(
+    variants: &super::context::VariantMap,
+    map: &SmtValue,
+    key: &IRType,
+    value: &IRType,
+) -> Result<Option<(Bool, Vec<SmtValue>)>, String> {
+    let Some(keys) = enum_map_keys(variants, key)? else {
+        return Ok(None);
+    };
+    Ok(Some((smt::map_supported_at(map, key, value, &keys)?, keys)))
+}
+
+fn contains_enum_map(ty: &IRType) -> bool {
+    match ty {
+        IRType::Map { key, value } => {
+            fieldless_key(key).is_some() || contains_enum_map(key) || contains_enum_map(value)
+        }
+        IRType::Seq { element }
+        | IRType::Set { element }
+        | IRType::Refinement { base: element, .. } => contains_enum_map(element),
+        IRType::Tuple { elements } => elements.iter().any(contains_enum_map),
+        IRType::Record { fields, .. } => fields.iter().any(|field| contains_enum_map(&field.ty)),
+        IRType::Enum { variants, .. } => variants
+            .iter()
+            .flat_map(|variant| &variant.fields)
+            .any(|field| contains_enum_map(&field.ty)),
+        _ => false,
+    }
+}
+
 fn append_enum_domains(
     vctx: &VerifyContext,
     ty: &IRType,
@@ -452,7 +508,34 @@ fn append_enum_domains(
         IRType::Map {
             key,
             value: value_ty,
-        } if collections => {
+        } if collections || fieldless_key(key).is_some() => {
+            if refine.is_none() {
+                if let Some((support, keys)) =
+                    enum_map_support(&vctx.variants, value, key, value_ty)?
+                {
+                    constraints.push(support);
+                    for tag in keys {
+                        let mut nested = Vec::new();
+                        let selected = smt::map_lookup(value, &tag, value_ty)?;
+                        append_enum_domains(
+                            vctx,
+                            value_ty,
+                            &selected,
+                            &mut nested,
+                            collections,
+                            refine,
+                        )?;
+                        if !nested.is_empty() {
+                            let present = smt::map_has(value, &tag, value_ty)?.to_bool()?;
+                            constraints.push(smt::bool_implies(
+                                &present,
+                                &smt::bool_and(&nested.iter().collect::<Vec<_>>()),
+                            ));
+                        }
+                    }
+                    return Ok(());
+                }
+            }
             let index = smt::dynamic_fresh("enum_map_key", &smt::ir_type_to_sort(key)?);
             let key_value = smt::dynamic_to_typed_value(index.clone(), key);
             let selected = smt::map_lookup(value, &key_value, value_ty)?;

@@ -96,14 +96,54 @@ fn exists(var: String, ty: E::Ty, body: E::EExpr) -> E::EExpr {
     )
 }
 
+fn fieldless_constructors(name: &str, ctx: &DomainCtx<'_>) -> Option<Vec<String>> {
+    let variants = ctx.variants.get(name)?;
+    if variants.is_empty() {
+        return None;
+    }
+    variants
+        .iter()
+        .map(|v| match v {
+            E::EVariant::Simple(n) => Some(n.clone()),
+            E::EVariant::Record(n, fields) if fields.is_empty() => Some(n.clone()),
+            E::EVariant::Param(n, fields) if fields.is_empty() => Some(n.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// SMT arrays can have infinitely many present cells. A source map cannot.
-/// Over integers, finite support is equivalent to bounded support. On other
-/// carriers the keys of a finite map can be covered by a finite sequence.
+/// Enum keys must be declared constructors. Integer support is finite exactly
+/// when bounded. Other carriers use a finite sequence covering the keys.
 fn finite_map_support(key: &E::Ty, map: &E::EExpr, ctx: &DomainCtx<'_>) -> Option<E::EExpr> {
     let key = unrefined(key);
     let carrier = super::unwrap_alias(&key);
     if matches!(carrier, E::Ty::Builtin(E::BuiltinTy::Bool)) {
         return None;
+    }
+    // Each present key must be one of the declared constructors. Merely
+    // quantifying over Color cannot see other tags in the backing array.
+    if let E::Ty::Enum(name, _) | E::Ty::Named(name) = carrier {
+        if let Some(constructors) = fieldless_constructors(name, ctx) {
+            let enum_ty = E::Ty::Enum(name.clone(), constructors.clone());
+            let set_ty = E::Ty::Set(Box::new(key.clone()));
+            let domain = E::EExpr::QualCall(
+                set_ty.clone(),
+                "Map".into(),
+                "domain".into(),
+                vec![map.clone()],
+                None,
+            );
+            let keys = constructors
+                .into_iter()
+                .map(|ctor| E::EExpr::Qual(enum_ty.clone(), name.clone(), ctor, None))
+                .collect();
+            return Some(binop(
+                E::BinOp::Le,
+                domain,
+                E::EExpr::SetLit(set_ty, keys, None),
+            ));
+        }
     }
     let name = ctx.fresh("key");
     let k = E::EExpr::Var(key.clone(), name.clone(), None);

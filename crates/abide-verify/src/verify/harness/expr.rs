@@ -52,6 +52,12 @@ pub fn try_encode_slot_expr(
     expr: &IRExpr,
     step: usize,
 ) -> Result<SmtValue, String> {
+    if let Some(value) = collections::finite_map_predicate(&ctx.vctx.variants, expr, |child| {
+        try_encode_slot_expr(ctx, child, step)
+    })? {
+        return Ok(SmtValue::Bool(value));
+    }
+
     if let Some(value) = try_encode_slot_literal_expr(expr) {
         return Ok(value);
     }

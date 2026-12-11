@@ -1,0 +1,5 @@
+enum Color = Red | Blue;
+fn distinct_empty(): bool ensures result {
+  exists a:Map<Color,int> | exists b:Map<Color,int> |
+    (all k:Color | not (k in a) and not (k in b)) and a != b
+}

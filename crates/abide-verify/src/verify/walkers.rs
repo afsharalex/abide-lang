@@ -1808,6 +1808,33 @@ fn extract_witness_value_with_pool(
             name, index,
         )));
     }
+    if let IRType::Map { key, value } = ty {
+        if let Some((support, keys)) = super::harness::enum_map_support(variants, val, key, value)?
+        {
+            if model.eval(&support, true).and_then(|b| b.as_bool()) == Some(true) {
+                let mut entries = Vec::new();
+                for k in keys {
+                    let present = smt::map_has(val, &k, value)?.to_bool()?;
+                    match model.eval(&present, true).and_then(|b| b.as_bool()) {
+                        Some(true) => {
+                            let payload = smt::map_lookup(val, &k, value)?;
+                            entries.push((
+                                extract_witness_value_with_pool(model, &k, variants, key, pool)?,
+                                extract_witness_value_with_pool(
+                                    model, &payload, variants, value, pool,
+                                )?,
+                            ));
+                        }
+                        Some(false) => {}
+                        None => {
+                            return Err("could not determine enum map key membership".to_owned())
+                        }
+                    }
+                }
+                return Ok(op::WitnessValue::Map(entries));
+            }
+        }
+    }
     // An array is empty only if the producing model establishes extensional equality.
     // Other array models retain their opaque evidence until materialized exactly.
     let empty = match ty {

@@ -1,0 +1,6 @@
+enum Color = Red | Blue;
+fn values_equal(a: Map<Color,int>, b: Map<Color,int>): bool
+  requires @Red in a and @Red in b and not (@Blue in a) and not (@Blue in b)
+  requires a[@Red] == 7 and b[@Red] == 8
+  ensures result
+{ a == b }

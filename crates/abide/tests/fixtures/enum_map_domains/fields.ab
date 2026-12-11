@@ -1,0 +1,11 @@
+enum Color = Red | Blue;
+entity Pair { a:Map<Color,int>; b:Map<Color,int>; }
+system Fixture(ps: Store<Pair>) { command noop() = {} }
+verify empty_fields [depth: 2] {
+ assume { store ps:Pair[1..1]; let fixture = Fixture{ps:ps}; }
+ assert always (all p:Pair | (not (@Red in p.a) and not (@Blue in p.a) and not (@Red in p.b) and not (@Blue in p.b)) implies p.a == p.b);
+}
+verify red_fields [depth: 2] {
+ assume { store ps:Pair[1..1]; let fixture = Fixture{ps:ps}; }
+ assert always (all p:Pair | (@Red in p.a and not (@Red in p.b)) implies p.a == p.b);
+}

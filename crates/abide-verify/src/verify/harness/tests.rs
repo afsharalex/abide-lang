@@ -4873,3 +4873,32 @@ fn atomic_transfer_encodes_both_receiver_calls_in_one_step() {
         );
     }
 }
+
+#[test]
+fn entity_map_domain_checks_the_raw_enum_key_carrier() {
+    let ir = crate::verify::tests::lower_source_file(
+        "entities.ab",
+        "enum Color = Red | Blue; entity Pair { a:Map<Color,int>; }",
+    );
+    let ctx = VerifyContext::from_ir(&ir);
+    let ty = &ir.entities[0].fields[0].ty;
+    let absent = smt::map_none_dynamic(&IRType::Int).unwrap();
+    let empty = smt::const_array(&smt::ir_type_to_sort(&IRType::Int).unwrap(), &absent);
+    let seven = smt::map_some_dynamic(&IRType::Int, &smt::int_val(7)).unwrap();
+    for (tag, expected) in [
+        (-1, smt::SatResult::Unsat),
+        (
+            ctx.variants.try_id_of("Color", "Red").unwrap(),
+            smt::SatResult::Sat,
+        ),
+    ] {
+        let value = SmtValue::Array(empty.store(&smt::int_val(tag).to_dynamic(), &seven));
+        let mut domains = Vec::new();
+        append_enum_domains(&ctx, ty, &value, &mut domains, false, None).unwrap();
+        let solver = smt::AbideSolver::new();
+        for d in domains {
+            solver.assert(d);
+        }
+        assert_eq!(solver.check(), expected, "slot key {tag}");
+    }
+}

@@ -1,0 +1,14 @@
+enum Color = Red | Blue;
+fn unique_empty(): bool ensures result {
+  all a: Map<Color,int> | all b: Map<Color,int> |
+    (all k: Color | not (k in a) and not (k in b)) implies a == b
+}
+fn no_distinct_empty(): bool ensures not result {
+  exists a: Map<Color,int> | exists b: Map<Color,int> |
+    (all k: Color | not (k in a) and not (k in b)) and a != b
+}
+struct Tables { rows: Map<Color,int> }
+fn empty_nested(): bool ensures result {
+ all a:Tables | all b:Tables |
+ (all k:Color | not (k in a.rows) and not (k in b.rows)) implies a.rows == b.rows
+}
