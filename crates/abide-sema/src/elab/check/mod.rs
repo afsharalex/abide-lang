@@ -167,7 +167,7 @@ pub(crate) fn check_with_mode(
 
     // Check fn contracts and refinement predicates
     for f in env.fns.values() {
-        errors.extend(check_fn_contracts(f));
+        errors.extend(check_fn_contracts(f, &env.variant_fields));
         errors.extend(check_refinement_predicates(f));
     }
 
@@ -1334,6 +1334,19 @@ pub(crate) fn find_closest_name<'a>(target: &str, candidates: &'a [String]) -> O
     best.map(|(name, _)| name)
 }
 
+fn supports_function_measure(ty: &Ty, variants: &VariantFieldsMap) -> bool {
+    match ty {
+        Ty::Builtin(BuiltinTy::Int) => true,
+        Ty::Alias(_, base) | Ty::Refinement(base, _) => supports_function_measure(base, variants),
+        Ty::Enum(name, _) => variants.get(name).is_some_and(|constructors| {
+            constructors.iter().flat_map(|(_, fields)| fields).any(|(_, field)| {
+                matches!(field, Ty::Named(target) | Ty::Enum(target, _) if target == name)
+            })
+        }),
+        _ => false,
+    }
+}
+
 /// Simple Levenshtein distance between two strings.
 fn levenshtein(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
@@ -1373,9 +1386,9 @@ fn find_duplicates<T: PartialEq>(items: &[T]) -> Vec<&T> {
 
 /// Check that fn contracts are well-typed:
 /// - requires/ensures must be bool
-/// - decreases measures must be int
+/// - function decreases measures are integers or directly recursive enums
 /// - decreases * emits a warning
-fn check_fn_contracts(f: &EFn) -> Vec<ElabError> {
+fn check_fn_contracts(f: &EFn, variants: &VariantFieldsMap) -> Vec<ElabError> {
     let mut errors = functions::check_result_sorts(f);
     for c in &f.contracts {
         match c {
@@ -1419,7 +1432,7 @@ fn check_fn_contracts(f: &EFn) -> Vec<ElabError> {
                 }
                 for m in measures {
                     if let Some(ty) = expr_type(m) {
-                        if !matches!(ty, Ty::Builtin(BuiltinTy::Int)) {
+                        if !supports_function_measure(ty, variants) {
                             let mut err = ElabError::new(
                                 ErrorKind::TypeMismatch,
                                 messages::DECREASES_MEASURE_NOT_INT.to_owned(),
@@ -3031,7 +3044,7 @@ mod tests {
         ] {
             let mut f = fn_decl(vec![], vec![]);
             f.body = body;
-            assert!(check_fn_contracts(&f)
+            assert!(check_fn_contracts(&f, &VariantFieldsMap::new())
                 .iter()
                 .any(|e| e.message.contains("result type")));
         }
@@ -3051,7 +3064,7 @@ mod tests {
             ],
             vec![],
         );
-        assert!(check_fn_contracts(&valid).is_empty());
+        assert!(check_fn_contracts(&valid, &VariantFieldsMap::new()).is_empty());
 
         let invalid = fn_decl(
             vec![
@@ -3065,7 +3078,7 @@ mod tests {
             ],
             vec![],
         );
-        let errors = check_fn_contracts(&invalid);
+        let errors = check_fn_contracts(&invalid, &VariantFieldsMap::new());
         assert_eq!(errors.len(), 5);
         assert!(errors
             .iter()

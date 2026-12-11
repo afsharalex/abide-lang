@@ -2868,6 +2868,34 @@ impl RuntimeArray {
 }
 
 impl RuntimeDynamic {
+    pub(super) fn same_term(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Z3(a), Self::Z3(b)) => a == b,
+            (Self::Cvc5(Ok(a)), Self::Cvc5(Ok(b))) => a == b,
+            _ => false,
+        }
+    }
+
+    /// The receiver of a datatype projection. Used only to discover ground
+    /// instances of constructor facts, never to assume which variant matched.
+    pub(super) fn selector_parent(&self) -> Result<Option<Self>, String> {
+        match self {
+            Self::Z3(term) if term.is_app() && term.decl().kind() == z3::DeclKind::DtAccessor => {
+                Ok(term.nth_child(0).map(Self::Z3))
+            }
+            Self::Cvc5(value) => {
+                let term = cvc5_value(value).map_err(|err| err.to_string())?;
+                if term.kind() == Cvc5Kind::ApplySelector {
+                    let parent = term.child(1).map_err(|err| err.to_string())?;
+                    Ok(Some(Self::Cvc5(Ok(parent))))
+                } else {
+                    Ok(None)
+                }
+            }
+            _ => Ok(None),
+        }
+    }
+
     pub fn as_bool(&self) -> Option<RuntimeBool> {
         let ctx = match self {
             RuntimeDynamic::Z3(_) => RuntimeContext::Z3(()),

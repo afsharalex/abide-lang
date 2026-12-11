@@ -224,7 +224,8 @@ pub const DECREASES_STAR_WARNING: &str =
     "decreases * skips termination checking — ensure termination manually";
 
 /// Error when a decreases measure is not int.
-pub const DECREASES_MEASURE_NOT_INT: &str = "decreases measure must have type int";
+pub const DECREASES_MEASURE_NOT_INT: &str =
+    "decreases measure must have type int or a directly recursive enum type";
 
 /// Error when ensures clause is not bool.
 pub const ENSURES_NOT_BOOL: &str = "ensures clause must have type bool";
@@ -239,7 +240,7 @@ pub const HELP_REQUIRES_BOOL: &str = "requires clauses must evaluate to bool";
 pub const HELP_ENSURES_BOOL: &str = "ensures clauses must evaluate to bool";
 
 /// Help for decreases measure type mismatch.
-pub const HELP_DECREASES_INT: &str = "decreases measures must be int expressions";
+pub const HELP_DECREASES_INT: &str = "use an int measure or a directly recursive enum value";
 
 /// Error when while loop has multiple decreases clauses.
 pub const WHILE_MULTIPLE_DECREASES: &str =
@@ -995,7 +996,7 @@ mod tests {
     fn contract_and_verifier_messages_preserve_keywords_and_expected_types() {
         assert_eq!(
             DECREASES_MEASURE_NOT_INT,
-            "decreases measure must have type int"
+            "decreases measure must have type int or a directly recursive enum type"
         );
         assert_eq!(ENSURES_NOT_BOOL, "ensures clause must have type bool");
         assert_eq!(REQUIRES_NOT_BOOL, "requires clause must have type bool");

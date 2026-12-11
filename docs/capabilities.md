@@ -597,6 +597,25 @@ compose the original scheduler selector at an ordinary call site on Z3 and
 reject tie-breaking, affinity, termination and admission mutants. A loop
 without `decreases` is currently checked only for partial correctness.
 
+On Z3 and CVC5, a directly self-recursive function can use `decreases tree`
+when the enum has a direct field of its own type. Matching a constructor
+exposes its children for this check. A checked equality can identify the
+smaller argument, including through a helper call. Lexicographic measures can
+mix tree and integer components. Calls on the same or a larger tree still
+need an independently decreasing component in the appropriate position.
+Descent through collection elements and mutual function recursion remain
+outside this rule.
+
+The tiny compiler example proves that executing the compiled code for any
+finite expression pushes its evaluated value and preserves the entire
+initial stack. The proof states the literal instruction effect and applies
+a checked concatenation lemma in the inductive cases. For this fragment the
+verifier can first leave calls on arbitrary children symbolic while exposing
+the equations for the induction root and literal instruction sequences.
+Only an unsatisfiable negated obligation establishes the claim in this pass.
+A concrete refutation still goes through the ordinary verification route.
+See [the tiny compiler](../examples/tiny_compiler.ab).
+
 [Nested recursion regressions](../crates/abide/tests/nested_recursion.rs) prove
 Ackermann's nonnegative result and lexicographic termination on Z3/CVC5.
 A recursive call's domain and decrease are checked before its postcondition is

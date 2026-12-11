@@ -1,0 +1,69 @@
+module TinyCompiler;
+
+// Compiling a finite arithmetic expression and executing its bytecode pushes
+// the source value on top of any initial stack. The proof checks both the
+// value and preservation of every element already on the stack.
+enum Expr = Lit { value: int } | Add { left: Expr, right: Expr } | Neg { inner: Expr };
+enum Instr = Push { n: int } | AddI | NegI;
+
+fn eval(e: Expr): int
+  decreases e
+{
+  match e {
+    Lit { value: v } => v
+    Add { left: l, right: r } => eval(l) + eval(r)
+    Neg { inner: i } => 0 - eval(i)
+  }
+}
+
+fn step(i: Instr, st: Seq<int>): Seq<int>
+{
+  match i {
+    Push { n: k } => Seq::concat(Seq(k), st)
+    AddI => if #st >= 2 { Seq::concat(Seq(st[0] + st[1]), Seq::tail(Seq::tail(st))) } else { st }
+    NegI => if #st >= 1 { Seq::concat(Seq(0 - st[0]), Seq::tail(st)) } else { st }
+  }
+}
+
+fn exec(code: Seq<Instr>, st: Seq<int>): Seq<int>
+  decreases #code
+{ if #code == 0 { st } else { exec(Seq::tail(code), step(Seq::head(code), st)) } }
+
+fn compile(e: Expr): Seq<Instr>
+  decreases e
+{
+  match e {
+    Lit { value: v } => Seq(@Push { n: v })
+    Add { left: l, right: r } => Seq::concat(Seq::concat(compile(l), compile(r)), Seq(@AddI))
+    Neg { inner: i } => Seq::concat(compile(i), Seq(@NegI))
+  }
+}
+
+// Lemma as a recursive function: running a concatenation is running the parts.
+fn exec_concat(a: Seq<Instr>, b: Seq<Instr>, st: Seq<int>): bool
+  ensures result
+  ensures exec(Seq::concat(a, b), st) == exec(b, exec(a, st))
+  decreases #a
+{ if #a == 0 { true } else { exec_concat(Seq::tail(a), b, step(Seq::head(a), st)) } }
+
+// Semantic preservation, generalized over the stack.
+fn compile_correct(e: Expr, st: Seq<int>): bool
+  ensures result
+  ensures exec(compile(e), st) == Seq::concat(Seq(eval(e)), st)
+  decreases e
+{
+  match e {
+    Lit { value: v } => exec(Seq(@Push { n: v }), st) == Seq::concat(Seq(v), st)
+    Add { left: l, right: r } =>
+      compile_correct(l, st)
+      and compile_correct(r, Seq::concat(Seq(eval(l)), st))
+      and exec_concat(compile(l), compile(r), st)
+      and exec_concat(Seq::concat(compile(l), compile(r)), Seq(@AddI), st)
+    Neg { inner: i } =>
+      compile_correct(i, st)
+      and exec_concat(compile(i), Seq(@NegI), st)
+  }
+}
+
+/// Omitting NegI from compilation changes this execution from -7 to 7.
+fn negative_literal(): bool ensures result { exec(compile(@Neg { inner: @Lit { value: 7 } }), Seq(9)) == Seq(-7, 9) }

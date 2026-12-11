@@ -622,6 +622,31 @@ fn verify_contract_of(
     vctx: &VerifyContext,
     defs: &defenv::DefEnv,
 ) -> Result<(), FnContractError> {
+    let structural = func.decreases.as_ref().is_some_and(|d| {
+        d.measures.iter().any(|m| {
+            matches!(
+                m,
+                IRExpr::Var {
+                    ty: crate::ir::types::IRType::Enum { .. },
+                    ..
+                }
+            )
+        })
+    });
+    if structural && verify_contract_attempt(func, params, body, vctx, defs, true).is_ok() {
+        return Ok(());
+    }
+    verify_contract_attempt(func, params, body, vctx, defs, false)
+}
+
+fn verify_contract_attempt(
+    func: &IRFunction,
+    params: &[(String, crate::ir::types::IRType)],
+    body: &IRExpr,
+    vctx: &VerifyContext,
+    defs: &defenv::DefEnv,
+    structural: bool,
+) -> Result<(), FnContractError> {
     let solver = new_timed_solver();
 
     // Clear lambda axioms from any prior verification target
@@ -642,6 +667,23 @@ fn verify_contract_of(
         env.insert(name.clone(), var);
     }
     FN_TYPE_DOMAINS.with(|slot| *slot.borrow_mut() = domains);
+    let _structural_scope = structural.then(|| {
+        let roots = func
+            .decreases
+            .iter()
+            .flat_map(|d| &d.measures)
+            .filter_map(|m| {
+                let IRExpr::Var { name, .. } = m else {
+                    return None;
+                };
+                let Some(SmtValue::Dynamic(root)) = env.get(name) else {
+                    return None;
+                };
+                Some(root.clone())
+            })
+            .collect();
+        super::recursive::structural_scope(roots)
+    });
     let entry_env = env.clone();
 
     // Freeze type domains and requires before parameters can mutate.
@@ -752,6 +794,9 @@ fn verify_contract_of(
     // Assert lambda definitional axioms AFTER all encoding (body + ensures).
     // Lambdas may appear in either body or ensures; all their axioms must be
     // available before the solver check.
+    if structural {
+        super::recursive::unfold_pending_symbolic_calls(vctx, defs, &mut 64)?;
+    }
     let axioms = clone_lambda_axioms();
     for axiom in &axioms {
         solver.assert(axiom);
@@ -784,6 +829,16 @@ fn verify_contract_of(
         if proved {
             return Ok(());
         }
+    }
+
+    if structural {
+        solver.assert(smt::bool_not(&all_ensures));
+        let timeout = FN_SOLVER_TIMEOUT_MS.with(Cell::get);
+        solver.set_timeout(if timeout == 0 { 500 } else { timeout.min(500) });
+        return match check_with_fn_domains(&solver) {
+            SatResult::Unsat => Ok(()),
+            _ => Err("structural proof pass was inconclusive".to_owned().into()),
+        };
     }
 
     let mut unfold_budget = 16;
@@ -2131,31 +2186,13 @@ pub(super) fn encode_recursive_self_call(
         .iter()
         .map(|measure| encode_pure_expr(measure, &call_env, scope.vctx, scope.defs))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut lex_cases = Vec::new();
-    for i in 0..pre_measures.len() {
-        let mut conjuncts = Vec::new();
-        for j in 0..i {
-            conjuncts.push(smt::int_eq(
-                post_measures[j].as_int()?,
-                pre_measures[j].as_int()?,
-            ));
-        }
-        conjuncts.push(smt::int_ge(post_measures[i].as_int()?, &smt::int_lit(0)));
-        conjuncts.push(smt::int_lt(
-            post_measures[i].as_int()?,
-            pre_measures[i].as_int()?,
-        ));
-        lex_cases.push(smt::bool_and(&conjuncts.iter().collect::<Vec<_>>()));
-    }
+    let decrease = recursive_decrease(pre_measures, &post_measures, scope.env, scope.vctx)?;
     for (obligation, message) in [
         (
             smt::bool_and(&callee_domain.iter().collect::<Vec<_>>()),
             crate::messages::FN_CALL_PRECONDITION_FAILED,
         ),
-        (
-            smt::bool_or(&lex_cases.iter().collect::<Vec<_>>()),
-            crate::messages::FN_TERMINATION_FAILED,
-        ),
+        (decrease, crate::messages::FN_TERMINATION_FAILED),
     ] {
         let solver = new_timed_solver();
         assert_lambda_axioms_on(&solver);
@@ -2169,9 +2206,10 @@ pub(super) fn encode_recursive_self_call(
     }
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let result = make_z3_var(
+    let result = make_z3_bound_var_ctx(
         &format!("{}_rec_{id}", self_fn.name),
         &extract_return_type(&self_fn.ty),
+        Some(scope.vctx),
     )?;
     call_env.insert("result".to_owned(), result.clone());
     let reached = smt::bool_and(&context.iter().collect::<Vec<_>>());
@@ -2187,6 +2225,103 @@ pub(super) fn encode_recursive_self_call(
         push_recursive_call_constraint(hypothesis);
     }
     Ok(result)
+}
+
+/// Prove a strict decrease of the first differing component. Equal enum
+/// components must denote equal values to advance to a later component.
+fn recursive_decrease(
+    before: &[SmtValue],
+    after: &[SmtValue],
+    locals: &HashMap<String, SmtValue>,
+    vctx: &VerifyContext,
+) -> Result<Bool, String> {
+    if before.is_empty() || before.len() != after.len() {
+        return Err("incompatible recursive termination measures".into());
+    }
+    let mut cases = Vec::new();
+    let mut prefix = Vec::new();
+    for (old, new) in before.iter().zip(after) {
+        let smaller = match (old, new) {
+            (SmtValue::Int(a), SmtValue::Int(b)) => {
+                smt::bool_and(&[&smt::int_ge(b, &smt::int_lit(0)), &smt::int_lt(b, a)])
+            }
+            _ => structural_decrease(old, new, locals, vctx)?,
+        };
+        let mut clause: Vec<_> = prefix.iter().collect();
+        clause.push(&smaller);
+        cases.push(smt::bool_and(&clause));
+        prefix.push(smt::smt_eq(old, new)?);
+    }
+    Ok(smt::bool_or(&cases.iter().collect::<Vec<_>>()))
+}
+
+/// Every finite constructor tree admits a natural height. Instantiate only
+/// the strict inequalities for active constructor children at observed terms.
+/// An arbitrary interpretation satisfying these facts must imply the desired
+/// decrease. The private rank never becomes an axiom of the user's program.
+fn structural_decrease(
+    before: &SmtValue,
+    after: &SmtValue,
+    locals: &HashMap<String, SmtValue>,
+    vctx: &VerifyContext,
+) -> Result<Bool, String> {
+    let (SmtValue::Dynamic(root), SmtValue::Dynamic(next)) = (before, after) else {
+        return Err("expected compatible recursive enum measures".into());
+    };
+    let sort = smt::dynamic_sort(root);
+    let (name, dt) = vctx
+        .adt_sorts
+        .iter()
+        .find(|(_, dt)| dt.sort() == sort)
+        .ok_or("expected a recursive datatype measure")?;
+    if smt::dynamic_sort(next) != sort {
+        return Err("incompatible structural measures".into());
+    }
+    let Some(crate::ir::types::IRType::Enum { variants, .. }) = vctx.enum_types.get(name) else {
+        return Err("missing recursive datatype definition".into());
+    };
+    let rank = smt::func_decl(
+        &format!("$structural.height.{name}"),
+        &[&sort],
+        &smt::sort_int(),
+    );
+    let height = |d: &smt::Dynamic| {
+        smt::dynamic_as_int(&smt::func_decl_apply(&rank, &[d]))
+            .ok_or("structural height must be an integer")
+    };
+    let mut facts = Vec::new();
+    for value in [before, after].into_iter().chain(locals.values()) {
+        let SmtValue::Dynamic(value) = value else {
+            continue;
+        };
+        let mut term = Some(value.clone());
+        while let Some(parent) = term {
+            if smt::dynamic_sort(&parent) != sort {
+                break;
+            }
+            let parent_height = height(&parent)?;
+            for (variant, native) in variants.iter().zip(&dt.variants) {
+                for (field, accessor) in variant.fields.iter().zip(&native.accessors) {
+                    if matches!(&field.ty, crate::ir::types::IRType::Enum {name: target, ..} if target == name)
+                    {
+                        let active =
+                            smt::dynamic_as_bool(&smt::func_decl_apply(&native.tester, &[&parent]))
+                                .ok_or("constructor test must be Boolean")?;
+                        let child = smt::func_decl_apply(accessor, &[&parent]);
+                        facts.push(smt::bool_implies(
+                            &active,
+                            &smt::int_lt(&height(&child)?, &parent_height),
+                        ));
+                    }
+                }
+            }
+            term = parent.selector_parent()?;
+        }
+    }
+    Ok(smt::bool_implies(
+        &smt::bool_and(&facts.iter().collect::<Vec<_>>()),
+        &smt::int_lt(&height(next)?, &height(root)?),
+    ))
 }
 
 /// Extract the return type from a (curried) function type.
@@ -2331,35 +2466,8 @@ fn verify_fn_termination(
                 vc_solver.assert(pc);
             }
 
-            if pre_measures.len() == 1 {
-                // Single measure: post < pre ∧ post ≥ 0
-                let pre_m = pre_measures[0].as_int()?;
-                let post_m = post_measures[0].as_int()?;
-                let bounded = smt::int_ge(post_m, &smt::int_lit(0));
-                let decreases_strict = smt::int_lt(post_m, pre_m);
-                let term_ok = smt::bool_and(&[&bounded, &decreases_strict]);
-                vc_solver.assert(smt::bool_not(&term_ok));
-            } else {
-                // Lexicographic: ∃ i. (∀ j < i. mⱼ_post == mⱼ_pre) ∧ mᵢ_post < mᵢ_pre ∧ mᵢ_post ≥ 0
-                let mut lex_cases = Vec::new();
-                for i in 0..pre_measures.len() {
-                    let mut conjuncts = Vec::new();
-                    for j in 0..i {
-                        let pre_j = pre_measures[j].as_int()?;
-                        let post_j = post_measures[j].as_int()?;
-                        conjuncts.push(smt::int_eq(pre_j, post_j));
-                    }
-                    let pre_i = pre_measures[i].as_int()?;
-                    let post_i = post_measures[i].as_int()?;
-                    conjuncts.push(smt::int_ge(post_i, &smt::int_lit(0)));
-                    conjuncts.push(smt::int_lt(post_i, pre_i));
-                    let refs: Vec<&Bool> = conjuncts.iter().collect();
-                    lex_cases.push(smt::bool_and(&refs));
-                }
-                let lex_refs: Vec<&Bool> = lex_cases.iter().collect();
-                let lex_ok = smt::bool_or(&lex_refs);
-                vc_solver.assert(smt::bool_not(&lex_ok));
-            }
+            let decrease = recursive_decrease(&pre_measures, &post_measures, call_env, vctx)?;
+            vc_solver.assert(smt::bool_not(&decrease));
 
             match check_with_fn_domains(&vc_solver) {
                 SatResult::Unsat => {}
@@ -2897,6 +3005,31 @@ lemma outside_the_domain { sumto(0 - 1) >= 0; }",
             kind("outside_the_domain").contains(crate::messages::FN_CALL_PRECONDITION_FAILED),
             "{results:?}"
         );
+    }
+
+    #[test]
+    fn recursive_enum_measure_uses_the_constructor_child() {
+        let mut ir = super::super::tests::lower_source_file(
+            "tree.ab",
+            "enum Tree = Leaf | Node { child: Tree };
+fn depth(t: Tree): int ensures result >= 0 decreases 0
+{ match t { Node { child: inner } => 1 + depth(inner)  _ => 0 } }",
+        );
+        let ty = ir
+            .types
+            .iter()
+            .find(|ty| ty.name == "Tree")
+            .unwrap()
+            .ty
+            .clone();
+        ir.functions[0].decreases.as_mut().unwrap().measures = vec![IRExpr::Var {
+            name: "t".to_owned(),
+            ty,
+            span: None,
+        }];
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        assert!(verify_fn_termination(&ir.functions[0], &vctx, &defs).is_ok());
     }
 
     #[test]

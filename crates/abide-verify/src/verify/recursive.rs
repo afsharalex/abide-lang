@@ -30,9 +30,21 @@ pub(super) struct PendingUnfold {
 }
 
 thread_local! {
+    static STRUCTURAL_ROOTS: RefCell<Option<Vec<smt::Dynamic>>> = const { RefCell::new(None) };
     static PROOF_UNFOLDING: Cell<bool> = const { Cell::new(false) };
     static PENDING_UNFOLDS: RefCell<Vec<PendingUnfold>> = const { RefCell::new(Vec::new()) };
     static REFINED_CALLS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+
+pub(super) struct StructuralScope(Option<Vec<smt::Dynamic>>);
+
+pub(super) fn structural_scope(roots: Vec<smt::Dynamic>) -> StructuralScope {
+    StructuralScope(STRUCTURAL_ROOTS.with(|state| state.replace(Some(roots))))
+}
+impl Drop for StructuralScope {
+    fn drop(&mut self) {
+        STRUCTURAL_ROOTS.with(|state| state.replace(self.0.take()));
+    }
 }
 
 pub(super) fn clear_pending_unfolds() {
@@ -388,6 +400,37 @@ pub(super) fn encode_call(
         }
         return Ok(Some(result));
     }
+    // During a proof-only structural induction attempt the induction
+    // hypotheses already specify the needed results on children. Keep calls
+    // on unknown data symbolic, and expose one defining equation at the root
+    // and on literal instruction sequences.
+    let expand = STRUCTURAL_ROOTS.with(|state| {
+        state.borrow().as_ref().map(|roots| {
+            values.iter().any(|v| {
+                matches!(v, smt::SmtValue::Dynamic(d)
+            if roots.iter().any(|root| root.same_term(d)))
+            }) || values.first().is_some_and(|v| {
+                matches!(v, smt::SmtValue::SeqView {view,..}
+                if matches!(view.as_ref(), smt::SequenceView::Literal(_)))
+            })
+        })
+    });
+    if let Some(expand) = expand {
+        let determined = verified.function.ensures.iter().any(|e| {
+            matches!(e,
+            IRExpr::Var {name, ty: crate::ir::types::IRType::Bool, ..} if name == "result")
+        });
+        if expand && verified.unfolding.get() && values.first().is_some_and(|v|
+            matches!(v, smt::SmtValue::SeqView { view, .. } if matches!(view.as_ref(), smt::SequenceView::Literal(xs) if xs.is_empty()))) {
+            PENDING_UNFOLDS.with(|pending| pending.borrow_mut().push(PendingUnfold {
+                verified: Rc::clone(&verified), values: values.clone(), reached: super::property::current_harness_div_guard(),
+            }));
+        }
+        if !expand || determined || verified.unfolding.get() {
+            assert_verified_postconditions(&verified, &values, vctx, defs)?;
+            return Ok(Some(result));
+        }
+    }
     if verified.unfolding.get() {
         if PROOF_UNFOLDING.with(Cell::get) {
             assert_verified_postconditions(&verified, &values, vctx, defs)?;
@@ -403,6 +446,29 @@ pub(super) fn encode_call(
     }
     unfold_definition(&verified, values, vctx, defs)?;
     Ok(Some(result))
+}
+
+/// A checked recursive equation or summary is available on the domain used
+/// by the function proof. In the structural pass also guard any representation
+/// constraints (for example integer-encoded enum payloads) on symbolic inputs.
+fn call_domain(
+    entry: &defenv::DefEntry,
+    values: &[smt::SmtValue],
+    env: &HashMap<String, smt::SmtValue>,
+    vctx: &super::context::VerifyContext,
+    defs: &defenv::DefEnv,
+) -> Result<smt::Bool, String> {
+    let mut requirements = entry
+        .requires
+        .iter()
+        .map(|req| encode::encode_pure_expr(req, env, vctx, defs)?.to_bool())
+        .collect::<Result<Vec<_>, String>>()?;
+    if STRUCTURAL_ROOTS.with(|state| state.borrow().is_some()) {
+        for ((_, ty), value) in entry.params.iter().zip(values) {
+            super::harness::append_value_enum_domains(vctx, ty, value, &mut requirements)?;
+        }
+    }
+    Ok(smt::bool_and(&requirements.iter().collect::<Vec<_>>()))
 }
 
 fn unfold_definition(
@@ -428,13 +494,7 @@ fn unfold_definition(
         .zip(values.iter().cloned())
         .map(|((name, _), value)| (name.clone(), value))
         .collect();
-    let requirements = entry
-        .requires
-        .iter()
-        .map(|req| encode::encode_pure_expr(req, &call_env, vctx, defs)?.to_bool())
-        .collect::<Result<Vec<_>, String>>()?;
-    let requirement_refs: Vec<_> = requirements.iter().collect();
-    let domain = smt::bool_and(&requirement_refs);
+    let domain = call_domain(entry, &values, &call_env, vctx, defs)?;
     let body = if verified.diagnostic_budget.get().is_some() {
         let assumptions = [domain.clone(), super::property::current_harness_div_guard()];
         let context = encode::PrecheckCtx {
@@ -485,13 +545,7 @@ fn assert_verified_postconditions(
         .zip(values)
         .map(|((name, _), value)| (name.clone(), value.clone()))
         .collect();
-    let requirements = entry
-        .requires
-        .iter()
-        .map(|req| encode::encode_pure_expr(req, &env, vctx, defs)?.to_bool())
-        .collect::<Result<Vec<_>, String>>()?;
-    let refs: Vec<_> = requirements.iter().collect();
-    let domain = smt::bool_and(&refs);
+    let domain = call_domain(entry, values, &env, vctx, defs)?;
     let dynamics: Vec<_> = values.iter().map(smt::SmtValue::to_dynamic).collect();
     let refs: Vec<_> = dynamics.iter().collect();
     let result = smt::dynamic_to_typed_value(

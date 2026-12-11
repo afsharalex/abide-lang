@@ -13,9 +13,10 @@ fn run(command: &str, source: &str, extra: &[&str]) -> (Output, Option<Value>) {
     let mut invocation = Command::new(env!("CARGO_BIN_EXE_abide"));
     invocation.arg(command).arg(&path).args(extra);
     if command == "verify" {
-        invocation
-            .args(["--timeout", "20", "--report", "json"])
-            .arg(dir.path());
+        if !extra.contains(&"--timeout") {
+            invocation.args(["--timeout", "20"]);
+        }
+        invocation.args(["--report", "json"]).arg(dir.path());
     }
     let output = invocation.output().unwrap();
     let report = std::fs::read_to_string(dir.path().join("recursive.report.json"))
@@ -417,6 +418,119 @@ fn bad(c: Colour): Colour ensures result == @Red { c }";
             kind_of(&verdicts, "bad"),
             "fn_contract_failed",
             "{solver}: {report}"
+        );
+    }
+}
+
+#[test]
+fn structural_decreases_distinguishes_children_from_unchanged_or_larger_calls() {
+    let source = "module Structural;
+enum Tree = Leaf | Node { child: Tree };
+fn identity_tree(t: Tree): Tree ensures result == t { t }
+fn depth(t: Tree): int ensures result >= 0 decreases t
+{ match t { Node { child: c } => 1 + depth(identity_tree(c))  _ => 0 } }
+fn rebuild(t: Tree): Tree ensures result == t decreases t
+{ match t { Node { child: c } => @Node { child: rebuild(c) } _ => @Leaf } }
+fn twice(t: Tree): int decreases t
+{ match t { Node { child: Node { child: c } } => twice(c)  _ => 0 } }
+fn phased(t: Tree, n: int): int requires n >= 0 ensures result >= 0 decreases t, n
+{ if n > 0 { phased(t, n - 1) } else { match t { Node { child: c } => phased(c, 2)  _ => 0 } } }
+fn stuck(t: Tree): int ensures result >= 0 decreases t
+{ match t { Node { .. } => stuck(t)  _ => 0 } }
+fn larger(t: Tree): int decreases t { larger(@Node { child: t }) }";
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        for name in ["depth", "rebuild", "twice", "phased"] {
+            assert_eq!(
+                kind_of(&results, name),
+                "fn_contract_proved",
+                "{solver}: {report}"
+            );
+        }
+        for name in ["fn_stuck", "fn_larger"] {
+            assert_eq!(kind_of(&results, name), "unprovable", "{solver}: {report}");
+        }
+    }
+}
+
+#[test]
+fn compiler_preservation_covers_every_stack_and_detects_a_missing_negation() {
+    let source = include_str!("../../../examples/tiny_compiler.ab");
+    let negation = "Seq::concat(compile(i), Seq(@NegI))";
+    assert_eq!(source.matches(negation).count(), 1);
+    let faulty = source.replace(negation, "compile(i)");
+    for solver in ["z3", "cvc5"] {
+        let (out, report) = run("verify", source, &["--solver", solver, "--timeout", "15"]);
+        assert_no_crash(&out);
+        let report = report.unwrap_or_else(|| panic!("missing report: {}", text(&out)));
+        for name in ["compile_correct", "exec_concat", "negative_literal"] {
+            assert!(
+                report["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["name"] == name && r["kind"] == "fn_contract_proved"),
+                "{solver}: {report}"
+            );
+        }
+        let (out, report) = run(
+            "verify",
+            &faulty,
+            &[
+                "--solver",
+                solver,
+                "--timeout",
+                "15",
+                "--target",
+                "negative_literal",
+            ],
+        );
+        assert_no_crash(&out);
+        let report = report.unwrap_or_else(|| panic!("missing report: {}", text(&out)));
+        assert!(
+            report["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["name"] == "negative_literal" && r["kind"] == "fn_contract_failed"),
+            "{solver}: {report}"
+        );
+    }
+}
+
+#[test]
+fn structural_induction_preserves_domains_and_refutes_false_bases() {
+    let source = "module Trust;
+enum Tree = Leaf | Node { child: Tree };
+fn nonempty(t: Tree): bool requires t != @Leaf ensures result { true }
+fn false_base(t: Tree): bool ensures result decreases t
+{ match t { Leaf => false Node { child: c } => false_base(c) } }
+fn outside(t: Tree): bool ensures result decreases t
+{ match t { Leaf => nonempty(t) Node { child: c } => outside(c) } }
+fn seven(t: Tree): int ensures result >= 0 decreases t
+{ match t { Leaf => 7 Node { child: c } => seven(c) } }
+fn seven_is_eight(t: Tree): bool ensures result decreases t
+{ match t { Leaf => seven(t) == 8 Node { child: c } => seven_is_eight(c) } }";
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        for (name, kind) in [
+            ("false_base", "fn_contract_failed"),
+            ("nonempty", "fn_contract_proved"),
+            ("fn_outside", "unprovable"),
+            ("seven", "fn_contract_proved"),
+            ("seven_is_eight", "fn_contract_failed"),
+        ] {
+            assert_eq!(kind_of(&results, name), kind, "{solver}: {report}");
+        }
+        let outside = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "fn_outside")
+            .unwrap();
+        assert!(
+            outside["hint"].as_str().unwrap().contains("precondition"),
+            "{report}"
         );
     }
 }
