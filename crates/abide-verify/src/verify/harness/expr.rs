@@ -1018,6 +1018,29 @@ fn try_encode_slot_store_quantifier(
     original: &IRExpr,
 ) -> Result<SmtValue, String> {
     let Some(entity_name) = infer_store_quant_entity(var, body, ctx.store_param_types) else {
+        if universal {
+            // A value binder ranges over mathematical integers. Store quantifiers
+            // below enumerate slots because their source is a modeled store.
+            let mut params = ctx.params.clone();
+            let mut bindings = ctx.bindings.clone();
+            bindings.remove(var);
+            let mut entity_param_types = ctx.entity_param_types.clone();
+            entity_param_types.remove(var);
+            let mut store_param_types = ctx.store_param_types.clone();
+            store_param_types.remove(var);
+            let predicate = encode::quantify_value(true, var, &IRType::Int, ctx.vctx, |bound| {
+                params.insert(var.to_owned(), bound);
+                let scoped = SlotEncodeCtx {
+                    params,
+                    bindings,
+                    entity_param_types: &entity_param_types,
+                    store_param_types: &store_param_types,
+                    ..*ctx
+                };
+                try_encode_slot_expr(&scoped, body, step)?.to_bool()
+            })?;
+            return Ok(SmtValue::Bool(predicate));
+        }
         return Err(format!(
             "slot expression encoding not yet supported: {original:?}"
         ));

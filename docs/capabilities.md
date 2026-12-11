@@ -127,6 +127,14 @@ and execution commands, and preserve string equality, distinct literals and
 collection operations over string elements. Model text whose content matters
 as a `Seq<int>` of code units.
 
+Bounded system checks give symbolic command arguments their declared sorts.
+A `Pixel` containing byte fields ranges over valid pixels, and a
+`Seq<Byte>` ranges over sequences of valid bytes. An entity field without
+an initializer starts in its declared domain. A reachable write outside
+that domain violates the field invariant even when the user asserts only
+`true`. Finite maps over integers can have arbitrarily large finite support.
+Their domain constraints can require quantified solver reasoning.
+
 A refinement restricts every value of its type wherever the type occurs:
 directly, as a tuple component, a record field, an enum payload, or the element, key or
 value type of a sequence, set or map. In function verification the full

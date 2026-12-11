@@ -6371,6 +6371,16 @@ fn bmc_solver(
     encoding: &transition::TransitionSmtEncoding<'_>,
 ) -> AbideSolver {
     let solver = AbideSolver::new();
+    if encoding
+        .system()
+        .relevant_systems()
+        .iter()
+        .flat_map(|system| &system.actions)
+        .flat_map(|event| &event.params)
+        .any(|param| harness::needs_finite_input_search(&param.ty))
+    {
+        solver.enable_finite_input_model_search();
+    }
     if config.bmc_timeout_ms > 0 {
         solver.set_timeout(config.bmc_timeout_ms);
     }

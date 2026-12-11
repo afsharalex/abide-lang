@@ -20,7 +20,7 @@ use abide_core::operation::CompileMode;
 use super::types::{
     IRAxiom, IRConst, IRDecreases, IREntity, IRExpr, IRField, IRFunction, IRInterface,
     IRInterfaceCommand, IRInterfaceImplementor, IRInterfaceImplementorKind, IRInterfaceQuery,
-    IRLemma, IRProgram, IRRecordField, IRScene, IRSceneEvent, IRSceneGiven, IRTheorem,
+    IRInvariant, IRLemma, IRProgram, IRRecordField, IRScene, IRSceneEvent, IRSceneGiven, IRTheorem,
     IRTransParam, IRTransRef, IRTransition, IRType, IRTypeEntry, IRUpdate, IRVerify,
     IRVerifySystem, LitVal,
 };
@@ -819,6 +819,12 @@ fn lower_entity(ee: &E::EEntity, ctx: &LowerCtx<'_>) -> IREntity {
             .invariants
             .iter()
             .map(|inv| lower_invariant(inv, ctx))
+            .chain(
+                ee.fields
+                    .iter()
+                    // abide-audit: allow-silent-fallback -- only fields with nested refinement predicates generate additional invariants
+                    .filter_map(|field| nested_field_invariant(field, ctx)),
+            )
             .collect(),
         // lower fsm declarations. The verifier
         // consults `IREntity::fsm_decls` when encoding actions to
@@ -870,6 +876,26 @@ fn lower_fsm(fsm: &E::EFsm) -> crate::ir::types::IRFsm {
     }
 }
 
+fn field_domain(field: &E::EField, ty: &E::Ty, ctx: &LowerCtx<'_>) -> Option<IRExpr> {
+    let domains = domains::DomainCtx::new(ctx.variants);
+    let value = E::EExpr::Var(field.ty.clone(), field.name.clone(), None);
+    let predicate = domains::domain_predicate(ty, &value, &domains);
+    register_domain_helpers(&domains, ctx);
+    predicate.map(|expr| lower_expr(&expr, ctx))
+}
+
+fn nested_field_invariant(field: &E::EField, ctx: &LowerCtx<'_>) -> Option<IRInvariant> {
+    // The verifier already checks the outer refinement of a state field.
+    let ty = match unwrap_alias(&field.ty) {
+        E::Ty::Refinement(base, _) => base.as_ref(),
+        ty => ty,
+    };
+    Some(IRInvariant {
+        name: format!("$domain_{}", field.name),
+        body: field_domain(field, ty, ctx)?,
+    })
+}
+
 fn lower_field(ef: &E::EField, ctx: &LowerCtx<'_>) -> IRField {
     use crate::elab::types::EFieldDefault;
     let (default, initial_constraint) = match &ef.default {
@@ -906,7 +932,9 @@ fn lower_field(ef: &E::EField, ctx: &LowerCtx<'_>) -> IRField {
             (None, disj)
         }
         Some(EFieldDefault::Where(e)) => (None, Some(lower_expr(e, ctx))),
-        None => (None, None),
+        // An unspecified initial value ranges over its declared domain.
+        // Explicit defaults and writes must establish that domain themselves.
+        None => (None, field_domain(ef, &ef.ty, ctx)),
     };
     IRField {
         is_identity: ef.is_identity,
@@ -984,6 +1012,11 @@ fn extract_param_refinements(params: &[(String, E::Ty)], ctx: &LowerCtx<'_>) -> 
             domains::domain_predicate(ty, &value, &domains)
         })
         .collect();
+    register_domain_helpers(&domains, ctx);
+    predicates
+}
+
+fn register_domain_helpers(domains: &domains::DomainCtx<'_>, ctx: &LowerCtx<'_>) {
     ctx.domain_helpers
         .borrow_mut()
         .extend(domains.take_helpers());
@@ -993,7 +1026,6 @@ fn extract_param_refinements(params: &[(String, E::Ty)], ctx: &LowerCtx<'_>) -> 
             None,
         );
     }
-    predicates
 }
 
 /// What the refinement placeholder `$` stands for.

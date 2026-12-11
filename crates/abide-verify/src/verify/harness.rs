@@ -337,7 +337,11 @@ pub fn domain_constraints(
             for slot in 0..n_slots {
                 for field in &entity.fields {
                     // Visit nested collections when needed to exclude nonconstructor keys.
-                    let collection_domains = contains_enum_map(&field.ty);
+                    let collection_domains = if contains_enum_map(&field.ty) {
+                        DomainTraversal::Collections
+                    } else {
+                        DomainTraversal::Products
+                    };
                     for step in 0..=pool.bound {
                         if let Some(value) = pool.field_at(&entity.name, slot, &field.name, step) {
                             append_enum_domains(
@@ -378,7 +382,14 @@ pub(super) fn append_value_enum_domains(
     value: &SmtValue,
     constraints: &mut Vec<Bool>,
 ) -> Result<(), String> {
-    append_enum_domains(vctx, ty, value, constraints, true, None)?;
+    append_enum_domains(
+        vctx,
+        ty,
+        value,
+        constraints,
+        DomainTraversal::Collections,
+        None,
+    )?;
     Ok(())
 }
 
@@ -396,7 +407,14 @@ pub(super) fn append_declared_refinements(
     constraints: &mut Vec<Bool>,
     refine: RefinementEncoder<'_>,
 ) -> Result<(), String> {
-    append_enum_domains(vctx, ty, value, constraints, true, Some(refine))
+    append_enum_domains(
+        vctx,
+        ty,
+        value,
+        constraints,
+        DomainTraversal::Collections,
+        Some(refine),
+    )
 }
 
 fn fieldless_key(ty: &IRType) -> Option<(&str, &[crate::ir::types::IRVariant])> {
@@ -452,12 +470,97 @@ fn contains_enum_map(ty: &IRType) -> bool {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DomainTraversal {
+    Products,
+    Collections,
+    FiniteInputs,
+}
+
+pub(super) fn needs_finite_input_search(ty: &IRType) -> bool {
+    fn infinite_key(ty: &IRType) -> bool {
+        match ty {
+            IRType::Refinement { base, .. } => infinite_key(base),
+            IRType::Bool | IRType::Float => false,
+            IRType::Enum { .. } => smt::enum_has_payload(ty),
+            _ => true,
+        }
+    }
+    match ty {
+        IRType::Map { key, value } => infinite_key(key) || needs_finite_input_search(value),
+        IRType::Set { element } => infinite_key(element),
+        IRType::Seq { element } | IRType::Refinement { base: element, .. } => {
+            needs_finite_input_search(element)
+        }
+        IRType::Record { fields, .. } => fields
+            .iter()
+            .any(|field| needs_finite_input_search(&field.ty)),
+        IRType::Tuple { elements } => elements.iter().any(needs_finite_input_search),
+        IRType::Enum { variants, .. } => variants
+            .iter()
+            .flat_map(|v| &v.fields)
+            .any(|f| needs_finite_input_search(&f.ty)),
+        _ => false,
+    }
+}
+
+/// Symbolic operation inputs range over source collections, which are finite.
+/// Integer support is finite exactly when contained in some finite interval.
+/// A finite sequence covers the support of a collection over any other sort.
+fn finite_input_support(
+    key: &IRType,
+    index: &smt::Dynamic,
+    present: &Bool,
+) -> Result<Option<Bool>, String> {
+    match key {
+        IRType::Refinement { base, .. } => return finite_input_support(base, index, present),
+        IRType::Bool | IRType::Float => return Ok(None),
+        IRType::Enum { .. } if !smt::enum_has_payload(key) => return Ok(None),
+        _ => {}
+    }
+    let sort = smt::sort_int();
+    if let Some(index_value) = smt::dynamic_as_int(index) {
+        let lower_bound = smt::dynamic_fresh("support_lower", &sort);
+        let lower = smt::dynamic_to_typed_value(lower_bound.clone(), &IRType::Int);
+        let upper_bound = smt::dynamic_fresh("support_upper", &sort);
+        let upper = smt::dynamic_to_typed_value(upper_bound.clone(), &IRType::Int);
+        let in_range = smt::bool_and(&[
+            &smt::int_le(lower.as_int()?, &index_value),
+            &smt::int_le(&index_value, upper.as_int()?),
+        ]);
+        let bounded = smt::forall(&[index], &smt::bool_implies(present, &in_range));
+        // An integer outside the interval witnesses that an infinite
+        // population of keys cannot all be present.
+        let missing = smt::exists(&[index], &smt::bool_not(present));
+        let finite = smt::exists(&[&lower_bound, &upper_bound], &bounded);
+        return Ok(Some(smt::bool_and(&[&missing, &finite])));
+    }
+    let keys = smt::dynamic_fresh("finite_support_keys", &smt::seq_sort(key)?);
+    let key_seq = SmtValue::Dynamic(keys.clone());
+    let offset = smt::dynamic_fresh("support_index", &sort);
+    let pos = smt::dynamic_to_typed_value(offset.clone(), &IRType::Int);
+    let n = smt::seq_length(&key_seq, key)?;
+    let selected = smt::seq_index(&key_seq, &pos, key)?;
+    let covered = smt::exists(
+        &[&offset],
+        &smt::bool_and(&[
+            &smt::int_ge(pos.as_int()?, &smt::int_lit(0)),
+            &smt::int_lt(pos.as_int()?, n.as_int()?),
+            &smt::dynamic_eq(&selected.to_dynamic(), index),
+        ]),
+    );
+    Ok(Some(smt::exists(
+        &[&keys],
+        &smt::forall(&[index], &smt::bool_implies(present, &covered)),
+    )))
+}
+
 fn append_enum_domains(
     vctx: &VerifyContext,
     ty: &IRType,
     value: &SmtValue,
     constraints: &mut Vec<Bool>,
-    collections: bool,
+    collections: DomainTraversal,
     refine: Option<RefinementEncoder<'_>>,
 ) -> Result<(), String> {
     match ty {
@@ -471,7 +574,11 @@ fn append_enum_domains(
                     constraints.push(smt::int_ge(var, &smt::int_lit(min_id)));
                     constraints.push(smt::int_le(var, &smt::int_lit(max_id)));
                 }
-            } else if let Some(sort) = vctx.adt_sorts.get(name).filter(|_| collections) {
+            } else if let Some(sort) = vctx
+                .adt_sorts
+                .get(name)
+                .filter(|_| collections != DomainTraversal::Products)
+            {
                 let IRType::Enum { variants, .. } = ty else {
                     unreachable!()
                 };
@@ -504,7 +611,7 @@ fn append_enum_domains(
         IRType::Map {
             key,
             value: value_ty,
-        } if collections || fieldless_key(key).is_some() => {
+        } if collections != DomainTraversal::Products || fieldless_key(key).is_some() => {
             if refine.is_none() {
                 if let Some((support, keys)) =
                     enum_map_support(&vctx.variants, value, key, value_ty)?
@@ -534,6 +641,12 @@ fn append_enum_domains(
             }
             let index = smt::dynamic_fresh("enum_map_key", &smt::ir_type_to_sort(key)?);
             let key_value = smt::dynamic_to_typed_value(index.clone(), key);
+            if collections == DomainTraversal::FiniteInputs {
+                let present = smt::map_has(value, &key_value, value_ty)?.to_bool()?;
+                if let Some(finite) = finite_input_support(key, &index, &present)? {
+                    constraints.push(finite);
+                }
+            }
             let selected = smt::map_lookup(value, &key_value, value_ty)?;
             let mut domains = Vec::new();
             append_enum_domains(vctx, key, &key_value, &mut domains, collections, refine)?;
@@ -549,9 +662,16 @@ fn append_enum_domains(
                 ));
             }
         }
-        IRType::Set { element } if collections => {
+        IRType::Set { element } if collections != DomainTraversal::Products => {
             let member = smt::dynamic_fresh("enum_set_member", &smt::ir_type_to_sort(element)?);
             let member_value = smt::dynamic_to_typed_value(member.clone(), element);
+            if collections == DomainTraversal::FiniteInputs {
+                let present = smt::dynamic_as_bool(&value.as_array()?.select(&member))
+                    .ok_or_else(|| "expected set membership to have Boolean sort".to_owned())?;
+                if let Some(finite) = finite_input_support(element, &member, &present)? {
+                    constraints.push(finite);
+                }
+            }
             let mut domains = Vec::new();
             append_enum_domains(
                 vctx,
@@ -571,7 +691,7 @@ fn append_enum_domains(
                 ));
             }
         }
-        IRType::Seq { element } if collections => {
+        IRType::Seq { element } if collections != DomainTraversal::Products => {
             let index = smt::dynamic_fresh("enum_domain_index", &smt::sort_int());
             let index_value = smt::dynamic_to_typed_value(index.clone(), &IRType::Int);
             let projected = smt::seq_index(value, &index_value, element)?;
@@ -916,38 +1036,50 @@ pub fn symmetry_breaking_constraints(pool: &SlotPool) -> Vec<Bool> {
     constraints
 }
 
-pub(super) fn build_step_params(params: &[IRTransParam], step: usize) -> HashMap<String, SmtValue> {
-    let mut map = HashMap::new();
-    for p in params {
-        let var = match &p.ty {
-            IRType::Bool => smt::bool_var(&format!("param_{}_{}", p.name, step)),
-            IRType::Real => smt::real_var(&format!("param_{}_{}", p.name, step)),
-            IRType::Float => smt::float_var(&format!("param_{}_{}", p.name, step)),
-            _ => smt::int_var(&format!("param_{}_{}", p.name, step)),
-        };
-        map.insert(p.name.clone(), var);
+/// Transition encoding, occurrence checks and replay read the same typed symbol.
+pub(super) fn step_param_symbol(
+    param: &IRTransParam,
+    step: usize,
+    vctx: &VerifyContext,
+) -> Result<SmtValue, String> {
+    let name = format!("param_{}_{}", param.name, step);
+    if matches!(param.ty, IRType::Entity { .. }) {
+        return Ok(smt::int_var(&name));
     }
-    map
+    super::encode::make_z3_var_ctx(&name, &param.ty, Some(vctx))
+}
+
+pub(super) fn build_step_params(
+    params: &[IRTransParam],
+    step: usize,
+    vctx: &VerifyContext,
+) -> Result<HashMap<String, SmtValue>, String> {
+    params
+        .iter()
+        .map(|param| Ok((param.name.clone(), step_param_symbol(param, step, vctx)?)))
+        .collect()
 }
 
 pub(super) fn step_param_domain_constraints(
     params: &[IRTransParam],
     step_params: &HashMap<String, SmtValue>,
     vctx: &VerifyContext,
-) -> Vec<Bool> {
+) -> Result<Vec<Bool>, String> {
     let mut constraints = Vec::new();
     for param in params {
-        if let IRType::Enum { name, .. } = &param.ty {
-            let Some(&(min_id, max_id)) = vctx.enum_ranges.get(name) else {
-                continue;
-            };
-            if let Some(SmtValue::Int(var)) = step_params.get(&param.name) {
-                constraints.push(smt::int_ge(var, &smt::int_lit(min_id)));
-                constraints.push(smt::int_le(var, &smt::int_lit(max_id)));
-            }
-        }
+        let value = step_params
+            .get(&param.name)
+            .ok_or_else(|| format!("missing value for command parameter {}", param.name))?;
+        append_enum_domains(
+            vctx,
+            &param.ty,
+            value,
+            &mut constraints,
+            DomainTraversal::FiniteInputs,
+            None,
+        )?;
     }
-    constraints
+    Ok(constraints)
 }
 
 // ── Transition relation ─────────────────────────────────────────────

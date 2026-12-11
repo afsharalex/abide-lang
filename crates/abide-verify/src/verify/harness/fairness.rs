@@ -103,13 +103,11 @@ pub fn try_fairness_constraints(
                         let mut fired_per_step = Vec::new();
                         for (step, fire_at_step) in fire_vec.iter().enumerate().take(bound).skip(l)
                         {
-                            let step_params = build_step_params(&event.params, step);
+                            let step_params = build_step_params(&event.params, step, vctx)?;
                             let mut param_eqs = Vec::new();
                             for (name, target) in tuple {
                                 if let Some(actual) = step_params.get(name) {
-                                    if let Ok(eq) = smt::smt_eq(actual, target) {
-                                        param_eqs.push(eq);
-                                    }
+                                    param_eqs.push(smt::smt_eq(actual, target)?);
                                 }
                             }
                             let params_match = if param_eqs.is_empty() {

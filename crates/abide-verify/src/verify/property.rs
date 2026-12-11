@@ -1180,16 +1180,7 @@ pub(super) fn encode_prop_expr(
                                     system_name, event_name, p, k,
                                 )
                             } else {
-                                match &p.ty {
-                                    crate::ir::types::IRType::Bool => {
-                                        smt::bool_var(&format!("param_{}_{}", p.name, k))
-                                    }
-                                    crate::ir::types::IRType::Real
-                                    | crate::ir::types::IRType::Float => {
-                                        smt::real_var(&format!("param_{}_{}", p.name, k))
-                                    }
-                                    _ => smt::int_var(&format!("param_{}_{}", p.name, k)),
-                                }
+                                super::harness::step_param_symbol(p, k, vctx)?
                             };
                             // Encode the arg expression at the CURRENT step
                             // (not step k) — args reference the property's

@@ -2251,15 +2251,6 @@ fn extract_relational_states(
     Ok(states)
 }
 
-fn step_param_symbol(param_name: &str, step: usize, ty: &IRType) -> SmtValue {
-    match ty {
-        IRType::Bool => smt::bool_var(&format!("param_{param_name}_{step}")),
-        IRType::Real => smt::real_var(&format!("param_{param_name}_{step}")),
-        IRType::Float => smt::float_var(&format!("param_{param_name}_{step}")),
-        _ => smt::int_var(&format!("param_{param_name}_{step}")),
-    }
-}
-
 fn extract_command_params(
     model: &Model,
     vctx: &VerifyContext,
@@ -2284,7 +2275,7 @@ fn extract_command_params(
                 &if external {
                     super::context::extern_parameter_symbol(system, command, param, step)
                 } else {
-                    step_param_symbol(&param.name, step, &param.ty)
+                    harness::step_param_symbol(param, step, vctx)?
                 },
                 &vctx.variants,
                 &param.ty,
@@ -2845,7 +2836,7 @@ extern Gateway { command notify(key: identity); may notify {} }",
                             "Gateway", "notify", param, 0,
                         )
                     } else {
-                        step_param_symbol(&param.name, 0, &param.ty)
+                        harness::step_param_symbol(param, 0, &vctx).unwrap()
                     };
                     solver.assert(smt::smt_eq(&symbol, identity).unwrap());
                 }
@@ -4661,7 +4652,10 @@ fn diagnose_disabled_event(
         }
     );
     if !guard_trivial {
-        let params = harness::build_step_params(&event.params, step);
+        let params = match harness::build_step_params(&event.params, step, vctx) {
+            Ok(params) => params,
+            Err(error) => return format!("cannot evaluate command parameters: {error}"),
+        };
         let store_param_types: std::collections::HashMap<String, String> = systems
             .iter()
             .find(|s| {
@@ -4770,7 +4764,13 @@ fn diagnose_disabled_event(
                         );
                         if !trans_guard_trivial {
                             // Evaluate the guard in the model for each active slot.
-                            let params = harness::build_step_params(&event.params, step);
+                            let params = match harness::build_step_params(&event.params, step, vctx)
+                            {
+                                Ok(params) => params,
+                                Err(error) => {
+                                    return format!("cannot evaluate command parameters: {error}")
+                                }
+                            };
                             let n_slots = pool.slots_for(&ent.name);
                             let empty_ept: HashMap<String, String> = HashMap::new();
                             let mut any_guard_true = false;

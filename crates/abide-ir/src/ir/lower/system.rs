@@ -180,8 +180,14 @@ pub(super) fn lower_system(
             let empty_bound = std::collections::HashSet::new();
             es.invariants
                 .iter()
-                .map(|inv| {
-                    let mut ii = lower_invariant(inv, ctx);
+                .map(|inv| lower_invariant(inv, ctx))
+                .chain(
+                    es.fields
+                        .iter()
+                        // abide-audit: allow-silent-fallback -- only fields with nested refinement predicates generate additional invariants
+                        .filter_map(|field| super::nested_field_invariant(field, ctx)),
+                )
+                .map(|mut ii| {
                     if !scoped_renames.is_empty() {
                         ii.body =
                             qualify_query_vars_scoped(&ii.body, &scoped_renames, &empty_bound);

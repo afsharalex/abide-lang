@@ -79,6 +79,122 @@ fn expect(body: &str, proved: &[&str], rejected: &[&str]) {
     }
 }
 
+fn expect_system_results(source: &str, expected: &[(&str, &str)]) {
+    for solver in ["z3", "cvc5"] {
+        let value = report(source, solver);
+        let results = value["results"].as_array().unwrap();
+        assert_eq!(results.len(), expected.len(), "{solver}: {value}");
+        for (name, kind) in expected {
+            assert!(
+                results
+                    .iter()
+                    .any(|r| r["name"] == *name && r["kind"] == *kind),
+                "{solver}: {value}"
+            );
+        }
+    }
+}
+
+#[test]
+fn state_and_operation_domains_preserve_real_boundary_values() {
+    let record = r"entity Cell {
+        level:Byte; px:Pixel = Pixel { r:0, g:0 };
+        action paint(p:Pixel) = { px' = p; }
+        action bump() when level < 255 = { level' = level + 1; }
+    }
+    system Palette(cells:Store<Cell>) {
+        command paint(p:Pixel) = { choose c:Cell where true { c.paint(p); } }
+        command bump() = { choose c:Cell where true { c.bump(); } }
+    }
+    verify safe [depth:2] {
+        assume { store cells:Cell[1]; let p = Palette{cells:cells}; }
+        assert always all c:Cell | c.px.r <= 255 and c.level >= 0;
+    }";
+    expect_system_results(record, &[("safe", "checked")]);
+    expect_system_results(
+        &record.replace("level < 255", "level < 256"),
+        &[("safe", "counterexample")],
+    );
+    expect_system_results(
+        &record.replace("c.px.r <= 255", "c.px.r < 255"),
+        &[("safe", "counterexample")],
+    );
+
+    let seq = r"entity Buffer { data:Seq<int> = Seq();
+        action accept(xs:Seq<Byte>) = { data' = xs; } }
+    system Input(buf:Store<Buffer>) {
+        command accept(xs:Seq<Byte>) = { choose b:Buffer where true { b.accept(xs); } }
+    }
+    verify safe [depth:2] {
+        assume { store buf:Buffer[1]; let input=Input{buf:buf}; }
+        assert always all b:Buffer | #b.data > 0 implies b.data[0] <= 255;
+    }";
+    expect_system_results(seq, &[("safe", "checked")]);
+    expect_system_results(
+        &seq.replace("Seq<Byte>", "Seq<int>"),
+        &[("safe", "counterexample")],
+    );
+}
+
+#[test]
+fn symbolic_command_arguments_have_only_source_values() {
+    let source = r"enum Color = Red | Blue;
+        struct Sample { tone:Color }
+        entity Swatch { changed:bool = false; }
+        system Paint(ws:Store<Swatch>) {
+            command set(m:Sample) = { choose s:Swatch where true { s.changed' = m.tone != @Red and m.tone != @Blue; } }
+        }
+        verify safe [depth:1] { assume {store ws:Swatch[1]; let p=Paint{ws:ws};}
+            assert always all s:Swatch | not s.changed; }";
+    expect_system_results(source, &[("safe", "checked")]);
+    expect_system_results(
+        &source.replace("m.tone != @Red and ", ""),
+        &[("safe", "counterexample")],
+    );
+    let enum_map = source.replace("m:Sample", "m:Map<Color,int>").replace(
+        "m.tone != @Red and m.tone != @Blue",
+        "m != Map() and not (@Red in m) and not (@Blue in m)",
+    );
+    expect_system_results(&enum_map, &[("safe", "checked")]);
+    expect_system_results(
+        &enum_map.replace(
+            "m != Map() and not (@Red in m) and not (@Blue in m)",
+            "@Red in m",
+        ),
+        &[("safe", "counterexample")],
+    );
+    let maps = source
+        .replace("m:Sample", "m:Map<int,int>")
+        .replace("m.tone != @Red and m.tone != @Blue", "(all i:int | i in m)");
+    expect_system_results(&maps, &[("safe", "checked")]);
+    expect_system_results(
+        &maps.replace("(all i:int | i in m)", "256 in m"),
+        &[("safe", "counterexample")],
+    );
+}
+
+#[test]
+fn nested_field_writes_must_establish_the_byte_domain() {
+    let source = r"entity Cell {
+    px:Pixel = Pixel {r:0, g:0};
+    action paint(n:int) = { px' = Pixel { r:n, g:0 }; }
+}
+system Palette(cells:Store<Cell>) {
+    command paint(n:int) = { choose c:Cell where true { c.paint(n); } }
+}
+verify writes_respect_domains [depth: 1] {
+    assume { store cells:Cell[1]; let palette = Palette {cells:cells}; }
+    assert always true;
+}
+";
+    for solver in ["z3", "cvc5"] {
+        for (field, kind) in [("r:n", "counterexample"), ("r:127", "checked")] {
+            let result = report(&source.replace("r:n", field), solver);
+            assert_eq!(result["results"][0]["kind"], kind, "{solver}: {result}");
+        }
+    }
+}
+
 #[test]
 fn sequence_elements_satisfy_their_declared_domain() {
     // Previously refuted with the out-of-domain witness `bs = [-1]`.

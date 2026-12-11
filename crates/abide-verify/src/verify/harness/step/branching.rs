@@ -235,7 +235,7 @@ system Items(target: Store<Item>) {
         .expect("valid test encoding");
         let vctx = VerifyContext::from_ir(&ir);
         let scope = step_scope_metadata(&ir.systems, event);
-        let state = LegacyStepState::new(event, None, 0, &scope);
+        let state = LegacyStepState::new(event, None, 0, &scope, &vctx).unwrap();
         let ctx = LegacyActionCtx {
             step: StepEncodingCtx {
                 pool: &pool,
@@ -602,7 +602,7 @@ pub(in crate::verify::harness) fn try_encode_mixed_enabled(
     };
     let params = options
         .override_params
-        .unwrap_or_else(|| build_step_params(&event.params, step));
+        .map_or_else(|| build_step_params(&event.params, step, ctx.vctx), Ok)?;
     sequential::enabled(&ctx, event, params)
 }
 
@@ -614,7 +614,7 @@ pub(crate) fn try_encode_step_inner_legacy(
     event.body_kind.require_atomic_body()?;
     validate_legacy_step_context(ctx)?;
     let scope = step_scope_metadata(ctx.all_systems, event);
-    let mut state = LegacyStepState::new(event, override_params, ctx.step, &scope);
+    let mut state = LegacyStepState::new(event, override_params, ctx.step, &scope, ctx.vctx)?;
     state.conjuncts.push(event_fire_precondition_formula(
         ctx.pool,
         ctx.vctx,
@@ -671,9 +671,11 @@ impl LegacyStepState {
         override_params: Option<HashMap<String, SmtValue>>,
         step: usize,
         scope: &StepScopeMetadata,
-    ) -> Self {
-        let step_params = override_params.unwrap_or_else(|| build_step_params(&event.params, step));
-        Self {
+        vctx: &VerifyContext,
+    ) -> Result<Self, String> {
+        let step_params =
+            override_params.map_or_else(|| build_step_params(&event.params, step, vctx), Ok)?;
+        Ok(Self {
             conjuncts: Vec::new(),
             touched: HashSet::new(),
             chain_id: 0,
@@ -681,7 +683,7 @@ impl LegacyStepState {
             var_to_entity: scope.entity_param_types.clone(),
             choose_var_params: HashMap::new(),
             extern_calls: Vec::new(),
-        }
+        })
     }
 
     fn merged_params(&self) -> HashMap<String, SmtValue> {
@@ -2165,7 +2167,8 @@ pub(super) fn try_encode_step_branches_dispatch(
         )?;
     }
     let step = ctx.step;
-    let step_params = override_params.unwrap_or_else(|| build_step_params(&event.params, step));
+    let step_params =
+        override_params.map_or_else(|| build_step_params(&event.params, step, ctx.vctx), Ok)?;
     let scope = step_scope_metadata(ctx.all_systems, event);
 
     if sequential::required(&event.body, ctx.all_systems, ctx.entities) {
@@ -2252,7 +2255,7 @@ pub(in crate::verify::harness) fn event_fire_precondition_formula(
     step_params: &HashMap<String, SmtValue>,
     scope: &StepScopeMetadata,
 ) -> Result<Bool, String> {
-    let mut parts = step_param_domain_constraints(&event.params, step_params, vctx);
+    let mut parts = step_param_domain_constraints(&event.params, step_params, vctx)?;
     if matches!(
         &event.guard,
         IRExpr::Lit {
@@ -2326,7 +2329,7 @@ pub(in crate::verify::harness) fn record_event_call_obligations(
         ctx.depth > 0,
         &event.param_domains,
         &event.preconditions,
-        step_param_domain_constraints(&event.params, step_params, ctx.vctx),
+        step_param_domain_constraints(&event.params, step_params, ctx.vctx)?,
         |expr| encode_event_predicate(ctx.pool, ctx.vctx, expr, ctx.step, step_params, scope),
     )
 }
@@ -3527,6 +3530,6 @@ pub(crate) fn collect_step_prefix_obligations(
     sequential::prefix_obligations(
         &ctx,
         event,
-        params.unwrap_or_else(|| build_step_params(&event.params, step)),
+        params.map_or_else(|| build_step_params(&event.params, step, vctx), Ok)?,
     )
 }

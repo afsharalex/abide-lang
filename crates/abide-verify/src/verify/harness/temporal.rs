@@ -930,7 +930,7 @@ fn try_encode_step_enabled_inner(
     let depth = options.depth;
     let params = options
         .override_params
-        .unwrap_or_else(|| build_step_params(&event.params, step));
+        .map_or_else(|| build_step_params(&event.params, step, vctx), Ok)?;
     let scope = step_scope_metadata(systems, event);
     if depth == 0 && !pool.system_is_scheduled(&scope.owning_system_name) {
         return Ok(smt::bool_const(false));

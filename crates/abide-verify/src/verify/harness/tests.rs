@@ -4550,14 +4550,58 @@ fn float_state_slots_use_binary64_sorts_at_every_step() {
 }
 
 #[test]
+fn symbolic_map_arguments_cannot_have_every_integer_key() {
+    let ir = crate::verify::tests::lower_source_file(
+        "arg.ab",
+        "system S { command paint(m:Map<int,int>) = {} }",
+    );
+    let ctx = VerifyContext::from_ir(&ir);
+    let params = &ir.systems[0].actions[0].params;
+    let symbols = build_step_params(params, 0, &ctx).unwrap();
+    let solver = AbideSolver::new();
+    for constraint in step_param_domain_constraints(params, &symbols, &ctx).unwrap() {
+        solver.assert(constraint);
+    }
+    let key = smt::dynamic_fresh("probe_key", &smt::sort_int());
+    let value = smt::dynamic_to_typed_value(key.clone(), &IRType::Int);
+    let present = smt::map_has(&symbols["m"], &value, &IRType::Int)
+        .unwrap()
+        .to_bool()
+        .unwrap();
+    solver.assert(smt::forall(&[&key], &present));
+    assert_eq!(solver.check(), SatResult::Unsat);
+}
+
+#[test]
+fn step_parameters_use_their_declared_record_and_sequence_sorts() {
+    let ir = crate::verify::tests::lower_source_file(
+        "parameters.ab",
+        "struct Pixel { r:int } system S { command paint(p:Pixel, row:Seq<int>) = {} }",
+    );
+    let params = &ir.systems[0].actions[0].params;
+    let symbols = build_step_params(params, 0, &VerifyContext::from_ir(&ir)).unwrap();
+    for p in params {
+        assert_eq!(
+            smt::dynamic_sort(&symbols[&p.name].to_dynamic()),
+            smt::ir_type_to_sort(&p.ty).unwrap(),
+            "{}",
+            p.name
+        );
+    }
+}
+
+#[test]
 fn float_step_parameters_use_binary64_sort() {
+    let ir = crate::verify::tests::lower_source_file("float.ab", "fn zero(): int { 0 }");
     let params = build_step_params(
         &[IRTransParam {
             name: "amount".to_owned(),
             ty: IRType::Float,
         }],
         0,
-    );
+        &VerifyContext::from_ir(&ir),
+    )
+    .unwrap();
     assert!(matches!(params["amount"], SmtValue::Float(_)), "{params:?}");
 }
 
@@ -4894,7 +4938,15 @@ fn entity_map_domain_checks_the_raw_enum_key_carrier() {
     ] {
         let value = SmtValue::Array(empty.store(&smt::int_val(tag).to_dynamic(), &seven));
         let mut domains = Vec::new();
-        append_enum_domains(&ctx, ty, &value, &mut domains, false, None).unwrap();
+        append_enum_domains(
+            &ctx,
+            ty,
+            &value,
+            &mut domains,
+            DomainTraversal::Products,
+            None,
+        )
+        .unwrap();
         let solver = smt::AbideSolver::new();
         for d in domains {
             solver.assert(d);

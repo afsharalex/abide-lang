@@ -5221,6 +5221,20 @@ impl<B: SolverBackend> AbideSolver<B> {
         B::capabilities()
     }
 }
+impl AbideSolver<RuntimeBackend> {
+    pub(super) fn enable_finite_input_model_search(&self) {
+        self.mutate("finite input model search", |backend| {
+            if let RuntimeBackend::Cvc5(backend) = backend {
+                cvc5_native::native(
+                    "set_option",
+                    backend.solver.borrow_mut().set_option("mbqi", "true"),
+                )?;
+            }
+            Ok(())
+        });
+    }
+}
+
 impl<B: SolverBackend> Default for AbideSolver<B> {
     fn default() -> Self {
         Self::new()
