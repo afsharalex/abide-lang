@@ -936,12 +936,19 @@ fn verify_contract_attempt(
     let mut unfold_budget = 16;
     let mut last_error = None;
     let mut probes = Vec::new();
+    let mut finite_collections = Vec::new();
     for (name, ty) in params {
-        append_counterexample_probes(ty, &entry_env[name], &mut probes)?;
+        append_counterexample_probes(ty, &entry_env[name], &mut probes, &mut finite_collections)?;
+    }
+    if !finite_collections.is_empty() {
+        probes.insert(
+            probes.len().min(2),
+            smt::bool_and(&finite_collections.iter().collect::<Vec<_>>()),
+        );
     }
     // The first query covers the full domain. Later probes diversify witness
     // search only; their UNSAT results can never establish a proof.
-    for attempt in 0..=probes.len().min(8) {
+    'attempts: for attempt in 0..=probes.len().min(8) {
         solver.push();
         if attempt > 0 {
             solver.assert(&probes[attempt - 1]);
@@ -968,7 +975,14 @@ fn verify_contract_attempt(
                             "missing parameter `{name}` in function contract environment"
                         ))
                     })?;
-                    let val_str = extract_model_value(&model, val, &vctx.variants, ty)?;
+                    let val_str = match extract_model_value(&model, val, vctx, ty) {
+                        Ok(value) => value,
+                        Err(reason) => {
+                            solver.pop();
+                            last_error = Some(FnContractError::EncodingError(reason));
+                            continue 'attempts;
+                        }
+                    };
                     let value = val.to_dynamic();
                     let concrete = model.eval(&value, true).ok_or_else(|| {
                         FnContractError::EncodingError(
@@ -1098,6 +1112,7 @@ fn append_counterexample_probes(
     ty: &crate::ir::types::IRType,
     value: &SmtValue,
     probes: &mut Vec<Bool>,
+    finite_collections: &mut Vec<Bool>,
 ) -> Result<(), String> {
     use crate::ir::types::IRType;
     match ty {
@@ -1111,31 +1126,30 @@ fn append_counterexample_probes(
             key,
             value: element,
         } => {
-            let empty = SmtValue::Array(smt::const_array(
-                &smt::ir_type_to_sort(key)?,
-                &smt::map_none_dynamic(element)?,
-            ));
-            probes.push(smt::smt_eq(value, &empty)?);
-            let k = smt::dynamic_to_typed_value(
-                smt::dynamic_fresh("diagnostic_key", &smt::ir_type_to_sort(key)?),
+            append_finite_collection_probes(
+                value,
                 key,
-            );
-            let v = smt::dynamic_to_typed_value(
-                smt::dynamic_fresh("diagnostic_value", &smt::ir_type_to_sort(element)?),
-                element,
-            );
-            let singleton = smt::map_store(&empty, &k, &v, element)?;
-            probes.push(smt::smt_eq(value, &singleton)?);
+                &smt::map_none_dynamic(element)?,
+                &smt::map_some_dynamic(
+                    element,
+                    &smt::dynamic_to_typed_value(
+                        smt::dynamic_fresh("diagnostic_value", &smt::ir_type_to_sort(element)?),
+                        element,
+                    ),
+                )?,
+                probes,
+                finite_collections,
+            )?;
         }
         IRType::Set { element } => {
-            let empty = smt::const_array(
-                &smt::ir_type_to_sort(element)?,
-                &smt::bool_to_dynamic(&smt::bool_const(false)),
-            );
-            probes.push(smt::array_eq(value.as_array()?, &empty));
-            let member = smt::dynamic_fresh("diagnostic_member", &smt::ir_type_to_sort(element)?);
-            let singleton = empty.store(&member, &smt::bool_to_dynamic(&smt::bool_const(true)));
-            probes.push(smt::array_eq(value.as_array()?, &singleton));
+            append_finite_collection_probes(
+                value,
+                element,
+                &smt::bool_val(false).to_dynamic(),
+                &smt::bool_val(true).to_dynamic(),
+                probes,
+                finite_collections,
+            )?;
         }
         IRType::Record { fields, .. } => {
             for field in fields.iter().rev() {
@@ -1143,12 +1157,41 @@ fn append_counterexample_probes(
                     &field.ty,
                     &smt::record_field(value, ty, &field.name)?,
                     probes,
+                    finite_collections,
                 )?;
             }
         }
-        IRType::Refinement { base, .. } => append_counterexample_probes(base, value, probes)?,
+        IRType::Refinement { base, .. } => {
+            append_counterexample_probes(base, value, probes, finite_collections)?
+        }
         _ => {}
     }
+    Ok(())
+}
+
+/// Probe related inputs together. A refutation of commutative merge needs
+/// two finite maps sharing a key; subset can need one populated and one
+/// empty set. Independent cells may take the absent value in either input.
+fn append_finite_collection_probes(
+    value: &SmtValue,
+    key: &crate::ir::types::IRType,
+    absent: &smt::Dynamic,
+    present: &smt::Dynamic,
+    probes: &mut Vec<Bool>,
+    joint_probe: &mut Vec<Bool>,
+) -> Result<(), String> {
+    let key_sort = smt::ir_type_to_sort(key)?;
+    let source = value.as_array()?;
+    let empty = smt::const_array(&key_sort, absent);
+    probes.push(smt::array_eq(source, &empty));
+    let first = smt::dynamic_fresh("diagnostic_key", &key_sort);
+    let singleton = empty.store(&first, present);
+    probes.push(smt::array_eq(source, &singleton));
+    let second = smt::dynamic_fresh("diagnostic_key", &key_sort);
+    let cell_sort = smt::dynamic_sort(absent);
+    let cell = || smt::dynamic_fresh("diagnostic_cell", &cell_sort);
+    let pair = empty.store(&first, &cell()).store(&second, &cell());
+    joint_probe.push(smt::array_eq(source, &pair));
     Ok(())
 }
 
@@ -2976,7 +3019,7 @@ mod fn_contract_residual_mutation_tests {
             &ty,
         );
         let mut probes = Vec::new();
-        append_counterexample_probes(&ty, &value, &mut probes).unwrap();
+        append_counterexample_probes(&ty, &value, &mut probes, &mut Vec::new()).unwrap();
         let solver = AbideSolver::new();
         let length = smt::seq_length(&value, &crate::ir::types::IRType::Int).unwrap();
         solver.assert(smt::int_eq(length.as_int().unwrap(), &smt::int_lit(0)));

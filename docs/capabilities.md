@@ -655,10 +655,14 @@ A failed precondition, decrease, postcondition, or an admitted member prevents
 the entire group from supplying a checked contract to callers. The example
 includes exact results for a balanced input and a truncated input.
 
-Function counterexamples decode nested records and sequences, including exact
-integer values. Decoding more than 10,000 value nodes reports an extraction
-error rather than silently truncating the model. This is a reporting resource
-limit, not a bound on the verified input domain.
+Function counterexamples decode records, tuples, enum payloads and sequences.
+For map and set inputs, the verifier checks that a finite collection built from
+the reported entries equals the solver's collection in the same model. For
+example, an SMT array containing every integer key cannot witness a failure on
+a finite Abide map. If extraction fails, the verifier can search for another
+input. An inconclusive search yields an unprovable result. Evidence decoding
+has a 10,000-node work budget and a nesting limit of 128. Proof queries still
+range over the full declared input domain.
 
 [Function-domain regressions](../crates/abide/tests/function_domains.rs) cover
 closed enum parameters, record and variant payloads, and nested sequences,

@@ -2884,6 +2884,30 @@ impl RuntimeDynamic {
         }
     }
 
+    /// Recover candidate keys from a native model's store chain. Callers
+    /// still need to establish that the remaining array has no other members.
+    pub(super) fn array_store_parts(&self) -> Result<Option<(Self, Self)>, String> {
+        match self {
+            Self::Z3(term) if term.is_app() && term.decl().kind() == z3::DeclKind::Store => {
+                let parts = term
+                    .nth_child(0)
+                    .zip(term.nth_child(1))
+                    .ok_or_else(|| "invalid array store in counterexample".to_owned())?;
+                Ok(Some((Self::Z3(parts.0), Self::Z3(parts.1))))
+            }
+            Self::Cvc5(value) => {
+                let term = cvc5_value(value).map_err(|err| err.to_string())?;
+                if term.kind() != Cvc5Kind::Store {
+                    return Ok(None);
+                }
+                let base = term.child(0).map_err(|err| err.to_string())?;
+                let key = term.child(1).map_err(|err| err.to_string())?;
+                Ok(Some((Self::Cvc5(Ok(base)), Self::Cvc5(Ok(key)))))
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// The receiver of a datatype projection. Used only to discover ground
     /// instances of constructor facts, never to assume which variant matched.
     pub(super) fn selector_parent(&self) -> Result<Option<Self>, String> {

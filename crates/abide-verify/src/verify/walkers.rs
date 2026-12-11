@@ -539,66 +539,199 @@ pub(super) fn dynamic_to_smt_value(d: Dynamic) -> SmtValue {
     }
 }
 
-/// Extract a human-readable value from a Z3 model for counterexample display.
+/// Decode the complete source input before publishing a function refutation.
 pub(super) fn extract_model_value(
     model: &Model,
     val: &SmtValue,
-    variants: &super::context::VariantMap,
+    vctx: &VerifyContext,
     ty: &IRType,
 ) -> Result<String, String> {
-    // Bound evidence decoding, never the property or the solver's domain. A
-    // model too large to report produces an explicit extraction error, not a
-    // truncated counterexample advertised as complete.
-    let mut remaining = 10_000;
-    function_model_value(model, val, variants, ty, &mut remaining)
+    let mut decoder = FunctionWitness {
+        model,
+        vctx,
+        remaining: 10_000,
+    };
+    decoder
+        .value(val, ty, 0)
         .map(|value| render_observation_witness_value(&value))
 }
 
-fn function_model_value(
-    model: &Model,
-    val: &SmtValue,
-    variants: &super::context::VariantMap,
-    ty: &IRType,
-    remaining: &mut usize,
-) -> Result<op::WitnessValue, String> {
-    *remaining = remaining
-        .checked_sub(1)
-        .ok_or_else(|| "function counterexample exceeds decoding budget".to_owned())?;
-    match ty {
-        IRType::Record { fields, .. } => {
-            let mut values = BTreeMap::new();
-            for field in fields {
-                let value = smt::record_field(val, ty, &field.name)?;
-                values.insert(
-                    field.name.clone(),
-                    function_model_value(model, &value, variants, &field.ty, remaining)?,
-                );
-            }
-            Ok(op::WitnessValue::Record(values))
+struct FunctionWitness<'a> {
+    model: &'a Model,
+    vctx: &'a VerifyContext,
+    remaining: usize,
+}
+
+impl FunctionWitness<'_> {
+    fn value(
+        &mut self,
+        val: &SmtValue,
+        ty: &IRType,
+        depth: usize,
+    ) -> Result<op::WitnessValue, String> {
+        // These limits bound reporting work only. An incomplete input cannot
+        // establish a counterexample, regardless of the solver verdict.
+        if self.remaining == 0 || depth >= 128 {
+            return Err("function counterexample exceeds decoding budget".to_owned());
         }
-        IRType::Seq { element } => {
-            let length = smt::seq_length(val, element)?;
-            let length = model
-                .eval(length.as_int()?, true)
-                .and_then(|v| v.as_i64())
-                .ok_or_else(|| {
-                    "cannot decode function counterexample sequence length".to_owned()
-                })?;
-            let count = usize::try_from(length)
-                .map_err(|_| "invalid counterexample sequence length".to_owned())?;
-            if count > *remaining {
-                return Err("function counterexample exceeds decoding budget".to_owned());
+        self.remaining -= 1;
+        let next = depth + 1;
+        match ty {
+            IRType::Map { key, value } => {
+                let keys = self.finite_keys(val, key, &smt::map_none_dynamic(value)?)?;
+                let mut entries = Vec::new();
+                for k in keys {
+                    let member = smt::map_has(val, &k, value)?;
+                    if self.truth(&member.to_bool()?)? {
+                        let payload = smt::map_lookup(val, &k, value)?;
+                        entries.push((
+                            self.value(&k, key, next)?,
+                            self.value(&payload, value, next)?,
+                        ));
+                    }
+                }
+                Ok(op::WitnessValue::Map(entries))
             }
-            let mut values = Vec::with_capacity(count);
-            for index in 0..length {
-                let value = smt::seq_index(val, &smt::int_val(index), element)?;
-                values.push(function_model_value(
-                    model, &value, variants, element, remaining,
-                )?);
+            IRType::Set { element } => {
+                let keys = self.finite_keys(val, element, &smt::bool_val(false).to_dynamic())?;
+                let mut entries = Vec::new();
+                for key in keys {
+                    let present = val
+                        .as_array()?
+                        .select(&key.to_dynamic())
+                        .as_bool()
+                        .ok_or_else(|| "invalid set membership in counterexample".to_owned())?;
+                    if self.truth(&present)? {
+                        entries.push(self.value(&key, element, next)?);
+                    }
+                }
+                Ok(op::WitnessValue::Set(entries))
             }
-            Ok(op::WitnessValue::Seq(values))
+            IRType::Record { fields, .. } => {
+                let mut values = BTreeMap::new();
+                for field in fields {
+                    let value = smt::record_field(val, ty, &field.name)?;
+                    values.insert(field.name.clone(), self.value(&value, &field.ty, next)?);
+                }
+                Ok(op::WitnessValue::Record(values))
+            }
+            IRType::Tuple { elements } => {
+                let sort = smt::tuple_sort(elements)?;
+                let mut values = Vec::new();
+                for (ty, accessor) in elements.iter().zip(&sort.variants[0].accessors) {
+                    let field = smt::func_decl_apply(accessor, &[&val.to_dynamic()]);
+                    values.push(self.value(&smt::dynamic_to_typed_value(field, ty), ty, next)?);
+                }
+                Ok(op::WitnessValue::Tuple(values))
+            }
+            IRType::Enum { name, .. } if self.vctx.adt_sorts.contains_key(name) => {
+                let Some(IRType::Enum { variants, .. }) = self.vctx.enum_types.get(name) else {
+                    return Err(format!("missing constructor declarations for `{name}`"));
+                };
+                let sort = &self.vctx.adt_sorts[name];
+                let term = val.to_dynamic();
+                for (constructor, variant) in variants.iter().zip(&sort.variants) {
+                    let tester = smt::func_decl_apply(&variant.tester, &[&term])
+                        .as_bool()
+                        .ok_or_else(|| format!("invalid constructor test for `{name}`"))?;
+                    if self.truth(&tester)? {
+                        let mut fields = BTreeMap::new();
+                        for (field, accessor) in constructor.fields.iter().zip(&variant.accessors) {
+                            let projection = smt::func_decl_apply(accessor, &[&term]);
+                            let value = smt::dynamic_to_typed_value(projection, &field.ty);
+                            fields.insert(field.name.clone(), self.value(&value, &field.ty, next)?);
+                        }
+                        return Ok(op::WitnessValue::EnumVariant {
+                            enum_name: name.clone(),
+                            variant: constructor.name.clone(),
+                            fields,
+                        });
+                    }
+                }
+                Err(format!("model did not identify a constructor for `{name}`"))
+            }
+            IRType::Seq { element } => {
+                let length = smt::seq_length(val, element)?;
+                let length = self
+                    .model
+                    .eval(length.as_int()?, true)
+                    .and_then(|v| v.as_i64())
+                    .ok_or_else(|| {
+                        "cannot decode function counterexample sequence length".to_owned()
+                    })?;
+                let count = usize::try_from(length)
+                    .map_err(|_| "invalid counterexample sequence length".to_owned())?;
+                if count > self.remaining {
+                    return Err("function counterexample exceeds decoding budget".to_owned());
+                }
+                let mut values = Vec::with_capacity(count);
+                for index in 0..length {
+                    let value = smt::seq_index(val, &smt::int_val(index), element)?;
+                    values.push(self.value(&value, element, next)?);
+                }
+                Ok(op::WitnessValue::Seq(values))
+            }
+            IRType::Refinement { base, .. } => self.value(val, base, next),
+            _ => extract_witness_value(self.model, val, &self.vctx.variants, ty),
         }
-        _ => extract_witness_value(model, val, variants, ty),
+    }
+
+    fn truth(&self, proposition: &smt::Bool) -> Result<bool, String> {
+        self.model
+            .eval(proposition, true)
+            .and_then(|v| v.as_bool())
+            .ok_or_else(|| "undecidable membership or constructor in counterexample".to_owned())
+    }
+
+    fn finite_keys(
+        &mut self,
+        val: &SmtValue,
+        ty: &IRType,
+        absent: &Dynamic,
+    ) -> Result<Vec<SmtValue>, String> {
+        let array = val.as_array()?;
+        let mut keys = Vec::new();
+        if matches!(ty, IRType::Bool) {
+            keys.extend([
+                smt::bool_val(false).to_dynamic(),
+                smt::bool_val(true).to_dynamic(),
+            ]);
+        } else {
+            let mut term = self
+                .model
+                .eval(&val.to_dynamic(), true)
+                .ok_or_else(|| "missing array model for function input".to_owned())?;
+            while let Some((base, key)) = term.array_store_parts()? {
+                self.remaining = self
+                    .remaining
+                    .checked_sub(1)
+                    .ok_or_else(|| "function counterexample exceeds decoding budget".to_owned())?;
+                if !keys.iter().any(|existing| key.same_term(existing)) {
+                    keys.push(key);
+                }
+                term = base;
+            }
+        }
+        // Native shape alone is insufficient: a store may override an
+        // everywhere-present default. Certify equality in this very model.
+        let mut finite = smt::const_array(&smt::ir_type_to_sort(ty)?, absent);
+        for key in &keys {
+            finite = finite.store(key, &array.select(key));
+        }
+        if self
+            .model
+            .eval(&smt::array_eq(array, &finite), true)
+            .and_then(|v| v.as_bool())
+            != Some(true)
+        {
+            return Err(
+                "could not establish finite support for a collection counterexample".to_owned(),
+            );
+        }
+        Ok(keys
+            .into_iter()
+            .map(|key| smt::dynamic_to_typed_value(key, ty))
+            .collect())
     }
 }
 
@@ -3103,6 +3236,36 @@ extern Gateway { command notify(key: identity); may notify {} }",
     }
 
     #[test]
+    fn function_map_evidence_rejects_present_defaults_and_recovers_finite_entries() {
+        let ty = IRType::Map {
+            key: Box::new(IRType::Int),
+            value: Box::new(IRType::Int),
+        };
+        let vctx = VerifyContext::from_ir(&super::super::tests::lower_source_file(
+            "empty.ab",
+            "module Test;",
+        ));
+        let empty = SmtValue::Array(smt::const_array(
+            &smt::sort_int(),
+            &smt::map_none_dynamic(&IRType::Int).unwrap(),
+        ));
+        let infinite = SmtValue::Array(smt::const_array(
+            &smt::sort_int(),
+            &smt::map_some_dynamic(&IRType::Int, &smt::int_val(7)).unwrap(),
+        ));
+        let finite =
+            smt::map_store(&empty, &smt::int_val(0), &smt::int_val(7), &IRType::Int).unwrap();
+        let solver = AbideSolver::new();
+        assert_eq!(solver.check(), smt::SatResult::Sat);
+        let model = solver.get_model().unwrap();
+        assert!(extract_model_value(&model, &infinite, &vctx, &ty).is_err());
+        assert_eq!(
+            extract_model_value(&model, &finite, &vctx, &ty).unwrap(),
+            "{0 -> 7}"
+        );
+    }
+
+    #[test]
     fn function_counterexample_decodes_nested_record_sequences() {
         use crate::ir::types::IRRecordField;
         let cell = IRType::Record {
@@ -3121,7 +3284,10 @@ extern Gateway { command notify(key: identity); may notify {} }",
                 },
             }],
         };
-        let variants = super::super::context::VariantMap::default();
+        let vctx = VerifyContext::from_ir(&super::super::tests::lower_source_file(
+            "empty.ab",
+            "module Test;",
+        ));
         for (values, expected) in [
             (vec![], "{cells: []}"),
             (vec![7, -3], "{cells: [{qty: 7}, {qty: -3}]}"),
@@ -3139,7 +3305,7 @@ extern Gateway { command notify(key: identity); may notify {} }",
             assert_eq!(solver.check(), smt::SatResult::Sat);
             let model = solver.get_model().unwrap();
             assert_eq!(
-                extract_model_value(&model, &value, &variants, &bag).unwrap(),
+                extract_model_value(&model, &value, &vctx, &bag).unwrap(),
                 expected
             );
         }

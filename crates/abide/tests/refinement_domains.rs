@@ -476,3 +476,74 @@ fn call_bad(): int
         ],
     );
 }
+
+#[test]
+fn function_refutations_require_finite_map_inputs() {
+    let source = r"fn all_keys(m: Map<int,int>): bool
+  requires all k: int | k in m
+  ensures result
+{ false }
+fn at_zero(m: Map<int,int>): bool
+  requires 0 in m and m[0] == 7
+  ensures result
+{ false }
+fn two(m: Map<int,int>): bool
+  requires 0 in m and 1 in m and m[0] == 5 and m[1] == 7
+  ensures result
+{ false }
+fn both(m: Map<bool,int>): bool
+  requires false in m and true in m and m[false] == 4 and m[true] == 4
+  ensures result
+{ false }
+fn same(m: Map<int,int>): bool ensures result { m == m }";
+    for solver in ["z3", "cvc5"] {
+        let actual = report(source, solver);
+        let results = actual["results"].as_array().unwrap();
+        let row = |name: &str| {
+            results
+                .iter()
+                .find(|r| r["name"] == name || r["name"] == format!("fn_{name}"))
+                .unwrap()
+        };
+        assert_eq!(row("all_keys")["kind"], "unprovable", "{solver}: {actual}");
+        assert!(row("all_keys")["counterexample"].is_null());
+        assert_eq!(
+            row("at_zero")["kind"],
+            "fn_contract_failed",
+            "{solver}: {actual}"
+        );
+        assert_eq!(
+            row("at_zero")["counterexample"],
+            serde_json::json!([["m", "{0 -> 7}"]]),
+            "{solver}: {actual}"
+        );
+        assert_eq!(
+            row("two")["kind"],
+            "fn_contract_failed",
+            "{solver}: {actual}"
+        );
+        let two = &row("two")["counterexample"][0];
+        assert_eq!(two[0], "m");
+        assert!(
+            matches!(
+                two[1].as_str(),
+                Some("{0 -> 5, 1 -> 7}" | "{1 -> 7, 0 -> 5}")
+            ),
+            "{two}"
+        );
+        assert_eq!(
+            row("both")["kind"],
+            "fn_contract_failed",
+            "{solver}: {actual}"
+        );
+        assert_eq!(
+            row("both")["counterexample"],
+            serde_json::json!([["m", "{false -> 4, true -> 4}"]])
+        );
+        assert_eq!(
+            row("same")["kind"],
+            "fn_contract_proved",
+            "{solver}: {actual}"
+        );
+    }
+}
