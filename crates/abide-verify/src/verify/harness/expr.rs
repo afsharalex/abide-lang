@@ -7,18 +7,9 @@ use crate::verify::walkers;
 fn finite_slot_domain_values(ctx: &SlotEncodeCtx<'_>, domain: &IRType) -> Option<Vec<SmtValue>> {
     match domain {
         IRType::Bool => Some(vec![smt::bool_val(false), smt::bool_val(true)]),
-        IRType::Enum { name, variants } if !smt::enum_has_payload(domain) => Some(
-            variants
-                .iter()
-                .enumerate()
-                .map(|(idx, variant)| {
-                    ctx.vctx
-                        .variants
-                        .try_id_of(name, &variant.name)
-                        .map_or_else(|_| smt::int_val(idx as i64), smt::int_val)
-                })
-                .collect(),
-        ),
+        IRType::Enum { name, variants } if !smt::enum_has_payload(domain) => {
+            ctx.vctx.variants.constructor_values(name, variants).ok()
+        }
         _ => None,
     }
 }

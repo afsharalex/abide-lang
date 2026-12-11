@@ -2491,6 +2491,16 @@
       "binary": "abide-verify",
       "name": "verify::encode::tests::enum_map_quantifiers_admit_independent_optional_cells",
       "purpose": "A quantified map may store independent, arbitrary payloads at both real constructors."
+    },
+    {
+      "binary": "abide::refinement_domains",
+      "name": "enum_aggregates_count_only_the_declared_constructors",
+      "purpose": "The count at Blue is exactly one on both solvers with a preceding enum."
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::property::tests::finite_enumeration_uses_registered_tags_even_in_nested_domains",
+      "purpose": "Finite domain enumeration selects the registered constructors."
     }
   ]
 }

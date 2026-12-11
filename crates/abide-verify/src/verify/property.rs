@@ -24,8 +24,7 @@ use super::context::VerifyContext;
 use super::defenv;
 use super::encode::{
     bind_pattern_vars, build_domain_predicate, build_z3_quantifier, ctor_name_matches, encode_ite,
-    encode_pattern_cond, enum_variant_count, make_z3_bound_var_ctx, unqualify_ctor_name,
-    PureEncodingScope,
+    encode_pattern_cond, make_z3_bound_var_ctx, unqualify_ctor_name, PureEncodingScope,
 };
 use super::harness::SlotPool;
 use super::scope::VerifyStoreRange;
@@ -111,14 +110,12 @@ pub(super) fn expr_type(expr: &IRExpr) -> Option<&IRType> {
     }
 }
 
-fn finite_domain_values(domain: &IRType) -> Option<Vec<SmtValue>> {
+fn finite_domain_values(vctx: &VerifyContext, domain: &IRType) -> Option<Vec<SmtValue>> {
     match domain {
         IRType::Bool => Some(vec![smt::bool_val(false), smt::bool_val(true)]),
-        domain @ IRType::Enum { .. } if !smt::enum_has_payload(domain) => Some(
-            (0..enum_variant_count(domain))
-                .map(|idx| smt::int_val(idx as i64))
-                .collect(),
-        ),
+        IRType::Enum { name, variants } if !smt::enum_has_payload(domain) => {
+            vctx.variants.constructor_values(name, variants).ok()
+        }
         _ => None,
     }
 }
@@ -181,7 +178,7 @@ fn finite_domain_values_with_payloads(
     vctx: &VerifyContext,
     domain: &IRType,
 ) -> Option<Vec<SmtValue>> {
-    finite_domain_values(domain).or_else(|| finite_payload_enum_values(vctx, domain))
+    finite_domain_values(vctx, domain).or_else(|| finite_payload_enum_values(vctx, domain))
 }
 
 fn ir_type_to_prop_sort(vctx: &VerifyContext, ty: &IRType) -> Result<smt::Sort, String> {
@@ -3980,8 +3977,8 @@ fn encode_prop_finite_set_comp_value(
 ) -> Result<SmtValue, String> {
     let mut arr = empty_set_comp_array(enc.vctx, ty)?;
     let true_val = smt::bool_val(true).to_dynamic();
-    // abide-audit: allow-silent-fallback -- empty collection/string is the documented neutral value for this path
-    let values = finite_domain_values_with_payloads(enc.vctx, domain).unwrap_or_default();
+    let values = finite_domain_values_with_payloads(enc.vctx, domain)
+        .ok_or_else(|| format!("cannot enumerate {domain:?}"))?;
     for value in values {
         let inner_ctx = enc.property.with_local(var, value.clone());
         let filter_val =
@@ -4118,14 +4115,9 @@ fn encode_prop_aggregate_value(
             in_filter,
             ..
         } if matches!(domain, IRType::Enum { .. }) && !smt::enum_has_payload(domain) => {
-            encode_aggregate_enum(
-                enc,
-                *kind,
-                var,
-                body,
-                in_filter.as_deref(),
-                enum_variant_count(domain),
-            )
+            let values = finite_domain_values(enc.vctx, domain)
+                .ok_or_else(|| format!("missing enum constructors for {domain:?}"))?;
+            encode_aggregate_finite_values(enc, *kind, var, body, in_filter.as_deref(), &values)
         }
         IRExpr::Aggregate {
             kind,
@@ -4544,101 +4536,6 @@ fn encode_aggregate_finite_values(
     }
 }
 
-pub(super) fn encode_aggregate_enum(
-    enc: PropertyEncodingCtx<'_>,
-    kind: crate::ir::types::IRAggKind,
-    var: &str,
-    body: &IRExpr,
-    in_filter: Option<&IRExpr>,
-    n: usize,
-) -> Result<SmtValue, String> {
-    use crate::ir::types::IRAggKind;
-
-    check_property_float_aggregate_support(enc, var, body, in_filter)?;
-
-    // Collect (filter_flag, body_value) pairs for each variant.
-    let mut slot_data: Vec<(Bool, SmtValue)> = Vec::new();
-    for idx in 0..n {
-        let inner_ctx = enc.property.with_local(var, smt::int_val(idx as i64));
-        let mut flag = smt::bool_const(true);
-        if let Some(filter_expr) = in_filter {
-            let membership = encode_prop_expr(
-                enc.pool,
-                enc.vctx,
-                enc.defs,
-                &inner_ctx,
-                filter_expr,
-                enc.step,
-            )?;
-            flag = membership;
-        }
-        if kind == IRAggKind::Count {
-            let pred = encode_prop_expr(enc.pool, enc.vctx, enc.defs, &inner_ctx, body, enc.step)?;
-            slot_data.push((smt::bool_and(&[&flag, &pred]), smt::int_val(1)));
-        } else {
-            let val = encode_prop_value(enc.pool, enc.vctx, enc.defs, &inner_ctx, body, enc.step)?;
-            slot_data.push((flag, val));
-        }
-    }
-
-    // If no in_filter, all flags are `true` and the fold is equivalent
-    // to the original direct encoding.
-    match kind {
-        IRAggKind::Sum | IRAggKind::Count => {
-            let zero = slot_data
-                .first()
-                .map_or_else(|| agg_zero_from_ir(body), |(_, v)| agg_zero(v));
-            let mut acc = zero;
-            for (cond, val) in &slot_data {
-                let z = agg_zero(val);
-                acc = smt::binop("OpAdd", &acc, &ite_value(cond, val, &z))?;
-            }
-            Ok(acc)
-        }
-        IRAggKind::Product => {
-            let one = slot_data
-                .first()
-                .map_or_else(|| agg_one_from_ir(body), |(_, v)| agg_one(v));
-            let mut acc = one;
-            for (cond, val) in &slot_data {
-                let o = agg_one(val);
-                acc = smt::binop("OpMul", &acc, &ite_value(cond, val, &o))?;
-            }
-            Ok(acc)
-        }
-        IRAggKind::Min | IRAggKind::Max => {
-            if slot_data.is_empty() {
-                return Err(format!("{kind:?} over empty enum domain"));
-            }
-            let is_min = kind == IRAggKind::Min;
-            let op = if is_min { "OpLt" } else { "OpGt" };
-            let mut acc = slot_data[0].1.clone();
-            let mut any_active = slot_data[0].0.clone();
-            for (cond, val) in slot_data.iter().skip(1) {
-                let better = smt::binop(op, val, &acc)?.to_bool()?;
-                let take = smt::bool_and(&[cond, &better]);
-                acc = ite_value(&take, val, &acc);
-                let first_active = smt::bool_and(&[cond, &smt::bool_not(&any_active)]);
-                acc = ite_value(&first_active, val, &acc);
-                any_active = smt::bool_or(&[&any_active, cond]);
-            }
-            // When no element passes the filter, produce undefined.
-            let undef_name = format!(
-                "__agg_{}_enum_{var}_undef_t{step}",
-                if is_min { "min" } else { "max" },
-                step = enc.step,
-            );
-            let undef = if ir_expr_is_real(body) {
-                smt::real_var(&undef_name)
-            } else {
-                smt::int_var(&undef_name)
-            };
-            acc = ite_value(&any_active, &acc, &undef);
-            Ok(acc)
-        }
-    }
-}
-
 /// Return the additive identity (0) matching the type of `sample`.
 pub(super) fn agg_zero(sample: &SmtValue) -> SmtValue {
     match sample {
@@ -4757,8 +4654,8 @@ pub(super) fn encode_card(
             ..
         } if finite_domain_values_with_payloads(vctx, domain).is_some() => {
             collections::encode_unique_projected_cardinality(
-                // abide-audit: allow-silent-fallback -- empty collection/string is the documented neutral value for this path
-                finite_domain_values_with_payloads(vctx, domain).unwrap_or_default(),
+                finite_domain_values_with_payloads(vctx, domain)
+                    .ok_or_else(|| format!("cannot enumerate {domain:?}"))?,
                 |value| {
                     let inner_ctx = ctx.with_local(var, value.clone());
                     let filter_val = encode_prop_expr(pool, vctx, defs, &inner_ctx, filter, step)?;
@@ -5292,7 +5189,6 @@ mod tests {
                 };
                 let results = [
                     encode_aggregate_entity(enc, kind, "x", "Empty", &body, None, 0),
-                    encode_aggregate_enum(enc, kind, "x", &body, None, 0),
                     encode_aggregate_finite_values(enc, kind, "x", &body, None, &[]),
                     encode_aggregate_bool(enc, kind, "x", &body, None),
                     encode_pure_aggregate(kind, "x", &empty_enum, &body, None, scope),
@@ -5341,7 +5237,7 @@ mod tests {
             precheck: None,
         };
         for result in [
-            encode_aggregate_enum(enc, IRAggKind::Sum, "b", &body, None, 0),
+            encode_aggregate_finite_values(enc, IRAggKind::Sum, "b", &body, None, &[]),
             encode_pure_aggregate(IRAggKind::Sum, "b", &empty_enum, &body, None, scope),
         ] {
             assert!(
@@ -7954,6 +7850,33 @@ mod tests {
         ));
         solver.assert(&smt::bool_not(&encoded));
         assert_eq!(solver.check(), SatResult::Sat);
+    }
+
+    #[test]
+    fn finite_enumeration_uses_registered_tags_even_in_nested_domains() {
+        let ir = crate::verify::tests::lower_source_file("colors.ab",
+            "enum Earlier = Other { n:int } | Last; enum Color = Red | Blue; enum Boxed = Wrap { color:Color }; fn shades():Color { @Blue }");
+        let vctx = VerifyContext::from_ir(&ir);
+        let domain = &vctx.enum_types["Color"];
+        let values = finite_domain_values_with_payloads(&vctx, domain).unwrap();
+        let blue = vctx.variants.try_id_of("Color", "Blue").unwrap();
+        let IRType::Enum { variants, .. } = &vctx.enum_types["Boxed"] else {
+            panic!("expected Boxed enum");
+        };
+        let fields = enumerate_finite_smt_field_values(&vctx, &variants[0].fields).unwrap();
+        assert_eq!(fields.len(), 2);
+        assert!(blue >= 2);
+        assert_eq!(values.len(), 2);
+        let solver = smt::AbideSolver::new();
+        solver.assert(smt::bool_not(
+            &smt::smt_eq(&values[1], &smt::int_val(blue)).unwrap(),
+        ));
+        assert_eq!(solver.check(), SatResult::Unsat);
+        let solver = smt::AbideSolver::new();
+        solver.assert(smt::bool_not(
+            &smt::smt_eq(&fields[1][0], &smt::int_val(blue)).unwrap(),
+        ));
+        assert_eq!(solver.check(), SatResult::Unsat);
     }
 
     #[test]

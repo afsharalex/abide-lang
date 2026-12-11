@@ -785,3 +785,43 @@ fn enum_keyed_entity_maps_exclude_hidden_keys_and_replay_valid_differences() {
         );
     }
 }
+
+#[test]
+fn enum_aggregates_count_only_the_declared_constructors() {
+    let defs = "enum Color = Red | Blue; ";
+    let functions = "fn count_blue(): int ensures result == 1 { count k: Color | k == @Blue }
+        fn count_no_blue(): int ensures result == 0 { count k: Color | k == @Blue }";
+    let bounded = "entity Lamp { id: identity; }
+        system Lights(lamps: Store<Lamp>) { command tick() = {} }
+        verify good [depth: 1] {
+            assume { store lamps:Lamp[0..1]; let l = Lights {lamps:lamps}; }
+            assert always ((count k: Color | k == @Blue) == 1);
+            assert always (@Blue in { k | k: Color where k == @Blue });
+        }
+        verify bad [depth: 1] {
+            assume { store lamps:Lamp[0..1]; let l = Lights {lamps:lamps}; }
+            assert always ((count k: Color | k == @Blue) == 0);
+        }";
+    for solver in ["z3", "cvc5"] {
+        for (body, names) in [
+            (
+                functions,
+                [
+                    ("count_blue", "fn_contract_proved"),
+                    ("count_no_blue", "fn_contract_failed"),
+                ],
+            ),
+            (bounded, [("good", "checked"), ("bad", "counterexample")]),
+        ] {
+            let actual = report(&format!("{defs}{body}"), solver);
+            let rows = actual["results"].as_array().unwrap();
+            assert_eq!(rows.len(), 2, "{actual}");
+            for (name, kind) in names {
+                assert!(
+                    rows.iter().any(|r| r["name"] == name && r["kind"] == kind),
+                    "{solver}: {actual}"
+                );
+            }
+        }
+    }
+}

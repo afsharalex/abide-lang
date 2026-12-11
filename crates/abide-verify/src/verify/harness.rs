@@ -416,11 +416,7 @@ pub(super) fn enum_map_keys(
     let Some((name, constructors)) = fieldless_key(key) else {
         return Ok(None);
     };
-    let keys = constructors
-        .iter()
-        .map(|ctor| variants.try_id_of(name, &ctor.name).map(smt::int_val))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Some(keys))
+    variants.constructor_values(name, constructors).map(Some)
 }
 
 /// An enum-domain map is exactly the array obtained by copying the optional

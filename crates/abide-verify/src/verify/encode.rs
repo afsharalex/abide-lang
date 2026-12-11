@@ -1527,9 +1527,8 @@ pub(super) fn encode_pure_aggregate(
         crate::ir::types::IRType::Bool => {
             vec![smt::bool_val(false), smt::bool_val(true)]
         }
-        crate::ir::types::IRType::Enum { .. } if !smt::enum_has_payload(domain) => {
-            let n = enum_variant_count(domain);
-            (0..n).map(|i| smt::int_val(i as i64)).collect()
+        crate::ir::types::IRType::Enum { name, variants } if !smt::enum_has_payload(domain) => {
+            scope.vctx.variants.constructor_values(name, variants)?
         }
         _ => {
             return Err(format!(
@@ -1697,14 +1696,6 @@ pub(super) fn quantify_value(
     let var_value = make_z3_bound_var_ctx(var, domain, Some(vctx))?;
     let formula = body(var_value.clone())?;
     build_z3_quantifier(is_forall, &var_value, &formula, var, domain)
-}
-
-/// Return the number of variants in an enum IR type.
-pub(super) fn enum_variant_count(ty: &crate::ir::types::IRType) -> usize {
-    match ty {
-        crate::ir::types::IRType::Enum { variants, .. } => variants.len(),
-        _ => 0,
-    }
 }
 
 /// Build a Z3 quantifier (`exists_const` or `forall_const`) from a bound variable

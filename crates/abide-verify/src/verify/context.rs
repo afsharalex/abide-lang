@@ -51,6 +51,19 @@ impl VariantMap {
         (min_id, max_id)
     }
 
+    /// Values of the declared constructors in declaration order. Integer tags
+    /// are shared by all enum types in this verification context.
+    pub(super) fn constructor_values(
+        &self,
+        name: &str,
+        constructors: &[crate::ir::types::IRVariant],
+    ) -> Result<Vec<smt::SmtValue>, String> {
+        constructors
+            .iter()
+            .map(|ctor| self.try_id_of(name, &ctor.name).map(smt::int_val))
+            .collect()
+    }
+
     /// Look up the ID for a variant.
     pub fn try_id_of(&self, type_name: &str, variant_name: &str) -> Result<i64, String> {
         self.to_id
