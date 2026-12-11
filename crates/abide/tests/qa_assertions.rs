@@ -124,3 +124,64 @@ fn qa_invalid_references_stay_errors_under_equality_and_negation() {
         );
     }
 }
+
+#[test]
+fn qa_field_projection_cannot_establish_population_cardinality() {
+    for stmt in [
+        "one w: Worker in Set() | true",
+        "all w: Worker in missing | true",
+    ] {
+        for json in [false, true] {
+            let (code, output) = qa(&format!("assert always on Worker.status ({stmt})"), json);
+            assert_eq!(code, 1, "{stmt}: {output}");
+            assert!(
+                output.contains("unsupported temporal QA query"),
+                "{stmt}: {output}"
+            );
+        }
+    }
+    for (expr, expected, mode) in [
+        ("one w: Worker | true", 1, "semantic:counterexample"),
+        ("lone w: Worker | false", 0, "semantic:checked"),
+        ("exists w: Worker | true", 0, "semantic:checked"),
+        ("some w: Worker | true", 0, "semantic:checked"),
+        (
+            "all w: Worker | w.status == @Ready or w.status == @Retired",
+            0,
+            "graph:field-projection",
+        ),
+        (
+            "all w: Worker | w.status == @Ready",
+            1,
+            "graph:field-projection",
+        ),
+    ] {
+        let (code, output) = qa(&format!("assert always on Worker.status ({expr})"), true);
+        assert_eq!(code, expected, "{expr}: {output}");
+        assert!(output.contains(mode), "{expr}: {output}");
+    }
+}
+
+#[test]
+fn explicit_population_quantifiers_evaluate_on_an_empty_owner_store() {
+    for (expr, expected) in [
+        ("one w: Worker | true", 1),
+        ("exists w: Worker | true", 1),
+        ("lone w: Worker | true", 0),
+        ("all w: Worker | false", 0),
+    ] {
+        let (code, output) = qa(
+            &format!("assert always --slots 0 on Worker.status ({expr})"),
+            true,
+        );
+        assert_eq!(code, expected, "{expr}: {output}");
+        assert!(output.contains("slots=0"), "{output}");
+    }
+}
+
+#[test]
+fn different_workers_can_refute_a_disjunction_of_population_claims() {
+    let (code, output) = qa("assert always on Worker.status ((all w: Worker | w.status == @Ready) or (all w: Worker | w.status == @Retired))", true);
+    assert_eq!(code, 1, "{output}");
+    assert!(output.contains("semantic:counterexample"), "{output}");
+}

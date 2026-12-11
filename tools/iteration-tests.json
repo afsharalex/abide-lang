@@ -2501,6 +2501,26 @@
       "binary": "abide-verify",
       "name": "verify::property::tests::finite_enumeration_uses_registered_tags_even_in_nested_domains",
       "purpose": "Finite domain enumeration selects the registered constructors."
+    },
+    {
+      "binary": "abide-qa",
+      "name": "qa::exec::tests::field_graph_refuses_quantifiers_that_depend_on_a_population",
+      "purpose": "A field graph cannot claim a count or discard a source."
+    },
+    {
+      "binary": "abide::qa_assertions",
+      "name": "qa_field_projection_cannot_establish_population_cardinality",
+      "purpose": "QA reports population-dependent outcomes only through the semantic route."
+    },
+    {
+      "binary": "abide::qa_assertions",
+      "name": "explicit_population_quantifiers_evaluate_on_an_empty_owner_store",
+      "purpose": "The empty population cannot make an existential true."
+    },
+    {
+      "binary": "abide::qa_assertions",
+      "name": "different_workers_can_refute_a_disjunction_of_population_claims",
+      "purpose": "Two workers in different states refute the population-wide disjunction."
     }
   ]
 }

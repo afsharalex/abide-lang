@@ -70,6 +70,8 @@ assert eventually --slots 3 on Order (status == @Shipped)
 
 `--slots` sets the default finite store scope. `--scope Entity=N` overrides one entity type. Scope overrides must name an entity used by the query; unknown or unused overrides fail instead of being ignored. Results that use semantic verification include the effective bound in their mode, such as `semantic:proved[slots=3]` or `semantic:counterexample[scopes=Order=2,Payment=4]`.
 
+A field graph can check each owner's lifecycle, for example `assert always on Worker.status (all w: Worker | w.status == @Ready)`. Counting owners, selecting from a collection, or combining population claims inside a Boolean expression requires the semantic verifier. Its result reports the store scope. For example, with exactly two workers, `one w: Worker | true` is false. An unsupported collection expression produces a diagnostic.
+
 ### Diagnostic Queries (`explain`)
 
 `explain` gives the reasoning behind a result — not just the answer, but why:

@@ -686,11 +686,12 @@ fn evaluate_temporal_query(
     let parsed = syntax_parse::parse_expr_string(expr).map_err(|err| {
         format!("unsupported temporal QA query: could not parse expression for evaluation: {err}")
     })?;
-    let body_formula = compile_temporal_formula(
+    let body_formula = compile_field_formula(
         model,
         &resolved,
         &parsed,
         &mut TemporalEvalContext::default(),
+        matches!(op, TemporalOp::Always),
     )?;
     let formula = match op {
         TemporalOp::Always => TemporalFormula::Always(Box::new(body_formula)),
@@ -893,6 +894,16 @@ fn compile_temporal_formula(
     expr: &Expr,
     ctx: &mut TemporalEvalContext,
 ) -> Result<TemporalFormula, String> {
+    compile_field_formula(model, target, expr, ctx, false)
+}
+
+fn compile_field_formula(
+    model: &FlowModel,
+    target: &ResolvedTemporalTarget,
+    expr: &Expr,
+    ctx: &mut TemporalEvalContext,
+    allow_owner_alias: bool,
+) -> Result<TemporalFormula, String> {
     match &expr.kind {
         ExprKind::Always(body) => Ok(TemporalFormula::Always(Box::new(compile_temporal_formula(
             model, target, body, ctx,
@@ -917,11 +928,12 @@ fn compile_temporal_formula(
         )),
         ExprKind::True => Ok(TemporalFormula::Bool(true)),
         ExprKind::False => Ok(TemporalFormula::Bool(false)),
-        ExprKind::All(var, domain, _, body)
-        | ExprKind::Exists(var, domain, _, body)
-        | ExprKind::SomeQ(var, domain, _, body)
-        | ExprKind::OneQ(var, domain, _, body)
-        | ExprKind::LoneQ(var, domain, _, body) => {
+        ExprKind::All(var, domain, source, body)
+        | ExprKind::Exists(var, domain, source, body)
+        | ExprKind::SomeQ(var, domain, source, body)
+        | ExprKind::OneQ(var, domain, source, body)
+        | ExprKind::LoneQ(var, domain, source, body)
+        | ExprKind::NoQ(var, domain, source, body) => {
             let owner = type_ref_owner_name(domain).ok_or_else(|| {
                 "unsupported temporal QA query: quantifier domain is not an entity or system type"
                     .to_owned()
@@ -931,26 +943,13 @@ fn compile_temporal_formula(
                     "unsupported temporal QA query: quantifier domain `{owner}` does not match target owner `{}`",
                     target.owner
                 ));
+            }
+            if !allow_owner_alias || source.is_some() || !matches!(expr.kind, ExprKind::All(..)) {
+                return Err("unsupported temporal QA query: a field graph describes one owner's field and cannot determine a population or source collection; use a verify block for this quantifier".into());
             }
             ctx.with_binding(var, &owner, |ctx| {
                 compile_temporal_formula(model, target, body, ctx)
             })
-        }
-        ExprKind::NoQ(var, domain, _, body) => {
-            let owner = type_ref_owner_name(domain).ok_or_else(|| {
-                "unsupported temporal QA query: quantifier domain is not an entity or system type"
-                    .to_owned()
-            })?;
-            if owner != target.owner {
-                return Err(format!(
-                    "unsupported temporal QA query: quantifier domain `{owner}` does not match target owner `{}`",
-                    target.owner
-                ));
-            }
-            let body_formula = ctx.with_binding(var, &owner, |ctx| {
-                compile_temporal_formula(model, target, body, ctx)
-            })?;
-            Ok(TemporalFormula::Not(Box::new(body_formula)))
         }
         ExprKind::Eq(left, right) => {
             compile_state_predicate(target, left, right, false, ctx).map(TemporalFormula::Predicate)
@@ -1098,18 +1097,19 @@ fn evaluate_temporal_query_semantic(
     })?;
     let collected = abide_sema::elab::collect::collect_query_expr(&parsed);
     let implicit_var = match owner_kind {
-        OwnerKind::Entity => "__qa_owner",
+        OwnerKind::Entity => "$qa_owner",
         OwnerKind::System => "__qa_system",
     };
+    let mut bindings = OwnerBindings::default();
     let rewritten = rewrite_owner_scoped_expr(
         &collected,
         &resolved.owner,
         owner_kind,
         implicit_var,
         &owner_fields,
-        &mut Vec::new(),
+        &mut bindings,
     )?;
-    let scoped = if owner_kind == OwnerKind::Entity {
+    let scoped = if owner_kind == OwnerKind::Entity && bindings.uses_implicit_owner {
         EExpr::Quant(
             bool_ty(),
             Quantifier::All,
@@ -1360,31 +1360,44 @@ fn build_scaffold_for_system(
     (stores, let_binding)
 }
 
+#[derive(Default)]
+struct OwnerBindings {
+    names: Vec<String>,
+    uses_implicit_owner: bool,
+}
+
+impl OwnerBindings {
+    fn owner_reference(&mut self, name: &str) -> String {
+        self.uses_implicit_owner = true;
+        name.to_owned()
+    }
+}
+
 fn rewrite_owner_scoped_expr(
     expr: &EExpr,
     owner: &str,
     owner_kind: OwnerKind,
     implicit_var: &str,
     owner_fields: &BTreeSet<String>,
-    bound_vars: &mut Vec<String>,
+    bound_vars: &mut OwnerBindings,
 ) -> Result<EExpr, String> {
     Ok(match expr {
         EExpr::Var(ty, name, span) => {
-            if !bound_vars.iter().any(|bound| bound == name) && name == owner {
+            if !bound_vars.names.iter().any(|bound| bound == name) && name == owner {
                 EExpr::Var(
                     owner_var_ty(owner_kind, owner),
-                    implicit_var.to_owned(),
+                    bound_vars.owner_reference(implicit_var),
                     *span,
                 )
             } else if owner_kind == OwnerKind::Entity
                 && owner_fields.contains(name)
-                && !bound_vars.iter().any(|bound| bound == name)
+                && !bound_vars.names.iter().any(|bound| bound == name)
             {
                 EExpr::Field(
                     Ty::Error,
                     Box::new(EExpr::Var(
                         owner_var_ty(owner_kind, owner),
-                        implicit_var.to_owned(),
+                        bound_vars.owner_reference(implicit_var),
                         *span,
                     )),
                     name.clone(),
@@ -1396,7 +1409,7 @@ fn rewrite_owner_scoped_expr(
         }
         EExpr::Field(ty, base, field, span) => {
             if let EExpr::Var(_, base_name, _) = &**base {
-                if !bound_vars.iter().any(|bound| bound == base_name)
+                if !bound_vars.names.iter().any(|bound| bound == base_name)
                     && base_name == owner
                     && owner_fields.contains(field)
                 {
@@ -1405,7 +1418,7 @@ fn rewrite_owner_scoped_expr(
                             ty.clone(),
                             Box::new(EExpr::Var(
                                 owner_var_ty(owner_kind, owner),
-                                implicit_var.to_owned(),
+                                bound_vars.owner_reference(implicit_var),
                                 *span,
                             )),
                             field.clone(),
@@ -1540,7 +1553,7 @@ fn rewrite_owner_scoped_expr(
         ),
         EExpr::Qual(ty, a, b, span) => EExpr::Qual(ty.clone(), a.clone(), b.clone(), *span),
         EExpr::Quant(ty, quant, name, domain_ty, body, span) => {
-            bound_vars.push(name.clone());
+            bound_vars.names.push(name.clone());
             let body = rewrite_owner_scoped_expr(
                 body,
                 owner,
@@ -1549,7 +1562,7 @@ fn rewrite_owner_scoped_expr(
                 owner_fields,
                 bound_vars,
             )?;
-            bound_vars.pop();
+            bound_vars.names.pop();
             EExpr::Quant(
                 ty.clone(),
                 *quant,
@@ -1770,7 +1783,7 @@ fn rewrite_owner_scoped_expr(
                 )?;
                 rewritten_bindings.push((name.clone(), ty.clone(), rewritten_value));
                 pushed.push(name.clone());
-                bound_vars.push(name.clone());
+                bound_vars.names.push(name.clone());
             }
             let rewritten_body = rewrite_owner_scoped_expr(
                 body,
@@ -1781,7 +1794,7 @@ fn rewrite_owner_scoped_expr(
                 bound_vars,
             )?;
             for _ in pushed {
-                bound_vars.pop();
+                bound_vars.names.pop();
             }
             EExpr::Let(rewritten_bindings, Box::new(rewritten_body), *span)
         }
@@ -1851,7 +1864,7 @@ fn rewrite_owner_scoped_expr(
         ),
         EExpr::Lam(params, ret_ty, body, span) => {
             for (name, _) in params {
-                bound_vars.push(name.clone());
+                bound_vars.names.push(name.clone());
             }
             let rewritten_body = rewrite_owner_scoped_expr(
                 body,
@@ -1862,7 +1875,7 @@ fn rewrite_owner_scoped_expr(
                 bound_vars,
             )?;
             for _ in params {
-                bound_vars.pop();
+                bound_vars.names.pop();
             }
             EExpr::Lam(
                 params.clone(),
@@ -1884,7 +1897,7 @@ fn rewrite_owner_scoped_expr(
             for (pattern, guard, body) in arms {
                 let mut pushed = Vec::new();
                 collect_pattern_bindings(pattern, &mut pushed);
-                bound_vars.extend(pushed.iter().cloned());
+                bound_vars.names.extend(pushed.iter().cloned());
                 let rewritten_guard = guard
                     .as_ref()
                     .map(|guard| {
@@ -1907,14 +1920,14 @@ fn rewrite_owner_scoped_expr(
                     bound_vars,
                 )?;
                 for _ in pushed {
-                    bound_vars.pop();
+                    bound_vars.names.pop();
                 }
                 rewritten_arms.push((pattern.clone(), rewritten_guard, rewritten_body));
             }
             EExpr::Match(Box::new(rewritten_scrutinee), rewritten_arms, *span)
         }
         EExpr::Choose(ty, name, domain_ty, filter, span) => {
-            bound_vars.push(name.clone());
+            bound_vars.names.push(name.clone());
             let rewritten_filter = filter
                 .as_ref()
                 .map(|filter| {
@@ -1928,7 +1941,7 @@ fn rewrite_owner_scoped_expr(
                     )
                 })
                 .transpose()?;
-            bound_vars.pop();
+            bound_vars.names.pop();
             EExpr::Choose(
                 ty.clone(),
                 name.clone(),
@@ -2001,7 +2014,7 @@ fn rewrite_owner_scoped_expr(
                 .transpose()?;
             let added = binder.bound_names();
             for name in &added {
-                bound_vars.push((*name).to_owned());
+                bound_vars.names.push((*name).to_owned());
             }
             let rewritten_projection = projection
                 .as_ref()
@@ -2025,7 +2038,7 @@ fn rewrite_owner_scoped_expr(
                 bound_vars,
             )?;
             for _ in added {
-                bound_vars.pop();
+                bound_vars.names.pop();
             }
             EExpr::SetComp(
                 ty.clone(),
@@ -2055,7 +2068,7 @@ fn rewrite_owner_scoped_expr(
                         .map(Box::new)
                     })
                     .transpose()?;
-                bound_vars.push(binding.var.clone());
+                bound_vars.names.push(binding.var.clone());
                 rewritten_bindings.push(ERelCompBinding {
                     var: binding.var.clone(),
                     domain: binding.domain.clone(),
@@ -2079,7 +2092,7 @@ fn rewrite_owner_scoped_expr(
                 bound_vars,
             )?;
             for _ in bindings {
-                bound_vars.pop();
+                bound_vars.names.pop();
             }
             EExpr::RelComp(
                 ty.clone(),
@@ -2174,7 +2187,7 @@ fn rewrite_owner_scoped_expr(
                 owner_fields,
                 bound_vars,
             )?;
-            bound_vars.push(name.clone());
+            bound_vars.names.push(name.clone());
             let rewritten_rest = rewrite_owner_scoped_expr(
                 rest,
                 owner,
@@ -2183,7 +2196,7 @@ fn rewrite_owner_scoped_expr(
                 owner_fields,
                 bound_vars,
             )?;
-            bound_vars.pop();
+            bound_vars.names.pop();
             EExpr::VarDecl(
                 name.clone(),
                 ty.clone(),
@@ -2246,7 +2259,7 @@ fn rewrite_owner_scoped_expr(
             *span,
         ),
         EExpr::Aggregate(ty, kind, name, domain_ty, body, in_filter, span) => {
-            bound_vars.push(name.clone());
+            bound_vars.names.push(name.clone());
             let rewritten_body = rewrite_owner_scoped_expr(
                 body,
                 owner,
@@ -2268,7 +2281,7 @@ fn rewrite_owner_scoped_expr(
                     )
                 })
                 .transpose()?;
-            bound_vars.pop();
+            bound_vars.names.pop();
             EExpr::Aggregate(
                 ty.clone(),
                 *kind,
@@ -2358,7 +2371,7 @@ fn rewrite_expr_list(
     owner_kind: OwnerKind,
     implicit_var: &str,
     owner_fields: &BTreeSet<String>,
-    bound_vars: &mut Vec<String>,
+    bound_vars: &mut OwnerBindings,
 ) -> Result<Vec<EExpr>, String> {
     exprs
         .iter()
@@ -4364,6 +4377,28 @@ system Ledger { open: bool = true; invariant usable { open } command tick() = {}
     }
 
     #[test]
+    fn field_graph_refuses_quantifiers_that_depend_on_a_population() {
+        let m = commerce_model();
+        let target = ResolvedTemporalTarget {
+            owner: "Order".into(),
+            field: Some("status".into()),
+            inferred: false,
+        };
+        for expr in [
+            "(all o: Order | o.status == @Pending) or (all o: Order | o.status != @Pending)",
+            "one o: Order in Set() | true",
+            "lone o: Order | true",
+            "all o: Order in missing | false",
+            "exists o: Order | true",
+        ] {
+            let parsed = syntax_parse::parse_expr_string(expr).unwrap();
+            let result =
+                compile_temporal_formula(&m, &target, &parsed, &mut TemporalEvalContext::default());
+            assert!(result.is_err(), "{expr} must be declined");
+        }
+    }
+
+    #[test]
     fn exec_temporal_compile_rejects_quantifier_domain_mismatches() {
         let m = commerce_model();
         let target = ResolvedTemporalTarget {
@@ -4540,7 +4575,7 @@ system Ledger { open: bool = true; invariant usable { open } command tick() = {}
     #[test]
     fn exec_temporal_owner_scoped_rewrite_handles_owner_fields_and_bindings() {
         let owner_fields = BTreeSet::from(["status".to_owned()]);
-        let mut bound_vars = Vec::new();
+        let mut bound_vars = OwnerBindings::default();
 
         let rewritten = rewrite_owner_scoped_expr(
             &EExpr::Var(Ty::Error, "Order".to_owned(), None),
@@ -4569,7 +4604,7 @@ system Ledger { open: bool = true; invariant usable { open } command tick() = {}
                     && matches!(&*base, EExpr::Var(Ty::Error, var, _) if var == "__qa_owner")
         ));
 
-        bound_vars.push("status".to_owned());
+        bound_vars.names.push("status".to_owned());
         let rewritten = rewrite_owner_scoped_expr(
             &EExpr::Var(Ty::Error, "status".to_owned(), None),
             "Order",
@@ -4585,7 +4620,7 @@ system Ledger { open: bool = true; invariant usable { open } command tick() = {}
     #[test]
     fn exec_temporal_owner_scoped_rewrite_handles_qualified_owner_fields_and_lists() {
         let owner_fields = BTreeSet::from(["status".to_owned(), "total".to_owned()]);
-        let mut bound_vars = Vec::new();
+        let mut bound_vars = OwnerBindings::default();
         let exprs = vec![
             EExpr::Field(
                 Ty::Error,
@@ -4624,7 +4659,7 @@ system Ledger { open: bool = true; invariant usable { open } command tick() = {}
                     && matches!(&**base, EExpr::Var(_, name, _) if name == "Payment")
         ));
 
-        bound_vars.push("Order".to_owned());
+        bound_vars.names.push("Order".to_owned());
         let rewritten = rewrite_owner_scoped_expr(
             &EExpr::Var(Ty::Error, "Order".to_owned(), None),
             "Order",
