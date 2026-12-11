@@ -2391,6 +2391,56 @@
       "binary": "abide-verify",
       "name": "verify::walkers::tests::function_map_evidence_rejects_present_defaults_and_recovers_finite_entries",
       "purpose": "Only a finite reconstruction equal to the solver model can be reported as a map input."
+    },
+    {
+      "binary": "abide::refinement_domains",
+      "name": "tuple_component_refinements_apply_to_inputs_locals_and_results",
+      "purpose": "Both backends check tuple inputs, typed local assignments and produced results."
+    },
+    {
+      "binary": "abide::refinement_domains",
+      "name": "checked_recursive_entry_predicates_constrain_reported_inputs",
+      "purpose": "The concrete counterexample must satisfy the entire recursive precondition."
+    },
+    {
+      "binary": "abide::refinement_domains",
+      "name": "recursive_byte_fields_keep_their_domain_at_every_depth",
+      "purpose": "The second byte stays in range and a genuine 255 violates the strict bound."
+    },
+    {
+      "binary": "abide::refinement_domains",
+      "name": "recursive_byte_traversal_proves_the_declared_range",
+      "purpose": "A recursive traversal proves the range on arbitrary finite byte lists."
+    },
+    {
+      "binary": "abide::refinement_domains",
+      "name": "quantified_recursive_byte_domains_exclude_negative_descendants",
+      "purpose": "Universal and existential binders enforce domains below the root."
+    },
+    {
+      "binary": "abide-ir",
+      "name": "ir::lower::domains::tests::tuple_domain_checks_each_refined_component",
+      "purpose": "A tuple projection contributes its declared refinement."
+    },
+    {
+      "binary": "abide-ir",
+      "name": "ir::lower::domains::tests::quantified_recursive_domain_guards_the_bound_value",
+      "purpose": "The quantified domain includes a closure condition."
+    },
+    {
+      "binary": "abide-verify",
+      "name": "verify::recursive::tests::counterexample_admission_uses_the_ground_recursive_entry_predicate",
+      "purpose": "An impossible recursive requirement cannot admit a negative descendant."
+    },
+    {
+      "binary": "abide-ir",
+      "name": "ir::lower::domains::tests::a_quantified_integer_map_has_a_finite_support_condition",
+      "purpose": "Integer map binders require a finite support."
+    },
+    {
+      "binary": "abide::refinement_domains",
+      "name": "quantified_maps_range_over_finite_support",
+      "purpose": "A map containing every integer cannot witness a quantified claim."
     }
   ]
 }

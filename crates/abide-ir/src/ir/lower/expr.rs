@@ -162,15 +162,28 @@ pub(super) fn lower_expr(e: &E::EExpr, ctx: &LowerCtx<'_>) -> IRExpr {
             span: *sp,
         },
         E::EExpr::Match(scrutinee, arms, sp) => lower_match_expr(scrutinee, arms, *sp, ctx),
-        E::EExpr::Choose(ty, binder, domain_ty, predicate, sp) => IRExpr::Choose {
-            var: binder.clone(),
-            domain: lower_ty(domain_ty, ctx),
-            predicate: predicate
-                .as_ref()
-                .map(|pred| Box::new(lower_expr(pred, ctx))),
-            ty: lower_ty(ty, ctx),
-            span: *sp,
-        },
+        E::EExpr::Choose(ty, binder, domain_ty, predicate, sp) => {
+            let source = predicate.as_ref().map(|pred| lower_expr(pred, ctx));
+            let membership = super::domains::binder_membership(binder, domain_ty, ctx);
+            let condition = match (membership, source) {
+                (Some(domain), Some(body)) => Some(IRExpr::BinOp {
+                    op: "OpAnd".into(),
+                    left: Box::new(lower_expr(&domain, ctx)),
+                    right: Box::new(body),
+                    ty: IRType::Bool,
+                    span: *sp,
+                }),
+                (Some(domain), None) => Some(lower_expr(&domain, ctx)),
+                (None, body) => body,
+            };
+            IRExpr::Choose {
+                var: binder.clone(),
+                domain: lower_ty(domain_ty, ctx),
+                predicate: condition.map(Box::new),
+                ty: lower_ty(ty, ctx),
+                span: *sp,
+            }
+        }
         E::EExpr::MapUpdate(ty, m, k, v, sp) => IRExpr::MapUpdate {
             map: Box::new(lower_expr(m, ctx)),
             key: Box::new(lower_expr(k, ctx)),
@@ -559,6 +572,27 @@ fn lower_qualified_expr(
     }
 }
 
+fn bind_guard(
+    var: &str,
+    ty: &E::Ty,
+    condition: IRExpr,
+    implication: bool,
+    span: Option<crate::span::Span>,
+    ctx: &LowerCtx<'_>,
+) -> IRExpr {
+    if let Some(domain) = super::domains::binder_membership(var, ty, ctx) {
+        IRExpr::BinOp {
+            op: if implication { "OpImplies" } else { "OpAnd" }.to_owned(),
+            left: Box::new(lower_expr(&domain, ctx)),
+            right: Box::new(condition),
+            ty: IRType::Bool,
+            span,
+        }
+    } else {
+        condition
+    }
+}
+
 fn lower_quant_expr(
     quantifier: E::Quantifier,
     var: &str,
@@ -567,7 +601,14 @@ fn lower_quant_expr(
     span: Option<crate::span::Span>,
     ctx: &LowerCtx<'_>,
 ) -> IRExpr {
-    let lowered = lower_expr(body, ctx);
+    let lowered = bind_guard(
+        var,
+        var_ty,
+        lower_expr(body, ctx),
+        matches!(quantifier, E::Quantifier::All),
+        span,
+        ctx,
+    );
     let domain = lower_ty(var_ty, ctx);
     match quantifier {
         E::Quantifier::All => IRExpr::Forall {
@@ -787,6 +828,14 @@ fn lower_set_comp_expr(input: SetCompLowering<'_>, ctx: &LowerCtx<'_>) -> IRExpr
         E::ESetCompBinder::Wild => "__abide_set_item".to_owned(),
         E::ESetCompBinder::Tuple(_) => "__abide_set_item".to_owned(),
     };
+    let filter = bind_guard(
+        &var,
+        input.domain,
+        lower_expr(input.filter, ctx),
+        false,
+        input.span,
+        ctx,
+    );
     IRExpr::SetComp {
         var,
         domain: lower_ty(input.domain, ctx),
@@ -794,7 +843,7 @@ fn lower_set_comp_expr(input: SetCompLowering<'_>, ctx: &LowerCtx<'_>) -> IRExpr
             .source
             .as_ref()
             .map(|source| Box::new(lower_expr(source, ctx))),
-        filter: Box::new(lower_expr(input.filter, ctx)),
+        filter: Box::new(filter),
         projection: input
             .projection
             .as_ref()

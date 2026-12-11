@@ -792,6 +792,8 @@ fn verify_contract_attempt(
         entry_assumptions.push(req_bool);
     }
 
+    let entry_has_abstract_calls = super::recursive::has_pending_unfolds();
+
     // Encode the body using the imperative-aware encoder.
     // This handles While loops via Hoare-logic:
     // - Verifies loop invariant init/preservation/termination as side conditions
@@ -892,6 +894,30 @@ fn verify_contract_attempt(
     let axioms = clone_lambda_axioms();
     for axiom in &axioms {
         solver.assert(axiom);
+    }
+
+    // A closed quantified expression has a single source input, (). If its
+    // postcondition is inconsistent even without assumptions, UNSAT is an
+    // independent proof of failure at that input. This polarity matters for
+    // quantified arrays: finding a model for the negation can be expensive.
+    // Exclude partial admissions and all auxiliary assumptions from this path.
+    if params.is_empty()
+        && func.requires.is_empty()
+        && matches!(body, IRExpr::Exists { .. } | IRExpr::Forall { .. })
+        && total_logic_expression(body)
+        && func.ensures.iter().all(total_logic_expression)
+        && solver_constraints.is_empty()
+        && recursive_constraints.is_empty()
+        && axioms.is_empty()
+        && !super::recursive::has_pending_unfolds()
+    {
+        let dual = new_timed_solver();
+        let timeout = FN_SOLVER_TIMEOUT_MS.with(Cell::get);
+        dual.set_timeout(if timeout == 0 { 100 } else { timeout.min(100) });
+        dual.assert(&all_ensures);
+        if dual.check() == SatResult::Unsat {
+            return Err(FnContractError::Counterexample(Vec::new()));
+        }
     }
 
     // A large disjunction of failed postconditions can obscure small,
@@ -997,6 +1023,15 @@ fn verify_contract_attempt(
                     ce.push((name.clone(), val_str));
                 }
                 solver.pop();
+                if entry_has_abstract_calls
+                    && !confirm_recursive_entry(func, &concrete_env, vctx, defs)?
+                {
+                    last_error = Some(FnContractError::EncodingError(
+                        "recursive precondition could not be established at the candidate input"
+                            .to_owned(),
+                    ));
+                    continue;
+                }
                 if !SELF_CALL_REACH.with(|guards| guards.borrow().is_empty()) {
                     match validate_recursive_countermodel(func, concrete_env, vctx, defs) {
                         Ok(true) => return Err(FnContractError::Counterexample(ce)),
@@ -1167,6 +1202,77 @@ fn append_counterexample_probes(
         _ => {}
     }
     Ok(())
+}
+
+/// The closed-claim diagnostic needs an actual value at (). In particular,
+/// a call, a partial lookup, or a nonterminating computation cannot justify
+/// a counterexample merely because its postcondition is inconsistent.
+fn total_logic_expression(expr: &IRExpr) -> bool {
+    match expr {
+        IRExpr::Lit { .. } | IRExpr::Var { .. } => true,
+        IRExpr::Exists { body, .. } | IRExpr::Forall { body, .. } => total_logic_expression(body),
+        IRExpr::UnOp { op, operand, .. } if op == "OpNot" => total_logic_expression(operand),
+        IRExpr::BinOp {
+            op, left, right, ..
+        } if matches!(
+            op.as_str(),
+            "OpEq"
+                | "OpNEq"
+                | "OpLt"
+                | "OpLe"
+                | "OpGt"
+                | "OpGe"
+                | "OpAnd"
+                | "OpOr"
+                | "OpImplies"
+                | "OpMapHas"
+        ) =>
+        {
+            total_logic_expression(left) && total_logic_expression(right)
+        }
+        _ => false,
+    }
+}
+
+/// Prove the admission predicate independently at the proposed input. A
+/// recursive call in a SAT query may still have uninterpreted descendants.
+fn confirm_recursive_entry(
+    func: &IRFunction,
+    env: &HashMap<String, SmtValue>,
+    vctx: &VerifyContext,
+    defs: &defenv::DefEnv,
+) -> Result<bool, FnContractError> {
+    let _facts = LoopProofFacts::enter();
+    let _pending = super::recursive::isolated_pending_unfolds();
+    clear_lambda_axioms();
+    take_recursive_call_constraints();
+    let mut requirements = Vec::new();
+    for req in &func.requires {
+        let context = PrecheckCtx {
+            fn_requires: &[],
+            extra_assumptions: &requirements,
+            self_fn: None,
+            self_measures: None,
+        };
+        requirements.push(encode_pure_expr_checked(req, env, vctx, defs, &context)?.to_bool()?);
+    }
+    let solver = new_timed_solver();
+    let timeout = FN_SOLVER_TIMEOUT_MS.with(Cell::get);
+    solver.set_timeout(if timeout == 0 { 200 } else { timeout.min(200) });
+    solver.assert(smt::bool_not(&smt::bool_and(
+        &requirements.iter().collect::<Vec<_>>(),
+    )));
+    let mut budget = 64;
+    loop {
+        assert_lambda_axioms_on(&solver);
+        match solver.check() {
+            SatResult::Unsat => return Ok(true),
+            SatResult::Sat
+                if super::recursive::unfold_pending_symbolic_calls(vctx, defs, &mut budget)? => {}
+            SatResult::Error(error) => return Err(error.to_string().into()),
+            _ => return Ok(false),
+        }
+    }
 }
 
 /// Probe related inputs together. A refutation of commutative merge needs

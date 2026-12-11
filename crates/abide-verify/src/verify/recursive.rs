@@ -46,6 +46,14 @@ impl Drop for StructuralScope {
     }
 }
 
+pub(super) fn has_pending_unfolds() -> bool {
+    PENDING_UNFOLDS.with(|pending| !pending.borrow().is_empty())
+}
+
+pub(super) fn isolated_pending_unfolds() -> PendingUnfoldScope {
+    PendingUnfoldScope(PENDING_UNFOLDS.with(RefCell::take))
+}
+
 pub(super) fn clear_pending_unfolds() {
     PENDING_UNFOLDS.with(|pending| pending.borrow_mut().clear());
     REFINED_CALLS.with(|calls| calls.borrow_mut().clear());
@@ -707,6 +715,37 @@ pub(super) fn mutual_members(ir: &IRProgram) -> HashMap<String, (usize, IRFuncti
 mod tests {
     use super::*;
     use crate::verify::{context::VerifyContext, tests::lower_source_file};
+
+    #[test]
+    fn counterexample_admission_uses_the_ground_recursive_entry_predicate() {
+        let ir = lower_source_file(
+            "entry.ab",
+            r"
+enum L = Nil | Cons { n: int, t: L };
+fn ok(xs: L): bool decreases xs {
+  match xs { Nil => true Cons { n: n, t: t } => n >= 0 and ok(t) }
+}
+fn impossible(xs: L): bool
+  requires ok(xs)
+  requires match xs { Nil => false Cons { n: _, t: t } => match t { Nil => false Cons { n: n, t: _ } => n < 0 } }
+  ensures result
+{ false }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let predicate = ir.functions.iter().find(|f| f.name == "ok").unwrap();
+        assert!(fn_verify::verify_single_fn_contract(predicate, &vctx, &defs).is_ok());
+        register(predicate, &defs).unwrap();
+        let target = ir
+            .functions
+            .iter()
+            .find(|f| f.name == "impossible")
+            .unwrap();
+        assert!(
+            fn_verify::verify_single_fn_contract(target, &vctx, &defs).is_ok(),
+            "a negative descendant cannot satisfy the recursive entry predicate"
+        );
+    }
 
     #[test]
     fn generated_fold_induction_is_checked_before_reuse() {

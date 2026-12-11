@@ -2888,12 +2888,12 @@ fn encode_prop_constructor_field_or_call_value(
             expr: recv, field, ..
         } => {
             let flattened_system_field = matches!(recv.as_ref(), IRExpr::Var { name, .. } if enc.property.system_struct_bases.contains_key(name) && !enc.property.locals.contains_key(name));
-            if let Some(ty @ IRType::Record { .. }) =
+            if let Some(ty @ (IRType::Record { .. } | IRType::Tuple { .. })) =
                 expr_type(recv).filter(|_| !flattened_system_field)
             {
                 let value =
                     encode_prop_value(enc.pool, enc.vctx, enc.defs, enc.property, recv, enc.step)?;
-                return smt::record_field(&value, ty, field).map(Some);
+                return smt::product_field(&value, ty, field).map(Some);
             }
             encode_prop_payload_field_value(enc, recv, field)
         }

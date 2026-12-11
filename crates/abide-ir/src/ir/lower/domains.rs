@@ -18,6 +18,8 @@ use crate::elab::types as E;
 pub(super) struct DomainCtx<'a> {
     variants: &'a VariantInfo<'a>,
     next: Cell<usize>,
+    closed_sets: bool,
+    helpers: std::cell::RefCell<std::collections::BTreeSet<String>>,
     /// A predicate binder that would capture the refined value.
     captured: std::cell::RefCell<Option<String>>,
 }
@@ -27,6 +29,8 @@ impl<'a> DomainCtx<'a> {
         Self {
             variants,
             next: Cell::new(0),
+            helpers: Default::default(),
+            closed_sets: false,
             captured: std::cell::RefCell::new(None),
         }
     }
@@ -36,6 +40,10 @@ impl<'a> DomainCtx<'a> {
     /// to. The predicate built for it must not be used.
     pub(super) fn take_captured_binder(&self) -> Option<String> {
         self.captured.borrow_mut().take()
+    }
+
+    pub(super) fn take_helpers(&self) -> std::collections::BTreeSet<String> {
+        self.helpers.take()
     }
 
     fn fresh(&self, role: &str) -> String {
@@ -75,6 +83,78 @@ fn for_all(var: String, domain: E::Ty, guard: E::EExpr, body: E::EExpr) -> E::EE
         Box::new(binop(E::BinOp::Implies, guard, body)),
         None,
     )
+}
+
+fn exists(var: String, ty: E::Ty, body: E::EExpr) -> E::EExpr {
+    E::EExpr::Quant(
+        bool_ty(),
+        E::Quantifier::Exists,
+        var,
+        ty,
+        Box::new(body),
+        None,
+    )
+}
+
+/// SMT arrays can have infinitely many present cells. A source map cannot.
+/// Over integers, finite support is equivalent to bounded support. On other
+/// carriers the keys of a finite map can be covered by a finite sequence.
+fn finite_map_support(key: &E::Ty, map: &E::EExpr, ctx: &DomainCtx<'_>) -> Option<E::EExpr> {
+    let key = unrefined(key);
+    let carrier = super::unwrap_alias(&key);
+    if matches!(carrier, E::Ty::Builtin(E::BuiltinTy::Bool)) {
+        return None;
+    }
+    let name = ctx.fresh("key");
+    let k = E::EExpr::Var(key.clone(), name.clone(), None);
+    let present = E::EExpr::In(bool_ty(), Box::new(k.clone()), Box::new(map.clone()), None);
+    if matches!(carrier, E::Ty::Builtin(E::BuiltinTy::Int)) {
+        let lo = ctx.fresh("lo");
+        let hi = ctx.fresh("hi");
+        let bounds = binop(
+            E::BinOp::And,
+            binop(
+                E::BinOp::Le,
+                E::EExpr::Var(int_ty(), lo.clone(), None),
+                k.clone(),
+            ),
+            binop(E::BinOp::Le, k, E::EExpr::Var(int_ty(), hi.clone(), None)),
+        );
+        return Some(exists(
+            lo,
+            int_ty(),
+            exists(hi, int_ty(), for_all(name, key, present, bounds)),
+        ));
+    }
+    let keys_name = ctx.fresh("keys");
+    let keys_ty = E::Ty::Seq(Box::new(key.clone()));
+    let keys = E::EExpr::Var(keys_ty.clone(), keys_name.clone(), None);
+    let index_name = ctx.fresh("index");
+    let index = E::EExpr::Var(int_ty(), index_name.clone(), None);
+    let bound = binop(
+        E::BinOp::And,
+        binop(
+            E::BinOp::Ge,
+            index.clone(),
+            E::EExpr::Lit(int_ty(), E::Literal::Int(0), None),
+        ),
+        binop(
+            E::BinOp::Lt,
+            index.clone(),
+            E::EExpr::Card(int_ty(), Box::new(keys.clone()), None),
+        ),
+    );
+    let item = E::EExpr::Index(key.clone(), Box::new(keys), Box::new(index), None);
+    let found = exists(
+        index_name,
+        int_ty(),
+        binop(E::BinOp::And, bound, binop(E::BinOp::Eq, item, k)),
+    );
+    Some(exists(
+        keys_name,
+        keys_ty,
+        for_all(name, key, present, found),
+    ))
 }
 
 /// The type with every refinement removed. A binder ranging over this type
@@ -165,10 +245,31 @@ fn domain_of(
             let entry_domain = conjoin(
                 domain_of(key, &key_var, ctx, active_enums),
                 domain_of(mapped, &selected, ctx, active_enums),
-            )?;
-            let present = E::EExpr::In(bool_ty(), Box::new(key_var), Box::new(value.clone()), None);
-            Some(for_all(key_name, key_ty, present, entry_domain))
+            )
+            .map(|restriction| {
+                let present =
+                    E::EExpr::In(bool_ty(), Box::new(key_var), Box::new(value.clone()), None);
+                for_all(key_name, key_ty, present, restriction)
+            });
+            let support = if ctx.closed_sets {
+                finite_map_support(key, value, ctx)
+            } else {
+                None
+            };
+            conjoin(support, entry_domain)
         }
+        E::Ty::Tuple(elements) => elements
+            .iter()
+            .enumerate()
+            .fold(None, |domain, (index, ty)| {
+                let component = E::EExpr::Field(
+                    ty.clone(),
+                    Box::new(value.clone()),
+                    format!("_{index}"),
+                    None,
+                );
+                conjoin(domain, domain_of(ty, &component, ctx, active_enums))
+            }),
         E::Ty::Record(_, fields) => fields.iter().fold(None, |domain, (name, field_ty)| {
             let projected = E::EExpr::Field(
                 field_ty.clone(),
@@ -178,11 +279,26 @@ fn domain_of(
             );
             conjoin(domain, domain_of(field_ty, &projected, ctx, active_enums))
         }),
-        E::Ty::Enum(name, _) => {
-            // A recursive occurrence is not unfolded: the domain of a
-            // recursive value is established where each layer is built.
+        E::Ty::Enum(name, _) | E::Ty::Named(name) if ctx.variants.contains_key(name) => {
             if !active_enums.insert(name.clone()) {
-                return None;
+                if !has_domain(ty, ctx, &mut HashSet::new()) {
+                    return None;
+                }
+                ctx.helpers.borrow_mut().insert(name.clone());
+                if ctx.closed_sets {
+                    return Some(support_member(name, ty, value.clone()));
+                }
+                let function = E::EExpr::Var(
+                    E::Ty::Fn(Box::new(ty.clone()), Box::new(bool_ty())),
+                    helper_name(name),
+                    None,
+                );
+                return Some(E::EExpr::Call(
+                    bool_ty(),
+                    Box::new(function),
+                    vec![value.clone()],
+                    None,
+                ));
             }
             let mut arms = Vec::new();
             for variant in ctx.variants.get(name).copied().unwrap_or(&[]) {
@@ -220,6 +336,136 @@ fn domain_of(
             Some(E::EExpr::Match(Box::new(value.clone()), arms, None))
         }
         _ => None,
+    }
+}
+
+fn support_name(name: &str) -> String {
+    format!("$domain_support_{name}")
+}
+
+fn support_member(name: &str, ty: &E::Ty, value: E::EExpr) -> E::EExpr {
+    let set = E::EExpr::Var(E::Ty::Set(Box::new(ty.clone())), support_name(name), None);
+    E::EExpr::In(bool_ty(), Box::new(value), Box::new(set), None)
+}
+
+/// A recursive function equation at a free SMT constant cannot define a
+/// domain inside a quantifier. Use an exact finite subtree certificate:
+/// every selected node satisfies its local domain, and each recursive child
+/// belongs to the corresponding selected set. A valid value has such a
+/// certificate (its descendants); a bad descendant contradicts closure.
+pub(super) fn binder_membership(
+    var: &str,
+    ty: &E::Ty,
+    lower: &super::LowerCtx<'_>,
+) -> Option<E::EExpr> {
+    if var.starts_with("$domain_") {
+        return None;
+    }
+    // The quantifier encoder already restricts scalar binders.
+    match super::unwrap_alias(ty) {
+        E::Ty::Builtin(_) => return None,
+        E::Ty::Refinement(inner, _) if matches!(super::unwrap_alias(inner), E::Ty::Builtin(_)) => {
+            return None
+        }
+        _ => {}
+    }
+    let mut ctx = DomainCtx::new(lower.variants);
+    ctx.closed_sets = true;
+    let root = E::EExpr::Var(ty.clone(), var.to_owned(), None);
+    let mut predicate = domain_predicate(ty, &root, &ctx)?;
+    let mut types = std::collections::BTreeMap::new();
+    loop {
+        let next = ctx.helpers.borrow_mut().pop_first();
+        let Some(name) = next else {
+            break;
+        };
+        if types.contains_key(&name) {
+            continue;
+        }
+        // Recursion edges carry a shallow nominal reference. Reconstruct
+        // the same declared carrier for the synthetic binder.
+        let constructors = lower.variants[&name]
+            .iter()
+            .map(|variant| match variant {
+                E::EVariant::Simple(n) | E::EVariant::Record(n, _) | E::EVariant::Param(n, _) => {
+                    n.clone()
+                }
+            })
+            .collect();
+        let carrier = E::Ty::Enum(name.clone(), constructors);
+        let binder = ctx.fresh("member");
+        let node = E::EExpr::Var(carrier.clone(), binder.clone(), None);
+        let Some(local) = domain_predicate(&carrier, &node, &ctx) else {
+            lower.push_error(
+                format!("missing recursive binder domain for `{name}`"),
+                None,
+            );
+            return None;
+        };
+        let closure = for_all(
+            binder,
+            carrier.clone(),
+            support_member(&name, &carrier, node),
+            local,
+        );
+        predicate = binop(E::BinOp::And, predicate, closure);
+        types.insert(name, carrier);
+    }
+    for (name, ty) in types {
+        predicate = E::EExpr::Quant(
+            bool_ty(),
+            E::Quantifier::Exists,
+            support_name(&name),
+            E::Ty::Set(Box::new(ty)),
+            Box::new(predicate),
+            None,
+        );
+    }
+    if let Some(name) = ctx.take_captured_binder() {
+        lower.push_error(
+            crate::messages::refinement_binder_captures_value(&name),
+            None,
+        );
+    }
+    Some(predicate)
+}
+
+pub(super) fn helper_name(name: &str) -> String {
+    format!("$domain_{name}")
+}
+
+fn has_domain(ty: &E::Ty, ctx: &DomainCtx<'_>, visited: &mut HashSet<String>) -> bool {
+    match ty {
+        E::Ty::Refinement(..) => true,
+        E::Ty::Alias(_, inner)
+        | E::Ty::Newtype(_, inner)
+        | E::Ty::Seq(inner)
+        | E::Ty::Set(inner) => has_domain(inner, ctx, visited),
+        E::Ty::Map(key, value) => {
+            (ctx.closed_sets
+                && !matches!(
+                    super::unwrap_alias(&unrefined(key)),
+                    E::Ty::Builtin(E::BuiltinTy::Bool)
+                ))
+                || has_domain(key, ctx, visited)
+                || has_domain(value, ctx, visited)
+        }
+        E::Ty::Tuple(elements) => elements.iter().any(|ty| has_domain(ty, ctx, visited)),
+        E::Ty::Record(_, fields) => fields.iter().any(|(_, ty)| has_domain(ty, ctx, visited)),
+        E::Ty::Enum(name, _) | E::Ty::Named(name) if visited.insert(name.clone()) => {
+            ctx.variants.get(name).is_some_and(|constructors| {
+                constructors.iter().any(|ctor| match ctor {
+                    E::EVariant::Record(_, fields) => {
+                        fields.iter().any(|(_, ty)| has_domain(ty, ctx, visited))
+                    }
+                    E::EVariant::Param(_, fields) => {
+                        fields.iter().any(|ty| has_domain(ty, ctx, visited))
+                    }
+                    E::EVariant::Simple(_) => false,
+                })
+            })
+        }
+        _ => false,
     }
 }
 
@@ -471,6 +717,58 @@ mod tests {
     }
 
     #[test]
+    fn tuple_domain_checks_each_refined_component() {
+        let variants = VariantInfo::new();
+        let tuple = E::Ty::Tuple(vec![int_ty(), byte()]);
+        let predicate =
+            shown(&tuple, "pair", &variants).expect("typed tuple must restrict its byte");
+        assert!(predicate.contains("pair"), "{predicate}");
+        assert!(predicate.contains("255"), "{predicate}");
+    }
+
+    #[test]
+    fn a_quantified_integer_map_has_a_finite_support_condition() {
+        let variants = VariantInfo::new();
+        let ctx = super::super::LowerCtx::new(&variants, Default::default());
+        let map = E::Ty::Map(Box::new(int_ty()), Box::new(int_ty()));
+        let formula = binder_membership("m", &map, &ctx).expect("finite map support");
+        let text = format!("{formula:?}");
+        assert!(
+            text.contains("Exists") && text.contains("All") && text.contains("In("),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn quantified_recursive_domain_guards_the_bound_value() {
+        let list = E::Ty::Enum("List".into(), vec!["Nil".into(), "Cons".into()]);
+        let cases = [
+            E::EVariant::Simple("Nil".into()),
+            E::EVariant::Record(
+                "Cons".into(),
+                vec![("head".into(), byte()), ("tail".into(), list.clone())],
+            ),
+        ];
+        let mut variants = VariantInfo::new();
+        variants.insert("List".into(), &cases);
+        let ctx = super::super::LowerCtx::new(&variants, Default::default());
+        let q = E::EExpr::Quant(
+            bool_ty(),
+            E::Quantifier::All,
+            "xs".into(),
+            list,
+            Box::new(E::EExpr::Lit(bool_ty(), E::Literal::Bool(true), None)),
+            None,
+        );
+        let ir = super::super::lower_expr(&q, &ctx);
+        let rendered = format!("{ir:?}");
+        assert!(
+            rendered.contains("OpImplies") && rendered.contains("Exists"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
     fn a_recursive_enum_terminates_and_keeps_its_direct_payload_domain() {
         let list = E::Ty::Enum("List".into(), vec!["Nil".into(), "Cons".into()]);
         let list_variants = [
@@ -485,6 +783,10 @@ mod tests {
         let predicate = shown(&list, "l", &variants).unwrap();
         assert!(predicate.contains("Match"), "{predicate}");
         assert_eq!(predicate.matches("Match").count(), 1, "{predicate}");
+        assert!(
+            predicate.contains("Call("),
+            "recursive field must have a domain obligation: {predicate}"
+        );
     }
 
     fn assign(name: &str, value: i64) -> E::EExpr {

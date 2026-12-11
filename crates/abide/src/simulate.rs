@@ -2097,6 +2097,10 @@ impl<'a> Runtime<'a> {
                     )
                 })
             }
+            WitnessValue::Tuple(values) => crate::ir::types::tuple_field_index(field)
+                .and_then(|i| values.get(i))
+                .cloned()
+                .ok_or_else(|| format!("unknown tuple component `{field}`")),
             WitnessValue::Record(fields) => fields
                 .get(field)
                 .cloned()

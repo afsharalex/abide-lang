@@ -136,11 +136,11 @@ fn try_encode_slot_field_expr(
     field: &str,
     step: usize,
 ) -> Result<SmtValue, String> {
-    if let Some(ty @ IRType::Record { .. }) = expr_type(recv) {
+    if let Some(ty @ (IRType::Record { .. } | IRType::Tuple { .. })) = expr_type(recv) {
         let flattened_system_field = matches!(recv, IRExpr::Var { name, .. } if !ctx.params.contains_key(name) && ctx.pool.is_system_struct_field(ctx.system_name, name));
         if !flattened_system_field {
             let value = try_encode_slot_expr(ctx, recv, step)?;
-            return smt::record_field(&value, ty, field);
+            return smt::product_field(&value, ty, field);
         }
     }
     if let IRExpr::Var { name, .. } = recv {

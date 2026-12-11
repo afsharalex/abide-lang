@@ -801,11 +801,11 @@ pub(super) fn encode_pure_expr_inner(
         IRExpr::Prime { .. } => Err("prime (next-state) not allowed in fn contracts".to_owned()),
         IRExpr::Field { expr: receiver, field, .. } => {
             let ty = expr_type(receiver).ok_or_else(|| "record receiver has no resolved type".to_owned())?;
-            if !matches!(ty, IRType::Record { .. }) {
+            if !matches!(ty, IRType::Record { .. } | IRType::Tuple { .. }) {
                 return Err("entity field access not allowed in fn contracts".to_owned());
             }
             let value = encode_pure_expr_inner(receiver, env, vctx, defs, precheck)?;
-            smt::record_field(&value, ty, field)
+            smt::product_field(&value, ty, field)
         }
         IRExpr::Lam { .. } => {
             encode_lambda(expr, env, vctx, defs, precheck)

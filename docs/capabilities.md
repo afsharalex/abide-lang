@@ -128,7 +128,7 @@ collection operations over string elements. Model text whose content matters
 as a `Seq<int>` of code units.
 
 A refinement restricts every value of its type wherever the type occurs:
-directly, as a record field, as an enum payload, or as the element, key or
+directly, as a tuple component, a record field, an enum payload, or the element, key or
 value type of a sequence, set or map. In function verification the full
 declared domain of each parameter is a precondition (assumed in the body,
 proved at every call site), the declared result domain is an obligation of
@@ -139,11 +139,21 @@ its declared domain under the conditions reaching the construction. A caller
 relies on a result domain only through the callee's checked postcondition.
 [Refinement domain controls](../crates/abide/tests/refinement_domains.rs)
 cover boundary values, empty collections, guarded construction and too-tight
-claims on Z3 and CVC5. Limits: a domain nested in a tuple or behind a
-recursive occurrence of an enum is not expanded; system routes do not yet
-treat a transition that leaves an entity field's declared domain as an
-obligation, and a command or action parameter whose domain is quantified
-(a refined collection element) reports an unsupported encoding there.
+claims on Z3 and CVC5. For a recursive list of bytes, every head is in
+range, including a head reached through several tails. The compiler emits
+a structurally decreasing membership check. A recursive traversal can use
+the declared range in its own proof. A quantifier over the list ranges over
+values satisfying the refinement throughout their subtrees. Diagnostic work
+limits can leave a candidate input unconfirmed. Mutual recursion across
+different refined enum types can reach an unsupported termination obligation.
+For quantified integer-keyed maps, finite support means that every present
+key lies between two integer bounds. These bounds belong to the quantified
+map and impose no global limit on keys or map size. Quantified map
+obligations can yield an inconclusive solver result.
+
+System routes still have separate limits. A transition that leaves an entity
+field's declared domain has no corresponding obligation yet. A command or
+action parameter with a quantified domain can report an unsupported encoding.
 
 `int` uses exact mathematical integers in the tested parser, simulator, function
 VCs, scene encoders and specialized IC3 paths. [Integer regressions](../crates/abide/tests/exact_integers.rs)

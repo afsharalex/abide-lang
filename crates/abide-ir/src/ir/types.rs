@@ -151,6 +151,11 @@ impl IRVariant {
     }
 }
 
+/// Positional field used for a tuple component in lowered expressions.
+pub fn tuple_field_index(field: &str) -> Option<usize> {
+    field.strip_prefix('_')?.parse().ok()
+}
+
 impl IRType {
     /// For Enum types, return variant names as strings (convenience accessor).
     pub fn enum_variant_names(&self) -> Vec<&str> {

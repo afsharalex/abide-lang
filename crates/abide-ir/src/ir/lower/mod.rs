@@ -200,6 +200,34 @@ fn lower_with_mode(er: &E::ElabResult, mode: CompileMode) -> (IRProgram, LowerDi
         scenes: er.scenes.iter().map(|s| lower_scene(s, a, &ctx)).collect(),
     };
 
+    // Recursive domain predicates are ordinary structurally decreasing
+    // definitions. They are emitted only when a source boundary uses one.
+    let mut generated = std::collections::HashSet::new();
+    loop {
+        let next = ctx.domain_helpers.borrow_mut().pop_first();
+        let Some(name) = next else {
+            break;
+        };
+        if !generated.insert(name.clone()) {
+            continue;
+        }
+        if let Some(decl) = er.types.iter().find(|declaration| declaration.name == name) {
+            if let Some(helper) = lower_domain_helper(decl, &ctx) {
+                program.functions.push(helper);
+            } else {
+                ctx.push_error(
+                    format!("missing recursive refinement definition for `{name}`"),
+                    decl.span,
+                );
+            }
+        } else {
+            ctx.push_error(
+                format!("missing recursive type declaration for `{name}`"),
+                None,
+            );
+        }
+    }
+
     for scene in &mut program.scenes {
         inline_scene_queries(scene, &program.systems);
     }
@@ -356,6 +384,7 @@ pub struct LowerCtx<'a> {
     /// Parameters keep their refinement types (execution typing).
     refined_params: bool,
     pub variants: &'a VariantInfo<'a>,
+    domain_helpers: std::cell::RefCell<std::collections::BTreeSet<String>>,
     active_enums: std::cell::RefCell<std::collections::HashSet<String>>,
     /// Names of newtype declarations. Used to detect newtype constructor
     /// calls during lowering and make them transparent (identity).
@@ -375,6 +404,7 @@ impl<'a> LowerCtx<'a> {
             refined_params: false,
             variants,
             active_enums: Default::default(),
+            domain_helpers: Default::default(),
             newtypes,
             command_returns: CommandReturns::new(),
             diagnostics: std::cell::RefCell::new(DiagnosticSink::new()),
@@ -651,6 +681,9 @@ fn lower_fn(ef: &E::EFn, ctx: &LowerCtx<'_>) -> IRFunction {
                     span: ef.span,
                 }
             });
+    ctx.domain_helpers
+        .borrow_mut()
+        .extend(domains.take_helpers());
     if let Some(binder) = domains.take_captured_binder() {
         ctx.push_error(
             crate::messages::refinement_binder_captures_value(&binder),
@@ -674,6 +707,46 @@ fn lower_fn(ef: &E::EFn, ctx: &LowerCtx<'_>) -> IRFunction {
         span: ef.span,
         file: ef.file.clone(),
     }
+}
+
+fn lower_domain_helper(declaration: &E::EType, ctx: &LowerCtx<'_>) -> Option<IRFunction> {
+    let parameter = "$domain_value".to_owned();
+    let value = E::EExpr::Var(declaration.ty.clone(), parameter.clone(), declaration.span);
+    let domains = domains::DomainCtx::new(ctx.variants);
+    let membership = domains::domain_predicate(&declaration.ty, &value, &domains)?;
+    ctx.domain_helpers
+        .borrow_mut()
+        .extend(domains.take_helpers());
+    if let Some(binder) = domains.take_captured_binder() {
+        ctx.push_error(
+            crate::messages::refinement_binder_captures_value(&binder),
+            declaration.span,
+        );
+    }
+    let carrier = lower_ty(&declaration.ty, ctx);
+    Some(IRFunction {
+        name: domains::helper_name(&declaration.name),
+        ty: IRType::Fn {
+            param: Box::new(carrier.clone()),
+            result: Box::new(IRType::Bool),
+        },
+        body: IRExpr::Lam {
+            param: parameter,
+            param_type: carrier,
+            body: Box::new(lower_expr(&membership, ctx)),
+            span: declaration.span,
+        },
+        requires: vec![],
+        ensures: vec![],
+        decreases: Some(IRDecreases {
+            measures: vec![lower_expr(&value, ctx)],
+            star: false,
+        }),
+        is_atomic_computation: false,
+        prop_target: None,
+        span: declaration.span,
+        file: None,
+    })
 }
 
 /// Lower a pred to an `IRFunction`. `pred p(x: T) = body` becomes a curried
@@ -911,6 +984,9 @@ fn extract_param_refinements(params: &[(String, E::Ty)], ctx: &LowerCtx<'_>) -> 
             domains::domain_predicate(ty, &value, &domains)
         })
         .collect();
+    ctx.domain_helpers
+        .borrow_mut()
+        .extend(domains.take_helpers());
     if let Some(binder) = domains.take_captured_binder() {
         ctx.push_error(
             crate::messages::refinement_binder_captures_value(&binder),

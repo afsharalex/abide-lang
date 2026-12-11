@@ -865,7 +865,13 @@ pub fn seq_sort(element_ty: &IRType) -> Result<Sort, String> {
 
 pub fn tuple_sort(elements: &[IRType]) -> Result<Rc<DatatypeSort>, String> {
     let family = AB::family();
-    let key = format!("{elements:?}");
+    // A refinement constrains values of its carrier. It cannot change
+    // the product sort when a raw tuple is checked at a typed boundary.
+    let sorts = elements
+        .iter()
+        .map(ir_type_to_sort)
+        .collect::<Result<Vec<_>, _>>()?;
+    let key = format!("{:?}", sorts.iter().map(sort_name).collect::<Vec<_>>());
     TUPLE_SORT_CACHE.with(|cache| {
         if let Some(found) = cache.borrow().get(&(family, key.clone())) {
             return Ok(Rc::clone(found));
@@ -875,10 +881,10 @@ pub fn tuple_sort(elements: &[IRType]) -> Result<Rc<DatatypeSort>, String> {
         let field_names = (0..elements.len())
             .map(|idx| format!("field{idx}"))
             .collect::<Vec<_>>();
-        let field_accessors = elements
-            .iter()
-            .map(|ty| Ok(datatype_accessor_sort(ir_type_to_sort(ty)?)))
-            .collect::<Result<Vec<_>, String>>()?;
+        let field_accessors = sorts
+            .into_iter()
+            .map(datatype_accessor_sort)
+            .collect::<Vec<_>>();
         let field_refs = field_names
             .iter()
             .zip(field_accessors)
@@ -1035,6 +1041,18 @@ pub fn product_value(ty: &IRType, elements: Vec<SmtValue>) -> Result<SmtValue, S
         }
         _ => Err(format!("product literal with non-product type: {ty:?}")),
     }
+}
+
+pub fn product_field(value: &SmtValue, ty: &IRType, field: &str) -> Result<SmtValue, String> {
+    if let IRType::Tuple { elements } = ty {
+        let index = crate::ir::types::tuple_field_index(field)
+            .filter(|index| *index < elements.len())
+            .ok_or_else(|| format!("unknown tuple component `{field}`"))?;
+        let sort = tuple_sort(elements)?;
+        let component = func_decl_apply(&sort.variants[0].accessors[index], &[&value.to_dynamic()]);
+        return Ok(dynamic_to_typed_value(component, &elements[index]));
+    }
+    record_field(value, ty, field)
 }
 
 pub fn record_field(value: &SmtValue, ty: &IRType, field: &str) -> Result<SmtValue, String> {
@@ -2161,6 +2179,20 @@ fn dynamic_binop(op: IRBinOp, lhs: &SmtValue, rhs: &SmtValue) -> Option<BinopRes
         (other, SmtValue::Dynamic(d)) => (d, other, false),
         _ => return None,
     };
+    if matches!(other, SmtValue::Tuple { .. }) && matches!(op, IRBinOp::OpEq | IRBinOp::OpNEq) {
+        let term = other.to_dynamic();
+        if dynamic_sort(dynamic) != dynamic_sort(&term) {
+            return Some(Err(
+                "tuple equality requires matching component sorts".to_owned()
+            ));
+        }
+        let equal = dynamic_eq(dynamic, &term);
+        return Some(Ok(SmtValue::Bool(if op == IRBinOp::OpEq {
+            equal
+        } else {
+            bool_not(&equal)
+        })));
+    }
     if let SmtValue::Dynamic(d2) = other {
         if let Some(i) = backend!(dynamic_as_int, dynamic) {
             return Some(if dynamic_on_left {

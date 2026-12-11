@@ -547,3 +547,151 @@ fn same(m: Map<int,int>): bool ensures result { m == m }";
         );
     }
 }
+
+#[test]
+fn tuple_component_refinements_apply_to_inputs_locals_and_results() {
+    let body = "type Pair = (Byte,int);
+fn invalid(): int ensures result == 1 { var p: Pair = (256,3); 1 }
+fn valid(): int ensures result == 1 { var p: Pair = (255,3); 1 }
+fn bad_result(): Pair ensures true { (256,3) }
+fn good_result(): Pair ensures true { (255,3) }
+fn excludes(p: Pair): bool ensures result { not (p == (256,3)) }
+fn endpoint(p: Pair): bool ensures result { not (p == (255,3)) }
+fn bad_store(): bool ensures result { var p: Pair = (0,1); p = (256,3); true }
+fn nested(): bool ensures result { var ps: Seq<Pair> = Seq((256,3)); true }";
+    expect(
+        body,
+        &["valid", "good_result", "excludes"],
+        &["invalid", "bad_store", "bad_result", "nested", "endpoint"],
+    );
+}
+
+#[test]
+fn checked_recursive_entry_predicates_constrain_reported_inputs() {
+    let body = r"enum Bytes = Nil | Cons { head: int, tail: Bytes };
+fn valid(xs: Bytes): bool decreases xs {
+  match xs { Nil => true Cons { head: h, tail: t } => 0 <= h and h <= 255 and valid(t) }
+}
+fn second(xs: Bytes): int requires valid(xs) ensures 0 <= result and result <= 255 {
+  match xs { Nil => 0 Cons { head: _, tail: t } => match t { Nil => 0 Cons { head: b, tail: _ } => b } }
+}
+fn too_small(xs: Bytes): int requires valid(xs) ensures result < 255 {
+  match xs { Nil => 0 Cons { head: _, tail: t } => match t { Nil => 0 Cons { head: b, tail: _ } => b } }
+}
+";
+    expect(body, &["valid", "second"], &["too_small"]);
+    for solver in ["z3", "cvc5"] {
+        let actual = report(body, solver);
+        let row = actual["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "too_small")
+            .unwrap();
+        assert_eq!(row["kind"], "fn_contract_failed", "{actual}");
+        let xs = row["counterexample"][0][1].as_str().expect("concrete xs");
+        assert!(
+            xs.contains("tail: @Bytes::Cons { head: 255,") && xs.contains("@Bytes::Nil"),
+            "{solver}: {xs}"
+        );
+    }
+}
+
+#[test]
+fn recursive_byte_fields_keep_their_domain_at_every_depth() {
+    let body = r"enum Bytes = Nil | Cons { head: Byte, tail: Bytes };
+fn second(xs: Bytes): int ensures result >= 0 and result <= 255 {
+  match xs { Nil => 0
+    Cons { head: _, tail: t } => match t { Nil => 0 Cons { head: b, tail: _ } => b }
+  }
+}
+fn too_small(xs: Bytes): int ensures result < 255 {
+  match xs { Nil => 0
+    Cons { head: _, tail: t } => match t { Nil => 0 Cons { head: b, tail: _ } => b }
+  }
+}
+";
+    expect(body, &["$domain_Bytes", "second"], &["too_small"]);
+    for solver in ["z3", "cvc5"] {
+        let actual = report(body, solver);
+        let row = actual["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "too_small")
+            .unwrap();
+        assert_eq!(row["kind"], "fn_contract_failed", "{actual}");
+        let xs = row["counterexample"][0][1].as_str().expect("concrete xs");
+        assert!(
+            xs.contains("tail: @Bytes::Cons { head: 255,") && xs.contains("@Bytes::Nil"),
+            "{solver}: {xs}"
+        );
+    }
+}
+
+#[test]
+fn recursive_byte_traversal_proves_the_declared_range() {
+    let body = r"enum Bytes = Nil | Cons { head: Byte, tail: Bytes };
+fn every_byte(xs: Bytes): bool decreases xs ensures result {
+  match xs { Nil => true Cons { head: h, tail: t } => h >= 0 and h <= 255 and every_byte(t) }
+}
+fn too_strict(xs: Bytes): bool decreases xs ensures result {
+  match xs { Nil => true Cons { head: h, tail: t } => h >= 0 and h < 255 and too_strict(t) }
+}
+fn illegal(): Bytes ensures true {
+  @Cons {head: 1, tail: @Cons {head: 256, tail: @Nil}}
+}
+fn legal(): Bytes ensures true {
+  @Cons {head: 1, tail: @Cons {head: 255, tail: @Nil}}
+}
+";
+    expect(
+        body,
+        &["$domain_Bytes", "every_byte", "legal"],
+        &["too_strict", "illegal"],
+    );
+}
+
+#[test]
+fn quantified_recursive_byte_domains_exclude_negative_descendants() {
+    let body = "enum Bytes = Nil | Cons {head: Byte, tail: Bytes};
+fn every(): bool ensures result {
+ all xs: Bytes | match xs { Nil => true Cons {head: _,tail: t} => match t { Nil => true Cons {head:b,tail:_} => b >= 0 } }
+}
+fn none_bad(): bool ensures not result {
+ exists xs: Bytes | match xs { Nil => false Cons {head: _,tail: t} => match t { Nil => false Cons {head:b,tail:_} => b < 0 } }
+}";
+    expect(body, &["every", "none_bad"], &[]);
+}
+
+#[test]
+fn quantified_maps_range_over_finite_support() {
+    let body = r"fn impossible(): bool ensures result {
+  exists m: Map<int,int> | all k: int | k in m
+}
+fn all_finite(): bool ensures result {
+  all m: Map<int,int> | not (all k: int | k in m)
+}
+fn has_singleton(): bool ensures result { exists m: Map<int,int> | 0 in m }
+fn booleans(): bool ensures result { exists m: Map<bool,int> | true in m and false in m }
+fn excluded(): bool requires false ensures result { exists m: Map<int,int> | all k: int | k in m }
+fn no_total(): bool ensures not result { exists m: Map<int,int> | all k: int | k in m }";
+    for solver in ["z3", "cvc5"] {
+        let actual = report(body, solver);
+        let rows = actual["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 6, "{actual}");
+        for row in rows {
+            let name = row["name"].as_str().unwrap().trim_start_matches("fn_");
+            let kind = row["kind"].as_str().unwrap();
+            let expected = if name == "impossible" {
+                "fn_contract_failed"
+            } else {
+                "fn_contract_proved"
+            };
+            if solver == "cvc5" && kind == "unprovable" {
+                continue; // Quantified integer arrays can be inconclusive.
+            }
+            assert_eq!(kind, expected, "{solver}: {actual}");
+        }
+    }
+}

@@ -6439,6 +6439,9 @@ fn explicit_expr_type(expr: &IRExpr) -> Option<&IRType> {
 
 fn product_type_has_field(ty: &IRType, field: &str) -> bool {
     match ty {
+        IRType::Tuple { elements } => {
+            crate::ir::types::tuple_field_index(field).is_some_and(|i| i < elements.len())
+        }
         IRType::Record { fields, .. } => fields.iter().any(|item| item.name == field),
         IRType::Enum { variants, .. } => variants
             .iter()
@@ -7417,6 +7420,10 @@ fn eval_expr_with_store_ranges(
                 }
             }
             match eval_expr_with_store_ranges(ctx, expr)? {
+                ExplicitValue::Tuple(values) => crate::ir::types::tuple_field_index(field)
+                    .and_then(|i| values.get(i))
+                    .cloned()
+                    .ok_or_else(|| format!("unknown tuple component `{field}`")),
                 ExplicitValue::Record(fields) => fields
                     .get(field)
                     .cloned()
@@ -8991,6 +8998,10 @@ fn eval_static_finite_expr_with_locals(
             .ok_or_else(|| format!("unknown explicit-state static finite local `{name}`")),
         IRExpr::Field { expr, field, .. } => {
             match eval_static_finite_expr_with_locals(expr, value_locals, None)? {
+                ExplicitValue::Tuple(values) => crate::ir::types::tuple_field_index(field)
+                    .and_then(|i| values.get(i))
+                    .cloned()
+                    .ok_or_else(|| format!("unknown tuple component `{field}`")),
                 ExplicitValue::Record(fields) => fields
                     .get(field)
                     .cloned()
