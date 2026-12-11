@@ -790,3 +790,71 @@ verify reachable_dead_branch [depth: 2] {
         assert_eq!(row["step"], 1, "{solver}: {row}");
     }
 }
+
+#[test]
+fn temporal_record_predicates_resolve_calls_in_conditional_helpers() {
+    check_verdicts(
+        include_str!("fixtures/nested_record_predicate.ab"),
+        &[("safe", "checked"), ("stuck", "counterexample")],
+    );
+}
+
+#[test]
+fn record_scheduler_safety_covers_all_six_claims_at_depth_twelve() {
+    let source = include_str!("fixtures/scheduler_record_safety.ab");
+    check_verdicts(
+        source,
+        &[("preferred", "fn_contract_proved"), ("safety", "checked")],
+    );
+    let broken = source.replace(
+        "owner1 := if candidate(s,core) == 0 { core }",
+        "owner1 := if candidate(s,core) == 0 { core + 1 }",
+    );
+    assert_ne!(broken, source);
+    check_verdicts(
+        &broken,
+        &[
+            ("preferred", "fn_contract_proved"),
+            ("safety", "counterexample"),
+        ],
+    );
+}
+
+#[test]
+fn persistent_entity_responses_remember_the_receiver_after_the_trigger_clears() {
+    let source = r"
+enum Phase = Idle | Started;
+enum Light = Off | On;
+entity Job {
+  phase:Phase = @Idle; lamp:Light = @Off;
+  action start() = { phase' = @Started; lamp' = @On; }
+  action finish() when phase == @Started = { phase' = @Idle; lamp' = @Off; }
+}
+system Jobs(js:Store<Job>) {
+ command start() = {choose j:Job where true { j.start(); }}
+ command finish() = {choose j:Job where true { j.finish(); }}
+}
+verify persistent [depth:2] {
+ assume {store js:Job[2]; let sys=Jobs{js:js};}
+ assert always all j:Job | j.phase == @Started implies always (j.lamp == @On);
+}";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        let row = &report["results"][0];
+        assert_eq!(row["kind"], "counterexample", "{report}");
+        assert_eq!(row["replay"]["property_violated"], true, "{row}");
+        assert_eq!(row["replay"]["steps"], 2, "{row}");
+    }
+    check_verdicts(
+        &source.replace("depth:2", "depth:1"),
+        &[("persistent", "checked")],
+    );
+    check_verdicts(
+        &source.replace("phase' = @Idle; lamp' = @Off;", "phase' = @Idle;"),
+        &[("persistent", "checked")],
+    );
+    check_verdicts(
+        &source.replace("phase' = @Started; lamp' = @On;", "phase' = @Started;"),
+        &[("persistent", "counterexample")],
+    );
+}

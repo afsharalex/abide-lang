@@ -1011,6 +1011,15 @@ observes state, not invocations: `eventually done` can hold while the
 invocation that wrote `done` never returns, so it is no evidence of return.
 Use `assert returns X;` to check each admitted invocation of `X` at its own return boundary.
 
+For finite record-valued systems, safety assertions can call declared state
+helpers inside conditionals. Explicit search handles universally quantified
+integer implications with a literal interval of up to 256 values. For an
+entity assertion of the form `trigger implies always response`, where both
+tests compare a field with a fieldless enum constructor, the search remembers
+each receiver whose trigger held. Replay follows the same history. The record
+scheduler regression checks all six assertions at its declared depth of 12,
+including terminal-state persistence and core ownership.
+
 ## VM guarantee coverage
 
 The [owned VM corpus](../crates/abide/tests/fixtures/vm/README.md) pins the source,

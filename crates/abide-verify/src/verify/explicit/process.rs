@@ -2552,6 +2552,7 @@ fn process_model_with_store_capacities<'a>(
         steps: vec![],
         step_indices: HashMap::new(),
         safety_properties: vec![],
+        persistent_responses: vec![],
         liveness_monitors: vec![],
         extern_assume_exprs: vec![],
         initial_constraints: vec![],

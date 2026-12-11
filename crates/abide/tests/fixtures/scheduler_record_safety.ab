@@ -1,0 +1,106 @@
+enum Phase = Ready | Running | Done;
+enum Mode = Idle | Chosen | Executing;
+
+// Fixed topology matching the TLC instance. Explicit control locations are a
+// current-language workaround, not an implementation of proposed methods.
+struct State {
+  j1: Phase, j2: Phase, j3: Phase,
+  owner1: int, owner2: int, owner3: int,
+  pc1: Mode, pc2: Mode, candidate1: int, candidate2: int
+}
+
+// A proved, reusable scalar algorithm genuinely called by the system model.
+// -1 is absent; earlier candidate wins ties. This is NOT the arbitrary queue scan.
+fn preferred(a: int, pa: int, b: int, pb: int): int
+  requires a >= -1 and b >= -1
+  ensures result == (if a == -1 { b } else { if b == -1 or pa >= pb { a } else { b } })
+  ensures result == a or result == b
+  ensures a >= 0 and b >= 0 and pa >= pb implies result == a
+  ensures a >= 0 and b >= 0 and pb > pa implies result == b
+{ if a == -1 { b } else { if b == -1 or pa >= pb { a } else { b } } }
+
+fn phase(s: State, task: int): Phase { if task == 0 { s.j1 } else { if task == 1 { s.j2 } else { s.j3 } } }
+fn owner(s: State, task: int): int { if task == 0 { s.owner1 } else { if task == 1 { s.owner2 } else { s.owner3 } } }
+fn mode(s: State, core: int): Mode { if core == 0 { s.pc1 } else { s.pc2 } }
+fn candidate(s: State, core: int): int { if core == 0 { s.candidate1 } else { s.candidate2 } }
+fn pick(s: State, core: int): int {
+  preferred(
+    preferred(if s.j1 == @Ready { 0 } else { -1 }, 1,
+              if s.j2 == @Ready { 1 } else { -1 }, 2),
+    if s.j2 == @Ready { 2 } else { 1 },
+    if core == 1 and s.j3 == @Ready and s.j1 == @Done and s.j2 == @Done { 2 } else { -1 }, 0)
+}
+fn chosen(s: State, core: int): State {
+  if core == 0 { s[pc1 := @Chosen][candidate1 := pick(s, core)] }
+  else { s[pc2 := @Chosen][candidate2 := pick(s, core)] }
+}
+fn claimed(s: State, core: int): State {
+  s[j1 := if candidate(s,core) == 0 { @Running } else { s.j1 }]
+   [j2 := if candidate(s,core) == 1 { @Running } else { s.j2 }]
+   [j3 := if candidate(s,core) == 2 { @Running } else { s.j3 }]
+   [owner1 := if candidate(s,core) == 0 { core } else { s.owner1 }]
+   [owner2 := if candidate(s,core) == 1 { core } else { s.owner2 }]
+   [owner3 := if candidate(s,core) == 2 { core } else { s.owner3 }]
+   [pc1 := if core == 0 { @Executing } else { s.pc1 }]
+   [pc2 := if core == 1 { @Executing } else { s.pc2 }]
+}
+fn retried(s: State, core: int): State {
+  if core == 0 { s[pc1 := @Idle][candidate1 := -1] }
+  else { s[pc2 := @Idle][candidate2 := -1] }
+}
+fn finished(s: State, core: int): State {
+  retried(
+    s[j1 := if candidate(s,core) == 0 { @Done } else { s.j1 }]
+     [j2 := if candidate(s,core) == 1 { @Done } else { s.j2 }]
+     [j3 := if candidate(s,core) == 2 { @Done } else { s.j3 }]
+     [owner1 := if candidate(s,core) == 0 { -1 } else { s.owner1 }]
+     [owner2 := if candidate(s,core) == 1 { -1 } else { s.owner2 }]
+     [owner3 := if candidate(s,core) == 2 { -1 } else { s.owner3 }], core)
+}
+pred all_done(s: State) = s.j1 == @Done and s.j2 == @Done and s.j3 == @Done;
+pred valid(s: State) =
+  s.candidate1 >= -1 and s.candidate1 < 3 and s.candidate2 >= -1 and s.candidate2 < 3
+  and (s.pc1 == @Idle) == (s.candidate1 == -1)
+  and (s.pc2 == @Idle) == (s.candidate2 == -1)
+  and s.owner1 >= -1 and s.owner1 <= 1 and s.owner2 >= -1 and s.owner2 <= 1 and s.owner3 >= -1 and s.owner3 <= 1;
+pred exclusive(s: State) = not (s.pc1 == @Executing and s.pc2 == @Executing and s.candidate1 == s.candidate2);
+pred ownership(s: State) =
+  (all c: int | c >= 0 and c < 2 implies
+    (mode(s,c) == @Executing implies phase(s,candidate(s,c)) == @Running and owner(s,candidate(s,c)) == c))
+  and (all t: int | t >= 0 and t < 3 implies
+    ((phase(s,t) == @Running) == (owner(s,t) >= 0)
+     and (owner(s,t) >= 0 implies mode(s,owner(s,t)) == @Executing and candidate(s,owner(s,t)) == t)));
+
+entity World {
+  state: State = State { j1: @Ready, j2: @Ready, j3: @Ready,
+    owner1: -1, owner2: -1, owner3: -1, pc1: @Idle, pc2: @Idle, candidate1: -1, candidate2: -1 };
+  action choose1() when state.pc1 == @Idle and pick(state,0) >= 0 = { state' = chosen(state,0); }
+  action choose2() when state.pc2 == @Idle and pick(state,1) >= 0 = { state' = chosen(state,1); }
+  action commit1() when state.pc1 == @Chosen and phase(state,state.candidate1) == @Ready and owner(state,state.candidate1) == -1 = { state' = claimed(state,0); }
+  action commit2() when state.pc2 == @Chosen and phase(state,state.candidate2) == @Ready and owner(state,state.candidate2) == -1 = { state' = claimed(state,1); }
+  action retry1() when state.pc1 == @Chosen and phase(state,state.candidate1) != @Ready = { state' = retried(state,0); }
+  action retry2() when state.pc2 == @Chosen and phase(state,state.candidate2) != @Ready = { state' = retried(state,1); }
+  action finish1() when state.pc1 == @Executing = { state' = finished(state,0); }
+  action finish2() when state.pc2 == @Executing = { state' = finished(state,1); }
+}
+system Scheduler(worlds: Store<World>) {
+  command choose1() = { choose w: World where true { w.choose1(); } }
+  command choose2() = { choose w: World where true { w.choose2(); } }
+  command commit1() = { choose w: World where true { w.commit1(); } }
+  command commit2() = { choose w: World where true { w.commit2(); } }
+  command retry1() = { choose w: World where true { w.retry1(); } }
+  command retry2() = { choose w: World where true { w.retry2(); } }
+  command finish1() = { choose w: World where true { w.finish1(); } }
+  command finish2() = { choose w: World where true { w.finish2(); } }
+}
+
+
+verify safety [depth: 12] {
+  assume { store worlds: World[1]; let scheduler = Scheduler { worlds: worlds }; }
+  assert always all w: World | valid(w.state) and exclusive(w.state) and ownership(w.state);
+  assert always all w: World | w.state.j3 != @Ready implies w.state.j1 == @Done and w.state.j2 == @Done;
+  assert always all w: World | w.state.j3 == @Running implies w.state.owner3 == 1;
+  assert always all w: World | w.state.j1 == @Done implies always (w.state.j1 == @Done);
+  assert always all w: World | w.state.j2 == @Done implies always (w.state.j2 == @Done);
+  assert always all w: World | w.state.j3 == @Done implies always (w.state.j3 == @Done);
+}

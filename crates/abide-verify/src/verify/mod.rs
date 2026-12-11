@@ -6274,7 +6274,10 @@ fn validate_bmc_asserts(
     safety: &transition::TransitionSafetySpec<'_>,
 ) -> Option<VerificationResult> {
     for (assert_expr, property) in verify_block.asserts.iter().zip(safety.step_properties()) {
-        if let Some(kind) = find_unsupported_scene_expr(&strip_assert_assume(property)) {
+        if let Some(kind) = find_unsupported_transition_expr(
+            &strip_assert_assume(property),
+            &safety.system().vctx.defs,
+        ) {
             return Some(verify_unprovable(
                 verify_block,
                 format!("unsupported expression kind in verify assert: {kind}"),

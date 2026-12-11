@@ -689,3 +689,42 @@ fn bmc_unknown_keeps_the_native_backend_and_actual_reason() {
     }
     solver::set_active_solver_family(original).unwrap();
 }
+
+#[test]
+fn assertion_preflight_resolves_nested_conditional_helper_calls() {
+    let ir = lower_source_file(
+        "record.ab",
+        include_str!("../../../../abide/tests/fixtures/nested_record_predicate.ab"),
+    );
+    let ctx = VerifyContext::from_ir(&ir);
+    let defs = defenv::DefEnv::from_ir(&ir);
+    let verify = &ir.verifies[0];
+    let safety = transition::TransitionSafetySpec::for_verify(&ir, &ctx, verify, &defs).unwrap();
+    let rejected = validate_bmc_asserts(verify, &safety);
+    assert!(rejected.is_none(), "{rejected:?}");
+}
+
+#[test]
+fn explicit_record_scheduler_checks_every_bounded_temporal_assertion() {
+    let ir = lower_source_file(
+        "scheduler.ab",
+        include_str!("../../../../abide/tests/fixtures/scheduler_record_safety.ab"),
+    );
+    let ctx = VerifyContext::from_ir(&ir);
+    let config = VerifyConfig {
+        bounded_only: true,
+        ..short_solver_regression_config()
+    };
+    let result = explicit::try_check_verify_block_explicit(
+        &ir,
+        &ctx,
+        &ctx.defs,
+        &ir.verifies[0],
+        &config,
+        None,
+    );
+    assert!(
+        matches!(result, Some(VerificationResult::Checked { depth: 12, .. })),
+        "{result:?}"
+    );
+}

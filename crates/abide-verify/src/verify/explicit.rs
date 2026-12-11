@@ -4,6 +4,8 @@
 
 pub mod process;
 
+mod persistent;
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::time::Instant;
@@ -153,6 +155,7 @@ enum MonitorStatus {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct ExplicitProductState {
+    armed: Vec<bool>,
     state: ExplicitState,
     monitors: Vec<MonitorStatus>,
 }
@@ -312,6 +315,7 @@ struct ExplicitModel<'a> {
     steps: Vec<ExplicitStepRef<'a>>,
     step_indices: HashMap<(String, String), usize>,
     safety_properties: Vec<IRExpr>,
+    persistent_responses: Vec<persistent::PersistentResponse>,
     liveness_monitors: Vec<ExplicitLivenessMonitor>,
     extern_assume_exprs: Vec<IRExpr>,
     initial_constraints: Vec<IRExpr>,
@@ -740,7 +744,7 @@ impl<'a> ExplicitModel<'a> {
             }
         }
 
-        let (safety_properties, liveness_monitors) = if obligation.has_liveness() {
+        let (properties, liveness_monitors) = if obligation.has_liveness() {
             let Some(liveness) = obligation.liveness() else {
                 return Ok(None);
             };
@@ -825,9 +829,20 @@ impl<'a> ExplicitModel<'a> {
             (obligation.safety().step_properties().to_vec(), Vec::new())
         };
 
-        for property in &safety_properties {
+        let mut safety_properties = Vec::new();
+        let mut persistent_responses = Vec::new();
+        for mut property in properties {
+            if let Some(mut responses) =
+                persistent::PersistentResponse::for_property(&property, &entity_specs)
+            {
+                persistent_responses.append(&mut responses);
+                continue;
+            }
+            // Property expansion can leave a declared call in a conditional
+            // branch. Use the checked execution expansion before evaluating it.
+            expand_entity_state_expr(&mut property, &defs)?;
             if !supports_state_expr(
-                property,
+                &property,
                 None,
                 &system_field_indices,
                 &system_field_types,
@@ -837,6 +852,7 @@ impl<'a> ExplicitModel<'a> {
             ) {
                 return Ok(None);
             }
+            safety_properties.push(property);
         }
         let extern_assume_exprs = system.assumptions().extern_assume_exprs().to_vec();
         for expr in &extern_assume_exprs {
@@ -962,6 +978,7 @@ impl<'a> ExplicitModel<'a> {
             steps,
             step_indices,
             safety_properties,
+            persistent_responses,
             liveness_monitors,
             extern_assume_exprs,
             initial_constraints,
@@ -1073,7 +1090,15 @@ impl<'a> ExplicitModel<'a> {
         }
     }
 
-    fn property_holds(&self, state: &ExplicitState) -> Result<bool, String> {
+    fn property_holds(&self, state: &ExplicitState, armed: &mut [bool]) -> Result<bool, String> {
+        if self.persistent_responses.len() != armed.len() {
+            return Err("persistent assertion state has the wrong size".into());
+        }
+        for (response, bit) in self.persistent_responses.iter().zip(armed) {
+            if !response.check(self, state, bit)? {
+                return Ok(false);
+            }
+        }
         for property in &self.safety_properties {
             if !self.eval_bool(state, property)? {
                 return Ok(false);
@@ -2332,7 +2357,8 @@ fn visit_counterexample_witness(
         );
     };
 
-    let mut property_violated = match model.property_holds(&current_state) {
+    let mut armed = vec![false; model.persistent_responses.len()];
+    let mut property_violated = match model.property_holds(&current_state, &mut armed) {
         Ok(holds) => !holds,
         Err(err) => {
             return CounterexampleReplayReport::failed(
@@ -2372,7 +2398,7 @@ fn visit_counterexample_witness(
             );
         };
         current_state = next_state;
-        match model.property_holds(&current_state) {
+        match model.property_holds(&current_state, &mut armed) {
             Ok(holds) => property_violated |= !holds,
             Err(err) => {
                 return CounterexampleReplayReport::failed(
@@ -2652,6 +2678,9 @@ pub(super) fn try_check_verify_block_explicit(
         }
         Err(_) => return None,
     };
+    let requested_temporal_depth =
+        !model.persistent_responses.is_empty() && verify_block.depth.is_some();
+    let limit_depth = limit_depth || requested_temporal_depth;
     let speculative_search = !limit_depth && model.has_potentially_unbounded_state();
     // A work budget, not a semantic bound: only a closed graph can prove the
     // obligation. Growing integer graphs are delegated to symbolic verification.
@@ -2665,7 +2694,11 @@ pub(super) fn try_check_verify_block_explicit(
         .into_iter()
         .map(|state| {
             let monitors = model.initial_monitors(&state);
-            ExplicitProductState { state, monitors }
+            ExplicitProductState {
+                state,
+                monitors,
+                armed: vec![false; model.persistent_responses.len()],
+            }
         })
         .collect::<Vec<_>>();
     let mut parents: Vec<Option<(usize, ExplicitEdge)>> = vec![None; nodes.len()];
@@ -2710,7 +2743,8 @@ pub(super) fn try_check_verify_block_explicit(
         {
             return None;
         }
-        let safe = match model.property_holds(&node.state) {
+        let mut armed = node.armed.clone();
+        let safe = match model.property_holds(&node.state, &mut armed) {
             Ok(value) => value,
             Err(_) => return None,
         };
@@ -2808,6 +2842,7 @@ pub(super) fn try_check_verify_block_explicit(
 
         for (next_state, edge) in all_successors {
             let next_product = ExplicitProductState {
+                armed: armed.clone(),
                 state: next_state,
                 monitors: next_monitors.clone(),
             };
@@ -2850,7 +2885,7 @@ pub(super) fn try_check_verify_block_explicit(
         }
     }
 
-    if config.bounded_only || truncated {
+    if config.bounded_only || truncated || requested_temporal_depth {
         return Some(VerificationResult::Checked {
             name: verify_block.name.clone(),
             depth: bounded_depth,
@@ -3506,7 +3541,7 @@ fn replay_initial_values(
 
 fn int_domain_from_constraint(expr: &IRExpr) -> Result<Option<ExplicitIntDomain>, String> {
     let mut bounds = ExplicitIntBounds::default();
-    collect_int_domain_bounds(expr, &mut bounds)?;
+    collect_int_domain_bounds(expr, &mut bounds, "$")?;
     bounds.into_domain()
 }
 
@@ -3551,7 +3586,11 @@ impl ExplicitIntBounds {
     }
 }
 
-fn collect_int_domain_bounds(expr: &IRExpr, bounds: &mut ExplicitIntBounds) -> Result<(), String> {
+fn collect_int_domain_bounds(
+    expr: &IRExpr,
+    bounds: &mut ExplicitIntBounds,
+    var: &str,
+) -> Result<(), String> {
     match expr {
         IRExpr::Lit {
             value: LitVal::Bool { value: false },
@@ -3567,12 +3606,12 @@ fn collect_int_domain_bounds(expr: &IRExpr, bounds: &mut ExplicitIntBounds) -> R
         IRExpr::BinOp {
             op, left, right, ..
         } if op == "OpAnd" || op == "and" || op == "&&" => {
-            collect_int_domain_bounds(left, bounds)?;
-            collect_int_domain_bounds(right, bounds)
+            collect_int_domain_bounds(left, bounds, var)?;
+            collect_int_domain_bounds(right, bounds, var)
         }
         IRExpr::BinOp {
             op, left, right, ..
-        } => apply_int_domain_comparison(bounds, op, left, right),
+        } => apply_int_domain_comparison(bounds, op, left, right, var),
         _ => Err("unsupported explicit-state unbounded int constraint".to_owned()),
     }
 }
@@ -3582,13 +3621,14 @@ fn apply_int_domain_comparison(
     op: &str,
     left: &IRExpr,
     right: &IRExpr,
+    var: &str,
 ) -> Result<(), String> {
-    if is_placeholder_var(left) {
+    if matches!(left,IRExpr::Var{name,..} if name==var) {
         let Some(value) = int_literal(right) else {
             return Err("unsupported explicit-state unbounded int constraint".to_owned());
         };
         apply_int_domain_bound(bounds, op, value)
-    } else if is_placeholder_var(right) {
+    } else if matches!(right,IRExpr::Var{name,..} if name==var) {
         let Some(value) = int_literal(left) else {
             return Err("unsupported explicit-state unbounded int constraint".to_owned());
         };
@@ -3681,10 +3721,6 @@ fn int_domain_representative(
         }
     }
     Ok(Some(candidate))
-}
-
-fn is_placeholder_var(expr: &IRExpr) -> bool {
-    matches!(expr, IRExpr::Var { name, .. } if name == "$")
 }
 
 fn int_literal(expr: &IRExpr) -> Option<i64> {
@@ -6940,6 +6976,26 @@ fn supports_state_expr(
             )
         }
         IRExpr::Forall {
+            var,
+            domain: IRType::Int,
+            body,
+            ..
+        } if persistent::guarded_integer_forall(var, body).is_some() => {
+            let mut values = value_locals.clone();
+            values.insert(var.clone());
+            let mut slots = slot_locals.clone();
+            slots.remove(var);
+            supports_state_expr(
+                body,
+                current_system,
+                system_fields,
+                system_field_types,
+                entity_specs,
+                &values,
+                &slots,
+            )
+        }
+        IRExpr::Forall {
             var, domain, body, ..
         }
         | IRExpr::Exists {
@@ -8197,6 +8253,20 @@ fn quantifier_bindings_for_body<'a>(
     ),
     String,
 > {
+    if matches!(mode, QuantifierMode::Forall) && matches!(domain, IRType::Int) {
+        if let Some((range, consequent)) = persistent::guarded_integer_forall(var, body) {
+            let mut slots = ctx.slot_locals.clone();
+            slots.remove(var);
+            let bindings = range
+                .map(|i| {
+                    let mut values = ctx.value_locals.clone();
+                    values.insert(var.to_owned(), ExplicitValue::Int(i));
+                    (values, slots.clone())
+                })
+                .collect();
+            return Ok((bindings, consequent));
+        }
+    }
     let IRType::Entity { name: entity_name } = domain else {
         return quantifier_bindings(
             ctx.state,
@@ -9923,6 +9993,7 @@ mod tests {
         assert_eq!(model.strong_fair.len(), 2);
         assert_eq!(initial.len(), 1);
         let mut nodes = vec![ExplicitProductState {
+            armed: vec![],
             state: initial[0].clone(),
             monitors: vec![MonitorStatus::Pending],
         }];
@@ -9935,6 +10006,7 @@ mod tests {
                     Some(target) => target,
                     None => {
                         nodes.push(ExplicitProductState {
+                            armed: vec![],
                             state,
                             monitors: vec![MonitorStatus::Pending],
                         });
@@ -9990,11 +10062,13 @@ verify v { assume { let signal = Signal {}; fair Signal::flip; } assert eventual
             .unwrap()
             .unwrap();
         let first = ExplicitProductState {
+            armed: vec![],
             state: initial[0].clone(),
             monitors: vec![MonitorStatus::Idle],
         };
         let (second_state, edge0) = model.step_successors(&first.state).unwrap().remove(0);
         let second = ExplicitProductState {
+            armed: vec![],
             state: second_state,
             monitors: model
                 .advance_monitors(&first.monitors, &first.state)
@@ -10002,6 +10076,7 @@ verify v { assume { let signal = Signal {}; fair Signal::flip; } assert eventual
         };
         let (third_state, edge1) = model.step_successors(&second.state).unwrap().remove(0);
         let third = ExplicitProductState {
+            armed: vec![],
             state: third_state,
             monitors: model
                 .advance_monitors(&second.monitors, &second.state)
@@ -10995,6 +11070,7 @@ verify safety [depth: 3] {
             }],
             step_indices: HashMap::from([(("Sys".to_owned(), step.name.clone()), 0usize)]),
             safety_properties: vec![],
+            persistent_responses: vec![],
             liveness_monitors: vec![],
             extern_assume_exprs: vec![],
             initial_constraints: vec![],
@@ -11683,6 +11759,7 @@ system Pair {
             steps: vec![],
             step_indices: HashMap::new(),
             safety_properties: vec![],
+            persistent_responses: vec![],
             liveness_monitors: vec![],
             extern_assume_exprs: vec![],
             initial_constraints: vec![],
@@ -11897,6 +11974,7 @@ system Pair {
             steps: vec![],
             step_indices: HashMap::new(),
             safety_properties: vec![],
+            persistent_responses: vec![],
             liveness_monitors: vec![],
             extern_assume_exprs: vec![],
             initial_constraints: vec![],
@@ -11962,6 +12040,7 @@ system Pair {
             steps: vec![],
             step_indices: HashMap::new(),
             safety_properties: vec![],
+            persistent_responses: vec![],
             liveness_monitors: vec![],
             extern_assume_exprs: vec![],
             initial_constraints: vec![],
@@ -12029,6 +12108,7 @@ system Pair {
             steps: vec![],
             step_indices: HashMap::new(),
             safety_properties: vec![],
+            persistent_responses: vec![],
             liveness_monitors: vec![],
             extern_assume_exprs: vec![],
             initial_constraints: vec![],
@@ -12117,6 +12197,7 @@ system Pair {
             steps: vec![],
             step_indices: HashMap::new(),
             safety_properties: vec![],
+            persistent_responses: vec![],
             liveness_monitors: vec![],
             extern_assume_exprs: vec![],
             initial_constraints: vec![],
@@ -12305,6 +12386,7 @@ system Pair {
             steps,
             step_indices,
             safety_properties: vec![],
+            persistent_responses: vec![],
             liveness_monitors: vec![],
             extern_assume_exprs: vec![],
             initial_constraints: vec![],
@@ -12416,6 +12498,7 @@ system Pair {
             steps: vec![],
             step_indices: HashMap::new(),
             safety_properties: vec![],
+            persistent_responses: vec![],
             liveness_monitors: vec![],
             extern_assume_exprs: vec![],
             initial_constraints: vec![],
@@ -12553,6 +12636,7 @@ system Pair {
             steps: vec![],
             step_indices: HashMap::new(),
             safety_properties: vec![],
+            persistent_responses: vec![],
             liveness_monitors: vec![],
             extern_assume_exprs: vec![],
             initial_constraints: vec![],
@@ -12730,6 +12814,7 @@ system Pair {
             steps,
             step_indices,
             safety_properties: vec![],
+            persistent_responses: vec![],
             liveness_monitors: vec![],
             extern_assume_exprs: vec![],
             initial_constraints: vec![],
@@ -13997,6 +14082,7 @@ system Pair {
         model.weak_fair = vec![("Sys".to_owned(), "go".to_owned())];
         model.strong_fair = vec![("Sys".to_owned(), "go".to_owned())];
         let nodes = vec![ExplicitProductState {
+            armed: vec![],
             state,
             monitors: vec![],
         }];

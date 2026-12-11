@@ -1,0 +1,19 @@
+struct State { value:int }
+fn natural(n:int):bool { n >= 0 }
+fn field(s:State, i:int):int { if i == 0 {s.value} else {0} }
+pred valid(s:State) = all i:int | i >= 0 and i < 2 implies natural(field(s,field(s,i)));
+entity Worker {
+  state:State = State { value:0 };
+  action start(n:int) = { state' = State { value:n }; }
+}
+system Scheduler(workers:Store<Worker>) {
+  command start(n:int) when n >= 0 = {choose w:Worker where true { w.start(n); }}
+}
+verify safe [depth:2] {
+  assume {store workers:Worker[1]; let sys = Scheduler{workers:workers};}
+  assert always all w:Worker | valid(w.state);
+}
+verify stuck [depth:2] {
+  assume {store workers:Worker[1]; let sys = Scheduler{workers:workers};}
+  assert always all w:Worker | valid(w.state) and w.state.value == 0;
+}
