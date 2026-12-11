@@ -1357,6 +1357,11 @@ fn find_unsupported_scene_expr_inner(
 ) -> Option<&'static str> {
     let check = |expr: &IRExpr| find_unsupported_scene_expr_inner(expr, defs, expansion_depth);
     if let Some(defs) = defs {
+        if super::defenv::decompose_app_chain_name(expr)
+            .is_some_and(|n| defs.mutual_members.contains_key(&n))
+        {
+            return Some("mutually recursive function expansion in state expression");
+        }
         if let Some(expanded) = defs.expand_app(expr) {
             if expansion_depth >= 64 {
                 return Some(

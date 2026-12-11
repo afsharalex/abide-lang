@@ -36,6 +36,7 @@ pub struct DefEnv {
     /// Original imperative bodies whose contracts were checked in this session.
     /// Instantiation still requires complete exact execution, never a summary.
     checked_computations: std::cell::RefCell<HashSet<String>>,
+    pub(super) mutual_members: std::rc::Rc<HashMap<String, (usize, crate::ir::types::IRFunction)>>,
     pub(super) recursive_functions: std::cell::RefCell<
         HashMap<String, std::rc::Rc<super::recursive::VerifiedRecursiveFunction>>,
     >,
@@ -72,6 +73,7 @@ impl DefEnv {
             defs: HashMap::new(),
             exact_helpers: Default::default(),
             checked_computations: Default::default(),
+            mutual_members: Default::default(),
             recursive_functions: Default::default(),
             checked_summaries: Default::default(),
             entity_derived: HashMap::new(),
@@ -189,6 +191,7 @@ impl DefEnv {
             defs,
             exact_helpers: Default::default(),
             checked_computations: Default::default(),
+            mutual_members: std::rc::Rc::new(super::recursive::mutual_members(program)),
             recursive_functions: Default::default(),
             checked_summaries: Default::default(),
             entity_derived,
@@ -229,6 +232,17 @@ impl DefEnv {
             Some(field_set) => rewrite_self_field_refs(body, receiver, field_set),
             None => body,
         }
+    }
+
+    /// Nullary calls lower to a bare definition reference. For mutual functions
+    /// these need the same checked call edge as a nonempty application.
+    pub(super) fn proof_application(&self, expr: &IRExpr) -> Option<(String, Vec<IRExpr>)> {
+        if let IRExpr::Var { name, .. } = expr {
+            if self.mutual_members.contains_key(name) && self.get(name)?.params.is_empty() {
+                return Some((name.clone(), Vec::new()));
+            }
+        }
+        decompose_app_chain(expr)
     }
 
     /// Look up a definition by name.
@@ -341,6 +355,9 @@ impl DefEnv {
 
     /// Try to expand a `Var` reference. Returns `Some(body)` for nullary defs (props).
     pub fn expand_var(&self, name: &str) -> Option<IRExpr> {
+        if self.mutual_members.contains_key(name) {
+            return None;
+        }
         let entry = self.defs.get(name)?;
         if entry.params.is_empty() {
             Some(self.instantiate_computation(name, self.expansion_body(name, entry)))
@@ -375,6 +392,11 @@ impl DefEnv {
     /// and performs beta-reduction if arity matches.
     pub fn expand_app(&self, expr: &IRExpr) -> Option<IRExpr> {
         let (name, args) = decompose_app_chain(expr)?;
+        // Cyclic bodies have no finite beta expansion. The function proof
+        // encoder handles full applications through checked declarations.
+        if self.mutual_members.contains_key(&name) {
+            return None;
+        }
         let entry = self.defs.get(&name)?;
         if entry.params.len() != args.len() {
             return None; // arity mismatch — not a full application
@@ -445,7 +467,7 @@ impl DefEnv {
     /// Returns `None` if the expression is not a recognized call, or `Some(vec![])`
     /// if the function has no requires clauses.
     pub fn call_preconditions(&self, expr: &IRExpr) -> Option<Vec<IRExpr>> {
-        let (name, args) = decompose_app_chain(expr)?;
+        let (name, args) = self.proof_application(expr)?;
         let entry = self.defs.get(&name)?;
         if entry.params.len() != args.len() {
             return None;

@@ -330,6 +330,15 @@ pub(super) fn encode_pure_expr_inner(
             if let Some(val) = env.get(name) {
                 return Ok(val.clone());
             }
+            if defs.mutual_members.contains_key(name) {
+                let scope = PureEncodingScope { env, vctx, defs, precheck };
+                verify_call_preconditions(expr, scope)?;
+                if let Some(value) = encode_recursive_app(expr, scope)? {
+                    return Ok(value);
+                }
+                return super::recursive::encode_call(expr, scope)?.ok_or_else(||
+                    format!("mutually recursive function '{name}' requires a full checked application"));
+            }
             if let Some(expanded) = defs.expand_var(name) {
                 return encode_pure_expr_inner(&expanded, env, vctx, defs, precheck);
             }
@@ -1230,13 +1239,25 @@ fn encode_recursive_app(
     let Some(self_f) = ctx.self_fn else {
         return Ok(None);
     };
-    let Some((call_name, call_args)) = defenv::decompose_app_chain_public(expr) else {
+    let Some((call_name, call_args)) = scope.defs.proof_application(expr) else {
         return Ok(None);
     };
-    if call_name != self_f.name {
+    let callee = if call_name == self_f.name {
+        self_f
+    } else if let Some((group, member)) = scope.defs.mutual_members.get(&call_name) {
+        if !scope
+            .defs
+            .mutual_members
+            .get(&self_f.name)
+            .is_some_and(|(caller, _)| caller == group)
+        {
+            return Ok(None);
+        }
+        member
+    } else {
         return Ok(None);
-    }
-    super::encode_recursive_self_call(self_f, &call_args, scope)
+    };
+    super::encode_recursive_self_call(callee, &call_args, scope)
         .inspect_err(|_| record_fn_precondition_failure_span(super::expr_span(expr)))
         .map(Some)
 }

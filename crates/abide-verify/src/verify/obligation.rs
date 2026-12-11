@@ -983,8 +983,15 @@ fn collect_function_obligations(
         fn_config.target = None;
     }
     let required = super::recursive::required_function_names(ir, &fn_config);
+    let mutual = super::recursive::mutual_members(ir);
     for func in &ir.functions {
-        if !should_collect_function(func, &required) {
+        let peer = mutual.contains_key(&func.name);
+        if func.prop_target.is_some()
+            || !required.contains(&func.name)
+            || !(peer
+                || function_has_postcondition_obligation(func)
+                || function_has_termination_obligation(func))
+        {
             continue;
         }
         if function_has_postcondition_obligation(func) {
@@ -996,7 +1003,7 @@ fn collect_function_obligations(
                 },
             ));
         }
-        if function_has_termination_obligation(func) {
+        if peer || function_has_termination_obligation(func) {
             out.push(function_obligation(
                 func,
                 "termination",
@@ -1006,13 +1013,6 @@ fn collect_function_obligations(
             ));
         }
     }
-}
-
-fn should_collect_function(func: &IRFunction, required: &HashSet<String>) -> bool {
-    func.prop_target.is_none()
-        && required.contains(&func.name)
-        && (function_has_postcondition_obligation(func)
-            || function_has_termination_obligation(func))
 }
 
 fn function_has_postcondition_obligation(func: &IRFunction) -> bool {

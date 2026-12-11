@@ -155,6 +155,11 @@ of its `decreases` tuple. Descent follows proper constructor subtrees.
 `decreases tree, n` also permits a call on the same tree with a strictly
 smaller nonnegative integer. This measure introduces no ordering operator on
 enum values. Proof of termination is separate from proof of a postcondition.
+Mutually recursive functions each declare a compatible tuple. Every call within
+the group must meet the callee's preconditions and strictly decrease from the
+caller's entry tuple. A secondary integer phase can decrease on a call with
+an unchanged first component. The group publishes its contracts together once
+all its members have been checked.
 
 **STATE-1 — Contract.** Initialization preserves defaults, field constraints,
 explicit activations, store floors/capacities and initial assumptions. Updates

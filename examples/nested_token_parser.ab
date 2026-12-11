@@ -1,0 +1,26 @@
+module NestedTokens;
+// 0 opens a group, 1 closes it, 2 is an atom. -1 denotes malformed input.
+fn parse_item(xs: Seq<int>, i: int): int
+  requires 0 <= i and i < #xs
+  ensures result == -1 or (i < result and result <= #xs)
+  decreases #xs - i, 0
+{
+  if xs[i] == 2 { i + 1 }
+  else { if xs[i] == 0 { parse_group(xs, i + 1) } else { -1 } }
+}
+fn parse_group(xs: Seq<int>, i: int): int
+  requires 0 <= i and i <= #xs
+  ensures result == -1 or (i < result and result <= #xs)
+  decreases #xs - i, 1
+{
+  if i == #xs { -1 }
+  else {
+    if xs[i] == 1 { i + 1 }
+    else {
+      let j = parse_item(xs, i) in
+      if j == -1 { -1 } else { parse_group(xs, j) }
+    }
+  }
+}
+fn nested_group(): int ensures result == 5 { parse_item(Seq(0, 0, 2, 1, 1), 0) }
+fn truncated_group(): int ensures result == -1 { parse_item(Seq(0, 2), 0) }

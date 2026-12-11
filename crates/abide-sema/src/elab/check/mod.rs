@@ -1910,6 +1910,20 @@ fn check_pred_prop_cycles(env: &Env) -> Vec<ElabError> {
         deps.insert(name.clone(), referenced);
     }
 
+    // A recursive function group declares one explicit induction tuple per member.
+    // Keep predicate cycles and incomplete groups on the ordinary diagnostic path.
+    for group in abide_core::dependencies::dependency_groups(&deps) {
+        if group.len() < 2 || !group.iter().all(|name| env.fns.get(name).is_some_and(|f|
+            f.contracts.iter().any(|c| matches!(c, super::types::EContract::Decreases { measures, star: false } if !measures.is_empty()))
+        )) { continue; }
+        let members: HashSet<_> = group.iter().collect();
+        for name in &group {
+            if let Some(edges) = deps.get_mut(name) {
+                edges.retain(|dep| !members.contains(dep));
+            }
+        }
+    }
+
     // DFS cycle detection
     let mut visited = HashSet::new();
     let mut in_stack = HashSet::new();

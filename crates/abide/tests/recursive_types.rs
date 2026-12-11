@@ -534,3 +534,154 @@ fn seven_is_eight(t: Tree): bool ensures result decreases t
         );
     }
 }
+
+#[test]
+fn mutually_recursive_parser_checks_nested_and_truncated_inputs() {
+    let source = include_str!("../../../examples/nested_token_parser.ab");
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        for name in [
+            "parse_item",
+            "parse_group",
+            "nested_group",
+            "truncated_group",
+        ] {
+            assert_eq!(kind_of(&results, name), "fn_contract_proved", "{report}");
+        }
+    }
+}
+
+#[test]
+fn failed_peer_obligations_do_not_publish_contracts_to_selected_callers() {
+    let source = "fn evaluate(n: int): int requires n >= 0 ensures result == 0 decreases n, 1 { dispatch(n) }
+fn dispatch(n: int): int requires n >= 0 ensures result == 0 decreases n, 0
+{ if n == 0 { 0 } else { evaluate(n - 1) } }
+fn client(n: int): int requires n >= 0 ensures result == 0 { evaluate(n) }";
+    for solver in ["z3", "cvc5"] {
+        for (from, to, hint) in [
+            ("{ dispatch(n) }", "{ dispatch(n + 1) }", "decrease"),
+            ("else { evaluate(n - 1)", "else { evaluate(n)", "decrease"),
+            (
+                "requires n >= 0 ensures result == 0 decreases n, 0",
+                "requires n > 0 ensures result == 0 decreases n, 0",
+                "precondition",
+            ),
+            ("decreases n, 0", "decreases n", "incompatible"),
+            ("if n == 0 { 0 }", "if n == 0 { 1 }", ""),
+            ("if n == 0 { 0 }", "if n == 0 { sorry }", ""),
+        ] {
+            let candidate = source.replace(from, to);
+            let (output, report) = run(
+                "verify",
+                &candidate,
+                &["--target", "client", "--solver", solver],
+            );
+            assert_no_crash(&output);
+            let report = report.unwrap();
+            let results = report["results"].as_array().unwrap();
+            assert!(
+                results.iter().all(|r| r["kind"] != "fn_contract_proved"),
+                "{from} -> {to}: {report}"
+            );
+            assert!(
+                results
+                    .iter()
+                    .any(|r| r["name"] == "fn_client" && r["kind"] == "unprovable"),
+                "{report}"
+            );
+            if to == "if n == 0 { 1 }" {
+                let fault = results
+                    .iter()
+                    .find(|r| r["name"] == "dispatch")
+                    .expect("false base must be confirmed");
+                assert_eq!(fault["kind"], "fn_contract_failed", "{report}");
+            }
+            if to.contains("sorry") {
+                assert!(
+                    results
+                        .iter()
+                        .any(|r| r["name"] == "dispatch" && r["kind"] == "fn_contract_admitted"),
+                    "{report}"
+                );
+            }
+            if !hint.is_empty() {
+                assert!(
+                    results
+                        .iter()
+                        .any(|r| r["hint"].as_str().is_some_and(|text| text.contains(hint))),
+                    "{report}"
+                );
+            }
+        }
+        let (report, results) = verdicts(source, solver);
+        assert_eq!(
+            kind_of(&results, "client"),
+            "fn_contract_proved",
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn mutual_tree_phases_and_termination_only_groups_check_each_call() {
+    let tree = "enum Term = Lit { n: int } | Ret { child: Term };
+fn eval(t: Term): int ensures result >= 0 decreases t, 1 { dispatch(t) }
+fn dispatch(t: Term): int ensures result >= 0 decreases t, 0
+{ match t { Lit { n: v } => if v < 0 { 0 } else { v }
+            Ret { child: c } => eval(c) } }
+fn concrete(): int ensures result == 3 { eval(@Ret { child: @Lit { n: 3 } }) }";
+    let numbers = "fn even(n: int): bool requires n >= 0 decreases n { if n == 0 { true } else { odd(n - 1) } }
+fn odd(n: int): bool requires n >= 0 decreases n { if n == 0 { false } else { even(n - 1) } }";
+    let nullary = "fn empty(): int ensures result == 4 decreases 1 { read(0) }
+fn read(n: int): int requires n >= 0 ensures result == 4 decreases n
+{ if n <= 1 { 4 } else { empty() } }
+fn exact(): int ensures result == 4 { empty() }";
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(nullary, solver);
+        assert_eq!(kind_of(&results, "exact"), "fn_contract_proved", "{report}");
+        let bad = nullary.replace(
+            "fn empty(): int ensures",
+            "fn empty(): int requires false ensures",
+        );
+        let (report, results) = verdicts(&bad, solver);
+        assert_eq!(kind_of(&results, "fn_read"), "unprovable", "{report}");
+        assert_eq!(kind_of(&results, "fn_exact"), "unprovable", "{report}");
+        let (report, results) = verdicts(tree, solver);
+        assert_eq!(
+            kind_of(&results, "concrete"),
+            "fn_contract_proved",
+            "{report}"
+        );
+        let (report, results) = verdicts(&tree.replace("=> eval(c)", "=> eval(t)"), solver);
+        assert_eq!(kind_of(&results, "fn_dispatch"), "unprovable", "{report}");
+        assert_eq!(kind_of(&results, "fn_concrete"), "unprovable", "{report}");
+        let (report, results) = verdicts(numbers, solver);
+        for member in ["even", "odd"] {
+            assert_eq!(kind_of(&results, member), "fn_contract_proved", "{report}");
+        }
+        let (report, results) = verdicts(&numbers.replace("even(n - 1)", "even(n)"), solver);
+        for member in ["fn_even", "fn_odd"] {
+            assert_eq!(kind_of(&results, member), "unprovable", "{report}");
+        }
+    }
+}
+
+#[test]
+fn mutual_proof_requires_checked_transitive_prerequisites() {
+    let source = "fn value(x: int): int ensures result == 0 { 0 }
+fn forward(x: int): int { value(x) }
+fn enter(n: int): int requires n >= 0 ensures result == 0 decreases n, 1 { scan(n) }
+fn scan(n: int): int requires n >= 0 ensures result == 0 decreases n, 0
+{ if n == 0 { forward(n) } else { enter(n - 1) } }
+fn client(n: int): int requires n >= 0 ensures result == 0 { enter(n) }";
+    for solver in ["z3", "cvc5"] {
+        let (report, ok) = verdicts(source, solver);
+        assert_eq!(kind_of(&ok, "client"), "fn_contract_proved", "{report}");
+        let faulty = source.replacen("ensures result == 0", "ensures result == 1", 1);
+        let (report, bad) = verdicts(&faulty, solver);
+        assert_eq!(kind_of(&bad, "value"), "fn_contract_failed", "{report}");
+        for name in ["fn_enter", "fn_scan", "fn_client"] {
+            assert_eq!(kind_of(&bad, name), "unprovable", "{report}");
+        }
+    }
+}

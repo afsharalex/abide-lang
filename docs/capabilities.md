@@ -603,8 +603,7 @@ exposes its children for this check. A checked equality can identify the
 smaller argument, including through a helper call. Lexicographic measures can
 mix tree and integer components. Calls on the same or a larger tree still
 need an independently decreasing component in the appropriate position.
-Descent through collection elements and mutual function recursion remain
-outside this rule.
+Descent through collection elements remains unsupported.
 
 The tiny compiler example proves that executing the compiled code for any
 finite expression pushes its evaluated value and preserves the entire
@@ -648,6 +647,13 @@ Nonrecursive imperative loops retain their separate invariant/decreases checks.
 Quantified whole-ledger and collection frame proofs can still time out; the
 successful recursive-predicate encoding does not establish universal support for
 equivalent quantified encodings.
+
+The nested token parser in `examples/nested_token_parser.ab` uses mutually
+recursive functions. Entering a group consumes an opening token; parsing an
+item at the same cursor decreases the second component of the ranking tuple.
+A failed precondition, decrease, postcondition, or an admitted member prevents
+the entire group from supplying a checked contract to callers. The example
+includes exact results for a balanced input and a truncated input.
 
 Function counterexamples decode nested records and sequences, including exact
 integer values. Decoding more than 10,000 value nodes reports an extraction

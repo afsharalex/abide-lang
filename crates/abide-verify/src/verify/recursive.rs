@@ -18,8 +18,7 @@ pub(super) struct VerifiedRecursiveFunction {
     declaration: smt::FuncDecl,
     unfolding: Cell<bool>,
     encoding_postconditions: Cell<bool>,
-    diagnostic_budget: Cell<Option<usize>>,
-    diagnostic_cutoffs: RefCell<Vec<smt::Bool>>,
+    diagnostic: Option<Rc<DiagnosticBudget>>,
 }
 
 #[derive(Clone)]
@@ -289,6 +288,28 @@ fn apply_function(function: &IRFunction, args: &[IRExpr]) -> Option<IRExpr> {
 }
 
 pub(super) fn register(function: &IRFunction, defs: &defenv::DefEnv) -> Result<(), String> {
+    register_with_diagnostic(function, defs, None)
+}
+
+#[derive(Debug)]
+pub(super) struct DiagnosticBudget {
+    pending: RefCell<Vec<DiagnosticCall>>,
+    remaining: Cell<usize>,
+    cutoffs: RefCell<Vec<smt::Bool>>,
+}
+
+#[derive(Debug)]
+struct DiagnosticCall {
+    name: String,
+    values: Vec<smt::SmtValue>,
+    reached: smt::Bool,
+}
+
+fn register_with_diagnostic(
+    function: &IRFunction,
+    defs: &defenv::DefEnv,
+    diagnostic: Option<Rc<DiagnosticBudget>>,
+) -> Result<(), String> {
     if let Some(error) = super::solver::pending_error() {
         return Err(error.to_string());
     }
@@ -312,8 +333,7 @@ pub(super) fn register(function: &IRFunction, defs: &defenv::DefEnv) -> Result<(
             declaration,
             unfolding: Cell::new(false),
             encoding_postconditions: Cell::new(false),
-            diagnostic_budget: Cell::new(None),
-            diagnostic_cutoffs: RefCell::new(Vec::new()),
+            diagnostic,
         }),
     );
     Ok(())
@@ -325,18 +345,56 @@ pub(super) fn register(function: &IRFunction, defs: &defenv::DefEnv) -> Result<(
 pub(super) fn diagnostic_copy(
     function: &IRFunction,
     defs: &defenv::DefEnv,
-) -> Result<(defenv::DefEnv, Rc<VerifiedRecursiveFunction>), String> {
+) -> Result<(defenv::DefEnv, Rc<DiagnosticBudget>), String> {
     let local = defs.clone();
-    let mut definition = function.clone();
-    definition.ensures.clear();
-    register(&definition, &local)?;
-    let recursive = local.recursive_functions.borrow()[&function.name].clone();
-    recursive.diagnostic_budget.set(Some(16));
-    Ok((local, recursive))
+    let budget = Rc::new(DiagnosticBudget {
+        pending: RefCell::new(Vec::new()),
+        remaining: Cell::new(16),
+        cutoffs: RefCell::new(Vec::new()),
+    });
+    let install_body = |f: &IRFunction| {
+        let mut body = f.clone();
+        body.ensures.clear();
+        register_with_diagnostic(&body, &local, Some(budget.clone()))
+    };
+    if let Some((group, _)) = defs.mutual_members.get(&function.name) {
+        for (member_group, member) in defs.mutual_members.values() {
+            if group == member_group {
+                install_body(member)?;
+            }
+        }
+    } else {
+        install_body(function)?;
+    }
+    Ok((local, budget))
 }
 
-pub(super) fn diagnostic_cutoffs(definition: &VerifiedRecursiveFunction) -> Vec<smt::Bool> {
-    definition.diagnostic_cutoffs.borrow().clone()
+/// Evaluate the fixed-input diagnostic calls without recursing on the native
+/// stack. Carry each call's path guard into its strict argument/body checks.
+pub(super) fn finish_diagnostic_calls(
+    budget: &DiagnosticBudget,
+    vctx: &super::context::VerifyContext,
+    defs: &defenv::DefEnv,
+) -> Result<(), String> {
+    loop {
+        let next = budget.pending.borrow_mut().pop();
+        let Some(call) = next else {
+            return Ok(());
+        };
+        let member = defs
+            .recursive_functions
+            .borrow()
+            .get(&call.name)
+            .cloned()
+            .ok_or("missing diagnostic function")?;
+        super::call_domains::with_guard(call.reached, || {
+            unfold_definition(&member, call.values, vctx, defs)
+        })?;
+    }
+}
+
+pub(super) fn diagnostic_cutoffs(budget: &DiagnosticBudget) -> Vec<smt::Bool> {
+    budget.cutoffs.borrow().clone()
 }
 
 struct UnfoldGuard<'a>(&'a Cell<bool>);
@@ -356,13 +414,14 @@ pub(super) fn encode_call(
         defs,
         precheck,
     } = scope;
-    let Some((name, args)) = defenv::decompose_app_chain_public(expr) else {
+    let Some((name, args)) = defs.proof_application(expr) else {
         return Ok(None);
     };
     let Some(verified) = defs.recursive_functions.borrow().get(&name).cloned() else {
-        if defs
-            .get(&name)
-            .is_some_and(|entry| defenv::free_vars(&entry.body).contains(&name))
+        if defs.mutual_members.contains_key(&name)
+            || defs
+                .get(&name)
+                .is_some_and(|entry| defenv::free_vars(&entry.body).contains(&name))
         {
             return Err(format!(
                 "recursive function '{name}' has no proved termination and contract available"
@@ -388,15 +447,20 @@ pub(super) fn encode_call(
         smt::func_decl_apply(&verified.declaration, &refs),
         &fn_verify::extract_return_type(&verified.function.ty),
     );
-    if let Some(remaining) = verified.diagnostic_budget.get() {
+    if let Some(budget) = &verified.diagnostic {
+        let remaining = budget.remaining.get();
         if remaining == 0 {
-            verified
-                .diagnostic_cutoffs
+            budget
+                .cutoffs
                 .borrow_mut()
                 .push(super::property::current_harness_div_guard());
         } else {
-            verified.diagnostic_budget.set(Some(remaining - 1));
-            unfold_definition(&verified, values, vctx, defs)?;
+            budget.remaining.set(remaining - 1);
+            budget.pending.borrow_mut().push(DiagnosticCall {
+                name,
+                values,
+                reached: super::property::current_harness_div_guard(),
+            });
         }
         return Ok(Some(result));
     }
@@ -495,8 +559,13 @@ fn unfold_definition(
         .map(|((name, _), value)| (name.clone(), value))
         .collect();
     let domain = call_domain(entry, &values, &call_env, vctx, defs)?;
-    let body = if verified.diagnostic_budget.get().is_some() {
-        let assumptions = [domain.clone(), super::property::current_harness_div_guard()];
+    let domain = if verified.diagnostic.is_some() {
+        smt::bool_and(&[&domain, &super::property::current_harness_div_guard()])
+    } else {
+        domain
+    };
+    let body = if verified.diagnostic.is_some() {
+        let assumptions = [domain.clone()];
         let context = encode::PrecheckCtx {
             fn_requires: &[],
             extra_assumptions: &assumptions,
@@ -560,8 +629,8 @@ fn assert_verified_postconditions(
     Ok(())
 }
 
-fn function_dependencies(f: &IRFunction) -> HashSet<String> {
-    let mut dependencies = defenv::free_vars(&f.body);
+pub(super) fn function_dependencies(f: &IRFunction) -> HashSet<String> {
+    let mut dependencies = HashSet::new();
     for expr in f.requires.iter().chain(&f.ensures) {
         dependencies.extend(defenv::free_vars(expr));
     }
@@ -570,6 +639,17 @@ fn function_dependencies(f: &IRFunction) -> HashSet<String> {
             dependencies.extend(defenv::free_vars(expr));
         }
     }
+    // Contracts are stored outside the lambda binders of the IR body.
+    let mut body = &f.body;
+    while let IRExpr::Lam {
+        param, body: inner, ..
+    } = body
+    {
+        dependencies.remove(param);
+        body = inner;
+    }
+    dependencies.remove("result");
+    dependencies.extend(defenv::free_vars(&f.body));
     dependencies.remove(&f.name);
     dependencies
 }
@@ -598,51 +678,29 @@ pub(super) fn required_function_names(
     required
 }
 
-/// Dependencies are checked before callers, independently of source/hash order.
-pub(super) fn ordered_functions<'a>(
-    ir: &'a IRProgram,
-    required: &HashSet<String>,
-) -> Result<Vec<&'a IRFunction>, String> {
+/// Compute proof groups from bodies and contracts. An edge in a contract
+/// orders its prerequisites, but cannot provide an unchecked induction hypothesis.
+pub(super) fn groups(ir: &IRProgram) -> Vec<Vec<String>> {
+    let graph = ir
+        .functions
+        .iter()
+        .map(|f| (f.name.clone(), function_dependencies(f)))
+        .collect();
+    abide_core::dependencies::dependency_groups(&graph)
+}
+
+pub(super) fn mutual_members(ir: &IRProgram) -> HashMap<String, (usize, IRFunction)> {
     let functions: HashMap<_, _> = ir.functions.iter().map(|f| (f.name.as_str(), f)).collect();
-    let mut active = HashSet::new();
-    let mut visited = HashSet::new();
-    let mut ordered = Vec::new();
-    fn visit<'a>(
-        f: &'a IRFunction,
-        functions: &HashMap<&str, &'a IRFunction>,
-        active: &mut HashSet<String>,
-        visited: &mut HashSet<String>,
-        ordered: &mut Vec<&'a IRFunction>,
-    ) -> Result<(), String> {
-        if visited.contains(&f.name) {
-            return Ok(());
-        }
-        if !active.insert(f.name.clone()) {
-            return Err(format!(
-                "mutually recursive proof dependency involving '{}' is unsupported",
-                f.name
-            ));
-        }
-        let mut names: Vec<_> = function_dependencies(f).into_iter().collect();
-        names.sort();
-        for name in names {
-            if let Some(dep) = functions.get(name.as_str()) {
-                visit(dep, functions, active, visited, ordered)?;
+    let mut members = HashMap::new();
+    for (index, group) in groups(ir).into_iter().enumerate() {
+        if group.len() > 1 {
+            for name in group {
+                let function = functions[name.as_str()].clone();
+                members.insert(name, (index, function));
             }
         }
-        active.remove(&f.name);
-        visited.insert(f.name.clone());
-        ordered.push(f);
-        Ok(())
     }
-    let mut roots: Vec<_> = ir.functions.iter().collect();
-    roots.sort_by(|left, right| left.name.cmp(&right.name));
-    for f in roots {
-        if required.contains(&f.name) {
-            visit(f, &functions, &mut active, &mut visited, &mut ordered)?;
-        }
-    }
-    Ok(ordered)
+    members
 }
 
 #[cfg(test)]
@@ -680,18 +738,9 @@ mod tests {
     #[test]
     fn recursive_dependency_order_is_independent_of_loader_order() {
         let mut ir = lower_source_file("order.ab", "fn zebra(): int ensures result == 0 { 0 }\nfn alpha(): int ensures result == 1 { 1 }\nfn caller(): int ensures result == 1 { alpha() }");
-        let required = ir.functions.iter().map(|f| f.name.clone()).collect();
-        let first: Vec<_> = ordered_functions(&ir, &required)
-            .unwrap()
-            .iter()
-            .map(|f| f.name.clone())
-            .collect();
+        let first = groups(&ir);
         ir.functions.reverse();
-        let second: Vec<_> = ordered_functions(&ir, &required)
-            .unwrap()
-            .iter()
-            .map(|f| f.name.clone())
-            .collect();
+        let second = groups(&ir);
         assert_eq!(first, second);
     }
 

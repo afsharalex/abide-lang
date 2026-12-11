@@ -270,20 +270,110 @@ pub(super) fn verify_fn_contracts(
     emit: &mut dyn FnMut(VerificationResult),
 ) {
     let required = super::recursive::required_function_names(ir, config);
-    let ordered = match super::recursive::ordered_functions(ir, &required) {
-        Ok(ordered) => ordered,
-        Err(hint) => {
-            emit(VerificationResult::Unprovable {
-                assumptions: Vec::new(),
-                name: "fn_dependencies".to_owned(),
-                hint,
-                span: None,
-                file: None,
-            });
-            return;
+    let functions: HashMap<_, _> = ir.functions.iter().map(|f| (f.name.as_str(), f)).collect();
+    let mut unavailable = std::collections::HashSet::new();
+    for group in super::recursive::groups(ir) {
+        let members: Vec<_> = group
+            .iter()
+            .filter(|n| required.contains(*n))
+            .map(|n| functions[n.as_str()])
+            .collect();
+        if members.is_empty() {
+            continue;
         }
-    };
-    for func in ordered {
+        let unavailable_dependency = if unavailable.is_empty() {
+            None
+        } else {
+            members
+                .iter()
+                .flat_map(|f| super::recursive::function_dependencies(f))
+                .filter(|n| unavailable.contains(n))
+                .min()
+        };
+        if members.len() == 1 {
+            let mut failed = unavailable_dependency.is_some();
+            verify_function_batch(&members, vctx, defs, config, deadline, &mut |result| {
+                failed |= !matches!(result, VerificationResult::FnContractProved { .. });
+                emit(result);
+            });
+            if failed {
+                unavailable.insert(members[0].name.clone());
+            }
+            continue;
+        }
+        if let Some(dependency) = unavailable_dependency {
+            for member in &members {
+                unavailable.insert(member.name.clone());
+                emit(VerificationResult::Unprovable {
+                    name: format!("fn_{}", member.name),
+                    hint: format!(
+                        "mutually recursive group depends on unproved function '{dependency}'"
+                    ),
+                    assumptions: Vec::new(),
+                    span: member.span,
+                    file: member.file.clone(),
+                });
+            }
+            continue;
+        }
+        let mut results = Vec::new();
+        verify_function_batch(&members, vctx, defs, config, deadline, &mut |r| {
+            results.push(r)
+        });
+        let succeeded = results.len() == members.len()
+            && results
+                .iter()
+                .all(|r| matches!(r, VerificationResult::FnContractProved { .. }))
+            && super::solver::pending_error().is_none()
+            && remaining_budget_ms(deadline) != Some(0);
+        let mut publication = Err("mutually recursive group has an unproved obligation".to_owned());
+        if succeeded {
+            let staged = defs.clone();
+            publication = members
+                .iter()
+                .try_for_each(|member| super::recursive::register(member, &staged));
+            if publication.is_ok() {
+                let registered = staged.recursive_functions.borrow();
+                let mut target = defs.recursive_functions.borrow_mut();
+                for member in &members {
+                    target.insert(member.name.clone(), registered[&member.name].clone());
+                }
+            }
+        }
+        if publication.is_err() {
+            unavailable.extend(group);
+        }
+        for result in results {
+            if let (
+                Err(reason),
+                VerificationResult::FnContractProved {
+                    name, span, file, ..
+                },
+            ) = (&publication, &result)
+            {
+                emit(VerificationResult::Unprovable {
+                    name: format!("fn_{name}"),
+                    hint: reason.clone(),
+                    assumptions: Vec::new(),
+                    span: *span,
+                    file: file.clone(),
+                });
+            } else {
+                emit(result);
+            }
+        }
+    }
+}
+
+fn verify_function_batch(
+    members: &[&IRFunction],
+    vctx: &VerifyContext,
+    defs: &defenv::DefEnv,
+    config: &VerifyConfig,
+    deadline: Option<Instant>,
+    emit: &mut dyn FnMut(VerificationResult),
+) {
+    for &func in members {
         if super::solver::pending_error().is_some() {
             break;
         }
@@ -315,7 +405,8 @@ pub(super) fn verify_fn_contracts(
         } else {
             None
         };
-        let recursive = super::recursive::is_recursive(func);
+        let mutual = defs.mutual_members.contains_key(&func.name);
+        let recursive = mutual || super::recursive::is_recursive(func);
         if func.ensures.is_empty()
             && !has_asserts
             && admitted_stub.is_none()
@@ -362,7 +453,7 @@ pub(super) fn verify_fn_contracts(
         // functions retain the conservative call-site traversal.
         let mut termination_failed = false;
         if let Some(ref dec) = func.decreases {
-            if !dec.star && func.ensures.is_empty() {
+            if !mutual && !dec.star && func.ensures.is_empty() {
                 let start = Instant::now();
                 let term_result = panic::catch_unwind(AssertUnwindSafe(|| {
                     verify_fn_termination(func, vctx, defs)
@@ -417,7 +508,7 @@ pub(super) fn verify_fn_contracts(
             break;
         }
         let has_assume = body_contains_assume(&func.body);
-        if recursive && result.is_ok() && !has_assume {
+        if recursive && !mutual && result.is_ok() && !has_assume {
             if let Err(reason) = super::recursive::register(func, defs) {
                 emit(VerificationResult::Unprovable {
                     assumptions: Vec::new(),
@@ -709,25 +800,26 @@ fn verify_contract_attempt(
     // - Updates env with fresh post-loop variables
     // Freeze the ranking tuple before assignments or shadowing. Hypotheses
     // become available only for calls strictly below this entry tuple.
-    let self_measures = if super::recursive::is_recursive(func) {
-        let dec = func
-            .decreases
-            .as_ref()
-            .filter(|dec| !dec.star)
-            .ok_or_else(|| {
-                FnContractError::EncodingError(
-                    "recursive induction requires a proved termination measure".to_owned(),
-                )
-            })?;
-        Some(
-            dec.measures
-                .iter()
-                .map(|m| encode_pure_expr(m, &env, vctx, defs))
-                .collect::<Result<Vec<_>, _>>()?,
-        )
-    } else {
-        None
-    };
+    let self_measures =
+        if defs.mutual_members.contains_key(&func.name) || super::recursive::is_recursive(func) {
+            let dec = func
+                .decreases
+                .as_ref()
+                .filter(|dec| !dec.star)
+                .ok_or_else(|| {
+                    FnContractError::EncodingError(
+                        "recursive induction requires a proved termination measure".to_owned(),
+                    )
+                })?;
+            Some(
+                dec.measures
+                    .iter()
+                    .map(|m| encode_pure_expr(m, &env, vctx, defs))
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+        } else {
+            None
+        };
     let mut solver_constraints = Vec::new();
     let body_ctx = FnBodyCtx {
         fn_requires: &[],
@@ -1093,6 +1185,7 @@ fn validate_recursive_countermodel(
         .map(|ens| encode_pure_expr_checked(ens, &env, vctx, &local, &context)?.to_bool())
         .collect::<Result<Vec<_>, String>>()?;
     let ensures = smt::bool_and(&ensures.iter().collect::<Vec<_>>());
+    super::recursive::finish_diagnostic_calls(&definition, vctx, &local)?;
     let solver = new_timed_solver();
     for assumption in assumptions {
         solver.assert(assumption);
@@ -1278,7 +1371,7 @@ pub(super) fn encode_fn_body(
         }
 
         // While: Hoare-logic verification
-        IRExpr::While { .. } if ctx.self_fn.is_some_and(super::recursive::is_recursive) => Err(
+        IRExpr::While { .. } if ctx.self_measures.is_some() => Err(
             "termination checking for recursive functions containing loops is unsupported"
                 .to_owned()
                 .into(),
@@ -2948,6 +3041,54 @@ fn bad(): int ensures result < 0 { countup(2) }",
             VerificationResult::FnContractFailed { name, .. } if name == "bad")),
             "{results:?}"
         );
+    }
+
+    #[test]
+    fn cyclic_contracts_are_published_only_after_every_member_proves() {
+        let mut ir = super::super::tests::lower_source_file(
+            "peer.ab",
+            "fn placeholder(n: int): int { n }
+fn left(n: int): int requires n >= 0 ensures result == 0 decreases n, 1 { placeholder(n) }
+fn right(n: int): int requires n >= 0 ensures result == 0 decreases n, 0
+{ if n == 0 { 0 } else { left(n - 1) } }",
+        );
+        let peer = ir.functions.iter().find(|f| f.name == "right").unwrap();
+        let replacement = IRExpr::Var {
+            name: peer.name.clone(),
+            ty: peer.ty.clone(),
+            span: None,
+        };
+        let left = ir.functions.iter_mut().find(|f| f.name == "left").unwrap();
+        left.body = defenv::substitute_var(left.body.clone(), "placeholder", &replacement);
+        for valid in [true, false] {
+            if !valid {
+                let right = ir.functions.iter_mut().find(|f| f.name == "right").unwrap();
+                right.ensures.push(IRExpr::Lit {
+                    ty: crate::ir::types::IRType::Bool,
+                    value: crate::ir::types::LitVal::Bool { value: false },
+                    span: None,
+                });
+            }
+            let vctx = VerifyContext::from_ir(&ir);
+            let defs = defenv::DefEnv::from_ir(&ir);
+            let mut results = Vec::new();
+            verify_fn_contracts(
+                &ir,
+                &vctx,
+                &defs,
+                &VerifyConfig::default(),
+                None,
+                &mut |r| results.push(r),
+            );
+            for name in ["left", "right"] {
+                assert_eq!(
+                    defs.recursive_functions.borrow().contains_key(name),
+                    valid,
+                    "{results:?}"
+                );
+                assert_eq!(results.iter().any(|r| matches!(r, VerificationResult::FnContractProved { name: n, .. } if n == name)), valid, "{results:?}");
+            }
+        }
     }
 
     fn contract_results(source: &str) -> Vec<VerificationResult> {

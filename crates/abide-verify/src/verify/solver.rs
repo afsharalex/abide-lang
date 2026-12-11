@@ -2567,6 +2567,9 @@ impl SolverBackend for Cvc5Backend {
         domain: &[&Self::Sort],
         range: &Self::Sort,
     ) -> Self::FuncDecl {
+        if domain.is_empty() {
+            return ctx.named_constant(name, cvc5_value(range)?.clone());
+        }
         let domain = domain
             .iter()
             .map(|s| cvc5_value(s).cloned())
@@ -2581,6 +2584,11 @@ impl SolverBackend for Cvc5Backend {
         args: &[&Self::Dynamic],
     ) -> Self::Dynamic {
         let f = cvc5_value(f)?;
+        // A declared nullary function is a constant of its result sort.
+        // Datatype constructors still need APPLY_CONSTRUCTOR even at arity zero.
+        if args.is_empty() && cvc5_apply_kind(f) == Cvc5Kind::ApplyUf && !f.sort().is_fun() {
+            return Ok(f.clone());
+        }
         let args = args
             .iter()
             .map(|value| cvc5_value(value))
@@ -5255,6 +5263,16 @@ mod tests {
         }
         check::<Z3Backend>();
         check::<Cvc5Backend>();
+    }
+
+    #[test]
+    fn cvc5_nullary_declaration_applies_as_a_typed_constant() {
+        let ctx = Cvc5Backend::context_new();
+        let int = Cvc5Backend::int_sort(&ctx);
+        let name = "nullary_int";
+        let f = Cvc5Backend::func_decl_new(&ctx, name, &[], &int);
+        let value = Cvc5Backend::func_decl_apply(&ctx, &f, &[]).expect("full nullary application");
+        assert_eq!(value, Cvc5Backend::dynamic_const(&ctx, name, &int).unwrap());
     }
 
     #[test]
