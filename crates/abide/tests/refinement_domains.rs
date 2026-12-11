@@ -941,3 +941,28 @@ fn enum_aggregates_count_only_the_declared_constructors() {
         }
     }
 }
+
+#[test]
+fn recursive_command_inputs_never_exhaust_a_truncated_constructor_domain() {
+    let source = r"enum List = End | Node { flag:bool, tail:List };
+        entity Cell { marked:bool = false; }
+        system S(cs:Store<Cell>) { command accept(xs:List) = { choose c:Cell where true {
+            c.marked' = match xs { Node {tail:Node {flag:k, ..}, ..} => k _ => false };
+        } } }
+        verify safe [depth:1] { assume {store cs:Cell[1]; let s=S{cs:cs};}
+            assert always all c:Cell | not c.marked; }";
+    expect_system_results(source, &[("safe", "counterexample")]);
+    let colors = format!(
+        "enum Color = Red | Blue;\n{}",
+        source
+            .replace("flag:bool", "flag:Color")
+            .replace("=> k _", "=> k != @Red and k != @Blue _")
+            .replace("accept(xs:List)", "accept(xs:List, arbitrary:int)")
+    );
+    for solver in ["z3", "cvc5"] {
+        let result = report(&colors, solver);
+        let row = &result["results"][0];
+        assert_eq!(row["kind"], "unprovable", "{solver}: {row}");
+        assert!(row["hint"].as_str().unwrap().contains("recursive"), "{row}");
+    }
+}

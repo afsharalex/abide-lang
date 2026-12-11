@@ -555,6 +555,27 @@ fn finite_input_support(
     )))
 }
 
+/// Can a native value of this constructor contain something outside the
+/// source domain? A nominal recursion edge itself contains no new fields.
+fn has_restricted_payload(ctx: &VerifyContext, ty: &IRType) -> bool {
+    match ty {
+        IRType::Refinement { .. } | IRType::Map { .. } | IRType::Set { .. } => true,
+        IRType::Seq { element } => has_restricted_payload(ctx, element),
+        IRType::Record { fields, .. } => fields.iter().any(|f| has_restricted_payload(ctx, &f.ty)),
+        IRType::Tuple { elements } => elements.iter().any(|e| has_restricted_payload(ctx, e)),
+        IRType::Enum { name, variants } => {
+            !variants.is_empty()
+                && ((!ctx.adt_sorts.contains_key(name)
+                    && variants.iter().all(|v| v.fields.is_empty()))
+                    || variants
+                        .iter()
+                        .flat_map(|v| &v.fields)
+                        .any(|f| has_restricted_payload(ctx, &f.ty)))
+        }
+        _ => false,
+    }
+}
+
 fn append_enum_domains(
     vctx: &VerifyContext,
     ty: &IRType,
@@ -582,6 +603,15 @@ fn append_enum_domains(
                 let IRType::Enum { variants, .. } = ty else {
                     unreachable!()
                 };
+                if variants.iter().all(|v| v.fields.is_empty())
+                    && collections == DomainTraversal::FiniteInputs
+                    && vctx
+                        .enum_types
+                        .get(name)
+                        .is_some_and(|ty| has_restricted_payload(vctx, ty))
+                {
+                    return Err(format!("symbolic recursive input `{name}` requires domain checks at every constructor depth"));
+                }
                 for (variant, encoded) in variants.iter().zip(&sort.variants) {
                     let mut payload_domains = Vec::new();
                     for (field, accessor) in variant.fields.iter().zip(&encoded.accessors) {

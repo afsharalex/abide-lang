@@ -134,6 +134,9 @@ an initializer starts in its declared domain. A reachable write outside
 that domain violates the field invariant even when the user asserts only
 `true`. Finite maps over integers can have arbitrarily large finite support.
 Their domain constraints can require quantified solver reasoning.
+Recursive enum command inputs are never enumerated from their shallow
+constructor signatures. The symbolic route handles recursive boolean payloads
+and reports unsupported when it cannot establish every descendant’s domain.
 
 A refinement restricts every value of its type wherever the type occurs:
 directly, as a tuple component, a record field, an enum payload, or the element, key or

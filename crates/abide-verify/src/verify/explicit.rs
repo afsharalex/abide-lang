@@ -8809,9 +8809,27 @@ fn unconstrained_finite_initial_values(
     finite_values_for_type(&field.ty).map(Some).or(Ok(None))
 }
 
+fn enum_field_reaches(ty: &IRType, owner: &str) -> bool {
+    matches!(explicit_runtime_type(ty), IRType::Enum { name, variants } if name == owner ||
+        variants.iter().flat_map(|v| &v.fields).any(|f| enum_field_reaches(&f.ty, owner)))
+}
+
 fn finite_values_for_type(ty: &IRType) -> Result<Vec<ExplicitValue>, String> {
     match explicit_runtime_type(ty) {
         IRType::Bool => Ok(vec![ExplicitValue::Bool(false), ExplicitValue::Bool(true)]),
+        // A nominal reference at a recursive edge omits its declaration's
+        // variants. Enumerating it as empty drops every recursive constructor.
+        IRType::Enum { name, variants }
+            if variants.is_empty()
+                || variants
+                    .iter()
+                    .flat_map(|v| &v.fields)
+                    .any(|f| enum_field_reaches(&f.ty, name)) =>
+        {
+            Err(format!(
+                "cannot enumerate recursive or nominal enum `{name}`"
+            ))
+        }
         IRType::Enum { name, variants }
             if variants.iter().all(|variant| {
                 variant
@@ -14061,4 +14079,14 @@ mod operation_result_tests {
         assert!(check_operation_result(None, Some(&three), &mut holds).is_ok());
         assert!(check_operation_result(None, None, &mut holds).is_ok());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn nominal_enum_recursion_edges_are_not_empty_finite_domains() {
+    let nominal = IRType::Enum {
+        name: "List".into(),
+        variants: vec![],
+    };
+    assert!(finite_values_for_type(&nominal).is_err());
 }
