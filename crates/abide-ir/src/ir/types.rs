@@ -715,6 +715,8 @@ pub enum IRExpr {
     Assert {
         expr: Box<IRExpr>,
         #[serde(default, skip_serializing_if = "omit_source_location")]
+        local_domain: Option<Box<abide_core::diagnostic::LocalDomain>>,
+        #[serde(default, skip_serializing_if = "omit_source_location")]
         span: Option<Span>,
     },
     /// `assume expr` — add expr as an assumption without proof.

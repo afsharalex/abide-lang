@@ -1748,6 +1748,7 @@ pub(super) fn encode_fn_body(
         // Assert: generate a VC to prove the assertion holds at this point,
         // then make the assertion truth available as a fact for subsequent code.
         IRExpr::Assert {
+            local_domain,
             expr: assert_expr,
             span,
         } => {
@@ -1788,7 +1789,7 @@ pub(super) fn encode_fn_body(
                 }
                 SatResult::Error(error) => Err(error.to_string().into()),
                 SatResult::Sat | SatResult::Unknown(_) => Err(FnContractError::spanned(
-                    crate::messages::FN_ASSERT_FAILED,
+                    crate::messages::assertion_failure(local_domain.as_deref()),
                     *span,
                 )),
             }
@@ -2444,6 +2445,7 @@ fn execute_loop_body(
         // Assert in loop body: VC check using assumptions (invariant ∧ cond ∧ fn_requires)
         // as context. If proved, assertion becomes available as a fact for subsequent code.
         IRExpr::Assert {
+            local_domain,
             expr: assert_expr,
             span,
         } => {
@@ -2473,7 +2475,7 @@ fn execute_loop_body(
                 }
                 SatResult::Error(error) => Err(error.to_string().into()),
                 SatResult::Sat | SatResult::Unknown(_) => Err(FnContractError::spanned(
-                    crate::messages::FN_ASSERT_FAILED,
+                    crate::messages::assertion_failure(local_domain.as_deref()),
                     *span,
                 )),
             }

@@ -734,6 +734,7 @@ mod tests {
             IRExpr::Sorry { span: None },
             IRExpr::Todo { span: None },
             IRExpr::Assert {
+                local_domain: None,
                 expr: Box::new(bool_lit()),
                 span: None,
             },

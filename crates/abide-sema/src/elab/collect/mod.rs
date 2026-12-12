@@ -358,7 +358,7 @@ fn rename_var_in_expr(e: &mut EExpr, from: &str, to: &str) {
         | EExpr::Historically(_, inner, _)
         | EExpr::Once(_, inner, _)
         | EExpr::Previously(_, inner, _)
-        | EExpr::Assert(_, inner, _)
+        | EExpr::Assert(_, inner, _, _)
         | EExpr::Assume(_, inner, _)
         | EExpr::NamedPair(_, _, inner, _)
         | EExpr::Card(_, inner, _) => {
@@ -1550,7 +1550,7 @@ extern StripeGateway implements PaymentProcessor {
             | EExpr::Historically(_, inner, _)
             | EExpr::Once(_, inner, _)
             | EExpr::Previously(_, inner, _)
-            | EExpr::Assert(_, inner, _)
+            | EExpr::Assert(_, inner, _, _)
             | EExpr::Assume(_, inner, _)
             | EExpr::NamedPair(_, _, inner, _)
             | EExpr::Card(_, inner, _) => expr_contains_var(inner, target),
@@ -1796,7 +1796,7 @@ extern StripeGateway implements PaymentProcessor {
             ),
             (
                 "Assert",
-                EExpr::Assert(bool_ty(), Box::new(bool_var("x")), None),
+                EExpr::Assert(bool_ty(), Box::new(bool_var("x")), None, None),
                 true,
             ),
             (

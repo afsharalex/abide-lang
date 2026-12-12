@@ -1218,7 +1218,7 @@ fn check_unresolved_constructors(
         | EExpr::Historically(_, e, _)
         | EExpr::Once(_, e, _)
         | EExpr::Previously(_, e, _)
-        | EExpr::Assert(_, e, _)
+        | EExpr::Assert(_, e, _, _)
         | EExpr::Assume(_, e, _)
         | EExpr::Prime(_, e, _)
         | EExpr::Card(_, e, _)
@@ -1551,7 +1551,7 @@ fn check_fn_contracts(f: &EFn, variants: &VariantFieldsMap) -> Vec<ElabError> {
 fn check_refinement_predicates(f: &EFn) -> Vec<ElabError> {
     let mut errors = Vec::new();
     for (param_name, param_ty) in &f.params {
-        if let Ty::Refinement(_, pred) = param_ty {
+        if let Ty::Refinement(_, pred) = super::resolve::unwrap_parameter_alias(param_ty) {
             if let Some(ty) = expr_type(pred) {
                 if !matches!(ty, Ty::Builtin(BuiltinTy::Bool) | Ty::Error) {
                     let mut err = ElabError::new(
@@ -1611,7 +1611,7 @@ fn expr_span(e: &EExpr) -> Option<crate::span::Span> {
         | EExpr::Once(_, _, sp)
         | EExpr::Previously(_, _, sp)
         | EExpr::Since(_, _, _, sp)
-        | EExpr::Assert(_, _, sp)
+        | EExpr::Assert(_, _, _, sp)
         | EExpr::Assume(_, _, sp)
         | EExpr::Assign(_, _, _, sp)
         | EExpr::NamedPair(_, _, _, sp)
@@ -1711,7 +1711,7 @@ fn find_sequence_composition_span(expr: &EExpr) -> Option<crate::span::Span> {
         | EExpr::Once(_, expr, _)
         | EExpr::Previously(_, expr, _)
         | EExpr::Card(_, expr, _)
-        | EExpr::Assert(_, expr, _)
+        | EExpr::Assert(_, expr, _, _)
         | EExpr::Assume(_, expr, _)
         | EExpr::NamedPair(_, _, expr, _) => find_sequence_composition_span(expr),
         EExpr::BinOp(_, _, left, right, _)
@@ -1846,7 +1846,7 @@ fn find_unsupported_verifier_expr(expr: &EExpr) -> Option<&'static str> {
         | EExpr::Once(_, expr, _)
         | EExpr::Previously(_, expr, _)
         | EExpr::Card(_, expr, _)
-        | EExpr::Assert(_, expr, _)
+        | EExpr::Assert(_, expr, _, _)
         | EExpr::Assume(_, expr, _) => find_unsupported_verifier_expr(expr),
         EExpr::BinOp(_, _, left, right, _)
         | EExpr::Until(_, left, right, _)
@@ -2108,7 +2108,7 @@ fn collect_name_refs(
             collect_name_refs(l, known_names, bound, refs);
             collect_name_refs(r, known_names, bound, refs);
         }
-        EExpr::Assert(_, e, _) => collect_name_refs(e, known_names, bound, refs),
+        EExpr::Assert(_, e, _, _) => collect_name_refs(e, known_names, bound, refs),
         EExpr::Assume(_, e, _) => collect_name_refs(e, known_names, bound, refs),
         EExpr::Assign(_, l, r, _) => {
             collect_name_refs(l, known_names, bound, refs);
@@ -3256,6 +3256,25 @@ mod tests {
         assert!(errors
             .iter()
             .any(|error| error.message.contains("invariant clause")));
+    }
+
+    #[test]
+    fn named_parameter_refinements_keep_their_alias_and_check_the_predicate() {
+        let mut env = Env::new();
+        let bad = Ty::Refinement(Box::new(Ty::Builtin(BuiltinTy::Int)), Box::new(int_lit(1)));
+        env.insert_type("Invalid", Ty::Alias("Invalid".into(), Box::new(bad)));
+        env.insert_fn(
+            "f",
+            fn_decl(vec![], vec![("value".into(), Ty::Named("Invalid".into()))]),
+        );
+        crate::elab::resolve::resolve(&mut env);
+        let f = &env.fns["f"];
+        assert_eq!(f.params[0].1.name(), "Invalid");
+        let errors = check_refinement_predicates(f);
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0]
+            .message
+            .contains(messages::REFINEMENT_PREDICATE_NOT_BOOL));
     }
 
     #[test]

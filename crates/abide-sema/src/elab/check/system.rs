@@ -1298,7 +1298,7 @@ fn expr_span(expr: &EExpr) -> Option<crate::span::Span> {
         | EExpr::Historically(_, _, span)
         | EExpr::Once(_, _, span)
         | EExpr::Previously(_, _, span)
-        | EExpr::Assert(_, _, span)
+        | EExpr::Assert(_, _, _, span)
         | EExpr::Assume(_, _, span)
         | EExpr::Match(_, _, span)
         | EExpr::Choose(_, _, _, _, span)

@@ -11870,6 +11870,7 @@ system Pair {
             if matches!(case.expr, IRExpr::Assert { .. }) {
                 for truth in [true, false] {
                     let assertion = IRExpr::Assert {
+                        local_domain: None,
                         expr: Box::new(bool_lit(truth)),
                         span: None,
                     };

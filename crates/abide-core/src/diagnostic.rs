@@ -19,6 +19,14 @@ use miette::{Diagnostic as MietteDiagnostic, LabeledSpan};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+/// Source binding for a generated store obligation. Diagnostic information
+/// only, kept separate from the predicate that the verifier must prove.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalDomain {
+    pub name: String,
+    pub declared_type: String,
+}
+
 /// Top-level error enum carried out of the lexer and parser entry points.
 ///
 /// The variants are flattened into [`Diagnostic`] for serialization; this

@@ -85,7 +85,7 @@ fn eexpr_contains_qualified_variant(
         | EExpr::Historically(_, operand, _)
         | EExpr::Once(_, operand, _)
         | EExpr::Previously(_, operand, _)
-        | EExpr::Assert(_, operand, _)
+        | EExpr::Assert(_, operand, _, _)
         | EExpr::Assume(_, operand, _)
         | EExpr::Card(_, operand, _) => {
             eexpr_contains_qualified_variant(operand, enum_name, variant)

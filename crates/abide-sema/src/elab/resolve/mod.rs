@@ -1113,9 +1113,10 @@ fn substitute_expr(expr: &EExpr, bindings: &HashMap<String, String>) -> EExpr {
             Box::new(substitute_expr(right, bindings)),
             *span,
         ),
-        EExpr::Assert(ty, inner, span) => EExpr::Assert(
+        EExpr::Assert(ty, inner, local_domain, span) => EExpr::Assert(
             ty.clone(),
             Box::new(substitute_expr(inner, bindings)),
+            local_domain.clone(),
             *span,
         ),
         EExpr::Assume(ty, inner, span) => EExpr::Assume(
@@ -2849,7 +2850,24 @@ fn resolve_params_lr(
 
 fn resolve_fn(f: &mut super::types::EFn, ctx: &Ctx) {
     let (resolved_params, bound) = resolve_params_lr(ctx, &f.params, HashMap::new());
-    f.params = resolved_params;
+    // The body still sees the carrier and the checked predicate still uses
+    // the left-to-right bindings. Retain the declared alias on the signature
+    // so an assignment to a parameter can report its source type.
+    f.params = resolved_params
+        .into_iter()
+        .zip(&f.params)
+        .map(|((name, resolved), (_, declared))| {
+            let ty = match declared {
+                Ty::Named(alias) | Ty::Alias(alias, _)
+                    if matches!(resolved, Ty::Refinement(..)) =>
+                {
+                    Ty::Alias(alias.clone(), Box::new(resolved))
+                }
+                _ => resolved,
+            };
+            (name, ty)
+        })
+        .collect();
     f.ret_ty = ctx.resolve_ty(&f.ret_ty);
     let mut bound_with_result = bound.clone();
     bound_with_result.insert("result".to_owned(), f.ret_ty.clone());

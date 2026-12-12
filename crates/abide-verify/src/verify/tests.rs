@@ -21409,6 +21409,7 @@ fn fn_assertion_failure_uses_assert_span() {
     let function_span = span(100, 160);
     let assert_span = span(125, 135);
     let assert_expr = IRExpr::Assert {
+        local_domain: None,
         expr: Box::new(IRExpr::BinOp {
             op: "OpGt".to_owned(),
             left: Box::new(IRExpr::Var {
@@ -27365,6 +27366,7 @@ fn strip_assert_assume_is_transparent_in_all_property_positions() {
         span: None,
     };
     let assert = |e: IRExpr| IRExpr::Assert {
+        local_domain: None,
         expr: Box::new(e),
         span: None,
     };
@@ -27462,6 +27464,7 @@ fn property_gate_strips_assert_assume_nested_in_ifelse() {
     let if_expr = IRExpr::IfElse {
         cond: Box::new(lit_true()),
         then_body: Box::new(IRExpr::Assert {
+            local_domain: None,
             expr: Box::new(lit_true()),
             span: None,
         }),
@@ -34037,5 +34040,37 @@ fn quantified_collection_transition_preserves_duplicate_counts() {
             ),
             expected
         );
+    }
+}
+
+#[test]
+fn fn_contract_store_diagnostic_preserves_the_inner_binding_and_explicit_assertions() {
+    let source = r"type Byte = int { $ >= 0 and $ <= 255 };
+type Count = int { $ >= 0 };
+fn nested(): int ensures true {
+    var value: Count = 7;
+    if value > 0 { var value: Byte = 1; value = 256; }
+    value
+}
+fn written(): int ensures true { var value: Count = 7; assert value < 0; value }";
+    let ir = lower_source_file("locals.ab", source);
+    let results = verify_all(&ir, &VerifyConfig::default());
+    let diagnostics = verification_diagnostics(&results);
+    for (store, code) in [
+        ("value = 256", "abide::verify::fn_local_domain_unproved"),
+        ("assert value < 0", "abide::verify::fn_assertion_failed"),
+    ] {
+        let start = source.find(store).unwrap();
+        let diagnostic = diagnostics
+            .iter()
+            .find(|d| d.span == Some(span(start, start + store.len())))
+            .unwrap_or_else(|| panic!("missing store location: {diagnostics:?}"));
+        assert_eq!(diagnostic.code.as_deref(), Some(code), "{diagnostic:?}");
+        if store == "value = 256" {
+            assert!(
+                diagnostic.message.contains("`value`") && diagnostic.message.contains("`Byte`"),
+                "{diagnostic:?}"
+            );
+        }
     }
 }

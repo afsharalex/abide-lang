@@ -28,6 +28,7 @@ pub(super) fn statement_like_expr_cases() -> Vec<UnsupportedExprCase> {
         UnsupportedExprCase {
             name: "assert_true",
             expr: IRExpr::Assert {
+                local_domain: None,
                 expr: Box::new(bool_lit(true)),
                 span: None,
             },

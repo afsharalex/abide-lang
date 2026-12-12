@@ -1060,7 +1060,12 @@ pub enum EExpr {
     Previously(Ty, Box<EExpr>, Option<crate::span::Span>),
     /// `P since Q` — past-time dual of `until`.
     Since(Ty, Box<EExpr>, Box<EExpr>, Option<crate::span::Span>),
-    Assert(Ty, Box<EExpr>, Option<crate::span::Span>),
+    Assert(
+        Ty,
+        Box<EExpr>,
+        Option<Box<abide_core::diagnostic::LocalDomain>>,
+        Option<crate::span::Span>,
+    ),
     Assume(Ty, Box<EExpr>, Option<crate::span::Span>),
     Assign(Ty, Box<EExpr>, Box<EExpr>, Option<crate::span::Span>),
     NamedPair(Ty, String, Box<EExpr>, Option<crate::span::Span>),
@@ -1262,7 +1267,7 @@ impl EExpr {
             | Self::Once(ty, _, _)
             | Self::Previously(ty, _, _)
             | Self::Since(ty, _, _, _)
-            | Self::Assert(ty, _, _)
+            | Self::Assert(ty, _, _, _)
             | Self::Assume(ty, _, _)
             | Self::Assign(ty, _, _, _)
             | Self::NamedPair(ty, _, _, _)
@@ -1320,7 +1325,7 @@ impl EExpr {
             | Self::Once(_, _, sp)
             | Self::Previously(_, _, sp)
             | Self::Since(_, _, _, sp)
-            | Self::Assert(_, _, sp)
+            | Self::Assert(_, _, _, sp)
             | Self::Assume(_, _, sp)
             | Self::Assign(_, _, _, sp)
             | Self::NamedPair(_, _, _, sp)

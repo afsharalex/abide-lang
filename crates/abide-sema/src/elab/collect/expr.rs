@@ -496,7 +496,7 @@ pub(super) fn collect_expr(expr: &ast::Expr) -> EExpr {
             args,
             sp,
         ),
-        ast::ExprKind::AssertExpr(e) => EExpr::Assert(u(), Box::new(collect_expr(e)), sp),
+        ast::ExprKind::AssertExpr(e) => EExpr::Assert(u(), Box::new(collect_expr(e)), None, sp),
         ast::ExprKind::AssumeExpr(e) => EExpr::Assume(u(), Box::new(collect_expr(e)), sp),
 
         // Assignment

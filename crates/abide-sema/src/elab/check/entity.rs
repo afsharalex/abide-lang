@@ -129,7 +129,7 @@ pub(super) fn check_invariant_body_state_only(expr: &EExpr, errors: &mut Vec<Ela
             | EExpr::UnOp(_, _, body, _)
             | EExpr::Field(_, body, _, _)
             | EExpr::Card(_, body, _)
-            | EExpr::Assert(_, body, _)
+            | EExpr::Assert(_, body, _, _)
             | EExpr::Assume(_, body, _)
             | EExpr::NamedPair(_, _, body, _)
             | EExpr::Quant(_, _, _, _, body, _)

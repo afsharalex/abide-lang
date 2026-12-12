@@ -1672,7 +1672,7 @@ fn rewrite_owner_scoped_expr(
             )?),
             *span,
         ),
-        EExpr::Assert(ty, body, span) => EExpr::Assert(
+        EExpr::Assert(ty, body, local_domain, span) => EExpr::Assert(
             ty.clone(),
             Box::new(rewrite_owner_scoped_expr(
                 body,
@@ -1682,6 +1682,7 @@ fn rewrite_owner_scoped_expr(
                 owner_fields,
                 bound_vars,
             )?),
+            local_domain.clone(),
             *span,
         ),
         EExpr::Assume(ty, body, span) => EExpr::Assume(

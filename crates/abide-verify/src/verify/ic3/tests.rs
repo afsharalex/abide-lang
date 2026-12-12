@@ -10700,6 +10700,7 @@ fn multi_slot_property_translators_cover_misc_paths_and_errors() {
     assert!(lone_smt.contains("(let ((candidate "));
 
     let assert_expr = IRExpr::Assert {
+        local_domain: None,
         expr: Box::new(IRExpr::BinOp {
             op: "OpEq".to_owned(),
             left: Box::new(IRExpr::Lit {
@@ -11218,6 +11219,7 @@ fn multi_slot_property_translators_cover_branchy_slot_and_two_slot_forms() {
     assert!(two_if_smt.contains("(=> true"));
 
     let two_slot_assert = IRExpr::Assert {
+        local_domain: None,
         expr: Box::new(ic3_bin(
             "OpGt",
             ic3_bin(

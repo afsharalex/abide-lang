@@ -20,7 +20,7 @@ pub(crate) fn walk_expr(expr: &EExpr, visit: &mut impl FnMut(&EExpr)) {
         | EExpr::UnOp(_, _, e, _)
         | EExpr::Field(_, e, _, _)
         | EExpr::Prime(_, e, _)
-        | EExpr::Assert(_, e, _)
+        | EExpr::Assert(_, e, _, _)
         | EExpr::Assume(_, e, _)
         | EExpr::Card(_, e, _)
         | EExpr::NamedPair(_, _, e, _) => walk_expr(e, visit),
@@ -802,7 +802,7 @@ fn validate_set_comprehension_expr(expr: &EExpr, errors: &mut Vec<ElabError>) {
         | EExpr::Previously(_, e, _)
         | EExpr::Prime(_, e, _)
         | EExpr::Card(_, e, _)
-        | EExpr::Assert(_, e, _)
+        | EExpr::Assert(_, e, _, _)
         | EExpr::Assume(_, e, _)
         | EExpr::Field(_, e, _, _)
         | EExpr::NamedPair(_, _, e, _) => validate_set_comprehension_expr(e, errors),
@@ -1182,7 +1182,7 @@ pub(super) fn collect_ty_params_in_expr(expr: &EExpr, out: &mut Vec<(String, Vec
         | EExpr::Previously(_, e, _)
         | EExpr::Prime(_, e, _)
         | EExpr::Card(_, e, _)
-        | EExpr::Assert(_, e, _)
+        | EExpr::Assert(_, e, _, _)
         | EExpr::Assume(_, e, _)
         | EExpr::Field(_, e, _, _) => {
             collect_ty_params_in_expr(e, out);

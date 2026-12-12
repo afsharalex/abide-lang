@@ -1431,7 +1431,13 @@ fn fn_counterexample_help(counterexample: &[(String, String)]) -> String {
 }
 
 fn classify_function_unprovable(function_name: &str, hint: &str) -> (&'static str, String) {
-    if hint.contains(crate::messages::FN_CALL_PRECONDITION_FAILED) || hint.contains("precondition")
+    if hint.starts_with(crate::messages::FN_LOCAL_DOMAIN_PREFIX) {
+        (
+            "abide::verify::fn_local_domain_unproved",
+            format!("function `{function_name}` {hint}"),
+        )
+    } else if hint.contains(crate::messages::FN_CALL_PRECONDITION_FAILED)
+        || hint.contains("precondition")
     {
         (
             "abide::verify::fn_precondition_failed",

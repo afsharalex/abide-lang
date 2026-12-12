@@ -3553,6 +3553,7 @@ extern Gateway { command notify(key: identity); may notify {} }",
     #[test]
     fn expression_predicates_walk_nested_forms() {
         let assert_expr = IRExpr::Assert {
+            local_domain: None,
             expr: Box::new(bool_lit(true)),
             span: None,
         };
@@ -3695,6 +3696,7 @@ extern Gateway { command notify(key: identity); may notify {} }",
     #[test]
     fn expression_helpers_cover_remaining_recursive_branches() {
         let assert_expr = IRExpr::Assert {
+            local_domain: None,
             expr: Box::new(bool_lit(true)),
             span: None,
         };

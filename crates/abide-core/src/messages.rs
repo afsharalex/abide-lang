@@ -566,6 +566,18 @@ pub const FN_TERMINATION_FAILED: &str =
 /// Assertion in fn body failed — could not prove it holds at that point.
 pub const FN_ASSERT_FAILED: &str = "assertion may not hold at this point in the function body";
 
+pub const FN_LOCAL_DOMAIN_PREFIX: &str = "cannot prove that the value stored in ";
+
+pub fn assertion_failure(local: Option<&crate::diagnostic::LocalDomain>) -> String {
+    match local {
+        Some(local) => format!(
+            "{FN_LOCAL_DOMAIN_PREFIX}`{}` satisfies its declared type `{}`",
+            local.name, local.declared_type
+        ),
+        None => FN_ASSERT_FAILED.to_owned(),
+    }
+}
+
 /// Assume warning — condition not verified, user takes responsibility.
 pub const FN_ASSUME_WARNING: &str =
     "assume: condition not verified — user asserts this holds without proof";

@@ -693,9 +693,12 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
             Box::new(resolve_expr(ctx, bound, r)),
             *sp,
         ),
-        EExpr::Assert(ty, e, sp) => {
-            EExpr::Assert(ty.clone(), Box::new(resolve_expr(ctx, bound, e)), *sp)
-        }
+        EExpr::Assert(ty, e, local_domain, sp) => EExpr::Assert(
+            ty.clone(),
+            Box::new(resolve_expr(ctx, bound, e)),
+            local_domain.clone(),
+            *sp,
+        ),
         EExpr::Assume(ty, e, sp) => {
             EExpr::Assume(ty.clone(), Box::new(resolve_expr(ctx, bound, e)), *sp)
         }

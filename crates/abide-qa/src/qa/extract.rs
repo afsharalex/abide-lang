@@ -1999,6 +1999,7 @@ mod tests {
         );
         assert_eq!(
             display_ir_expr(&IRExpr::Assert {
+                local_domain: None,
                 expr: Box::new(var("ok")),
                 span: None,
             }),

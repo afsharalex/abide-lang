@@ -1075,3 +1075,53 @@ fn recursive_input_uses_the_observed_path_without_truncating_deeper_values() {
         }
     }
 }
+
+#[test]
+fn typed_local_diagnostics_name_the_store_and_domain_without_relabeling_assertions() {
+    let body = r"fn init_bad(): int ensures true { var size: U16 = 65536; size }
+fn assign_bad(): int ensures true { var level: Byte = 0; level = 256; level }
+fn param_bad(cap: Byte): int ensures true { cap = 256; cap }
+fn plain(): int ensures true { var limit: Byte = 0; assert limit > 0; limit }
+fn seq_bad(): int ensures true { var data: Seq<Byte> = Seq(300); 0 }
+fn bad_loop(): int ensures true {
+  var x: Byte = 0;
+  while x < 300 invariant x >= 0 and x <= 300 decreases 300 - x { x = x + 1; }
+  x
+}
+fn valid(): int ensures result == 255 { var x: Byte = 0; x = 255; x }";
+    let source = format!("{TYPES}{body}");
+    for solver in ["z3", "cvc5"] {
+        let report = report(body, solver);
+        assert_eq!(report["diagnostics"], serde_json::json!([]));
+        let results = report["results"].as_array().unwrap();
+        assert_eq!(results.len(), 7, "{solver}: {report}");
+        let result = |name: &str| results.iter().find(|r| r["name"] == name).unwrap();
+        assert_eq!(result("valid")["kind"], "fn_contract_proved");
+        assert_eq!(result("fn_plain")["kind"], "unprovable");
+        assert_eq!(
+            result("fn_plain")["hint"],
+            "assertion may not hold at this point in the function body"
+        );
+        for (function, name, ty, store) in [
+            ("fn_init_bad", "size", "U16", "var size: U16 = 65536"),
+            ("fn_assign_bad", "level", "Byte", "level = 256"),
+            ("fn_param_bad", "cap", "Byte", "cap = 256"),
+            (
+                "fn_seq_bad",
+                "data",
+                "Seq<Byte>",
+                "var data: Seq<Byte> = Seq(300)",
+            ),
+            ("fn_bad_loop", "x", "Byte", "x = x + 1"),
+        ] {
+            let r = result(function);
+            assert_eq!(r["kind"], "unprovable", "{solver}: {r}");
+            let start = source.find(store).unwrap();
+            assert_eq!(
+                r["span"],
+                serde_json::json!({"start":start,"end":start+store.len()})
+            );
+            assert_eq!(r["hint"], format!("cannot prove that the value stored in `{name}` satisfies its declared type `{ty}`"), "{solver}: {r}");
+        }
+    }
+}

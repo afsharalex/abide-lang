@@ -443,6 +443,7 @@ impl DefEnv {
         let mut checks: Vec<_> = requires
             .into_iter()
             .map(|expr| IRExpr::Assert {
+                local_domain: None,
                 expr: Box::new(expr),
                 span: None,
             })
@@ -887,7 +888,12 @@ fn rewrite_self_field_refs_inner(
             )),
             span,
         },
-        IRExpr::Assert { expr, span } => IRExpr::Assert {
+        IRExpr::Assert {
+            expr,
+            local_domain,
+            span,
+        } => IRExpr::Assert {
+            local_domain,
             expr: Box::new(rewrite_self_field_refs_inner(
                 *expr,
                 receiver,
@@ -1873,7 +1879,12 @@ fn substitute_var_inner(
             expr: Box::new(substitute_var_inner(*expr, var_name, replacement, repl_fv)),
             span: None,
         },
-        IRExpr::Assert { expr, span } => IRExpr::Assert {
+        IRExpr::Assert {
+            expr,
+            local_domain,
+            span,
+        } => IRExpr::Assert {
+            local_domain,
             expr: Box::new(substitute_var_inner(*expr, var_name, replacement, repl_fv)),
             span,
         },
@@ -3155,6 +3166,7 @@ mod tests {
                 span: None,
             },
             IRExpr::Assert {
+                local_domain: None,
                 expr: Box::new(status_ref.clone()),
                 span: None,
             },
@@ -3300,6 +3312,7 @@ mod tests {
                     span: None,
                 },
                 IRExpr::Assert {
+                    local_domain: None,
                     expr: Box::new(bin("OpEq", target.clone(), int_lit(1), IRType::Bool)),
                     span: None,
                 },

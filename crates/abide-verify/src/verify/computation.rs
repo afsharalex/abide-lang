@@ -184,6 +184,7 @@ fn conditional(cond: IRExpr, left: IRExpr, right: IRExpr) -> IRExpr {
 
 fn assertion(expr: IRExpr) -> IRExpr {
     IRExpr::Assert {
+        local_domain: None,
         expr: Box::new(expr),
         span: None,
     }
@@ -271,7 +272,12 @@ impl Evaluation {
     fn eval(&mut self, expr: &IRExpr, budget: &mut Budget) -> Option<IRExpr> {
         budget.steps = budget.steps.checked_sub(1)?;
         match expr {
-            IRExpr::Assert { expr, span } if budget.execution => Some(IRExpr::Assert {
+            IRExpr::Assert {
+                expr,
+                local_domain,
+                span,
+            } if budget.execution => Some(IRExpr::Assert {
+                local_domain: local_domain.clone(),
                 expr: Box::new(self.eval(expr, budget)?),
                 span: *span,
             }),

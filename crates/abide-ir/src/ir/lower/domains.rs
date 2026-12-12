@@ -521,6 +521,29 @@ fn declared_type<'a>(scope: &'a LocalScope, name: &str) -> Option<&'a E::Ty> {
         .and_then(|(_, ty)| ty.as_ref())
 }
 
+// Keep named aliases visible, including inside composite annotations.
+fn declared_type_label(ty: &E::Ty) -> String {
+    use E::Ty;
+    let list = |ts: &[Ty]| {
+        ts.iter()
+            .map(declared_type_label)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match ty {
+        Ty::Set(t) | Ty::Seq(t) => format!("{}<{}>", ty.name(), declared_type_label(t)),
+        Ty::Map(k, v) => format!(
+            "Map<{}, {}>",
+            declared_type_label(k),
+            declared_type_label(v)
+        ),
+        Ty::Tuple(ts) => format!("({})", list(ts)),
+        Ty::Param(n, ts) => format!("{n}<{}>", list(ts)),
+        Ty::Refinement(base, _) => format!("{} {{ … }}", declared_type_label(base)),
+        _ => ty.name().to_owned(),
+    }
+}
+
 fn domain_assertion(
     ty: &E::Ty,
     name: &str,
@@ -528,8 +551,13 @@ fn domain_assertion(
     ctx: &DomainCtx<'_>,
 ) -> Option<E::EExpr> {
     let value = E::EExpr::Var(ty.clone(), name.to_owned(), None);
-    domain_predicate(ty, &value, ctx)
-        .map(|domain| E::EExpr::Assert(bool_ty(), Box::new(domain), span))
+    domain_predicate(ty, &value, ctx).map(|domain| {
+        let origin = abide_core::diagnostic::LocalDomain {
+            name: name.to_owned(),
+            declared_type: declared_type_label(ty),
+        };
+        E::EExpr::Assert(bool_ty(), Box::new(domain), Some(Box::new(origin)), span)
+    })
 }
 
 /// Make every store into a typed local (or parameter) an obligation: after a

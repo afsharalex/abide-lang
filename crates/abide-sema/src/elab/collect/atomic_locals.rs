@@ -148,7 +148,7 @@ impl Scope {
                     self.process_statement(no, &mut names.clone());
                 }
             }
-            EExpr::Assert(_, inner, _) => self.value(inner, names),
+            EExpr::Assert(_, inner, _, _) => self.value(inner, names),
             _ => {
                 // Reuse the immutable-binding and pure-value checks for a
                 // simple statement; only enclosing control creates boundaries.

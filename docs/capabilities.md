@@ -160,6 +160,12 @@ local or parameter is proved in range at its declaration and at each
 reassignment, and a record or enum constructor must prove each field value in
 its declared domain under the conditions reaching the construction. A caller
 relies on a result domain only through the callee's checked postcondition.
+When the verifier cannot prove a local or parameter store, the diagnostic
+points to the declaration or assignment and names the variable and type,
+such as `size` and `U16`. Anonymous refinements use an abbreviated label
+such as `int { … }`. A failed store obligation remains unproved unless a
+concrete violation is established. Explicit `assert` statements retain
+their own diagnostic.
 [Refinement domain controls](../crates/abide/tests/refinement_domains.rs)
 cover boundary values, empty collections, guarded construction and too-tight
 claims on Z3 and CVC5. For a recursive list of bytes, every head is in

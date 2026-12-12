@@ -454,7 +454,12 @@ pub(super) fn qualify_query_vars_scoped(
         }
 
         // ── Assert / Assume ─────────────────────────────────────────
-        IRExpr::Assert { expr: e, span } => IRExpr::Assert {
+        IRExpr::Assert {
+            expr: e,
+            local_domain,
+            span,
+        } => IRExpr::Assert {
+            local_domain: local_domain.clone(),
             expr: Box::new(r(e)),
             span: *span,
         },

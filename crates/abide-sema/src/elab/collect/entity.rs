@@ -642,7 +642,7 @@ pub(super) fn find_first_prime(expr: &EExpr) -> Option<crate::span::Span> {
         | EExpr::Historically(_, e, _)
         | EExpr::Once(_, e, _)
         | EExpr::Previously(_, e, _)
-        | EExpr::Assert(_, e, _)
+        | EExpr::Assert(_, e, _, _)
         | EExpr::Assume(_, e, _)
         | EExpr::Card(_, e, _) => find_first_prime(e),
         EExpr::BinOp(_, _, a, b, _)
@@ -1015,7 +1015,7 @@ pub(super) fn collect_var_names_inner(
         | EExpr::Historically(_, e, _)
         | EExpr::Once(_, e, _)
         | EExpr::Previously(_, e, _)
-        | EExpr::Assert(_, e, _)
+        | EExpr::Assert(_, e, _, _)
         | EExpr::Assume(_, e, _)
         | EExpr::NamedPair(_, _, e, _)
         | EExpr::Card(_, e, _)

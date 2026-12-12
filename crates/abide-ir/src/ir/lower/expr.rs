@@ -92,7 +92,8 @@ pub(super) fn lower_expr(e: &E::EExpr, ctx: &LowerCtx<'_>) -> IRExpr {
             right: Box::new(lower_expr(right, ctx)),
             span: *sp,
         },
-        E::EExpr::Assert(_, expr, sp) => IRExpr::Assert {
+        E::EExpr::Assert(_, expr, local_domain, sp) => IRExpr::Assert {
+            local_domain: local_domain.clone(),
             expr: Box::new(lower_expr(expr, ctx)),
             span: *sp,
         },

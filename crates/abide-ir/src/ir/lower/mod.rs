@@ -1230,9 +1230,12 @@ fn subst_dollar(name: Subst<'_>, expr: &E::EExpr) -> E::EExpr {
             Box::new(subst_dollar(name, right)),
             *span,
         ),
-        E::EExpr::Assert(ty, inner, span) => {
-            E::EExpr::Assert(ty.clone(), Box::new(subst_dollar(name, inner)), *span)
-        }
+        E::EExpr::Assert(ty, inner, local_domain, span) => E::EExpr::Assert(
+            ty.clone(),
+            Box::new(subst_dollar(name, inner)),
+            local_domain.clone(),
+            *span,
+        ),
         E::EExpr::Assume(ty, inner, span) => {
             E::EExpr::Assume(ty.clone(), Box::new(subst_dollar(name, inner)), *span)
         }

@@ -128,7 +128,7 @@ pub(super) fn check_match_exhaustiveness(
         | EExpr::Historically(_, e, _)
         | EExpr::Once(_, e, _)
         | EExpr::Previously(_, e, _)
-        | EExpr::Assert(_, e, _)
+        | EExpr::Assert(_, e, _, _)
         | EExpr::Assume(_, e, _)
         | EExpr::Prime(_, e, _)
         | EExpr::Card(_, e, _)

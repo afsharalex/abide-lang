@@ -2100,6 +2100,7 @@ mod tests {
             span: None,
         });
         assert_needs(IRExpr::Assert {
+            local_domain: None,
             expr: Box::new(bool_lit(true)),
             span: None,
         });
