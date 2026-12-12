@@ -4,6 +4,7 @@
 
 pub mod process;
 
+mod collection_forall;
 mod persistent;
 
 use std::borrow::Cow;
@@ -613,7 +614,7 @@ impl<'a> ExplicitModel<'a> {
                     }
                 }
                 let candidates = if let Some(witness) =
-                    initial_witness.filter(|_| replay_data_type(&field.ty))
+                    initial_witness.filter(|_| supplied_replay_field(field))
                 {
                     replay_initial_values(
                         field,
@@ -3238,7 +3239,7 @@ fn enumerate_slot_initial_values(
 ) -> Result<Vec<Vec<ExplicitValue>>, String> {
     let mut out = vec![Vec::new()];
     for field in &spec.fields {
-        let values = if let Some(witness) = witness.filter(|_| replay_data_type(&field.ty)) {
+        let values = if let Some(witness) = witness.filter(|_| supplied_replay_field(field)) {
             replay_initial_values(
                 field,
                 witness
@@ -3475,6 +3476,12 @@ fn field_values_satisfying_constraint(
 
 // Only use supplied values for data whose concrete shape can be checked without
 // enumerating its domain. Entity slots and their activity use the pool checks.
+// A supplied reference can have any identity value. Never initialize an
+// intrinsic identity from the witness: the slot determines it independently.
+fn supplied_replay_field(field: &IRField) -> bool {
+    replay_data_type(&field.ty) || (!field.is_identity && field.ty == IRType::Identity)
+}
+
 fn replay_data_type(ty: &IRType) -> bool {
     match explicit_runtime_type(ty) {
         IRType::String
@@ -3582,6 +3589,7 @@ fn replay_value_has_type(value: &ExplicitValue, ty: &IRType) -> bool {
     match (value, ty) {
         (ExplicitValue::Bool(_), IRType::Bool)
         | (ExplicitValue::Int(_) | ExplicitValue::BigInt(_), IRType::Int)
+        | (ExplicitValue::Identity(_), IRType::Identity)
         | (ExplicitValue::Str(_), IRType::String)
         | (ExplicitValue::Real(_), IRType::Real) => true,
         (ExplicitValue::Record(values), IRType::Record { fields, .. }) => {
@@ -4152,7 +4160,7 @@ fn build_entity_spec_for_replay<'a>(
         .collect::<Vec<_>>();
     let mut field_indices = HashMap::new();
     for (index, field) in fields.iter().enumerate() {
-        let supplied = replay_defs.is_some() && replay_data_type(&field.ty);
+        let supplied = replay_defs.is_some() && supplied_replay_field(field);
         if let Some(initial_constraint) = &field.initial_constraint {
             let value_locals = HashSet::from(["$".to_owned()]);
             let initial_constraint_field_types =
@@ -7111,7 +7119,9 @@ fn supports_state_expr(
             domain: IRType::Int,
             body,
             ..
-        } if persistent::guarded_integer_forall(var, body).is_some() => {
+        } if persistent::guarded_integer_forall(var, body).is_some()
+            || collection_forall::domain(var, body).is_some() =>
+        {
             let mut values = value_locals.clone();
             values.insert(var.clone());
             let mut slots = slot_locals.clone();
@@ -7500,6 +7510,26 @@ fn eval_expr_with_store_ranges(
             .collect::<Result<_, _>>()
             .map(ExplicitValue::Set),
         IRExpr::MapLit { entries, .. } => Ok(ExplicitValue::Map(eval_map_entries(ctx, entries)?)),
+        IRExpr::MapUpdate {
+            map,
+            key,
+            value,
+            ty: IRType::Seq { .. },
+            ..
+        } => {
+            let ExplicitValue::Seq(mut values) = eval_expr_with_store_ranges(ctx, map)? else {
+                return Err("expected sequence for update".into());
+            };
+            let index = eval_expr_with_store_ranges(ctx, key)?
+                .as_integer()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or_else(|| "sequence update index must be a nonnegative integer".to_owned())?;
+            *values
+                .get_mut(index)
+                .ok_or_else(|| "sequence update index out of bounds".to_owned())? =
+                eval_expr_with_store_ranges(ctx, value)?;
+            Ok(ExplicitValue::Seq(values))
+        }
         IRExpr::MapUpdate {
             map, key, value, ..
         } => {
@@ -8400,6 +8430,20 @@ fn quantifier_bindings_for_body<'a>(
                 })
                 .collect();
             return Ok((bindings, consequent));
+        }
+        if let Some(domain) = collection_forall::domain(var, body) {
+            let mut slots = ctx.slot_locals.clone();
+            slots.remove(var);
+            let bindings = domain
+                .values(ctx)?
+                .into_iter()
+                .map(|value| {
+                    let mut values = ctx.value_locals.clone();
+                    values.insert(var.to_owned(), value);
+                    (values, slots.clone())
+                })
+                .collect();
+            return Ok((bindings, body));
         }
     }
     let IRType::Entity { name: entity_name } = domain else {
@@ -10569,6 +10613,60 @@ verify completion {{
                     "{results:#?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn collection_forall_checks_present_keys_values_and_the_complement() {
+        let state = ExplicitState {
+            completions: Default::default(),
+            system_values: vec![],
+            entity_slots: vec![],
+        };
+        for (body, expected) in [
+            ("i in m implies m[i] == 2", Some(true)),
+            ("i in m implies m[i] == 1", Some(false)),
+            ("i in m or xs[0] == i", Some(false)),
+            ("xs[0] == i implies i in m", Some(false)),
+            ("i >= 0 and i < #xs implies xs[i] < 7", Some(false)),
+            ("i >= 0 and i < #xs implies xs[i] <= 7", Some(true)),
+            ("i in m or i + 1 != 10", None),
+        ] {
+            let ir = crate::verify::tests::lower_source_file(
+                "support.ab",
+                &format!("fn ok(m: Map<int,int>, xs:Seq<int>):bool = all i:int | {body};"),
+            );
+            let mut expr = &ir.functions[0].body;
+            while let IRExpr::Lam { body, .. } = expr {
+                expr = body;
+            }
+            let values = HashMap::from([
+                (
+                    "m".to_owned(),
+                    ExplicitValue::Map(BTreeMap::from([(
+                        ExplicitValue::Int(42),
+                        ExplicitValue::Int(2),
+                    )])),
+                ),
+                (
+                    "xs".to_owned(),
+                    ExplicitValue::Seq(vec![ExplicitValue::Int(5), ExplicitValue::Int(7)]),
+                ),
+            ]);
+            let result = eval_expr(
+                &state,
+                expr,
+                None,
+                &HashMap::new(),
+                &[],
+                &values,
+                &HashMap::new(),
+            );
+            assert_eq!(
+                result.as_ref().ok(),
+                expected.map(ExplicitValue::Bool).as_ref(),
+                "{body} {result:?}"
+            );
         }
     }
 

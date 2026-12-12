@@ -539,6 +539,36 @@ pub(super) fn dynamic_to_smt_value(d: Dynamic) -> SmtValue {
     }
 }
 
+// Model text for concatenation and extracts is solver-specific. Ask for
+// length and each ordered projection, charging the enclosing value budget.
+fn decode_sequence(
+    model: &Model,
+    val: &SmtValue,
+    element: &IRType,
+    remaining: usize,
+    mut decode: impl FnMut(&SmtValue) -> Result<op::WitnessValue, String>,
+) -> Result<op::WitnessValue, String> {
+    let len = smt::seq_length(val, element)?;
+    let len = model
+        .eval(len.as_int()?, true)
+        .and_then(|v| v.as_i64())
+        .ok_or_else(|| "cannot decode counterexample sequence length".to_owned())?;
+    let count =
+        usize::try_from(len).map_err(|_| "invalid counterexample sequence length".to_owned())?;
+    if count > remaining {
+        return Err("counterexample sequence exceeds decoding budget".into());
+    }
+    let mut values = Vec::with_capacity(count);
+    for index in 0..len {
+        values.push(decode(&smt::seq_index(
+            val,
+            &smt::int_val(index),
+            element,
+        )?)?);
+    }
+    Ok(op::WitnessValue::Seq(values))
+}
+
 /// Decode the complete source input before publishing a function refutation.
 pub(super) fn extract_model_value(
     model: &Model,
@@ -578,7 +608,13 @@ impl FunctionWitness<'_> {
         let next = depth + 1;
         match ty {
             IRType::Map { key, value } => {
-                let keys = self.finite_keys(val, key, &smt::map_none_dynamic(value)?)?;
+                let keys = finite_keys(
+                    self.model,
+                    &mut self.remaining,
+                    val,
+                    key,
+                    &smt::map_none_dynamic(value)?,
+                )?;
                 let mut entries = Vec::new();
                 for k in keys {
                     let member = smt::map_has(val, &k, value)?;
@@ -593,7 +629,13 @@ impl FunctionWitness<'_> {
                 Ok(op::WitnessValue::Map(entries))
             }
             IRType::Set { element } => {
-                let keys = self.finite_keys(val, element, &smt::bool_val(false).to_dynamic())?;
+                let keys = finite_keys(
+                    self.model,
+                    &mut self.remaining,
+                    val,
+                    element,
+                    &smt::bool_val(false).to_dynamic(),
+                )?;
                 let mut entries = Vec::new();
                 for key in keys {
                     let present = val
@@ -651,25 +693,9 @@ impl FunctionWitness<'_> {
                 Err(format!("model did not identify a constructor for `{name}`"))
             }
             IRType::Seq { element } => {
-                let length = smt::seq_length(val, element)?;
-                let length = self
-                    .model
-                    .eval(length.as_int()?, true)
-                    .and_then(|v| v.as_i64())
-                    .ok_or_else(|| {
-                        "cannot decode function counterexample sequence length".to_owned()
-                    })?;
-                let count = usize::try_from(length)
-                    .map_err(|_| "invalid counterexample sequence length".to_owned())?;
-                if count > self.remaining {
-                    return Err("function counterexample exceeds decoding budget".to_owned());
-                }
-                let mut values = Vec::with_capacity(count);
-                for index in 0..length {
-                    let value = smt::seq_index(val, &smt::int_val(index), element)?;
-                    values.push(self.value(&value, element, next)?);
-                }
-                Ok(op::WitnessValue::Seq(values))
+                decode_sequence(self.model, val, element, self.remaining, |value| {
+                    self.value(value, element, next)
+                })
             }
             IRType::Refinement { base, .. } => self.value(val, base, next),
             _ => extract_witness_value(self.model, val, &self.vctx.variants, ty),
@@ -682,57 +708,55 @@ impl FunctionWitness<'_> {
             .and_then(|v| v.as_bool())
             .ok_or_else(|| "undecidable membership or constructor in counterexample".to_owned())
     }
+}
 
-    fn finite_keys(
-        &mut self,
-        val: &SmtValue,
-        ty: &IRType,
-        absent: &Dynamic,
-    ) -> Result<Vec<SmtValue>, String> {
-        let array = val.as_array()?;
-        let mut keys = Vec::new();
-        if matches!(ty, IRType::Bool) {
-            keys.extend([
-                smt::bool_val(false).to_dynamic(),
-                smt::bool_val(true).to_dynamic(),
-            ]);
-        } else {
-            let mut term = self
-                .model
-                .eval(&val.to_dynamic(), true)
-                .ok_or_else(|| "missing array model for function input".to_owned())?;
-            while let Some((base, key)) = term.array_store_parts()? {
-                self.remaining = self
-                    .remaining
-                    .checked_sub(1)
-                    .ok_or_else(|| "function counterexample exceeds decoding budget".to_owned())?;
-                if !keys.iter().any(|existing| key.same_term(existing)) {
-                    keys.push(key);
-                }
-                term = base;
+fn finite_keys(
+    model: &Model,
+    remaining: &mut usize,
+    val: &SmtValue,
+    ty: &IRType,
+    absent: &Dynamic,
+) -> Result<Vec<SmtValue>, String> {
+    let array = val.as_array()?;
+    let mut keys = Vec::new();
+    if matches!(ty, IRType::Bool) {
+        keys.extend([
+            smt::bool_val(false).to_dynamic(),
+            smt::bool_val(true).to_dynamic(),
+        ]);
+    } else {
+        let mut term = model
+            .eval(&val.to_dynamic(), true)
+            .ok_or_else(|| "missing array model for collection input".to_owned())?;
+        while let Some((base, key)) = term.array_store_parts()? {
+            *remaining = remaining
+                .checked_sub(1)
+                .ok_or_else(|| "counterexample exceeds decoding budget".to_owned())?;
+            if !keys.iter().any(|existing| key.same_term(existing)) {
+                keys.push(key);
             }
+            term = base;
         }
-        // Native shape alone is insufficient: a store may override an
-        // everywhere-present default. Certify equality in this very model.
-        let mut finite = smt::const_array(&smt::ir_type_to_sort(ty)?, absent);
-        for key in &keys {
-            finite = finite.store(key, &array.select(key));
-        }
-        if self
-            .model
-            .eval(&smt::array_eq(array, &finite), true)
-            .and_then(|v| v.as_bool())
-            != Some(true)
-        {
-            return Err(
-                "could not establish finite support for a collection counterexample".to_owned(),
-            );
-        }
-        Ok(keys
-            .into_iter()
-            .map(|key| smt::dynamic_to_typed_value(key, ty))
-            .collect())
     }
+    // Native shape alone is insufficient: a store may override an
+    // everywhere-present default. Certify equality in this very model.
+    let mut finite = smt::const_array(&smt::ir_type_to_sort(ty)?, absent);
+    for key in &keys {
+        finite = finite.store(key, &array.select(key));
+    }
+    if model
+        .eval(&smt::array_eq(array, &finite), true)
+        .and_then(|v| v.as_bool())
+        != Some(true)
+    {
+        return Err(
+            "could not establish finite support for a collection counterexample".to_owned(),
+        );
+    }
+    Ok(keys
+        .into_iter()
+        .map(|key| smt::dynamic_to_typed_value(key, ty))
+        .collect())
 }
 
 /// Elapsed time in milliseconds, saturating to `u64::MAX`.
@@ -1822,44 +1846,49 @@ fn extract_witness_value_with_pool(
         )));
     }
     if let IRType::Map { key, value } = ty {
-        if let Some((support, keys)) = super::harness::enum_map_support(variants, val, key, value)?
+        // Only publish entries if this very model certifies finite support.
+        let keys = if pool.is_some() && **key == IRType::Int && **value == IRType::Int {
+            finite_keys(model, remaining, val, key, &smt::map_none_dynamic(value)?).ok()
+        } else if let Some((support, keys)) =
+            super::harness::enum_map_support(variants, val, key, value)?
         {
-            if model.eval(&support, true).and_then(|b| b.as_bool()) == Some(true) {
-                let mut entries = Vec::new();
-                for k in keys {
-                    let present = smt::map_has(val, &k, value)?.to_bool()?;
-                    match model.eval(&present, true).and_then(|b| b.as_bool()) {
-                        Some(true) => {
-                            let payload = smt::map_lookup(val, &k, value)?;
-                            entries.push((
-                                extract_witness_value_with_pool(
-                                    model,
-                                    &k,
-                                    variants,
-                                    key,
-                                    pool,
-                                    depth + 1,
-                                    remaining,
-                                )?,
-                                extract_witness_value_with_pool(
-                                    model,
-                                    &payload,
-                                    variants,
-                                    value,
-                                    pool,
-                                    depth + 1,
-                                    remaining,
-                                )?,
-                            ));
-                        }
-                        Some(false) => {}
-                        None => {
-                            return Err("could not determine enum map key membership".to_owned())
-                        }
+            (model.eval(&support, true).and_then(|b| b.as_bool()) == Some(true)).then_some(keys)
+        } else {
+            None
+        };
+        if let Some(keys) = keys {
+            let mut entries = Vec::new();
+            for k in keys {
+                let present = smt::map_has(val, &k, value)?.to_bool()?;
+                match model.eval(&present, true).and_then(|b| b.as_bool()) {
+                    Some(true) => {
+                        let payload = smt::map_lookup(val, &k, value)?;
+                        entries.push((
+                            extract_witness_value_with_pool(
+                                model,
+                                &k,
+                                variants,
+                                key,
+                                pool,
+                                depth + 1,
+                                remaining,
+                            )?,
+                            extract_witness_value_with_pool(
+                                model,
+                                &payload,
+                                variants,
+                                value,
+                                pool,
+                                depth + 1,
+                                remaining,
+                            )?,
+                        ));
                     }
+                    Some(false) => {}
+                    None => return Err("could not determine map key membership".to_owned()),
                 }
-                return Ok(op::WitnessValue::Map(entries));
             }
+            return Ok(op::WitnessValue::Map(entries));
         }
     }
     // An array is empty only if the producing model establishes extensional equality.
@@ -1997,6 +2026,19 @@ fn extract_witness_value_with_pool(
             }
             _ => Err("expected Int or Dynamic SMT value for enum extraction".to_owned()),
         },
+        IRType::Seq { element } if pool.is_some() => {
+            decode_sequence(model, val, element, *remaining, |item| {
+                extract_witness_value_with_pool(
+                    model,
+                    item,
+                    variants,
+                    element,
+                    pool,
+                    depth + 1,
+                    remaining,
+                )
+            })
+        }
         IRType::Record { fields, .. } if pool.is_some() => {
             let mut members = BTreeMap::new();
             for field in fields {

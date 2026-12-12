@@ -1234,3 +1234,111 @@ fn repository_prepare_reachability_retains_callees_of_every_guarded_clause() {
         );
     }
 }
+
+#[test]
+fn collection_replay_checks_sequence_contents_and_reference_identity() {
+    let source = include_str!("../../../../abide/tests/fixtures/collection-state/cpu.ab")
+        .replace("v <= 255", "v <= 256");
+    let ir = lower_source_file("bad.ab", &source);
+    let verify = &ir.verifies[0];
+    let mut shallow = verify.clone();
+    shallow.depth = Some(1);
+    let result = check_verify_block(
+        &ir,
+        &VerifyContext::from_ir(&ir),
+        &defenv::DefEnv::from_ir(&ir),
+        &shallow,
+        &short_solver_regression_config(),
+    );
+    let witness = result.operational_witness().expect("CPU counterexample");
+    let replay = replay_counterexample_witness(&ir, verify, witness);
+    assert!(replay.checked && replay.property_violated, "{replay:?}");
+    let safe = lower_source_file("safe.ab", &source.replace("<= 255", "<= 256"));
+    let control = replay_counterexample_witness(&safe, &safe.verifies[0], witness);
+    assert!(control.checked && !control.property_violated, "{control:?}");
+    for (index, state) in witness.behavior().states().iter().enumerate() {
+        let (slot, entity) = state.entity_slots().iter().next().unwrap();
+        let op::WitnessValue::Seq(regs) = &entity.fields()["regs"] else {
+            panic!("opaque registers")
+        };
+        assert_eq!(regs.len(), 4);
+        assert_eq!(regs.contains(&op::WitnessValue::Int(256)), index == 1);
+        let mut changed = regs.clone();
+        changed[0] = op::WitnessValue::Int(19);
+        for (name, wrong) in [
+            ("regs", op::WitnessValue::Seq(changed)),
+            ("id", op::WitnessValue::Identity("491".into())),
+        ] {
+            let mut replacement = op::EntityState::builder(true);
+            for (field, value) in entity.fields() {
+                replacement = replacement.field(
+                    field,
+                    if field == name {
+                        wrong.clone()
+                    } else {
+                        value.clone()
+                    },
+                );
+            }
+            let forged = replace_witness_slot(witness, index, slot, replacement.build());
+            assert!(
+                !replay_counterexample_witness(&ir, verify, &forged).checked,
+                "{name} at {index}"
+            );
+        }
+    }
+}
+
+#[test]
+fn collection_replay_rejects_forged_channel_counts() {
+    let source = include_str!("../../../../abide/tests/fixtures/collection-state/channel.ab")
+        .replace(
+            "copies(inflight, Seq::head(wire)) + 1",
+            "copies(inflight, Seq::head(wire)) + 2",
+        );
+    let ir = lower_source_file("channel.ab", &source);
+    let mut verify = ir
+        .verifies
+        .iter()
+        .find(|v| v.name == "counts_match_wire")
+        .unwrap()
+        .clone();
+    verify.depth = Some(2);
+    let result = check_verify_block(
+        &ir,
+        &VerifyContext::from_ir(&ir),
+        &defenv::DefEnv::from_ir(&ir),
+        &verify,
+        &short_solver_regression_config(),
+    );
+    let witness = result
+        .operational_witness()
+        .expect("duplicate counterexample");
+    let replay = replay_counterexample_witness(&ir, &verify, witness);
+    assert!(replay.checked && replay.property_violated, "{replay:?}");
+    let (slot, entity) = witness.behavior().states()[2]
+        .entity_slots()
+        .iter()
+        .next()
+        .unwrap();
+    let op::WitnessValue::Seq(wire) = &entity.fields()["wire"] else {
+        panic!("opaque wire")
+    };
+    assert_eq!(wire.len(), 2);
+    assert_eq!(wire[0], wire[1]);
+    let count = |n| op::WitnessValue::Map(vec![(wire[0].clone(), op::WitnessValue::Int(n))]);
+    assert_eq!(entity.fields()["inflight"], count(3));
+    let mut replacement = op::EntityState::builder(true);
+    for (name, value) in entity.fields() {
+        replacement = replacement.field(
+            name,
+            if name == "inflight" {
+                count(4)
+            } else {
+                value.clone()
+            },
+        );
+    }
+    let forged = replace_witness_slot(witness, 2, slot, replacement.build());
+    assert!(!replay_counterexample_witness(&ir, &verify, &forged).checked);
+}

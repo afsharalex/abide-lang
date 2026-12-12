@@ -68,6 +68,21 @@ fn check(source: &str, target: &str, solver: &str, kind: &str, depth: u64) {
         );
     } else if kind == "counterexample" {
         let behavior = &row["evidence"]["payload"]["payload"]["payload"]["payload"]["behavior"];
+        assert_eq!(row["replay"]["checked"], true, "{solver} {target} {row}");
+        assert_eq!(
+            row["replay"]["property_violated"], true,
+            "{solver} {target} {row}"
+        );
+        for state in behavior["states"].as_array().unwrap() {
+            let fields = &state["entity_slots"][0]["state"]["fields"];
+            for field in if target == "registers_are_bytes" {
+                &["regs"][..]
+            } else {
+                &["wire", "rx"][..]
+            } {
+                assert_eq!(fields[field]["kind"], "seq", "{fields}");
+            }
+        }
         let steps = behavior["transitions"]
             .as_array()
             .unwrap_or_else(|| panic!("{row}"));

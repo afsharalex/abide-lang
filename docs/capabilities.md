@@ -95,8 +95,9 @@ slot fields and safety assertion. It can resolve closed data initializers such
 as a function that constructs a repository. It checks string arguments and
 payload constructors, preserves literal strings and assigns distinct concrete
 strings to fresh solver atoms. An empty map or set is materialized when the
-producing model confirms equality with the empty collection. Other symbolic
-array values remain opaque. The replay result reports whether the trace executed
+producing model confirms equality with the empty collection. Replay can
+also decode finite `Map<int, int>` values after the model confirms equality
+with the reconstructed map. Unsupported array shapes can remain opaque. The replay result reports whether the trace executed
 and, separately, whether that execution violated the assertion.
 [Repository workflow regression](../crates/abide-verify/tests/fixtures/adversarial/git_workflow_replay.ab)
 
@@ -257,8 +258,18 @@ solvers. For a single active slot and simple command dispatch, the checker
 can split a quantified safety check by action order, keeping integer inputs
 symbolic. It checks every prefix, including the initial state. This shortcut
 can establish bounded safety only. Counterexamples come from the original
-transition relation. A trace can identify the commands and arguments even
-when an identity or sequence field prevents explicit replay.
+transition relation. The CPU and channel counterexamples replay with ordered
+sequences, integer maps and supplied identity references. Entity-owned
+identities still come from the allocated slots.
+
+For `all i: int | i >= 0 and i < #xs implies …`, replay can enumerate the
+indices of a concrete sequence. For the channel count equality it checks
+all map keys and sequence values plus one integer outside their union.
+This works because the quantified integer appears only in membership,
+lookup and equality against fixed sequence positions. The latter check
+does not generalize to arbitrary arithmetic on that integer. These replay
+paths decline collections with more than 256 indices or distinct support
+values instead of sampling them.
 
 For a direct sequence replacement in an entity action, such as
 `xs' = xs[i := 1];`, the verifier checks `0 <= i and i < #xs` whenever
