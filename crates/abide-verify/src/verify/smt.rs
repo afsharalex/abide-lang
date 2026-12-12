@@ -659,23 +659,24 @@ pub fn enum_has_payload(ty: &IRType) -> bool {
     }
 }
 
-/// The enum a field holds directly, looking through refinements.
-fn direct_enum(ty: &IRType) -> Option<(&str, &[IRVariant])> {
+/// Stop at each nominal enum. Its declaration is traversed separately by
+/// the group search, which keeps mutually recursive branches finite.
+fn linked_enums<'a>(ty: &'a IRType, links: &mut Vec<(&'a str, &'a [IRVariant])>) {
     match ty {
-        IRType::Enum { name, variants } => Some((name, variants)),
-        IRType::Refinement { base, .. } => direct_enum(base),
-        _ => None,
-    }
-}
-
-/// The enums a field links to for recursion: held directly, or as the
-/// elements of a sequence, looking through refinements.
-fn linked_enum(ty: &IRType) -> Option<(&str, &[IRVariant])> {
-    match ty {
-        IRType::Enum { name, variants } => Some((name, variants)),
-        IRType::Refinement { base, .. } => linked_enum(base),
-        IRType::Seq { element } => linked_enum(element),
-        _ => None,
+        IRType::Enum { name, variants } => links.push((name, variants)),
+        IRType::Refinement { base, .. } => linked_enums(base, links),
+        IRType::Seq { element } => linked_enums(element, links),
+        IRType::Record { fields, .. } => {
+            for field in fields {
+                linked_enums(&field.ty, links);
+            }
+        }
+        IRType::Tuple { elements } => {
+            for element in elements {
+                linked_enums(element, links);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -720,22 +721,153 @@ fn mentions_enum(ty: &IRType, members: &[&str], visiting: &mut BTreeSet<String>)
     }
 }
 
-/// A recursive occurrence must be a direct field or a sequence element.
-/// Report the enum that occurs anywhere else.
-fn check_recursive_positions(ty: &IRType, members: &[&str]) -> Result<(), String> {
-    match ty {
-        IRType::Enum { name, .. } if members.contains(&name.as_str()) => Ok(()),
-        IRType::Refinement { base, .. } => check_recursive_positions(base, members),
-        IRType::Seq { element } => check_recursive_positions(element, members),
-        _ => {
-            for member in members {
-                if mentions_enum(ty, &[member], &mut BTreeSet::new()) {
-                    return Err(crate::messages::recursive_enum_through_container(member));
-                }
+/// Collect just the products on a path back into the recursive group.
+/// A product is itself a single-constructor datatype, so its constructor
+/// and projections must come from the same group as the enclosing enum.
+#[derive(Default)]
+struct RecursiveProducts<'a> {
+    by_name: std::collections::BTreeMap<String, &'a IRType>,
+    through_sequence: bool,
+}
+
+impl<'a> RecursiveProducts<'a> {
+    fn collect(&mut self, ty: &'a IRType, members: &[&str]) -> Result<bool, String> {
+        let recursive = match ty {
+            IRType::Enum { name, .. } if members.contains(&name.as_str()) => true,
+            IRType::Refinement { base, .. } => self.collect(base, members)?,
+            IRType::Seq { element } => {
+                let rec = self.collect(element, members)?;
+                self.through_sequence |= rec;
+                rec
             }
-            Ok(())
+            IRType::Record { fields, .. } => {
+                let mut rec = false;
+                for field in fields {
+                    rec |= self.collect(&field.ty, members)?;
+                }
+                rec
+            }
+            IRType::Tuple { elements } => {
+                let mut rec = false;
+                for element in elements {
+                    rec |= self.collect(element, members)?;
+                }
+                rec
+            }
+            _ => {
+                for member in members {
+                    if mentions_enum(ty, &[member], &mut BTreeSet::new()) {
+                        return Err(crate::messages::recursive_enum_through_container(member));
+                    }
+                }
+                false
+            }
+        };
+        if recursive && matches!(ty, IRType::Tuple { .. } | IRType::Record { .. }) {
+            let name = product_name(ty);
+            if self
+                .by_name
+                .insert(name.clone(), ty)
+                .is_some_and(|previous| carrier_key(previous) != carrier_key(ty))
+            {
+                return Err(format!("conflicting recursive products named `{name}`"));
+            }
+        }
+        Ok(recursive)
+    }
+
+    fn target(&self, ty: &IRType, members: &[&str]) -> Option<String> {
+        match ty {
+            IRType::Refinement { base, .. } => self.target(base, members),
+            IRType::Enum { name, .. } if members.contains(&name.as_str()) => Some(name.clone()),
+            IRType::Record { .. } | IRType::Tuple { .. } if !self.by_name.is_empty() => {
+                let name = product_name(ty);
+                self.by_name.contains_key(&name).then_some(name)
+            }
+            _ => None,
         }
     }
+
+    fn accessor(&self, ty: &IRType, members: &[&str]) -> Result<DatatypeAccessor, String> {
+        if let Some(target) = self.target(ty, members) {
+            return Ok(datatype_accessor_datatype(&target));
+        }
+        Ok(datatype_accessor_sort(ir_type_to_sort(ty)?))
+    }
+
+    fn builders(&self, members: &[&str]) -> Result<Vec<DatatypeBuilder>, String> {
+        let mut builders = Vec::new();
+        for (name, ty) in &self.by_name {
+            let (constructor, fields): (_, Vec<_>) = match ty {
+                IRType::Record { fields, .. } => (
+                    "Record",
+                    fields.iter().map(|f| (f.name.clone(), &f.ty)).collect(),
+                ),
+                IRType::Tuple { elements } => (
+                    "Tuple",
+                    elements
+                        .iter()
+                        .enumerate()
+                        .map(|(i, t)| (format!("field{i}"), t))
+                        .collect(),
+                ),
+                _ => return Err("expected recursive product".into()),
+            };
+            let accessors = fields
+                .iter()
+                .map(|(field, t)| Ok((field.as_str(), self.accessor(t, members)?)))
+                .collect::<Result<Vec<_>, String>>()?;
+            builders.push(datatype_builder_variant(
+                datatype_builder(name),
+                constructor,
+                accessors,
+            ));
+        }
+        Ok(builders)
+    }
+}
+
+// The solver sees the same nominal enum whether lowering supplied its full
+// definition or a shallow back-reference. Refinements restrict that carrier.
+fn carrier_key(ty: &IRType) -> String {
+    match ty {
+        IRType::Refinement { base, .. } => carrier_key(base),
+        IRType::Enum { name, variants } => {
+            format!("enum {name}:{:?}", resolved_enum_definition(name, variants))
+        }
+        IRType::Record { name, fields } => record_key(name, fields),
+        IRType::Tuple { elements } => tuple_key(elements),
+        IRType::Seq { element } => format!("seq {}", carrier_key(element)),
+        _ => format!("{ty:?}"),
+    }
+}
+
+// Delimit components without repeatedly escaping nested keys.
+fn component_key(ty: &IRType) -> String {
+    let key = carrier_key(ty);
+    format!("{}:{key}", key.len())
+}
+
+fn record_key(name: &str, fields: &[crate::ir::types::IRRecordField]) -> String {
+    let fields = fields
+        .iter()
+        .map(|f| format!("{}:{}", f.name, component_key(&f.ty)))
+        .collect::<String>();
+    format!("record {name}:{fields}")
+}
+
+fn tuple_key(elements: &[IRType]) -> String {
+    let fields = elements.iter().map(component_key).collect::<String>();
+    format!("tuple {fields}")
+}
+
+fn product_name(ty: &IRType) -> String {
+    let kind = if matches!(ty, IRType::Record { .. }) {
+        "Record"
+    } else {
+        "Tuple"
+    };
+    format!("{kind}Val_{}", stable_hash_hex(&carrier_key(ty)))
 }
 
 /// The definition to use for an enum seen with these variants.
@@ -744,7 +876,7 @@ fn resolved_enum_definition(name: &str, variants: &[IRVariant]) -> Vec<IRVariant
 }
 
 /// The enums that must be declared together with `root`: those it reaches
-/// through direct fields and sequence elements that reach it back. `root` is
+/// through fields, products and sequence elements that reach it back. `root` is
 /// first.
 fn recursive_enum_group(root: &str, definition: &[IRVariant]) -> Vec<(String, Vec<IRVariant>)> {
     fn reachable(
@@ -758,13 +890,14 @@ fn recursive_enum_group(root: &str, definition: &[IRVariant]) -> Vec<(String, Ve
             known
                 .entry(current)
                 .or_insert_with(|| current_definition.clone());
+            let mut links = Vec::new();
             for field in current_definition
                 .iter()
                 .flat_map(|variant| &variant.fields)
             {
-                let Some((target, inline)) = linked_enum(&field.ty) else {
-                    continue;
-                };
+                linked_enums(&field.ty, &mut links);
+            }
+            for (target, inline) in links {
                 if seen.insert(target.to_owned()) {
                     let target_definition = known
                         .get(target)
@@ -873,6 +1006,10 @@ pub fn tuple_sort(elements: &[IRType]) -> Result<Rc<DatatypeSort>, String> {
         .collect::<Result<Vec<_>, _>>()?;
     let key = format!("{:?}", sorts.iter().map(sort_name).collect::<Vec<_>>());
     TUPLE_SORT_CACHE.with(|cache| {
+        // Resolving the children can build this tuple inside a recursive group.
+        if let Some(found) = cache.borrow().get(&(family, tuple_key(elements))) {
+            return Ok(Rc::clone(found));
+        }
         if let Some(found) = cache.borrow().get(&(family, key.clone())) {
             return Ok(Rc::clone(found));
         }
@@ -900,9 +1037,9 @@ pub fn tuple_sort(elements: &[IRType]) -> Result<Rc<DatatypeSort>, String> {
 /// The datatype sort of a payload enum.
 ///
 /// An enum that refers to itself, or to enums that refer back to it, through
-/// direct fields or sequence elements is declared as one group of recursive
+/// direct fields, products or sequence elements is declared as one group of recursive
 /// datatypes, so a recursive field holds values of the datatype. Recursion
-/// through a set, map, record or tuple field is reported, not approximated.
+/// through a set or map is rejected.
 pub fn enum_sort(name: &str, variants: &[IRVariant]) -> Result<Rc<DatatypeSort>, String> {
     let family = AB::family();
     let definition = resolved_enum_definition(name, variants);
@@ -922,35 +1059,35 @@ pub fn enum_sort(name: &str, variants: &[IRVariant]) -> Result<Rc<DatatypeSort>,
         .iter()
         .map(|(member, _)| member.as_str())
         .collect::<Vec<_>>();
-    let mut nested = false;
+    let mut products = RecursiveProducts::default();
     for field in group
         .iter()
         .flat_map(|(_, definition)| definition)
         .flat_map(|variant| &variant.fields)
     {
-        check_recursive_positions(&field.ty, &members)?;
-        nested |= direct_enum(&field.ty).is_none()
-            && mentions_enum(&field.ty, &members, &mut BTreeSet::new());
+        products.collect(&field.ty, &members)?;
     }
-    if nested && family == SolverFamily::Cvc5 {
+    if products.through_sequence && family == SolverFamily::Cvc5 {
         // CVC5 rejects some obligations over such a datatype at check time
         // and aborts while building models for others, so the route declines
         // the type as a whole.
         return Err(crate::messages::nested_recursive_enum_needs_z3(name));
     }
-    if nested {
-        // A sequence of a member needs the member's sort before it exists.
+    let _product_guard = EnumSortsInProgress::enter(products.by_name.keys().cloned().collect())?;
+    if products.through_sequence {
+        // A sequence needs its element's sort before the group exists.
         ENUM_SORT_PLACEHOLDERS.with(|slot| {
             let mut placeholders = slot.borrow_mut();
-            for member in &members {
-                placeholders.insert(
-                    (*member).to_owned(),
-                    backend!(datatype_forward_sort, member),
-                );
+            for member in members
+                .iter()
+                .copied()
+                .chain(products.by_name.keys().map(String::as_str))
+            {
+                placeholders.insert(member.to_owned(), backend!(datatype_forward_sort, member));
             }
         });
     }
-    let mut builders = Vec::with_capacity(group.len());
+    let mut builders = Vec::with_capacity(group.len() + products.by_name.len());
     for (member, member_definition) in &group {
         let mut builder = datatype_builder(member);
         for variant in member_definition {
@@ -958,12 +1095,7 @@ pub fn enum_sort(name: &str, variants: &[IRVariant]) -> Result<Rc<DatatypeSort>,
                 .fields
                 .iter()
                 .map(|field| {
-                    let accessor = match direct_enum(&field.ty) {
-                        Some((target, _)) if group.iter().any(|(m, _)| m == target) => {
-                            datatype_accessor_datatype(target)
-                        }
-                        _ => datatype_accessor_sort(ir_type_to_sort(&field.ty)?),
-                    };
+                    let accessor = products.accessor(&field.ty, &members)?;
                     Ok((field.name.as_str(), accessor))
                 })
                 .collect::<Result<Vec<_>, String>>()?;
@@ -971,13 +1103,26 @@ pub fn enum_sort(name: &str, variants: &[IRVariant]) -> Result<Rc<DatatypeSort>,
         }
         builders.push(builder);
     }
-    let sorts = datatype_builder_finish_group(builders)?;
-    if sorts.len() != group.len() {
+    builders.extend(products.builders(&members)?);
+    let expected = builders.len();
+    let mut sorts = datatype_builder_finish_group(builders)?;
+    if sorts.len() != expected {
         return Err(format!(
-            "expected {} datatype sorts for enum `{name}`, the solver returned {}",
-            group.len(),
+            "expected {expected} datatype sorts for enum `{name}`, the solver returned {}",
             sorts.len()
         ));
+    }
+    for (ty, sort) in products.by_name.values().zip(sorts.drain(group.len()..)) {
+        let cache = if matches!(ty, IRType::Record { .. }) {
+            &RECORD_SORT_CACHE
+        } else {
+            &TUPLE_SORT_CACHE
+        };
+        cache.with(|cache| {
+            cache
+                .borrow_mut()
+                .insert((family, carrier_key(ty)), Rc::new(sort));
+        });
     }
     let mut root = None;
     for ((member, member_definition), sort) in group.iter().zip(sorts) {
@@ -1015,6 +1160,10 @@ pub fn record_sort(
                 ))
             })
             .collect::<Result<Vec<_>, String>>()?;
+        // Resolving a child enum may have built this record in its group.
+        if let Some(found) = cache.borrow().get(&(family, record_key(name, fields))) {
+            return Ok(Rc::clone(found));
+        }
         let builder = datatype_builder_variant(datatype_builder(&sort_name), "Record", accessors);
         let sort = Rc::new(datatype_builder_finish(builder)?);
         cache.borrow_mut().insert((family, key), Rc::clone(&sort));
@@ -1614,6 +1763,18 @@ pub fn seq_concat(
 /// shared nominal datatype sorts, including inside collections and products.
 #[allow(clippy::match_same_arms)] // arms will diverge as encoding matures
 pub fn ir_type_to_sort(ty: &IRType) -> Result<Sort, String> {
+    if matches!(ty, IRType::Record { .. } | IRType::Tuple { .. }) {
+        if let Some(sort) = ENUM_SORT_PLACEHOLDERS.with(|slot| {
+            let pending = slot.borrow();
+            if pending.is_empty() {
+                None
+            } else {
+                pending.get(&product_name(ty)).cloned()
+            }
+        }) {
+            return Ok(sort);
+        }
+    }
     Ok({
         match ty {
             IRType::Int | IRType::Identity => backend!(int_sort),
@@ -2384,7 +2545,7 @@ mod tests {
     }
 
     #[test]
-    fn recursive_enum_groups_follow_direct_fields_only() {
+    fn recursive_enum_groups_follow_product_and_sequence_edges() {
         let expr = [
             variant("Lit", &[("value", IRType::Int)]),
             variant("Neg", &[("inner", reference("Expr"))]),
@@ -2421,6 +2582,23 @@ mod tests {
             ),
         ];
         assert_eq!(group_names("Stmt", &stmt), ["Stmt", "Term"]);
+
+        let group = [variant(
+            "Pair",
+            &[(
+                "edge",
+                IRType::Tuple {
+                    elements: vec![
+                        IRType::Int,
+                        IRType::Enum {
+                            name: "Term".into(),
+                            variants: term,
+                        },
+                    ],
+                },
+            )],
+        )];
+        assert_eq!(group_names("Stmt", &group), ["Stmt", "Term"]);
 
         // A sequence element links enums into one group, as a direct field
         // does.
@@ -2484,6 +2662,35 @@ mod tests {
         set_enum_definitions(HashMap::new());
         assert_value_eq(&head, &SmtValue::Dynamic(element));
         assert!(ENUM_SORT_PLACEHOLDERS.with(|slot| slot.borrow().is_empty()));
+    }
+
+    #[test]
+    fn recursive_product_projects_the_original_field() {
+        let child_ty = reference("ProductTree");
+        let fields = [IRType::Int, child_ty.clone()];
+        let tree = [
+            variant("Leaf", &[]),
+            variant(
+                "Tag",
+                &[(
+                    "pair",
+                    IRType::Tuple {
+                        elements: fields.to_vec(),
+                    },
+                )],
+            ),
+        ];
+        set_enum_definitions(HashMap::from([("ProductTree".to_owned(), tree.to_vec())]));
+        let family = enum_sort("ProductTree", &tree).expect("group containing the tuple");
+        let tuple = tuple_sort(&fields).expect("same product sort outside the group");
+        let value = dynamic_const("product_child", &family.sort());
+        let tag = dynamic_const("product_label", &ir_type_to_sort(&IRType::Int).unwrap());
+        let pair = func_decl_apply(&tuple.variants[0].constructor, &[&tag, &value]);
+        let wrapped = func_decl_apply(&family.variants[1].constructor, &[&pair]);
+        let children = func_decl_apply(&family.variants[1].accessors[0], &[&wrapped]);
+        let right = func_decl_apply(&tuple.variants[0].accessors[1], &[&children]);
+        assert_value_eq(&SmtValue::Dynamic(right), &SmtValue::Dynamic(value));
+        set_enum_definitions(HashMap::new());
     }
 
     #[test]

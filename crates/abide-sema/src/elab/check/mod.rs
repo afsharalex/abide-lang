@@ -1334,14 +1334,29 @@ pub(crate) fn find_closest_name<'a>(target: &str, candidates: &'a [String]) -> O
     best.map(|(name, _)| name)
 }
 
+fn contains_structural_child(ty: &Ty, owner: &str) -> bool {
+    match ty {
+        Ty::Named(name) | Ty::Enum(name, _) => name == owner,
+        Ty::Alias(_, base) | Ty::Refinement(base, _) => contains_structural_child(base, owner),
+        Ty::Record(_, fields) => fields
+            .iter()
+            .any(|(_, ty)| contains_structural_child(ty, owner)),
+        Ty::Tuple(elements) => elements
+            .iter()
+            .any(|ty| contains_structural_child(ty, owner)),
+        _ => false,
+    }
+}
+
 fn supports_function_measure(ty: &Ty, variants: &VariantFieldsMap) -> bool {
     match ty {
         Ty::Builtin(BuiltinTy::Int) => true,
         Ty::Alias(_, base) | Ty::Refinement(base, _) => supports_function_measure(base, variants),
         Ty::Enum(name, _) => variants.get(name).is_some_and(|constructors| {
-            constructors.iter().flat_map(|(_, fields)| fields).any(|(_, field)| {
-                matches!(field, Ty::Named(target) | Ty::Enum(target, _) if target == name)
-            })
+            constructors
+                .iter()
+                .flat_map(|(_, fields)| fields)
+                .any(|(_, field)| contains_structural_child(field, name))
         }),
         _ => false,
     }

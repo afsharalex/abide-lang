@@ -2502,6 +2502,37 @@ fn recursive_decrease(
     Ok(smt::bool_or(&cases.iter().collect::<Vec<_>>()))
 }
 
+/// Only products have total projections. Stop at other enum types and
+/// collections, where a selector would require its own guard.
+fn structural_children(
+    owner: &str,
+    ty: &crate::ir::types::IRType,
+    value: &smt::Dynamic,
+    children: &mut Vec<smt::Dynamic>,
+) -> Result<(), String> {
+    use crate::ir::types::IRType;
+    match ty {
+        IRType::Enum { name, .. } if name == owner => children.push(value.clone()),
+        IRType::Refinement { base, .. } => structural_children(owner, base, value, children)?,
+        IRType::Record { name, fields } => {
+            let product = smt::record_sort(name, fields)?;
+            for (field, accessor) in fields.iter().zip(&product.variants[0].accessors) {
+                let projected = smt::func_decl_apply(accessor, &[value]);
+                structural_children(owner, &field.ty, &projected, children)?;
+            }
+        }
+        IRType::Tuple { elements } => {
+            let product = smt::tuple_sort(elements)?;
+            for (ty, accessor) in elements.iter().zip(&product.variants[0].accessors) {
+                let projected = smt::func_decl_apply(accessor, &[value]);
+                structural_children(owner, ty, &projected, children)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// Every finite constructor tree admits a natural height. Instantiate only
 /// the strict inequalities for active constructor children at observed terms.
 /// An arbitrary interpretation satisfying these facts must imply the desired
@@ -2548,18 +2579,22 @@ fn structural_decrease(
             }
             let parent_height = height(&parent)?;
             for (variant, native) in variants.iter().zip(&dt.variants) {
+                let mut children = Vec::new();
                 for (field, accessor) in variant.fields.iter().zip(&native.accessors) {
-                    if matches!(&field.ty, crate::ir::types::IRType::Enum {name: target, ..} if target == name)
-                    {
-                        let active =
-                            smt::dynamic_as_bool(&smt::func_decl_apply(&native.tester, &[&parent]))
-                                .ok_or("constructor test must be Boolean")?;
-                        let child = smt::func_decl_apply(accessor, &[&parent]);
-                        facts.push(smt::bool_implies(
-                            &active,
-                            &smt::int_lt(&height(&child)?, &parent_height),
-                        ));
-                    }
+                    let value = smt::func_decl_apply(accessor, &[&parent]);
+                    structural_children(name, &field.ty, &value, &mut children)?;
+                }
+                if children.is_empty() {
+                    continue;
+                }
+                let active =
+                    smt::dynamic_as_bool(&smt::func_decl_apply(&native.tester, &[&parent]))
+                        .ok_or("constructor test must be Boolean")?;
+                for child in children {
+                    facts.push(smt::bool_implies(
+                        &active,
+                        &smt::int_lt(&height(&child)?, &parent_height),
+                    ));
                 }
             }
             term = parent.selector_parent()?;
@@ -3316,6 +3351,30 @@ lemma outside_the_domain { sumto(0 - 1) >= 0; }",
             kind("outside_the_domain").contains(crate::messages::FN_CALL_PRECONDITION_FAILED),
             "{results:?}"
         );
+    }
+
+    #[test]
+    fn generated_membership_descends_through_product_fields() {
+        let ir = super::super::tests::lower_source_file(
+            "membership.ab",
+            "type Byte = int { $ >= 0 and $ < 256 };
+             struct Link { value: Byte, child: Tree }
+             enum Tree = End | More { item: Link } | Tagged { pair: (Byte, Tree) };
+             fn valid(t: Tree): Tree ensures result == t { t }",
+        );
+        let membership = ir
+            .functions
+            .iter()
+            .find(|f| f.name == "$domain_Tree")
+            .unwrap();
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        verify_fn_termination(membership, &vctx, &defs).unwrap_or_else(|e| {
+            panic!(
+                "recursive product membership must decrease: {}",
+                e.into_message_and_span().0
+            )
+        });
     }
 
     #[test]

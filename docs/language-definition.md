@@ -150,8 +150,10 @@ termination measures require the relevant decrease and well-foundedness
 obligations. Recursive calls use branch-local induction hypotheses only after
 checking their domain and decrease. A timeout is not termination evidence.
 
-A recursive function can name a directly recursive enum value as a component
-of its `decreases` tuple. Descent follows proper constructor subtrees.
+A recursive function can name a recursive enum value as a component of its
+`decreases` tuple. Descent follows proper constructor subtrees of the same
+enum type, including children reached through record and tuple fields.
+Reconstructing the parent does not decrease this measure.
 `decreases tree, n` also permits a call on the same tree with a strictly
 smaller nonnegative integer. This measure introduces no ordering operator on
 enum values. Proof of termination is separate from proof of a postcondition.

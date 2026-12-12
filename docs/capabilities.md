@@ -628,9 +628,16 @@ compose the original scheduler selector at an ordinary call site on Z3 and
 reject tie-breaking, affinity, termination and admission mutants. A loop
 without `decreases` is currently checked only for partial correctness.
 
-On Z3 and CVC5, a directly self-recursive function can use `decreases tree`
-when the enum has a direct field of its own type. Matching a constructor
-exposes its children for this check. A checked equality can identify the
+On Z3 and CVC5, [recursive enum contracts](../crates/abide/tests/recursive_types.rs)
+can use records and tuples containing children of the enum, including paths
+through mutually recursive enum types. A value cannot equal a larger tree
+that contains it. Recursion through a sequence, including a sequence of
+records, requires Z3. Recursive sets and maps remain unsupported.
+
+A self-recursive function can use `decreases tree` when a constructor
+contains a child of the same enum type directly or through records and
+tuples. Matching that constructor exposes the child for the decrease check.
+A checked equality can identify the
 smaller argument, including through a helper call. Lexicographic measures can
 mix tree and integer components. Calls on the same or a larger tree still
 need an independently decreasing component in the appropriate position.

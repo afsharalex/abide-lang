@@ -373,13 +373,6 @@ enum T = Leaf | Node { kids: Set<T> };
 fn leaf(): T ensures true { @Leaf }",
             "T",
         ),
-        (
-            "module Recursive;
-struct Pair { left: Tree, right: Tree }
-enum Tree = Leaf | Node { kids: Pair };
-fn leaf(): Tree ensures true { @Leaf }",
-            "Tree",
-        ),
     ] {
         for solver in ["z3", "cvc5"] {
             let (report, verdicts) = verdicts(source, solver);
@@ -392,7 +385,7 @@ fn leaf(): Tree ensures true { @Leaf }",
             let reason = report["results"][0]["reason"].as_str().unwrap();
             assert!(
                 reason.contains(&format!(
-                    "enum `{name}` refers to itself inside a set, map, record or tuple field"
+                    "enum `{name}` refers to itself inside an unsupported container"
                 )),
                 "{solver}: {report}"
             );
@@ -684,4 +677,167 @@ fn client(n: int): int requires n >= 0 ensures result == 0 { enter(n) }";
             assert_eq!(kind_of(&bad, name), "unprovable", "{report}");
         }
     }
+}
+
+#[test]
+fn recursive_record_and_tuple_fields_preserve_their_values() {
+    let source = "module RecursiveProducts;
+struct Pair { left: Tree, right: Tree }
+enum Tree = Leaf | Fork { kids: Pair } | Tag { child: (int, Tree) };
+fn project(t: Tree): Tree ensures result == t
+{ match @Fork { kids: Pair { left: @Leaf, right: t } } {
+    Fork { kids: p } => p.right  _ => @Leaf } }
+fn acyclic(t: Tree): bool ensures result
+{ t != @Tag { child: (1, @Fork { kids: Pair { left: t, right: @Leaf } }) } }
+fn wrong(): bool ensures result
+{ @Leaf == @Tag { child: (1, @Leaf) } }";
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        for (name, expected) in [
+            ("project", "fn_contract_proved"),
+            ("acyclic", "fn_contract_proved"),
+            ("wrong", "fn_contract_failed"),
+        ] {
+            assert_eq!(kind_of(&results, name), expected, "{solver}: {report}");
+        }
+        assert_eq!(results.len(), 3, "{solver}: {report}");
+    }
+}
+
+#[test]
+fn mutual_recursion_through_nested_products_keeps_the_tuple_label() {
+    let source = "module Mutual;
+struct Link { edge: (int, Branch) }
+enum Tree = Leaf | Node { link: Link };
+enum Branch = Empty | Back { tree: Tree };
+fn roundtrip(t: Tree): (int, Branch) ensures result == (7, @Back { tree: t })
+{ match @Node { link: Link { edge: (7, @Back { tree: t }) } } {
+  Node { link: l } => l.edge
+  _ => (1, @Empty)
+} }
+fn loop_free(t: Tree): bool ensures result {
+  t != @Node { link: Link { edge: (7, @Back { tree: t }) } }
+}
+fn wrong(): bool ensures result {
+  @Node { link: Link { edge: (7, @Empty) } } == @Node { link: Link { edge: (8, @Empty) } }
+}";
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        for name in ["roundtrip", "loop_free"] {
+            assert_eq!(
+                kind_of(&results, name),
+                "fn_contract_proved",
+                "{solver}: {report}"
+            );
+        }
+        assert_eq!(
+            kind_of(&results, "wrong"),
+            "fn_contract_failed",
+            "{solver}: {report}"
+        );
+    }
+}
+
+#[test]
+fn recursive_product_domains_check_each_descendant_and_constructor() {
+    let source = "type Byte = int { $ >= 0 and $ < 256 };
+struct Link { value: Byte, child: Tree }
+enum Tree = End | More { item: Link } | Tagged { pair: (Byte,Tree) };
+fn second(t: Tree): int ensures result < 256 {
+ match t { End => 0 More { item: l } => match l.child { More { item: n } => n.value _ => 0 } _ => 0 }
+}
+fn valid(): Tree ensures result != @End { @More { item: Link { value: 255, child: @End } } }
+fn invalid(): Tree ensures result != @End { @More { item: Link { value: 256, child: @End } } }
+fn valid_tuple(): Tree ensures result != @End { @Tagged { pair: (255,@End) } }
+fn invalid_tuple(): Tree ensures result != @End { @Tagged { pair: (256,@End) } }
+fn wrong_record(): Tree ensures result == @End { @More { item: Link { value: 255, child: @End } } }
+fn wrong_tuple(): Tree ensures result == @End { @Tagged { pair: (255,@End) } }";
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        assert_eq!(results.len(), 8, "{report}");
+        for name in ["$domain_Tree", "second", "valid", "valid_tuple"] {
+            assert_eq!(
+                kind_of(&results, name),
+                "fn_contract_proved",
+                "{solver}: {report}"
+            );
+        }
+        // Ill-typed fields fail at construction, before checking the postcondition.
+        for (name, field) in [
+            ("fn_invalid", "field `value` of `Link`"),
+            ("fn_invalid_tuple", "field `pair` of `Tree`"),
+        ] {
+            assert_eq!(kind_of(&results, name), "unprovable", "{report}");
+            let row = report["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["name"] == name)
+                .unwrap();
+            assert!(
+                row["hint"].as_str().unwrap().starts_with(&format!(
+                    "{field} may be given a value outside its declared type"
+                )),
+                "{report}"
+            );
+        }
+        // Valid fields with false postconditions must yield real refutations.
+        for name in ["wrong_record", "wrong_tuple"] {
+            assert_eq!(
+                kind_of(&results, name),
+                "fn_contract_failed",
+                "{solver}: {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn structural_descent_through_a_record_requires_a_proper_child() {
+    let source = "struct Link { child: Tree }
+enum Tree = End | More { item: Link };
+fn depth(t: Tree): int ensures result >= 0 decreases t {
+  match t { End => 0 More { item: l } => 1 + depth(l.child) }
+}
+fn stuck(t: Tree): int ensures result >= 0 decreases t {
+  match t { End => 0 More { item: l } => 1 + stuck(@More { item: l }) }
+}";
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        assert_eq!(
+            kind_of(&results, "depth"),
+            "fn_contract_proved",
+            "{solver}: {report}"
+        );
+        assert_eq!(
+            kind_of(&results, "fn_stuck"),
+            "unprovable",
+            "{solver}: {report}"
+        );
+    }
+}
+
+#[test]
+fn recursive_sequence_of_records_preserves_backend_limits() {
+    let source = "struct Entry { first: int, child: Tree }
+enum Tree = End | More { items: Seq<Entry> };
+fn wrap(t: Tree): Tree ensures result != t { @More { items: Seq(Entry { first: 7, child: t }) } }
+fn wrong(t: Tree): Tree ensures result == t { @More { items: Seq(Entry { first: 7, child: t }) } }";
+    let (report, results) = verdicts(source, "z3");
+    assert_eq!(kind_of(&results, "wrap"), "fn_contract_proved", "{report}");
+    assert_eq!(kind_of(&results, "wrong"), "fn_contract_failed", "{report}");
+    let (report, results) = verdicts(source, "cvc5");
+    assert_eq!(results.len(), 1, "{report}");
+    assert_eq!(
+        kind_of(&results, "verification_context"),
+        "verification_error",
+        "{report}"
+    );
+    assert!(
+        report["results"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("use the Z3 route"),
+        "{report}"
+    );
 }
