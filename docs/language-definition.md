@@ -153,7 +153,11 @@ checking their domain and decrease. A timeout is not termination evidence.
 A recursive function can name a recursive enum value as a component of its
 `decreases` tuple. Descent follows proper constructor subtrees of the same
 enum type, including children reached through record and tuple fields.
-Reconstructing the parent does not decrease this measure.
+A sequence index selects a child only in bounds. A map lookup selects a
+child only at a present key. Every guard along a nested path must hold
+under the matching constructor. Reconstructing the parent does not
+decrease this measure. Recursive sequence and map values currently
+require Z3. Recursion through map keys and set elements is unsupported.
 `decreases tree, n` also permits a call on the same tree with a strictly
 smaller nonnegative integer. This measure introduces no ordering operator on
 enum values. Proof of termination is separate from proof of a postcondition.

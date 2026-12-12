@@ -2908,6 +2908,22 @@ impl RuntimeDynamic {
         }
     }
 
+    /// Candidate ground reads for structural decrease. This is only
+    /// discovery: the caller re-encodes the read and checks its guard.
+    /// Recursive collections are currently available only on Z3.
+    pub(super) fn collection_read(&self) -> Option<(Self, Self)> {
+        let Self::Z3(term) = self else { return None };
+        if !term.is_app()
+            || !matches!(
+                term.decl().kind(),
+                z3::DeclKind::Select | z3::DeclKind::SeqNth
+            )
+        {
+            return None;
+        }
+        Some((Self::Z3(term.nth_child(0)?), Self::Z3(term.nth_child(1)?)))
+    }
+
     /// The receiver of a datatype projection. Used only to discover ground
     /// instances of constructor facts, never to assume which variant matched.
     pub(super) fn selector_parent(&self) -> Result<Option<Self>, String> {

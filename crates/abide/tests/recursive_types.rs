@@ -363,7 +363,7 @@ fn recursion_through_other_containers_is_reported_not_approximated() {
     for (source, name) in [
         (
             "module Recursive;
-enum Json = Null | Obj { members: Map<int, Json> };
+enum Json = Null | Obj { members: Map<Json, int> };
 fn null(): Json ensures true { @Null }",
             "Json",
         ),
@@ -840,4 +840,248 @@ fn wrong(t: Tree): Tree ensures result == t { @More { items: Seq(Entry { first: 
             .contains("use the Z3 route"),
         "{report}"
     );
+}
+
+fn require_collection_limit(source: &str, expected: &str) {
+    let (report, results) = verdicts(source, "cvc5");
+    assert_eq!(results.len(), 1, "{report}");
+    assert_eq!(
+        kind_of(&results, "verification_context"),
+        "verification_error",
+        "{report}"
+    );
+    let reason = report["results"][0]["reason"].as_str().unwrap();
+    assert!(
+        reason.contains(expected) && reason.contains("use the Z3 route"),
+        "{report}"
+    );
+}
+
+#[test]
+fn recursive_map_values_preserve_lookup_update_and_partiality() {
+    let source = r#"enum Json = Null | Num { n: int } | Obj { fields: Map<string, Json> };
+fn child(j: Json): Json ensures result == j {
+ match @Obj { fields: Map("payload", j) } {
+   Obj { fields: fs } => fs["payload"]
+   _ => @Null
+ }
+}
+fn no_cycle(j: Json): bool ensures result {
+ @Obj { fields: Map("payload", j) } != j
+}
+fn wrong(): bool ensures result {
+ @Obj { fields: Map("payload", @Num { n: 17 }) } == @Null
+}
+fn put(fs: Map<string, Json>, k: string, j: Json): Map<string, Json>
+ ensures k in result and result[k] == j { fs[k := j] }
+fn missing(fs: Map<string, Json>, k: string): Json
+ requires not (k in fs)
+ ensures result == @Null { fs[k] }
+fn null_present(): bool ensures result {
+ let fs = Map("payload", @Null) in
+ "payload" in fs and fs["payload"] == @Null and not ("other" in fs)
+}"#;
+    let (report, results) = verdicts(source, "z3");
+    assert_eq!(results.len(), 6, "{report}");
+    for name in ["child", "no_cycle", "put", "null_present"] {
+        assert_eq!(kind_of(&results, name), "fn_contract_proved", "{report}");
+    }
+    assert_eq!(kind_of(&results, "wrong"), "fn_contract_failed", "{report}");
+    require_unprovable(&report, "fn_missing", MISSING_KEY);
+    require_collection_limit(source, "map value");
+}
+
+#[test]
+fn recursive_json_object_and_array_share_the_same_carrier() {
+    let source = r#"module JsonObject;
+enum Json = Null | Num { n: int } | Arr { items: Seq<Json> } | Obj { fields: Map<string, Json> };
+fn child(j: Json): Json
+ ensures result == j
+{ match @Obj { fields: Map("payload", j) } { Obj { fields: fs } => fs["payload"]  _ => @Null } }
+fn no_cycle(j: Json): bool ensures result
+{ @Obj { fields: Map("payload", j) } != j }
+fn wrong(): bool ensures result
+{ @Obj { fields: Map("payload", @Num { n: 17 }) } == @Null }"#;
+    let (report, results) = verdicts(source, "z3");
+    for name in ["child", "no_cycle"] {
+        assert_eq!(kind_of(&results, name), "fn_contract_proved", "{report}");
+    }
+    assert_eq!(kind_of(&results, "wrong"), "fn_contract_failed", "{report}");
+    require_collection_limit(source, "sequence");
+}
+
+const NO_DESCENT: &str = "recursive call does not provably decrease the termination measure";
+const MISSING_KEY: &str = "map key presence could not be established";
+
+fn require_unprovable(report: &Value, name: &str, reason: &str) {
+    let row = report["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == name)
+        .unwrap_or_else(|| panic!("missing {name}: {report}"));
+    assert_eq!(row["kind"], "unprovable", "{report}");
+    assert_eq!(row["hint"], reason, "{report}");
+}
+
+fn require_checked_descent(source: &str, positive: &str, unguarded: &str) {
+    let (report, results) = verdicts(source, "z3");
+    assert_eq!(
+        kind_of(&results, positive),
+        "fn_contract_proved",
+        "{report}"
+    );
+    require_unprovable(&report, "fn_stuck", NO_DESCENT);
+    require_unprovable(&report, "fn_unguarded", unguarded);
+}
+
+#[test]
+fn collection_descent_checks_sequence_bounds() {
+    let source = "enum Tree = Leaf | Next { tail: Tree } | Children { items: Seq<Tree> };
+fn depth(t: Tree, i: int): int
+ ensures result >= 0 decreases t {
+ match t {
+   Children { items: xs } => if i >= 0 and i < #xs { 1 + depth(xs[i], i) } else { 0 }
+   _ => 0
+ }
+}
+fn stuck(t: Tree): int ensures result >= 0 decreases t {
+ match t {
+  Children { items: xs } => if #xs > 0 { stuck(@Children { items: xs }) } else { 0 }
+  _ => 0
+ }
+}
+fn unguarded(t: Tree): int ensures result >= 0 decreases t {
+ match t { Children { items: xs } => unguarded(xs[0])  _ => 0 }
+}";
+    require_checked_descent(source, "depth", NO_DESCENT);
+    require_collection_limit(source, "sequence");
+}
+
+#[test]
+fn collection_descent_checks_map_membership() {
+    let source = "enum Json = Null | Obj { fields: Map<string, Json> };
+fn hops(j: Json, k: string): int ensures result >= 0 decreases j {
+ match j { Obj { fields: fs } => if k in fs { 1 + hops(fs[k], k) } else { 0 } _ => 0 }
+}
+fn stuck(j: Json, k: string): int ensures result >= 0 decreases j {
+ match j { Obj { fields: fs } => if k in fs { stuck(@Obj { fields: fs }, k) } else { 0 } _ => 0 }
+}
+fn unguarded(j: Json, k: string): int ensures result >= 0 decreases j {
+ match j { Obj { fields: fs } => unguarded(fs[k], k) _ => 0 }
+}";
+    require_checked_descent(source, "hops", MISSING_KEY);
+    require_collection_limit(source, "map value");
+}
+
+#[test]
+fn collection_descent_preserves_refined_children() {
+    let source = "type Byte = int { $ >= 0 and $ <= 255 };
+enum Doc = Num { n: Byte } | Obj { entries: Map<int, Doc> } | Row { items: Seq<Doc> };
+fn obj(d: Doc): int ensures result <= 255 {
+ match d {
+    Obj { entries: fs } => if 0 in fs { match fs[0] { Num { n: v } => v  _ => 0 } } else { 0 }
+    _ => 0
+ }
+}
+fn row(d: Doc): int ensures result >= 0 {
+ match d {
+    Row { items: xs } => if #xs > 0 { match xs[0] { Num { n: v } => v  _ => 0 } } else { 0 }
+    _ => 0
+ }
+}";
+    let (report, results) = verdicts(source, "z3");
+    for name in ["$domain_Doc", "obj", "row"] {
+        assert_eq!(kind_of(&results, name), "fn_contract_proved", "{report}");
+    }
+}
+
+#[test]
+fn recursive_map_witness_retains_the_actual_finite_input() {
+    let source = "enum Doc = Null | Obj { entries: Map<int, Doc> };
+fn witness(j: Doc): bool
+  requires j == @Obj { entries: Map(7, @Null) }
+  ensures result { false }";
+    let (report, results) = verdicts(source, "z3");
+    assert_eq!(
+        kind_of(&results, "witness"),
+        "fn_contract_failed",
+        "{report}"
+    );
+    assert_eq!(
+        report["results"][0]["counterexample"],
+        serde_json::json!([["j", "@Doc::Obj { entries: {7 -> @Doc::Null} }"]]),
+        "{report}"
+    );
+}
+
+#[test]
+fn collection_descent_composes_both_guards() {
+    let source = "enum Doc = Null | Obj { entries: Map<int, Seq<Doc>> };
+fn leaf(d: Doc): int ensures result >= 0 decreases d {
+  match d {
+   Obj { entries: fs } => if 0 in fs and #fs[0] > 0 { 1 + leaf(fs[0][0]) } else { 0 }
+   _ => 0
+  }
+}
+fn noindex(d: Doc): int ensures result >= 0 decreases d {
+  match d {
+   Obj { entries: fs } => if 0 in fs { 1 + noindex(fs[0][0]) } else { 0 }
+   _ => 0
+  }
+}
+fn nokey(d: Doc): int ensures result >= 0 decreases d {
+  match d {
+   Obj { entries: fs } => if #fs[0] > 0 { 1 + nokey(fs[0][0]) } else { 0 }
+   _ => 0
+  }
+}
+fn cycle(d: Doc): bool ensures result { @Obj { entries: Map(0, Seq(d)) } != d }";
+    let (report, results) = verdicts(source, "z3");
+    for name in ["leaf", "cycle"] {
+        assert_eq!(kind_of(&results, name), "fn_contract_proved", "{report}");
+    }
+    require_unprovable(&report, "fn_noindex", NO_DESCENT);
+    require_unprovable(&report, "fn_nokey", MISSING_KEY);
+}
+
+#[test]
+fn collection_descent_rejects_non_decrease_beyond_singleton() {
+    // The negated decrease query must still run without a singleton restriction.
+    let source = "enum Tree = Leaf | Children { items: Seq<Tree> };
+fn loop_two(t: Tree): int ensures result >= 0 decreases t {
+ match t {
+  Children { items: xs } => if t == @Children { items: Seq(@Leaf, @Leaf) } {
+     loop_two(@Children { items: xs })
+  } else { 0 }
+  _ => 0
+ }
+}
+fn lower_bound(t: Tree): int ensures result >= 0 decreases t {
+ match t {
+  Children { items: xs } => if t == @Children { items: Seq(@Leaf) } { lower_bound(xs[0 - 1]) } else { 0 }
+  _ => 0
+ }
+}
+fn upper_bound(t: Tree): int ensures result >= 0 decreases t {
+ match t {
+  Children { items: xs } => if t == @Children { items: Seq(@Leaf) } { upper_bound(xs[#xs]) } else { 0 }
+  _ => 0
+ }
+}
+enum J = End | Obj { entries: Map<int, J> };
+fn via_other(d: J, e: J): int ensures result >= 0 decreases d {
+  match e { Obj { entries: fs } => if 7 in fs { via_other(fs[7], e) } else { 0 } _ => 0 }
+}
+";
+    let (report, results) = verdicts(source, "z3");
+    assert_eq!(results.len(), 4, "{report}");
+    for name in [
+        "fn_loop_two",
+        "fn_lower_bound",
+        "fn_upper_bound",
+        "fn_via_other",
+    ] {
+        require_unprovable(&report, name, NO_DESCENT);
+    }
 }

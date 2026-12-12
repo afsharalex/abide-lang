@@ -2434,20 +2434,20 @@ pub(super) fn encode_recursive_self_call(
         .map(|measure| encode_pure_expr(measure, &call_env, scope.vctx, scope.defs))
         .collect::<Result<Vec<_>, _>>()?;
     let decrease = recursive_decrease(pre_measures, &post_measures, scope.env, scope.vctx)?;
-    for (obligation, message) in [
+    for (obligation, message, measures) in [
         (
             smt::bool_and(&callee_domain.iter().collect::<Vec<_>>()),
             crate::messages::FN_CALL_PRECONDITION_FAILED,
+            &[][..],
         ),
-        (decrease, crate::messages::FN_TERMINATION_FAILED),
+        (
+            decrease,
+            crate::messages::FN_TERMINATION_FAILED,
+            pre_measures,
+        ),
     ] {
-        let solver = new_timed_solver();
-        assert_lambda_axioms_on(&solver);
-        for fact in &context {
-            solver.assert(fact);
-        }
-        solver.assert(smt::bool_not(&obligation));
-        if check_with_fn_domains(&solver) != SatResult::Unsat {
+        let status = check_recursive_obligation(&context, &obligation, measures, scope.vctx)?;
+        if status != SatResult::Unsat {
             return Err(message.to_owned());
         }
     }
@@ -2472,6 +2472,88 @@ pub(super) fn encode_recursive_self_call(
         push_recursive_call_constraint(hypothesis);
     }
     Ok(result)
+}
+
+fn check_recursive_obligation(
+    context: &[Bool],
+    obligation: &Bool,
+    measures: &[SmtValue],
+    vctx: &VerifyContext,
+) -> Result<SatResult, String> {
+    let query = |solver: &AbideSolver| {
+        assert_lambda_axioms_on(solver);
+        for fact in context {
+            solver.assert(fact);
+        }
+        solver.assert(smt::bool_not(obligation));
+    };
+    // Z3 can diverge constructing even one nonempty recursive sequence.
+    // A concrete singleton can refute a decrease. It cannot prove one.
+    // Use a separate solver so even a timeout leaves the full query intact.
+    if let Some(example) = singleton_example(measures, vctx)? {
+        let probe = AbideSolver::new();
+        let limit = FN_SOLVER_TIMEOUT_MS.with(Cell::get);
+        probe.set_timeout(if limit == 0 { 200 } else { limit.min(200) });
+        probe.assert(example);
+        query(&probe);
+        FN_TYPE_DOMAINS.with(|slot| {
+            for domain in slot.borrow().iter() {
+                probe.assert(domain);
+            }
+        });
+        match probe.check() {
+            status @ (SatResult::Sat | SatResult::Error(_)) => return Ok(status),
+            SatResult::Unsat | SatResult::Unknown(_) => {}
+        }
+    }
+    let solver = new_timed_solver();
+    query(&solver);
+    Ok(check_with_fn_domains(&solver))
+}
+
+fn singleton_example(measures: &[SmtValue], vctx: &VerifyContext) -> Result<Option<Bool>, String> {
+    use crate::ir::types::IRType;
+    for measure in measures {
+        let SmtValue::Dynamic(root) = measure else {
+            continue;
+        };
+        let Some((name, dt)) = vctx
+            .adt_sorts
+            .iter()
+            .find(|(_, dt)| dt.sort() == smt::dynamic_sort(root))
+        else {
+            continue;
+        };
+        let Some(IRType::Enum { variants, .. }) = vctx.enum_types.get(name) else {
+            continue;
+        };
+        let Some(leaf) = dt.variants.iter().find(|ctor| ctor.accessors.is_empty()) else {
+            continue;
+        };
+        for (variant, ctor) in variants.iter().zip(&dt.variants) {
+            for (pos, field) in variant.fields.iter().enumerate() {
+                let IRType::Seq { element } = &field.ty else {
+                    continue;
+                };
+                if !matches!(element.as_ref(), IRType::Enum { name: child, .. } if name == child) {
+                    continue;
+                }
+                let value = SmtValue::Dynamic(smt::func_decl_apply(&leaf.constructor, &[]));
+                let singleton = smt::seq_literal(element, &[value])?;
+                let mut args = ctor
+                    .accessors
+                    .iter()
+                    .map(|f| smt::func_decl_apply(f, &[root]))
+                    .collect::<Vec<_>>();
+                *args.get_mut(pos).ok_or("missing sequence field accessor")? =
+                    singleton.to_dynamic();
+                let witness =
+                    smt::func_decl_apply(&ctor.constructor, &args.iter().collect::<Vec<_>>());
+                return Ok(Some(smt::dynamic_eq(root, &witness)));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Prove a strict decrease of the first differing component. Equal enum
@@ -2502,30 +2584,70 @@ fn recursive_decrease(
     Ok(smt::bool_or(&cases.iter().collect::<Vec<_>>()))
 }
 
-/// Only products have total projections. Stop at other enum types and
-/// collections, where a selector would require its own guard.
+/// Build rank comparisons only for child paths of the same enum.
+/// Product projections are total. Collection selectors are partial, so
+/// a read must guard the entire remaining path beneath it. Only instantiate
+/// observed reads: universal rank axioms make even equal-parent failures
+/// require a model of an unbounded family of recursive values.
 fn structural_children(
     owner: &str,
     ty: &crate::ir::types::IRType,
     value: &smt::Dynamic,
-    children: &mut Vec<smt::Dynamic>,
+    reads: &[(smt::Dynamic, smt::Dynamic)],
+    smaller: &impl Fn(&smt::Dynamic) -> Result<Bool, String>,
+    facts: &mut Vec<Bool>,
 ) -> Result<(), String> {
     use crate::ir::types::IRType;
     match ty {
-        IRType::Enum { name, .. } if name == owner => children.push(value.clone()),
-        IRType::Refinement { base, .. } => structural_children(owner, base, value, children)?,
+        IRType::Enum { name, .. } if name == owner => facts.push(smaller(value)?),
+        IRType::Refinement { base, .. } => {
+            structural_children(owner, base, value, reads, smaller, facts)?
+        }
         IRType::Record { name, fields } => {
             let product = smt::record_sort(name, fields)?;
             for (field, accessor) in fields.iter().zip(&product.variants[0].accessors) {
                 let projected = smt::func_decl_apply(accessor, &[value]);
-                structural_children(owner, &field.ty, &projected, children)?;
+                structural_children(owner, &field.ty, &projected, reads, smaller, facts)?;
             }
         }
         IRType::Tuple { elements } => {
             let product = smt::tuple_sort(elements)?;
             for (ty, accessor) in elements.iter().zip(&product.variants[0].accessors) {
                 let projected = smt::func_decl_apply(accessor, &[value]);
-                structural_children(owner, ty, &projected, children)?;
+                structural_children(owner, ty, &projected, reads, smaller, facts)?;
+            }
+        }
+        IRType::Seq { element } | IRType::Map { value: element, .. } => {
+            let collection = smt::dynamic_to_typed_value(value.clone(), ty);
+            for (receiver, index) in reads {
+                if !value.same_term(receiver) {
+                    continue;
+                }
+                let (guard, child) = if let IRType::Map { key, .. } = ty {
+                    let key = smt::dynamic_to_typed_value(index.clone(), key);
+                    let present = smt::map_has(&collection, &key, element)?.to_bool()?;
+                    (present, smt::map_lookup(&collection, &key, element)?)
+                } else {
+                    let i = smt::dynamic_to_typed_value(index.clone(), &IRType::Int);
+                    let length = smt::seq_length(&collection, element)?;
+                    let within = smt::bool_and(&[
+                        &smt::int_ge(i.as_int()?, &smt::int_lit(0)),
+                        &smt::int_lt(i.as_int()?, length.as_int()?),
+                    ]);
+                    (within, smt::seq_index(&collection, &i, element)?)
+                };
+                let mut nested = Vec::new();
+                structural_children(
+                    owner,
+                    element,
+                    &child.to_dynamic(),
+                    reads,
+                    smaller,
+                    &mut nested,
+                )?;
+                for fact in nested {
+                    facts.push(smt::bool_implies(&guard, &fact));
+                }
             }
         }
         _ => {}
@@ -2567,37 +2689,49 @@ fn structural_decrease(
         smt::dynamic_as_int(&smt::func_decl_apply(&rank, &[d]))
             .ok_or("structural height must be an integer")
     };
-    let mut facts = Vec::new();
+    let mut reads = Vec::new();
+    let mut parents = Vec::new();
     for value in [before, after].into_iter().chain(locals.values()) {
         let SmtValue::Dynamic(value) = value else {
             continue;
         };
         let mut term = Some(value.clone());
-        while let Some(parent) = term {
-            if smt::dynamic_sort(&parent) != sort {
-                break;
+        while let Some(current) = term {
+            if smt::dynamic_sort(&current) == sort {
+                parents.push(current.clone());
             }
-            let parent_height = height(&parent)?;
-            for (variant, native) in variants.iter().zip(&dt.variants) {
-                let mut children = Vec::new();
-                for (field, accessor) in variant.fields.iter().zip(&native.accessors) {
-                    let value = smt::func_decl_apply(accessor, &[&parent]);
-                    structural_children(name, &field.ty, &value, &mut children)?;
-                }
-                if children.is_empty() {
-                    continue;
-                }
-                let active =
-                    smt::dynamic_as_bool(&smt::func_decl_apply(&native.tester, &[&parent]))
-                        .ok_or("constructor test must be Boolean")?;
-                for child in children {
-                    facts.push(smt::bool_implies(
-                        &active,
-                        &smt::int_lt(&height(&child)?, &parent_height),
-                    ));
-                }
+            if let Some((receiver, key)) = current.collection_read() {
+                reads.push((receiver.clone(), key));
+                term = Some(receiver);
+            } else {
+                term = current.selector_parent()?;
             }
-            term = parent.selector_parent()?;
+        }
+    }
+    let mut facts = Vec::new();
+    for parent in parents {
+        let parent_height = height(&parent)?;
+        for (variant, native) in variants.iter().zip(&dt.variants) {
+            let mut children = Vec::new();
+            for (field, accessor) in variant.fields.iter().zip(&native.accessors) {
+                let value = smt::func_decl_apply(accessor, &[&parent]);
+                structural_children(
+                    name,
+                    &field.ty,
+                    &value,
+                    &reads,
+                    &|child| Ok(smt::int_lt(&height(child)?, &parent_height)),
+                    &mut children,
+                )?;
+            }
+            if children.is_empty() {
+                continue;
+            }
+            let active = smt::dynamic_as_bool(&smt::func_decl_apply(&native.tester, &[&parent]))
+                .ok_or("constructor test must be Boolean")?;
+            for child in children {
+                facts.push(smt::bool_implies(&active, &child));
+            }
         }
     }
     Ok(smt::bool_implies(
@@ -2742,16 +2876,8 @@ fn verify_fn_termination(
         // ── VC2: Measure decreases and is bounded ───────────────────
         // requires(caller) ∧ path_condition → post_measure < pre_measure ∧ post_measure ≥ 0
         {
-            let vc_solver = new_timed_solver();
-            assert_lambda_axioms_on(&vc_solver);
-            for pc in path_conds {
-                vc_solver.assert(pc);
-            }
-
             let decrease = recursive_decrease(&pre_measures, &post_measures, call_env, vctx)?;
-            vc_solver.assert(smt::bool_not(&decrease));
-
-            match check_with_fn_domains(&vc_solver) {
+            match check_recursive_obligation(path_conds, &decrease, &pre_measures, vctx)? {
                 SatResult::Unsat => {}
                 _ => {
                     return Err(FnContractError::spanned(
@@ -2870,6 +2996,36 @@ fn collect_recursive_calls(
                 search.path_conds,
             )?;
             env.insert(name.clone(), value);
+        }
+        // Generated domain predicates visit every present map value and
+        // every in-range sequence element. Check the recursive call for an
+        // arbitrary fresh key/index under exactly the generated implication.
+        IRExpr::Forall {
+            var, domain, body, ..
+        } if search.fn_name.starts_with("$domain_") && var.starts_with("$domain_") => {
+            let IRExpr::BinOp {
+                op, left, right, ..
+            } = body.as_ref()
+            else {
+                return Err("expected guarded collection membership".to_owned());
+            };
+            if op != "OpImplies" || defenv::free_vars(left).contains(search.fn_name) {
+                return Err("expected nonrecursive collection membership guard".to_owned());
+            }
+            let mut scoped = env.clone();
+            let arbitrary = smt::dynamic_fresh("domain_index", &smt::ir_type_to_sort(domain)?);
+            scoped.insert(var.clone(), smt::dynamic_to_typed_value(arbitrary, domain));
+            let guard = encode_termination_at_path(
+                left,
+                &scoped,
+                search.vctx,
+                search.defs,
+                search.path_conds,
+            )?;
+            search.path_conds.push(guard.to_bool()?);
+            let result = collect_recursive_calls(right, &mut scoped, search);
+            search.path_conds.pop();
+            result?;
         }
         IRExpr::BinOp { left, right, .. } => {
             collect_recursive_calls(left, env, search)?;
@@ -3350,6 +3506,71 @@ lemma outside_the_domain { sumto(0 - 1) >= 0; }",
         assert!(
             kind("outside_the_domain").contains(crate::messages::FN_CALL_PRECONDITION_FAILED),
             "{results:?}"
+        );
+    }
+
+    #[test]
+    fn collection_descent_proves_a_guarded_sequence_child() {
+        let source = "enum Tree = Leaf | Next { tail: Tree } | Children { items: Seq<Tree> };
+fn depth(t: Tree): int
+ ensures result >= 0 decreases t {
+ match t {
+   Children { items: xs } => if t == @Children { items: Seq(@Leaf) } and #xs > 0 { 1 + depth(xs[0]) } else { 0 }
+   _ => 0
+ }
+}";
+        let ir = super::super::tests::lower_source_file("tree.ab", source);
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        verify_fn_termination(&ir.functions[0], &vctx, &defs)
+            .unwrap_or_else(|e| panic!("guarded sequence child: {}", e.into_message_and_span().0));
+    }
+
+    #[test]
+    fn collection_descent_checks_generated_quantifiers() {
+        let ir = super::super::tests::lower_source_file(
+            "membership.ab",
+            "type Byte = int { $ >= 0 and $ < 256 };
+             enum Doc = Num { n: Byte } | Obj { entries: Map<int, Doc> } | Row { items: Seq<Doc> };
+             fn valid(d: Doc): Doc ensures result == d { d }",
+        );
+        let membership = ir
+            .functions
+            .iter()
+            .find(|f| f.name == "$domain_Doc")
+            .unwrap();
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        verify_fn_termination(membership, &vctx, &defs).unwrap_or_else(|e| {
+            panic!(
+                "guarded collection membership: {}",
+                e.into_message_and_span().0
+            )
+        });
+    }
+
+    #[test]
+    fn collection_descent_reconstructed_parent_is_a_non_decrease() {
+        let ir = super::super::tests::lower_source_file(
+            "tree.ab",
+            "enum Tree = Leaf | Next { tail: Tree } | Children { items: Seq<Tree> };",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let dt = &vctx.adt_sorts["Tree"];
+        let t = smt::dynamic_const("tree", &dt.sort());
+        let branch = &dt.variants[2];
+        let xs = smt::func_decl_apply(&branch.accessors[0], &[&t]);
+        let rebuilt = smt::func_decl_apply(&branch.constructor, &[&xs]);
+        let active = smt::dynamic_as_bool(&smt::func_decl_apply(&branch.tester, &[&t])).unwrap();
+        let len = smt::seq_length(&SmtValue::Dynamic(xs), &vctx.enum_types["Tree"]).unwrap();
+        let nonempty = smt::int_gt(len.as_int().unwrap(), &smt::int_lit(0));
+        let root = SmtValue::Dynamic(t);
+        let env = HashMap::from([("t".to_owned(), root.clone())]);
+        let decreases =
+            structural_decrease(&root, &SmtValue::Dynamic(rebuilt), &env, &vctx).unwrap();
+        assert_eq!(
+            check_recursive_obligation(&[active, nonempty], &decreases, &[root], &vctx).unwrap(),
+            SatResult::Sat
         );
     }
 

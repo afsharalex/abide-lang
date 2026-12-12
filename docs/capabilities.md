@@ -631,17 +631,39 @@ without `decreases` is currently checked only for partial correctness.
 On Z3 and CVC5, [recursive enum contracts](../crates/abide/tests/recursive_types.rs)
 can use records and tuples containing children of the enum, including paths
 through mutually recursive enum types. A value cannot equal a larger tree
-that contains it. Recursion through a sequence, including a sequence of
-records, requires Z3. Recursive sets and maps remain unsupported.
+that contains it. Recursive sequence elements and map values require Z3.
+CVC5 reports an unsupported type before attempting the contracts. Recursive
+map keys and set elements remain unsupported on both solvers.
 
 A self-recursive function can use `decreases tree` when a constructor
-contains a child of the same enum type directly or through records and
-tuples. Matching that constructor exposes the child for the decrease check.
-A checked equality can identify the
-smaller argument, including through a helper call. Lexicographic measures can
-mix tree and integer components. Calls on the same or a larger tree still
-need an independently decreasing component in the appropriate position.
-Descent through collection elements remains unsupported.
+contains a child of the same enum type directly or through records, tuples,
+sequence elements or map values. Match the constructor and establish the
+bounds or membership of each read along the path. For example, this function
+counts the number of consecutive objects with a given field.
+
+```abide
+enum Json = Null | Obj { fields: Map<string, Json> };
+
+fn hops(j: Json, k: string): int
+  ensures result >= 0
+  decreases j
+{
+  match j {
+    Obj { fields: fs } =>
+      if k in fs { 1 + hops(fs[k], k) } else { 0 }
+    _ => 0
+  }
+}
+```
+
+A field holding `@Null` contributes one hop. An absent field contributes
+zero. Sequence traversal similarly requires `0 <= i and i < #items`.
+The verifier recognizes direct reads through these paths. A computed
+transformation of a collection may leave the decrease unproved.
+Lexicographic measures can mix tree and integer components. Calling the
+function on a reconstructed parent still requires a separate decrease.
+A small example can disprove a decrease, but only the unrestricted check
+can prove it.
 
 The tiny compiler example proves that executing the compiled code for any
 finite expression pushes its evaluated value and preserves the entire

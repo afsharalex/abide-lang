@@ -225,7 +225,7 @@ pub const DECREASES_STAR_WARNING: &str =
 
 /// Error when a decreases measure is not int.
 pub const DECREASES_MEASURE_NOT_INT: &str =
-    "decreases measure must have type int or an enum recursive directly or through record or tuple fields";
+    "decreases measure must have type int or a recursive enum with a child of its own type";
 
 /// Error when ensures clause is not bool.
 pub const ENSURES_NOT_BOOL: &str = "ensures clause must have type bool";
@@ -955,7 +955,7 @@ pub fn nested_recursive_enum_needs_z3(name: &str) -> String {
 pub fn recursive_enum_through_container(name: &str) -> String {
     format!(
         "enum `{name}` refers to itself inside an unsupported container; \
-         recursive sets and maps are unsupported"
+         recursion through set elements or map keys is unsupported"
     )
 }
 
@@ -996,7 +996,7 @@ mod tests {
     fn contract_and_verifier_messages_preserve_keywords_and_expected_types() {
         assert_eq!(
             DECREASES_MEASURE_NOT_INT,
-            "decreases measure must have type int or an enum recursive directly or through record or tuple fields"
+            "decreases measure must have type int or a recursive enum with a child of its own type"
         );
         assert_eq!(ENSURES_NOT_BOOL, "ensures clause must have type bool");
         assert_eq!(REQUIRES_NOT_BOOL, "requires clause must have type bool");

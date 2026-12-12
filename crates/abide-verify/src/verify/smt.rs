@@ -666,6 +666,7 @@ fn linked_enums<'a>(ty: &'a IRType, links: &mut Vec<(&'a str, &'a [IRVariant])>)
         IRType::Enum { name, variants } => links.push((name, variants)),
         IRType::Refinement { base, .. } => linked_enums(base, links),
         IRType::Seq { element } => linked_enums(element, links),
+        IRType::Map { value, .. } => linked_enums(value, links),
         IRType::Record { fields, .. } => {
             for field in fields {
                 linked_enums(&field.ty, links);
@@ -721,16 +722,18 @@ fn mentions_enum(ty: &IRType, members: &[&str], visiting: &mut BTreeSet<String>)
     }
 }
 
-/// Collect just the products on a path back into the recursive group.
-/// A product is itself a single-constructor datatype, so its constructor
-/// and projections must come from the same group as the enclosing enum.
+/// Collect the ancillary datatypes on paths back into a recursive group.
+/// Products need their constructors and projections in this group. A map
+/// needs its optional entry datatype here too: its array range is a forward
+/// reference to None | Some(value), preserving absence at every depth.
 #[derive(Default)]
-struct RecursiveProducts<'a> {
+struct RecursiveFields<'a> {
     by_name: std::collections::BTreeMap<String, &'a IRType>,
     through_sequence: bool,
+    through_map: bool,
 }
 
-impl<'a> RecursiveProducts<'a> {
+impl<'a> RecursiveFields<'a> {
     fn collect(&mut self, ty: &'a IRType, members: &[&str]) -> Result<bool, String> {
         let recursive = match ty {
             IRType::Enum { name, .. } if members.contains(&name.as_str()) => true,
@@ -738,6 +741,19 @@ impl<'a> RecursiveProducts<'a> {
             IRType::Seq { element } => {
                 let rec = self.collect(element, members)?;
                 self.through_sequence |= rec;
+                rec
+            }
+            IRType::Map { key, value } => {
+                if mentions_enum(key, members, &mut BTreeSet::new()) {
+                    return Err(crate::messages::recursive_enum_through_container(
+                        members[0],
+                    ));
+                }
+                let rec = self.collect(value, members)?;
+                self.through_map |= rec;
+                if rec {
+                    self.register(option_name(value), ty)?;
+                }
                 rec
             }
             IRType::Record { fields, .. } => {
@@ -764,16 +780,20 @@ impl<'a> RecursiveProducts<'a> {
             }
         };
         if recursive && matches!(ty, IRType::Tuple { .. } | IRType::Record { .. }) {
-            let name = product_name(ty);
-            if self
-                .by_name
-                .insert(name.clone(), ty)
-                .is_some_and(|previous| carrier_key(previous) != carrier_key(ty))
-            {
-                return Err(format!("conflicting recursive products named `{name}`"));
-            }
+            self.register(product_name(ty), ty)?;
         }
         Ok(recursive)
+    }
+
+    fn register(&mut self, name: String, ty: &'a IRType) -> Result<(), String> {
+        if self
+            .by_name
+            .insert(name.clone(), ty)
+            .is_some_and(|previous| field_key(previous) != field_key(ty))
+        {
+            return Err(format!("conflicting recursive datatypes named `{name}`"));
+        }
+        Ok(())
     }
 
     fn target(&self, ty: &IRType, members: &[&str]) -> Option<String> {
@@ -798,6 +818,15 @@ impl<'a> RecursiveProducts<'a> {
     fn builders(&self, members: &[&str]) -> Result<Vec<DatatypeBuilder>, String> {
         let mut builders = Vec::new();
         for (name, ty) in &self.by_name {
+            if let IRType::Map { value, .. } = ty {
+                let builder = datatype_builder_variant(datatype_builder(name), "None", vec![]);
+                builders.push(datatype_builder_variant(
+                    builder,
+                    "Some",
+                    vec![("value", self.accessor(value, members)?)],
+                ));
+                continue;
+            }
             let (constructor, fields): (_, Vec<_>) = match ty {
                 IRType::Record { fields, .. } => (
                     "Record",
@@ -838,6 +867,7 @@ fn carrier_key(ty: &IRType) -> String {
         IRType::Record { name, fields } => record_key(name, fields),
         IRType::Tuple { elements } => tuple_key(elements),
         IRType::Seq { element } => format!("seq {}", carrier_key(element)),
+        IRType::Map { key, value } => format!("map {}{}", component_key(key), component_key(value)),
         _ => format!("{ty:?}"),
     }
 }
@@ -859,6 +889,21 @@ fn record_key(name: &str, fields: &[crate::ir::types::IRRecordField]) -> String 
 fn tuple_key(elements: &[IRType]) -> String {
     let fields = elements.iter().map(component_key).collect::<String>();
     format!("tuple {fields}")
+}
+
+// Entry constructors are shared by maps with the same value carrier,
+// regardless of the key sort. Keep their cache keys separate from products.
+fn field_key(ty: &IRType) -> String {
+    match ty {
+        IRType::Map { value, .. } => option_key(value),
+        _ => carrier_key(ty),
+    }
+}
+fn option_key(value: &IRType) -> String {
+    format!("entry {}", carrier_key(value))
+}
+fn option_name(value: &IRType) -> String {
+    format!("MapValOption_{}", stable_hash_hex(&option_key(value)))
 }
 
 fn product_name(ty: &IRType) -> String {
@@ -976,12 +1021,17 @@ pub fn map_option_sort(value_ty: &IRType) -> Result<Rc<DatatypeSort>, String> {
             return Ok(Rc::clone(found));
         }
 
+        let value_sort = ir_type_to_sort(value_ty)?;
+        // Resolving the value may have declared its entry in a recursive group.
+        if let Some(found) = cache.borrow().get(&(family, option_key(value_ty))) {
+            return Ok(Rc::clone(found));
+        }
         let name = format!("MapValOption_{}", stable_hash_hex(&key));
         let builder = datatype_builder_variant(datatype_builder(&name), "None", vec![]);
         let builder = datatype_builder_variant(
             builder,
             "Some",
-            vec![("value", datatype_accessor_sort(ir_type_to_sort(value_ty)?))],
+            vec![("value", datatype_accessor_sort(value_sort))],
         );
         let sort = Rc::new(datatype_builder_finish(builder)?);
         cache.borrow_mut().insert((family, key), Rc::clone(&sort));
@@ -1037,9 +1087,9 @@ pub fn tuple_sort(elements: &[IRType]) -> Result<Rc<DatatypeSort>, String> {
 /// The datatype sort of a payload enum.
 ///
 /// An enum that refers to itself, or to enums that refer back to it, through
-/// direct fields, products or sequence elements is declared as one group of recursive
-/// datatypes, so a recursive field holds values of the datatype. Recursion
-/// through a set or map is rejected.
+/// direct fields, products, sequence elements or map values is declared as
+/// one group of recursive datatypes. Recursion through a set element or
+/// map key is rejected.
 pub fn enum_sort(name: &str, variants: &[IRVariant]) -> Result<Rc<DatatypeSort>, String> {
     let family = AB::family();
     let definition = resolved_enum_definition(name, variants);
@@ -1059,35 +1109,38 @@ pub fn enum_sort(name: &str, variants: &[IRVariant]) -> Result<Rc<DatatypeSort>,
         .iter()
         .map(|(member, _)| member.as_str())
         .collect::<Vec<_>>();
-    let mut products = RecursiveProducts::default();
+    let mut nested = RecursiveFields::default();
     for field in group
         .iter()
         .flat_map(|(_, definition)| definition)
         .flat_map(|variant| &variant.fields)
     {
-        products.collect(&field.ty, &members)?;
+        nested.collect(&field.ty, &members)?;
     }
-    if products.through_sequence && family == SolverFamily::Cvc5 {
+    if nested.through_sequence && family == SolverFamily::Cvc5 {
         // CVC5 rejects some obligations over such a datatype at check time
         // and aborts while building models for others, so the route declines
         // the type as a whole.
         return Err(crate::messages::nested_recursive_enum_needs_z3(name));
     }
-    let _product_guard = EnumSortsInProgress::enter(products.by_name.keys().cloned().collect())?;
-    if products.through_sequence {
-        // A sequence needs its element's sort before the group exists.
+    if nested.through_map && family == SolverFamily::Cvc5 {
+        return Err(format!("enum `{name}` occurs inside a map value of itself, which the CVC5 route does not support; use the Z3 route"));
+    }
+    let _product_guard = EnumSortsInProgress::enter(nested.by_name.keys().cloned().collect())?;
+    if nested.through_sequence || nested.through_map {
+        // Sequence elements and array ranges need sorts before the group exists.
         ENUM_SORT_PLACEHOLDERS.with(|slot| {
             let mut placeholders = slot.borrow_mut();
             for member in members
                 .iter()
                 .copied()
-                .chain(products.by_name.keys().map(String::as_str))
+                .chain(nested.by_name.keys().map(String::as_str))
             {
                 placeholders.insert(member.to_owned(), backend!(datatype_forward_sort, member));
             }
         });
     }
-    let mut builders = Vec::with_capacity(group.len() + products.by_name.len());
+    let mut builders = Vec::with_capacity(group.len() + nested.by_name.len());
     for (member, member_definition) in &group {
         let mut builder = datatype_builder(member);
         for variant in member_definition {
@@ -1095,7 +1148,7 @@ pub fn enum_sort(name: &str, variants: &[IRVariant]) -> Result<Rc<DatatypeSort>,
                 .fields
                 .iter()
                 .map(|field| {
-                    let accessor = products.accessor(&field.ty, &members)?;
+                    let accessor = nested.accessor(&field.ty, &members)?;
                     Ok((field.name.as_str(), accessor))
                 })
                 .collect::<Result<Vec<_>, String>>()?;
@@ -1103,7 +1156,7 @@ pub fn enum_sort(name: &str, variants: &[IRVariant]) -> Result<Rc<DatatypeSort>,
         }
         builders.push(builder);
     }
-    builders.extend(products.builders(&members)?);
+    builders.extend(nested.builders(&members)?);
     let expected = builders.len();
     let mut sorts = datatype_builder_finish_group(builders)?;
     if sorts.len() != expected {
@@ -1112,16 +1165,16 @@ pub fn enum_sort(name: &str, variants: &[IRVariant]) -> Result<Rc<DatatypeSort>,
             sorts.len()
         ));
     }
-    for (ty, sort) in products.by_name.values().zip(sorts.drain(group.len()..)) {
-        let cache = if matches!(ty, IRType::Record { .. }) {
-            &RECORD_SORT_CACHE
-        } else {
-            &TUPLE_SORT_CACHE
+    for (ty, sort) in nested.by_name.values().zip(sorts.drain(group.len()..)) {
+        let cache = match ty {
+            IRType::Record { .. } => &RECORD_SORT_CACHE,
+            IRType::Map { .. } => &MAP_OPTION_SORT_CACHE,
+            _ => &TUPLE_SORT_CACHE,
         };
         cache.with(|cache| {
             cache
                 .borrow_mut()
-                .insert((family, carrier_key(ty)), Rc::new(sort));
+                .insert((family, field_key(ty)), Rc::new(sort));
         });
     }
     let mut root = None;
@@ -1800,9 +1853,20 @@ pub fn ir_type_to_sort(ty: &IRType) -> Result<Sort, String> {
             }
             IRType::Seq { element } => seq_sort(element)?,
             IRType::Map { key, value } => {
-                let option_sort = map_option_sort(value)?;
+                let pending = ENUM_SORT_PLACEHOLDERS.with(|slot| {
+                    let pending = slot.borrow();
+                    if pending.is_empty() {
+                        None
+                    } else {
+                        pending.get(&option_name(value)).cloned()
+                    }
+                });
+                let range = match pending {
+                    Some(forward) => forward,
+                    None => map_option_sort(value)?.sort(),
+                };
                 let key_sort = ir_type_to_sort(key)?;
-                backend!(array_sort, &key_sort, &option_sort.sort)
+                backend!(array_sort, &key_sort, &range)
             }
             IRType::Tuple { elements } => tuple_sort(elements)?.sort(),
             IRType::Refinement { base, .. } => ir_type_to_sort(base)?, // use base type sort
@@ -2710,6 +2774,35 @@ mod tests {
     }
 
     #[test]
+    fn recursive_map_option_preserves_presence_and_projection() {
+        let child = reference("Document");
+        let map = IRType::Map {
+            key: Box::new(IRType::Int),
+            value: Box::new(child.clone()),
+        };
+        let doc = [
+            variant("Null", &[]),
+            variant("Obj", &[("fields", map.clone())]),
+        ];
+        set_enum_definitions(HashMap::from([("Document".to_owned(), doc.to_vec())]));
+        // Resolving a map before the enum must still use the group's option sort.
+        let empty = dynamic_to_typed_value(default_dynamic(&map).expect("recursive map"), &map);
+        let dt = enum_sort("Document", &doc).unwrap();
+        let item = SmtValue::Dynamic(dynamic_const("item", &dt.sort()));
+        let stored = map_store(&empty, &int_val(7), &item, &child).unwrap();
+        let wrapped = func_decl_apply(&dt.variants[1].constructor, &[&stored.to_dynamic()]);
+        let fields = dynamic_to_typed_value(
+            func_decl_apply(&dt.variants[1].accessors[0], &[&wrapped]),
+            &map,
+        );
+        assert_bool_value(map_has(&fields, &int_val(7), &child).unwrap(), true);
+        assert_bool_value(map_has(&fields, &int_val(8), &child).unwrap(), false);
+        assert_value_eq(&map_lookup(&fields, &int_val(7), &child).unwrap(), &item);
+        assert_unsat_with(&smt_eq(&item, &SmtValue::Dynamic(wrapped)).unwrap());
+        set_enum_definitions(HashMap::new());
+    }
+
+    #[test]
     fn recursion_through_a_container_is_an_error_not_an_integer_field() {
         let json = [
             variant("Null", &[]),
@@ -2718,8 +2811,8 @@ mod tests {
                 &[(
                     "members",
                     IRType::Map {
-                        key: Box::new(IRType::Int),
-                        value: Box::new(reference("Json")),
+                        key: Box::new(reference("Json")),
+                        value: Box::new(IRType::Int),
                     },
                 )],
             ),

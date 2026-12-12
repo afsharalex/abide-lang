@@ -543,6 +543,32 @@ fn call_domain(
     Ok(smt::bool_and(&requirements.iter().collect::<Vec<_>>()))
 }
 
+/// A quantified membership rule mentions the child under a bound index.
+/// When the user selects a particular child, expose its checked defining
+/// equation at that index. This does not assert membership or definedness.
+pub(super) fn unfold_selected_domain(
+    ty: &crate::ir::types::IRType,
+    value: &smt::SmtValue,
+    vctx: &super::context::VerifyContext,
+    defs: &defenv::DefEnv,
+) -> Result<(), String> {
+    let crate::ir::types::IRType::Enum { name, .. } = ty else {
+        return Ok(());
+    };
+    let Some(verified) = defs
+        .recursive_functions
+        .borrow()
+        .get(&format!("$domain_{name}"))
+        .cloned()
+    else {
+        return Ok(());
+    };
+    if verified.unfolding.get() || verified.diagnostic.is_some() {
+        return Ok(());
+    }
+    unfold_definition(&verified, vec![value.clone()], vctx, defs)
+}
+
 fn unfold_definition(
     verified: &Rc<VerifiedRecursiveFunction>,
     values: Vec<smt::SmtValue>,

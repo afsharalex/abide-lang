@@ -1337,7 +1337,9 @@ pub(crate) fn find_closest_name<'a>(target: &str, candidates: &'a [String]) -> O
 fn contains_structural_child(ty: &Ty, owner: &str) -> bool {
     match ty {
         Ty::Named(name) | Ty::Enum(name, _) => name == owner,
-        Ty::Alias(_, base) | Ty::Refinement(base, _) => contains_structural_child(base, owner),
+        Ty::Alias(_, base) | Ty::Refinement(base, _) | Ty::Seq(base) | Ty::Map(_, base) => {
+            contains_structural_child(base, owner)
+        }
         Ty::Record(_, fields) => fields
             .iter()
             .any(|(_, ty)| contains_structural_child(ty, owner)),

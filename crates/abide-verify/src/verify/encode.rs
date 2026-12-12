@@ -707,6 +707,7 @@ pub(super) fn encode_pure_expr_inner(
                     super::push_lambda_axiom(smt::bool_implies(&present, &smt::bool_and(&refs)));
                 }
             }
+            super::recursive::unfold_selected_domain(ty, &selected, vctx, defs)?;
             Ok(selected)
         }
 
