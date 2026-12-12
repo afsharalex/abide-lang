@@ -1490,6 +1490,35 @@ fn cvc5_context() -> Cvc5Context {
     })
 }
 
+/// Follow only edges that preserve a child unconditionally. A store
+/// preserves its last payload, but can completely erase an earlier one.
+fn cvc5_proper_child(root: &NativeCvc5Term, child: &NativeCvc5Term) -> BackendResult<bool> {
+    if root.kind() != Cvc5Kind::ApplyConstructor || root.sort() != child.sort() {
+        return Ok(false);
+    }
+    let mut pending = vec![root.clone()];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(node) = pending.pop() {
+        if !seen.insert(node.id()) {
+            continue;
+        }
+        let start = match node.kind() {
+            Cvc5Kind::ApplyConstructor => 1,
+            Cvc5Kind::SeqUnit | Cvc5Kind::SeqConcat => 0,
+            Cvc5Kind::Store => 2,
+            _ => continue,
+        };
+        for i in start..node.num_children() {
+            let arg = node.child(i)?;
+            if arg == *child {
+                return Ok(true);
+            }
+            pending.push(arg);
+        }
+    }
+    Ok(false)
+}
+
 fn cvc5_apply_kind(term: &NativeCvc5Term) -> Cvc5Kind {
     let sort = term.sort();
     if sort.is_dt_constructor() {
@@ -1807,12 +1836,265 @@ fn cvc5_optional<T>(result: BackendResult<Option<T>>) -> Option<T> {
 }
 
 /// CVC5 backend implementing the `SolverBackend` trait.
-///
-/// This is currently feature-gated and not yet the active backend.
 pub struct Cvc5Backend {
+    nested: Option<RefCell<NestedAssertions>>,
     solver: Rc<RefCell<Cvc5Solver>>,
     timeout_ms: Cell<u64>,
     context: Cvc5Context,
+}
+
+fn cvc5_solver(ctx: &Cvc5Context) -> BackendResult<Cvc5Solver> {
+    let mut solver = ctx.tm.solver()?;
+    cvc5_native::native("set_logic", solver.set_logic("ALL"))?;
+    cvc5_native::native("set_option", solver.set_option("produce-models", "true"))?;
+    cvc5_native::native("set_option", solver.set_option("incremental", "true"))?;
+    // Collection defaults use constant arrays (STORE_ALL). CVC5 requires
+    // its extended array support for these terms under quantification.
+    cvc5_native::native("set_option", solver.set_option("arrays-exp", "true"))?;
+    Ok(solver)
+}
+
+// Native push can preprocess a prefix before the assertion that discharges
+// it. Buffer exactly the active scopes in programs with nested collections.
+#[derive(Default)]
+struct NestedAssertions {
+    facts: Vec<NativeCvc5Term>,
+    levels: Vec<usize>,
+    model: Option<Rc<RefCell<Cvc5Solver>>>,
+}
+
+impl Cvc5Backend {
+    fn nested_check(&self, assertions: &mut NestedAssertions) -> BackendResult<SatResult> {
+        assertions.model = None;
+        let ctx = &self.context;
+        let mut native = cvc5_solver(ctx)?;
+        let timeout = self.timeout_ms.get().to_string();
+        cvc5_native::native("timeout", native.set_option("tlimit-per", &timeout))?;
+        let formula = cvc5_bool_term(ctx, Cvc5Kind::And, &assertions.facts)?;
+        let query = cvc5_native::native("simplify", native.simplify(formula, false))?;
+        cvc5_native::native("assert", native.assert_formula(query.clone()))?;
+        match native.check_sat() {
+            Ok(r) if r.is_unsat() => Ok(SatResult::Unsat),
+            Ok(r) if r.is_sat() => {
+                assertions.model = Some(Rc::new(RefCell::new(native)));
+                Ok(SatResult::Sat)
+            }
+            Ok(r) => Ok(SatResult::Unknown(cvc5_unknown_to_string(
+                r.unknown_explanation(),
+            ))),
+            Err(e)
+                if e.message()
+                    .starts_with("Cannot handle nested-recursive datatype") =>
+            {
+                prove_nested(ctx, &query, &timeout)
+            }
+            Err(e) => Err(cvc5_native::error("check", e)),
+        }
+    }
+}
+
+/// Follow a projection back to its root. Selectors are total in SMT, so
+/// acyclicity applies only under every constructor tester (including Some
+/// for a map read) and every sequence bound along this path.
+fn projection_guard(
+    ctx: &Cvc5Context,
+    root: &NativeCvc5Term,
+    child: &NativeCvc5Term,
+) -> BackendResult<Option<NativeCvc5Term>> {
+    let mut guards = Vec::new();
+    let mut node = child.clone();
+    while node != *root {
+        node = match node.kind() {
+            Cvc5Kind::ApplySelector => {
+                let field = node.child(0)?;
+                let parent = node.child(1)?;
+                let dt = parent.sort().datatype()?;
+                let mut tester = None;
+                for idx in 0..dt.num_constructors() {
+                    let ctor = dt.constructor(idx)?;
+                    for pos in 0..ctor.num_selectors() {
+                        if ctor.selector(pos)?.term() == field {
+                            tester = Some(ctor.tester_term());
+                        }
+                    }
+                }
+                let Some(tester) = tester else {
+                    return Ok(None);
+                };
+                guards.push(
+                    ctx.tm
+                        .mk_term(Cvc5Kind::ApplyTester, &[tester, parent.clone()])?,
+                );
+                parent
+            }
+            Cvc5Kind::Select => node.child(0)?,
+            Cvc5Kind::SeqNth => {
+                let seq = node.child(0)?;
+                let index = node.child(1)?;
+                let len = ctx
+                    .tm
+                    .mk_term(Cvc5Kind::SeqLength, std::slice::from_ref(&seq))?;
+                guards.push(
+                    ctx.tm
+                        .mk_term(Cvc5Kind::Geq, &[index.clone(), ctx.tm.mk_integer(0)?])?,
+                );
+                guards.push(ctx.tm.mk_term(Cvc5Kind::Lt, &[index, len])?);
+                seq
+            }
+            _ => return Ok(None),
+        };
+    }
+    if guards.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(cvc5_bool_term(ctx, Cvc5Kind::And, &guards)?))
+}
+
+/// Retain instances of closed, single-binder universal facts at observed
+/// indices. Keeping the implication is essential under negation and inside
+/// a conditional: the quantified clause itself need not hold.
+fn observed_instances(ctx: &Cvc5Context, formula: &NativeCvc5Term) -> Cvc5Term {
+    let mut reads = BTreeMap::new();
+    let mut facts = vec![formula.clone()];
+    let mut universals = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut pending = vec![formula.clone()];
+    while let Some(node) = pending.pop() {
+        if !seen.insert(node.id()) {
+            continue;
+        }
+        match node.kind() {
+            Cvc5Kind::Equal if node.child(0)?.sort().is_dt() => {
+                let a = node.child(0)?;
+                let b = node.child(1)?;
+                for (root, child) in [(&a, &b), (&b, &a)] {
+                    if let Some(guard) = projection_guard(ctx, root, child)? {
+                        let different =
+                            ctx.tm.mk_term(Cvc5Kind::Not, std::slice::from_ref(&node))?;
+                        facts.push(ctx.tm.mk_term(Cvc5Kind::Implies, &[guard, different])?);
+                    }
+                }
+            }
+            Cvc5Kind::Forall => {
+                if node.child(0)?.num_children() == 1
+                    && cvc5_free_terms(&node, &[], false)?.is_empty()
+                {
+                    universals.push(node);
+                }
+                continue;
+            }
+            Cvc5Kind::Exists | Cvc5Kind::Lambda | Cvc5Kind::Witness => continue,
+            Cvc5Kind::SeqNth | Cvc5Kind::Select => {
+                let index = node.child(1)?;
+                if cvc5_free_terms(&index, &[], false)?.is_empty() {
+                    reads.insert(index.id(), index);
+                }
+            }
+            _ => {}
+        }
+        for i in 0..node.num_children() {
+            pending.push(node.child(i)?);
+        }
+    }
+    for quantifier in universals {
+        let bound = quantifier.child(0)?.child(0)?;
+        for index in reads.values().filter(|v| v.sort() == bound.sort()) {
+            // Limiting redundant instances affects only this optional proof.
+            if facts.len() > 64 {
+                return cvc5_bool_term(ctx, Cvc5Kind::And, &facts);
+            }
+            let instance = quantifier
+                .child(1)?
+                .substitute_term(bound.clone(), index.clone())?;
+            facts.push(
+                ctx.tm
+                    .mk_term(Cvc5Kind::Implies, &[quantifier.clone(), instance])?,
+            );
+        }
+    }
+    cvc5_bool_term(ctx, Cvc5Kind::And, &facts)
+}
+
+pub(super) const NESTED_INCONCLUSIVE: &str =
+    "CVC5 cannot decide this nested recursive collection obligation";
+
+/// Relax ground observations to independent scalar variables. Every
+/// concrete interpretation extends to a model of the relaxation. Thus only
+/// UNSAT transfers. Never request or expose a model from this solver.
+fn prove_nested(
+    ctx: &Cvc5Context,
+    formula: &NativeCvc5Term,
+    timeout: &str,
+) -> BackendResult<SatResult> {
+    let formula = observed_instances(ctx, formula)?;
+    let mut tests: BTreeMap<u64, Vec<NativeCvc5Term>> = BTreeMap::new();
+    let mut pending = vec![formula.clone()];
+    let mut visited = std::collections::HashSet::new();
+    let mut originals = Vec::new();
+    let mut replacements = Vec::new();
+    let mut bounds = Vec::new();
+    while let Some(term) = pending.pop() {
+        if !visited.insert(term.id()) {
+            continue;
+        }
+        let kind = term.kind();
+        let scalar = term.sort().is_integer() || term.sort().is_boolean() || term.sort().is_real();
+        if scalar
+            && (matches!(
+                kind,
+                Cvc5Kind::ApplyTester
+                    | Cvc5Kind::ApplySelector
+                    | Cvc5Kind::ApplyUf
+                    | Cvc5Kind::SeqLength
+                    | Cvc5Kind::Forall
+                    | Cvc5Kind::Exists
+            ) || (kind == Cvc5Kind::Equal && term.child(0)?.sort().is_dt()))
+            && cvc5_free_terms(&term, &[], false)?.is_empty()
+        {
+            let value = ctx.tm.mk_anonymous_const(term.sort())?;
+            // At most one distinct constructor tester holds of a term.
+            if kind == Cvc5Kind::ApplyTester {
+                let others = tests.entry(term.child(1)?.id()).or_default();
+                for other in others.iter() {
+                    let both = ctx
+                        .tm
+                        .mk_term(Cvc5Kind::And, &[value.clone(), other.clone()])?;
+                    bounds.push(ctx.tm.mk_term(Cvc5Kind::Not, &[both])?);
+                }
+                others.push(value.clone());
+            }
+            if kind == Cvc5Kind::SeqLength {
+                bounds.push(
+                    ctx.tm
+                        .mk_term(Cvc5Kind::Geq, &[value.clone(), ctx.tm.mk_integer(0)?])?,
+                );
+            }
+            originals.push(term);
+            replacements.push(value);
+            continue;
+        }
+        for i in 0..term.num_children() {
+            pending.push(term.child(i)?);
+        }
+    }
+    let relaxed = formula.substitute_terms(&originals, &replacements)?;
+    let mut solver = cvc5_solver(ctx)?;
+    cvc5_native::native("timeout", solver.set_option("tlimit-per", timeout))?;
+    for fact in bounds {
+        cvc5_native::native("assert", solver.assert_formula(fact))?;
+    }
+    cvc5_native::native("assert", solver.assert_formula(relaxed))?;
+    match solver.check_sat() {
+        Ok(r) if r.is_unsat() => Ok(SatResult::Unsat),
+        Err(e)
+            if !e
+                .message()
+                .starts_with("Cannot handle nested-recursive datatype") =>
+        {
+            Err(cvc5_native::error("check", e))
+        }
+        _ => Ok(SatResult::Unknown(NESTED_INCONCLUSIVE.to_owned())),
+    }
 }
 
 impl fmt::Debug for Cvc5Backend {
@@ -1863,14 +2145,9 @@ impl SolverBackend for Cvc5Backend {
     type Params = Cvc5Params;
 
     fn solver_new(ctx: &Self::Context) -> BackendResult<Self> {
-        let mut solver = ctx.tm.solver()?;
-        cvc5_native::native("set_logic", solver.set_logic("ALL"))?;
-        cvc5_native::native("set_option", solver.set_option("produce-models", "true"))?;
-        cvc5_native::native("set_option", solver.set_option("incremental", "true"))?;
-        // Collection defaults use constant arrays (STORE_ALL). CVC5 requires
-        // its extended array support for these terms under quantification.
-        cvc5_native::native("set_option", solver.set_option("arrays-exp", "true"))?;
+        let solver = cvc5_solver(ctx)?;
         Ok(Self {
+            nested: super::smt::uses_nested_collections().then(RefCell::default),
             solver: Rc::new(RefCell::new(solver)),
             timeout_ms: Cell::new(0),
             context: ctx.clone(),
@@ -1907,6 +2184,13 @@ impl SolverBackend for Cvc5Backend {
                 pending.push(term.child(i)?);
             }
         }
+        if let Some(frames) = &self.nested {
+            let mut frames = frames.borrow_mut();
+            frames.model = None;
+            frames.facts.extend(definitions);
+            frames.facts.push(c);
+            return Ok(());
+        }
         let mut solver = self.solver.borrow_mut();
         for definition in definitions {
             cvc5_native::native("assert", solver.assert_formula(definition))?;
@@ -1923,6 +2207,9 @@ impl SolverBackend for Cvc5Backend {
         if let Some(timeout_ms) = limits.timeout_ms() {
             self.solver_set_timeout(timeout_ms)?;
         }
+        if let Some(frames) = &self.nested {
+            return self.nested_check(&mut frames.borrow_mut());
+        }
         let result = cvc5_native::native("check", self.solver.borrow_mut().check_sat())?;
         Ok(if result.is_sat() {
             SatResult::Sat
@@ -1934,11 +2221,28 @@ impl SolverBackend for Cvc5Backend {
     }
 
     fn solver_push(&self) -> BackendResult<()> {
+        if let Some(frames) = &self.nested {
+            let mut frames = frames.borrow_mut();
+            frames.model = None;
+            let length = frames.facts.len();
+            frames.levels.push(length);
+            return Ok(());
+        }
         cvc5_native::native("push", self.solver.borrow_mut().push(1))?;
         Ok(())
     }
 
     fn solver_pop(&self) -> BackendResult<()> {
+        if let Some(frames) = &self.nested {
+            let mut frames = frames.borrow_mut();
+            frames.model = None;
+            let length = frames
+                .levels
+                .pop()
+                .ok_or_else(|| cvc5_native::error("pop", "empty assertion stack"))?;
+            frames.facts.truncate(length);
+            return Ok(());
+        }
         cvc5_native::native("pop", self.solver.borrow_mut().pop(1))?;
         Ok(())
     }
@@ -1955,8 +2259,15 @@ impl SolverBackend for Cvc5Backend {
     }
 
     fn solver_get_model(&self) -> BackendResult<Option<Self::Model>> {
+        let solver = match &self.nested {
+            Some(frames) => match &frames.borrow().model {
+                Some(model) => model.clone(),
+                None => return Ok(None),
+            },
+            None => self.solver.clone(),
+        };
         Ok(Some(Cvc5Model {
-            solver: self.solver.clone(),
+            solver,
             context: self.context.clone(),
         }))
     }
@@ -2365,6 +2676,11 @@ impl SolverBackend for Cvc5Backend {
     fn dynamic_eq(ctx: &Self::Context, a: &Self::Dynamic, b: &Self::Dynamic) -> Self::Bool {
         let a = cvc5_value(a)?;
         let b = cvc5_value(b)?;
+        if super::smt::uses_nested_collections()
+            && (cvc5_proper_child(a, b)? || cvc5_proper_child(b, a)?)
+        {
+            return Self::bool_const(ctx, false);
+        }
         ctx.tm.mk_term(Cvc5Kind::Equal, &[a.clone(), b.clone()])
     }
 
@@ -2908,20 +3224,58 @@ impl RuntimeDynamic {
         }
     }
 
+    pub(super) fn is_constructor(&self) -> bool {
+        match self {
+            Self::Z3(t) => t.is_app() && t.decl().kind() == z3::DeclKind::DtConstructor,
+            Self::Cvc5(t) => matches!(t,Ok(t) if t.kind()==Cvc5Kind::ApplyConstructor),
+        }
+    }
+
+    /// Reduce literal projections without using the current solver's assumptions.
+    pub(super) fn reduce_literal(&self) -> Result<Self, String> {
+        match self {
+            Self::Z3(term) => Ok(Self::Z3(term.simplify())),
+            Self::Cvc5(value) => {
+                let mut solver = cvc5_context().tm.solver().map_err(|e| e.to_string())?;
+                let term = cvc5_value(value).map_err(|e| e.to_string())?;
+                let reduced = solver
+                    .simplify(term.clone(), false)
+                    .map_err(|e| e.to_string())?;
+                Ok(Self::Cvc5(Ok(reduced)))
+            }
+        }
+    }
+
     /// Candidate ground reads for structural decrease. This is only
     /// discovery: the caller re-encodes the read and checks its guard.
-    /// Recursive collections are currently available only on Z3.
-    pub(super) fn collection_read(&self) -> Option<(Self, Self)> {
-        let Self::Z3(term) = self else { return None };
-        if !term.is_app()
-            || !matches!(
-                term.decl().kind(),
-                z3::DeclKind::Select | z3::DeclKind::SeqNth
-            )
-        {
-            return None;
+    pub(super) fn collection_read(&self) -> Result<Option<(Self, Self)>, String> {
+        match self {
+            Self::Cvc5(term) => {
+                let term = cvc5_value(term).map_err(|e| e.to_string())?;
+                if !matches!(term.kind(), Cvc5Kind::Select | Cvc5Kind::SeqNth) {
+                    return Ok(None);
+                }
+                let read = |i| {
+                    term.child(i)
+                        .map(|t| Self::Cvc5(Ok(t)))
+                        .map_err(|e| e.to_string())
+                };
+                Ok(Some((read(0)?, read(1)?)))
+            }
+            Self::Z3(term)
+                if term.is_app()
+                    && matches!(
+                        term.decl().kind(),
+                        z3::DeclKind::Select | z3::DeclKind::SeqNth
+                    ) =>
+            {
+                Ok(term
+                    .nth_child(0)
+                    .zip(term.nth_child(1))
+                    .map(|(a, b)| (Self::Z3(a), Self::Z3(b))))
+            }
+            _ => Ok(None),
         }
-        Some((Self::Z3(term.nth_child(0)?), Self::Z3(term.nth_child(1)?)))
     }
 
     /// The receiver of a datatype projection. Used only to discover ground
@@ -5280,6 +5634,59 @@ pub type Params = <ActiveBackend as SolverBackend>::Params;
 #[allow(clippy::let_unit_value)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recursive_backend_relaxation_never_supplies_a_witness() {
+        let ctx = cvc5_context();
+        let t = ctx.tm.mk_boolean(true).unwrap();
+        assert!(matches!(
+            prove_nested(&ctx, &t, "1000").unwrap(),
+            SatResult::Unknown(_)
+        ));
+    }
+    #[test]
+    fn recursive_backend_negated_quantifier_does_not_assert_its_instances() {
+        // not (forall i. i = 0) and a[1] = 0 is satisfiable. Unconditionally
+        // asserting the instance at index 1 would manufacture a proof.
+        let ctx = cvc5_context();
+        let tm = &ctx.tm;
+        let int = tm.integer_sort().unwrap();
+        let zero = tm.mk_integer(0).unwrap();
+        let i = tm.mk_anonymous_var(int.clone()).unwrap();
+        let body = tm
+            .mk_term(Cvc5Kind::Equal, &[i.clone(), zero.clone()])
+            .unwrap();
+        let all = cvc5_binder(&ctx, Cvc5Kind::Forall, &[&i], &body).unwrap();
+        let negated = tm.mk_term(Cvc5Kind::Not, &[all]).unwrap();
+        let array = tm
+            .mk_anonymous_const(tm.mk_array_sort(int.clone(), int).unwrap())
+            .unwrap();
+        let read = tm
+            .mk_term(Cvc5Kind::Select, &[array, tm.mk_integer(1).unwrap()])
+            .unwrap();
+        let eq = tm.mk_term(Cvc5Kind::Equal, &[read, zero]).unwrap();
+        let query = tm.mk_term(Cvc5Kind::And, &[negated, eq]).unwrap();
+        assert!(matches!(
+            prove_nested(&ctx, &query, "1000").unwrap(),
+            SatResult::Unknown(_)
+        ));
+    }
+
+    #[test]
+    fn recursive_backend_scoped_models() {
+        let ctx = cvc5_context();
+        let mut solver = Cvc5Backend::solver_new(&ctx).unwrap();
+        solver.nested = Some(RefCell::default());
+        solver.solver_assert(&ctx.tm.mk_boolean(true)).unwrap();
+        assert!(matches!(solver.solver_check().unwrap(), SatResult::Sat));
+        assert!(solver.solver_get_model().unwrap().is_some());
+        solver.solver_push().unwrap();
+        solver.solver_assert(&ctx.tm.mk_boolean(false)).unwrap();
+        assert!(matches!(solver.solver_check().unwrap(), SatResult::Unsat));
+        assert!(solver.solver_get_model().unwrap().is_none());
+        solver.solver_pop().unwrap();
+        assert!(matches!(solver.solver_check().unwrap(), SatResult::Sat));
+    }
 
     #[test]
     fn failed_assertion_invalidates_solver_session() {

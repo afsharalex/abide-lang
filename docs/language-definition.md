@@ -156,8 +156,9 @@ enum type, including children reached through record and tuple fields.
 A sequence index selects a child only in bounds. A map lookup selects a
 child only at a present key. Every guard along a nested path must hold
 under the matching constructor. Reconstructing the parent does not
-decrease this measure. Recursive sequence and map values currently
-require Z3. Recursion through map keys and set elements is unsupported.
+decrease this measure. Both Z3 and CVC5 support recursive sequence elements
+and finite map values, with [solver limits](capabilities.md).
+Recursion through map keys and set elements is unsupported.
 `decreases tree, n` also permits a call on the same tree with a strictly
 smaller nonnegative integer. This measure introduces no ordering operator on
 enum values. Proof of termination is separate from proof of a postcondition.

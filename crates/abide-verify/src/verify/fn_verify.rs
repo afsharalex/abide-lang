@@ -730,6 +730,43 @@ fn verify_contract_of(
     verify_contract_attempt(func, params, body, vctx, defs, false)
 }
 
+/// For a generated field domain followed by an exact input equality,
+/// evaluate the domain at the concrete value. The equality itself remains
+/// asserted on the symbolic parameter. Never pull an equality across a
+/// user precondition, or use it to justify its own construction.
+fn fixed_domain_input(requires: &[IRExpr]) -> Option<(&str, &IRExpr)> {
+    fn literal(e: &IRExpr) -> bool {
+        match e {
+            IRExpr::Lit { .. } => true,
+            IRExpr::Ctor { args, .. } => args.iter().all(|(_, arg)| literal(arg)),
+            IRExpr::SeqLit { elements, .. } => elements.iter().all(literal),
+            IRExpr::MapLit { entries, .. } => entries.iter().all(|(k, v)| literal(k) && literal(v)),
+            _ => false,
+        }
+    }
+    let [IRExpr::Match {
+        scrutinee, arms, ..
+    }, IRExpr::BinOp {
+        op, left, right, ..
+    }] = requires
+    else {
+        return None;
+    };
+    let IRExpr::Var { name, .. } = &**left else {
+        return None;
+    };
+    if op == "OpEq"
+        && matches!(&**scrutinee, IRExpr::Var { name: n, .. } if n == name)
+        && matches!(&**right, IRExpr::Ctor { .. })
+        && literal(right)
+        && arms.iter().any(generated_domain_arm)
+    {
+        Some((name, right))
+    } else {
+        None
+    }
+}
+
 fn verify_contract_attempt(
     func: &IRFunction,
     params: &[(String, crate::ir::types::IRType)],
@@ -779,6 +816,18 @@ fn verify_contract_attempt(
 
     // Freeze type domains and requires before parameters can mutate.
     let mut entry_assumptions = Vec::new();
+    if smt::uses_nested_collections() {
+        if let Some((name, literal)) = fixed_domain_input(&func.requires) {
+            let context = PrecheckCtx {
+                fn_requires: &[],
+                extra_assumptions: &[],
+                self_fn: None,
+                self_measures: None,
+            };
+            let value = encode_pure_expr_checked(literal, &entry_env, vctx, defs, &context)?;
+            env.insert(name.to_owned(), value);
+        }
+    }
     for req in &func.requires {
         let context = PrecheckCtx {
             fn_requires: &[],
@@ -786,7 +835,12 @@ fn verify_contract_attempt(
             self_fn: None,
             self_measures: None,
         };
-        let req_val = encode_pure_expr_checked(req, &env, vctx, defs, &context)?;
+        let bindings = if entry_assumptions.is_empty() {
+            &env
+        } else {
+            &entry_env
+        };
+        let req_val = encode_pure_expr_checked(req, bindings, vctx, defs, &context)?;
         let req_bool = req_val.to_bool().map_err(FnContractError::EncodingError)?;
         solver.assert(&req_bool);
         entry_assumptions.push(req_bool);
@@ -972,22 +1026,64 @@ fn verify_contract_attempt(
             smt::bool_and(&finite_collections.iter().collect::<Vec<_>>()),
         );
     }
-    // The first query covers the full domain. Later probes diversify witness
-    // search only; their UNSAT results can never establish a proof.
-    'attempts: for attempt in 0..=probes.len().min(8) {
-        solver.push();
-        if attempt > 0 {
-            solver.assert(&probes[attempt - 1]);
+    // A nonempty recursive collection can make even a satisfiable query
+    // diverge. Test a concrete example in isolation. It must satisfy the
+    // same assumptions and undergo the normal countermodel validation.
+    let roots = params
+        .iter()
+        .filter_map(|(name, _)| entry_env.get(name).cloned())
+        .collect::<Vec<_>>();
+    let mut candidate = None;
+    if let Some(example) = singleton_example(&roots, vctx, Some(body))? {
+        let probe = AbideSolver::new();
+        let limit = FN_SOLVER_TIMEOUT_MS.with(Cell::get);
+        probe.set_timeout(if limit == 0 { 200 } else { limit.min(200) });
+        probe.assert(example);
+        for fact in entry_assumptions
+            .iter()
+            .chain(&solver_constraints)
+            .chain(&recursive_constraints)
+            .chain(&axioms)
+        {
+            probe.assert(fact);
         }
-        solver.assert(smt::bool_not(&all_ensures));
-        match check_with_fn_domains(&solver) {
-            SatResult::Unsat if attempt == 0 => return Ok(()),
+        FN_TYPE_DOMAINS.with(|slot| {
+            for domain in slot.borrow().iter() {
+                probe.assert(domain);
+            }
+        });
+        probe.assert(smt::bool_not(&all_ensures));
+        match probe.check() {
+            SatResult::Sat => candidate = probe.get_model(),
+            SatResult::Error(e) => return Err(e.to_string().into()),
+            SatResult::Unsat | SatResult::Unknown(_) => {}
+        }
+    }
+    // Only the unrestricted query may license a proof.
+    let attempts = candidate
+        .into_iter()
+        .map(|m| (Some(m), None))
+        .chain(std::iter::once((None, None)))
+        .chain(probes.iter().take(8).map(|p| (None, Some(p))));
+    'attempts: for (model, probe) in attempts {
+        solver.push();
+        let status = if model.is_some() {
+            SatResult::Sat
+        } else {
+            if let Some(guard) = probe {
+                solver.assert(guard);
+            }
+            solver.assert(smt::bool_not(&all_ensures));
+            check_with_fn_domains(&solver)
+        };
+        match status {
+            SatResult::Unsat if probe.is_none() && model.is_none() => return Ok(()),
             SatResult::Unsat => {
                 solver.pop();
                 continue;
             }
             SatResult::Sat => {
-                let model = solver.get_model().ok_or_else(|| {
+                let model = model.or_else(|| solver.get_model()).ok_or_else(|| {
                     FnContractError::EncodingError(
                         "solver reported sat but did not provide a model".to_owned(),
                     )
@@ -1082,11 +1178,14 @@ fn verify_contract_attempt(
                 // ground definitions inside validation of a fixed input.
             }
             SatResult::Error(error) => return Err(error.to_string().into()),
-            SatResult::Unknown(_) => {
+            SatResult::Unknown(reason) => {
                 solver.pop();
-                last_error = Some(FnContractError::EncodingError(
-                    "solver returned unknown (timeout or incomplete theory)".to_owned(),
-                ));
+                let hint = if reason == super::solver::NESTED_INCONCLUSIVE {
+                    reason
+                } else {
+                    "solver returned unknown (timeout or incomplete theory)".to_owned()
+                };
+                last_error = Some(FnContractError::EncodingError(hint));
             }
         }
     }
@@ -2490,7 +2589,7 @@ fn check_recursive_obligation(
     // Z3 can diverge constructing even one nonempty recursive sequence.
     // A concrete singleton can refute a decrease. It cannot prove one.
     // Use a separate solver so even a timeout leaves the full query intact.
-    if let Some(example) = singleton_example(measures, vctx)? {
+    if let Some(example) = singleton_example(measures, vctx, None)? {
         let probe = AbideSolver::new();
         let limit = FN_SOLVER_TIMEOUT_MS.with(Cell::get);
         probe.set_timeout(if limit == 0 { 200 } else { limit.min(200) });
@@ -2511,7 +2610,33 @@ fn check_recursive_obligation(
     Ok(check_with_fn_domains(&solver))
 }
 
-fn singleton_example(measures: &[SmtValue], vctx: &VerifyContext) -> Result<Option<Bool>, String> {
+fn observed_key(expr: &IRExpr) -> Option<i64> {
+    use crate::ir::types::LitVal;
+    if let IRExpr::BinOp { op, right, .. } = expr {
+        if op == "OpMapHas" {
+            if let IRExpr::Lit {
+                value: LitVal::Int { value },
+                ..
+            } = &**right
+            {
+                return Some(*value);
+            }
+        }
+    }
+    let mut key = None;
+    expr.for_each_child(&mut |e| {
+        if key.is_none() {
+            key = observed_key(e)
+        }
+    });
+    key
+}
+
+fn singleton_example(
+    measures: &[SmtValue],
+    vctx: &VerifyContext,
+    body: Option<&IRExpr>,
+) -> Result<Option<Bool>, String> {
     use crate::ir::types::IRType;
     for measure in measures {
         let SmtValue::Dynamic(root) = measure else {
@@ -2532,21 +2657,33 @@ fn singleton_example(measures: &[SmtValue], vctx: &VerifyContext) -> Result<Opti
         };
         for (variant, ctor) in variants.iter().zip(&dt.variants) {
             for (pos, field) in variant.fields.iter().enumerate() {
-                let IRType::Seq { element } = &field.ty else {
-                    continue;
+                let element = match &field.ty {
+                    IRType::Seq { element } => element,
+                    IRType::Map { key, value } if matches!(key.as_ref(), IRType::Int) => value,
+                    _ => continue,
                 };
                 if !matches!(element.as_ref(), IRType::Enum { name: child, .. } if name == child) {
                     continue;
                 }
                 let value = SmtValue::Dynamic(smt::func_decl_apply(&leaf.constructor, &[]));
-                let singleton = smt::seq_literal(element, &[value])?;
+                let singleton = if matches!(field.ty, IRType::Map { .. }) {
+                    let Some(key) = body.and_then(observed_key) else {
+                        continue;
+                    };
+                    let empty =
+                        smt::dynamic_to_typed_value(smt::default_dynamic(&field.ty)?, &field.ty);
+                    smt::map_store(&empty, &smt::int_val(key), &value, element)?
+                } else {
+                    smt::seq_literal(element, &[value])?
+                };
                 let mut args = ctor
                     .accessors
                     .iter()
                     .map(|f| smt::func_decl_apply(f, &[root]))
                     .collect::<Vec<_>>();
-                *args.get_mut(pos).ok_or("missing sequence field accessor")? =
-                    singleton.to_dynamic();
+                *args
+                    .get_mut(pos)
+                    .ok_or("missing collection field accessor")? = singleton.to_dynamic();
                 let witness =
                     smt::func_decl_apply(&ctor.constructor, &args.iter().collect::<Vec<_>>());
                 return Ok(Some(smt::dynamic_eq(root, &witness)));
@@ -2700,7 +2837,7 @@ fn structural_decrease(
             if smt::dynamic_sort(&current) == sort {
                 parents.push(current.clone());
             }
-            if let Some((receiver, key)) = current.collection_read() {
+            if let Some((receiver, key)) = current.collection_read()? {
                 reads.push((receiver.clone(), key));
                 term = Some(receiver);
             } else {
@@ -3466,6 +3603,125 @@ fn right(n: int): int requires n >= 0 ensures result == 0 decreases n, 0
             &mut |r| results.push(r),
         );
         results
+    }
+
+    fn recursive_backend_outcomes(source: &str) -> Vec<VerificationResult> {
+        let ir = super::super::tests::lower_source_file("tree.ab", source);
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let mut results = Vec::new();
+        verify_fn_contracts(
+            &ir,
+            &vctx,
+            &defs,
+            &VerifyConfig {
+                induction_timeout_ms: 1500,
+                ..VerifyConfig::default()
+            },
+            None,
+            &mut |r| results.push(r),
+        );
+        results
+    }
+
+    #[test]
+    fn recursive_backend_guarded_projection() {
+        use super::super::solver::{active_solver_family, set_active_solver_family, SolverFamily};
+        let previous = active_solver_family();
+        set_active_solver_family(SolverFamily::Cvc5).unwrap();
+        let results=recursive_backend_outcomes("enum Doc = Null | Obj { entries: Map<int, Doc> };
+fn impossible(j: Doc): bool requires match j { Obj { entries: fs } => 7 in fs and fs[7] == j  _ => false }
+ ensures result { false }
+fn select(j: Doc): bool ensures result {
+ match j { Obj { entries: fs } => if 7 in fs { fs[7] != j } else { true } _ => true }
+}
+fn missing(j: Doc): bool ensures result {
+ match j { Obj { entries: fs } => not (7 in fs) _ => true }
+}
+");
+        set_active_solver_family(previous).unwrap();
+        assert!(
+            results.iter().any(
+                |r| matches!(r,VerificationResult::FnContractProved{name,..} if name=="select")
+            ),
+            "{results:?}"
+        );
+        assert!(
+            results.iter().any(
+                |r| matches!(r,VerificationResult::FnContractFailed{name,..} if name=="missing")
+            ),
+            "{results:?}"
+        );
+    }
+    #[test]
+    fn recursive_backend_refined_fixed_witness() {
+        let results=recursive_backend_outcomes("type Byte = int { $ >= 0 and $ <= 255 };
+enum Doc = Num { n: Byte } | Obj { entries: Map<int, Doc> } | Row { items: Seq<Doc> };
+fn invalid(): Doc ensures result != @Num { n: 0 } { @Obj { entries: Map(7,@Num { n: 256 }) } }
+fn failure(d: Doc): int requires d == @Obj {entries: Map(0, @Num {n: 255})} ensures result < 255 {
+ match d { Obj { entries: fs } => if 0 in fs { match fs[0] { Num { n: v } => v  _ => 0 } } else { 0 } _ => 0 }
+}
+");
+        assert!(
+            results.iter().any(
+                |r| matches!(r,VerificationResult::FnContractFailed{name,..} if name=="failure")
+            ),
+            "{results:?}"
+        );
+    }
+
+    #[test]
+    fn recursive_backend_domain_checks_constructed_children() {
+        let results = recursive_backend_outcomes(
+            "type Byte = int { $ >= 0 and $ <= 255 };
+enum Doc = Num { n: Byte } | Obj { entries: Map<int, Doc> } | Row { items: Seq<Doc> };
+fn right(): Doc ensures result != @Num { n: 0 } { @Obj { entries: Map(7,@Num { n: 255 }) } }
+fn wrong(): Doc ensures result == @Num { n: 0 } { @Obj { entries: Map(7,@Num { n: 255 }) } }
+fn invalid(): Doc ensures result != @Num { n: 0 } { @Row { items: Seq(@Num { n: 256 }) } }
+",
+        );
+        assert!(
+            results.iter().any(
+                |r| matches!(r, VerificationResult::FnContractProved {name,..} if name=="right")
+            ),
+            "{results:?}"
+        );
+        assert!(
+            results.iter().any(
+                |r| matches!(r, VerificationResult::FnContractFailed {name,..} if name=="wrong")
+            ),
+            "{results:?}"
+        );
+    }
+
+    #[test]
+    fn recursive_backend_rejects_an_infinite_key_precondition() {
+        let results = recursive_backend_outcomes(
+            "enum Doc = Null | Obj { entries: Map<int, Doc> };
+fn finite(j: Doc): bool
+  requires match j { Obj { entries: fs } => (all i: int | i in fs) _ => false }
+  ensures result { false }
+",
+        );
+        assert!(
+            matches!(results.as_slice(),[VerificationResult::FnContractProved {name,..}] if name=="finite"),
+            "{results:?}"
+        );
+    }
+
+    #[test]
+    fn recursive_backend_search_decodes_a_nonempty_tree() {
+        let results = recursive_backend_outcomes(
+            "enum Tree = Leaf | Next { tail: Tree } | Children { items: Seq<Tree> };
+fn witness(t:Tree): bool
+  requires match t { Children { items: xs } => #xs > 0 _ => false }
+  ensures result { false }
+",
+        );
+        assert!(
+            matches!(results.as_slice(), [VerificationResult::FnContractFailed {name, counterexample,..}] if name=="witness" && counterexample == &[("t".to_owned(),"@Tree::Children { items: [@Tree::Leaf] }".to_owned())]),
+            "{results:?}"
+        );
     }
 
     fn lemma_results(source: &str) -> Vec<(String, String)> {

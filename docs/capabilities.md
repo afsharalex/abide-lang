@@ -631,9 +631,25 @@ without `decreases` is currently checked only for partial correctness.
 On Z3 and CVC5, [recursive enum contracts](../crates/abide/tests/recursive_types.rs)
 can use records and tuples containing children of the enum, including paths
 through mutually recursive enum types. A value cannot equal a larger tree
-that contains it. Recursive sequence elements and map values require Z3.
-CVC5 reports an unsupported type before attempting the contracts. Recursive
-map keys and set elements remain unsupported on both solvers.
+that contains it. Both solvers also handle children in sequence elements
+and finite map values. Recursive map keys and set elements remain
+unsupported on both solvers.
+
+For example, a counterexample can distinguish an empty object from one
+with key `7` mapped to `@Null`. No finite map contains every integer key.
+The verifier recognizes a direct claim of the form `all k: int | k in m`
+for a fixed map. More complicated quantified formulas can still be
+inconclusive. If a solver proposes an infinite array as a counterexample,
+Abide cannot report it as a finite map.
+
+CVC5 can reject symbolic formulas involving nested recursive datatypes.
+In that case Abide can still prove a claim by checking a weaker set of
+constraints with CVC5. For instance, a child selected from a map differs
+from its parent under the matching constructor and key membership guards.
+Only unsatisfiability of the weakened counterexample query establishes the
+claim. A model of that query is never a counterexample. If the exact
+query yields no validated witness and the proof fails, the obligation
+remains inconclusive. This route does not switch solvers.
 
 A self-recursive function can use `decreases tree` when a constructor
 contains a child of the same enum type directly or through records, tuples,

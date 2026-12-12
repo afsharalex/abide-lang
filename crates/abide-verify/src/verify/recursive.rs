@@ -449,6 +449,24 @@ pub(super) fn encode_call(
         .iter()
         .map(|arg| encode::encode_pure_expr_inner(arg, env, vctx, defs, precheck))
         .collect::<Result<Vec<_>, _>>()?;
+    // For a known constructor, use the checked domain definition directly.
+    // No recursive function symbol is needed for a concrete leaf. Keep the
+    // normal recursion guard for any calls in the selected branch.
+    if name.starts_with("$domain_")
+        && entry.requires.is_empty()
+        && !verified.unfolding.get()
+        && verified.diagnostic.is_none()
+        && values.len() == 1
+    {
+        let literal = values[0].to_dynamic().reduce_literal()?;
+        if literal.is_constructor() {
+            let (param, ty) = &entry.params[0];
+            let local = HashMap::from([(param.clone(), smt::dynamic_to_typed_value(literal, ty))]);
+            verified.unfolding.set(true);
+            let _guard = UnfoldGuard(&verified.unfolding);
+            return encode::encode_pure_expr(&entry.body, &local, vctx, defs).map(Some);
+        }
+    }
     let dynamics: Vec<_> = values.iter().map(smt::SmtValue::to_dynamic).collect();
     let refs: Vec<_> = dynamics.iter().collect();
     let result = smt::dynamic_to_typed_value(
@@ -564,6 +582,10 @@ pub(super) fn unfold_selected_domain(
         return Ok(());
     };
     if verified.unfolding.get() || verified.diagnostic.is_some() {
+        return Ok(());
+    }
+    if value.to_dynamic().reduce_literal()?.is_constructor() {
+        // encode_call inlines this case without introducing an abstract call.
         return Ok(());
     }
     unfold_definition(&verified, vec![value.clone()], vctx, defs)

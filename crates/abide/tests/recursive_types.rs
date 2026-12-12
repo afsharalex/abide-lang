@@ -339,23 +339,12 @@ fn empty_array_is_null(): bool ensures result
         ("wrong", "fn_contract_failed"),
         ("empty_array_is_null", "fn_contract_failed"),
     ];
-    let (report, z3) = verdicts(source, "z3");
-    for (name, kind) in expected {
-        assert_eq!(kind_of(&z3, name), kind, "z3 {name}: {report}");
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        for (name, kind) in expected {
+            assert_eq!(kind_of(&results, name), kind, "{solver} {name}: {report}");
+        }
     }
-    // The CVC5 route declines such a type as a whole, with a reason, and
-    // reports no verdict about it.
-    let (report, cvc5) = verdicts(source, "cvc5");
-    assert!(
-        !cvc5.is_empty() && cvc5.iter().all(|(_, kind)| kind == "verification_error"),
-        "{report}"
-    );
-    let reason = report["results"][0]["reason"].as_str().unwrap();
-    assert!(
-        reason.contains("occurs inside a sequence field of itself")
-            && reason.contains("use the Z3 route"),
-        "{report}"
-    );
 }
 
 #[test]
@@ -827,34 +816,8 @@ fn wrong(t: Tree): Tree ensures result == t { @More { items: Seq(Entry { first: 
     assert_eq!(kind_of(&results, "wrap"), "fn_contract_proved", "{report}");
     assert_eq!(kind_of(&results, "wrong"), "fn_contract_failed", "{report}");
     let (report, results) = verdicts(source, "cvc5");
-    assert_eq!(results.len(), 1, "{report}");
-    assert_eq!(
-        kind_of(&results, "verification_context"),
-        "verification_error",
-        "{report}"
-    );
-    assert!(
-        report["results"][0]["reason"]
-            .as_str()
-            .unwrap()
-            .contains("use the Z3 route"),
-        "{report}"
-    );
-}
-
-fn require_collection_limit(source: &str, expected: &str) {
-    let (report, results) = verdicts(source, "cvc5");
-    assert_eq!(results.len(), 1, "{report}");
-    assert_eq!(
-        kind_of(&results, "verification_context"),
-        "verification_error",
-        "{report}"
-    );
-    let reason = report["results"][0]["reason"].as_str().unwrap();
-    assert!(
-        reason.contains(expected) && reason.contains("use the Z3 route"),
-        "{report}"
-    );
+    assert_eq!(kind_of(&results, "wrap"), "fn_contract_proved", "{report}");
+    assert_eq!(kind_of(&results, "wrong"), "fn_contract_failed", "{report}");
 }
 
 #[test]
@@ -881,14 +844,15 @@ fn null_present(): bool ensures result {
  let fs = Map("payload", @Null) in
  "payload" in fs and fs["payload"] == @Null and not ("other" in fs)
 }"#;
-    let (report, results) = verdicts(source, "z3");
-    assert_eq!(results.len(), 6, "{report}");
-    for name in ["child", "no_cycle", "put", "null_present"] {
-        assert_eq!(kind_of(&results, name), "fn_contract_proved", "{report}");
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        assert_eq!(results.len(), 6, "{report}");
+        for name in ["child", "no_cycle", "put", "null_present"] {
+            assert_eq!(kind_of(&results, name), "fn_contract_proved", "{report}");
+        }
+        assert_eq!(kind_of(&results, "wrong"), "fn_contract_failed", "{report}");
+        require_unprovable(&report, "fn_missing", MISSING_KEY);
     }
-    assert_eq!(kind_of(&results, "wrong"), "fn_contract_failed", "{report}");
-    require_unprovable(&report, "fn_missing", MISSING_KEY);
-    require_collection_limit(source, "map value");
 }
 
 #[test]
@@ -902,12 +866,13 @@ fn no_cycle(j: Json): bool ensures result
 { @Obj { fields: Map("payload", j) } != j }
 fn wrong(): bool ensures result
 { @Obj { fields: Map("payload", @Num { n: 17 }) } == @Null }"#;
-    let (report, results) = verdicts(source, "z3");
-    for name in ["child", "no_cycle"] {
-        assert_eq!(kind_of(&results, name), "fn_contract_proved", "{report}");
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        for name in ["child", "no_cycle"] {
+            assert_eq!(kind_of(&results, name), "fn_contract_proved", "{report}");
+        }
+        assert_eq!(kind_of(&results, "wrong"), "fn_contract_failed", "{report}");
     }
-    assert_eq!(kind_of(&results, "wrong"), "fn_contract_failed", "{report}");
-    require_collection_limit(source, "sequence");
 }
 
 const NO_DESCENT: &str = "recursive call does not provably decrease the termination measure";
@@ -925,14 +890,16 @@ fn require_unprovable(report: &Value, name: &str, reason: &str) {
 }
 
 fn require_checked_descent(source: &str, positive: &str, unguarded: &str) {
-    let (report, results) = verdicts(source, "z3");
-    assert_eq!(
-        kind_of(&results, positive),
-        "fn_contract_proved",
-        "{report}"
-    );
-    require_unprovable(&report, "fn_stuck", NO_DESCENT);
-    require_unprovable(&report, "fn_unguarded", unguarded);
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        assert_eq!(
+            kind_of(&results, positive),
+            "fn_contract_proved",
+            "{report}"
+        );
+        require_unprovable(&report, "fn_stuck", NO_DESCENT);
+        require_unprovable(&report, "fn_unguarded", unguarded);
+    }
 }
 
 #[test]
@@ -955,7 +922,6 @@ fn unguarded(t: Tree): int ensures result >= 0 decreases t {
  match t { Children { items: xs } => unguarded(xs[0])  _ => 0 }
 }";
     require_checked_descent(source, "depth", NO_DESCENT);
-    require_collection_limit(source, "sequence");
 }
 
 #[test]
@@ -971,7 +937,6 @@ fn unguarded(j: Json, k: string): int ensures result >= 0 decreases j {
  match j { Obj { fields: fs } => unguarded(fs[k], k) _ => 0 }
 }";
     require_checked_descent(source, "hops", MISSING_KEY);
-    require_collection_limit(source, "map value");
 }
 
 #[test]
@@ -990,9 +955,11 @@ fn row(d: Doc): int ensures result >= 0 {
     _ => 0
  }
 }";
-    let (report, results) = verdicts(source, "z3");
-    for name in ["$domain_Doc", "obj", "row"] {
-        assert_eq!(kind_of(&results, name), "fn_contract_proved", "{report}");
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        for name in ["$domain_Doc", "obj", "row"] {
+            assert_eq!(kind_of(&results, name), "fn_contract_proved", "{report}");
+        }
     }
 }
 
@@ -1002,17 +969,19 @@ fn recursive_map_witness_retains_the_actual_finite_input() {
 fn witness(j: Doc): bool
   requires j == @Obj { entries: Map(7, @Null) }
   ensures result { false }";
-    let (report, results) = verdicts(source, "z3");
-    assert_eq!(
-        kind_of(&results, "witness"),
-        "fn_contract_failed",
-        "{report}"
-    );
-    assert_eq!(
-        report["results"][0]["counterexample"],
-        serde_json::json!([["j", "@Doc::Obj { entries: {7 -> @Doc::Null} }"]]),
-        "{report}"
-    );
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        assert_eq!(
+            kind_of(&results, "witness"),
+            "fn_contract_failed",
+            "{report}"
+        );
+        assert_eq!(
+            report["results"][0]["counterexample"],
+            serde_json::json!([["j", "@Doc::Obj { entries: {7 -> @Doc::Null} }"]]),
+            "{report}"
+        );
+    }
 }
 
 #[test]
@@ -1037,12 +1006,14 @@ fn nokey(d: Doc): int ensures result >= 0 decreases d {
   }
 }
 fn cycle(d: Doc): bool ensures result { @Obj { entries: Map(0, Seq(d)) } != d }";
-    let (report, results) = verdicts(source, "z3");
-    for name in ["leaf", "cycle"] {
-        assert_eq!(kind_of(&results, name), "fn_contract_proved", "{report}");
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        for name in ["leaf", "cycle"] {
+            assert_eq!(kind_of(&results, name), "fn_contract_proved", "{report}");
+        }
+        require_unprovable(&report, "fn_noindex", NO_DESCENT);
+        require_unprovable(&report, "fn_nokey", MISSING_KEY);
     }
-    require_unprovable(&report, "fn_noindex", NO_DESCENT);
-    require_unprovable(&report, "fn_nokey", MISSING_KEY);
 }
 
 #[test]
@@ -1074,14 +1045,233 @@ fn via_other(d: J, e: J): int ensures result >= 0 decreases d {
   match e { Obj { entries: fs } => if 7 in fs { via_other(fs[7], e) } else { 0 } _ => 0 }
 }
 ";
-    let (report, results) = verdicts(source, "z3");
-    assert_eq!(results.len(), 4, "{report}");
-    for name in [
-        "fn_loop_two",
-        "fn_lower_bound",
-        "fn_upper_bound",
-        "fn_via_other",
-    ] {
-        require_unprovable(&report, name, NO_DESCENT);
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        assert_eq!(results.len(), 4, "{report}");
+        for name in [
+            "fn_loop_two",
+            "fn_lower_bound",
+            "fn_upper_bound",
+            "fn_via_other",
+        ] {
+            require_unprovable(&report, name, NO_DESCENT);
+        }
+    }
+}
+
+#[test]
+fn recursive_backend_finite_support_excludes_total_integer_maps() {
+    let source = "enum Doc = Null | Obj { entries: Map<int, Doc> };
+fn finite(j: Doc): bool
+  requires match j { Obj { entries: fs } => (all i: int | i in fs) _ => false }
+  ensures result { false }
+fn witness(j: Doc): bool
+  requires j == @Obj { entries: Map(7, @Null) }
+  ensures result { false }
+";
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        assert_eq!(
+            kind_of(&results, "finite"),
+            "fn_contract_proved",
+            "{report}"
+        );
+        assert_eq!(
+            kind_of(&results, "witness"),
+            "fn_contract_failed",
+            "{report}"
+        );
+        let witness = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "witness")
+            .unwrap();
+        assert_eq!(
+            witness["counterexample"],
+            serde_json::json!([["j", "@Doc::Obj { entries: {7 -> @Doc::Null} }"]])
+        );
+    }
+}
+
+#[test]
+fn recursive_backend_nonempty_sequence_has_a_real_witness() {
+    let source = "enum Tree = Leaf | Next { tail: Tree } | Children { items: Seq<Tree> };
+fn witness(t:Tree): bool
+  requires match t { Children { items: xs } => #xs > 0 _ => false }
+  ensures result { false }
+";
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        assert_eq!(
+            kind_of(&results, "witness"),
+            "fn_contract_failed",
+            "{report}"
+        );
+        assert_eq!(
+            report["results"][0]["counterexample"],
+            serde_json::json!([["t", "@Tree::Children { items: [@Tree::Leaf] }"]]),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn recursive_backend_checked_constructor_retains_refinements() {
+    let source = "type Byte = int { $ >= 0 and $ <= 255 };
+enum Doc = Num { n: Byte } | Obj { entries: Map<int, Doc> } | Row { items: Seq<Doc> };
+fn right(): Doc ensures result != @Num { n: 0 } { @Obj { entries: Map(7,@Num { n: 255 }) } }
+fn wrong(): Doc ensures result == @Num { n: 0 } { @Obj { entries: Map(7,@Num { n: 255 }) } }
+fn invalid(): Doc ensures result != @Num { n: 0 } { @Row { items: Seq(@Num { n: 256 }) } }
+";
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        assert_eq!(
+            kind_of(&results, "$domain_Doc"),
+            "fn_contract_proved",
+            "{report}"
+        );
+        assert_eq!(kind_of(&results, "right"), "fn_contract_proved", "{report}");
+        assert_eq!(kind_of(&results, "wrong"), "fn_contract_failed", "{report}");
+        require_unprovable(&report, "fn_invalid", "field `n` of `Doc` may be given a value outside its declared type here — establish the field's refinement before constructing the value");
+    }
+}
+
+#[test]
+fn recursive_backend_projected_child_is_proper() {
+    let source = "enum Doc = Null | Obj { entries: Map<int, Doc> };
+fn impossible(j: Doc): bool requires match j { Obj { entries: fs } => 7 in fs and fs[7] == j  _ => false }
+ ensures result { false }
+fn select(j: Doc): bool ensures result {
+ match j { Obj { entries: fs } => if 7 in fs { fs[7] != j } else { true } _ => true }
+}
+fn missing(j: Doc): bool ensures result {
+ match j { Obj { entries: fs } => not (7 in fs) _ => true }
+}
+";
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        assert_eq!(
+            kind_of(&results, "select"),
+            "fn_contract_proved",
+            "{report}"
+        );
+        assert_eq!(
+            kind_of(&results, "impossible"),
+            "fn_contract_proved",
+            "{report}"
+        );
+        assert_eq!(
+            kind_of(&results, "missing"),
+            "fn_contract_failed",
+            "{report}"
+        );
+        let row = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "missing")
+            .unwrap();
+        assert_eq!(
+            row["counterexample"],
+            serde_json::json!([["j", "@Doc::Obj { entries: {7 -> @Doc::Null} }"]])
+        );
+    }
+}
+
+#[test]
+fn recursive_backend_fixed_input_checks_byte_and_counterexample() {
+    let source = "type Byte = int { $ >= 0 and $ <= 255 };
+enum Doc = Num { n: Byte } | Obj { entries: Map<int, Doc> } | Row { items: Seq<Doc> };
+fn invalid(): Doc ensures result != @Num { n: 0 } { @Obj { entries: Map(7,@Num { n: 256 }) } }
+fn failure(d: Doc): int requires d == @Obj {entries: Map(0, @Num {n: 255})} ensures result < 255 {
+ match d { Obj { entries: fs } => if 0 in fs { match fs[0] { Num { n: v } => v  _ => 0 } } else { 0 } _ => 0 }
+}
+";
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        assert_eq!(
+            kind_of(&results, "failure"),
+            "fn_contract_failed",
+            "{report}"
+        );
+        let row = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "failure")
+            .unwrap();
+        assert_eq!(
+            row["counterexample"],
+            serde_json::json!([["d", "@Doc::Obj { entries: {0 -> @Doc::Num { n: 255 }} }"]])
+        );
+        require_unprovable(&report, "fn_invalid", "field `n` of `Doc` may be given a value outside its declared type here — establish the field's refinement before constructing the value");
+    }
+}
+
+#[test]
+fn recursive_backend_overwrite_and_two_child_witness() {
+    let source = "enum Doc = Null | Obj { entries: Map<int, Doc> };
+fn erased(j: Doc): bool
+  requires j == @Obj { entries: Map(7, @Null) }
+  ensures result {
+    @Obj { entries: Map(7, j)[7 := @Null] } != j
+}
+fn last(j: Doc): bool ensures result {
+    @Obj { entries: Map(7, @Null)[7 := j] } != j
+}
+enum Tree = Leaf | Children { items: Seq<Tree> };
+fn two(t:Tree): bool
+  requires t == @Children { items: Seq(@Leaf, @Leaf) }
+  ensures result { false }
+fn impossible(t:Tree): bool
+  requires t == @Leaf
+  ensures result { t == @Leaf }
+";
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        assert_eq!(
+            kind_of(&results, "erased"),
+            "fn_contract_failed",
+            "{report}"
+        );
+        assert_eq!(kind_of(&results, "last"), "fn_contract_proved", "{report}");
+        assert_eq!(kind_of(&results, "two"), "fn_contract_failed", "{report}");
+        let row = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "two")
+            .unwrap();
+        assert_eq!(
+            row["counterexample"],
+            serde_json::json!([["t", "@Tree::Children { items: [@Tree::Leaf, @Tree::Leaf] }"]])
+        );
+        assert_eq!(
+            kind_of(&results, "impossible"),
+            "fn_contract_proved",
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn recursive_backend_key_quantification_respects_the_domain() {
+    let source = "fn varying(): bool ensures result { all i: int | i in Map(i, 1) }
+fn small(): bool ensures result { let m = Map(0,1) in all i: int { $ == 0 } | i in m }
+fn real_bool(): bool ensures result { let m = Map(false, 0)[true := 1] in all i: bool | i in m }
+fn not_total(m: Map<int,int>): bool ensures result { not (all i: int | i in m) }
+fn false_total(m: Map<int,int>): bool requires m == Map(7, 1) ensures result { all i: int | i in m }
+";
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        for name in ["small", "real_bool", "varying", "not_total"] {
+            assert_eq!(kind_of(&results, name), "fn_contract_proved", "{report}");
+        }
+        assert_eq!(
+            kind_of(&results, "false_total"),
+            "fn_contract_failed",
+            "{report}"
+        );
     }
 }

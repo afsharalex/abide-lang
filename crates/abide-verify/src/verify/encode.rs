@@ -1649,6 +1649,26 @@ pub(super) fn encode_z3_quantifier(
     body: &IRExpr,
     scope: PureEncodingScope<'_>,
 ) -> Result<SmtValue, String> {
+    // A fixed finite map cannot contain every mathematical integer.
+    // Keep restricted key binders and key-dependent maps on the ordinary path.
+    if is_forall && matches!(domain, IRType::Int) {
+        if let IRExpr::BinOp {
+            op, left, right, ..
+        } = body
+        {
+            if op == "OpMapHas"
+                && matches!(&**left, IRExpr::Var { name, ty: IRType::Map {..}, .. } if name != var && scope.env.contains_key(name))
+                && matches!(&**right, IRExpr::Var { name,.. } if name == var)
+            {
+                return Ok(smt::bool_val(false));
+            }
+        }
+    }
+    if is_forall && var.starts_with("$domain_") {
+        if let Some(value) = literal_map_domain(var, domain, body, scope)? {
+            return Ok(value);
+        }
+    }
     let result = quantify_value(is_forall, var, domain, scope.vctx, |bound| {
         let mut env = scope.env.clone();
         env.insert(var.to_owned(), bound.clone());
@@ -1662,6 +1682,68 @@ pub(super) fn encode_z3_quantifier(
         })
     })?;
     Ok(SmtValue::Bool(result))
+}
+
+/// Instantiate a generated membership implication at every key written
+/// to a literal map. Only an exactly empty base makes this list exhaustive.
+/// Re-read the final map, so overwrites and equal keys retain their meaning.
+fn literal_map_domain(
+    var: &str,
+    domain: &IRType,
+    body: &IRExpr,
+    scope: PureEncodingScope<'_>,
+) -> Result<Option<SmtValue>, String> {
+    let IRExpr::BinOp { op, left, .. } = body else {
+        return Ok(None);
+    };
+    let IRExpr::BinOp {
+        op: test,
+        left: map,
+        right: key,
+        ..
+    } = &**left
+    else {
+        return Ok(None);
+    };
+    let IRExpr::Var {
+        name,
+        ty: ty @ IRType::Map { .. },
+        ..
+    } = &**map
+    else {
+        return Ok(None);
+    };
+    if op != "OpImplies"
+        || test != "OpMapHas"
+        || name == var
+        || !matches!(&**key,IRExpr::Var {name,..} if name==var)
+    {
+        return Ok(None);
+    }
+    let Some(value) = scope.env.get(name) else {
+        return Ok(None);
+    };
+    let mut base = value.to_dynamic().reduce_literal()?;
+    let mut keys = Vec::new();
+    while let Some((rest, key)) = base.array_store_parts()? {
+        keys.push(key);
+        base = rest;
+    }
+    if !base.same_term(&smt::default_dynamic(ty)?) {
+        return Ok(None);
+    }
+    let mut clauses = Vec::new();
+    for key in keys {
+        let mut env = scope.env.clone();
+        env.insert(var.to_owned(), smt::dynamic_to_typed_value(key, domain));
+        clauses.push(
+            encode_pure_expr_inner(body, &env, scope.vctx, scope.defs, scope.precheck)?
+                .to_bool()?,
+        );
+    }
+    Ok(Some(SmtValue::Bool(smt::bool_and(
+        &clauses.iter().collect::<Vec<_>>(),
+    ))))
 }
 
 /// A map over N enum constructors is in bijection with N optional cells.
@@ -2085,6 +2167,16 @@ pub(super) fn encode_ite(
     }
 }
 
+pub(super) fn generated_domain_arm(arm: &crate::ir::types::IRMatchArm) -> bool {
+    use crate::ir::types::IRPattern;
+    let IRPattern::PCtor { fields, .. } = &arm.pattern else {
+        return false;
+    };
+    fields.iter().any(
+        |field| matches!(&field.pattern, IRPattern::PVar { name } if name.starts_with("$domain_")),
+    )
+}
+
 /// Encode a match expression in the pure context.
 ///
 /// Each arm is encoded as an ITE chain:
@@ -2106,6 +2198,18 @@ pub(super) fn encode_pure_match(
     let mut branches = Vec::new();
     for (index, arm) in arms.iter().enumerate() {
         let arm_cond = encode_pattern_cond(scrut, &arm.pattern, env, vctx)?;
+        // Generated field-domain matches need only the applicable constructor.
+        // In particular, do not unfold a quantified collection on a different arm.
+        if generated_domain_arm(arm)
+            && index + 1 < arms.len()
+            && smt::bool_to_dynamic(&arm_cond)
+                .reduce_literal()?
+                .as_bool()
+                .and_then(|b| b.as_bool())
+                == Some(false)
+        {
+            continue;
+        }
         let mut arm_env = env.clone();
         bind_pattern_vars(&arm.pattern, scrut, &mut arm_env, vctx)?;
         let scope = PureEncodingScope {

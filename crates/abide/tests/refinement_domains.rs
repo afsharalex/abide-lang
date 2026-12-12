@@ -599,6 +599,10 @@ fn function_refutations_require_finite_map_inputs() {
   requires all k: int | k in m
   ensures result
 { false }
+fn raw_array(m: Map<int,int>): bool
+  requires all k: int | (k in m and true)
+  ensures result
+{ false }
 fn at_zero(m: Map<int,int>): bool
   requires 0 in m and m[0] == 7
   ensures result
@@ -621,8 +625,16 @@ fn same(m: Map<int,int>): bool ensures result { m == m }";
                 .find(|r| r["name"] == name || r["name"] == format!("fn_{name}"))
                 .unwrap()
         };
-        assert_eq!(row("all_keys")["kind"], "unprovable", "{solver}: {actual}");
+        // Direct universal membership contradicts finite support. The
+        // equivalent conjunction still exercises raw array model rejection.
+        assert_eq!(
+            row("all_keys")["kind"],
+            "fn_contract_proved",
+            "{solver}: {actual}"
+        );
         assert!(row("all_keys")["counterexample"].is_null());
+        assert_eq!(row("raw_array")["kind"], "unprovable", "{solver}: {actual}");
+        assert!(row("raw_array")["counterexample"].is_null());
         assert_eq!(
             row("at_zero")["kind"],
             "fn_contract_failed",

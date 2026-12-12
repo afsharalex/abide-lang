@@ -59,6 +59,8 @@ thread_local! {
         RefCell::new(HashMap::new());
     static ENUM_SORT_CACHE: RefCell<HashMap<(SolverFamily, String), Rc<DatatypeSort>>> =
         RefCell::new(HashMap::new());
+    static NESTED_GROUPS: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
+    static NESTED_IN_PROGRAM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Payload enum definitions of the program being verified, by name. A
     /// recursive occurrence of an enum is lowered to a field-less reference;
     /// this is where the reference is resolved to the definition.
@@ -94,6 +96,8 @@ pub(super) fn clear_native_thread_state() {
     let _ = MAP_OPTION_SORT_CACHE.try_with(|cache| cache.borrow_mut().clear());
     let _ = TUPLE_SORT_CACHE.try_with(|cache| cache.borrow_mut().clear());
     let _ = RECORD_SORT_CACHE.try_with(|cache| cache.borrow_mut().clear());
+    let _ = NESTED_GROUPS.try_with(|groups| groups.borrow_mut().clear());
+    let _ = NESTED_IN_PROGRAM.try_with(|flag| flag.set(false));
     let _ = ENUM_SORT_CACHE.try_with(|cache| cache.borrow_mut().clear());
     let _ = ACTIVE_BACKEND_CONTEXT.try_with(|cell| cell.borrow_mut().take());
 }
@@ -637,9 +641,14 @@ pub fn datatype_builder_finish_group(
     .map_err(String::from)
 }
 
+pub(super) fn uses_nested_collections() -> bool {
+    NESTED_IN_PROGRAM.with(std::cell::Cell::get)
+}
+
 /// Replace the payload enum definitions used to resolve enum references.
 /// Called when the verification context of a program is built.
 pub fn set_enum_definitions(definitions: HashMap<String, Vec<IRVariant>>) {
+    NESTED_IN_PROGRAM.with(|flag| flag.set(false));
     ENUM_DEFINITIONS.with(|slot| *slot.borrow_mut() = definitions);
 }
 
@@ -1099,6 +1108,9 @@ pub fn enum_sort(name: &str, variants: &[IRVariant]) -> Result<Rc<DatatypeSort>,
     };
     let key = cache_key(name, &definition);
     if let Some(found) = cached(&key) {
+        if NESTED_GROUPS.with(|groups| groups.borrow().contains(&key)) {
+            NESTED_IN_PROGRAM.with(|flag| flag.set(true));
+        }
         return Ok(found);
     }
 
@@ -1116,15 +1128,6 @@ pub fn enum_sort(name: &str, variants: &[IRVariant]) -> Result<Rc<DatatypeSort>,
         .flat_map(|variant| &variant.fields)
     {
         nested.collect(&field.ty, &members)?;
-    }
-    if nested.through_sequence && family == SolverFamily::Cvc5 {
-        // CVC5 rejects some obligations over such a datatype at check time
-        // and aborts while building models for others, so the route declines
-        // the type as a whole.
-        return Err(crate::messages::nested_recursive_enum_needs_z3(name));
-    }
-    if nested.through_map && family == SolverFamily::Cvc5 {
-        return Err(format!("enum `{name}` occurs inside a map value of itself, which the CVC5 route does not support; use the Z3 route"));
     }
     let _product_guard = EnumSortsInProgress::enter(nested.by_name.keys().cloned().collect())?;
     if nested.through_sequence || nested.through_map {
@@ -1180,6 +1183,14 @@ pub fn enum_sort(name: &str, variants: &[IRVariant]) -> Result<Rc<DatatypeSort>,
     let mut root = None;
     for ((member, member_definition), sort) in group.iter().zip(sorts) {
         let sort = Rc::new(sort);
+        if nested.through_map || nested.through_sequence {
+            NESTED_IN_PROGRAM.with(|flag| flag.set(true));
+            NESTED_GROUPS.with(|groups| {
+                groups
+                    .borrow_mut()
+                    .insert(cache_key(member, member_definition))
+            });
+        }
         ENUM_SORT_CACHE.with(|cache| {
             cache.borrow_mut().insert(
                 (family, cache_key(member, member_definition)),
@@ -2698,6 +2709,20 @@ mod tests {
             ),
         ];
         assert_eq!(group_names("Tree", &tree), ["Tree"]);
+    }
+
+    #[test]
+    fn recursive_backend_cvc5_sequence_round_trip() {
+        super::super::set_active_solver_family(SolverFamily::Cvc5).unwrap();
+        a_sequence_field_holds_values_of_the_datatype();
+        super::super::set_active_solver_family(SolverFamily::Z3).unwrap();
+    }
+
+    #[test]
+    fn recursive_backend_cvc5_optional_map_entries() {
+        super::super::set_active_solver_family(SolverFamily::Cvc5).unwrap();
+        recursive_map_option_preserves_presence_and_projection();
+        super::super::set_active_solver_family(SolverFamily::Z3).unwrap();
     }
 
     #[test]
