@@ -609,6 +609,15 @@ fn invariant_predicate(
     predicates: &[IRExpr],
     step: usize,
 ) -> Option<Bool> {
+    pool_predicate(system, encoding.pool(), predicates, step)
+}
+
+fn pool_predicate(
+    system: &TransitionSystemSpec<'_>,
+    pool: &super::harness::SlotPool,
+    predicates: &[IRExpr],
+    step: usize,
+) -> Option<Bool> {
     // Isolate this proof's well-definedness obligations from the enclosing
     // property check. Include them in the candidate, rather than assume them.
     let saved_operations = take();
@@ -618,7 +627,7 @@ fn invariant_predicate(
         .iter()
         .map(|expr| {
             super::encode_property_at_step(
-                encoding.pool(),
+                pool,
                 system.vctx,
                 &system.vctx.defs,
                 expr,
@@ -1045,6 +1054,111 @@ verify safe [depth: 3] {{
                     "an unproved candidate cannot justify an invalid call"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn adjacent_persistence_lemmas_require_an_arbitrary_step_proof() {
+        let source = r"
+            enum Status = Open | Paid;
+            entity Bill { status:Status = @Open;
+                action pay() = { status' = @Paid; }
+                action reopen() = { status' = @Open; }
+            }
+            system Ledger(bs:Store<Bill>) {
+                command pay() = { choose b:Bill where true { b.pay(); } }
+                EXTRA
+            }
+            verify accounts [depth:4] {
+                assume { store bills:Bill[1]; let l = Ledger {bs:bills}; }
+                assert always all b:Bill | b.status == @Paid implies always (b.status == @Paid);
+            }";
+        for extra in [
+            "",
+            "command reopen() = { choose b:Bill where true { b.reopen(); } }",
+        ] {
+            let ir =
+                crate::verify::tests::lower_source_file("bill.ab", &source.replace("EXTRA", extra));
+            let vctx = crate::verify::context::VerifyContext::from_ir(&ir);
+            let safety = crate::verify::transition::TransitionSafetySpec::for_verify(
+                &ir,
+                &vctx,
+                &ir.verifies[0],
+                &vctx.defs,
+            )
+            .unwrap();
+            let encoding =
+                TransitionSmtEncoding::for_prefix_probe(safety.system().clone(), 4).unwrap();
+            // No initial or transition constraints here. Only a certified
+            // edge lemma should be able to rule out Paid -> Open at 3..4.
+            let solver = AbideSolver::new();
+            invariants::strengthen(&safety, &VerifyConfig::default(), &encoding, &solver);
+            let last = invariant_predicate(safety.system(), &encoding, safety.step_properties(), 3)
+                .unwrap();
+            solver.assert(smt::bool_not(&last));
+            assert_eq!(
+                solver.check(),
+                if extra.is_empty() {
+                    SatResult::Unsat
+                } else {
+                    SatResult::Sat
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn accounting_candidates_establish_and_recheck_complementary_defaults() {
+        let source = r"
+            enum Status = Open | Paid;
+            entity Bill { status:Status = @Open; spent:real = 0.0; cost:real = 0.25;
+                action pay() when status == @Open = { status' = @Paid; spent' = spent + cost; }
+                action leak() = { spent' = 0.5; }
+            }
+            system Ledger(bs:Store<Bill>) {
+                command pay() = { choose b:Bill where true { b.pay(); } }
+                EXTRA
+            }
+            verify accounts [depth:4] {
+                assume { store bills:Bill[1]; let l = Ledger {bs:bills}; }
+                assert always all b:Bill | b.status == @Paid implies b.spent == b.cost;
+                assert always all b:Bill | b.spent >= 0.0;
+            }";
+        for extra in [
+            "",
+            "command leak() = { choose b:Bill where true { b.leak(); } }",
+        ] {
+            let ir =
+                crate::verify::tests::lower_source_file("bill.ab", &source.replace("EXTRA", extra));
+            let vctx = crate::verify::context::VerifyContext::from_ir(&ir);
+            let safety = crate::verify::transition::TransitionSafetySpec::for_verify(
+                &ir,
+                &vctx,
+                &ir.verifies[0],
+                &vctx.defs,
+            )
+            .unwrap();
+            let encoding =
+                TransitionSmtEncoding::for_prefix_probe(safety.system().clone(), 4).unwrap();
+            invariants::strengthen(
+                &safety,
+                &VerifyConfig::default(),
+                &encoding,
+                &AbideSolver::new(),
+            );
+            let candidates = vctx.invariant_candidates.borrow();
+            let (_, certified) = candidates.as_ref().expect("a nonempty certified subset");
+            if extra.is_empty() {
+                assert!(
+                    certified.contains(&safety.step_properties()[1]),
+                    "an immutable positive cost keeps the payment nonnegative"
+                );
+            }
+            assert_eq!(
+                certified.contains(&safety.step_properties()[0]),
+                extra.is_empty(),
+                "a possible write to spent invalidates the candidate"
+            );
         }
     }
 

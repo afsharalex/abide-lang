@@ -182,6 +182,28 @@ pub(super) fn defaults(system: &TransitionSystemSpec<'_>) -> Vec<IRExpr> {
     candidates
 }
 
+fn probe_budget(config: &VerifyConfig) -> u64 {
+    if config.bmc_timeout_ms == 0 {
+        1000
+    } else {
+        config.bmc_timeout_ms.min(1000)
+    }
+}
+
+// No initialization or symmetry restrictions on the source state.
+fn arbitrary_transition(step: &TransitionSmtEncoding<'_>, config: &VerifyConfig) -> AbideSolver {
+    let transition = AbideSolver::new();
+    transition.set_timeout(probe_budget(config));
+    for c in step
+        .domain_constraints()
+        .iter()
+        .chain(&step.fire_tracking().constraints)
+    {
+        transition.assert(c);
+    }
+    transition
+}
+
 pub(in crate::verify) fn established(
     system: &TransitionSystemSpec<'_>,
     config: &VerifyConfig,
@@ -220,28 +242,15 @@ pub(in crate::verify) fn established(
         };
         facts.push((expr, base, before, after));
     }
-    let budget = if config.bmc_timeout_ms == 0 {
-        1000
-    } else {
-        config.bmc_timeout_ms.min(1000)
-    };
     let initial_solver = super::super::bmc_solver(config, &initial);
-    initial_solver.set_timeout(budget);
+    initial_solver.set_timeout(probe_budget(config));
     if !matches!(
         batch_result(&initial_solver, &initial_domains),
         SatResult::Unsat
     ) {
         return None;
     }
-    let transition = AbideSolver::new();
-    transition.set_timeout(budget);
-    for c in step
-        .domain_constraints()
-        .iter()
-        .chain(&step.fire_tracking().constraints)
-    {
-        transition.assert(c);
-    }
+    let transition = arbitrary_transition(step, config);
     for inductive in [false, true] {
         let solver = if inductive {
             &transition
@@ -311,6 +320,145 @@ fn retained_conclusions(solver: &AbideSolver, conclusions: &[&Bool]) -> Option<V
     }
 }
 
+/// For `guard implies amount == price`, try both `not guard implies
+/// amount == initial_amount` and `price == initial_price`. These can make
+/// accounting assertions inductive. A default is only a conjecture until
+/// initiation and joint preservation succeed for this exact system.
+fn conditional_defaults(system: &TransitionSystemSpec<'_>, claim: &IRExpr, out: &mut Vec<IRExpr>) {
+    let IRExpr::Forall {
+        var,
+        domain: IRType::Entity { name },
+        body,
+        ..
+    } = claim
+    else {
+        return;
+    };
+    let IRExpr::BinOp {
+        op,
+        left: guard,
+        right,
+        ..
+    } = body.as_ref()
+    else {
+        return;
+    };
+    if op != "OpImplies" {
+        return;
+    }
+    let IRExpr::BinOp {
+        op, left, right, ..
+    } = right.as_ref()
+    else {
+        return;
+    };
+    if op != "OpEq" {
+        return;
+    }
+    let Some(entity) = system.relevant_entities().iter().find(|e| e.name == *name) else {
+        return;
+    };
+    for (term, conditional) in [(left, true), (right, false)] {
+        let IRExpr::Field {
+            expr,
+            field,
+            ty: IRType::Real | IRType::Int,
+            ..
+        } = term.as_ref()
+        else {
+            continue;
+        };
+        if !matches!(expr.as_ref(), IRExpr::Var { name, .. } if name == var) {
+            continue;
+        }
+        let Some(initial @ IRExpr::Lit { .. }) = entity
+            .fields
+            .iter()
+            .find(|f| f.name == *field)
+            .and_then(|f| f.default.as_ref())
+        else {
+            continue;
+        };
+        let mut body = IRExpr::BinOp {
+            op: "OpEq".into(),
+            left: term.clone(),
+            right: Box::new(initial.clone()),
+            ty: IRType::Bool,
+            span: None,
+        };
+        if conditional {
+            body = IRExpr::BinOp {
+                op: "OpImplies".into(),
+                left: Box::new(IRExpr::UnOp {
+                    op: "OpNot".into(),
+                    operand: guard.clone(),
+                    ty: IRType::Bool,
+                    span: None,
+                }),
+                right: Box::new(body),
+                ty: IRType::Bool,
+                span: None,
+            };
+        }
+        out.push(IRExpr::Forall {
+            var: var.clone(),
+            domain: IRType::Entity { name: name.clone() },
+            span: None,
+            body: Box::new(body),
+        });
+    }
+}
+
+// A nested always ranges over a suffix. Prove only its adjacent-state
+// instance here. In particular we do not assume the receiver remains active,
+// or infer persistence across reactivation. The full suffix is still checked.
+fn edge_candidate(expr: &IRExpr) -> bool {
+    let IRExpr::Forall {
+        domain: IRType::Entity { .. },
+        body,
+        ..
+    } = expr
+    else {
+        return false;
+    };
+    let IRExpr::BinOp {
+        op, left, right, ..
+    } = body.as_ref()
+    else {
+        return false;
+    };
+    matches!(right.as_ref(), IRExpr::Always { body, .. }
+        if op == "OpImplies" && state_expression(left) && state_expression(body))
+}
+
+fn strengthen_edges(
+    system: &TransitionSystemSpec<'_>,
+    config: &VerifyConfig,
+    step: &TransitionSmtEncoding<'_>,
+    encoding: &TransitionSmtEncoding<'_>,
+    solver: &AbideSolver,
+    edges: &[IRExpr],
+) {
+    if edges.is_empty() || !system.assumptions().extern_assume_exprs().is_empty() {
+        return;
+    }
+    let Some(edge) = invariant_predicate(system, step, edges, 0) else {
+        return;
+    };
+    let probe = arbitrary_transition(step, config);
+    probe.assert(smt::bool_not(&edge));
+    if probe.check() != SatResult::Unsat {
+        return;
+    }
+    let mut pool = encoding.pool().clone();
+    for pos in 0..system.bound() {
+        pool.bound = pos + 1;
+        if let Some(lemma) = pool_predicate(system, &pool, edges, pos) {
+            solver.assert(lemma);
+        }
+    }
+}
+
 /// Strengthen the bounded query only with predicates certified for this exact
 /// initialized state space and transition relation. The original query (all
 /// assertions, including nested temporal ones) still decides the verdict.
@@ -338,15 +486,27 @@ pub(in crate::verify) fn strengthen(
                 .cloned(),
         );
     }
+    let mut extra = Vec::new();
+    for claim in &candidates {
+        conditional_defaults(system, claim, &mut extra);
+    }
+    candidates.extend(extra);
     if operation_map_reads(system.ir) {
         candidates.extend(defaults(system));
     }
-    if candidates.is_empty() {
+    let edges: Vec<_> = safety
+        .step_properties()
+        .iter()
+        .filter(|expr| edge_candidate(expr))
+        .cloned()
+        .collect();
+    if candidates.is_empty() && edges.is_empty() {
         return;
     }
     let Ok(step) = TransitionSmtEncoding::for_prefix_probe(system.clone(), 1) else {
         return;
     };
+    strengthen_edges(system, config, &step, encoding, solver, &edges);
     let Some(facts) = established(system, config, &step, candidates) else {
         return;
     };
