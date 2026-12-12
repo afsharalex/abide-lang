@@ -448,6 +448,15 @@ fn try_encode_slot_app(
     expr: &IRExpr,
     step: usize,
 ) -> Result<SmtValue, String> {
+    if let IRExpr::App { func, arg, .. } = expr {
+        if let IRExpr::Var { name, .. } = &**func {
+            if let Some(owner) = name.strip_prefix("$domain_") {
+                let subject = try_encode_slot_expr(ctx, arg, step)?;
+                return recursive_input::membership(ctx.vctx, owner, &subject.to_dynamic(), true)
+                    .map(SmtValue::Bool);
+            }
+        }
+    }
     if let Some(value) = try_encode_ctor_app(ctx, expr, step)? {
         return Ok(value);
     }

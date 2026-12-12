@@ -963,19 +963,44 @@ fn recursive_command_inputs_never_exhaust_a_truncated_constructor_domain() {
         } } }
         verify safe [depth:1] { assume {store cs:Cell[1]; let s=S{cs:cs};}
             assert always all c:Cell | not c.marked; }";
-    expect_system_results(source, &[("safe", "counterexample")]);
+    let symbolic = source.replace("accept(xs:List)", "accept(xs:List, arbitrary:int)");
     let colors = format!(
         "enum Color = Red | Blue;\n{}",
-        source
-            .replace("flag:bool", "flag:Color")
-            .replace("=> k _", "=> k != @Red and k != @Blue _")
-            .replace("accept(xs:List)", "accept(xs:List, arbitrary:int)")
+        symbolic.replace("flag:bool", "flag:Color")
     );
+    let bytes = symbolic.replace("flag:bool", "flag:Byte");
     for solver in ["z3", "cvc5"] {
-        let result = report(&colors, solver);
-        let row = &result["results"][0];
-        assert_eq!(row["kind"], "unprovable", "{solver}: {row}");
-        assert!(row["hint"].as_str().unwrap().contains("recursive"), "{row}");
+        for (input, expr, expected) in [
+            (source, "k", Some("true")),
+            (&colors, "k != @Red and k != @Blue", None),
+            (&colors, "k == @Red", Some("Red")),
+            (&bytes, "k < 0 or k > 255", None),
+            (&bytes, "k == 255", Some("255")),
+        ] {
+            let actual = report(&input.replace("=> k _", &format!("=> {expr} _")), solver);
+            let row = actual["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["name"] == "safe")
+                .unwrap_or_else(|| panic!("{actual}"));
+            if let Some(value) = expected {
+                assert_eq!(row["kind"], "counterexample", "{solver}: {actual}");
+                assert_eq!(row["replay"]["checked"], false, "{row}");
+                let xs = &row["evidence"]["payload"]["payload"]["payload"]["payload"]["behavior"]
+                    ["transitions"][0]["atomic_steps"][0]["params"][0]["value"];
+                let inner = &xs["value"]["fields"]["tail"]["value"];
+                assert_eq!(inner["variant"], "Node", "{xs}");
+                let flag = &inner["fields"]["flag"]["value"];
+                if value == "Red" {
+                    assert_eq!(flag["variant"], "Red", "{xs}");
+                } else {
+                    assert_eq!(flag.to_string(), value, "{xs}");
+                }
+            } else {
+                assert_eq!(row["kind"], "checked", "{solver}: {actual}");
+            }
+        }
     }
 }
 
@@ -1008,5 +1033,42 @@ fn excludes_max(a:A): int ensures result < 255 {
             input.matches("ByteAndMore").count() >= 2 && input.contains("byte: 255"),
             "{input}"
         );
+    }
+}
+
+#[test]
+fn recursive_input_uses_the_observed_path_without_truncating_deeper_values() {
+    let nested = format!(
+        "{}Node {{ byte:k, .. }}{}",
+        "Node { tail:".repeat(11),
+        ", .. }".repeat(11)
+    );
+    let source = r"enum Chain = End | Node { byte:Byte, tail:Chain };
+        entity Cell { marked:bool = false; }
+        system S(cs:Store<Cell>) { command accept(xs:Chain) = { choose c:Cell where true {
+            c.marked' = match xs { PATTERN => TEST _ => false };
+        } } }
+        verify safe [depth:1] { assume {store cs:Cell[1]; let s=S{cs:cs};}
+            assert always all c:Cell | not c.marked; }"
+        .replace("PATTERN", &nested);
+    for solver in ["z3", "cvc5"] {
+        for (expr, kind) in [("k == 255", "counterexample"), ("k > 255", "checked")] {
+            let actual = report(&source.replace("TEST", expr), solver);
+            let row = actual["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["name"] == "safe")
+                .unwrap();
+            assert_eq!(row["kind"], kind, "{solver}: {actual}");
+            if kind == "counterexample" {
+                let mut node = &row["evidence"]["payload"]["payload"]["payload"]["payload"]
+                    ["behavior"]["transitions"][0]["atomic_steps"][0]["params"][0]["value"];
+                for _ in 0..11 {
+                    node = &node["value"]["fields"]["tail"];
+                }
+                assert_eq!(node["value"]["fields"]["byte"]["value"], 255, "{row}");
+            }
+        }
     }
 }

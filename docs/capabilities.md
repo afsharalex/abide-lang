@@ -135,8 +135,17 @@ that domain violates the field invariant even when the user asserts only
 `true`. Finite maps over integers can have arbitrarily large finite support.
 Their domain constraints can require quantified solver reasoning.
 Recursive enum command inputs are never enumerated from their shallow
-constructor signatures. The symbolic route handles recursive boolean payloads
-and reports unsupported when it cannot establish every descendant’s domain.
+constructor signatures. The symbolic route supports direct recursion with
+Boolean fields, fieldless enum tags and integer fields with simple range
+refinements. It checks each active constructor, including descendants beyond
+the pattern the command reads. A valid input must belong to a set of values
+whose members satisfy the field restrictions and whose children also belong
+to that set. This does not limit the depth of inputs. More complex shapes or
+refinements can remain unsupported, and quantified checks can be inconclusive.
+
+A symbolic counterexample can show the actual nested input even when the
+explicit-state engine cannot replay a recursive argument. Check the replay
+status separately.
 
 A refinement restricts every value of its type wherever the type occurs:
 directly, as a tuple component, a record field, an enum payload, or the element, key or

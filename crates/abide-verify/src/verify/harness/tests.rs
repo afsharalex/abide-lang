@@ -86,6 +86,7 @@ fn make_order_entity() -> IREntity {
 
 fn make_vctx() -> VerifyContext {
     let mut vctx = VerifyContext {
+        match_depth: 0,
         invariant_candidates: Default::default(),
         variants: super::super::context::VariantMap::new(),
         enum_ranges: HashMap::new(),
@@ -1676,6 +1677,7 @@ fn make_account_entity() -> IREntity {
 
 fn make_account_vctx() -> VerifyContext {
     VerifyContext {
+        match_depth: 0,
         invariant_candidates: Default::default(),
         variants: super::super::context::VariantMap::new(),
         enum_ranges: HashMap::new(),
@@ -4953,4 +4955,95 @@ fn entity_map_domain_checks_the_raw_enum_key_carrier() {
         }
         assert_eq!(solver.check(), expected, "slot key {tag}");
     }
+}
+
+#[test]
+fn recursive_input_checks_even_deeply_nested_constructor_fields() {
+    let ir = crate::verify::tests::lower_source_file(
+        "input.ab",
+        "type Byte = int { $ >= 0 and $ <= 255 };
+     enum Chain = End | Node { byte:Byte, tail:Chain };
+     system S { command accept(xs:Chain) = {} }",
+    );
+    let ctx = VerifyContext::from_ir(&ir);
+    let params = &ir.systems[0].actions[0].params;
+    let dt = &ctx.adt_sorts["Chain"];
+    for (byte, expected) in [
+        (256, SatResult::Unsat),
+        (-1, SatResult::Unsat),
+        (255, SatResult::Sat),
+    ] {
+        let mut xs = smt::func_decl_apply(&dt.variants[0].constructor, &[]);
+        // Force the invalid values beyond the explicitly expanded prefix.
+        let depth = if byte == 255 { 6 } else { 13 };
+        for n in std::iter::once(byte).chain(0..depth - 1) {
+            xs = smt::func_decl_apply(
+                &dt.variants[1].constructor,
+                &[&smt::int_val(n).to_dynamic(), &xs],
+            );
+        }
+        let input = HashMap::from([("xs".to_owned(), SmtValue::Dynamic(xs))]);
+        let solver = AbideSolver::new();
+        solver.set_timeout(2500);
+        for fact in step_param_domain_constraints(params, &input, &ctx).unwrap() {
+            solver.assert(fact);
+        }
+        // The caller owes declared refinements separately from the native
+        // tag domain. Neither can stand in for the other.
+        let pool = create_slot_pool(&[], &HashMap::new(), 1).unwrap();
+        solver.assert(
+            try_encode_guard_expr(
+                &pool,
+                &ctx,
+                &ir.systems[0].actions[0].guard,
+                &input,
+                &HashMap::new(),
+                0,
+            )
+            .unwrap(),
+        );
+        assert_eq!(solver.check(), expected);
+    }
+}
+
+#[test]
+fn recursive_input_certificate_admits_a_deep_observed_byte() {
+    use crate::verify::solver::{active_solver_family, set_active_solver_family, SolverFamily};
+    let previous = active_solver_family();
+    set_active_solver_family(SolverFamily::Cvc5).unwrap();
+    let source = format!(
+        "type Byte = int {{ $ >= 0 and $ <= 255 }};
+      enum Chain = End | Node {{ byte:Byte, tail:Chain }};
+      fn read(xs:Chain): int {{ match xs {{ {}Node {{ byte:n, .. }}{} => n _ => 0 }} }}",
+        "Node { tail:".repeat(11),
+        ", .. }".repeat(11)
+    );
+    let ir = crate::verify::tests::lower_source_file("chain.ab", &source);
+    let ctx = VerifyContext::from_ir(&ir);
+    let dt = &ctx.adt_sorts["Chain"];
+    let root = smt::dynamic_fresh("input", &dt.sort());
+    let node = &dt.variants[1];
+    let valid = recursive_input::membership(&ctx, "Chain", &root, true).unwrap();
+    let solver = AbideSolver::new();
+    solver.set_timeout(3000);
+    solver.assert(valid);
+    let mut cursor = root;
+    for _ in 0..11 {
+        solver.assert(
+            smt::func_decl_apply(&node.tester, &[&cursor])
+                .as_bool()
+                .unwrap(),
+        );
+        cursor = smt::func_decl_apply(&node.accessors[1], &[&cursor]);
+    }
+    solver.assert(
+        smt::func_decl_apply(&node.tester, &[&cursor])
+            .as_bool()
+            .unwrap(),
+    );
+    let byte = smt::func_decl_apply(&node.accessors[0], &[&cursor]);
+    solver.assert(smt::dynamic_eq(&byte, &smt::int_val(255).to_dynamic()));
+    let status = solver.check();
+    set_active_solver_family(previous).unwrap();
+    assert_eq!(status, SatResult::Sat);
 }

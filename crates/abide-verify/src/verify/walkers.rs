@@ -1495,6 +1495,13 @@ fn find_unsupported_scene_expr_inner(
         {
             return Some("mutually recursive function expansion in state expression");
         }
+        // Generated recursive membership is encoded directly at the call,
+        // never by expanding its definition to an arbitrary depth.
+        if let IRExpr::App { func, arg, .. } = expr {
+            if matches!(&**func, IRExpr::Var{name,..} if name.starts_with("$domain_")) {
+                return check(arg);
+            }
+        }
         if let Some(expanded) = defs.expand_app(expr) {
             if expansion_depth >= 64 {
                 return Some(
@@ -1764,7 +1771,7 @@ pub(super) fn extract_witness_value(
     variants: &super::context::VariantMap,
     ty: &IRType,
 ) -> Result<op::WitnessValue, String> {
-    extract_witness_value_with_pool(model, val, variants, ty, None)
+    extract_witness_value_with_pool(model, val, variants, ty, None, 0, &mut 10_000)
 }
 
 /// Decode identities using the allocator's bijection before rendering any
@@ -1777,7 +1784,7 @@ pub(super) fn extract_operational_witness_value(
     ty: &IRType,
     pool: &SlotPool,
 ) -> Result<op::WitnessValue, String> {
-    extract_witness_value_with_pool(model, val, variants, ty, Some(pool))
+    extract_witness_value_with_pool(model, val, variants, ty, Some(pool), 0, &mut 10_000)
 }
 
 fn extract_witness_value_with_pool(
@@ -1786,7 +1793,13 @@ fn extract_witness_value_with_pool(
     variants: &super::context::VariantMap,
     ty: &IRType,
     pool: Option<&SlotPool>,
+    depth: usize,
+    remaining: &mut usize,
 ) -> Result<op::WitnessValue, String> {
+    if depth >= 128 || *remaining == 0 {
+        return Err("operational witness exceeds decoding budget".to_owned());
+    }
+    *remaining -= 1;
     // Entity parameters are typed pool-local slot indices, not owning
     // identities and not opaque integer labels. Activity is checked at replay.
     if let (IRType::Entity { name }, Some(pool)) = (ty, pool) {
@@ -1819,9 +1832,23 @@ fn extract_witness_value_with_pool(
                         Some(true) => {
                             let payload = smt::map_lookup(val, &k, value)?;
                             entries.push((
-                                extract_witness_value_with_pool(model, &k, variants, key, pool)?,
                                 extract_witness_value_with_pool(
-                                    model, &payload, variants, value, pool,
+                                    model,
+                                    &k,
+                                    variants,
+                                    key,
+                                    pool,
+                                    depth + 1,
+                                    remaining,
+                                )?,
+                                extract_witness_value_with_pool(
+                                    model,
+                                    &payload,
+                                    variants,
+                                    value,
+                                    pool,
+                                    depth + 1,
+                                    remaining,
                                 )?,
                             ));
                         }
@@ -1932,7 +1959,8 @@ fn extract_witness_value_with_pool(
                 }
             }
             SmtValue::Dynamic(d) => {
-                let sort = smt::enum_sort(name, constructors)?;
+                let constructors = smt::resolved_enum_definition(name, constructors);
+                let sort = smt::enum_sort(name, &constructors)?;
                 for (constructor, variant) in constructors.iter().zip(&sort.variants) {
                     let tester = smt::func_decl_apply(&variant.tester, &[d]);
                     let test = smt::dynamic_as_bool(&tester)
@@ -1949,7 +1977,13 @@ fn extract_witness_value_with_pool(
                         fields.insert(
                             field.name.clone(),
                             extract_witness_value_with_pool(
-                                model, &value, variants, &field.ty, pool,
+                                model,
+                                &value,
+                                variants,
+                                &field.ty,
+                                pool,
+                                depth + 1,
+                                remaining,
                             )?,
                         );
                     }
@@ -1967,8 +2001,15 @@ fn extract_witness_value_with_pool(
             let mut members = BTreeMap::new();
             for field in fields {
                 let projection = smt::record_field(val, ty, &field.name)?;
-                let member =
-                    extract_witness_value_with_pool(model, &projection, variants, &field.ty, pool)?;
+                let member = extract_witness_value_with_pool(
+                    model,
+                    &projection,
+                    variants,
+                    &field.ty,
+                    pool,
+                    depth + 1,
+                    remaining,
+                )?;
                 members.insert(field.name.clone(), member);
             }
             Ok(op::WitnessValue::Record(members))
@@ -2061,7 +2102,13 @@ fn extract_witness_value_with_pool(
                             .zip(element_tys)
                             .map(|(element, element_ty)| {
                                 extract_witness_value_with_pool(
-                                    model, element, variants, element_ty, pool,
+                                    model,
+                                    element,
+                                    variants,
+                                    element_ty,
+                                    pool,
+                                    depth + 1,
+                                    remaining,
                                 )
                             })
                             .collect::<Result<Vec<_>, _>>()?,

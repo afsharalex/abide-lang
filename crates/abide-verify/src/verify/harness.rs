@@ -25,6 +25,7 @@ mod expr;
 mod fairness;
 mod framing;
 mod guard;
+mod recursive_input;
 mod step;
 mod temporal;
 use self::action::*;
@@ -610,7 +611,13 @@ fn append_enum_domains(
                         .get(name)
                         .is_some_and(|ty| has_restricted_payload(vctx, ty))
                 {
-                    return Err(format!("symbolic recursive input `{name}` requires domain checks at every constructor depth"));
+                    constraints.push(recursive_input::membership(
+                        vctx,
+                        name,
+                        &value.to_dynamic(),
+                        false,
+                    )?);
+                    return Ok(());
                 }
                 for (variant, encoded) in variants.iter().zip(&sort.variants) {
                     let mut payload_domains = Vec::new();

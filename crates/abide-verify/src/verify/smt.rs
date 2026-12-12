@@ -925,7 +925,7 @@ fn product_name(ty: &IRType) -> String {
 }
 
 /// The definition to use for an enum seen with these variants.
-fn resolved_enum_definition(name: &str, variants: &[IRVariant]) -> Vec<IRVariant> {
+pub(super) fn resolved_enum_definition(name: &str, variants: &[IRVariant]) -> Vec<IRVariant> {
     enum_definition(name).unwrap_or_else(|| variants.to_vec())
 }
 

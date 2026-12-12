@@ -148,7 +148,28 @@ fn register_enum_type(
     Ok(())
 }
 
-fn collect_program_enum_types<'a>(ir: &'a IRProgram, out: &mut Vec<&'a IRType>) {
+#[derive(Default)]
+struct EnumUses<'a> {
+    types: Vec<&'a IRType>,
+    match_depth: usize,
+}
+
+fn pattern_depth(pattern: &crate::ir::types::IRPattern) -> usize {
+    use crate::ir::types::IRPattern;
+    match pattern {
+        IRPattern::PCtor { fields, .. } => {
+            1 + fields
+                .iter()
+                .map(|field| pattern_depth(&field.pattern))
+                .max()
+                .unwrap_or(0)
+        }
+        IRPattern::POr { left, right } => pattern_depth(left).max(pattern_depth(right)),
+        _ => 0,
+    }
+}
+
+fn collect_program_enum_types<'a>(ir: &'a IRProgram, out: &mut EnumUses<'a>) {
     for ty_entry in &ir.types {
         collect_enum_types_from_ty(&ty_entry.ty, out);
     }
@@ -310,7 +331,7 @@ fn collect_program_enum_types<'a>(ir: &'a IRProgram, out: &mut Vec<&'a IRType>) 
 
 fn collect_enum_types_from_fields<'a>(
     fields: &'a [crate::ir::types::IRField],
-    out: &mut Vec<&'a IRType>,
+    out: &mut EnumUses<'a>,
 ) {
     for field in fields {
         collect_enum_types_from_ty(&field.ty, out);
@@ -323,10 +344,10 @@ fn collect_enum_types_from_fields<'a>(
     }
 }
 
-fn collect_enum_types_from_ty<'a>(ty: &'a IRType, out: &mut Vec<&'a IRType>) {
+fn collect_enum_types_from_ty<'a>(ty: &'a IRType, out: &mut EnumUses<'a>) {
     match ty {
         IRType::Enum { variants, .. } => {
-            out.push(ty);
+            out.types.push(ty);
             for variant in variants {
                 for field in &variant.fields {
                     collect_enum_types_from_ty(&field.ty, out);
@@ -368,7 +389,7 @@ fn collect_enum_types_from_ty<'a>(ty: &'a IRType, out: &mut Vec<&'a IRType>) {
     }
 }
 
-fn collect_enum_types_from_expr<'a>(expr: &'a IRExpr, out: &mut Vec<&'a IRType>) {
+fn collect_enum_types_from_expr<'a>(expr: &'a IRExpr, out: &mut EnumUses<'a>) {
     match expr {
         IRExpr::Lit { ty, .. } | IRExpr::Var { ty, .. } => {
             collect_enum_types_from_ty(ty, out);
@@ -455,6 +476,7 @@ fn collect_enum_types_from_expr<'a>(expr: &'a IRExpr, out: &mut Vec<&'a IRType>)
         } => {
             collect_enum_types_from_expr(scrutinee, out);
             for arm in arms {
+                out.match_depth = out.match_depth.max(pattern_depth(&arm.pattern));
                 if let Some(guard) = &arm.guard {
                     collect_enum_types_from_expr(guard, out);
                 }
@@ -582,7 +604,7 @@ fn collect_enum_types_from_expr<'a>(expr: &'a IRExpr, out: &mut Vec<&'a IRType>)
     }
 }
 
-fn collect_enum_types_from_action<'a>(action: &'a IRAction, out: &mut Vec<&'a IRType>) {
+fn collect_enum_types_from_action<'a>(action: &'a IRAction, out: &mut EnumUses<'a>) {
     match action {
         IRAction::Choose { filter, ops, .. } => {
             collect_enum_types_from_expr(filter, out);
@@ -624,7 +646,7 @@ fn collect_enum_types_from_action<'a>(action: &'a IRAction, out: &mut Vec<&'a IR
     }
 }
 
-fn collect_enum_types_from_decreases<'a>(decreases: &'a IRDecreases, out: &mut Vec<&'a IRType>) {
+fn collect_enum_types_from_decreases<'a>(decreases: &'a IRDecreases, out: &mut EnumUses<'a>) {
     for measure in &decreases.measures {
         collect_enum_types_from_expr(measure, out);
     }
@@ -636,6 +658,8 @@ fn collect_enum_types_from_decreases<'a>(decreases: &'a IRDecreases, out: &mut V
 ///
 /// Built once per verification run. Shared across all verify/scene/theorem checks.
 pub struct VerifyContext {
+    /// Heuristic for exposing guarded projections, never an input bound.
+    pub(super) match_depth: usize,
     pub(super) invariant_candidates: std::cell::RefCell<Option<(Vec<IRExpr>, Vec<IRExpr>)>>,
     /// Enum variant → integer ID mapping (for fieldless enums)
     pub variants: VariantMap,
@@ -681,8 +705,9 @@ impl VerifyContext {
         // enum definitions structurally on fields, params, or expression type
         // annotations. Treat those structural definitions as authoritative
         // metadata too, so every encoder sees the same variant map.
-        let mut enum_types = Vec::new();
-        collect_program_enum_types(ir, &mut enum_types);
+        let mut uses = EnumUses::default();
+        collect_program_enum_types(ir, &mut uses);
+        let mut enum_types = uses.types;
         // A recursive occurrence of an enum is a field-less reference to it.
         // Register payload definitions first so a reference met earlier does
         // not stand in for the definition, and publish them for sort
@@ -780,6 +805,7 @@ impl VerifyContext {
         }
 
         Ok(Self {
+            match_depth: uses.match_depth,
             invariant_candidates: Default::default(),
             variants,
             enum_ranges,
