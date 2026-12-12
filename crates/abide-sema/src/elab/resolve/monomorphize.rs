@@ -2,7 +2,9 @@
 
 use super::super::env::Env;
 use super::super::error::{ElabError, ErrorKind};
-use super::super::types::{EnumVariantFields, GenericTypeDef, Ty, VariantFieldsMap};
+use super::super::types::{
+    BinOp, BuiltinTy, EExpr, EnumVariantFields, GenericTypeDef, Literal, Ty, UnOp, VariantFieldsMap,
+};
 use std::collections::{HashMap, HashSet};
 
 /// Build the display name for a monomorphized generic type.
@@ -36,22 +38,81 @@ pub(super) fn mono_ty_name(ty: &Ty) -> String {
             format!("({})", names.join(", "))
         }
         Ty::Fn(a, b) => format!("{} -> {}", mono_ty_name(a), mono_ty_name(b)),
-        Ty::Refinement(base, _) => mono_ty_name(base),
+        Ty::Refinement(base, pred) => {
+            refinement_key(base, pred).unwrap_or_else(|| "<unsupported refinement>".into())
+        }
         Ty::Named(n) => n.clone(),
         Ty::Error => "?".to_string(),
     }
 }
 
+// The key is structural, independent of spans and whitespace. Only closed,
+// total integer/Boolean expressions have an anonymous identity here. A name
+// is still necessary for predicates with captured definitions or partial ops.
+fn refinement_key(base: &Ty, predicate: &EExpr) -> Option<String> {
+    use BuiltinTy::{Bool, Int};
+    fn render(base: BuiltinTy, expr: &EExpr) -> Option<(BuiltinTy, String)> {
+        match expr {
+            EExpr::Var(_, name, _) if name == "$" => Some((base, name.clone())),
+            EExpr::Lit(_, Literal::Int(n), _) => Some((Int, n.to_string())),
+            EExpr::Lit(_, Literal::BigInt(n), _) => Some((Int, n.to_string())),
+            EExpr::Lit(_, Literal::Bool(b), _) => Some((Bool, b.to_string())),
+            EExpr::UnOp(_, op, arg, _) => {
+                let (ty, x) = render(base, arg)?;
+                match (op, ty) {
+                    (UnOp::Neg, Int) => Some((Int, format!("(-{x})"))),
+                    (UnOp::Not, Bool) => Some((Bool, format!("(not {x})"))),
+                    _ => None,
+                }
+            }
+            EExpr::BinOp(_, op, left, right, _) => {
+                let (ty, x) = render(base, left)?;
+                let (other, y) = render(base, right)?;
+                if ty != other {
+                    return None;
+                }
+                let (result, symbol) = match (op, ty) {
+                    (BinOp::Add, Int) => (Int, "+"),
+                    (BinOp::Sub, Int) => (Int, "-"),
+                    (BinOp::Mul, Int) => (Int, "*"),
+                    (BinOp::Lt, Int) => (Bool, "<"),
+                    (BinOp::Gt, Int) => (Bool, ">"),
+                    (BinOp::Le, Int) => (Bool, "<="),
+                    (BinOp::Ge, Int) => (Bool, ">="),
+                    (BinOp::Eq, _) => (Bool, "=="),
+                    (BinOp::NEq, _) => (Bool, "!="),
+                    (BinOp::And, Bool) => (Bool, "and"),
+                    (BinOp::Or, Bool) => (Bool, "or"),
+                    (BinOp::Implies, Bool) => (Bool, "implies"),
+                    _ => return None,
+                };
+                Some((result, format!("({x} {symbol} {y})")))
+            }
+            _ => None,
+        }
+    }
+    let Ty::Builtin(ty @ (Int | Bool)) = base else {
+        return None;
+    };
+    let (Bool, text) = render(*ty, predicate)? else {
+        return None;
+    };
+    Some(format!("{} {{ {text} }}", ty.name()))
+}
+
 // An alias supplies a stable name for the refinement. Records, enums and
 // newtypes already have nominal keys. Other containers use their arguments.
 fn unnamed_refinement(ty: &Ty) -> bool {
+    any_anonymous(ty, &|_, _| true)
+}
+
+fn any_anonymous(ty: &Ty, check: &impl Fn(&Ty, &EExpr) -> bool) -> bool {
+    let nested = |ty: &Ty| any_anonymous(ty, check);
     match ty {
-        Ty::Refinement(..) => true,
-        Ty::Seq(item) | Ty::Set(item) => unnamed_refinement(item),
-        Ty::Map(k, v) | Ty::Fn(k, v) => unnamed_refinement(k) || unnamed_refinement(v),
-        Ty::Relation(items) | Ty::Tuple(items) | Ty::Param(_, items) => {
-            items.iter().any(unnamed_refinement)
-        }
+        Ty::Refinement(base, pred) => check(base, pred),
+        Ty::Seq(item) | Ty::Set(item) => nested(item),
+        Ty::Map(k, v) | Ty::Fn(k, v) => nested(k) || nested(v),
+        Ty::Relation(items) | Ty::Tuple(items) | Ty::Param(_, items) => items.iter().any(nested),
         _ => false,
     }
 }
@@ -174,7 +235,9 @@ fn resolve_nested_generics(
             if let Some(gdef) = generic_types.get(n.as_str()) {
                 if resolved_args.len() == gdef.type_params.len() {
                     let mono_name = format_mono_name(&gdef.name, &resolved_args);
-                    if resolved_args.iter().any(unnamed_refinement) {
+                    if resolved_args.iter().any(|arg| {
+                        any_anonymous(arg, &|base, pred| refinement_key(base, pred).is_none())
+                    }) {
                         expansion.errors.push(ElabError::new(
                             ErrorKind::TypeMismatch,
                             format!("use a named refinement type as an argument to `{n}`"),
@@ -999,6 +1062,51 @@ mod tests {
         assert!(
             matches!(&env.variant_fields["Holder"][0].1[0].1, Ty::Enum(name,_) if name=="Option<int>")
         );
+    }
+
+    #[test]
+    fn anonymous_payload_resolves_the_placeholder_in_its_base_domain() {
+        let mut env = Env::new();
+        env.generic_types.insert("Option".into(), option_generic());
+        let arg = Ty::Refinement(
+            Box::new(Ty::Builtin(BuiltinTy::Bool)),
+            Box::new(EExpr::Var(Ty::Error, "$".into(), None)),
+        );
+        env.types.insert("Use".into(), param("Option", vec![arg]));
+        monomorphize_generics(&mut env);
+        super::super::resolve_type_refinement_predicates(&mut env);
+        let Ty::Refinement(_, predicate) = &env.variant_fields["Option<bool { $ }>"][0].1[0].1
+        else {
+            panic!("missing refinement");
+        };
+        assert!(
+            matches!(predicate.ty(), Ty::Builtin(BuiltinTy::Bool)),
+            "{predicate:?}"
+        );
+    }
+
+    #[test]
+    fn anonymous_argument_keys_ignore_spans_but_keep_the_predicate() {
+        let key = |op, bound, span| {
+            format_mono_name(
+                "Opt",
+                &[Ty::Refinement(
+                    Box::new(int_ty()),
+                    Box::new(EExpr::BinOp(
+                        Ty::Builtin(BuiltinTy::Bool),
+                        op,
+                        Box::new(EExpr::Var(int_ty(), "$".into(), span)),
+                        Box::new(EExpr::Lit(int_ty(), Literal::Int(bound), span)),
+                        span,
+                    )),
+                )],
+            )
+        };
+        let nonnegative = key(BinOp::Ge, 0, None);
+        assert_ne!(nonnegative, format_mono_name("Opt", &[int_ty()]));
+        assert_ne!(nonnegative, key(BinOp::Gt, 0, None));
+        assert_ne!(nonnegative, key(BinOp::Ge, 1, None));
+        assert_eq!(nonnegative, key(BinOp::Ge, 0, Some((4..8).into())));
     }
 
     #[test]

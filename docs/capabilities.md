@@ -640,8 +640,13 @@ reject tie-breaking, affinity, termination and admission mutants. A loop
 without `decreases` is currently checked only for partial correctness.
 
 Enum fields can use generic enums, including `Opt<Chain>` inside `Chain`.
-A refined type argument needs a name, such as `type Byte = int { $ >= 0 and $ < 256 }`.
-That keeps the payload restrictions of `Opt<Byte>` separate from `Opt<int>`.
+An inline argument such as `Opt<int { $ >= 0 and $ < 256 }>` keeps its
+payload restrictions separate from `Opt<int>`. Inline integer and Boolean
+predicates may use `$`, integer and Boolean literals, comparisons, Boolean
+connectives and integer addition, subtraction, negation and multiplication.
+Whitespace and redundant parentheses do not change the instance. Different
+predicate expressions need not share an instance even if mathematically
+equivalent. For other predicates use a named refinement such as `Opt<Byte>`.
 The elaborator rejects recursive generic definitions that change the type
 arguments during expansion, such as a `Grow<T>` containing `Grow<Seq<T>>`.
 

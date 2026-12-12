@@ -1367,6 +1367,94 @@ fn byte_limit(h:Holder):int ensures result < 255 {
 }
 
 #[test]
+fn anonymous_boolean_argument_keeps_a_boolean_placeholder() {
+    let source = r"enum Opt<T> = None | Some { value:T };
+fn positive(x:Opt<bool { $ }>):bool ensures result {
+ match x { Some {value:v} => v _ => true }
+}
+fn negative(x:Opt<bool { not $ }>):bool ensures result {
+ match x { Some {value:v} => v _ => true }
+}";
+    let (output, _) = run("emit-ir", source, &[]);
+    assert!(output.status.success(), "{}", text(&output));
+    let ir: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let positive = ir["types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "Opt<bool { $ }>")
+        .unwrap();
+    assert_eq!(
+        positive["type"]["variants"][1]["fields"][0]["type"]["predicate"]["type"]["tag"], "Bool",
+        "{positive}"
+    );
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        assert_eq!(
+            kind_of(&results, "positive"),
+            "fn_contract_proved",
+            "{report}"
+        );
+        assert_eq!(
+            kind_of(&results, "negative"),
+            "fn_contract_failed",
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn anonymous_generic_domains_preserve_boundaries_and_field_order() {
+    let fields = [
+        "low:Opt<int { $ >= 0 and $ <= 255 }>",
+        "high:Opt<int { $ >= 256 }>",
+        "copy:Opt<int { $>=0 and $<=255 }>",
+        "plain:Opt<int>",
+    ];
+    for layout in [
+        fields.join(", "),
+        fields.into_iter().rev().collect::<Vec<_>>().join(", "),
+    ] {
+        let source = r"
+enum Opt<T> = None | Some { value:T };
+enum Holder = H { FIELDS };
+fn low_value(h:Holder):int ensures result >= 0 and result <= 255 {
+ match h { H { low:Some {value:v}, .. } => v _ => 0 }
+}
+fn high_value(h:Holder):int ensures result >= 256 {
+ match h { H { high:Some {value:v}, .. } => v _ => 256 }
+}
+fn high_edge(h:Holder):int ensures result > 256 {
+ match h { H { high:Some {value:v}, .. } => v _ => 257 }
+}
+fn low_edge(h:Holder):int ensures result < 255 {
+ match h { H { copy:Some {value:v}, .. } => v _ => 0 }
+}
+fn unrestricted(h:Holder):int ensures result >= 0 {
+ match h { H { plain:Some {value:v}, .. } => v _ => 0 }
+}
+"
+        .replace("FIELDS", &layout);
+        for solver in ["z3", "cvc5"] {
+            let (report, results) = verdicts(&source, solver);
+            assert_eq!(results.len(), 5, "{solver}: {report}");
+            for name in ["low_value", "high_value"] {
+                assert_eq!(kind_of(&results, name), "fn_contract_proved", "{report}");
+            }
+            for name in ["low_edge", "high_edge", "unrestricted"] {
+                assert_eq!(kind_of(&results, name), "fn_contract_failed", "{report}");
+            }
+            for value in [255, 256] {
+                assert!(
+                    report.to_string().contains(&format!("value: {value}")),
+                    "{report}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn expanding_generic_payload_is_a_declaration_error() {
     let source =
         "enum Grow<T> = End | Up { tail: Grow<Seq<T>> }; enum Root = R { node: Grow<int> };";
@@ -1385,7 +1473,7 @@ fn expanding_generic_payload_is_a_declaration_error() {
 fn generic_payload_arity_and_unnamed_refinements_are_diagnosed() {
     for (arg, message) in [
         ("int,bool", "expects 1 type argument"),
-        ("int { $ >= 0 }", "named refinement"),
+        ("int { $ / 2 >= 0 }", "named refinement"),
     ] {
         let source = format!(
             "enum Opt<T> = None | Some {{ value:T }}; enum Root = R {{ node: Opt<{arg}> }};"

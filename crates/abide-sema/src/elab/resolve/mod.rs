@@ -1854,15 +1854,35 @@ fn resolve_type_declaration(
     Ok(())
 }
 
-/// Resolve `$` in refinement predicates of type aliases.
-/// For `type Positive = int { $ > 0 }`, binds `$` to `int` before resolving the predicate.
+/// Bind the placeholder to the carrier after generic substitution. Concrete
+/// enum payloads live outside the nominal types in the variant field table.
 fn resolve_type_refinement_predicates(env: &mut Env) {
+    fn resolve(ctx: &Ctx, ty: &mut Ty) {
+        match ty {
+            Ty::Refinement(base, pred) => {
+                let bound = HashMap::from([("$".to_owned(), (**base).clone())]);
+                **pred = resolve_expr(ctx, &bound, pred);
+            }
+            Ty::Seq(t) | Ty::Set(t) => resolve(ctx, t),
+            Ty::Map(k, v) | Ty::Fn(k, v) => {
+                resolve(ctx, k);
+                resolve(ctx, v);
+            }
+            Ty::Tuple(ts) | Ty::Relation(ts) => {
+                for t in ts {
+                    resolve(ctx, t);
+                }
+            }
+            _ => {}
+        }
+    }
     let ctx = Ctx::from_env(env);
     for ty in env.types.values_mut() {
-        if let Ty::Refinement(base, pred) = ty {
-            let mut bound = HashMap::new();
-            bound.insert("$".to_owned(), (**base).clone());
-            **pred = resolve_expr(&ctx, &bound, pred);
+        resolve(&ctx, ty);
+    }
+    for (_, fields) in env.variant_fields.values_mut().flatten() {
+        for (_, ty) in fields {
+            resolve(&ctx, ty);
         }
     }
 }
