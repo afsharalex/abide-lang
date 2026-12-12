@@ -719,6 +719,28 @@ pub(super) fn verify_claims_as_contract(
     })
 }
 
+// Select symbolic roots only for the optional proof pass. The ordinary
+// termination check must independently establish a strict decrease.
+fn structural_root(measure: &IRExpr) -> Option<&str> {
+    use crate::ir::types::IRType;
+    match measure {
+        IRExpr::Var {
+            name,
+            ty: IRType::Enum { .. },
+            ..
+        } => Some(name),
+        IRExpr::Card { expr, .. } => match expr.as_ref() {
+            IRExpr::Var {
+                name,
+                ty: IRType::Seq { .. },
+                ..
+            } => Some(name),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn verify_contract_of(
     func: &crate::ir::types::IRFunction,
     params: &[(String, crate::ir::types::IRType)],
@@ -726,17 +748,10 @@ fn verify_contract_of(
     vctx: &VerifyContext,
     defs: &defenv::DefEnv,
 ) -> Result<(), FnContractError> {
-    let structural = func.decreases.as_ref().is_some_and(|d| {
-        d.measures.iter().any(|m| {
-            matches!(
-                m,
-                IRExpr::Var {
-                    ty: crate::ir::types::IRType::Enum { .. },
-                    ..
-                }
-            )
-        })
-    });
+    let structural = func
+        .decreases
+        .as_ref()
+        .is_some_and(|d| d.measures.iter().any(|m| structural_root(m).is_some()));
     if structural && verify_contract_attempt(func, params, body, vctx, defs, true).is_ok() {
         return Ok(());
     }
@@ -814,9 +829,7 @@ fn verify_contract_attempt(
             .iter()
             .flat_map(|d| &d.measures)
             .filter_map(|m| {
-                let IRExpr::Var { name, .. } = m else {
-                    return None;
-                };
+                let name = structural_root(m)?;
                 let Some(SmtValue::Dynamic(root)) = env.get(name) else {
                     return None;
                 };
@@ -3539,6 +3552,48 @@ fn invalid(p: Page): bool requires p == @C ensures result { p == @A }",
             verify_single_fn_contract(invalid, &vctx, &defs),
             Err(FnContractError::Counterexample(_))
         ));
+    }
+
+    #[test]
+    fn sequence_length_induction_exposes_only_the_measured_prefix() {
+        let source = include_str!("../../../../examples/tiny_compiler.ab");
+        let mut ir = super::super::tests::lower_source_file("compiler.ab", source);
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let lemma = ir
+            .functions
+            .iter()
+            .find(|f| f.name == "exec_concat")
+            .unwrap()
+            .clone();
+        ir.functions
+            .retain(|f| matches!(f.name.as_str(), "step" | "exec"));
+        verify_fn_contracts(
+            &ir,
+            &vctx,
+            &defs,
+            &VerifyConfig::default(),
+            None,
+            &mut |_| {},
+        );
+        assert!(defs.recursive_functions.borrow().contains_key("exec"));
+        assert!(!defs
+            .recursive_functions
+            .borrow()
+            .contains_key("exec_concat"));
+        let entry = defs.get(&lemma.name).unwrap();
+        verify_contract_attempt(&lemma, &entry.params, &entry.body, &vctx, &defs, true)
+            .unwrap_or_else(|err| panic!("{}", err.into_message_and_span().0));
+        let mut wrong = lemma;
+        wrong.ensures.push(IRExpr::Lit {
+            ty: crate::ir::types::IRType::Bool,
+            value: crate::ir::types::LitVal::Bool { value: false },
+            span: None,
+        });
+        assert!(
+            verify_contract_attempt(&wrong, &entry.params, &entry.body, &vctx, &defs, true)
+                .is_err()
+        );
     }
 
     #[test]

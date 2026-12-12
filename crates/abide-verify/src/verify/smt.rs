@@ -1727,7 +1727,15 @@ pub fn seq_index(
 }
 
 pub fn seq_head(value: &SmtValue, element_ty: &IRType) -> Result<SmtValue, String> {
-    seq_index(value, &int_val(0), element_ty)
+    let native = seq_index(value, &int_val(0), element_ty)?;
+    if let Some((left, _, nonempty)) = symbolic_prefix(value, element_ty)? {
+        return Ok(smt_ite(
+            &nonempty,
+            &seq_index(left, &int_val(0), element_ty)?,
+            &native,
+        ));
+    }
+    Ok(native)
 }
 
 /// Exact replacement term. Callers must prove 0 <= index < length first.
@@ -1750,6 +1758,22 @@ pub fn seq_update(
     })
 }
 
+// Expose the same head and tail terms used by induction on the left
+// argument of concat. Only split a plain symbolic prefix, never recursively
+// distribute over a tree of views. Retain the native term for empty prefixes.
+fn symbolic_prefix<'a>(
+    value: &'a SmtValue,
+    element_ty: &IRType,
+) -> Result<Option<(&'a SmtValue, &'a SmtValue, Bool)>, String> {
+    if let SmtValue::SeqView { view, .. } = value {
+        if let SequenceView::Concat(left @ SmtValue::Dynamic(_), right) = view.as_ref() {
+            let length = seq_length(left, element_ty)?;
+            return Ok(Some((left, right, int_gt(length.as_int()?, &int_lit(0)))));
+        }
+    }
+    Ok(None)
+}
+
 pub fn seq_tail(value: &SmtValue, element_ty: &IRType) -> Result<SmtValue, String> {
     // Exact constructor identities remove native extract/concat terms before
     // recursive definitions see them. These rules need no input bound or axiom.
@@ -1770,10 +1794,15 @@ pub fn seq_tail(value: &SmtValue, element_ty: &IRType) -> Result<SmtValue, Strin
     }
     let seq = seq_dynamic(value)?;
     let length = backend!(seq_length, &seq);
-    Ok(SmtValue::SeqView {
+    let native = SmtValue::SeqView {
         value: backend!(seq_extract, &seq, &int_lit(1), &length),
         view: Rc::new(SequenceView::Tail(value.clone())),
-    })
+    };
+    if let Some((left, right, nonempty)) = symbolic_prefix(value, element_ty)? {
+        let step = seq_concat(&seq_tail(left, element_ty)?, right, element_ty)?;
+        return Ok(smt_ite(&nonempty, &step, &native));
+    }
+    Ok(native)
 }
 
 /// Ground sequence identity for a native tail term. Recursive proof queries can
@@ -2869,6 +2898,44 @@ mod tests {
 
     fn assert_real_value(actual: SmtValue, numerator: i64, denominator: i64) {
         assert_value_eq(&actual, &real_val(numerator, denominator));
+    }
+
+    #[test]
+    fn symbolic_concat_tail_exposes_the_left_step_without_assuming_nonempty() {
+        for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+            super::super::set_active_solver_family(family).unwrap();
+            let ty = IRType::Int;
+            let sort = seq_sort(&ty).unwrap();
+            let a = SmtValue::Dynamic(dynamic_fresh("a", &sort));
+            let b = SmtValue::Dynamic(dynamic_fresh("b", &sort));
+            let joined = seq_concat(&a, &b, &ty).unwrap();
+            let tail = seq_tail(&joined, &ty).unwrap();
+            let SmtValue::SeqView { view, .. } = &tail else {
+                panic!("tail needs a view")
+            };
+            assert!(
+                matches!(view.as_ref(),SequenceView::Choice(_,SmtValue::SeqView{view: step,..},_) if matches!(step.as_ref(),SequenceView::Concat(..))),
+                "must expose the induction step behind its guard"
+            );
+            // Native concatenation has no view and serves as an independent oracle.
+            let raw = SmtValue::Dynamic(joined.to_dynamic());
+            let solver = AbideSolver::new();
+            solver.set_timeout(3000);
+            solver.assert(int_le(
+                seq_length(&a, &ty).unwrap().as_int().unwrap(),
+                &int_lit(3),
+            ));
+            solver.assert(bool_or(&[
+                &smt_neq(&tail, &seq_tail(&raw, &ty).unwrap()).unwrap(),
+                &smt_neq(
+                    &seq_head(&joined, &ty).unwrap(),
+                    &seq_head(&raw, &ty).unwrap(),
+                )
+                .unwrap(),
+            ]));
+            assert_eq!(solver.check(), SatResult::Unsat, "{family:?}");
+        }
+        super::super::set_active_solver_family(SolverFamily::Z3).unwrap();
     }
 
     #[test]

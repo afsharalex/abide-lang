@@ -500,8 +500,18 @@ pub(super) fn encode_call(
                 matches!(v, smt::SmtValue::Dynamic(d)
             if roots.iter().any(|root| root.same_term(d)))
             }) || values.first().is_some_and(|v| {
-                matches!(v, smt::SmtValue::SeqView {view,..}
-                if matches!(view.as_ref(), smt::SequenceView::Literal(_)))
+                let smt::SmtValue::SeqView { view, .. } = v else {
+                    return false;
+                };
+                match view.as_ref() {
+                    smt::SequenceView::Literal(_) => true,
+                    // Expose a single equation for f(xs ++ ys), matching
+                    // the induction hypothesis for f(tail(xs) ++ ys).
+                    smt::SequenceView::Concat(smt::SmtValue::Dynamic(left), _) => {
+                        roots.iter().any(|root| root.same_term(left))
+                    }
+                    _ => false,
+                }
             })
         })
     });
