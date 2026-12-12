@@ -741,6 +741,28 @@ fn structural_root(measure: &IRExpr) -> Option<&str> {
     }
 }
 
+// A numeric ranking can drive recursion over an enum without being the
+// enum itself. These parameters guide equation selection only. The induction
+// hypothesis still requires the original domain and decrease checks.
+fn fuel_roots<'a>(
+    func: &IRFunction,
+    params: &'a [(String, crate::ir::types::IRType)],
+) -> impl Iterator<Item = &'a str> {
+    use crate::ir::types::IRType;
+    let numeric = func.decreases.as_ref().is_some_and(|d| {
+        matches!(
+            d.measures.as_slice(),
+            [IRExpr::Var {
+                ty: IRType::Int,
+                ..
+            }]
+        )
+    });
+    params.iter().filter_map(move |(name, ty)| {
+        (numeric && matches!(ty, IRType::Enum { .. })).then_some(name.as_str())
+    })
+}
+
 fn verify_contract_of(
     func: &crate::ir::types::IRFunction,
     params: &[(String, crate::ir::types::IRType)],
@@ -751,7 +773,8 @@ fn verify_contract_of(
     let structural = func
         .decreases
         .as_ref()
-        .is_some_and(|d| d.measures.iter().any(|m| structural_root(m).is_some()));
+        .is_some_and(|d| d.measures.iter().any(|m| structural_root(m).is_some()))
+        || fuel_roots(func, params).next().is_some();
     if structural && verify_contract_attempt(func, params, body, vctx, defs, true).is_ok() {
         return Ok(());
     }
@@ -828,8 +851,9 @@ fn verify_contract_attempt(
             .decreases
             .iter()
             .flat_map(|d| &d.measures)
-            .filter_map(|m| {
-                let name = structural_root(m)?;
+            .filter_map(structural_root)
+            .chain(fuel_roots(func, params))
+            .filter_map(|name| {
                 let Some(SmtValue::Dynamic(root)) = env.get(name) else {
                     return None;
                 };
@@ -3552,6 +3576,45 @@ fn invalid(p: Page): bool requires p == @C ensures result { p == @A }",
             verify_single_fn_contract(invalid, &vctx, &defs),
             Err(FnContractError::Counterexample(_))
         ));
+    }
+
+    fn check_composition_pass(source: &str, name: &str) {
+        let mut ir = super::super::tests::lower_source_file("composition.ab", source);
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let lemma = ir
+            .functions
+            .remove(ir.functions.iter().position(|f| f.name == name).unwrap());
+        verify_fn_contracts(
+            &ir,
+            &vctx,
+            &defs,
+            &VerifyConfig::default(),
+            None,
+            &mut |_| {},
+        );
+        assert!(!defs.recursive_functions.borrow().contains_key(name));
+        let entry = defs.get(name).unwrap();
+        verify_contract_attempt(&lemma, &entry.params, &entry.body, &vctx, &defs, true)
+            .unwrap_or_else(|err| panic!("{}", err.into_message_and_span().0));
+        let mut wrong = lemma;
+        wrong.ensures.push(IRExpr::Lit {
+            ty: crate::ir::types::IRType::Bool,
+            value: crate::ir::types::LitVal::Bool { value: false },
+            span: None,
+        });
+        assert!(
+            verify_contract_attempt(&wrong, &entry.params, &entry.body, &vctx, &defs, true)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn fuel_induction_exposes_compiler_base_executions() {
+        check_composition_pass(
+            include_str!("../../../abide/tests/fixtures/proof-composition/compiler.ab"),
+            "compile_correct",
+        );
     }
 
     #[test]

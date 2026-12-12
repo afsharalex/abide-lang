@@ -526,6 +526,29 @@ pub(super) fn encode_call(
                 verified: Rc::clone(&verified), values: values.clone(), reached: super::property::current_harness_div_guard(),
             }));
         }
+        if !expand && !determined && !verified.unfolding.get() {
+            // For f(g(x), acc), g may have a literal base case and
+            // symbolic recursive branches. Instantiate f on just those
+            // literals. Never assume a particular branch was taken.
+            if let Some(first) = values.first() {
+                let mut pending = vec![first];
+                for _ in 0..16 {
+                    let Some(value) = pending.pop() else { break };
+                    let smt::SmtValue::SeqView { view, .. } = value else {
+                        continue;
+                    };
+                    match view.as_ref() {
+                        smt::SequenceView::Choice(_, yes, no) => pending.extend([yes, no]),
+                        smt::SequenceView::Literal(_) => {
+                            let mut args = values.clone();
+                            args[0] = value.clone();
+                            unfold_definition(&verified, args, vctx, defs)?;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
         if !expand || determined || verified.unfolding.get() {
             assert_verified_postconditions(&verified, &values, vctx, defs)?;
             return Ok(Some(result));
@@ -544,7 +567,12 @@ pub(super) fn encode_call(
         });
         return Ok(Some(result));
     }
-    unfold_definition(&verified, values, vctx, defs)?;
+    let (domain, body) = unfold_definition(&verified, values, vctx, defs)?;
+    // Preserve sequence branches for a surrounding fold. Keep the
+    // uninterpreted result outside the proved function domain.
+    if expand.is_some() && matches!(body, smt::SmtValue::SeqView { .. }) {
+        return Ok(Some(smt::smt_ite(&domain, &body, &result)));
+    }
     Ok(Some(result))
 }
 
@@ -598,7 +626,7 @@ pub(super) fn unfold_selected_domain(
         // encode_call inlines this case without introducing an abstract call.
         return Ok(());
     }
-    unfold_definition(&verified, vec![value.clone()], vctx, defs)
+    unfold_definition(&verified, vec![value.clone()], vctx, defs).map(|_| ())
 }
 
 fn unfold_definition(
@@ -606,7 +634,7 @@ fn unfold_definition(
     values: Vec<smt::SmtValue>,
     vctx: &super::context::VerifyContext,
     defs: &defenv::DefEnv,
-) -> Result<(), String> {
+) -> Result<(smt::Bool, smt::SmtValue), String> {
     verified.unfolding.set(true);
     let _guard = UnfoldGuard(&verified.unfolding);
     let entry = defs
@@ -655,7 +683,7 @@ fn unfold_definition(
             fn_verify::push_lambda_axiom(smt::bool_implies(&domain, &postcondition));
         }
     }
-    Ok(())
+    Ok((domain, body))
 }
 
 /// A proved contract remains valid even when body unfolding is suspended.

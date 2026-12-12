@@ -1,0 +1,83 @@
+module TinyCompiler;
+
+// Source language, stack-machine target, compiler, and semantic preservation.
+// Fuel parameters stand in for structural recursion on Expr (no structural
+// `decreases` exists); every match has a wildcard arm to avoid the
+// exhaustiveness crash on recursive enums.
+enum Expr = Lit { value: int } | Add { left: Expr, right: Expr } | Neg { inner: Expr };
+enum Instr = Push { n: int } | AddI | NegI;
+
+fn eval(e: Expr, fuel: int): int
+  requires fuel >= 0
+  ensures true
+  decreases fuel
+{
+  if fuel == 0 { 0 } else {
+    match e {
+      Lit { value: v } => v
+      Add { left: l, right: r } => eval(l, fuel - 1) + eval(r, fuel - 1)
+      Neg { inner: i } => 0 - eval(i, fuel - 1)
+      _ => 0
+    }
+  }
+}
+
+fn step(i: Instr, st: Seq<int>): Seq<int>
+  ensures true
+{
+  match i {
+    Push { n: k } => Seq::concat(Seq(k), st)
+    AddI => if #st >= 2 { Seq::concat(Seq(st[0] + st[1]), Seq::tail(Seq::tail(st))) } else { st }
+    NegI => if #st >= 1 { Seq::concat(Seq(0 - st[0]), Seq::tail(st)) } else { st }
+  }
+}
+
+fn exec(code: Seq<Instr>, st: Seq<int>): Seq<int>
+  ensures true
+  decreases #code
+{ if #code == 0 { st } else { exec(Seq::tail(code), step(Seq::head(code), st)) } }
+
+fn compile(e: Expr, fuel: int): Seq<Instr>
+  requires fuel >= 0
+  ensures true
+  decreases fuel
+{
+  if fuel == 0 { Seq(@Push { n: 0 }) } else {
+    match e {
+      Lit { value: v } => Seq(@Push { n: v })
+      Add { left: l, right: r } => Seq::concat(Seq::concat(compile(l, fuel - 1), compile(r, fuel - 1)), Seq(@AddI))
+      Neg { inner: i } => Seq::concat(compile(i, fuel - 1), Seq(@NegI))
+      _ => Seq(@Push { n: 0 })
+    }
+  }
+}
+
+// Lemma as a recursive function: running a concatenation is running the parts.
+fn exec_concat(a: Seq<Instr>, b: Seq<Instr>, st: Seq<int>): bool
+  ensures result
+  ensures exec(Seq::concat(a, b), st) == exec(b, exec(a, st))
+  decreases #a
+{ if #a == 0 { true } else { exec_concat(Seq::tail(a), b, step(Seq::head(a), st)) } }
+
+// Semantic preservation, generalized over the stack.
+fn compile_correct(e: Expr, fuel: int, st: Seq<int>): bool
+  requires fuel >= 0
+  ensures result
+  ensures exec(compile(e, fuel), st) == Seq::concat(Seq(eval(e, fuel)), st)
+  decreases fuel
+{
+  if fuel == 0 { true } else {
+    match e {
+      Lit { value: v } => true
+      Add { left: l, right: r } =>
+        compile_correct(l, fuel - 1, st)
+        and compile_correct(r, fuel - 1, Seq::concat(Seq(eval(l, fuel - 1)), st))
+        and exec_concat(compile(l, fuel - 1), compile(r, fuel - 1), st)
+        and exec_concat(Seq::concat(compile(l, fuel - 1), compile(r, fuel - 1)), Seq(@AddI), st)
+      Neg { inner: i } =>
+        compile_correct(i, fuel - 1, st)
+        and exec_concat(compile(i, fuel - 1), Seq(@NegI), st)
+      _ => true
+    }
+  }
+}

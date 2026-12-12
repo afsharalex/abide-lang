@@ -1540,3 +1540,44 @@ fn constructor_bases_propagate_across_mutual_types_and_empty_containers() {
         assert!(output.status.success(),"{source}\n{}",text(&output));
     }
 }
+
+fn composition_results(source: &str, solver: &str, target: &str, expected: &str) {
+    let (out, report) = run(
+        "verify",
+        source,
+        &["--solver", solver, "--timeout", "30", "--target", target],
+    );
+    assert_no_crash(&out);
+    let report = report.unwrap_or_else(|| panic!("missing report: {}", text(&out)));
+    let results = report["results"].as_array().expect("verification results");
+    assert!(
+        results
+            .iter()
+            .any(|r| r["name"] == target && r["kind"] == expected),
+        "{solver}: {report}"
+    );
+}
+
+#[test]
+fn fuelled_compiler_preserves_arbitrary_stacks() {
+    let source = include_str!("fixtures/proof-composition/compiler.ab");
+    let base = "if fuel == 0 { Seq(@Push { n: 0 }) }";
+    assert_eq!(source.matches(base).count(), 1);
+    let faulty = source.replace(base, "if fuel == 0 { Seq(@Push { n: 1 }) }");
+    let check = "\nfn empty_fuel(): bool ensures result { exec(compile(@Lit { value: 7 }, 0), Seq(9)) == Seq(0, 9) }";
+    for solver in ["z3", "cvc5"] {
+        composition_results(source, solver, "compile_correct", "fn_contract_proved");
+        composition_results(
+            &format!("{source}{check}"),
+            solver,
+            "empty_fuel",
+            "fn_contract_proved",
+        );
+        composition_results(
+            &format!("{faulty}{check}"),
+            solver,
+            "empty_fuel",
+            "fn_contract_failed",
+        );
+    }
+}

@@ -760,6 +760,14 @@ Only an unsatisfiable negated obligation establishes the claim in this pass.
 A concrete refutation still goes through the ordinary verification route.
 See [the tiny compiler](../examples/tiny_compiler.ab).
 
+The [fuel-based compiler regression](../crates/abide/tests/fixtures/proof-composition/compiler.ab)
+proves the same stack property for every nonnegative fuel value, including
+zero. Its recursive calls must decrease the integer fuel. The verifier can
+also expose the effect of executing a literal sequence returned by a
+compiler branch. This proof uses the same branch conditions and function
+preconditions as the original definitions. It still needs the explicit
+calls to the concatenation lemma and the induction hypotheses.
+
 [Nested recursion regressions](../crates/abide/tests/nested_recursion.rs) prove
 Ackermann's nonnegative result and lexicographic termination on Z3/CVC5.
 A recursive call's domain and decrease are checked before its postcondition is
