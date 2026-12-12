@@ -3350,6 +3350,9 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
                 self.deadline,
                 &mut |result| {
                     let result = match solver::pending_error() {
+                        Some(_) if matches!(&result, VerificationResult::Unprovable{hint,..} if hint==fn_verify::BACKEND_BLOCKED) => {
+                            result
+                        }
                         Some(error) => backend_failure_result(result.name(), &error)
                             .with_source(result.span(), result.file().map(str::to_owned)),
                         None => result,

@@ -140,3 +140,90 @@ fn has_evidence(result: &VerificationResult) -> bool {
             | VerificationResult::SceneFail { .. }
     )
 }
+
+const FAILURE_SIBLINGS: &str = "
+fn aaa(n: int): int ensures result == n { n }
+fn bbb(n: int): int ensures result == n { aaa(n) }
+fn ccc(n: int): int ensures result == n { n }
+fn plain(n: int): int { n }
+";
+
+#[test]
+fn backend_failure_reports_each_contract_in_results_and_stream() {
+    let ir = lower_source_file("siblings.ab", FAILURE_SIBLINGS);
+    for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+        let mut events = vec![];
+        let results = solver::failure_probe::with_failure("assert", || {
+            verify_all_single(
+                &ir,
+                &short_solver_regression_config(),
+                family,
+                family,
+                SolverFamily::Z3,
+                &mut |e| {
+                    if let VerificationStreamEvent::ResultReady { result } = e {
+                        events.push(result.name().to_string());
+                    }
+                },
+            )
+        });
+        assert_eq!(results.len(), 3, "{results:?}");
+        assert_eq!(
+            events,
+            results
+                .iter()
+                .map(|r| r.name().to_owned())
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            matches!(&results[0],VerificationResult::VerificationError{category:VerificationErrorCategory::BackendFailure,reason,..} if reason.contains("assert"))
+        );
+        let mut names = vec![];
+        for (idx, r) in results.iter().enumerate() {
+            names.push(r.name().trim_start_matches("fn_"));
+            if idx > 0 {
+                assert!(
+                    matches!(r,VerificationResult::Unprovable{hint,span:Some(_),..} if hint.contains("not checked")&&hint.contains("backend")),
+                    "{r:?}"
+                );
+            }
+        }
+        names.sort();
+        assert_eq!(names, ["aaa", "bbb", "ccc"]);
+        let clean = verify_all_single(
+            &ir,
+            &short_solver_regression_config(),
+            family,
+            family,
+            SolverFamily::Z3,
+            &mut ignore_verification_stream_event,
+        );
+        assert_eq!(clean.len(), 3);
+        assert!(clean
+            .iter()
+            .all(|r| matches!(r, VerificationResult::FnContractProved { .. })));
+    }
+}
+
+#[test]
+fn backend_failure_marks_remaining_batch_members_unchecked() {
+    let ir = lower_source_file("batch.ab", FAILURE_SIBLINGS);
+    let _scope = solver::FailureScope::enter();
+    let vctx = context::VerifyContext::from_ir(&ir);
+    let defs = defenv::DefEnv::from_ir(&ir);
+    let mut results = Vec::new();
+    solver::failure_probe::with_failure("assert", || {
+        fn_verify::verify_fn_contracts(
+            &ir,
+            &vctx,
+            &defs,
+            &short_solver_regression_config(),
+            None,
+            &mut |r| results.push(r),
+        )
+    });
+    assert_eq!(results.len(), 3, "{results:?}");
+    assert!(results[1..].iter().all(
+        |r| matches!(r,VerificationResult::Unprovable{hint,..} if hint.contains("not checked"))
+    ));
+}

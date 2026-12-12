@@ -301,7 +301,9 @@ pub(super) fn verify_fn_contracts(
             }
             continue;
         }
-        if let Some(dependency) = unavailable_dependency {
+        if let Some(dependency) =
+            unavailable_dependency.filter(|_| super::solver::pending_error().is_none())
+        {
             for member in &members {
                 unavailable.insert(member.name.clone());
                 emit(VerificationResult::Unprovable {
@@ -365,6 +367,9 @@ pub(super) fn verify_fn_contracts(
     }
 }
 
+pub(super) const BACKEND_BLOCKED: &str =
+    "not checked because a previous function encountered a solver backend failure";
+
 fn verify_function_batch(
     members: &[&IRFunction],
     vctx: &VerifyContext,
@@ -374,20 +379,6 @@ fn verify_function_batch(
     emit: &mut dyn FnMut(VerificationResult),
 ) {
     for &func in members {
-        if super::solver::pending_error().is_some() {
-            break;
-        }
-        if matches!(remaining_budget_ms(deadline), Some(0)) {
-            emit(VerificationResult::Unprovable {
-                assumptions: Vec::new(),
-                name: format!("fn_{}", func.name),
-                hint: verification_timeout_hint(config),
-                span: func.span,
-                file: func.file.clone(),
-            });
-            continue;
-        }
-        set_fn_solver_timeout_ms(fn_solver_timeout_ms(config, deadline));
         // Skip props (system-level properties, not fn contracts)
         if func.prop_target.is_some() {
             continue;
@@ -416,6 +407,29 @@ fn verify_function_batch(
             continue;
         }
 
+        // A native failure poisons the run. Keep reporting the remaining
+        // obligations without touching the backend or publishing summaries.
+        if super::solver::pending_error().is_some() {
+            emit(VerificationResult::Unprovable {
+                name: format!("fn_{}", func.name),
+                hint: BACKEND_BLOCKED.to_owned(),
+                assumptions: Vec::new(),
+                span: func.span,
+                file: func.file.clone(),
+            });
+            continue;
+        }
+        if matches!(remaining_budget_ms(deadline), Some(0)) {
+            emit(VerificationResult::Unprovable {
+                assumptions: Vec::new(),
+                name: format!("fn_{}", func.name),
+                hint: verification_timeout_hint(config),
+                span: func.span,
+                file: func.file.clone(),
+            });
+            continue;
+        }
+        set_fn_solver_timeout_ms(fn_solver_timeout_ms(config, deadline));
         // Sorry/todo in body: admit the entire proof obligation — postcondition,
         // termination, everything — without attempting any verification.
         // Sorry means "I know this is unproved" (like Lean's sorry or Agda's
@@ -505,7 +519,7 @@ fn verify_function_batch(
                 super::backend_failure_result(&func.name, &error)
                     .with_source(func.span, func.file.clone()),
             );
-            break;
+            continue;
         }
         let has_assume = body_contains_assume(&func.body);
         if recursive && !mutual && result.is_ok() && !has_assume {
@@ -517,7 +531,7 @@ fn verify_function_batch(
                     span: func.span,
                     file: func.file.clone(),
                 });
-                break;
+                continue;
             }
             if remaining_budget_ms(deadline) != Some(0) {
                 if let Some(summary) = super::recursive::infer_fold_idempotence(func, vctx, defs) {
@@ -531,7 +545,7 @@ fn verify_function_batch(
                             span: func.span,
                             file: func.file.clone(),
                         });
-                        break;
+                        continue;
                     }
                 }
             }
@@ -551,11 +565,10 @@ fn verify_function_batch(
             if let Ok(Some(body)) = panic::catch_unwind(AssertUnwindSafe(|| {
                 super::exact_helpers::prove(func, vctx, defs)
             })) {
-                if super::solver::pending_error().is_some() {
-                    break;
+                if super::solver::pending_error().is_none() {
+                    defs.register_exact_helper(&func.name, body.clone());
+                    vctx.defs.register_exact_helper(&func.name, body);
                 }
-                defs.register_exact_helper(&func.name, body.clone());
-                vctx.defs.register_exact_helper(&func.name, body);
             }
         }
         if let Some(error) = super::solver::pending_error() {
@@ -563,7 +576,7 @@ fn verify_function_batch(
                 super::backend_failure_result(&func.name, &error)
                     .with_source(func.span, func.file.clone()),
             );
-            break;
+            continue;
         }
         let time_ms = elapsed_ms(&start);
         let vr = match result {
