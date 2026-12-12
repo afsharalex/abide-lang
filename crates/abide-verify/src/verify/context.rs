@@ -162,6 +162,7 @@ fn pattern_depth(pattern: &crate::ir::types::IRPattern) -> usize {
                 .iter()
                 .map(|field| pattern_depth(&field.pattern))
                 .max()
+                // abide-audit: allow-silent-fallback -- Fieldless constructors have zero child depth. This only sizes the search prefix, never the recursive domain.
                 .unwrap_or(0)
         }
         IRPattern::POr { left, right } => pattern_depth(left).max(pattern_depth(right)),
