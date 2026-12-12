@@ -1378,3 +1378,56 @@ fn generic_payload_arity_and_unnamed_refinements_are_diagnosed() {
         );
     }
 }
+
+#[test]
+fn unproductive_enums_fail_at_the_declaration_before_verification() {
+    for definition in [
+        "enum U = Loop { next: U };",
+        "enum U = Loop { next: V }; enum V = Again { next: U };",
+        "enum U = Loop { next: Link }; struct Link { child: (int, U) }",
+        "enum U = Loop { next: Box<U> }; enum Box<T> = Wrap { value: T };",
+    ] {
+        let source = format!(
+            "module Probe;\n{definition}\nfn absurd(u: U): int ensures result == 1 {{ 0 }}"
+        );
+        let (output, _) = run("elaborate", &source, &[]);
+        assert_no_crash(&output);
+        assert!(
+            !output.status.success() && text(&output).contains("no finite value"),
+            "{source}\n{}",
+            text(&output)
+        );
+        for solver in ["z3", "cvc5"] {
+            let (output, report) = run("verify", &source, &["--solver", solver]);
+            assert_no_crash(&output);
+            assert!(!output.status.success());
+            let report = report.expect("declaration diagnostic");
+            assert!(report["results"].as_array().unwrap().is_empty(), "{report}");
+            assert!(
+                report["diagnostics"].as_array().unwrap().iter().any(|d| {
+                    d["code"] == "abide::E005"
+                        && d["message"]
+                            .as_str()
+                            .is_some_and(|m| m.contains("`U`") && m.contains("no finite value"))
+                        && d["span"]["start"] == source.find("enum U").unwrap()
+                }),
+                "{source}\n{report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn constructor_bases_propagate_across_mutual_types_and_empty_containers() {
+    for source in [
+        "enum U = Loop { next: V }; enum V = Stop | Again { next: U };",
+        "enum U = Loop { next: Link }; struct Link { child: (int, V) } enum V = Stop | Again { next: U };",
+        "enum U = Children { next: Seq<U> };",
+        "enum U = Table { next: Map<int,U> };",
+        "enum U = Loop { next: Opt<U> }; enum Opt<T> = None | Some { value:T };",
+    ] {
+        let (output,_) = run("elaborate",source,&[]);
+        assert_no_crash(&output);
+        assert!(output.status.success(),"{source}\n{}",text(&output));
+    }
+}

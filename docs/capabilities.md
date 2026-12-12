@@ -643,6 +643,12 @@ That keeps the payload restrictions of `Opt<Byte>` separate from `Opt<int>`.
 The elaborator rejects recursive generic definitions that change the type
 arguments during expansion, such as a `Grow<T>` containing `Grow<Seq<T>>`.
 
+Each concrete recursive enum needs a finite constructor path. For example,
+`enum U = Loop { next: U };` is rejected at elaboration. A base case in
+another enum in the same cycle or an empty sequence or map can supply
+that path. This structural check does not prove that arbitrary refinement
+predicates are satisfiable.
+
 On Z3 and CVC5, [recursive enum contracts](../crates/abide/tests/recursive_types.rs)
 can use records and tuples containing children of the enum, including paths
 through mutually recursive enum types. A value cannot equal a larger tree

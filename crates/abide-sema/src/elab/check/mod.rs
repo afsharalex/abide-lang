@@ -236,6 +236,8 @@ pub(crate) fn check_with_mode(
         }
     }
 
+    errors.extend(check_finite_enum_values(env));
+
     // Check for cyclic pred/prop definitions
     errors.extend(check_pred_prop_cycles(env));
 
@@ -537,6 +539,57 @@ fn mk_etype(_map_key: &str, ty: &Ty, variant_fields: &VariantFieldsMap) -> EType
 }
 
 // ── Type well-formedness ─────────────────────────────────────────────
+
+/// Compute the least set of constructible enum shapes. This is structural
+/// well-foundedness only: satisfiability of refinements is a separate check.
+/// A constructor needs all its fields, a sum needs just one constructor,
+/// and an empty collection needs no element of the recursive type.
+fn check_finite_enum_values(env: &Env) -> Vec<ElabError> {
+    fn possible(ty: &Ty, pending: &HashSet<&str>) -> bool {
+        match ty {
+            Ty::Enum(name, _) | Ty::Named(name) => !pending.contains(name.as_str()),
+            Ty::Tuple(items) => items.iter().all(|ty| possible(ty, pending)),
+            Ty::Record(_, fields) => fields.iter().all(|(_, ty)| possible(ty, pending)),
+            Ty::Alias(_, ty) | Ty::Newtype(_, ty) | Ty::Refinement(ty, _) => possible(ty, pending),
+            _ => true,
+        }
+    }
+
+    // Fieldless enums have no entry and are already constructible.
+    let mut pending: HashSet<_> = env.variant_fields.keys().map(String::as_str).collect();
+    loop {
+        let ready: Vec<_> = pending
+            .iter()
+            .copied()
+            .filter(|name| {
+                env.variant_fields[*name]
+                    .iter()
+                    .any(|(_, fields)| fields.iter().all(|(_, ty)| possible(ty, &pending)))
+            })
+            .collect();
+        if ready.is_empty() {
+            break;
+        }
+        for name in ready {
+            pending.remove(name);
+        }
+    }
+
+    let mut invalid: Vec<_> = pending.into_iter().collect();
+    invalid.sort_unstable();
+    invalid.into_iter().map(|name| {
+        let mut error = ElabError::new(
+            ErrorKind::CyclicDefinition,
+            format!("enum `{name}` has no finite value"),
+            name,
+        );
+        let declaration = name.split_once('<').map_or(name, |(base, _)| base);
+        error.span = env.lookup_decl(declaration).and_then(|decl| decl.span)
+            .or_else(|| env.generic_types.get(declaration).map(|definition| definition.span));
+        error.help = Some("Add a constructor that can be built without an existing value of the recursive group.".into());
+        error
+    }).collect()
+}
 
 fn check_type(ty: &Ty, decl_span: Option<crate::span::Span>) -> Vec<ElabError> {
     match ty {
@@ -2224,6 +2277,43 @@ fn collect_epattern_vars(pat: &EPattern, vars: &mut HashSet<String>) {
 mod tests {
     use super::*;
     use crate::elab::types::{EExpr, EPred, EProp, Literal, Ty};
+
+    #[test]
+    fn finite_enum_values_require_every_field_of_one_constructor() {
+        let mut env = Env::new();
+        for (name, ctor, child) in [("A", "One", "B"), ("B", "Two", "A")] {
+            env.types
+                .insert(name.into(), Ty::Enum(name.into(), vec![ctor.into()]));
+            env.variant_fields.insert(
+                name.into(),
+                vec![(
+                    ctor.into(),
+                    vec![
+                        ("index".into(), Ty::Builtin(BuiltinTy::Int)),
+                        ("child".into(), Ty::Named(child.into())),
+                    ],
+                )],
+            );
+        }
+        let (_, errors) = check(&env);
+        assert_eq!(
+            errors
+                .iter()
+                .filter(|e| e.kind == ErrorKind::CyclicDefinition)
+                .count(),
+            2,
+            "{errors:?}"
+        );
+        env.variant_fields
+            .get_mut("B")
+            .unwrap()
+            .push(("Leaf".into(), vec![]));
+        env.types.insert(
+            "B".into(),
+            Ty::Enum("B".into(), vec!["Two".into(), "Leaf".into()]),
+        );
+        assert!(check(&env).1.is_empty());
+    }
 
     #[test]
     fn collection_update_types_are_checked_in_verification_and_scene_expressions() {
