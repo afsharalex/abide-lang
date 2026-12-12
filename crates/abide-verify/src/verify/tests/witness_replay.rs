@@ -376,6 +376,43 @@ verify exact [depth: 1] {{ assume {{ store cells: Cell[2]; let n = Numbers {{ ce
 }
 
 #[test]
+fn replay_rejects_a_root_call_with_a_false_precondition() {
+    for (clause, accepted) in [
+        ("requires value > 0.0", true),
+        ("when value < 0.0", false),
+        ("requires value < 0.0", false),
+    ] {
+        let ir = lower_source_file(
+            "root.ab",
+            &r"system Numbers { x: real = 0.0; command set(value: real) CLAUSE = { x' = value; } }
+verify exact [depth: 1] { assume { let n = Numbers {}; stutter; } assert always (x == 0.0); }"
+                .replace("CLAUSE", clause),
+        );
+        let state = |x: &str| {
+            op::State::builder()
+                .system_field("Numbers", "x", op::WitnessValue::Real(x.to_owned()))
+                .build()
+        };
+        let atomic =
+            op::AtomicStep::builder(op::AtomicStepId::new("step").unwrap(), "Numbers", "set")
+                .param(op::Binding::new("value", op::WitnessValue::Real("1.0".into())).unwrap())
+                .build()
+                .unwrap();
+        let transition = op::Transition::builder()
+            .atomic_step(atomic)
+            .build()
+            .unwrap();
+        let witness = op::OperationalWitness::counterexample(
+            op::Behavior::from_parts(vec![state("0.0"), state("1.0")], vec![transition]).unwrap(),
+        )
+        .unwrap();
+        let report = replay_counterexample_witness(&ir, &ir.verifies[0], &witness);
+        assert_eq!(report.checked, accepted, "{clause}: {report:?}");
+        assert_eq!(report.property_violated, accepted, "{clause}: {report:?}");
+    }
+}
+
+#[test]
 fn real_parameter_replay_checks_supplied_inputs_and_guards() {
     let ir = lower_source_file(
         "real_input.ab",

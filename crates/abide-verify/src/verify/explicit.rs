@@ -1233,6 +1233,28 @@ impl<'a> ExplicitModel<'a> {
             };
             bindings.insert(param.name.clone(), value);
         }
+        // A trace claims a concrete successful transition. Check its caller
+        // contract before the ordinary enabledness guard and body, even when
+        // the witness was supplied independently of the solver.
+        for requirement in &step.step.preconditions {
+            if !eval_bool_with_store_ranges(
+                ExplicitEvalCtx {
+                    state,
+                    current_system: Some(&step.system),
+                    system_fields: &self.system_field_indices,
+                    entity_specs: &self.entity_specs,
+                    store_ranges: &self.store_ranges,
+                    value_locals: &bindings,
+                    slot_locals: &HashMap::new(),
+                },
+                requirement,
+            )? {
+                return Err(format!(
+                    "precondition of '{}::{}' failed during replay",
+                    step.system, step.step.name
+                ));
+            }
+        }
         self.bound_step_successors(state, step, &bindings)
     }
 
@@ -11345,6 +11367,36 @@ system Pair {
         );
         assert_eq!(replay_initial_values(branch, supplied), Ok(Vec::new()));
         assert!(replay_initial_values(source, Some(&op::WitnessValue::Int(1))).is_err());
+    }
+
+    #[test]
+    fn replay_checks_root_requires_before_enabledness() {
+        let transition = op::Transition::builder()
+            .atomic_step(
+                op::AtomicStep::builder(op::AtomicStepId::new("step").unwrap(), "Sys", "accept")
+                    .build()
+                    .unwrap(),
+            )
+            .build()
+            .unwrap();
+        for enabled in [true, false] {
+            let mut step = leaked_step("accept", vec![]).clone();
+            step.guard = bool_lit(enabled);
+            step.preconditions.push(bool_lit(false));
+            let error = simple_model(&step)
+                .witness_successors(&empty_state(), &transition)
+                .err()
+                .expect("a refused call must not replay");
+            assert!(
+                error.contains("precondition") && error.contains("Sys::accept"),
+                "{error}"
+            );
+            step.preconditions = vec![bool_lit(true)];
+            let successors = simple_model(&step)
+                .witness_successors(&empty_state(), &transition)
+                .unwrap();
+            assert_eq!(successors.len(), usize::from(enabled));
+        }
     }
 
     #[test]
