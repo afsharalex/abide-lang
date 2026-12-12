@@ -31,8 +31,30 @@ pub(super) fn operation_map_reads(ir: &crate::ir::types::IRProgram) -> bool {
         })
 }
 
-pub(super) fn needs_prefix_check(ir: &crate::ir::types::IRProgram) -> bool {
+pub(super) const SEQUENCE_WRITE: &str =
+    "sequence update index must be provably within 0 <= index < length";
+
+pub(super) fn operation_collection_domains(ir: &crate::ir::types::IRProgram) -> bool {
+    use crate::ir::types::IRType;
     operation_map_reads(ir)
+        || ir
+            .entities
+            .iter()
+            .flat_map(|e| &e.transitions)
+            .flat_map(|a| &a.updates)
+            .any(|u| {
+                matches!(
+                    u.value,
+                    IRExpr::MapUpdate {
+                        ty: IRType::Seq { .. },
+                        ..
+                    }
+                )
+            })
+}
+
+pub(super) fn needs_prefix_check(ir: &crate::ir::types::IRProgram) -> bool {
+    operation_collection_domains(ir)
         || operation_contracts_present(ir)
         || super::operation_postconditions_present(ir)
         || ir
@@ -370,8 +392,8 @@ fn individual_violation(
                 if let Some(lookup) = name.strip_prefix(MAP_READ_AT) {
                     return Err(format!("{ABSENT_MAP_KEY}{lookup}"));
                 }
-                if name == MAP_KEY_DOMAIN {
-                    return Err(MAP_KEY_DOMAIN.to_owned());
+                if name == MAP_KEY_DOMAIN || name == SEQUENCE_WRITE {
+                    return Err(name.clone());
                 }
                 if name == DIVISION_DOMAIN {
                     return Err(crate::messages::REACHABLE_DIVISION_BY_ZERO.to_owned());
@@ -436,7 +458,10 @@ pub(super) fn check_system(
         let _collection = CandidateCollection::enter();
         prefix_obligations(system, encoding.pool(), 0)?
     };
-    let candidates = take_state_candidates();
+    let mut candidates = take_state_candidates();
+    if obligations.iter().any(|(_, name)| name == SEQUENCE_WRITE) {
+        candidates.extend(invariants::initial_lengths(system));
+    }
     if obligations.is_empty() {
         return Ok(Scope::Unbounded);
     }
@@ -1218,5 +1243,27 @@ verify safe [depth: 3] {{
             }
             crate::verify::set_active_solver_family(prior).unwrap();
         }
+    }
+
+    #[test]
+    fn sequence_write_domain_requires_length_preservation() {
+        let source = include_str!("../../../abide/tests/fixtures/collection-state/buffer.ab");
+        let ir = crate::verify::tests::lower_source_file("buffer.ab", source);
+        let vctx = crate::verify::context::VerifyContext::from_ir(&ir);
+        let system =
+            TransitionSystemSpec::for_verify(&ir, &vctx, &ir.verifies[0], &vctx.defs).unwrap();
+        assert_eq!(
+            check_system(&system, &VerifyConfig::default()),
+            Ok(Scope::Unbounded)
+        );
+        assert!(needs_prefix_check(&ir));
+        let bad = source.replace("Seq(1,1)", "Seq(1)");
+        assert!(contract_check(&bad, 0)
+            .unwrap_err()
+            .contains("sequence update index"));
+        assert_eq!(
+            contract_check(&bad.replace("depth: 2", "depth: 1"), 0),
+            Ok(Scope::Bounded)
+        );
     }
 }

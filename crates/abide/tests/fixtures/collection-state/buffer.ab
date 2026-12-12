@@ -1,0 +1,21 @@
+entity Buffer {
+  xs: Seq<int> = Seq(0,0);
+  action put(i:int) when i >= 0 and i < 2 = { xs' = xs[i := 1]; }
+  action reset() = { xs' = Seq(1,1); }
+}
+system Write(buffers: Store<Buffer>) {
+  command put(i:int) = { choose b: Buffer where true { b.put(i); } }
+  command reset() = { choose b: Buffer where true { b.reset(); } }
+}
+verify writes [depth: 2] {
+  assume { store buffers: Buffer[1]; let w = Write { buffers: buffers }; }
+  assert always all b: Buffer | #b.xs >= 1;
+}
+theorem length_kept for Write {
+  show always all b: Buffer | #b.xs == 2;
+}
+scene write_works {
+ given { store buffers: Buffer[1]; let w = Write { buffers: buffers }; let b = one Buffer in buffers; }
+ when { w.put(1); }
+ then { assert b.xs[1] == 1; }
+}

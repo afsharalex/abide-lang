@@ -176,6 +176,19 @@ pub(super) fn encode_collection_update(
     encode_collection_update_guarded(collection, key, value, collection_ty, &[])
 }
 
+pub(super) fn sequence_update_domain(
+    collection: &SmtValue,
+    key: &SmtValue,
+    element: &IRType,
+) -> Result<smt::Bool, String> {
+    let length = smt::seq_length(collection, element)?;
+    let index = key.as_int()?;
+    Ok(smt::bool_and(&[
+        &smt::int_ge(index, &smt::int_lit(0)),
+        &smt::int_lt(index, length.as_int()?),
+    ]))
+}
+
 pub(super) fn encode_collection_update_guarded(
     collection: &SmtValue,
     key: &SmtValue,
@@ -184,12 +197,7 @@ pub(super) fn encode_collection_update_guarded(
     assumptions: &[smt::Bool],
 ) -> Result<SmtValue, String> {
     if let Some(IRType::Seq { element }) = collection_ty {
-        let length = smt::seq_length(collection, element)?;
-        let index = key.as_int()?;
-        let valid = smt::bool_and(&[
-            &smt::int_ge(index, &smt::int_lit(0)),
-            &smt::int_lt(index, length.as_int()?),
-        ]);
+        let valid = sequence_update_domain(collection, key, element)?;
         let solver = smt::AbideSolver::new();
         solver.set_timeout(5_000);
         for assumption in assumptions {
@@ -197,9 +205,7 @@ pub(super) fn encode_collection_update_guarded(
         }
         solver.assert(smt::bool_not(&valid));
         if solver.check() != smt::SatResult::Unsat {
-            return Err(
-                "sequence update index must be provably within 0 <= index < length".to_owned(),
-            );
+            return Err(super::call_domains::SEQUENCE_WRITE.to_owned());
         }
         return smt::seq_update(collection, key, value);
     }

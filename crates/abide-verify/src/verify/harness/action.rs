@@ -77,10 +77,25 @@ pub fn try_encode_action(
     let ActionEffects {
         mut conjuncts,
         values,
-    } = action_effects(&ctx, action, step)?;
+    } = action_effects(&ctx, entity, action, step)?;
     for (name, value) in values {
         if let Some(next) = pool.field_at(&entity.name, slot, &name, step + 1) {
             conjuncts.push(smt::smt_eq(&value, next)?);
+            // Expose the guarded length of a replacement without asking the
+            // solver to rediscover it from concatenated sequence extracts.
+            // This improves Z3 induction. CVC5 does better with native equality.
+            if matches!(&value, SmtValue::SeqUpdate { .. })
+                && crate::verify::solver::active_solver_family() == crate::verify::SolverFamily::Z3
+            {
+                if let Some(IRType::Seq { element }) =
+                    entity.fields.iter().find(|f| f.name == name).map(|f| &f.ty)
+                {
+                    conjuncts.push(smt::smt_eq(
+                        &smt::seq_length(&value, element)?,
+                        &smt::seq_length(next, element)?,
+                    )?);
+                }
+            }
         }
     }
     let updated_fields: Vec<String> = action.updates.iter().map(|u| u.field.clone()).collect();
@@ -229,7 +244,12 @@ pub fn try_encode_action_with_vars(
     crate::verify::property::push_harness_div_guard(guard_bool);
     let updates_result = (|| {
         for update in &action.updates {
-            let new_val = try_eval_expr_with_vars(&update.value, entity, read_vars, vctx, params)?;
+            let eval =
+                |expr: &IRExpr| try_eval_expr_with_vars(expr, entity, read_vars, vctx, params);
+            let new_val = match sequence_write(entity, action, &update.value, eval)? {
+                Some(value) => value,
+                None => eval(&update.value)?,
+            };
             if let Some(write_val) = write_vars.get(&update.field) {
                 conjuncts.push(smt::smt_eq(&new_val, write_val)?);
             }
@@ -670,6 +690,7 @@ pub(super) struct ActionEffects {
 // hand side against the same pre-state, before assigning any field.
 pub(super) fn action_effects(
     ctx: &SlotEncodeCtx<'_>,
+    entity: &IREntity,
     action: &IRTransition,
     step: usize,
 ) -> Result<ActionEffects, String> {
@@ -696,7 +717,12 @@ pub(super) fn action_effects(
     let updates_result = (|| {
         for update in &action.updates {
             let (new_val, value_constraints) =
-                try_encode_macro_value_expr(ctx, &update.value, step)?;
+                match sequence_write(entity, action, &update.value, |expr| {
+                    try_encode_slot_expr(ctx, expr, step)
+                })? {
+                    Some(value) => (value, Vec::new()),
+                    None => try_encode_macro_value_expr(ctx, &update.value, step)?,
+                };
             conjuncts.extend(value_constraints);
             values.push((update.field.clone(), new_val));
         }
@@ -706,4 +732,36 @@ pub(super) fn action_effects(
     updates_result?;
 
     Ok(ActionEffects { conjuncts, values })
+}
+
+// Only declared actions participate in the independent prefix proof. Keep
+// synthetic actions and nested expressions on the strict local check.
+fn sequence_write(
+    entity: &IREntity,
+    action: &IRTransition,
+    expr: &IRExpr,
+    eval: impl Fn(&IRExpr) -> Result<SmtValue, String>,
+) -> Result<Option<SmtValue>, String> {
+    use crate::verify::{call_domains, collections};
+    let IRExpr::MapUpdate {
+        map,
+        key,
+        value,
+        ty: IRType::Seq { element },
+        ..
+    } = expr
+    else {
+        return Ok(None);
+    };
+    if !entity.transitions.contains(action) {
+        return Ok(None);
+    }
+    let sequence = eval(map)?;
+    let index = eval(key)?;
+    let replacement = eval(value)?;
+    let valid = collections::sequence_update_domain(&sequence, &index, element)?;
+    // This is a caller obligation under the active slot and action guard,
+    // never an enabling condition or a constraint on successful completions.
+    call_domains::record(valid, call_domains::SEQUENCE_WRITE.into());
+    smt::seq_update(&sequence, &index, &replacement).map(Some)
 }

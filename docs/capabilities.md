@@ -260,6 +260,15 @@ can establish bounded safety only. Counterexamples come from the original
 transition relation. A trace can identify the commands and arguments even
 when an identity or sequence field prevents explicit replay.
 
+For a direct sequence replacement in an entity action, such as
+`xs' = xs[i := 1];`, the verifier checks `0 <= i and i < #xs` whenever
+the write can execute. An initial sequence literal suggests a length.
+The checker can reuse that length after proving it initially and across
+transitions, so a fixed-size buffer need not repeat its size in each
+`when`. If induction fails, checking reached prefixes can justify a bounded
+result only. An out-of-range index is a failed obligation and cannot
+disable the action. Nested update expressions may still need a local bound.
+
 With `no stutter`, bounded safety includes terminal and initial prefixes, as
 enforced by [the terminal-prefix regressions](../crates/abide/tests/terminal_prefix.rs).
 Deadlock evidence reports trace depth, checked by [the depth regression](../crates/abide/tests/deadlock_depth.rs).

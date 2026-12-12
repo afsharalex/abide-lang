@@ -344,7 +344,7 @@ pub(super) fn check_theorem_block(
     // Well-definedness: a `show` that evaluates an integer `/` or `%` with a
     // reachable zero divisor must not be PROVED on the solver's total div/mod.
     // Checked before any proof technique so it cannot be proved around.
-    let operation_contracts = super::call_domains::operation_map_reads(ir)
+    let operation_contracts = super::call_domains::operation_collection_domains(ir)
         || super::call_domains::operation_contracts_present(ir)
         || super::operation_postconditions_present(ir);
     if operation_contracts
@@ -816,7 +816,7 @@ fn handle_theorem_liveness(
         .asserts
         .iter()
         .any(|expr| defs.may_read_map(expr))
-        || super::call_domains::operation_map_reads(ir)
+        || super::call_domains::operation_collection_domains(ir)
     {
         if let Err(hint) =
             super::record_verify_assert_precondition_obligations(ir, vctx, defs, &virtual_verify)

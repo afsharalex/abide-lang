@@ -246,7 +246,7 @@ impl Search<'_> {
                 ctx.params
                     .insert(param.name.clone(), SmtValue::Int(smt::dynamic_as_int(&x)?));
             }
-            let effects = action_effects(&ctx, action, 0).ok()?;
+            let effects = action_effects(&ctx, self.entity, action, 0).ok()?;
             self.solver.push();
             for condition in effects.conjuncts {
                 self.solver.assert(condition);

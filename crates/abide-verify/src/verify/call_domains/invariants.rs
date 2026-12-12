@@ -101,6 +101,53 @@ fn propose(value: IRExpr, default: IRExpr, ty: &IRType, out: &mut Vec<IRExpr>) {
     }
 }
 
+// A literal initializer suggests a length, never an axiom. invariant_domains
+// must prove initiation, joint preservation and every reached write domain.
+pub(super) fn initial_lengths(system: &TransitionSystemSpec<'_>) -> Vec<IRExpr> {
+    let mut lengths = Vec::new();
+    for entity in system.relevant_entities() {
+        let var = "__abide_length_receiver";
+        let domain = IRType::Entity {
+            name: entity.name.clone(),
+        };
+        let receiver = IRExpr::Var {
+            name: var.into(),
+            ty: domain.clone(),
+            span: None,
+        };
+        for member in &entity.fields {
+            let Some(IRExpr::SeqLit { elements, .. }) = &member.default else {
+                continue;
+            };
+            let Ok(value) = i64::try_from(elements.len()) else {
+                continue;
+            };
+            let length = IRExpr::Card {
+                expr: Box::new(field(&receiver, &member.name, &member.ty)),
+                span: None,
+            };
+            let expected = IRExpr::Lit {
+                ty: IRType::Int,
+                value: crate::ir::types::LitVal::Int { value },
+                span: None,
+            };
+            lengths.push(IRExpr::Forall {
+                var: var.into(),
+                domain: domain.clone(),
+                body: Box::new(IRExpr::BinOp {
+                    op: "OpEq".into(),
+                    left: Box::new(length),
+                    right: Box::new(expected),
+                    ty: IRType::Bool,
+                    span: None,
+                }),
+                span: None,
+            });
+        }
+    }
+    lengths
+}
+
 pub(super) fn defaults(system: &TransitionSystemSpec<'_>) -> Vec<IRExpr> {
     // This accelerator targets compound stores. Existing scalar-domain proofs
     // avoid an additional discovery query.

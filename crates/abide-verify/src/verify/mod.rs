@@ -4043,7 +4043,7 @@ fn check_verify_block_tiered(
     let config = if call_domains::needs_prefix_check(ir) {
         let system = transition::TransitionSystemSpec::for_verify(ir, vctx, effective_block, defs);
         if system.is_none()
-            && (call_domains::operation_map_reads(ir)
+            && (call_domains::operation_collection_domains(ir)
                 || call_domains::operation_contracts_present(ir)
                 || operation_postconditions_present(ir))
         {

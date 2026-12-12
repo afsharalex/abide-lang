@@ -41,6 +41,31 @@ fn check(source: &str, target: &str, solver: &str, kind: &str, depth: u64) {
     if kind == "checked" {
         assert_eq!(row["depth"], depth, "{row}");
         assert!(output.status.success(), "{output:?}");
+    } else if kind == "verification_error" {
+        assert_eq!(row["phase"], "scene_transition_encoding");
+        assert!(
+            row["reason"]
+                .as_str()
+                .unwrap()
+                .contains("sequence update index"),
+            "{row}"
+        );
+    } else if kind == "unprovable" && target == "length_kept" {
+        assert!(
+            row["hint"]
+                .as_str()
+                .unwrap()
+                .contains("unbounded call-domain proof"),
+            "{row}"
+        );
+    } else if kind == "unprovable" {
+        assert!(
+            row["hint"]
+                .as_str()
+                .unwrap()
+                .contains("sequence update index"),
+            "{row}"
+        );
     } else if kind == "counterexample" {
         let behavior = &row["evidence"]["payload"]["payload"]["payload"]["payload"]["behavior"];
         let steps = behavior["transitions"]
@@ -103,5 +128,37 @@ fn channel_quantified_count_and_delivery() {
             check(CHANNEL, target, solver, "checked", 4);
             check(&bad, target, solver, "counterexample", 4);
         }
+    }
+}
+
+const BUFFER: &str = include_str!("fixtures/collection-state/buffer.ab");
+
+#[test]
+fn action_writes_use_proved_lengths_without_repeating_guards() {
+    let cpu = CPU.replace("when #regs == 4 and ", "when ");
+    assert!(!cpu.contains("when #regs"));
+    for solver in ["z3", "cvc5"] {
+        check(&cpu, "registers_are_bytes", solver, "checked", 3);
+        check(BUFFER, "writes", solver, "checked", 2);
+        for bad in [
+            BUFFER.replace("i < 2", "i <= 2"),
+            BUFFER.replace("i >= 0", "i >= -1"),
+            BUFFER.replace("Seq(1,1)", "Seq(1)"),
+        ] {
+            check(&bad, "writes", solver, "unprovable", 2);
+        }
+    }
+}
+
+#[test]
+fn action_write_domains_cover_theorems_and_scene_prefixes() {
+    let bad = BUFFER
+        .replace("i < 2", "i <= 2")
+        .replace("w.put(1)", "w.put(2)");
+    for solver in ["z3", "cvc5"] {
+        check(BUFFER, "write_works", solver, "scene_pass", 0);
+        check(BUFFER, "length_kept", solver, "proved", 0);
+        check(&bad, "write_works", solver, "verification_error", 0);
+        check(&bad, "length_kept", solver, "unprovable", 0);
     }
 }
