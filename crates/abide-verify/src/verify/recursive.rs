@@ -497,8 +497,8 @@ pub(super) fn encode_call(
     let expand = STRUCTURAL_ROOTS.with(|state| {
         state.borrow().as_ref().map(|roots| {
             values.iter().any(|v| {
-                matches!(v, smt::SmtValue::Dynamic(d)
-            if roots.iter().any(|root| root.same_term(d)))
+                matches!(v, smt::SmtValue::Dynamic(_) | smt::SmtValue::Int(_))
+                    && roots.iter().any(|root| root.same_term(&v.to_dynamic()))
             }) || values.first().is_some_and(|v| {
                 let smt::SmtValue::SeqView { view, .. } = v else {
                     return false;

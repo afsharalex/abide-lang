@@ -741,25 +741,40 @@ fn structural_root(measure: &IRExpr) -> Option<&str> {
     }
 }
 
-// A numeric ranking can drive recursion over an enum without being the
-// enum itself. These parameters guide equation selection only. The induction
+// Integer induction can traverse an enum with fuel, or produce a sequence
+// from the measured integer. Select equations for the input only. The
 // hypothesis still requires the original domain and decrease checks.
-fn fuel_roots<'a>(
-    func: &IRFunction,
+fn numeric_roots<'a>(
+    func: &'a IRFunction,
     params: &'a [(String, crate::ir::types::IRType)],
 ) -> impl Iterator<Item = &'a str> {
     use crate::ir::types::IRType;
-    let numeric = func.decreases.as_ref().is_some_and(|d| {
-        matches!(
-            d.measures.as_slice(),
+    fn produces_sequence(expr: &IRExpr, measure: &str) -> bool {
+        if matches!(expr, IRExpr::App {arg, ty: IRType::Seq { .. }, ..}
+            if matches!(arg.as_ref(), IRExpr::Var {name, ..} if name == measure))
+        {
+            return true;
+        }
+        let mut found = false;
+        expr.for_each_child(&mut |child| found = found || produces_sequence(child, measure));
+        found
+    }
+    let measure = func
+        .decreases
+        .as_ref()
+        .and_then(|d| match d.measures.as_slice() {
             [IRExpr::Var {
+                name,
                 ty: IRType::Int,
                 ..
-            }]
-        )
-    });
+            }] => Some(name.as_str()),
+            _ => None,
+        });
+    let producer = measure.filter(|m| func.ensures.iter().any(|e| produces_sequence(e, m)));
     params.iter().filter_map(move |(name, ty)| {
-        (numeric && matches!(ty, IRType::Enum { .. })).then_some(name.as_str())
+        (measure.is_some()
+            && (matches!(ty, IRType::Enum { .. }) || producer == Some(name.as_str())))
+        .then_some(name.as_str())
     })
 }
 
@@ -774,7 +789,7 @@ fn verify_contract_of(
         .decreases
         .as_ref()
         .is_some_and(|d| d.measures.iter().any(|m| structural_root(m).is_some()))
-        || fuel_roots(func, params).next().is_some();
+        || numeric_roots(func, params).next().is_some();
     if structural && verify_contract_attempt(func, params, body, vctx, defs, true).is_ok() {
         return Ok(());
     }
@@ -852,13 +867,8 @@ fn verify_contract_attempt(
             .iter()
             .flat_map(|d| &d.measures)
             .filter_map(structural_root)
-            .chain(fuel_roots(func, params))
-            .filter_map(|name| {
-                let Some(SmtValue::Dynamic(root)) = env.get(name) else {
-                    return None;
-                };
-                Some(root.clone())
-            })
+            .chain(numeric_roots(func, params))
+            .filter_map(|name| env.get(name).map(SmtValue::to_dynamic))
             .collect();
         super::recursive::structural_scope(roots)
     });
@@ -3615,6 +3625,14 @@ fn invalid(p: Page): bool requires p == @C ensures result { p == @A }",
             include_str!("../../../abide/tests/fixtures/proof-composition/compiler.ab"),
             "compile_correct",
         );
+    }
+
+    #[test]
+    fn decimal_codec_induction_composes_integer_and_sequence_recursion() {
+        let (source, _) = include_str!("../../../abide/tests/fixtures/proof-composition/codec.ab")
+            .split_once("fn roundtrip_wrong(")
+            .unwrap();
+        check_composition_pass(source, "roundtrip");
     }
 
     #[test]

@@ -768,6 +768,15 @@ compiler branch. This proof uses the same branch conditions and function
 preconditions as the original definitions. It still needs the explicit
 calls to the concatenation lemma and the induction hypotheses.
 
+In the [decimal codec regression](../crates/abide/tests/fixtures/proof-composition/codec.ab),
+the parser consumes any integer sequence and the encoder produces ASCII
+digits for a nonnegative integer. The proof first establishes that parsing
+a concatenation is equivalent to parsing each part in order. Induction on
+the input integer then uses this lemma to prove the round trip. The
+deliberately wrong off-by-one theorem remains unproved. A separate [CLI
+control](../crates/abide/tests/recursive_types.rs) checks the concrete
+failure at zero.
+
 [Nested recursion regressions](../crates/abide/tests/nested_recursion.rs) prove
 Ackermann's nonnegative result and lexicographic termination on Z3/CVC5.
 A recursive call's domain and decrease are checked before its postcondition is
