@@ -3618,6 +3618,18 @@ fn invalid(p: Page): bool requires p == @C ensures result { p == @A }",
     }
 
     #[test]
+    fn decimal_codec_induction_checks_the_prefix_on_cvc5() {
+        use super::super::solver::{active_solver_family, set_active_solver_family, SolverFamily};
+        let previous = active_solver_family();
+        set_active_solver_family(SolverFamily::Cvc5).unwrap();
+        let (prefix, _) = include_str!("../../../abide/tests/fixtures/proof-composition/codec.ab")
+            .split_once("fn roundtrip(")
+            .unwrap();
+        check_composition_pass(prefix, "parse_concat");
+        set_active_solver_family(previous).unwrap();
+    }
+
+    #[test]
     fn sequence_length_induction_exposes_only_the_measured_prefix() {
         let source = include_str!("../../../../examples/tiny_compiler.ab");
         let mut ir = super::super::tests::lower_source_file("compiler.ab", source);

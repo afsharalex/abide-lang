@@ -1581,3 +1581,36 @@ fn fuelled_compiler_preserves_arbitrary_stacks() {
         );
     }
 }
+
+#[test]
+fn decimal_codec_composes_over_arbitrary_prefixes_and_refutes_a_wrong_digit() {
+    let source = include_str!("fixtures/proof-composition/codec.ab");
+    for solver in ["cvc5", "z3"] {
+        let (out, report) = run("verify", source, &["--solver", solver, "--timeout", "30"]);
+        assert_no_crash(&out);
+        let report = report.unwrap_or_else(|| panic!("missing report: {}", text(&out)));
+        let results = report["results"].as_array().expect("codec verdicts");
+        assert_eq!(results.len(), 5, "{solver}: {report}");
+        for name in ["digits", "parse_acc", "parse_concat", "roundtrip"] {
+            assert!(
+                results
+                    .iter()
+                    .any(|r| r["name"] == name && r["kind"] == "fn_contract_proved"),
+                "{solver}: {report}"
+            );
+        }
+        // An abstract induction model alone cannot refute this universal claim.
+        assert!(
+            results.iter().any(|r| r["name"] == "fn_roundtrip_wrong"
+                && r["kind"] == "unprovable"
+                && r["hint"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("no confirmed body execution"))),
+            "{solver}: {report}"
+        );
+        let wrong = format!(
+            "{source}\nfn bad_zero(): bool ensures result {{ parse_acc(digits(0), 0) == 1 }}"
+        );
+        composition_results(&wrong, solver, "bad_zero", "fn_contract_failed");
+    }
+}

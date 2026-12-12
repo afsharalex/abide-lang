@@ -1,0 +1,36 @@
+module DecimalCodec;
+
+// The numeric core of a JSON codec: unsigned integers to ASCII digit bytes
+// and back, with a round-trip theorem proved by induction.
+fn digits(n: int): Seq<int>
+  requires n >= 0
+  ensures #result >= 1
+  ensures all i: int | i >= 0 and i < #result implies result[i] >= 48 and result[i] <= 57
+  decreases n
+{ if n < 10 { Seq(48 + n) } else { Seq::concat(digits(n / 10), Seq(48 + n % 10)) } }
+
+fn parse_acc(bs: Seq<int>, acc: int): int
+  ensures true
+  decreases #bs
+{ if #bs == 0 { acc } else { parse_acc(Seq::tail(bs), acc * 10 + Seq::head(bs) - 48) } }
+
+fn parse_concat(a: Seq<int>, b: Seq<int>, acc: int): bool
+  ensures result
+  ensures parse_acc(Seq::concat(a, b), acc) == parse_acc(b, parse_acc(a, acc))
+  decreases #a
+{ if #a == 0 { true } else { parse_concat(Seq::tail(a), b, acc * 10 + Seq::head(a) - 48) } }
+
+fn roundtrip(n: int): bool
+  requires n >= 0
+  ensures result
+  ensures parse_acc(digits(n), 0) == n
+  decreases n
+{ if n < 10 { true } else { roundtrip(n / 10) and parse_concat(digits(n / 10), Seq(48 + n % 10), 0) } }
+
+// Control: an off-by-one round trip must not prove.
+fn roundtrip_wrong(n: int): bool
+  requires n >= 0
+  ensures result
+  ensures parse_acc(digits(n), 0) == n + 1
+  decreases n
+{ if n < 10 { true } else { roundtrip_wrong(n / 10) and parse_concat(digits(n / 10), Seq(48 + n % 10), 0) } }
