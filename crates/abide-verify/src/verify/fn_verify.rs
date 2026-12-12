@@ -2750,6 +2750,25 @@ fn structural_children(
     use crate::ir::types::IRType;
     match ty {
         IRType::Enum { name, .. } if name == owner => facts.push(smaller(value)?),
+        // A generated domain predicate can return to its own type through
+        // another enum. Walk the finite IR expansion only. A nominal back
+        // reference carries no fields and must never restart the traversal.
+        IRType::Enum { name, variants } if ty.has_variant_fields() => {
+            let dt = smt::enum_sort(name, variants)?;
+            for (variant, ctor) in variants.iter().zip(&dt.variants) {
+                let mut nested = Vec::new();
+                for (field, accessor) in variant.fields.iter().zip(&ctor.accessors) {
+                    let projected = smt::func_decl_apply(accessor, &[value]);
+                    structural_children(owner, &field.ty, &projected, reads, smaller, &mut nested)?;
+                }
+                if !nested.is_empty() {
+                    let active =
+                        smt::dynamic_as_bool(&smt::func_decl_apply(&ctor.tester, &[value]))
+                            .ok_or("expected constructor tester")?;
+                    facts.extend(nested.iter().map(|fact| smt::bool_implies(&active, fact)));
+                }
+            }
+        }
         IRType::Refinement { base, .. } => {
             structural_children(owner, base, value, reads, smaller, facts)?
         }
@@ -3793,6 +3812,27 @@ fn depth(t: Tree): int
         let defs = defenv::DefEnv::from_ir(&ir);
         verify_fn_termination(&ir.functions[0], &vctx, &defs)
             .unwrap_or_else(|e| panic!("guarded sequence child: {}", e.into_message_and_span().0));
+    }
+
+    #[test]
+    fn mutual_refinement_proves_generated_descent_across_variants() {
+        let mut ir = super::super::tests::lower_source_file(
+            "membership.ab",
+            "type Byte = int { $ >= 0 and $ < 256 };
+           enum A = Stop | Next { b:B };
+           enum B = Empty | Link { byte:Byte, a:A };
+           fn valid(x:A):A ensures result == x { x }",
+        );
+        // Both the definition and a nested occurrence carry variant names.
+        // Either can come first when loading an unordered type table.
+        for first in ["B", "A"] {
+            ir.types.sort_by_key(|entry| entry.name != first);
+            let member = ir.functions.iter().find(|f| f.name == "$domain_A").unwrap();
+            let vctx = VerifyContext::from_ir(&ir);
+            let defs = defenv::DefEnv::from_ir(&ir);
+            verify_fn_termination(member, &vctx, &defs)
+                .unwrap_or_else(|e| panic!("{}", e.into_message_and_span().0));
+        }
     }
 
     #[test]

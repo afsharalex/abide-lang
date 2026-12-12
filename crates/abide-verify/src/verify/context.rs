@@ -700,6 +700,16 @@ impl VerifyContext {
         }
         smt::set_enum_definitions(definitions);
         let mut enum_types_by_name = HashMap::new();
+        // Nested occurrences can stop at an earlier nominal back edge
+        // (B -> A -> B). Prefer each declaration's own expansion for domain
+        // and descent walks, without changing the assigned constructor tags.
+        for entry in &ir.types {
+            if let IRType::Enum { name, .. } = &entry.ty {
+                if name == &entry.name && entry.ty.has_variant_fields() {
+                    enum_types_by_name.insert(name.clone(), entry.ty.clone());
+                }
+            }
+        }
         for ty in enum_types {
             register_enum_type(ty, &mut variants, &mut enum_ranges, &mut adt_sorts)?;
             if let IRType::Enum { name, .. } = ty {

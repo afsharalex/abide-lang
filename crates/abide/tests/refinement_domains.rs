@@ -978,3 +978,35 @@ fn recursive_command_inputs_never_exhaust_a_truncated_constructor_domain() {
         assert!(row["hint"].as_str().unwrap().contains("recursive"), "{row}");
     }
 }
+
+#[test]
+fn mutual_refinement_checks_descendants_through_other_constructors() {
+    let source = r"enum A = Stop | Next { b:B };
+enum B = ByteAndMore { byte:Byte, a:A };
+fn second(a:A): int ensures result >= 0 and result <= 255 {
+    match a { Next { b:ByteAndMore { a:Next { b:ByteAndMore { byte:v, .. } }, .. } } => v _ => 0 }
+}
+fn excludes_max(a:A): int ensures result < 255 {
+    match a { Next { b:ByteAndMore { a:Next { b:ByteAndMore { byte:v, .. } }, .. } } => v _ => 0 }
+}";
+    for solver in ["z3", "cvc5"] {
+        let r = report(source, solver);
+        let rows = r["results"].as_array().unwrap();
+        let row = |name: &str| {
+            rows.iter()
+                .find(|r| r["name"] == name || r["name"] == format!("fn_{name}"))
+                .unwrap_or_else(|| panic!("{name}: {r}"))
+        };
+        for name in ["$domain_A", "second"] {
+            assert_eq!(row(name)["kind"], "fn_contract_proved", "{solver}: {r}");
+        }
+        assert_eq!(row("excludes_max")["kind"], "fn_contract_failed", "{r}");
+        let input = row("excludes_max")["counterexample"][0][1]
+            .as_str()
+            .unwrap();
+        assert!(
+            input.matches("ByteAndMore").count() >= 2 && input.contains("byte: 255"),
+            "{input}"
+        );
+    }
+}
