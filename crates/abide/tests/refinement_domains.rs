@@ -986,7 +986,8 @@ fn recursive_command_inputs_never_exhaust_a_truncated_constructor_domain() {
                 .unwrap_or_else(|| panic!("{actual}"));
             if let Some(value) = expected {
                 assert_eq!(row["kind"], "counterexample", "{solver}: {actual}");
-                assert_eq!(row["replay"]["checked"], false, "{row}");
+                assert_eq!(row["replay"]["checked"], true, "{solver}: {row}");
+                assert_eq!(row["replay"]["property_violated"], true, "{solver}: {row}");
                 let xs = &row["evidence"]["payload"]["payload"]["payload"]["payload"]["behavior"]
                     ["transitions"][0]["atomic_steps"][0]["params"][0]["value"];
                 let inner = &xs["value"]["fields"]["tail"]["value"];
@@ -1062,6 +1063,8 @@ fn recursive_input_uses_the_observed_path_without_truncating_deeper_values() {
                 .unwrap();
             assert_eq!(row["kind"], kind, "{solver}: {actual}");
             if kind == "counterexample" {
+                assert_eq!(row["replay"]["checked"], true, "{solver}: {row}");
+                assert_eq!(row["replay"]["property_violated"], true, "{solver}: {row}");
                 let mut node = &row["evidence"]["payload"]["payload"]["payload"]["payload"]
                     ["behavior"]["transitions"][0]["atomic_steps"][0]["params"][0]["value"];
                 for _ in 0..11 {

@@ -143,9 +143,11 @@ whose members satisfy the field restrictions and whose children also belong
 to that set. This does not limit the depth of inputs. More complex shapes or
 refinements can remain unsupported, and quantified checks can be inconclusive.
 
-A symbolic counterexample can show the actual nested input even when the
-explicit-state engine cannot replay a recursive argument. Check the replay
-status separately.
+Replay can check a supplied finite tree of a directly recursive enum with
+Boolean, integer, range-refined integer or fieldless enum payloads. It checks
+constructor names, exact fields and descendant domains before executing the
+command. This does not let the explicit explorer enumerate an unbounded input
+domain. Check the replay status separately for unsupported shapes or expressions.
 
 A refinement restricts every value of its type wherever the type occurs:
 directly, as a tuple component, a record field, an enum payload, or the element, key or

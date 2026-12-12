@@ -656,6 +656,12 @@ impl<'a> ExplicitModel<'a> {
                     continue;
                 }
                 for param in &step.params {
+                    if initial_witness.is_some()
+                        && replay_operations.is_some()
+                        && (param.ty == IRType::Int || recursive_replay_type(&param.ty))
+                    {
+                        continue;
+                    }
                     if !((external && matches!(explicit_runtime_type(&param.ty), IRType::Int))
                         || (include_extern_calls
                             && (matches!(explicit_runtime_type(&param.ty), IRType::Real)
@@ -1208,9 +1214,15 @@ impl<'a> ExplicitModel<'a> {
                 _ => {
                     let value = witness_to_explicit_value(binding.value())
                         .ok_or_else(|| format!("unsupported witness parameter `{}`", param.name))?;
-                    if !finite_values_for_param(&param.ty, state, &self.entity_specs)?
-                        .contains(&value)
-                    {
+                    let admitted = if recursive_replay_type(&param.ty) {
+                        recursive_member(&param.ty, &value)?
+                    } else if param.ty == IRType::Int {
+                        replay_value_has_type(&value, &param.ty)
+                    } else {
+                        finite_values_for_param(&param.ty, state, &self.entity_specs)?
+                            .contains(&value)
+                    };
+                    if !admitted {
                         return Err(format!(
                             "witness parameter `{}` is outside its typed active domain",
                             param.name
@@ -3453,7 +3465,98 @@ fn replay_data_type(ty: &IRType) -> bool {
     }
 }
 
+// A supplied finite tree does not require enumeration. Only direct recursive
+// edges can reuse this root declaration. Do not treat a nominal back-reference
+// (which has no payload descriptions) as a collection of nullary constructors.
+fn recursive_replay_type(ty: &IRType) -> bool {
+    let IRType::Enum { name, variants } = ty else {
+        return false;
+    };
+    let mut recursive = false;
+    for field in variants.iter().flat_map(|v| &v.fields) {
+        match &field.ty {
+            IRType::Enum { name: child, .. } if child == name => recursive = true,
+            IRType::Enum { variants, .. }
+                if !variants.is_empty() && variants.iter().all(|v| v.fields.is_empty()) => {}
+            IRType::Bool | IRType::Int => {}
+            IRType::Refinement { .. }
+                if matches!(explicit_runtime_type(&field.ty), IRType::Int) => {}
+            _ => return false,
+        }
+    }
+    recursive
+}
+
+fn recursive_member(root: &IRType, value: &ExplicitValue) -> Result<bool, String> {
+    let IRType::Enum { name, variants } = root else {
+        return Err("expected recursive enum".into());
+    };
+    let mut pending = vec![value];
+    while let Some(node) = pending.pop() {
+        let ExplicitValue::Enum {
+            enum_name,
+            variant,
+            fields,
+        } = node
+        else {
+            return Ok(false);
+        };
+        let Some(tag) = variants.iter().find(|v| v.name == *variant) else {
+            return Ok(false);
+        };
+        if name != enum_name || fields.len() != tag.fields.len() {
+            return Ok(false);
+        }
+        for field in &tag.fields {
+            let Some((_, child)) = fields.iter().find(|(n, _)| n == &field.name) else {
+                return Ok(false);
+            };
+            if matches!(&field.ty, IRType::Enum {name:n,..} if n==name) {
+                pending.push(child);
+                continue;
+            }
+            if !replay_value_has_type(child, explicit_runtime_type(&field.ty)) {
+                return Ok(false);
+            }
+            let mut ty = &field.ty;
+            while let IRType::Refinement { base, predicate } = ty {
+                if field_values_satisfying_constraint(predicate, vec![child.clone()])?.is_empty() {
+                    return Ok(false);
+                }
+                ty = base;
+            }
+        }
+    }
+    Ok(true)
+}
+
+// Lowering generates this private predicate in the command guard. Evaluate it
+// on the actual subtree instead of recursively inlining an infinite definition.
+fn recursive_domain_call(expr: &IRExpr) -> Option<(&IRType, &IRExpr)> {
+    let IRExpr::App { func, arg, .. } = expr else {
+        return None;
+    };
+    let IRExpr::Var {
+        name,
+        ty: IRType::Fn { param, result },
+        ..
+    } = func.as_ref()
+    else {
+        return None;
+    };
+    let IRType::Enum { name: owner, .. } = param.as_ref() else {
+        return None;
+    };
+    (name == &format!("$domain_{owner}")
+        && **result == IRType::Bool
+        && recursive_replay_type(param))
+    .then_some((param.as_ref(), arg.as_ref()))
+}
+
 fn replay_value_has_type(value: &ExplicitValue, ty: &IRType) -> bool {
+    if recursive_replay_type(ty) {
+        return matches!(recursive_member(ty, value), Ok(true));
+    }
     match (value, ty) {
         (ExplicitValue::Bool(_), IRType::Bool)
         | (ExplicitValue::Int(_) | ExplicitValue::BigInt(_), IRType::Int)
@@ -3863,6 +3966,9 @@ fn expand_entity_state_expr_at(
     defs: &defenv::DefEnv,
     depth: usize,
 ) -> Result<(), String> {
+    if recursive_domain_call(expr).is_some() {
+        return Ok(());
+    }
     if matches!(expr, IRExpr::App { .. }) {
         if depth >= 64 {
             return Err(
@@ -6548,6 +6654,9 @@ fn supports_state_expr(
             slot_locals,
         )
     };
+    if let Some((_, arg)) = recursive_domain_call(expr) {
+        return supported(arg);
+    }
     match expr {
         IRExpr::SetLit { elements, .. } => elements.iter().all(supported),
         IRExpr::MapLit { entries, .. } => entries.iter().all(|(k, v)| supported(k) && supported(v)),
@@ -7358,6 +7467,10 @@ fn eval_expr_with_store_ranges(
     let entity_specs = ctx.entity_specs;
     let value_locals = ctx.value_locals;
     let slot_locals = ctx.slot_locals;
+    if let Some((root, arg)) = recursive_domain_call(expr) {
+        let value = eval_expr_with_store_ranges(ctx, arg)?;
+        return recursive_member(root, &value).map(ExplicitValue::Bool);
+    }
     match expr {
         IRExpr::SetLit { elements, .. } => elements
             .iter()
@@ -9573,6 +9686,66 @@ mod tests {
         IRUpdate, IRVariant,
     };
     use crate::verify::unsupported_corpus;
+
+    #[test]
+    fn recursive_witness_requires_complete_payloads_and_every_leaf_domain() {
+        let ir = crate::verify::tests::lower_source_file(
+            "witness.ab",
+            r"
+            type Byte = int { $ >= 0 and $ <= 255 };
+            enum List = End | Node { byte:Byte, tail:List };
+            system S { command accept(xs:List) = {} }
+        ",
+        );
+        let step = &ir.systems[0].actions[0];
+        let ty = &step.params[0].ty;
+        assert!(
+            !supports_explicit_param_type(ty),
+            "a witness is not an enumeration"
+        );
+        let end = ExplicitValue::Enum {
+            enum_name: "List".into(),
+            variant: "End".into(),
+            fields: vec![],
+        };
+        let node = |byte, tail| ExplicitValue::Enum {
+            enum_name: "List".into(),
+            variant: "Node".into(),
+            fields: vec![
+                ("byte".into(), ExplicitValue::Int(byte)),
+                ("tail".into(), tail),
+            ],
+        };
+        let valid = node(0, node(255, end.clone()));
+        assert!(
+            replay_value_has_type(&valid, ty),
+            "complete recursive payload at both boundaries"
+        );
+        for invalid in [
+            node(0, node(-1, end.clone())),
+            node(0, node(256, end.clone())),
+            node(0, ExplicitValue::Bool(false)),
+        ] {
+            assert!(!replay_value_has_type(&invalid, ty));
+        }
+        for (name, tag, fields) in [
+            ("List", "Node", vec![]),
+            ("Other", "End", vec![]),
+            ("List", "Missing", vec![]),
+            (
+                "List",
+                "End",
+                vec![("unexpected".into(), ExplicitValue::Bool(true))],
+            ),
+        ] {
+            let wrong = ExplicitValue::Enum {
+                enum_name: name.into(),
+                variant: tag.into(),
+                fields,
+            };
+            assert!(!replay_value_has_type(&node(0, wrong), ty));
+        }
+    }
 
     fn store_quantifier(mode: QuantifierMode, store: &str, body: IRExpr) -> IRExpr {
         let domain = IRType::Entity {
