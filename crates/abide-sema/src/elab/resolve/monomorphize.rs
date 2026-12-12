@@ -17,6 +17,9 @@ pub(super) fn mono_ty_name(ty: &Ty) -> String {
     match ty {
         Ty::Enum(n, _) | Ty::Record(n, _) | Ty::Entity(n) => n.clone(),
         Ty::Builtin(b) => b.name().to_string(),
+        // An instance stores predicates on its fields. Reusing the carrier
+        // instance would erase them or apply them to unrestricted values.
+        Ty::Alias(name, inner) if unnamed_refinement(inner) => name.clone(),
         Ty::Alias(_, inner) => mono_ty_name(inner),
         Ty::Newtype(n, _) => n.clone(),
         Ty::Param(n, args) => format_mono_name(n, args),
@@ -37,6 +40,26 @@ pub(super) fn mono_ty_name(ty: &Ty) -> String {
         Ty::Named(n) => n.clone(),
         Ty::Error => "?".to_string(),
     }
+}
+
+// An alias supplies a stable name for the refinement. Records, enums and
+// newtypes already have nominal keys. Other containers use their arguments.
+fn unnamed_refinement(ty: &Ty) -> bool {
+    match ty {
+        Ty::Refinement(..) => true,
+        Ty::Seq(item) | Ty::Set(item) => unnamed_refinement(item),
+        Ty::Map(k, v) | Ty::Fn(k, v) => unnamed_refinement(k) || unnamed_refinement(v),
+        Ty::Relation(items) | Ty::Tuple(items) | Ty::Param(_, items) => {
+            items.iter().any(unnamed_refinement)
+        }
+        _ => false,
+    }
+}
+
+#[derive(Default)]
+struct Expansion {
+    active: HashMap<String, String>,
+    errors: Vec<ElabError>,
 }
 
 /// Apply type-parameter substitution to a type.
@@ -92,13 +115,13 @@ pub(super) fn monomorphize_inline(gdef: &GenericTypeDef, args: &[Ty]) -> Ty {
 /// After substituting type params, recursively resolves any nested `Ty::Param`
 /// referencing other generic types (e.g., `enum Box<T> = Wrap(Option<T>)`
 /// instantiated as `Box<Int>` → the `Option<T>` payload becomes `Option<Int>`).
-pub(super) fn monomorphize_variant_fields(
+fn monomorphize_variant_fields(
     gdef: &GenericTypeDef,
     args: &[Ty],
     generic_types: &HashMap<String, GenericTypeDef>,
     types: &mut HashMap<String, Ty>,
     variant_fields: &mut VariantFieldsMap,
-    registered: &mut HashSet<String>,
+    expansion: &mut Expansion,
 ) -> EnumVariantFields {
     let subst: HashMap<String, Ty> = gdef
         .type_params
@@ -119,7 +142,7 @@ pub(super) fn monomorphize_variant_fields(
                         generic_types,
                         types,
                         variant_fields,
-                        registered,
+                        expansion,
                     );
                     (fname.clone(), final_ty)
                 })
@@ -132,12 +155,12 @@ pub(super) fn monomorphize_variant_fields(
 /// Recursively resolve `Ty::Param` references to generic types within a type,
 /// monomorphizing and registering them as needed. This handles nested generics
 /// like `Option<T>` appearing inside another generic's variant payload.
-pub(super) fn resolve_nested_generics(
+fn resolve_nested_generics(
     ty: &Ty,
     generic_types: &HashMap<String, GenericTypeDef>,
     types: &mut HashMap<String, Ty>,
     variant_fields: &mut VariantFieldsMap,
-    registered: &mut HashSet<String>,
+    expansion: &mut Expansion,
 ) -> Ty {
     match ty {
         Ty::Param(n, args) => {
@@ -145,23 +168,47 @@ pub(super) fn resolve_nested_generics(
             let resolved_args: Vec<Ty> = args
                 .iter()
                 .map(|a| {
-                    resolve_nested_generics(a, generic_types, types, variant_fields, registered)
+                    resolve_nested_generics(a, generic_types, types, variant_fields, expansion)
                 })
                 .collect();
             if let Some(gdef) = generic_types.get(n.as_str()) {
                 if resolved_args.len() == gdef.type_params.len() {
                     let mono_name = format_mono_name(&gdef.name, &resolved_args);
-                    // Register if not already done
-                    if !registered.contains(&mono_name) && !types.contains_key(&mono_name) {
-                        registered.insert(mono_name.clone());
+                    if resolved_args.iter().any(unnamed_refinement) {
+                        expansion.errors.push(ElabError::new(
+                            ErrorKind::TypeMismatch,
+                            format!("use a named refinement type as an argument to `{n}`"),
+                            n.clone(),
+                        ));
+                        return Ty::Error;
+                    }
+                    if let Some(active) = expansion.active.get(&gdef.name) {
+                        // Regular recursion refers back to the pending instance.
+                        // Reject a change of arguments before recursively
+                        // substituting a potentially unbounded family of types.
+                        if *active != mono_name {
+                            let mut error = ElabError::new(
+                                ErrorKind::TypeMismatch,
+                                format!("non-regular recursion from `{active}` to `{mono_name}` is unsupported"),
+                                gdef.name.clone(),
+                            );
+                            error.span = Some(gdef.span);
+                            expansion.errors.push(error);
+                            return Ty::Error;
+                        }
+                    } else if !types.contains_key(&mono_name) {
+                        expansion
+                            .active
+                            .insert(gdef.name.clone(), mono_name.clone());
                         let mono_fields = monomorphize_variant_fields(
                             gdef,
                             &resolved_args,
                             generic_types,
                             types,
                             variant_fields,
-                            registered,
+                            expansion,
                         );
+                        expansion.active.remove(&gdef.name);
                         let enum_ty = Ty::Enum(mono_name.clone(), gdef.variant_names.clone());
                         types.insert(mono_name.clone(), enum_ty);
                         if mono_fields.iter().any(|(_, fs)| !fs.is_empty()) {
@@ -178,14 +225,14 @@ pub(super) fn resolve_nested_generics(
             generic_types,
             types,
             variant_fields,
-            registered,
+            expansion,
         ))),
         Ty::Seq(a) => Ty::Seq(Box::new(resolve_nested_generics(
             a,
             generic_types,
             types,
             variant_fields,
-            registered,
+            expansion,
         ))),
         Ty::Map(k, v) => Ty::Map(
             Box::new(resolve_nested_generics(
@@ -193,20 +240,20 @@ pub(super) fn resolve_nested_generics(
                 generic_types,
                 types,
                 variant_fields,
-                registered,
+                expansion,
             )),
             Box::new(resolve_nested_generics(
                 v,
                 generic_types,
                 types,
                 variant_fields,
-                registered,
+                expansion,
             )),
         ),
         Ty::Tuple(ts) => Ty::Tuple(
             ts.iter()
                 .map(|t| {
-                    resolve_nested_generics(t, generic_types, types, variant_fields, registered)
+                    resolve_nested_generics(t, generic_types, types, variant_fields, expansion)
                 })
                 .collect(),
         ),
@@ -221,7 +268,7 @@ pub(super) fn resolve_nested_generics(
                             generic_types,
                             types,
                             variant_fields,
-                            registered,
+                            expansion,
                         ),
                     )
                 })
@@ -233,14 +280,14 @@ pub(super) fn resolve_nested_generics(
                 generic_types,
                 types,
                 variant_fields,
-                registered,
+                expansion,
             )),
             Box::new(resolve_nested_generics(
                 b,
                 generic_types,
                 types,
                 variant_fields,
-                registered,
+                expansion,
             )),
         ),
         Ty::Alias(n, t) => Ty::Alias(
@@ -250,7 +297,7 @@ pub(super) fn resolve_nested_generics(
                 generic_types,
                 types,
                 variant_fields,
-                registered,
+                expansion,
             )),
         ),
         Ty::Newtype(n, t) => Ty::Newtype(
@@ -260,20 +307,14 @@ pub(super) fn resolve_nested_generics(
                 generic_types,
                 types,
                 variant_fields,
-                registered,
+                expansion,
             )),
         ),
         Ty::Relation(columns) => Ty::Relation(
             columns
                 .iter()
                 .map(|column| {
-                    resolve_nested_generics(
-                        column,
-                        generic_types,
-                        types,
-                        variant_fields,
-                        registered,
-                    )
+                    resolve_nested_generics(column, generic_types, types, variant_fields, expansion)
                 })
                 .collect(),
         ),
@@ -283,7 +324,7 @@ pub(super) fn resolve_nested_generics(
                 generic_types,
                 types,
                 variant_fields,
-                registered,
+                expansion,
             )),
             pred.clone(),
         ),
@@ -361,8 +402,20 @@ pub(super) fn monomorphize_generics(env: &mut Env) {
         collect_all_param_uses(ty, &mut all_params);
     }
 
+    // Concrete enum payloads are kept separately from the nominal type.
+    // Check their applications like function parameters, then rewrite the
+    // fields with the same names and substitutions as generic payloads.
+    let mut concrete = std::mem::take(&mut env.variant_fields);
+    for variants in concrete.values() {
+        for (_, fields) in variants {
+            for (_, ty) in fields {
+                collect_all_param_uses(ty, &mut all_params);
+            }
+        }
+    }
+
     // Validate and monomorphize
-    let mut registered: HashSet<String> = HashSet::new();
+    let mut expansion = Expansion::default();
     let mut reported: HashSet<String> = HashSet::new();
     for (name, args) in &all_params {
         // Skip builtins that already resolved (Set, Seq, Map, Store)
@@ -393,25 +446,13 @@ pub(super) fn monomorphize_generics(env: &mut Env) {
                 reported.insert(report_key);
                 continue;
             }
-            // Monomorphize
-            let mono_name = format_mono_name(&gdef.name, args);
-            if registered.contains(&mono_name) || env.types.contains_key(&mono_name) {
-                continue;
-            }
-            registered.insert(mono_name.clone());
-            let mono_fields = monomorphize_variant_fields(
-                gdef,
-                args,
+            resolve_nested_generics(
+                &Ty::Param(name.clone(), args.clone()),
                 &generic_types,
                 &mut env.types,
                 &mut env.variant_fields,
-                &mut registered,
+                &mut expansion,
             );
-            let ty = Ty::Enum(mono_name.clone(), gdef.variant_names.clone());
-            env.types.insert(mono_name.clone(), ty);
-            if mono_fields.iter().any(|(_, fs)| !fs.is_empty()) {
-                env.variant_fields.insert(mono_name.clone(), mono_fields);
-            }
         } else if known_types.contains_key(name.as_str()) {
             // Non-generic type used with type arguments
             env.errors.push(ElabError::new(
@@ -423,6 +464,24 @@ pub(super) fn monomorphize_generics(env: &mut Env) {
         }
         // else: unknown type — will be caught by normal unresolved-type checks
     }
+
+    if !generic_types.is_empty() {
+        for variants in concrete.values_mut() {
+            for (_, fields) in variants {
+                for (_, ty) in fields {
+                    *ty = resolve_nested_generics(
+                        ty,
+                        &generic_types,
+                        &mut env.types,
+                        &mut env.variant_fields,
+                        &mut expansion,
+                    );
+                }
+            }
+        }
+    }
+    env.variant_fields.extend(concrete);
+    env.errors.extend(expansion.errors);
 }
 
 /// Recursively collect all Ty::Param references within a type (regardless of whether
@@ -719,7 +778,7 @@ mod tests {
         ]);
         let mut types = HashMap::new();
         let mut variant_fields = HashMap::new();
-        let mut registered = HashSet::new();
+        let mut expansion = Expansion::default();
 
         let fields = monomorphize_variant_fields(
             &wrapper,
@@ -727,7 +786,7 @@ mod tests {
             &generic_types,
             &mut types,
             &mut variant_fields,
-            &mut registered,
+            &mut expansion,
         );
 
         assert_eq!(fields.len(), 1);
@@ -755,7 +814,7 @@ mod tests {
             Ty::Enum("Option<int>".to_owned(), vec!["Existing".to_owned()]),
         )]);
         let mut variant_fields = HashMap::new();
-        let mut registered = HashSet::new();
+        let mut expansion = Expansion::default();
         let ty = Ty::Tuple(vec![
             Ty::Set(Box::new(param("Option", vec![int_ty()]))),
             Ty::Seq(Box::new(param("Option", vec![int_ty()]))),
@@ -792,7 +851,7 @@ mod tests {
             &generic_types,
             &mut types,
             &mut variant_fields,
-            &mut registered,
+            &mut expansion,
         );
 
         let Ty::Tuple(items) = resolved else {
@@ -841,14 +900,14 @@ mod tests {
         let generic_types = HashMap::from([("Box".to_owned(), boxed)]);
         let mut types = HashMap::new();
         let mut variant_fields = HashMap::new();
-        let mut registered = HashSet::new();
+        let mut expansion = Expansion::default();
 
         let resolved = resolve_nested_generics(
             &param("Box", vec![int_ty()]),
             &generic_types,
             &mut types,
             &mut variant_fields,
-            &mut registered,
+            &mut expansion,
         );
 
         assert!(matches!(resolved, Ty::Enum(name, _) if name == "Box<int>"));
@@ -921,5 +980,56 @@ mod tests {
             !env.variant_fields.contains_key("Option<int>"),
             "pre-existing monomorphized type should not have fields re-registered"
         );
+    }
+
+    #[test]
+    fn concrete_payload_registers_and_resolves_inner_generic() {
+        let mut env = Env::new();
+        env.generic_types
+            .insert("Option".to_owned(), option_generic());
+        env.variant_fields.insert(
+            "Holder".to_owned(),
+            vec![(
+                "H".to_owned(),
+                vec![("item".to_owned(), param("Option", vec![int_ty()]))],
+            )],
+        );
+        monomorphize_generics(&mut env);
+        assert!(env.variant_fields.contains_key("Option<int>"));
+        assert!(
+            matches!(&env.variant_fields["Holder"][0].1[0].1, Ty::Enum(name,_) if name=="Option<int>")
+        );
+    }
+
+    #[test]
+    fn refined_type_arguments_keep_the_alias_in_the_instance_name() {
+        let byte = Ty::Alias(
+            "Byte".into(),
+            Box::new(Ty::Refinement(
+                Box::new(int_ty()),
+                Box::new(EExpr::Lit(
+                    Ty::Builtin(BuiltinTy::Bool),
+                    Literal::Bool(true),
+                    None,
+                )),
+            )),
+        );
+        assert_eq!(format_mono_name("Opt", &[byte]), "Opt<Byte>");
+    }
+
+    #[test]
+    fn expanding_type_arguments_stop_during_registration() {
+        let mut env = Env::new();
+        let next = param("Grow", vec![Ty::Seq(Box::new(Ty::Named("T".into())))]);
+        let grow = generic_def(
+            "Grow",
+            &["T"],
+            vec![("Up".into(), vec![("tail".into(), next)])],
+        );
+        env.generic_types.insert("Grow".into(), grow);
+        env.types
+            .insert("Root".into(), param("Grow", vec![int_ty()]));
+        monomorphize_generics(&mut env);
+        assert!(env.errors.iter().any(|e| e.message.contains("non-regular")));
     }
 }

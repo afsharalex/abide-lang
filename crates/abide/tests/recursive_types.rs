@@ -1275,3 +1275,106 @@ fn false_total(m: Map<int,int>): bool requires m == Map(7, 1) ensures result { a
         );
     }
 }
+
+#[test]
+fn enum_payloads_keep_distinct_generic_instances_and_recursive_children() {
+    let source = r"
+enum Opt<T> = None | Some { value:T };
+enum Holder = H { item:Opt<int>, tag:Opt<bool> };
+enum Chain = End | Link { next: Opt<Chain> };
+fn get(h:Holder):int ensures result >= 0 {
+ match h { H { item: Some {value:v}, .. } => v _ => 0 }
+}
+fn get_bool(h:Holder):bool ensures result {
+ match h { H { tag: Some {value:v}, .. } => v or not v _ => true }
+}
+fn chain(c:Chain):bool ensures result {
+ match c { Link { next:Some {value:t} } => t != c _ => true }
+}
+fn child(c:Chain):bool ensures result {
+ match c { Link { next:Some {value:t} } => t == c _ => true }
+}
+";
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        for name in ["get_bool", "chain"] {
+            assert_eq!(kind_of(&results, name), "fn_contract_proved", "{report}");
+        }
+        for name in ["get", "child"] {
+            assert_eq!(kind_of(&results, name), "fn_contract_failed", "{report}");
+        }
+    }
+}
+
+#[test]
+fn refined_generic_payloads_never_share_an_unrestricted_domain() {
+    for fields in [
+        "tag:Opt<Byte>, item:Opt<int>",
+        "item:Opt<int>, tag:Opt<Byte>",
+    ] {
+        let source = r"
+type Byte = int { $ >= 0 and $ < 256 };
+enum Opt<T> = None | Some { value:T };
+enum Holder = H { FIELDS };
+fn get(h:Holder):int ensures result >= 0 {
+ match h { H { item: Some {value:v}, .. } => v _ => 0 }
+}
+fn get_byte(h:Holder):int ensures result >= 0 {
+ match h { H { tag: Some {value:v}, .. } => v _ => 0 }
+}
+fn byte_limit(h:Holder):int ensures result < 255 {
+ match h { H { tag: Some {value:v}, .. } => v _ => 0 }
+}
+"
+        .replace("FIELDS", fields);
+        for solver in ["z3", "cvc5"] {
+            let (report, results) = verdicts(&source, solver);
+            assert_eq!(kind_of(&results, "get"), "fn_contract_failed", "{report}");
+            assert_eq!(
+                kind_of(&results, "get_byte"),
+                "fn_contract_proved",
+                "{report}"
+            );
+            assert_eq!(
+                kind_of(&results, "byte_limit"),
+                "fn_contract_failed",
+                "{report}"
+            );
+            assert!(report.to_string().contains("value: 255"), "{report}");
+        }
+    }
+}
+
+#[test]
+fn expanding_generic_payload_is_a_declaration_error() {
+    let source =
+        "enum Grow<T> = End | Up { tail: Grow<Seq<T>> }; enum Root = R { node: Grow<int> };";
+    let (output, _) = run("elaborate", source, &[]);
+    assert_no_crash(&output);
+    assert!(
+        !output.status.success()
+            && text(&output).contains("non-regular")
+            && text(&output).contains("Grow"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn generic_payload_arity_and_unnamed_refinements_are_diagnosed() {
+    for (arg, message) in [
+        ("int,bool", "expects 1 type argument"),
+        ("int { $ >= 0 }", "named refinement"),
+    ] {
+        let source = format!(
+            "enum Opt<T> = None | Some {{ value:T }}; enum Root = R {{ node: Opt<{arg}> }};"
+        );
+        let (output, _) = run("elaborate", &source, &[]);
+        assert_no_crash(&output);
+        assert!(
+            !output.status.success() && text(&output).contains(message),
+            "{}",
+            text(&output)
+        );
+    }
+}

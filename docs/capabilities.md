@@ -637,6 +637,12 @@ compose the original scheduler selector at an ordinary call site on Z3 and
 reject tie-breaking, affinity, termination and admission mutants. A loop
 without `decreases` is currently checked only for partial correctness.
 
+Enum fields can use generic enums, including `Opt<Chain>` inside `Chain`.
+A refined type argument needs a name, such as `type Byte = int { $ >= 0 and $ < 256 }`.
+That keeps the payload restrictions of `Opt<Byte>` separate from `Opt<int>`.
+The elaborator rejects recursive generic definitions that change the type
+arguments during expansion, such as a `Grow<T>` containing `Grow<Seq<T>>`.
+
 On Z3 and CVC5, [recursive enum contracts](../crates/abide/tests/recursive_types.rs)
 can use records and tuples containing children of the enum, including paths
 through mutually recursive enum types. A value cannot equal a larger tree
