@@ -1387,32 +1387,45 @@ pub(crate) fn find_closest_name<'a>(target: &str, candidates: &'a [String]) -> O
     best.map(|(name, _)| name)
 }
 
-fn contains_structural_child(ty: &Ty, owner: &str) -> bool {
-    match ty {
-        Ty::Named(name) | Ty::Enum(name, _) => name == owner,
-        Ty::Alias(_, base) | Ty::Refinement(base, _) | Ty::Seq(base) | Ty::Map(_, base) => {
-            contains_structural_child(base, owner)
+// Reachability only decides whether this is a structural measure. Every
+// recursive call still has to prove strict descent under the active tags.
+fn contains_structural_child(owner: &str, variants: &VariantFieldsMap) -> bool {
+    let fields = |name: &str| {
+        variants
+            .get(name)
+            .into_iter()
+            .flatten()
+            .flat_map(|(_, fields)| fields)
+            .map(|(_, ty)| ty)
+    };
+    let mut pending: Vec<_> = fields(owner).collect();
+    let mut seen = HashSet::new();
+    while let Some(ty) = pending.pop() {
+        match ty {
+            Ty::Named(name) | Ty::Enum(name, _) => {
+                if name == owner {
+                    return true;
+                }
+                if seen.insert(name) {
+                    pending.extend(fields(name));
+                }
+            }
+            Ty::Alias(_, base) | Ty::Refinement(base, _) | Ty::Seq(base) | Ty::Map(_, base) => {
+                pending.push(base)
+            }
+            Ty::Record(_, fields) => pending.extend(fields.iter().map(|(_, ty)| ty)),
+            Ty::Tuple(elements) => pending.extend(elements),
+            _ => {}
         }
-        Ty::Record(_, fields) => fields
-            .iter()
-            .any(|(_, ty)| contains_structural_child(ty, owner)),
-        Ty::Tuple(elements) => elements
-            .iter()
-            .any(|ty| contains_structural_child(ty, owner)),
-        _ => false,
     }
+    false
 }
 
 fn supports_function_measure(ty: &Ty, variants: &VariantFieldsMap) -> bool {
     match ty {
         Ty::Builtin(BuiltinTy::Int) => true,
         Ty::Alias(_, base) | Ty::Refinement(base, _) => supports_function_measure(base, variants),
-        Ty::Enum(name, _) => variants.get(name).is_some_and(|constructors| {
-            constructors
-                .iter()
-                .flat_map(|(_, fields)| fields)
-                .any(|(_, field)| contains_structural_child(field, name))
-        }),
+        Ty::Enum(name, _) => contains_structural_child(name, variants),
         _ => false,
     }
 }
@@ -2277,6 +2290,33 @@ fn collect_epattern_vars(pat: &EPattern, vars: &mut HashSet<String>) {
 mod tests {
     use super::*;
     use crate::elab::types::{EExpr, EPred, EProp, Literal, Ty};
+
+    #[test]
+    fn structural_measure_must_reach_its_owner_through_nominal_edges() {
+        let owner = Ty::Enum("A".into(), vec!["Next".into()]);
+        let mut variants = VariantFieldsMap::new();
+        for (name, child) in [("A", "B"), ("B", "C"), ("C", "B")] {
+            variants.insert(
+                name.into(),
+                vec![(
+                    "Next".into(),
+                    vec![("child".into(), Ty::Named(child.into()))],
+                )],
+            );
+        }
+        assert!(
+            !supports_function_measure(&owner, &variants),
+            "unrelated B/C cycle"
+        );
+        variants
+            .get_mut("C")
+            .unwrap()
+            .push(("Return".into(), vec![("a".into(), Ty::Named("A".into()))]));
+        assert!(
+            supports_function_measure(&owner, &variants),
+            "proper A child via B and C"
+        );
+    }
 
     #[test]
     fn finite_enum_values_require_every_field_of_one_constructor() {

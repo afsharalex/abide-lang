@@ -673,8 +673,9 @@ query yields no validated witness and the proof fails, the obligation
 remains inconclusive. This route does not switch solvers.
 
 A self-recursive function can use `decreases tree` when a constructor
-contains a child of the same enum type directly or through records, tuples,
-sequence elements or map values. Match the constructor and establish the
+contains a child of the same enum type directly or through another enum,
+records, tuples, sequence elements or map values. Match each enclosing
+constructor and establish the
 bounds or membership of each read along the path. For example, this function
 counts the number of consecutive objects with a given field.
 

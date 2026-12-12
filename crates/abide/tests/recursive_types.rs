@@ -782,6 +782,27 @@ fn wrong_tuple(): Tree ensures result == @End { @Tagged { pair: (255,@End) } }";
 }
 
 #[test]
+fn structural_descent_through_another_enum_requires_a_proper_child() {
+    let source = "enum A = Stop | Next { b:B };
+enum B = Empty | Link { a:A };
+fn height(a:A): int ensures result >= 0 decreases a {
+    match a { Next { b:Link { a:tail } } => 1 + height(tail) _ => 0 }
+}
+fn stuck(a:A): int ensures result >= 0 decreases a {
+    match a { Next { b:child } => stuck(@Next { b:child }) _ => 0 }
+}";
+    for solver in ["z3", "cvc5"] {
+        let (report, results) = verdicts(source, solver);
+        assert_eq!(
+            kind_of(&results, "height"),
+            "fn_contract_proved",
+            "{solver}: {report}"
+        );
+        require_unprovable(&report, "fn_stuck", NO_DESCENT);
+    }
+}
+
+#[test]
 fn structural_descent_through_a_record_requires_a_proper_child() {
     let source = "struct Link { child: Tree }
 enum Tree = End | More { item: Link };
