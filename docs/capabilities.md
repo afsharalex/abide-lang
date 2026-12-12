@@ -251,6 +251,15 @@ combination: unknown remains inconclusive, and unsupported whole symbolic-array
 model extraction does not invent a concrete value. An internal error is never a
 false contract or an impossible scene.
 
+[Short collection checks](../crates/abide/tests/collection_state.rs) cover the
+register machine at depth three and the lossy channel at depth four on both
+solvers. For a single active slot and simple command dispatch, the checker
+can split a quantified safety check by action order, keeping integer inputs
+symbolic. It checks every prefix, including the initial state. This shortcut
+can establish bounded safety only. Counterexamples come from the original
+transition relation. A trace can identify the commands and arguments even
+when an identity or sequence field prevents explicit replay.
+
 With `no stutter`, bounded safety includes terminal and initial prefixes, as
 enforced by [the terminal-prefix regressions](../crates/abide/tests/terminal_prefix.rs).
 Deadlock evidence reports trace depth, checked by [the depth regression](../crates/abide/tests/deadlock_depth.rs).

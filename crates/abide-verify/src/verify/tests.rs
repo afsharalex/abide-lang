@@ -34002,3 +34002,40 @@ fn attaching_a_source_keeps_the_assumptions_of_an_unprovable_result() {
     .with_source(None, Some("spec.ab".into()));
     assert_eq!(result.assumptions(), [scope]);
 }
+
+#[test]
+fn quantified_collection_transition_preserves_duplicate_counts() {
+    let channel = include_str!("../../../abide/tests/fixtures/collection-state/channel.ab");
+    for (source, expected) in [
+        (channel.to_owned(), Some(true)),
+        (
+            channel.replace(
+                "copies(inflight, Seq::head(wire)) + 1",
+                "copies(inflight, Seq::head(wire)) + 2",
+            ),
+            Some(false),
+        ),
+        (channel.replace("l.send(b);", "l.send(b); l.send(b);"), None),
+    ] {
+        let ir = lower_source_file("wire.ab", &source);
+        let vctx = VerifyContext::from_ir(&ir);
+        let verify = ir
+            .verifies
+            .iter()
+            .find(|v| v.name == "counts_match_wire")
+            .unwrap();
+        let spec = bmc_safety_spec(&ir, &vctx, &vctx.defs, verify).unwrap();
+        let bound = spec.system().bound();
+        assert_eq!(bound, 4);
+        let encoding = bmc_transition_encoding(spec.system(), bound).unwrap();
+        assert_eq!(
+            harness::collection_paths::proves(
+                spec.system(),
+                encoding.pool(),
+                &verify.asserts,
+                &short_solver_regression_config()
+            ),
+            expected
+        );
+    }
+}

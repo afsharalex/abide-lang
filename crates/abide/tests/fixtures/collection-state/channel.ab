@@ -1,0 +1,64 @@
+module ByteChannel;
+
+// A sender pushes bytes into a channel that may drop or duplicate the head;
+// a receiver appends what is delivered.
+// Missing keys count as zero for this multiset. Present keys may hold zero.
+fn copies(counts: Map<int, int>, b: int): int =
+  if b in counts { counts[b] } else { 0 };
+
+entity Link {
+  id: identity;
+  wire: Seq<int> = Seq();
+  rx: Seq<int> = Seq();
+  sent: int = 0;
+  // in-flight multiset emulated as a count map
+  inflight: Map<int, int> = Map();
+
+  action send(b: int)
+    when b >= 0 and b <= 255 and #wire < 3 = {
+    wire' = Seq::concat(wire, Seq(b));
+    sent' = sent + 1;
+    inflight' = inflight[b := copies(inflight, b) + 1];
+  }
+  action deliver()
+    when #wire > 0 = {
+    rx' = Seq::concat(rx, Seq(Seq::head(wire)));
+    inflight' = inflight[Seq::head(wire) := copies(inflight, Seq::head(wire)) - 1];
+    wire' = Seq::tail(wire);
+  }
+  action drop()
+    when #wire > 0 = {
+    inflight' = inflight[Seq::head(wire) := copies(inflight, Seq::head(wire)) - 1];
+    wire' = Seq::tail(wire);
+  }
+  action dup()
+    when #wire > 0 and #wire < 3 = {
+    inflight' = inflight[Seq::head(wire) := copies(inflight, Seq::head(wire)) + 1];
+    wire' = Seq::concat(Seq(Seq::head(wire)), wire);
+  }
+}
+
+system Net(links: Store<Link>) {
+  command send(b: int) = { choose l: Link where true { l.send(b); } }
+  command deliver() = { choose l: Link where true { l.deliver(); } }
+  command drop() = { choose l: Link where true { l.drop(); } }
+  command dup() = { choose l: Link where true { l.dup(); } }
+}
+
+verify bytes_only [depth: 4] {
+  assume { store links: Link[1]; let net = Net { links: links }; }
+  assert always all l: Link | #l.wire <= 3;
+  assert always all l: Link | all i: int | i >= 0 and i < #l.rx implies l.rx[i] >= 0 and l.rx[i] <= 255;
+}
+
+// The wire capacity is three. Count each occupied position, including duplicates.
+fn occurrences(w: Seq<int>, b: int): int =
+  (if #w > 0 and w[0] == b { 1 } else { 0 }) +
+  (if #w > 1 and w[1] == b { 1 } else { 0 }) +
+  (if #w > 2 and w[2] == b { 1 } else { 0 });
+
+verify counts_match_wire [depth: 4] {
+  assume { store links: Link[1]; let net = Net { links: links }; }
+  assert always all l: Link | #l.wire <= 3;
+  assert always all l: Link | all b: int | copies(l.inflight, b) == occurrences(l.wire, b);
+}

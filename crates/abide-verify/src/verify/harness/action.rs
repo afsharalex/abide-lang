@@ -74,40 +74,16 @@ pub fn try_encode_action(
         Vec::new(),
         |expr| try_encode_slot_expr(&ctx, expr, step)?.to_bool(),
     )?;
-    let mut conjuncts = Vec::new();
-
-    // Guard: encode the requires clause for this slot at this step
-    let guard = try_encode_slot_expr(&ctx, &action.guard, step)?;
-    let guard_bool = guard.to_bool()?;
-    conjuncts.push(guard_bool.clone());
-
-    // Updates: for each primed assignment, set the field at step+1. The update
-    // only runs when the action's guard holds AND this slot is active (an
-    // inactive slot cannot act — see the active-flag conjuncts below), so guard
-    // div/mod obligations recorded inside the update values by both conditions.
-    // Without the active flag, a div in an inactive slot's update value could be
-    // falsely flagged even though that slot's update is never asserted.
-    let updated_fields: Vec<String> = action.updates.iter().map(|u| u.field.clone()).collect();
-
-    let div_guard = match pool.active_at(&entity.name, slot, step) {
-        Some(SmtValue::Bool(act_curr)) => smt::bool_and(&[&guard_bool, act_curr]),
-        _ => guard_bool,
-    };
-    crate::verify::property::push_harness_div_guard(div_guard);
-    let updates_result = (|| {
-        for update in &action.updates {
-            let (new_val, value_constraints) =
-                try_encode_macro_value_expr(&ctx, &update.value, step)?;
-            conjuncts.extend(value_constraints);
-            if let Some(field_next) = pool.field_at(&entity.name, slot, &update.field, step + 1) {
-                conjuncts.push(smt::smt_eq(&new_val, field_next)?);
-            }
+    let ActionEffects {
+        mut conjuncts,
+        values,
+    } = action_effects(&ctx, action, step)?;
+    for (name, value) in values {
+        if let Some(next) = pool.field_at(&entity.name, slot, &name, step + 1) {
+            conjuncts.push(smt::smt_eq(&value, next)?);
         }
-        Ok::<(), String>(())
-    })();
-    crate::verify::property::pop_harness_div_guard();
-    updates_result?;
-
+    }
+    let updated_fields: Vec<String> = action.updates.iter().map(|u| u.field.clone()).collect();
     // Frame: fields NOT in updates stay the same
     for field in &entity.fields {
         if !updated_fields.contains(&field.name) {
@@ -683,4 +659,51 @@ pub(super) fn wire_apply_refs(
             }
         }
     }
+}
+
+pub(super) struct ActionEffects {
+    pub(super) conjuncts: Vec<Bool>,
+    pub(super) values: Vec<(String, SmtValue)>,
+}
+
+// Both the relational encoding and symbolic prefixes evaluate every right
+// hand side against the same pre-state, before assigning any field.
+pub(super) fn action_effects(
+    ctx: &SlotEncodeCtx<'_>,
+    action: &IRTransition,
+    step: usize,
+) -> Result<ActionEffects, String> {
+    let mut conjuncts = Vec::new();
+    let mut values = Vec::new();
+
+    // Guard: encode the requires clause for this slot at this step
+    let guard = try_encode_slot_expr(ctx, &action.guard, step)?;
+    let guard_bool = guard.to_bool()?;
+    conjuncts.push(guard_bool.clone());
+
+    // Updates: for each primed assignment, set the field at step+1. The update
+    // only runs when the action's guard holds AND this slot is active (an
+    // inactive slot cannot act — see the active-flag conjuncts below), so guard
+    // div/mod obligations recorded inside the update values by both conditions.
+    // Without the active flag, a div in an inactive slot's update value could be
+    // falsely flagged even though that slot's update is never asserted.
+
+    let div_guard = match ctx.pool.active_at(ctx.entity, ctx.slot, step) {
+        Some(SmtValue::Bool(act_curr)) => smt::bool_and(&[&guard_bool, act_curr]),
+        _ => guard_bool,
+    };
+    crate::verify::property::push_harness_div_guard(div_guard);
+    let updates_result = (|| {
+        for update in &action.updates {
+            let (new_val, value_constraints) =
+                try_encode_macro_value_expr(ctx, &update.value, step)?;
+            conjuncts.extend(value_constraints);
+            values.push((update.field.clone(), new_val));
+        }
+        Ok::<(), String>(())
+    })();
+    crate::verify::property::pop_harness_div_guard();
+    updates_result?;
+
+    Ok(ActionEffects { conjuncts, values })
 }

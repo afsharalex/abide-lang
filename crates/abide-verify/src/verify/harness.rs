@@ -21,6 +21,7 @@ use super::encode::unqualify_ctor_name;
 use super::scope::VerifyStoreRange;
 use super::smt::{self, SmtValue};
 mod action;
+pub(super) mod collection_paths;
 mod expr;
 mod fairness;
 mod framing;

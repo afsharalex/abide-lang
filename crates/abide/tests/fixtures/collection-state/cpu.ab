@@ -1,0 +1,44 @@
+module CpuSystem;
+
+// The register machine as state: one Cpu entity, instructions as commands.
+entity Cpu {
+  id: identity;
+  regs: Seq<int> = Seq(0, 0, 0, 0);
+  mem: Map<int, int> = Map();
+  pc: int = 0;
+
+  action load_imm(d: int, v: int)
+    when #regs == 4 and d >= 0 and d < 4 and v >= 0 and v <= 255 = {
+    regs' = regs[d := v];
+    pc' = pc + 1;
+  }
+  action add(d: int, s: int)
+    when #regs == 4 and d >= 0 and d < 4 and s >= 0 and s < 4 = {
+    regs' = regs[d := (regs[d] + regs[s]) % 256];
+    pc' = pc + 1;
+  }
+  action store(a: int, s: int)
+    when #regs == 4 and a >= 0 and a < 8 and s >= 0 and s < 4 = {
+    mem' = mem[a := regs[s]];
+    pc' = pc + 1;
+  }
+  action load(d: int, a: int)
+    when #regs == 4 and d >= 0 and d < 4 and a in mem = {
+    regs' = regs[d := mem[a]];
+    pc' = pc + 1;
+  }
+}
+
+system Machine(cpus: Store<Cpu>) {
+  command load_imm(d: int, v: int) = { choose c: Cpu where true { c.load_imm(d, v); } }
+  command add(d: int, s: int) = { choose c: Cpu where true { c.add(d, s); } }
+  command store(a: int, s: int) = { choose c: Cpu where true { c.store(a, s); } }
+  command load(d: int, a: int) = { choose c: Cpu where true { c.load(d, a); } }
+}
+
+verify registers_are_bytes [depth: 3] {
+  assume { store cpus: Cpu[1]; let m = Machine { cpus: cpus }; }
+  assert always all c: Cpu | #c.regs == 4;
+  assert always all c: Cpu | all r: int | r >= 0 and r < 4 implies c.regs[r] >= 0 and c.regs[r] <= 255;
+  assert always all c: Cpu | all a: int | a in c.mem implies c.mem[a] >= 0 and c.mem[a] <= 255;
+}

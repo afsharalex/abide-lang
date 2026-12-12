@@ -6109,22 +6109,29 @@ fn check_verify_block(
         Ok(prop) => prop,
         Err(msg) => return verify_unprovable(verify_block, format!("encoding error: {msg}"), None),
     };
+    let ctx = BmcResultCtx {
+        ir,
+        vctx,
+        system,
+        verify_block,
+        config,
+        bound,
+        started_at: start,
+    };
+    let predicates = if needs_map_check {
+        &verify_block.asserts[..]
+    } else {
+        safety.step_properties()
+    };
+    let solver = match harness::collection_paths::proves(system, pool, predicates, config) {
+        Some(true) => return bmc_checked(&ctx),
+        // Rebuild the original constraints with model search enabled before
+        // any assertions. No path assumptions participate in extraction.
+        Some(false) => bmc_solver_with_search(config, &encoding, true),
+        None => solver,
+    };
     solver.assert(smt::bool_not(&property_at_all_steps));
-
-    bmc_solver_result(
-        BmcResultCtx {
-            ir,
-            vctx,
-            system,
-            verify_block,
-            config,
-            bound,
-            started_at: start,
-        },
-        &solver,
-        pool,
-        fire_tracking,
-    )
+    bmc_solver_result(ctx, &solver, pool, fire_tracking)
 }
 
 fn bmc_safety_spec<'a>(
@@ -6363,14 +6370,23 @@ fn bmc_solver(
     config: &VerifyConfig,
     encoding: &transition::TransitionSmtEncoding<'_>,
 ) -> AbideSolver {
+    bmc_solver_with_search(config, encoding, false)
+}
+
+fn bmc_solver_with_search(
+    config: &VerifyConfig,
+    encoding: &transition::TransitionSmtEncoding<'_>,
+    search: bool,
+) -> AbideSolver {
     let solver = AbideSolver::new();
-    if encoding
-        .system()
-        .relevant_systems()
-        .iter()
-        .flat_map(|system| &system.actions)
-        .flat_map(|event| &event.params)
-        .any(|param| harness::needs_finite_input_search(&param.ty))
+    if search
+        || encoding
+            .system()
+            .relevant_systems()
+            .iter()
+            .flat_map(|system| &system.actions)
+            .flat_map(|event| &event.params)
+            .any(|param| harness::needs_finite_input_search(&param.ty))
     {
         solver.enable_finite_input_model_search();
     }
@@ -6466,6 +6482,20 @@ struct BmcResultCtx<'a> {
     started_at: Instant,
 }
 
+fn bmc_checked(ctx: &BmcResultCtx<'_>) -> VerificationResult {
+    let elapsed = elapsed_ms(&ctx.started_at);
+    VerificationResult::Checked {
+        name: ctx.verify_block.name.clone(),
+        depth: ctx.bound,
+        method: None,
+        time_ms: elapsed,
+        assumptions: verify_assumptions(ctx.ir, ctx.verify_block),
+        backend_diagnostics: vec![],
+        span: None,
+        file: None,
+    }
+}
+
 fn bmc_solver_result(
     ctx: BmcResultCtx<'_>,
     solver: &AbideSolver,
@@ -6473,19 +6503,7 @@ fn bmc_solver_result(
     fire_tracking: &harness::FireTracking,
 ) -> VerificationResult {
     match solver.check() {
-        SatResult::Unsat => {
-            let elapsed = elapsed_ms(&ctx.started_at);
-            VerificationResult::Checked {
-                name: ctx.verify_block.name.clone(),
-                depth: ctx.bound,
-                method: None,
-                time_ms: elapsed,
-                assumptions: verify_assumptions(ctx.ir, ctx.verify_block),
-                backend_diagnostics: vec![],
-                span: None,
-                file: None,
-            }
-        }
+        SatResult::Unsat => bmc_checked(&ctx),
         SatResult::Sat => bmc_counterexample(ctx, solver, pool, fire_tracking),
         SatResult::Error(error) => backend_failure_result(&ctx.verify_block.name, &error),
         SatResult::Unknown(reason) => bmc_unknown_result(ctx.verify_block, ctx.config, &reason),
