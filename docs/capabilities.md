@@ -779,9 +779,11 @@ property violation, both with and without owning `identity key` fields.
 SMT extraction uses the same `Entity#slot` identity labels as explicit replay,
 including parameters and external-call observations. [Replay mutation controls](../crates/abide-verify/src/verify/tests/witness_replay.rs)
 cover multiple entity types, initial and created identities, and reject changed
-or substituted identities. Unconstrained identity references (`id: identity`)
-and standalone identity command parameters remain outside explicit replay's
-supported fragment. Concrete evidence alone does not imply successful replay;
+or substituted identities. Replay can take an ordinary `id: identity`
+reference from the supplied initial state and checks its value at subsequent
+steps. It cannot enumerate unconstrained references for exploration. Standalone
+identity command parameters remain outside the supported replay fragment.
+Concrete evidence alone does not imply successful replay;
 check the report's `replay.checked` and `replay.error` fields. Older SMT witnesses
 with raw numeric identity labels are not automatically relabeled by replay.
 

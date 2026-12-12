@@ -94,15 +94,9 @@ fn identity_free_counterexamples_retain_initial_and_reachable_state_evidence() {
                 );
                 assert!(bad["evidence"].to_string().contains("flag"), "{bad}");
                 assert!(bad.get("evidence_extraction_error").is_none(), "{bad}");
-                // Owning identities and identity-free states must both replay.
-                // Unconstrained identity references remain outside the fragment.
-                if identity == "id: identity;" {
-                    assert_eq!(bad["replay"]["checked"], false, "{bad}");
-                    assert!(bad["replay"]["error"].is_string(), "{bad}");
-                } else {
-                    assert_eq!(bad["replay"]["checked"], true, "{bad}");
-                    assert_eq!(bad["replay"]["property_violated"], true, "{bad}");
-                }
+                assert_eq!(bad["replay"]["checked"], true, "{bad}");
+                assert_eq!(bad["replay"]["property_violated"], true, "{bad}");
+                assert!(bad["replay"].get("error").is_none(), "{bad}");
                 let states = bad["evidence"]["payload"]["payload"]["payload"]["payload"]
                     ["behavior"]["states"]
                     .as_array()
@@ -111,6 +105,19 @@ fn identity_free_counterexamples_retain_initial_and_reachable_state_evidence() {
                     states[0]["entity_slots"][0]["state"]["fields"]["flag"]["value"],
                     false
                 );
+                // An ordinary identity reference is supplied by the model.
+                // The only command writes flag, so it must preserve that reference.
+                if identity == "id: identity;" {
+                    let reference = &states[0]["entity_slots"][0]["state"]["fields"]["id"];
+                    assert_eq!(reference["kind"], "identity");
+                    assert!(reference["value"].is_string());
+                    for state in states {
+                        assert_eq!(
+                            &state["entity_slots"][0]["state"]["fields"]["id"],
+                            reference
+                        );
+                    }
+                }
                 if property.contains("not s.flag") {
                     assert!(
                         states
