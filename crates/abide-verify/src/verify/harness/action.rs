@@ -80,22 +80,7 @@ pub fn try_encode_action(
     } = action_effects(&ctx, entity, action, step)?;
     for (name, value) in values {
         if let Some(next) = pool.field_at(&entity.name, slot, &name, step + 1) {
-            conjuncts.push(smt::smt_eq(&value, next)?);
-            // Expose the guarded length of a replacement without asking the
-            // solver to rediscover it from concatenated sequence extracts.
-            // This improves Z3 induction. CVC5 does better with native equality.
-            if matches!(&value, SmtValue::SeqUpdate { .. })
-                && crate::verify::solver::active_solver_family() == crate::verify::SolverFamily::Z3
-            {
-                if let Some(IRType::Seq { element }) =
-                    entity.fields.iter().find(|f| f.name == name).map(|f| &f.ty)
-                {
-                    conjuncts.push(smt::smt_eq(
-                        &smt::seq_length(&value, element)?,
-                        &smt::seq_length(next, element)?,
-                    )?);
-                }
-            }
+            conjuncts.push(update_equality(entity, &name, &value, next)?);
         }
     }
     let updated_fields: Vec<String> = action.updates.iter().map(|u| u.field.clone()).collect();
@@ -764,4 +749,104 @@ fn sequence_write(
     // never an enabling condition or a constraint on successful completions.
     call_domains::record(valid, call_domains::SEQUENCE_WRITE.into());
     smt::seq_update(&sequence, &index, &replacement).map(Some)
+}
+
+// A sequence of known length is uniquely determined by its elements. An
+// initializer only selects a useful split, never a premise about its length.
+fn update_equality(
+    entity: &IREntity,
+    name: &str,
+    value: &SmtValue,
+    next: &SmtValue,
+) -> Result<Bool, String> {
+    let native = smt::smt_eq(value, next)?;
+    if crate::verify::solver::active_solver_family() != crate::verify::SolverFamily::Z3 {
+        return Ok(native);
+    }
+    let SmtValue::SeqUpdate {
+        original,
+        index,
+        replacement,
+        ..
+    } = value
+    else {
+        return Ok(native);
+    };
+    let Some(IRField {
+        ty: IRType::Seq { element },
+        default,
+        ..
+    }) = entity.fields.iter().find(|f| f.name == name)
+    else {
+        return Ok(native);
+    };
+    let fallback = || -> Result<Bool, String> {
+        let length = smt::smt_eq(
+            &smt::seq_length(value, element)?,
+            &smt::seq_length(next, element)?,
+        )?;
+        Ok(smt::bool_and(&[&native, &length]))
+    };
+    let Some(IRExpr::SeqLit { elements, .. }) = default else {
+        return fallback();
+    };
+    if **element != IRType::Int || elements.is_empty() || elements.len() > 8 {
+        return fallback();
+    }
+    let n = i64::try_from(elements.len()).map_err(|e| e.to_string())?;
+    let size = smt::int_lit(n);
+    let guard = smt::bool_and(&[
+        &smt::int_eq(smt::seq_length(original, element)?.as_int()?, &size),
+        &smt::int_ge(index, &smt::int_lit(0)),
+        &smt::int_lt(index, &size),
+    ]);
+    let mut parts = vec![smt::int_eq(
+        smt::seq_length(next, element)?.as_int()?,
+        &size,
+    )];
+    for i in 0..n {
+        let pos = smt::int_val(i);
+        let old = smt::seq_index(original, &pos, element)?;
+        let updated = smt::smt_ite(&smt::int_eq(index, pos.as_int()?), replacement, &old);
+        parts.push(smt::smt_eq(
+            &smt::seq_index(next, &pos, element)?,
+            &updated,
+        )?);
+    }
+    Ok(smt::bool_ite(
+        &guard,
+        &smt::bool_and(&parts.iter().collect::<Vec<_>>()),
+        &native,
+    ))
+}
+
+#[cfg(test)]
+#[test]
+fn short_sequence_update_matches_native_at_and_away_from_initial_length() {
+    let ir = crate::verify::tests::lower_source_file(
+        "buffer.ab",
+        include_str!("../../../../abide/tests/fixtures/collection-state/buffer.ab"),
+    );
+    let entity = &ir.entities[0];
+    for n in [1, 2, 3] {
+        let input =
+            smt::seq_literal(&IRType::Int, &(0..n).map(smt::int_val).collect::<Vec<_>>()).unwrap();
+        let next = SmtValue::Dynamic(smt::dynamic_fresh(
+            "next",
+            &smt::seq_sort(&IRType::Int).unwrap(),
+        ));
+        for index in -1..=n {
+            let update = smt::seq_update(&input, &smt::int_val(index), &smt::int_val(99)).unwrap();
+            let native = smt::smt_eq(&update, &next).unwrap();
+            let split = update_equality(entity, "xs", &update, &next).unwrap();
+            let solver = smt::AbideSolver::new();
+            solver.set_timeout(2000);
+            solver.assert(smt::bool_xor(&native, &split));
+            assert_eq!(
+                solver.check(),
+                smt::SatResult::Unsat,
+                "length {n}, index {index}"
+            );
+        }
+    }
 }

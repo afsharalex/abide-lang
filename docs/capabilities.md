@@ -280,6 +280,17 @@ transitions, so a fixed-size buffer need not repeat its size in each
 result only. An out-of-range index is a failed obligation and cannot
 disable the action. Nested update expressions may still need a local bound.
 
+The [register-machine theorem](../crates/abide/tests/fixtures/collection-state/induction.ab)
+uses induction over any number of steps with two CPU slots. For simple
+integer-indexed reads, Z3 can expand an explicitly guarded interval of up
+to eight integers. A short sequence literal also suggests a size at which
+a replacement can be checked by comparing length and each position.
+The encoding tests the actual length and index first and uses ordinary
+sequence equality outside that case. Neither optimization restricts
+the lengths a sequence can reach or the keys a map can contain.
+[Induction controls](../crates/abide-verify/src/verify/tests/proof_scopes.rs)
+include invalid writes at both register endpoints and memory address 1,000,000.
+
 With `no stutter`, bounded safety includes terminal and initial prefixes, as
 enforced by [the terminal-prefix regressions](../crates/abide/tests/terminal_prefix.rs).
 Deadlock evidence reports trace depth, checked by [the depth regression](../crates/abide/tests/deadlock_depth.rs).

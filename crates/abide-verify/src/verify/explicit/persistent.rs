@@ -101,7 +101,7 @@ fn field_test(expr: &IRExpr, var: &str) -> bool {
 
 /// Return exactly the finite interval admitted by the implication's guard.
 /// Larger or unbounded intervals stay on the symbolic route.
-pub(super) fn guarded_integer_forall<'a>(
+pub(in crate::verify) fn guarded_integer_forall<'a>(
     var: &str,
     body: &'a IRExpr,
 ) -> Option<(std::ops::RangeInclusive<i64>, &'a IRExpr)> {

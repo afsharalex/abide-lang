@@ -235,3 +235,53 @@ fn explicit_capacities_preserve_bounded_positive_and_negative_twins() {
         }
     }
 }
+
+#[test]
+fn cpu_inductive_step_preserves_quantified_fields_at_two_slots() {
+    let cpu = include_str!("../../../../abide/tests/fixtures/collection-state/cpu.ab");
+    let theorem = include_str!("../../../../abide/tests/fixtures/collection-state/induction.ab");
+    let config = short_solver_regression_config();
+    for source in [cpu.replace("when #regs == 4 and ", "when "), cpu.to_owned()] {
+        let ir = lower_source_file("machine.ab", &format!("{source}\n{theorem}"));
+        let vctx = VerifyContext::from_ir(&ir);
+        let result =
+            theorem::check_theorem_block(&ir, &vctx, &vctx.defs, &ir.theorems[0], &config, None);
+        assert!(
+            matches!(&result,VerificationResult::Proved{method,..} if method=="1-induction (finite entity scope: Cpu=2)"),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn cpu_induction_rejects_bad_endpoints_and_distant_map_keys() {
+    let cpu = include_str!("../../../../abide/tests/fixtures/collection-state/cpu.ab")
+        .replace("when #regs == 4 and ", "when ");
+    let theorem = include_str!("../../../../abide/tests/fixtures/collection-state/induction.ab");
+    let bad_register = |i| {
+        cpu.replace(
+            "d >= 0 and d < 4 and v >= 0 and v <= 255",
+            &format!("d == {i} and v >= 0 and v <= 256"),
+        )
+    };
+    for source in [
+        bad_register(0),
+        bad_register(3),
+        cpu.replace("mem[a := regs[s]]", "mem[1000000 := 256]"),
+    ] {
+        let ir = lower_source_file("machine.ab", &format!("{source}\n{theorem}"));
+        let vctx = VerifyContext::from_ir(&ir);
+        let result = theorem::check_theorem_block(
+            &ir,
+            &vctx,
+            &vctx.defs,
+            &ir.theorems[0],
+            &short_solver_regression_config(),
+            None,
+        );
+        assert!(
+            matches!(&result,VerificationResult::Unprovable{hint,..} if hint.contains("inductive step found a counterexample to induction")),
+            "{result:?}"
+        );
+    }
+}

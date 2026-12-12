@@ -1,0 +1,5 @@
+theorem machine_bytes_inductive for Machine {
+  show always all c: Cpu | #c.regs == 4
+    and (all r: int | r >= 0 and r < 4 implies c.regs[r] >= 0 and c.regs[r] <= 255)
+    and (all a: int | a in c.mem implies c.mem[a] >= 0 and c.mem[a] <= 255);
+}

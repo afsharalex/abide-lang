@@ -698,6 +698,30 @@ pub(super) fn encode_prop_value_with_ctx(
     Ok((value, Vec::new()))
 }
 
+// Only expand simple sequence predicates. In particular, leave unbounded
+// map keys, nested quantifiers, choices and calls on the native route.
+fn short_index_predicate(body: &IRExpr, var: &str) -> bool {
+    fn visit(expr: &IRExpr, var: &str, indexed: &mut bool) -> bool {
+        match expr {
+            IRExpr::Lit { .. } | IRExpr::Var { .. } => true,
+            IRExpr::Field { expr, .. } => visit(expr, var, indexed),
+            IRExpr::Index { map, key, .. }
+                if matches!(expr_type(map), Some(IRType::Seq { .. }))
+                    && matches!(key.as_ref(),IRExpr::Var{name,..} if name==var) =>
+            {
+                *indexed = true;
+                visit(map, var, indexed)
+            }
+            IRExpr::BinOp { left, right, .. } => {
+                visit(left, var, indexed) && visit(right, var, indexed)
+            }
+            _ => false,
+        }
+    }
+    let mut indexed = false;
+    visit(body, var, &mut indexed) && indexed
+}
+
 fn encode_prop_quantifier_expr(
     pool: &SlotPool,
     vctx: &VerifyContext,
@@ -710,6 +734,27 @@ fn encode_prop_quantifier_expr(
         return Ok(None);
     };
 
+    if parts.kind == PropertyQuantifierKind::Forall
+        && *parts.domain == IRType::Int
+        && super::active_solver_family() == super::SolverFamily::Z3
+    {
+        if let Some((range, body)) = super::explicit::guarded_integer_forall(parts.var, parts.body)
+        {
+            // The interval is extracted from the complete implication guard.
+            // Eight limits expansion cost, never the quantified domain.
+            if !range.is_empty()
+                && range.clone().count() <= 8
+                && short_index_predicate(body, parts.var)
+            {
+                let mut clauses = Vec::new();
+                for i in range {
+                    let inner = ctx.with_local(parts.var, smt::int_val(i));
+                    clauses.push(encode_prop_expr(pool, vctx, defs, &inner, body, step)?);
+                }
+                return Ok(Some(smt::bool_and(&clauses.iter().collect::<Vec<_>>())));
+            }
+        }
+    }
     let encoded = match parts.domain {
         IRType::Entity { name } => {
             encode_entity_quantifier_expr(pool, vctx, defs, ctx, parts, name, step)?

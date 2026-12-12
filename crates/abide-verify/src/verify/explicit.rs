@@ -6,6 +6,7 @@ pub mod process;
 
 mod collection_forall;
 mod persistent;
+pub(super) use persistent::guarded_integer_forall;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -7119,7 +7120,7 @@ fn supports_state_expr(
             domain: IRType::Int,
             body,
             ..
-        } if persistent::guarded_integer_forall(var, body).is_some()
+        } if guarded_integer_forall(var, body).is_some()
             || collection_forall::domain(var, body).is_some() =>
         {
             let mut values = value_locals.clone();
@@ -8419,7 +8420,7 @@ fn quantifier_bindings_for_body<'a>(
     String,
 > {
     if matches!(mode, QuantifierMode::Forall) && matches!(domain, IRType::Int) {
-        if let Some((range, consequent)) = persistent::guarded_integer_forall(var, body) {
+        if let Some((range, consequent)) = guarded_integer_forall(var, body) {
             let mut slots = ctx.slot_locals.clone();
             slots.remove(var);
             let bindings = range

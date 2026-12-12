@@ -38,6 +38,18 @@ fn check(source: &str, target: &str, solver: &str, kind: &str, depth: u64) {
         .find(|r| r["name"] == target)
         .unwrap_or_else(|| panic!("{report}"));
     assert_eq!(row["kind"], kind, "{solver}: {row}");
+    if kind == "proved" && target == "machine_bytes_inductive" {
+        assert_eq!(row["method"], "1-induction (finite entity scope: Cpu=2)");
+        assert!(row["assumptions"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!({"kind":"finite_entity_scope","entity":"Cpu","slots":2})));
+        assert!(output.status.success());
+        assert!(
+            row["time_ms"].as_u64().unwrap() < 5_000,
+            "insufficient margin inside the 15-second worker deadline: {row}"
+        );
+    }
     if kind == "checked" {
         assert_eq!(row["depth"], depth, "{row}");
         assert!(output.status.success(), "{output:?}");
@@ -67,44 +79,48 @@ fn check(source: &str, target: &str, solver: &str, kind: &str, depth: u64) {
             "{row}"
         );
     } else if kind == "counterexample" {
-        let behavior = &row["evidence"]["payload"]["payload"]["payload"]["payload"]["behavior"];
-        assert_eq!(row["replay"]["checked"], true, "{solver} {target} {row}");
-        assert_eq!(
-            row["replay"]["property_violated"], true,
-            "{solver} {target} {row}"
-        );
-        for state in behavior["states"].as_array().unwrap() {
-            let fields = &state["entity_slots"][0]["state"]["fields"];
-            for field in if target == "registers_are_bytes" {
-                &["regs"][..]
-            } else {
-                &["wire", "rx"][..]
-            } {
-                assert_eq!(fields[field]["kind"], "seq", "{fields}");
-            }
-        }
-        let steps = behavior["transitions"]
-            .as_array()
-            .unwrap_or_else(|| panic!("{row}"));
-        let expected: &[&str] = if source.contains("mem[a := 256]") {
-            &["store"]
-        } else if target == "registers_are_bytes" {
-            &["load_imm"]
-        } else if target == "bytes_only" {
-            &["send", "deliver"]
+        assert_counterexample(row, solver, target, source);
+    }
+}
+
+fn assert_counterexample(row: &Value, solver: &str, target: &str, source: &str) {
+    let behavior = &row["evidence"]["payload"]["payload"]["payload"]["payload"]["behavior"];
+    assert_eq!(row["replay"]["checked"], true, "{solver} {target} {row}");
+    assert_eq!(
+        row["replay"]["property_violated"], true,
+        "{solver} {target} {row}"
+    );
+    for state in behavior["states"].as_array().unwrap() {
+        let fields = &state["entity_slots"][0]["state"]["fields"];
+        for field in if target == "registers_are_bytes" {
+            &["regs"][..]
         } else {
-            &["send", "dup"]
-        };
-        assert_eq!(steps.len(), expected.len(), "{row}");
-        for (step, command) in steps.iter().zip(expected) {
-            assert_eq!(step["atomic_steps"][0]["command"], *command, "{row}");
+            &["wire", "rx"][..]
+        } {
+            assert_eq!(fields[field]["kind"], "seq", "{fields}");
         }
-        if expected == ["load_imm"] {
-            assert_eq!(
-                steps[0]["atomic_steps"][0]["params"][1]["value"]["value"], 256,
-                "{row}"
-            );
-        }
+    }
+    let steps = behavior["transitions"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{row}"));
+    let expected: &[&str] = if source.contains("mem[a := 256]") {
+        &["store"]
+    } else if target == "registers_are_bytes" {
+        &["load_imm"]
+    } else if target == "bytes_only" {
+        &["send", "deliver"]
+    } else {
+        &["send", "dup"]
+    };
+    assert_eq!(steps.len(), expected.len(), "{row}");
+    for (step, command) in steps.iter().zip(expected) {
+        assert_eq!(step["atomic_steps"][0]["command"], *command, "{row}");
+    }
+    if expected == ["load_imm"] {
+        assert_eq!(
+            steps[0]["atomic_steps"][0]["params"][1]["value"]["value"], 256,
+            "{row}"
+        );
     }
 }
 
@@ -176,4 +192,14 @@ fn action_write_domains_cover_theorems_and_scene_prefixes() {
         check(&bad, "write_works", solver, "verification_error", 0);
         check(&bad, "length_kept", solver, "unprovable", 0);
     }
+}
+
+#[test]
+fn cpu_two_slot_induction_without_length_guards() {
+    let cpu = CPU.replace("when #regs == 4 and ", "when ");
+    let source = format!(
+        "{cpu}\n{}",
+        include_str!("fixtures/collection-state/induction.ab")
+    );
+    check(&source, "machine_bytes_inductive", "z3", "proved", 0);
 }
