@@ -3,7 +3,8 @@
 //! Resolves `TyUnresolved` references to actual types from the environment.
 //! Resolves constructor names (e.g., `EVar "Pending"` → constructor of `OrderStatus`).
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 
 use super::env::Env;
 use super::error::{ElabError, ErrorKind};
@@ -32,12 +33,16 @@ use validate::{
     validate_set_comprehension_sources, validate_unresolved_types,
 };
 
-/// Immutable context for expression resolution, cloned once from Env.
+/// Namespace snapshot for expression resolution, cloned once from Env.
 pub(super) struct Ctx {
     observation_instances: HashMap<String, String>,
     unresolved_scope: Option<String>,
     types: HashMap<String, Ty>,
     functions: HashMap<String, Ty>,
+    // A zero-argument fn, unlike a proposition, requires explicit application.
+    // Both appear in functions with just their result sort.
+    nullary_fns: HashSet<String>,
+    missing_calls: RefCell<Vec<ElabError>>,
     constants: HashMap<String, Ty>,
     system_state: HashMap<String, HashMap<String, Ty>>,
     command_returns: HashMap<(String, String), Ty>,
@@ -58,6 +63,41 @@ pub(super) struct Ctx {
 }
 
 impl Ctx {
+    fn report_missing_calls(&self, errors: &mut Vec<ElabError>, file: Option<&str>) {
+        for mut error in self.missing_calls.take() {
+            error.file = file.map(str::to_owned);
+            errors.push(error);
+        }
+    }
+
+    fn check_bare_name(&self, name: &str, canonical: &str, span: Option<crate::span::Span>) {
+        if !self.nullary_fns.contains(canonical)
+            || self.constants.contains_key(canonical)
+            || self.observation_instances.contains_key(name)
+        {
+            return;
+        }
+        // Query inference and expected-type resolution can visit one use more
+        // than once. Deduplicate only within its enclosing declaration.
+        let mut errors = self.missing_calls.borrow_mut();
+        if errors
+            .iter()
+            .any(|error| error.span == span && error.context == name)
+        {
+            return;
+        }
+        let mut error = ElabError::new(
+            ErrorKind::UndefinedRef,
+            format!("no value named `{name}` in scope. Use `{name}()` to call the function"),
+            name,
+        )
+        .with_help(
+            "Zero-argument functions need parentheses even when the call has no preconditions.",
+        );
+        error.span = span;
+        errors.push(error);
+    }
+
     fn set_observation_instances(&mut self, instances: &[ELetBinding]) {
         self.observation_instances = instances
             .iter()
@@ -88,6 +128,8 @@ impl Ctx {
             }
         }
         let mut ctx = Self {
+            nullary_fns: HashSet::new(),
+            missing_calls: RefCell::default(),
             constants: HashMap::new(),
             system_state: HashMap::new(),
             command_returns: HashMap::new(),
@@ -175,6 +217,13 @@ impl Ctx {
                 .collect();
             ctx.constants = inferred;
         }
+        // Only diagnose after the speculative constant inference passes.
+        ctx.nullary_fns.extend(
+            env.fns
+                .iter()
+                .filter(|(_, f)| f.params.is_empty())
+                .map(|(name, _)| name.clone()),
+        );
         for (owner, commands) in env
             .systems
             .values()
@@ -203,6 +252,9 @@ impl Ctx {
                     store.name.clone(),
                     ctx.resolve_ty(&Ty::Store(store.entity_type.clone())),
                 );
+            }
+            for derived in &system.derived_fields {
+                state.insert(derived.name.clone(), ctx.resolve_ty(&derived.ty));
             }
             ctx.system_state.insert(system.name.clone(), state);
         }
@@ -1886,6 +1938,7 @@ fn resolve_type_refinement_predicates(env: &mut Env) {
             resolve(&ctx, ty);
         }
     }
+    ctx.report_missing_calls(&mut env.errors, None);
 }
 
 fn resolve_ty(
@@ -1981,8 +2034,8 @@ fn resolve_entities(env: &mut Env, ctx: &Ctx) {
     let contexts = modules::declaration_contexts(env);
     let origins = env.origins.clone();
     for (local, entity) in &mut env.entities {
-        let ctx = origins
-            .get(&(super::env::DeclKind::Entity, local.clone()))
+        let origin = origins.get(&(super::env::DeclKind::Entity, local.clone()));
+        let ctx = origin
             .and_then(|key| key.rsplit_once("::"))
             .and_then(|(module, _)| contexts.get(module))
             .unwrap_or(ctx);
@@ -2012,11 +2065,14 @@ fn resolve_entities(env: &mut Env, ctx: &Ctx) {
                 }
             }
         }
-        let entity_bound: HashMap<String, Ty> = entity
+        let mut entity_bound: HashMap<String, Ty> = entity
             .fields
             .iter()
             .map(|field| (field.name.clone(), field.ty.clone()))
             .collect();
+        for derived in &entity.derived_fields {
+            entity_bound.insert(derived.name.clone(), ctx.resolve_ty(&derived.ty));
+        }
         for derived in &mut entity.derived_fields {
             derived.body = resolve_expr(ctx, &entity_bound, &derived.body);
             derived.ty = ctx.resolve_ty(&derived.ty);
@@ -2055,6 +2111,12 @@ fn resolve_entities(env: &mut Env, ctx: &Ctx) {
                 .map(|e| resolve_expr(ctx, &action_bound, e))
                 .collect();
         }
+        ctx.report_missing_calls(
+            &mut env.errors,
+            env.decls
+                .get(origin.unwrap_or(local))
+                .and_then(|d| d.file.as_deref()),
+        );
     }
 }
 
@@ -2064,8 +2126,8 @@ fn resolve_systems(env: &mut Env, ctx: &Ctx) {
     let contexts = modules::declaration_contexts(env);
     let origins = env.origins.clone();
     for (local, system) in &mut env.systems {
-        let ctx = origins
-            .get(&(super::env::DeclKind::System, local.clone()))
+        let origin = origins.get(&(super::env::DeclKind::System, local.clone()));
+        let ctx = origin
             .and_then(|key| key.rsplit_once("::"))
             .and_then(|(module, _)| contexts.get(module))
             .unwrap_or(ctx);
@@ -2198,6 +2260,12 @@ fn resolve_systems(env: &mut Env, ctx: &Ctx) {
             pred.params = resolved_params;
             pred.body = resolve_expr(ctx, &pred_bound, &pred.body);
         }
+        ctx.report_missing_calls(
+            &mut env.errors,
+            env.decls
+                .get(origin.unwrap_or(local))
+                .and_then(|d| d.file.as_deref()),
+        );
     }
 }
 
@@ -2253,8 +2321,8 @@ fn resolve_interfaces(env: &mut Env, ctx: &Ctx) {
     let contexts = modules::declaration_contexts(env);
     let origins = env.origins.clone();
     for (local, interface) in &mut env.interfaces {
-        let ctx = origins
-            .get(&(super::env::DeclKind::Interface, local.clone()))
+        let origin = origins.get(&(super::env::DeclKind::Interface, local.clone()));
+        let ctx = origin
             .and_then(|key| key.rsplit_once("::"))
             .and_then(|(module, _)| contexts.get(module))
             .unwrap_or(ctx);
@@ -2275,6 +2343,12 @@ fn resolve_interfaces(env: &mut Env, ctx: &Ctx) {
                 *ty = ctx.resolve_ty(ty);
             }
         }
+        ctx.report_missing_calls(
+            &mut env.errors,
+            env.decls
+                .get(origin.unwrap_or(local))
+                .and_then(|d| d.file.as_deref()),
+        );
     }
 }
 
@@ -2282,8 +2356,8 @@ fn resolve_externs(env: &mut Env, ctx: &Ctx) {
     let contexts = modules::declaration_contexts(env);
     let origins = env.origins.clone();
     for (local, ext) in &mut env.externs {
-        let ctx = origins
-            .get(&(super::env::DeclKind::Extern, local.clone()))
+        let origin = origins.get(&(super::env::DeclKind::Extern, local.clone()));
+        let ctx = origin
             .and_then(|key| key.rsplit_once("::"))
             .and_then(|(module, _)| contexts.get(module))
             .unwrap_or(ctx);
@@ -2335,6 +2409,12 @@ fn resolve_externs(env: &mut Env, ctx: &Ctx) {
                 *expr = resolve_expr(ctx, &HashMap::new(), expr);
             }
         }
+        ctx.report_missing_calls(
+            &mut env.errors,
+            env.decls
+                .get(origin.unwrap_or(local))
+                .and_then(|d| d.file.as_deref()),
+        );
     }
 }
 
@@ -2514,6 +2594,7 @@ fn resolve_verifies(env: &mut Env, ctx: &mut Ctx) {
             .iter()
             .map(|e| resolve_expr(ctx, &bound, e))
             .collect();
+        ctx.report_missing_calls(&mut env.errors, verify.file.as_deref());
     }
 }
 
@@ -2566,6 +2647,7 @@ fn resolve_scenes(env: &mut Env, ctx: &mut Ctx) {
             .map(|e| resolve_expr(ctx, &scene_bound, e))
             .collect();
         ctx.observation_instances.clear();
+        ctx.report_missing_calls(&mut env.errors, scene.file.as_deref());
     }
 }
 
@@ -2575,13 +2657,13 @@ fn theorem_expr_bound(env: &Env, ctx: &Ctx, targets: &[String]) -> HashMap<Strin
         let Some(system) = env.lookup_system(target) else {
             continue;
         };
-        for store in &system.store_params {
-            let entity = ctx
-                .entity_canonical
-                .get(store.entity_type.as_str())
-                .cloned()
-                .unwrap_or_else(|| store.entity_type.clone());
-            bound.insert(store.name.clone(), Ty::Store(entity));
+        if let Some(state) = ctx.system_state.get(&system.name) {
+            for (name, ty) in state {
+                bound
+                    .entry(name.clone())
+                    .and_modify(|t| *t = Ty::Error)
+                    .or_insert_with(|| ty.clone());
+            }
         }
     }
     bound
@@ -2604,6 +2686,7 @@ fn resolve_theorems(env: &mut Env, ctx: &Ctx) {
             .iter()
             .map(|e| resolve_expr(ctx, &bound, e))
             .collect();
+        ctx.report_missing_calls(&mut env.errors, theorem.file.as_deref());
     }
 }
 
@@ -2614,6 +2697,7 @@ fn resolve_lemmas(env: &mut Env, ctx: &Ctx) {
             .iter()
             .map(|e| resolve_expr(ctx, &HashMap::new(), e))
             .collect();
+        ctx.report_missing_calls(&mut env.errors, lemma.file.as_deref());
     }
 }
 
@@ -2790,6 +2874,7 @@ fn resolve_event_path(
 fn resolve_axioms(env: &mut Env, ctx: &Ctx) {
     for axiom in &mut env.axioms {
         axiom.body = resolve_expr(ctx, &HashMap::new(), &axiom.body);
+        ctx.report_missing_calls(&mut env.errors, axiom.file.as_deref());
     }
 }
 
@@ -2921,6 +3006,47 @@ mod tests {
         env.build_working_namespace();
         resolve(&mut env);
         env
+    }
+
+    #[test]
+    fn nullary_bare_value_error_points_at_the_unbound_use_only() {
+        for body in [
+            "system S { n: int = 0; command tick() = { n' = fit; } }",
+            "fn bad(x: int): int { x + fit }",
+            "system S { n: int = 0; } verify bad { assume { let s = S {}; } assert always n == fit; }",
+        ] {
+            let src = format!("fn fit(): int requires false {{ 42 }} fn ok(fit: int): int {{ fit + fit() }} {body}");
+            let env = elaborate_src(&src);
+            assert_eq!(env.errors.len(), 1, "{src}: {:?}", env.errors);
+            let error = &env.errors[0];
+            assert_eq!(error.kind, ErrorKind::UndefinedRef);
+            let span = error.span.unwrap();
+            assert_eq!(span.start, src.rfind("fit").unwrap());
+            assert_eq!(span.end - span.start, 3);
+            assert!(error.message.contains("fit()"), "{error:?}");
+        }
+    }
+
+    #[test]
+    fn nullary_diagnostic_preserves_value_and_function_bindings() {
+        let env = elaborate_src(
+            "fn fit(): int requires false { 42 }
+             const limit = 7;
+             prop ready = true;
+             fn inc(x: int): int { x + 1 }
+             fn ok(fit: int): int { fit + limit }
+             system S { fit: int = 0; command tick() when ready = { fit' = fit + limit; } }
+             verify v { assume { let s = S {}; } assert always fit >= 0; }",
+        );
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        let ctx = Ctx::from_env(&env);
+        let function = resolve_expr(
+            &ctx,
+            &HashMap::new(),
+            &EExpr::Var(Ty::Error, "inc".into(), None),
+        );
+        assert!(matches!(function.ty(), Ty::Fn(..)), "{function:?}");
+        assert!(ctx.missing_calls.borrow().is_empty());
     }
 
     #[test]

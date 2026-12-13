@@ -237,6 +237,13 @@ pub(super) fn resolve_functions(env: &mut Env, root_ctx: &Ctx) {
             _ => root_ctx,
         };
         pending.extend(declaration.resolve(ctx));
+        let file = match &declaration {
+            Declaration::Function(f) => f.file.as_deref(),
+            Declaration::Constant(_) => env.decls.get(&name).and_then(|d| d.file.as_deref()),
+            Declaration::Predicate(p, _) => p.file.as_deref(),
+            Declaration::Property(p, _) => p.file.as_deref(),
+        };
+        ctx.report_missing_calls(&mut env.errors, file);
         match declaration {
             Declaration::Function(f) => {
                 env.fns.insert(name, f);

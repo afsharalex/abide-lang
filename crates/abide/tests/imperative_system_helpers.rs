@@ -131,6 +131,101 @@ verify collision [depth: 1] {{
 }
 
 #[test]
+fn nullary_name_without_a_binding_is_a_source_error_before_execution() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bare.ab");
+    for requires in [false, true] {
+        std::fs::write(&path, nullary_source("", requires, "fit")).unwrap();
+        for (cmd, args) in [
+            ("emit-ir", &[][..]),
+            ("run", &["--system", "Counter", "--steps", "1"][..]),
+            (
+                "verify",
+                &["--solver", "z3", "--bounded-only", "--timeout", "15"][..],
+            ),
+            (
+                "verify",
+                &["--solver", "cvc5", "--bounded-only", "--timeout", "15"][..],
+            ),
+        ] {
+            let mut cli = Command::new(env!("CARGO_BIN_EXE_abide"));
+            cli.arg(cmd).arg(&path).args(args);
+            let reports = tempfile::tempdir().unwrap();
+            if cmd == "verify" {
+                cli.args(["--report", "json"]).arg(reports.path());
+            }
+            let output = cli.output().unwrap();
+            let err = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !output.status.success(),
+                "{cmd} accepted a bare function name"
+            );
+            assert!(
+                err.contains("fit()") && err.contains("serial' = fit;"),
+                "{cmd}: {err}"
+            );
+            assert!(
+                !err.contains("slot variable") && !err.contains("UNPROVABLE"),
+                "{err}"
+            );
+            if cmd == "verify" {
+                let report: Value = serde_json::from_slice(
+                    &std::fs::read(reports.path().join("bare.report.json")).unwrap(),
+                )
+                .unwrap();
+                assert_eq!(report["results"], serde_json::json!([]), "{report}");
+                let diagnostics = report["diagnostics"].as_array().unwrap();
+                assert_eq!(diagnostics.len(), 1, "{report}");
+                assert_eq!(diagnostics[0]["code"], "abide::E002");
+                assert!(diagnostics[0]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("fit()"));
+            }
+        }
+    }
+}
+
+#[test]
+fn nullary_diagnostic_suggests_the_import_alias_and_respects_local_shadowing() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("library.ab"),
+        "module Library; fn answer(): int = 5;",
+    )
+    .unwrap();
+    let path = dir.path().join("main.ab");
+    let emit = |body: &str| {
+        std::fs::write(
+            &path,
+            format!(
+                r#"module Application;
+include "library.ab";
+use Library::answer as fit;
+fn read(x: int): int {{ {body} }}"#
+            ),
+        )
+        .unwrap();
+        Command::new(env!("CARGO_BIN_EXE_abide"))
+            .arg("emit-ir")
+            .arg(&path)
+            .output()
+            .unwrap()
+    };
+    let bare = emit("fit");
+    let err = String::from_utf8_lossy(&bare.stderr);
+    assert!(!bare.status.success() && err.contains("fit()"), "{err}");
+    for body in ["fit()", "let fit = x in fit", "var fit: int = x; fit"] {
+        let output = emit(body);
+        assert!(
+            output.status.success(),
+            "{body}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
 fn nullary_call_checks_domain_even_with_a_same_named_field() {
     for solver in ["z3", "cvc5"] {
         for field in ["fit: int = 5;", "fit: bool = true;", "derived fit = 5;", ""] {

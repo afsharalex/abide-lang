@@ -891,7 +891,9 @@ An explicit [zero-argument function call](../crates/abide/tests/imperative_syste
 such as `fit()` invokes the function and checks its preconditions, even when
 a field or parameter is also named `fit`. The bare name reads the bound value.
 For example, if the field is 5 and the function returns 42, `fit() + fit`
-evaluates to 47 when the call is allowed.
+evaluates to 47 when the call is allowed. If only the zero-argument
+function is in scope, writing `fit` produces a source error suggesting
+`fit()`. The compiler never inserts the call implicitly.
 
 Commands can read a system's `derived` field by name. For example, with
 `derived next = serial + 1;`, the update `serial' = next;` computes the

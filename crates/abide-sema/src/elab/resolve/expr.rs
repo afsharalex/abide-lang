@@ -552,6 +552,7 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
                 EExpr::Var(bound_ty.clone(), name.clone(), *sp)
             } else {
                 let mut resolved_name = ctx.canonical_name(name).to_owned();
+                ctx.check_bare_name(name, &resolved_name, *sp);
                 let resolved_ty = resolve_var_type(ctx, &resolved_name);
                 // An unresolved foreign name must not be rebound by later passes
                 // to an unrelated declaration in the importing module.
