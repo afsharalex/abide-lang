@@ -164,6 +164,7 @@ pub(super) fn check_system(env: &Env, system: &ESystem) -> Vec<ElabError> {
 
     // validate struct constructor defaults on system fields.
     for field in &system.fields {
+        super::bitvectors::check_default(field, &mut errors);
         if let Some(super::super::types::EFieldDefault::Value(EExpr::StructCtor(
             _,
             struct_name,

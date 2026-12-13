@@ -265,6 +265,8 @@ pub struct TypeRef {
 /// (or a named binder) for the underlying value.
 #[derive(Debug, Clone)]
 pub enum TypeRefKind {
+    /// A positive literal width. General value arguments are separate.
+    BitVector(u16),
     /// `A -> B` (right-associative function type)
     Fn(Box<TypeRef>, Box<TypeRef>),
     /// `Name`

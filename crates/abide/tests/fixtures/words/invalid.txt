@@ -1,0 +1,18 @@
+fn f(x: bv<4>, y: bv<8>): bool { Seq(x) == Seq(y) }
+fn f(x: bv<4>, y: bv<8>): bool { (if true { x } else { y }) == x }
+fn f(x: bv<4>): bool { x and x }
+fn f(x: bv<4>): bool { not x }
+fn f(x: bv<4>): bool { if x { true } else { false } }
+fn a(x: bv<8>): int { unsigned(x) } fn b(x: bv<4>): int ensures a(x) >= 0 { 0 }
+system S { x: bv<4> = 15 + 1; }
+fn f(x: bv<4>): bool { x == 16 }
+fn f(x: bv<4>): bool { bit_and(x,16) == 0 }
+fn f(x: bv<4>): bool { shl(x,5) == 0 }
+fn f(x: bv<4>, y: bv<8>): bool { x + y == x }
+fn f(x: bv<4>, y: bv<8>): bool { x == y }
+fn f(x: bv<4>, z: int): bool { x < z }
+fn f(x: bv<4>, y: bv<8>): bool { Seq(x, y)[1] == x }
+fn f(x: bv<4>, y: bv<8>): bool { Map(0,x,1,y)[1] == x }
+fn f(x: bv<4>, y: bv<8>): bool { Map(x,1,y,2)[x] == 1 }
+fn f(x: bv<4>, y: bv<8>): bool { Seq::concat(Seq(x),Seq(y))[1] == x }
+fn f(x: bv<4>, y: bv<8>): bool { Map(x,1)[y] == 1 }

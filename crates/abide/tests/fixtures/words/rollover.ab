@@ -1,0 +1,17 @@
+type Word = bv<4>;
+fn increment(x: Word): Word
+  ensures (result == 0) == (x == 15)
+{ x + 1 }
+system Counter {
+  serial: Word = 15;
+  command tick() = { serial' = serial + 1; }
+}
+verify never_wraps [depth: 2] {
+  assume { let c = Counter {}; }
+  assert always serial != 0;
+}
+scene wraps {
+  given { let c = Counter {}; }
+  when { c.tick(); }
+  then { assert serial == 0; }
+}

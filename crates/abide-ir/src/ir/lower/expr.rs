@@ -48,15 +48,24 @@ pub(super) fn lower_expr(e: &E::EExpr, ctx: &LowerCtx<'_>) -> IRExpr {
             span: *sp,
         },
         E::EExpr::BinOp(ty, op, a, b, sp) => lower_binop_expr(ty, *op, a, b, *sp, ctx),
-        E::EExpr::UnOp(ty, op, expr, sp) => IRExpr::UnOp {
-            op: format!("{:?}", lower_unop(*op)),
-            operand: Box::new(lower_expr(expr, ctx)),
-            ty: lower_ty(ty, ctx),
-            span: *sp,
-        },
+        E::EExpr::UnOp(ty, op, expr, sp) => {
+            let value = IRExpr::UnOp {
+                op: format!("{:?}", lower_unop(*op)),
+                operand: Box::new(lower_expr(expr, ctx)),
+                ty: lower_ty(ty, ctx),
+                span: *sp,
+            };
+            match (op, ty.word_width()) {
+                (E::UnOp::Neg, Some(width)) => super::bitvectors::reduce(value, width, *sp),
+                _ => value,
+            }
+        }
         E::EExpr::Call(ty, f, args, sp) => lower_call_expr(ty, f, args, *sp, ctx),
         E::EExpr::CallR(ty, f, refs, args, sp) => lower_call_ref_expr(ty, f, refs, args, *sp, ctx),
         E::EExpr::QualCall(ty, type_name, func_name, args, sp) => {
+            if type_name == E::WORD_SCOPE {
+                return super::bitvectors::lower_call(func_name, args, *sp, ctx);
+            }
             lower_qualified_call_expr(ty, type_name, func_name, args, *sp, ctx)
         }
         E::EExpr::Qual(ty, s, n, sp) => lower_qualified_expr(ty, s, n, *sp, ctx),
@@ -326,12 +335,18 @@ fn lower_binop_expr(
     span: Option<crate::span::Span>,
     ctx: &LowerCtx<'_>,
 ) -> IRExpr {
-    IRExpr::BinOp {
+    let expr = IRExpr::BinOp {
         op: resolved_binop_name(op, left.ty(), right.ty()),
         left: Box::new(lower_expr(left, ctx)),
         right: Box::new(lower_expr(right, ctx)),
         ty: lower_ty(ty, ctx),
         span,
+    };
+    match (op, ty.word_width()) {
+        (E::BinOp::Add | E::BinOp::Sub | E::BinOp::Mul, Some(width)) => {
+            super::bitvectors::reduce(expr, width, span)
+        }
+        _ => expr,
     }
 }
 

@@ -1,0 +1,15 @@
+fn interpret(n: bv<4>): int
+  requires n == 15
+  ensures result == -1
+{ signed(n) }
+fn bounds(n: bv<4>): int
+  ensures result >= 0 and result < 16
+{ unsigned(n) }
+fn masks(n: bv<4>): bool
+  requires n == 10
+  ensures result
+{ bit_and(n, 12) == 8 and bit_or(n, 12) == 14 and bit_xor(n, 12) == 6 and bit_not(n) == 5 }
+fn shift(n: bv<4>): bool
+  requires n == 10
+  ensures result
+{ shl(n, 1) == 4 and shr(n, 1) == 5 and ashr(n, 1) == 13 and rotl(n, 1) == 5 and rotr(n, 1) == 5 }

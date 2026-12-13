@@ -18,6 +18,7 @@ pub(super) fn format_mono_name(name: &str, args: &[Ty]) -> String {
 pub(super) fn mono_ty_name(ty: &Ty) -> String {
     match ty {
         Ty::Enum(n, _) | Ty::Record(n, _) | Ty::Entity(n) => n.clone(),
+        Ty::Builtin(BuiltinTy::BitVector(width)) => format!("bv<{width}>"),
         Ty::Builtin(b) => b.name().to_string(),
         // An instance stores predicates on its fields. Reusing the carrier
         // instance would erase them or apply them to unrestricted values.

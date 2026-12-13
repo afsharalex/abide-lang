@@ -3,6 +3,7 @@
 //! Desugars, resolves primed variables, computes frame conditions,
 //! and produces a flat `IRProgram`.
 
+mod bitvectors;
 mod domains;
 mod expr;
 mod qualify;
@@ -555,7 +556,7 @@ fn lower_ty(ty: &E::Ty, ctx: &LowerCtx<'_>) -> IRType {
 
 fn lower_builtin(b: E::BuiltinTy) -> IRType {
     match b {
-        E::BuiltinTy::Int => IRType::Int,
+        E::BuiltinTy::BitVector(_) | E::BuiltinTy::Int => IRType::Int,
         E::BuiltinTy::Bool => IRType::Bool,
         E::BuiltinTy::String => IRType::String,
         E::BuiltinTy::Identity => IRType::Identity,

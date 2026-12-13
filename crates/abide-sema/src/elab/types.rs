@@ -59,6 +59,14 @@ pub enum Ty {
 }
 
 impl Ty {
+    pub fn word_width(&self) -> Option<u16> {
+        match self {
+            Self::Builtin(BuiltinTy::BitVector(width)) => Some(*width),
+            Self::Alias(_, inner) | Self::Refinement(inner, _) => inner.word_width(),
+            _ => None,
+        }
+    }
+
     /// Get the name of a type (for error messages).
     pub fn name(&self) -> &str {
         match self {
@@ -86,6 +94,8 @@ impl Ty {
 /// Built-in scalar types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuiltinTy {
+    /// A word whose width is part of its static identity.
+    BitVector(u16),
     /// `int` — arbitrary-precision integer (encoded as `i64` in IR).
     Int,
     /// `bool`.
@@ -103,6 +113,7 @@ pub enum BuiltinTy {
 impl BuiltinTy {
     pub fn name(self) -> &'static str {
         match self {
+            Self::BitVector(_) => "bv",
             Self::Int => "int",
             Self::Bool => "bool",
             Self::String => "string",
@@ -1487,6 +1498,48 @@ pub struct ElabResult {
     pub under_blocks: Vec<EUnderBlock>,
 }
 
+/// Built-in word operations resolve only when no lexical declaration exists.
+pub const WORD_SCOPE: &str = "$word";
+
+pub fn word_result(name: &str, args: &[EExpr]) -> Option<Result<Ty, String>> {
+    let arity = match name {
+        "signed" | "unsigned" | "bit_not" => 1,
+        "bit_and" | "bit_or" | "bit_xor" | "shr" | "shl" | "ashr" | "rotl" | "rotr" => 2,
+        _ => return None,
+    };
+    if args.len() != arity {
+        return Some(Err(format!(
+            "bitvector operation {name} expects {arity} arguments"
+        )));
+    }
+    let Some(width) = args[0].ty().word_width() else {
+        return Some(Err(format!(
+            "bitvector operation {name} requires a word as its first argument"
+        )));
+    };
+    let word = Ty::Builtin(BuiltinTy::BitVector(width));
+    Some(match name {
+        "signed" | "unsigned" => Ok(Ty::Builtin(BuiltinTy::Int)),
+        "bit_not" => Ok(word),
+        "bit_and" | "bit_or" | "bit_xor" if width > 256 => Err(format!(
+            "bitvector {name} supports widths up to 256 in this backend"
+        )),
+        "bit_and" | "bit_or" | "bit_xor" if args[1].ty().word_width() != Some(width) => {
+            Err(format!("bitvector {name} expects two bv<{width}> operands"))
+        }
+        "bit_and" | "bit_or" | "bit_xor" => Ok(word),
+        _ => match &args[1] {
+            EExpr::Lit(Ty::Builtin(BuiltinTy::Int), Literal::Int(n), _)
+                if (0..=i64::from(width)).contains(n) =>
+            {
+                Ok(word)
+            }
+            _ => Err(format!(
+                "bitvector {name} requires a literal count in 0..={width}"
+            )),
+        },
+    })
+}
 #[cfg(test)]
 mod assumption_set_tests {
     use super::*;

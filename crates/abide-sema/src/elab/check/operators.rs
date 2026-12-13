@@ -50,7 +50,9 @@ fn underlying<'a>(ty: &'a Ty, env: &'a Env) -> &'a Ty {
 
 fn classify(ty: &Ty) -> OperandClass {
     match ty {
-        Ty::Builtin(BuiltinTy::Int | BuiltinTy::Real | BuiltinTy::Float) => OperandClass::Numeric,
+        Ty::Builtin(
+            BuiltinTy::Int | BuiltinTy::Real | BuiltinTy::Float | BuiltinTy::BitVector(_),
+        ) => OperandClass::Numeric,
         // A store is the set of its active entity instances.
         Ty::Set(_) | Ty::Relation(_) | Ty::Store(_) => OperandClass::RelationLike,
         Ty::Seq(_) | Ty::Map(_, _) => OperandClass::OtherCollection,
@@ -634,5 +636,21 @@ mod tests {
         // Other namespaces (relations, user types) are not this rule's concern.
         assert!(messages(&call("Rel", "slice", 3)).is_empty());
         assert!(messages(&call("Ledger", "total", 1)).is_empty());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn bitvector_mixed_widths_and_bad_literals_are_not_integers() {
+    for expression in ["x == y", "x + y == x", "x == 16", "x < z"] {
+        let ast = abide_syntax::parse::parse_string(&format!(
+            "fn test(x: bv<4>, y: bv<8>, z: int): bool {{ {expression} }}"
+        ))
+        .unwrap();
+        let (_, errors) = crate::elab::elaborate(&ast);
+        assert!(
+            errors.iter().any(|e| e.message.contains("bitvector")),
+            "{expression} {errors:?}"
+        );
     }
 }

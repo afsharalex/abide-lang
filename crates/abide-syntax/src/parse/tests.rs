@@ -5475,3 +5475,11 @@ fn contracted_expression_body_has_its_own_equals() {
         assert!(super::parse_string(source).is_ok(), "{source}");
     }
 }
+
+#[test]
+fn bitvector_width_is_a_positive_literal_in_type_positions() {
+    parse_program("type Byte = bv<8>; fn word(x: Seq<bv<24>>): bv<24> = x[0];");
+    for width in ["0", "-1", "N", "1+2", "1,2", "65536"] {
+        assert!(parse_string(&format!("type Word = bv<{width}>;")).is_err());
+    }
+}

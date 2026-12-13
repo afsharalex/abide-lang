@@ -201,6 +201,7 @@ fn finite_map_support(key: &E::Ty, map: &E::EExpr, ctx: &DomainCtx<'_>) -> Optio
 /// is unconstrained, so a domain predicate stated under it is not vacuous.
 pub(super) fn unrefined(ty: &E::Ty) -> E::Ty {
     match ty {
+        E::Ty::Builtin(E::BuiltinTy::BitVector(_)) => int_ty(),
         E::Ty::Refinement(base, _) => unrefined(base),
         E::Ty::Alias(name, inner) => E::Ty::Alias(name.clone(), Box::new(unrefined(inner))),
         E::Ty::Newtype(name, inner) => E::Ty::Newtype(name.clone(), Box::new(unrefined(inner))),
@@ -235,6 +236,9 @@ fn domain_of(
     match ty {
         E::Ty::Alias(_, inner) | E::Ty::Newtype(_, inner) => {
             domain_of(inner, value, ctx, active_enums)
+        }
+        E::Ty::Builtin(E::BuiltinTy::BitVector(width)) => {
+            Some(super::bitvectors::domain(value.clone(), *width))
         }
         E::Ty::Refinement(base, predicate) => conjoin(
             domain_of(base, value, ctx, active_enums),
@@ -403,8 +407,12 @@ pub(super) fn binder_membership(
     }
     // The quantifier encoder already restricts scalar binders.
     match super::unwrap_alias(ty) {
+        E::Ty::Builtin(E::BuiltinTy::BitVector(_)) => {}
         E::Ty::Builtin(_) => return None,
-        E::Ty::Refinement(inner, _) if matches!(super::unwrap_alias(inner), E::Ty::Builtin(_)) => {
+        E::Ty::Refinement(inner, _)
+            if inner.word_width().is_none()
+                && matches!(super::unwrap_alias(inner), E::Ty::Builtin(_)) =>
+        {
             return None
         }
         _ => {}
@@ -476,7 +484,7 @@ pub(super) fn helper_name(name: &str) -> String {
 
 fn has_domain(ty: &E::Ty, ctx: &DomainCtx<'_>, visited: &mut HashSet<String>) -> bool {
     match ty {
-        E::Ty::Refinement(..) => true,
+        E::Ty::Refinement(..) | E::Ty::Builtin(E::BuiltinTy::BitVector(_)) => true,
         E::Ty::Alias(_, inner)
         | E::Ty::Newtype(_, inner)
         | E::Ty::Seq(inner)

@@ -351,7 +351,12 @@ pub(crate) fn walk_env_exprs(env: &Env, visit: &mut impl FnMut(&EExpr)) {
             }
         }
         for action in &system.actions {
-            for req in action.guards.iter().chain(&action.preconditions) {
+            for req in action
+                .guards
+                .iter()
+                .chain(&action.preconditions)
+                .chain(&action.ensures)
+            {
                 walk_expr(req, visit);
             }
             for body_item in &action.body {

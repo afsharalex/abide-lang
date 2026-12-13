@@ -10,6 +10,25 @@ use crate::lex::Token;
 use crate::span::Span;
 
 impl Parser {
+    fn word_type(&mut self, start: Span) -> Result<TypeRef, ParseError> {
+        let (value, span) = self.expect_int()?;
+        let width = u16::try_from(value)
+            .ok()
+            .filter(|n| *n != 0)
+            .ok_or_else(|| {
+                ParseError::expected(
+                    "positive bitvector width (implementation limit 65535)",
+                    &value.to_string(),
+                    span,
+                )
+            })?;
+        let end = self.expect(&Token::Gt)?;
+        Ok(TypeRef {
+            kind: TypeRefKind::BitVector(width),
+            span: start.merge(end),
+        })
+    }
+
     /// Parse `enum Name =...` or `enum Name<T, E> =...`
     pub(super) fn enum_decl(&mut self) -> Result<TopDecl, ParseError> {
         let item = self.enum_decl_contents()?;
@@ -232,6 +251,9 @@ impl Parser {
         } else {
             let (name, start) = self.expect_name()?;
             if self.eat(&Token::Lt).is_some() {
+                if name == "bv" {
+                    return self.word_type(start);
+                }
                 let types = self.comma_sep(&Token::Gt, Parser::type_ref)?;
                 let end = self.expect(&Token::Gt)?;
                 Ok(TypeRef {
@@ -291,6 +313,9 @@ impl Parser {
                 });
             }
             if self.eat(&Token::Lt).is_some() {
+                if name == "bv" {
+                    return self.word_type(start);
+                }
                 let types = self.comma_sep(&Token::Gt, Parser::type_ref)?;
                 let end = self.expect(&Token::Gt)?;
                 let base = TypeRef {

@@ -2194,3 +2194,52 @@ fn nested_fairness_resolves_a_transitive_process_without_adding_a_scheduled_syst
         }
     }
 }
+
+#[test]
+fn bitvector_reduces_before_division_and_carries_its_input_domain() {
+    let ast = abide_syntax::parse::parse_string("fn step(x: bv<4>): bv<4> = (x + 1) / 2;").unwrap();
+    let (typed, errors) = abide_sema::elab::elaborate(&ast);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, errors) = super::lower(&typed);
+    assert!(!errors.has_errors(), "{errors:?}");
+    let function = &ir.functions[0];
+    assert!(!function.requires.is_empty());
+    let IRExpr::Lam { body, .. } = &function.body else {
+        panic!("missing parameter")
+    };
+    let IRExpr::BinOp { op, left, .. } = body.as_ref() else {
+        panic!("missing division")
+    };
+    assert_eq!(op, "OpDiv");
+    let IRExpr::BinOp { op, right, .. } = left.as_ref() else {
+        panic!("missing reduction")
+    };
+    assert_eq!(op, "OpMod");
+    assert!(matches!(
+        right.as_ref(),
+        IRExpr::Lit {
+            value: LitVal::Int { value: 16 },
+            ..
+        }
+    ));
+}
+
+#[test]
+fn bitvector_signed_projection_uses_the_high_bit_instead_of_an_unresolved_call() {
+    let ast = abide_syntax::parse::parse_string("fn decode(x: bv<4>): int = signed(x);").unwrap();
+    let (typed, errors) = abide_sema::elab::elaborate(&ast);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, errors) = super::lower(&typed);
+    assert!(!errors.has_errors(), "{errors:?}");
+    let IRExpr::Lam { body, .. } = &ir.functions[0].body else {
+        panic!("missing parameter")
+    };
+    let text = format!("{body:?}");
+    assert!(
+        text.contains("OpMod")
+            && text.contains("value: 8")
+            && text.contains("value: 16")
+            && !text.contains("Apply"),
+        "{text}"
+    );
+}

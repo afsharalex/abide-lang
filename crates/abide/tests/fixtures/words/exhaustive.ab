@@ -1,0 +1,24 @@
+system Words {
+    x: bv<4> = 0;
+    y: bv<4> = 0;
+    sum_value: bv<4> = 0;
+    diff: bv<4> = 0;
+    product_value: bv<4> = 0;
+    mask: bv<4> = 0;
+    merged: bv<4> = 0;
+    flipped: bv<4> = 0;
+    high: int = 0;
+    rotated: bv<4> = 0;
+    command tick() = {
+        sum_value' = x + y;
+        diff' = x - y;
+        product_value' = x * y;
+        mask' = bit_and(x,y);
+        merged' = bit_or(x,y);
+        flipped' = bit_xor(x,y);
+        high' = signed(x);
+        rotated' = rotl(x,1);
+        x' = x + 1;
+        y' = if x == 15 { y + 1 } else { y };
+    }
+}

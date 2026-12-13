@@ -101,9 +101,13 @@ RecField    = Name ":" TypeRef
 
 TypeRef     = TypeAtom ("->" TypeRef)?
 TypeAtom    = "(" TypeRef ("," TypeRef)* ")"
+            | "bv" "<" PositiveInteger ">"
             | Name ":" Name "{" Expr "}"
             | Name ("<" list(TypeRef) ">")? ("{" Expr "}")?
 ```
+
+For [bitvectors](bitvectors.md), `PositiveInteger` is a single integer literal
+from 1 through 65535. A width expression or symbolic name is rejected.
 
 A parenthesized single type remains a parenthesized type; two or more form a
 tuple. Function type arrows associate to the right. A generic-looking type
@@ -117,6 +121,7 @@ Function return types use a separate entry point:
 ```text
 ReturnType = ReturnAtom ("->" ReturnType)?
 ReturnAtom = "(" ReturnType ("," ReturnType)* ")"
+           | "bv" "<" PositiveInteger ">"
            | Name ("<" list(TypeRef) ">")?
 ```
 

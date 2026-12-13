@@ -1,0 +1,12 @@
+system Counter {
+  value: bv<4> = 0;
+  command set_value(n: bv<4>) = { value' = n; }
+}
+verify in_range [depth: 2] {
+  assume { let c = Counter {}; }
+  assert always value <= 15;
+}
+verify below_limit [depth: 2] {
+  assume { let c = Counter {}; }
+  assert always value < 15;
+}

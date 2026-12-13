@@ -300,6 +300,7 @@ fn collect_newtype(env: &mut Env, nd: &ast::NewtypeDecl) {
 /// Resolves builtins and preserves other names for semantic resolution.
 pub fn resolve_type_ref(tr: &ast::TypeRef) -> Ty {
     match &tr.kind {
+        ast::TypeRefKind::BitVector(width) => Ty::Builtin(BuiltinTy::BitVector(*width)),
         ast::TypeRefKind::Simple(n) => match resolve_builtin(n) {
             Some(b) => Ty::Builtin(b),
             None => Ty::Named(n.clone()),

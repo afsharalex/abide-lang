@@ -3,6 +3,7 @@
 //! Validates: field defaults match types, requires is Bool,
 //! primed assignments target known fields, system uses reference known entities.
 
+mod bitvectors;
 mod ctors;
 mod entity;
 mod functions;
@@ -175,6 +176,7 @@ pub(crate) fn check_with_mode(
     // verification expressions. The shared walk visits each node only once.
     super::resolve::validate::walk_env_exprs(env, &mut |expr| {
         check_ctor_record_node(expr, &env.variant_fields, &mut errors);
+        bitvectors::check(expr, &mut errors);
         operators::check_operator_operands(expr, env, &mut errors);
         operators::check_collection_operation(expr, &mut errors);
         if let EExpr::Var(Ty::Error, name, span) = expr {

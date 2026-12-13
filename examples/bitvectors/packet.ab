@@ -1,0 +1,37 @@
+/// A tiny sequence number makes rollover observable after a single packet.
+type Serial = bv<4>;
+
+/// The same pattern represents 15 unsigned and -1 signed.
+fn interpret(n: Serial): int
+  requires n == 15
+  ensures result == -1
+{ signed(n) }
+
+/// The addition wraps before the unsigned division.
+fn next_pair(n: Serial): Serial
+  requires n == 15
+  ensures result == 0
+{ (n + 1) / 2 }
+
+/// A 12-bit header stores a three-bit field in its highest positions.
+fn header_class(header: bv<12>): bv<12>
+  ensures result <= 7
+{ shr(header, 9) }
+
+system Receiver {
+    serial: Serial = 15;
+    command receive() = {
+        serial' = serial + 1;
+    }
+}
+
+scene rolls_over {
+    given { let receiver = Receiver {}; }
+    when { receiver.receive(); }
+    then { assert serial == 0; }
+}
+
+verify first_two_packets [depth: 2] {
+    assume { let receiver = Receiver {}; }
+    assert always (serial == 15 or serial <= 1);
+}

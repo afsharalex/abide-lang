@@ -3053,7 +3053,7 @@ fn type_ref_owner_name(ty: &TypeRef) -> Option<String> {
         | TypeRefKind::Refine(inner, _)
         | TypeRefKind::RefineParam(inner, _)
         | TypeRefKind::NamedRefine(_, inner, _) => type_ref_owner_name(inner),
-        TypeRefKind::Fn(_, _) | TypeRefKind::Tuple(_) => None,
+        TypeRefKind::BitVector(_) | TypeRefKind::Fn(_, _) | TypeRefKind::Tuple(_) => None,
     }
 }
 

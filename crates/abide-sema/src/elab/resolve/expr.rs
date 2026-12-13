@@ -110,6 +110,9 @@ fn infer_numeric_binop_type(op: crate::elab::types::BinOp, left: &Ty, right: &Ty
     ) {
         return None;
     }
+    if let Some(width) = left.word_width() {
+        return Some(Ty::Builtin(crate::elab::types::BuiltinTy::BitVector(width)));
+    }
     match (left, right) {
         // `float` (IEEE-754 binary64) is a closed domain (DDR-059): it combines
         // only with `float`. Mixing `float` with `real` or `int` requires an
@@ -586,6 +589,11 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
         EExpr::BinOp(ty, op, a, b, sp) => {
             let mut resolved_left = resolve_expr(ctx, bound, a);
             let mut resolved_right = resolve_expr(ctx, bound, b);
+            if let Some(width) = resolved_left.ty().word_width() {
+                contextual_word_literal(&mut resolved_right, width);
+            } else if let Some(width) = resolved_right.ty().word_width() {
+                contextual_word_literal(&mut resolved_left, width);
+            }
             if matches!(op, BinOp::SeqPrefix | BinOp::SeqSuffix) {
                 let result = slice_result_type(ctx, &resolved_left);
                 return EExpr::BinOp(
@@ -640,7 +648,7 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
             let mut result_ty = resolved_func.ty();
             let typed_call = matches!(result_ty, Ty::Fn(..))
                 || matches!(&resolved_func, EExpr::Var(_, name, _) if !bound.contains_key(name) && ctx.functions.contains_key(name));
-            let resolved_args = args
+            let mut resolved_args: Vec<_> = args
                 .iter()
                 .map(|arg| {
                     if let Ty::Fn(param, result) = result_ty.clone() {
@@ -651,6 +659,30 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
                     }
                 })
                 .collect();
+            if let EExpr::Var(_, name, _) = f.as_ref() {
+                use crate::elab::types::{word_result, WORD_SCOPE};
+                if !typed_call
+                    && !bound.contains_key(name)
+                    && matches!(resolved_func.ty(), Ty::Error)
+                {
+                    if matches!(name.as_str(), "bit_and" | "bit_or" | "bit_xor")
+                        && resolved_args.len() == 2
+                    {
+                        if let Some(width) = resolved_args[0].ty().word_width() {
+                            contextual_word_literal(&mut resolved_args[1], width);
+                        }
+                    }
+                    if let Some(result) = word_result(name, &resolved_args) {
+                        return EExpr::QualCall(
+                            result.unwrap_or(Ty::Error),
+                            WORD_SCOPE.into(),
+                            name.clone(),
+                            resolved_args,
+                            *sp,
+                        );
+                    }
+                }
+            }
             EExpr::Call(
                 if typed_call { result_ty } else { ty.clone() },
                 Box::new(resolved_func),
@@ -1199,6 +1231,35 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
     }
 }
 
+fn contextual_word_literal(expr: &mut EExpr, width: u16) {
+    use crate::elab::types::BuiltinTy;
+    match expr {
+        EExpr::Lit(ty @ Ty::Builtin(BuiltinTy::Int), _, _) => {
+            *ty = Ty::Builtin(BuiltinTy::BitVector(width))
+        }
+        EExpr::Block(items, _) => {
+            if let Some(last) = items.last_mut() {
+                contextual_word_literal(last, width);
+            }
+        }
+        EExpr::Let(_, body, _) | EExpr::VarDecl(_, _, _, body, _) => {
+            contextual_word_literal(body, width)
+        }
+        EExpr::IfElse(_, yes, no, _) => {
+            contextual_word_literal(yes, width);
+            if let Some(no) = no {
+                contextual_word_literal(no, width);
+            }
+        }
+        EExpr::Match(_, arms, _) => {
+            for (_, _, body) in arms {
+                contextual_word_literal(body, width);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn has_missing_collection_type(ty: &Ty) -> bool {
     match ty {
         Ty::Error => true,
@@ -1367,6 +1428,9 @@ impl ExpectedTypeMode {
 
         let mut resolved = resolve_expr(ctx, bound, expr);
         resolve_ctor_type_from_context(&mut resolved, &expected_ty);
+        if let Some(width) = expected_ty.word_width() {
+            contextual_word_literal(&mut resolved, width);
+        }
         match self {
             Self::Value => super::embed_real_result(&mut resolved, &expected_ty),
             Self::CommandReturn => {

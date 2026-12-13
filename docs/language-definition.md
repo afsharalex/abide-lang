@@ -130,9 +130,8 @@ For a sequence of sequences the comparison is with one entire element.
 **NUM-1 — Contract.** `int` denotes mathematical integers and `real` mathematical
 reals, including irrationals. Decimal real literals are exact rational values.
 `float` is a distinct binary64 domain. There is no implicit real/float conversion.
-Current builtins do not include dedicated `nat`, rational, complex, arbitrary
-machine-width or target-size types. Future numeric types are not part of this
-edition; nonnegative integers can already be expressed with refinements.
+Fixed-width words use `bv<N>`. Dedicated `nat`, rational, complex and target-size
+types remain outside this edition. Nonnegative integers can be expressed with refinements.
 
 **NUM-2 — Contract.** Integer division and remainder use Euclidean semantics.
 Real division and remainder are exact where defined. Zero divisors must not be
@@ -149,6 +148,11 @@ Exact zero becomes `+0`. Either signed-zero divisor is undefined; otherwise any
 NaN or infinite operand produces NaN. This typed operation has the same meaning
 in systems, imperative bodies and proofs. CVC5 float checking and explicit float
 replay remain unsupported; NaN payload/signaling observability remains open.
+
+**NUM-4 — Contract.** A [bitvector](bitvectors.md) of literal width N denotes
+a residue in [0, 2^N). Addition, subtraction, multiplication and negation reduce
+at every operation. Division, remainder and ordering are unsigned. Division
+and remainder require a nonzero divisor. Widths do not mix implicitly.
 
 ## Computation and obligations
 
@@ -245,6 +249,7 @@ scope and require an actual failing verdict or rejected corrupted witness.
 | TYPE-4 | [Slices and element membership](../crates/abide/tests/collection_type_diagnostics.rs), [concrete evaluation](../crates/abide/src/simulate.rs) |
 | NUM-1/2, RESULT-2 | [Integers](../crates/abide/tests/exact_integers.rs), [integer execution](../crates/abide/tests/exact_integer_runtime.rs), [reals](../crates/abide/tests/real_literals.rs), [replay controls](../crates/abide-verify/src/verify/tests/witness_replay.rs) |
 | NUM-3 | [Current float coverage](../crates/abide/tests/float_semantics.rs); the remainder correction is not yet a completed conformance claim |
+| NUM-4 | [Word operations, bounds, scenes and replay](../crates/abide/tests/bitvectors.rs) |
 | CORE-3, EXEC-1/2 | [Imperative helper bridge](../crates/abide/tests/imperative_system_helpers.rs), [recursive contracts](../crates/abide/tests/escrow_contracts.rs), [nested recursion](../crates/abide/tests/nested_recursion.rs) |
 | STATE-1/2 | [Sequence transitions](../crates/abide/tests/sequence_state.rs), real/replay tests above; general initialization resolution gaps remain documented in capabilities |
 | TRACE-1 | [Terminal prefixes](../crates/abide/tests/terminal_prefix.rs), [temporal checks](../crates/abide/tests/sequence_temporal.rs), [complete finite VM comparisons](../crates/abide/tests/vm_finite.rs) |
