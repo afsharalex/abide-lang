@@ -3057,12 +3057,58 @@ fn type_ref_owner_name(ty: &TypeRef) -> Option<String> {
     }
 }
 
+fn validate_block_predicate(pred: &BlockPredicate) -> Result<(), String> {
+    use BlockArg::{Named, Positional};
+    let valid = match pred.name.as_str() {
+        "state" | "initial" | "terminal" => matches!(
+            pred.args.as_slice(),
+            [Positional(_), Positional(_), Positional(_)]
+        ),
+        "transition" => match pred.args.as_slice() {
+            [Positional(_), Positional(_), filters @ ..] => {
+                let mut from = false;
+                let mut to = false;
+                filters.iter().all(|arg| match arg {
+                    Named(key, _) if key == "from" => !std::mem::replace(&mut from, true),
+                    Named(key, _) if key == "to" => !std::mem::replace(&mut to, true),
+                    _ => false,
+                })
+            }
+            _ => false,
+        },
+        name => {
+            return Err(format!(
+                "unknown block predicate `{name}`. Expected state, initial, terminal or transition"
+            ))
+        }
+    };
+    if valid {
+        Ok(())
+    } else {
+        let signature = if pred.name == "transition" {
+            "entity, field[, from: state][, to: state]"
+        } else {
+            "entity, field, state"
+        };
+        Err(format!(
+            "invalid arguments for `{}`. Expected {}({signature})",
+            pred.name, pred.name
+        ))
+    }
+}
+
 fn execute_block(
     model: &FlowModel,
     bindings: &[String],
     predicates: &[BlockPredicate],
     select: &[String],
 ) -> QueryResult {
+    // A malformed filter must fail even on an empty graph or after a false filter.
+    for predicate in predicates {
+        if let Err(message) = validate_block_predicate(predicate) {
+            return QueryResult::Error(message);
+        }
+    }
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut candidates: Vec<Vec<String>> = Vec::new();
     for ((entity, field), sg) in &model.state_graphs {
@@ -4048,6 +4094,48 @@ system Ledger { open: bool = true; invariant usable { open } command tick() = {}
         ) {
             QueryResult::Bool(value) => assert!(!value),
             other => panic!("got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn block_rejects_invalid_arguments_before_filtering() {
+        let m = commerce_model();
+        let malformed = BlockPredicate {
+            name: "transition".into(),
+            negated: true,
+            args: vec![
+                BlockArg::Positional("e".into()),
+                BlockArg::Positional("f".into()),
+                BlockArg::Named("form".into(), "s".into()),
+            ],
+        };
+        assert!(
+            matches!(execute_block(&m, &[], &[malformed], &[]), QueryResult::Error(message) if message.contains("transition"))
+        );
+    }
+
+    #[test]
+    fn block_predicates_validate_before_candidate_enumeration() {
+        let mut m = commerce_model();
+        m.state_graphs.clear();
+        let mut predicate = BlockPredicate {
+            name: "state".to_owned(),
+            negated: false,
+            args: vec![
+                BlockArg::Positional("e".into()),
+                BlockArg::Positional("f".into()),
+                BlockArg::Positional("s".into()),
+            ],
+        };
+        assert!(
+            matches!(execute_block(&m, &[], &[predicate.clone()], &[]), QueryResult::Table { rows, .. } if rows.is_empty())
+        );
+        predicate.name = "statte".to_owned();
+        for negated in [true, false] {
+            predicate.negated = negated;
+            assert!(
+                matches!(execute_block(&m, &[], &[predicate.clone()], &[]), QueryResult::Error(message) if message.contains("statte"))
+            );
         }
     }
 

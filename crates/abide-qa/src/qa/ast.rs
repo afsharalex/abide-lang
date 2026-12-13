@@ -212,8 +212,7 @@ pub struct TemporalTarget {
 pub struct BlockPredicate {
     /// Whether this predicate is negated (`not`).
     pub negated: bool,
-    /// The predicate name: `state`, `transition`, `initial`, `terminal`,
-    /// `invariant`, `event`, `cross_call`.
+    /// Supported block predicates are `state`, `transition`, `initial` and `terminal`.
     pub name: String,
     /// Arguments (variable names or named args like `from: s1`).
     pub args: Vec<BlockArg>,

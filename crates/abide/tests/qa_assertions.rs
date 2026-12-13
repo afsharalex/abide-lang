@@ -185,3 +185,44 @@ fn different_workers_can_refute_a_disjunction_of_population_claims() {
     assert_eq!(code, 1, "{output}");
     assert!(output.contains("semantic:counterexample"), "{output}");
 }
+
+#[test]
+fn qa_block_unknown_predicates_are_errors_even_when_negated() {
+    for (predicate, rows) in [("where state", 2), ("not state", 0), ("not terminal", 1)] {
+        let (code, text) = qa(
+            &format!("ask {{ for e, f, s {predicate}(e, f, s) select e, f, s }}"),
+            true,
+        );
+        assert_eq!(code, 0, "{text}");
+        let result: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(result["rows"].as_array().unwrap().len(), rows, "{text}");
+    }
+    for sign in ["where", "not"] {
+        let (code, text) = qa(
+            &format!("ask {{ for e, f, s {sign} statte(e, f, s) select e, f, s }}"),
+            true,
+        );
+        assert_ne!(code, 0, "{text}");
+        let result: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(result["status"], "error", "{text}");
+        assert!(text.contains("statte"), "{text}");
+    }
+}
+
+#[test]
+fn qa_block_invalid_arguments_cannot_pass_under_negation() {
+    for predicate in [
+        "state(e, f)",
+        "terminal(e, f, s, s)",
+        "transition(e, f, form: s)",
+        "transition(e, f, to: s, to: s)",
+    ] {
+        let (code, text) = qa(
+            &format!("ask {{ for e, f, s not {predicate} select s }}"),
+            true,
+        );
+        assert_ne!(code, 0, "{predicate} {text}");
+        let result: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(result["status"], "error", "{text}");
+    }
+}

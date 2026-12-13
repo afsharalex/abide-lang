@@ -38,6 +38,19 @@ ask transitions from Order.status == @Paid   // outgoing transitions from @Paid
 
 These queries operate on the entity's state graph — the graph of possible transitions derived from actions and their guards.
 
+### Block queries
+
+```qa
+ask { for e, f, s where state(e, f, s) not transition(e, f, from: s) select e, f, s }
+```
+
+This lists states with no outgoing transitions. Use `state(e, f, s)`,
+`initial(e, f, s)` or `terminal(e, f, s)` for a state, and
+`transition(e, f)` with optional `from:` and `to:` filters for edges.
+An unknown predicate, wrong argument count or invalid named filter is an
+error even under `not` or on an empty graph. A script containing a query error exits
+with a nonzero status. A valid query can return zero rows.
+
 ### Discovery Queries
 
 ```

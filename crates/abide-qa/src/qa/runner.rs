@@ -331,6 +331,11 @@ pub fn run_qa_source_with_hooks<H: RunnerHooks>(
             None
         };
         let stored_temporal = usize::from(stored_temporal_artifact.is_some());
+        // An ordinary false answer is informational. A malformed query
+        // failed to execute, regardless of output format or polarity.
+        if verb != Verb::Assert && matches!(result, QueryResult::Error(_)) {
+            failed += 1;
+        }
         if json_mode {
             output.push(fmt::format_result_json(verb, &result));
             if let Some(artifact_id) = stored_temporal_artifact {
@@ -1038,7 +1043,7 @@ explore --system Commerce --depth 1 --slots 1
     }
 
     #[test]
-    fn run_qa_source_json_mode_only_counts_assertions() {
+    fn run_qa_source_counts_query_errors_and_assertions() {
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("system time")
@@ -1057,6 +1062,15 @@ explore --system Commerce --depth 1 --slots 1
         assert_eq!(ask_result.passed, 0, "{:?}", ask_result.output);
         assert_eq!(ask_result.failed, 0, "{:?}", ask_result.output);
         assert_eq!(ask_result.executed, 1, "{:?}", ask_result.output);
+        for json in [true, false] {
+            let invalid = run_qa_source(
+                &script_path,
+                "load \"model.ab\"\nask { for e, f, s not statte(e, f, s) select s }\n",
+                None,
+                json,
+            );
+            assert_eq!(invalid.failed, 1, "{:?}", invalid.output);
+        }
 
         let assert_pass = run_qa_source(
             &script_path,
