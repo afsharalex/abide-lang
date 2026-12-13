@@ -445,7 +445,17 @@ fn compiler_preservation_covers_every_stack_and_detects_a_missing_negation() {
         let (out, report) = run("verify", source, &["--solver", solver, "--timeout", "15"]);
         assert_no_crash(&out);
         let report = report.unwrap_or_else(|| panic!("missing report: {}", text(&out)));
-        for name in ["compile_correct", "exec_concat", "negative_literal"] {
+        // Even if the first induction attempt is inconclusive, all six
+        // contracts must finish inside the original command deadline.
+        assert!(out.status.success(), "{solver}: {report}");
+        for name in [
+            "compile_correct",
+            "exec_concat",
+            "negative_literal",
+            "compile",
+            "eval",
+            "exec",
+        ] {
             assert!(
                 report["results"]
                     .as_array()

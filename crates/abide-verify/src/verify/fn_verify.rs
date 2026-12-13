@@ -150,24 +150,41 @@ struct RecursiveCallSearch<'a, 'b> {
     call_sites: &'b mut Vec<RecursiveCallSite>,
 }
 
+#[derive(Clone)]
+enum ProofFact {
+    Definition(Bool),
+    TailIdentity(Bool),
+}
+
 // Thread-local accumulator for definitional facts: lambda axioms and guarded
 // ground equations of already-proved terminating recursive functions.
 // When a lambda is encoded as a Z3 uninterpreted function, its
 // definitional axiom (forall params. f(params) == body) is pushed here.
 // The caller asserts them on the main solver.
 thread_local! {
-    static LAMBDA_AXIOMS: RefCell<Vec<Bool>> =
+    static LAMBDA_AXIOMS: RefCell<Vec<ProofFact>> =
         const { RefCell::new(Vec::new()) };
 }
 
 pub(super) fn push_lambda_axiom(axiom: Bool) {
-    LAMBDA_AXIOMS.with(|v| v.borrow_mut().push(axiom));
+    LAMBDA_AXIOMS.with(|v| v.borrow_mut().push(ProofFact::Definition(axiom)));
+}
+
+pub(super) fn push_tail_identity(identity: Bool) {
+    LAMBDA_AXIOMS.with(|v| v.borrow_mut().push(ProofFact::TailIdentity(identity)));
 }
 
 /// Get a copy of all accumulated lambda axioms (non-destructive).
 /// Every solver that may encounter lambda applications needs these.
 pub(super) fn clone_lambda_axioms() -> Vec<Bool> {
-    LAMBDA_AXIOMS.with(|v| v.borrow().clone())
+    LAMBDA_AXIOMS.with(|v| {
+        v.borrow()
+            .iter()
+            .map(|fact| match fact {
+                ProofFact::Definition(term) | ProofFact::TailIdentity(term) => term.clone(),
+            })
+            .collect()
+    })
 }
 
 /// Clear all accumulated lambda axioms (call between verification targets).
@@ -203,14 +220,14 @@ impl Drop for FunctionProofFacts {
 // states belong to those side obligations. Re-encoding the post-loop invariant
 // supplies the facts needed by the enclosing contract, without unrelated VCs.
 struct LoopProofFacts {
-    lambdas: Vec<Bool>,
+    lambdas: Vec<ProofFact>,
     recursive: Vec<Bool>,
 }
 
 impl LoopProofFacts {
     fn enter() -> Self {
         Self {
-            lambdas: clone_lambda_axioms(),
+            lambdas: LAMBDA_AXIOMS.with(|facts| facts.borrow().clone()),
             recursive: RECURSIVE_CALL_CONSTRAINTS.with(|facts| facts.borrow().clone()),
         }
     }
@@ -846,6 +863,54 @@ fn fixed_domain_input(requires: &[IRExpr]) -> Option<(&str, &IRExpr)> {
     }
 }
 
+// Split an induction goal on the constructor of its input. The ranking
+// measure can be the input itself or a separate fuel counter.
+// Fields (including recursive children) and all other arguments
+// stay symbolic. Use the complement for the last case so the proof covers
+// the whole domain even without assuming disjoint or exhaustive testers.
+fn prove_by_constructor(
+    facts: &[&Bool],
+    root: &smt::Dynamic,
+    base: Option<Bool>,
+    vctx: &VerifyContext,
+    goal: &Bool,
+) -> bool {
+    let sort = smt::dynamic_sort(root);
+    let Some(dt) = vctx.adt_sorts.values().find(|dt| dt.sort() == sort) else {
+        return false;
+    };
+    if dt.variants.len() < 2 {
+        return false;
+    }
+    let timeout = FN_SOLVER_TIMEOUT_MS.with(Cell::get);
+    let mut rest = smt::bool_const(true);
+    let mut cases = Vec::from_iter(base);
+    for ctor in dt.variants.iter().take(dt.variants.len() - 1) {
+        let Some(case) = smt::dynamic_as_bool(&smt::func_decl_apply(&ctor.tester, &[root])) else {
+            return false;
+        };
+        cases.push(case);
+    }
+    for case in cases.into_iter().map(Some).chain(std::iter::once(None)) {
+        let solver = new_timed_solver();
+        solver.set_timeout(if timeout == 0 { 500 } else { timeout.min(500) });
+        solver.assert(&rest);
+        if let Some(case) = case {
+            solver.assert(&case);
+            rest = smt::bool_and(&[&rest, &smt::bool_not(&case)]);
+        }
+        solver.assert(smt::bool_not(goal));
+        for fact in facts {
+            solver.assert(*fact);
+        }
+        let result = check_with_fn_domains(&solver);
+        if result != SatResult::Unsat {
+            return false;
+        }
+    }
+    true
+}
+
 fn verify_contract_attempt(
     func: &IRFunction,
     params: &[(String, crate::ir::types::IRType)],
@@ -1047,6 +1112,43 @@ fn verify_contract_attempt(
         }
     }
 
+    // Solvers can spend their structural budget decomposing unrelated stack
+    // tails across match arms. Try the full goal per constructor without
+    // those redundant identities. Only UNSAT in every case can prove it.
+    // The ordinary attempts below retain all facts and all diagnostics.
+    if structural {
+        let enum_input = params.iter().find_map(|(name, ty)| match ty {
+            crate::ir::types::IRType::Enum { .. } => entry_env.get(name),
+            _ => None,
+        });
+        if let Some(SmtValue::Dynamic(root)) = enum_input {
+            let definitions: Vec<_> = LAMBDA_AXIOMS.with(|slot| {
+                slot.borrow()
+                    .iter()
+                    .filter_map(|fact| match fact {
+                        ProofFact::Definition(term) => Some(term.clone()),
+                        ProofFact::TailIdentity(_) => None,
+                    })
+                    .collect()
+            });
+            let facts: Vec<_> = entry_assumptions
+                .iter()
+                .chain(&solver_constraints)
+                .chain(&recursive_constraints)
+                .chain(&definitions)
+                .collect();
+            let base = match self_measures.as_deref() {
+                Some([SmtValue::Int(n)]) => Some(smt::int_eq(n, &smt::int_lit(0))),
+                _ => None,
+            };
+            if definitions.len() < axioms.len()
+                && prove_by_constructor(&facts, root, base, vctx, &all_ensures)
+            {
+                return Ok(());
+            }
+        }
+    }
+
     // A large disjunction of failed postconditions can obscure small,
     // independent proofs. Try every conjunct over the full source domain;
     // one failed/unknown query leaves the original joint diagnostic unchanged.
@@ -1243,6 +1345,21 @@ fn verify_contract_attempt(
                 solver.pop();
                 match confirmed {
                     Ok(true) => return Err(FnContractError::Counterexample(ce)),
+                    Ok(false) if params.is_empty() => {
+                        // Ground unfolding may already have supplied the exact
+                        // equations a closed goal needs. Recheck the original
+                        // negation outside the diagnostic scope, before adding
+                        // more symbolic unfoldings. A discarded countermodel
+                        // alone never licenses a proof.
+                        solver.push();
+                        assert_lambda_axioms_on(&solver);
+                        solver.assert(smt::bool_not(&all_ensures));
+                        let proved = check_with_fn_domains(&solver) == SatResult::Unsat;
+                        solver.pop();
+                        if proved {
+                            return Ok(());
+                        }
+                    }
                     Ok(false) => {}
                     Err(error) => last_error = Some(error),
                 }
@@ -3635,6 +3752,18 @@ fn invalid(p: Page): bool requires p == @C ensures result { p == @A }",
     }
 
     #[test]
+    fn fuel_induction_exposes_compiler_base_executions_on_cvc5() {
+        use super::super::solver::{active_solver_family, set_active_solver_family, SolverFamily};
+        let previous = active_solver_family();
+        set_active_solver_family(SolverFamily::Cvc5).unwrap();
+        check_composition_pass(
+            include_str!("../../../abide/tests/fixtures/proof-composition/compiler.ab"),
+            "compile_correct",
+        );
+        set_active_solver_family(previous).unwrap();
+    }
+
+    #[test]
     fn fuel_induction_exposes_compiler_base_executions() {
         check_composition_pass(
             include_str!("../../../abide/tests/fixtures/proof-composition/compiler.ab"),
@@ -3659,6 +3788,112 @@ fn invalid(p: Page): bool requires p == @C ensures result { p == @A }",
             .split_once("fn roundtrip(")
             .unwrap();
         check_composition_pass(prefix, "parse_concat");
+        set_active_solver_family(previous).unwrap();
+    }
+
+    #[test]
+    fn constructor_proof_cannot_miss_any_arm_or_restrict_the_payload() {
+        use super::super::solver::{active_solver_family, set_active_solver_family, SolverFamily};
+        let previous = active_solver_family();
+        set_active_solver_family(SolverFamily::Cvc5).unwrap();
+        let ir = super::super::tests::lower_source_file(
+            "tree.ab",
+            "enum Tree = Leaf { n: int } | Pair { left: Tree, right: Tree } | Neg { inner: Tree };",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let dt = &vctx.adt_sorts["Tree"];
+        let root = smt::dynamic_const("tree", &dt.sort());
+        let cases: Vec<_> = dt
+            .variants
+            .iter()
+            .map(|ctor| {
+                smt::dynamic_as_bool(&smt::func_decl_apply(&ctor.tester, &[&root])).unwrap()
+            })
+            .collect();
+        assert_eq!(cases.len(), 3);
+        let exhaustive = smt::bool_or(&cases.iter().collect::<Vec<_>>());
+        assert!(prove_by_constructor(&[], &root, None, &vctx, &exhaustive));
+        let base = smt::int_eq(&smt::int_const("fuel"), &smt::int_lit(0));
+        for wrong in [&base, &smt::bool_not(&base)] {
+            assert!(!prove_by_constructor(
+                &[],
+                &root,
+                Some(base.clone()),
+                &vctx,
+                wrong
+            ));
+        }
+        for case in &cases {
+            assert!(!prove_by_constructor(
+                &[],
+                &root,
+                None,
+                &vctx,
+                &smt::bool_not(case)
+            ));
+        }
+        let n = smt::func_decl_apply(&dt.variants[0].accessors[0], &[&root]);
+        let zero = smt::int_eq(&smt::dynamic_as_int(&n).unwrap(), &smt::int_lit(0));
+        assert!(!prove_by_constructor(
+            &[],
+            &root,
+            None,
+            &vctx,
+            &smt::bool_implies(&cases[0], &zero)
+        ));
+        set_active_solver_family(previous).unwrap();
+    }
+
+    fn check_compiler_induction() {
+        let (source, _) = include_str!("../../../../examples/tiny_compiler.ab")
+            .split_once("fn negative_literal(")
+            .unwrap();
+        check_composition_pass(source, "compile_correct");
+    }
+
+    #[test]
+    fn compiler_induction_proves_the_arbitrary_stack_contract_on_z3() {
+        check_compiler_induction();
+    }
+
+    #[test]
+    fn compiler_induction_proves_the_arbitrary_stack_contract_on_cvc5() {
+        use super::super::solver::{active_solver_family, set_active_solver_family, SolverFamily};
+        let previous = active_solver_family();
+        set_active_solver_family(SolverFamily::Cvc5).unwrap();
+        check_compiler_induction();
+        set_active_solver_family(previous).unwrap();
+    }
+
+    #[test]
+    fn compiler_ground_negation_checks_the_literal_stack_on_cvc5() {
+        use super::super::solver::{active_solver_family, set_active_solver_family, SolverFamily};
+        let previous = active_solver_family();
+        set_active_solver_family(SolverFamily::Cvc5).unwrap();
+        let mut ir = super::super::tests::lower_source_file(
+            "compiler.ab",
+            include_str!("../../../../examples/tiny_compiler.ab"),
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let literal = ir.functions.remove(
+            ir.functions
+                .iter()
+                .position(|f| f.name == "negative_literal")
+                .unwrap(),
+        );
+        ir.functions
+            .retain(|f| matches!(f.name.as_str(), "compile" | "step" | "exec"));
+        verify_fn_contracts(
+            &ir,
+            &vctx,
+            &defs,
+            &VerifyConfig::default(),
+            None,
+            &mut |_| {},
+        );
+        verify_single_fn_contract(&literal, &vctx, &defs)
+            .unwrap_or_else(|err| panic!("{}", err.into_message_and_span().0));
         set_active_solver_family(previous).unwrap();
     }
 

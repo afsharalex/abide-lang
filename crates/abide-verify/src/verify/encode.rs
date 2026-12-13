@@ -490,7 +490,7 @@ pub(super) fn encode_pure_expr_inner(
             };
             let tail = smt::seq_tail(&val, element)?;
             if let Some(fact) = smt::native_tail_decomposition(&tail) {
-                super::fn_verify::push_lambda_axiom(fact);
+                super::fn_verify::push_tail_identity(fact);
             }
             Ok(tail)
         }
