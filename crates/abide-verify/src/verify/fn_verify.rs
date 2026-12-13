@@ -3132,7 +3132,7 @@ fn encode_termination_at_path(
     defs: &defenv::DefEnv,
     path: &[Bool],
 ) -> Result<SmtValue, String> {
-    if path.is_empty() || !defs.may_read_partial_collection(expr) {
+    if path.is_empty() || !defs.needs_strict_evaluation(expr) {
         return encode_pure_expr(expr, env, vctx, defs);
     }
     let guard = smt::bool_and(&path.iter().collect::<Vec<_>>());

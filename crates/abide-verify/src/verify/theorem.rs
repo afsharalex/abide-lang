@@ -817,7 +817,7 @@ fn handle_theorem_liveness(
     if virtual_verify
         .asserts
         .iter()
-        .any(|expr| defs.may_read_partial_collection(expr))
+        .any(|expr| defs.needs_strict_evaluation(expr))
         || super::call_domains::operation_collection_domains(ir)
     {
         if let Err(hint) =

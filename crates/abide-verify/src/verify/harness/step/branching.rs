@@ -3518,7 +3518,7 @@ pub(crate) fn collect_step_prefix_obligations(
     event: &IRSystemAction,
     step: usize,
     params: Option<HashMap<String, SmtValue>>,
-) -> Result<Vec<(Bool, String)>, String> {
+) -> Result<Vec<crate::verify::call_domains::Obligation>, String> {
     let ctx = StepEncodingCtx {
         pool,
         vctx,

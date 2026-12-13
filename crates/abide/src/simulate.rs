@@ -2365,6 +2365,19 @@ impl<'a> Runtime<'a> {
             current_slot: env.current_slot.clone(),
             locals,
         };
+        if let Some(width) = crate::ir::word_constructor_width(&function.name) {
+            let ([(param, _)], [domain]) = (params.as_slice(), function.requires.as_slice()) else {
+                return Err("invalid checked word constructor".into());
+            };
+            if !self.eval_bool(domain, &local_env)? {
+                let value = local_env
+                    .locals
+                    .get(param)
+                    .and_then(WitnessValue::as_integer)
+                    .ok_or("expected an integer argument to checked word construction")?;
+                return Err(crate::ir::word_fit_error(width, &value));
+            }
+        }
         let mut call_locals = local_env.locals.clone();
         self.eval_exec_expr(
             body,

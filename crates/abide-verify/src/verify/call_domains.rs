@@ -90,30 +90,48 @@ fn locals_need_refinement_checks(actions: &[crate::ir::types::IRAction]) -> bool
     })
 }
 
+/// Read the exact argument term while the failed prefix query is still in
+/// scope. Never reconstruct a value from a different model or a later step.
+#[derive(Clone)]
+pub(crate) enum Source {
+    Named(String),
+    Word { width: u16, input: smt::Int },
+}
+
+pub(super) type Obligation = (Bool, Source);
+
+pub(super) fn named((condition, name): (Bool, String)) -> Obligation {
+    (condition, Source::Named(name))
+}
+
 thread_local! {
     static COLLECT_CANDIDATES: Cell<bool> = const { Cell::new(false) };
     static STATE_CANDIDATES: RefCell<Vec<IRExpr>> = const { RefCell::new(Vec::new()) };
-    static OBLIGATIONS: RefCell<Vec<(Bool, String)>> = const { RefCell::new(Vec::new()) };
+    static OBLIGATIONS: RefCell<Vec<Obligation>> = const { RefCell::new(Vec::new()) };
 }
 
 pub(super) fn clear_native_thread_state() {
     let _ = OBLIGATIONS.try_with(|items| items.borrow_mut().clear());
 }
 
-pub(super) fn take() -> Vec<(Bool, String)> {
+pub(super) fn take() -> Vec<Obligation> {
     OBLIGATIONS.with(|items| std::mem::take(&mut *items.borrow_mut()))
 }
 
-pub(super) fn restore(obligations: Vec<(Bool, String)>) {
+pub(super) fn restore(obligations: Vec<Obligation>) {
     OBLIGATIONS.with(|items| items.borrow_mut().extend(obligations));
 }
 
 pub(super) fn record(precondition: Bool, name: String) {
+    record_from(precondition, Source::Named(name));
+}
+
+pub(super) fn record_from(precondition: Bool, source: Source) {
     let guard = super::property::current_harness_div_guard();
     OBLIGATIONS.with(|items| {
         items
             .borrow_mut()
-            .push((smt::bool_implies(&guard, &precondition), name))
+            .push((smt::bool_implies(&guard, &precondition), source))
     });
 }
 
@@ -355,7 +373,7 @@ fn check_domain_query(solver: &AbideSolver) -> SatResult {
 }
 
 /// Decide the exact conjunction without constructing an unused diagnostic.
-fn batch_result(solver: &AbideSolver, obligations: &[(Bool, String)]) -> SatResult {
+fn batch_result(solver: &AbideSolver, obligations: &[Obligation]) -> SatResult {
     if obligations.is_empty() {
         return SatResult::Unsat;
     }
@@ -367,10 +385,7 @@ fn batch_result(solver: &AbideSolver, obligations: &[(Bool, String)]) -> SatResu
     result
 }
 
-pub(super) fn violation(
-    solver: &AbideSolver,
-    obligations: &[(Bool, String)],
-) -> Result<(), String> {
+pub(super) fn violation(solver: &AbideSolver, obligations: &[Obligation]) -> Result<(), String> {
     // Only UNSAT establishes every domain. Failed batches retain the original
     // per-call diagnostics, in this exact solver context; no proof is cached.
     if obligations.len() > 1 && batch_result(solver, obligations) == SatResult::Unsat {
@@ -379,15 +394,39 @@ pub(super) fn violation(
     individual_violation(solver, obligations)
 }
 
-fn individual_violation(
-    solver: &AbideSolver,
-    obligations: &[(Bool, String)],
-) -> Result<(), String> {
-    for (condition, name) in obligations {
+fn individual_violation(solver: &AbideSolver, obligations: &[Obligation]) -> Result<(), String> {
+    for (condition, source) in obligations {
         solver.push();
         solver.assert(smt::bool_not(condition));
         let result = check_domain_query(solver);
+        let failure = match (source, &result) {
+            (Source::Word { width, input }, SatResult::Sat) => solver
+                .get_model()
+                .and_then(|model| model.eval(input, true))
+                .and_then(|value| value.as_integer())
+                .map(|n| crate::ir::word_fit_error(*width, &n)),
+            _ => None,
+        };
         solver.pop();
+        let name = match source {
+            Source::Named(name) => name,
+            Source::Word { width, .. } => match result {
+                SatResult::Unsat => continue,
+                SatResult::Sat => {
+                    return Err(failure.unwrap_or_else(|| {
+                        format!(
+                        "input may be outside the range of bv<{width}> at an executable call site"
+                    )
+                    }))
+                }
+                SatResult::Error(error) => return Err(error.to_string()),
+                SatResult::Unknown(reason) => {
+                    return Err(format!(
+                        "could not establish input range of bv<{width}>: {reason}"
+                    ))
+                }
+            },
+        };
         match result {
             SatResult::Unsat => {}
             SatResult::Sat => {
@@ -409,6 +448,11 @@ fn individual_violation(
                 if name.starts_with(ARGUMENT_DOMAIN_OF) {
                     return Err(format!("{name} may not hold at an executable call site"));
                 }
+                if let Some(width) = crate::ir::word_constructor_width(name) {
+                    return Err(format!(
+                        "input may be outside the range of bv<{width}> at an executable call site"
+                    ));
+                }
                 return Err(format!(
                     "precondition of '{name}' may not hold at an executable call site"
                 ));
@@ -424,7 +468,7 @@ fn individual_violation(
     Ok(())
 }
 
-fn all_hold(solver: &AbideSolver, obligations: &[(Bool, String)]) -> bool {
+fn all_hold(solver: &AbideSolver, obligations: &[Obligation]) -> bool {
     match batch_result(solver, obligations) {
         SatResult::Unsat => true,
         SatResult::Sat | SatResult::Error(_) => false,
@@ -461,7 +505,10 @@ pub(super) fn check_system(
         prefix_obligations(system, encoding.pool(), 0)?
     };
     let mut candidates = take_state_candidates();
-    if obligations.iter().any(|(_, name)| name == SEQUENCE_WRITE) {
+    if obligations
+        .iter()
+        .any(|(_, source)| matches!(source, Source::Named(name) if name == SEQUENCE_WRITE))
+    {
         candidates.extend(invariants::initial_lengths(system));
     }
     if obligations.is_empty() {
@@ -534,7 +581,7 @@ fn prefix_obligations(
     system: &TransitionSystemSpec<'_>,
     pool: &super::harness::SlotPool,
     step: usize,
-) -> Result<Vec<(Bool, String)>, String> {
+) -> Result<Vec<Obligation>, String> {
     let mut obligations = Vec::new();
     for owner in system.relevant_systems() {
         if !system.selected_system_names().contains(&owner.name)
@@ -566,7 +613,7 @@ fn invariant_domains(
     config: &VerifyConfig,
     step: &TransitionSmtEncoding<'_>,
     step_solver: &AbideSolver,
-    obligations: &[(Bool, String)],
+    obligations: &[Obligation],
     inferred: Option<&[IRExpr]>,
 ) -> Option<bool> {
     let targets: Vec<_> = system
@@ -623,7 +670,7 @@ fn invariant_domains(
     let transition = smt::bool_and(&step.fire_tracking().constraints.iter().collect::<Vec<_>>());
     inductive.push((
         smt::bool_implies(&transition, &after),
-        "invariant preservation".to_owned(),
+        Source::Named("invariant preservation".to_owned()),
     ));
     let proved = all_hold(step_solver, &inductive);
     step_solver.pop();
@@ -698,6 +745,34 @@ mod tests {
         let system =
             TransitionSystemSpec::for_verify(&ir, &vctx, &ir.verifies[verify], &vctx.defs).unwrap();
         check_system(&system, &VerifyConfig::default())
+    }
+
+    #[test]
+    fn bitvector_conversion_preserves_strict_domain_through_helper_expansion() {
+        let source = "fn ignore(x: int): bool = true; fn convert(n: int): int = unsigned(bv<8>(n));
+            system S { command noop() = {} }
+            verify future [depth: 2] { assume { let s = S {}; } assert eventually ignore(convert(256)); }";
+        let ir = crate::verify::tests::lower_source_file("conversion.ab", source);
+        let vctx = super::super::context::VerifyContext::from_ir(&ir);
+        super::super::property::clear_prop_precondition_obligations();
+        super::super::record_verify_assert_precondition_obligations(
+            &ir,
+            &vctx,
+            &vctx.defs,
+            &ir.verifies[0],
+        )
+        .unwrap();
+        let error = super::super::property::check_prop_precondition_obligations()
+            .expect("lost checked conversion");
+        assert!(error.contains("bv<8>"), "{error}");
+    }
+
+    #[test]
+    fn bitvector_conversion_failed_domain_names_the_computed_value() {
+        let source = "system S { n: int = 255; command tick() = { n' = unsigned(bv<8>(n + 1)); } }
+            verify run [depth: 1] { assume { let s = S {}; } assert always true; }";
+        let reason = contract_check(source, 0).unwrap_err();
+        assert!(reason.contains("value 256 "), "{reason}");
     }
 
     #[test]
@@ -957,12 +1032,20 @@ verify safe [depth: 3] { assume { store counters: Counter[1]; let runner = Runne
             let x = smt::int_const("domain_batch_x");
             solver.assert(smt::int_ge(&x, &smt::int_lit(32)));
             let mut obligations: Vec<_> = (0..32)
-                .map(|i| (smt::int_ge(&x, &smt::int_lit(i)), format!("helper_{i}")))
+                .map(|i| {
+                    (
+                        smt::int_ge(&x, &smt::int_lit(i)),
+                        Source::Named(format!("helper_{i}")),
+                    )
+                })
                 .collect();
             take_query_count();
             assert!(violation(&solver, &obligations).is_ok());
             let valid_queries = take_query_count();
-            obligations.push((smt::int_ge(&x, &smt::int_lit(33)), "bad_last".to_owned()));
+            obligations.push((
+                smt::int_ge(&x, &smt::int_lit(33)),
+                Source::Named("bad_last".to_owned()),
+            ));
             assert!(violation(&solver, &obligations)
                 .unwrap_err()
                 .contains("bad_last"));
@@ -989,11 +1072,16 @@ verify safe [depth: 3] { assume { store counters: Counter[1]; let runner = Runne
             let x = smt::int_const("preliminary_x");
             solver.assert(smt::int_ge(&x, &smt::int_lit(32)));
             let mut obligations: Vec<_> = (0..32)
-                .map(|i| (smt::int_ge(&x, &smt::int_lit(i)), format!("valid_{i}")))
+                .map(|i| {
+                    (
+                        smt::int_ge(&x, &smt::int_lit(i)),
+                        Source::Named(format!("valid_{i}")),
+                    )
+                })
                 .collect();
             obligations.push((
                 smt::int_ge(&x, &smt::int_lit(33)),
-                "not_established".to_owned(),
+                Source::Named("not_established".to_owned()),
             ));
             take_query_count();
             assert!(!all_hold(&solver, &obligations));

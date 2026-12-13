@@ -16,3 +16,11 @@ fn f(x: bv<4>, y: bv<8>): bool { Map(0,x,1,y)[1] == x }
 fn f(x: bv<4>, y: bv<8>): bool { Map(x,1,y,2)[x] == 1 }
 fn f(x: bv<4>, y: bv<8>): bool { Seq::concat(Seq(x),Seq(y))[1] == x }
 fn f(x: bv<4>, y: bv<8>): bool { Map(x,1)[y] == 1 }
+fn f(x: bv<4>): bv<8> { truncate<8>(x) }
+fn f(x: bv<8>): bv<8> { truncate<8>(x) }
+fn f(x: bv<8>): bv<4> { zero_extend<4>(x) }
+fn f(x: bv<8>): bv<4> { sign_extend<4>(x) }
+fn f(x: int): bv<4> { zero_extend<4>(x) }
+fn f(x: bv<4>): bv<8> { bv<8>(x) }
+fn f(x: bool): bv<4> { bv<4>(x) }
+fn f(x: real): bv<8> { truncate<8>(x) }

@@ -2810,10 +2810,14 @@ pub(super) fn try_check_verify_block_explicit(
         let next_monitors = match model.advance_monitors(&node.monitors, &node.state) {
             Ok(next) => next,
             Err(MonitorError::OutsideDomain(helper)) => {
+                let hint = match crate::ir::word_constructor_width(&helper) {
+                    Some(width) => format!("input outside the range of bv<{width}> at a reached temporal response at depth {}", depths[index]),
+                    None => format!("precondition of '{helper}' does not hold at a reached temporal response at depth {}", depths[index]),
+                };
                 return Some(VerificationResult::Unprovable {
                     assumptions,
                     name: verify_block.name.clone(),
-                    hint: format!("precondition of '{helper}' does not hold at a reached temporal response at depth {}", depths[index]),
+                    hint,
                     span: verify_block.span,
                     file: verify_block.file.clone(),
                 });

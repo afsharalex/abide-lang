@@ -1,0 +1,25 @@
+fn checked(n: int): bv<8>
+  requires 0 <= n and n < 256
+  ensures unsigned(result) == n
+{ bv<8>(n) }
+
+fn guarded(n: int): bv<8>
+  ensures unsigned(result) == n % 256
+{ if n >= 0 and n < 256 { bv<8>(n) } else { truncate<8>(n) } }
+
+fn low(x: bv<16>): bv<8>
+  ensures unsigned(result) == unsigned(x) % 256
+{ truncate<8>(x) }
+
+fn widen(x: bv<8>): bv<16>
+  ensures unsigned(result) == unsigned(x)
+{ zero_extend<16>(x) }
+
+fn widen_signed(x: bv<8>): bv<16>
+  ensures signed(result) == signed(x)
+  ensures truncate<8>(result) == x
+{ sign_extend<16>(x) }
+
+fn boundary(x: bv<1>): bv<128>
+  ensures signed(result) == signed(x)
+{ sign_extend<128>(x) }

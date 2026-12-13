@@ -6,7 +6,7 @@ use crate::ir::types::IRType;
 // Auxiliary queries share native term construction with the enclosing proof.
 // Keep all of its pending definedness obligations across every early return.
 pub(in crate::verify) struct SavedObligations {
-    operations: Vec<(Bool, String)>,
+    operations: Vec<Obligation>,
     calls: Vec<(Bool, String)>,
     divisors: Vec<(Bool, smt::SmtValue)>,
 }

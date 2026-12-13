@@ -303,7 +303,7 @@ pub(in crate::verify::harness) fn prefix_obligations(
     ctx: &StepEncodingCtx<'_>,
     event: &IRSystemAction,
     params: HashMap<String, SmtValue>,
-) -> Result<Vec<(Bool, String)>, String> {
+) -> Result<Vec<crate::verify::call_domains::Obligation>, String> {
     let saved_calls = crate::verify::call_domains::take();
     let saved_divisors = crate::verify::property::take_prop_div_obligations();
     let symbols = RefCell::new(Vec::new());
@@ -331,7 +331,9 @@ pub(in crate::verify::harness) fn prefix_obligations(
             .ok_or("unsupported atomic prefix divisor sort")?;
         calls.push((
             smt::bool_implies(&guard, &smt::bool_not(&zero)),
-            crate::verify::call_domains::DIVISION_DOMAIN.to_owned(),
+            crate::verify::call_domains::Source::Named(
+                crate::verify::call_domains::DIVISION_DOMAIN.to_owned(),
+            ),
         ));
     }
     Ok(calls)

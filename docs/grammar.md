@@ -319,6 +319,16 @@ unsupported. Pure function internals create no system scheduling boundaries.
 
 ## Expression binding powers
 
+Bitvector conversion is an expression atom with exactly one operand.
+Its width has the same literal restrictions as the corresponding type.
+
+```text
+WordConversion = ("bv" | "truncate" | "zero_extend" | "sign_extend")
+                 "<" PositiveInteger ">" "(" Expr ")"
+```
+
+Ordinary comparisons such as `bv < 8` remain available.
+
 The Pratt parser starts ordinary expressions at minimum binding power zero.
 For an infix token with pair `(left, right)`, it continues when `left` is at
 least the current minimum, then parses the right operand with minimum `right`.

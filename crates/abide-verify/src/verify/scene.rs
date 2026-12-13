@@ -1006,7 +1006,11 @@ pub(super) fn check_scene_block(
                 scope.bound,
             );
             let mut obligations = super::call_domains::take();
-            obligations.extend(super::property::take_prop_precondition_obligations());
+            obligations.extend(
+                super::property::take_prop_precondition_obligations()
+                    .into_iter()
+                    .map(super::call_domains::named),
+            );
             // Check the requested execution before asserting its desired
             // outcome: a false `then` must not hide an invalid call.
             if let Err(reason) = super::call_domains::violation(&solver, &obligations) {
@@ -2385,7 +2389,7 @@ fn check_scene_prefixes(
     fixed_steps: Option<&[i64]>,
     step: usize,
 ) -> SceneCheckResult<()> {
-    let collect = || -> Result<Vec<(Bool, String)>, String> {
+    let collect = || -> Result<Vec<super::call_domains::Obligation>, String> {
         let mut obligations = Vec::new();
         for root in &groups.inst_group_roots {
             if fixed_steps.is_some_and(|steps| steps[*root] != step as i64) {
@@ -2433,13 +2437,17 @@ fn check_scene_prefixes(
             }
         }
         obligations.extend(super::call_domains::take());
-        obligations.extend(super::property::take_prop_precondition_obligations());
+        obligations.extend(
+            super::property::take_prop_precondition_obligations()
+                .into_iter()
+                .map(super::call_domains::named),
+        );
         for (guard, divisor) in super::property::take_prop_div_obligations() {
             let zero = super::property::divisor_zero_condition(&divisor)
                 .ok_or("unsupported scene prefix divisor sort")?;
             obligations.push((
                 smt::bool_implies(&guard, &smt::bool_not(&zero)),
-                super::call_domains::DIVISION_DOMAIN.to_owned(),
+                super::call_domains::Source::Named(super::call_domains::DIVISION_DOMAIN.to_owned()),
             ));
         }
         Ok(obligations)
@@ -2867,7 +2875,10 @@ fn assert_scene_then_assertions(ctx: &SceneTransitionCtx<'_>) -> SceneCheckResul
             })?;
         assertions.push(prop);
     }
-    let obligations = super::property::take_prop_precondition_obligations();
+    let obligations: Vec<_> = super::property::take_prop_precondition_obligations()
+        .into_iter()
+        .map(super::call_domains::named)
+        .collect();
     super::call_domains::violation(ctx.solver, &obligations).map_err(|reason| {
         scene_error_at(
             ctx.scene,

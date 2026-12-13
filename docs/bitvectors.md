@@ -41,6 +41,50 @@ mathematical arithmetic. Arithmetic between different widths or between a
 word and an `int` variable requires an explicit choice of domain. Project
 both operands to integers if mathematical arithmetic is intended.
 
+## Constructing and resizing words
+
+When an input must fit, use `bv<N>(n)`. Its argument is a mathematical
+integer. The verifier checks `0 <= n and n < 2^N` wherever the call is
+evaluated. A precondition, command guard or conditional branch can
+establish that bound. If discarding high bits is intended, use
+`truncate<N>(n)`.
+
+```abide
+fn checked(n: int): bv<8>
+  requires 0 <= n and n < 256
+  ensures unsigned(result) == n
+{ bv<8>(n) }
+
+fn low_byte(n: int): bv<8>
+  ensures unsigned(result) == n % 256
+{ truncate<8>(n) }
+```
+
+| Expression | Result |
+| --- | --- |
+| `bv<8>(255)` | Eight bits set |
+| `bv<8>(256)` or `bv<8>(-1)` | Failed fit obligation when reached |
+| `truncate<8>(256)`, `truncate<8>(-1)` | 0 and 255 |
+| `truncate<8>(bv<16>(4660))` | 52, the low byte of 0x1234 |
+| `zero_extend<16>(bv<8>(255))` | 255, preserving the unsigned value |
+| `sign_extend<16>(bv<8>(255))` | 65535, preserving the signed value −1 |
+
+For word inputs, truncation requires a strictly smaller destination.
+Both extensions require a strictly larger one. To test whether a word
+fits a smaller unsigned representation without loss, project it first,
+for example `bv<8>(unsigned(x))`.
+
+An invalid conversion cannot serve as a successful verification or a
+scene witness. A failed domain check can report the offending input.
+That diagnostic concerns the conversion itself. A counterexample to a
+system assertion requires a valid execution. Simulation stops if it
+evaluates an out-of-range constructor.
+
+The [wire example](../examples/bitvectors/wire.ab) assembles two bytes
+in either order, proves both round trips for every 16-bit instruction,
+and decodes an opcode and a signed displacement. Byte order belongs to
+the encoding function. A word itself has no byte order.
+
 ## Scope and limits
 
 * Shift and rotate counts are integer literals from 0 through the width.
@@ -50,11 +94,12 @@ both operands to integers if mathematical arithmetic is intended.
   operations expand into a sum of bits. The verifier uses exact integers
   with range constraints and modular reductions. Symbolic masks and wide
   nonlinear arithmetic can be expensive.
-* Construction from a runtime integer, truncation and widening between
-  widths are outside this version. There is no implicit conversion. A
-  word has no byte order until an encoding specifies one.
-* The named operations above resolve as built-ins in the absence of a
-  local declaration of the same name.
+* Width changes are always explicit. The four conversion forms require
+  literal widths. Ordinary calls such as `signed(x)` resolve as built-ins
+  in the absence of a local declaration of the same name.
+* A property can require a proof of fit from the local expression guard
+  alone. If state reachability would be needed, this check can be
+  inconclusive. No failing execution is inferred from that outcome.
 
 Try the [packet example](../examples/bitvectors/packet.ab) from the repository root.
 

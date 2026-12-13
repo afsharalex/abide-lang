@@ -182,3 +182,82 @@ pub(super) fn lower_call(
         }
     }
 }
+
+fn constructor_name(width: u16) -> String {
+    format!("$bv<{width}>")
+}
+
+fn constructor_type() -> IRType {
+    IRType::Fn {
+        param: Box::new(IRType::Int),
+        result: Box::new(IRType::Int),
+    }
+}
+
+pub(super) fn constructor(width: u16, ctx: &super::LowerCtx<'_>) -> super::IRFunction {
+    let parameter = "$word_input".to_owned();
+    let input = E::EExpr::Var(E::Ty::Builtin(E::BuiltinTy::Int), parameter.clone(), None);
+    super::IRFunction {
+        name: constructor_name(width),
+        ty: constructor_type(),
+        body: IRExpr::Lam {
+            param: parameter,
+            param_type: IRType::Int,
+            body: Box::new(super::lower_expr(&input, ctx)),
+            span: None,
+        },
+        requires: vec![super::lower_expr(&domain(input, width), ctx)],
+        ensures: Vec::new(),
+        decreases: None,
+        prop_target: None,
+        is_atomic_computation: false,
+        file: None,
+        span: None,
+    }
+}
+
+pub(super) fn conversion(
+    name: &str,
+    ty: &E::Ty,
+    args: &[E::EExpr],
+    span: Option<Span>,
+    ctx: &super::LowerCtx<'_>,
+) -> IRExpr {
+    let invalid = || {
+        ctx.push_error(format!("invalid bitvector conversion {name}"), span);
+        IRExpr::Var {
+            name: "$invalid_word".into(),
+            ty: IRType::Int,
+            span,
+        }
+    };
+    let (Some(width), [arg]) = (ty.word_width(), args) else {
+        return invalid();
+    };
+    if width == 0 || E::check_word_conversion(name, width, &arg.ty()).is_err() {
+        return invalid();
+    }
+    let value = super::lower_expr(arg, ctx);
+    match name {
+        "bv" => {
+            ctx.word_constructors.borrow_mut().insert(width);
+            IRExpr::App {
+                func: Box::new(IRExpr::Var {
+                    name: constructor_name(width),
+                    ty: constructor_type(),
+                    span,
+                }),
+                arg: Box::new(value),
+                ty: IRType::Int,
+                span,
+            }
+        }
+        "truncate" => reduce(value, width, span),
+        "zero_extend" => value,
+        "sign_extend" => match arg.ty().word_width() {
+            Some(source) if source > 0 => reduce(signed(value, source), width, span),
+            _ => invalid(),
+        },
+        _ => invalid(),
+    }
+}

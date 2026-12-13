@@ -2689,6 +2689,7 @@ fn expr_kind_name(kind: &ExprKind) -> &'static str {
         ExprKind::Disjoint(_, _) => "disjointness",
         ExprKind::Neg(_) => "negation",
         ExprKind::Card(_) => "cardinality",
+        ExprKind::WordConversion { .. } => "bitvector conversion",
         ExprKind::Prime(_) => "prime expression",
         ExprKind::Field(_, _) => "field access",
         ExprKind::CallR(_, _, _) => "call with refinement args",
@@ -2785,6 +2786,7 @@ impl TemporalTargetCollector {
             | ExprKind::Not(body)
             | ExprKind::Neg(body)
             | ExprKind::Card(body)
+            | ExprKind::WordConversion { value: body, .. }
             | ExprKind::Prime(body) => self.collect_expr(model, body),
             ExprKind::NamedPair(_, left) => self.collect_expr(model, left),
             ExprKind::Until(left, right)

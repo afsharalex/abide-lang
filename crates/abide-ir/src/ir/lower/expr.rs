@@ -63,6 +63,9 @@ pub(super) fn lower_expr(e: &E::EExpr, ctx: &LowerCtx<'_>) -> IRExpr {
         E::EExpr::Call(ty, f, args, sp) => lower_call_expr(ty, f, args, *sp, ctx),
         E::EExpr::CallR(ty, f, refs, args, sp) => lower_call_ref_expr(ty, f, refs, args, *sp, ctx),
         E::EExpr::QualCall(ty, type_name, func_name, args, sp) => {
+            if type_name == E::WORD_CONVERSION_SCOPE {
+                return super::bitvectors::conversion(func_name, ty, args, *sp, ctx);
+            }
             if type_name == E::WORD_SCOPE {
                 return super::bitvectors::lower_call(func_name, args, *sp, ctx);
             }

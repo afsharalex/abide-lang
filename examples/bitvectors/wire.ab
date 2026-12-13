@@ -1,0 +1,38 @@
+/// Encode a 16-bit instruction as two bytes and decode in either byte order.
+type Byte = bv<8>;
+type Instruction = bv<16>;
+
+fn first_be(x: Instruction): Byte { truncate<8>(shr(x, 8)) }
+fn first_le(x: Instruction): Byte { truncate<8>(x) }
+
+fn decode_be(a: Byte, b: Byte): Instruction {
+    shl(zero_extend<16>(a), 8) + zero_extend<16>(b)
+}
+
+fn decode_le(a: Byte, b: Byte): Instruction {
+    zero_extend<16>(a) + shl(zero_extend<16>(b), 8)
+}
+
+fn round_trip(x: Instruction): bool
+  ensures result
+{
+    decode_be(first_be(x), first_le(x)) == x and
+    decode_le(first_le(x), first_be(x)) == x
+}
+
+/// An independent known vector anchors the byte order. The two input bytes
+/// are 0xAB and 0xCD. Swapping them changes 0xABCD into 0xCDAB.
+fn byte_order(a: Byte, b: Byte): bool
+  requires a == 171 and b == 205
+  ensures result
+{ decode_be(a, b) == 43981 and decode_le(a, b) == 52651 }
+
+/// The top four bits are an opcode. The low twelve form a signed displacement.
+fn decode_offset(x: Instruction): int
+  requires x == 45055
+  ensures result == -1
+{ signed(sign_extend<16>(truncate<12>(x))) }
+
+fn opcode(x: Instruction): bv<4>
+  ensures unsigned(result) == unsigned(x) / 4096
+{ truncate<4>(shr(x, 12)) }

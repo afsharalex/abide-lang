@@ -1500,6 +1500,35 @@ pub struct ElabResult {
 
 /// Built-in word operations resolve only when no lexical declaration exists.
 pub const WORD_SCOPE: &str = "$word";
+pub const WORD_CONVERSION_SCOPE: &str = "$word_conversion";
+
+/// The target is fixed by the source syntax. Only transparent refinements
+/// and aliases preserve the operand's underlying arithmetic domain.
+pub fn check_word_conversion(op: &str, width: u16, value: &Ty) -> Result<(), String> {
+    let mut source = value;
+    while let Ty::Alias(_, inner) | Ty::Refinement(inner, _) = source {
+        source = inner;
+    }
+    let integer = matches!(source, Ty::Builtin(BuiltinTy::Int));
+    let expected = match op {
+        "bv" if integer => return Ok(()),
+        "bv" => "a mathematical integer (use signed or unsigned for a word)",
+        "truncate" if integer || source.word_width().is_some_and(|n| n > width) => return Ok(()),
+        "truncate" => "an integer or a strictly wider word",
+        "zero_extend" | "sign_extend" if source.word_width().is_some_and(|n| n < width) => {
+            return Ok(())
+        }
+        "zero_extend" | "sign_extend" => "a strictly narrower word",
+        _ => return Err(format!("unknown bitvector conversion {op}")),
+    };
+    let actual = match source.word_width() {
+        Some(n) => format!("bv<{n}>"),
+        None => source.name().to_owned(),
+    };
+    Err(format!(
+        "bitvector conversion {op}<{width}> expects {expected}, found {actual}"
+    ))
+}
 
 pub fn word_result(name: &str, args: &[EExpr]) -> Option<Result<Ty, String>> {
     let arity = match name {

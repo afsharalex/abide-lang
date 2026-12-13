@@ -2243,3 +2243,59 @@ fn bitvector_signed_projection_uses_the_high_bit_instead_of_an_unresolved_call()
         "{text}"
     );
 }
+
+#[test]
+fn bitvector_conversion_emits_a_single_checked_domain_per_width() {
+    let ast = abide_syntax::parse::parse_string(
+        "fn check(n: int): bv<8> { bv<8>(n) } fn twice(n: int): bv<8> { bv<8>(n+1) }",
+    )
+    .unwrap();
+    let (typed, errors) = abide_sema::elab::elaborate(&ast);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, errors) = super::lower(&typed);
+    assert!(!errors.has_errors(), "{errors:?}");
+    assert_eq!(ir.functions.len(), 3);
+    let helper = &ir.functions[2];
+    assert_eq!(helper.name, "$bv<8>");
+    assert_eq!(helper.requires.len(), 1);
+    let req = format!("{:?}", helper.requires);
+    for fragment in ["OpGe", "value: 0", "OpLt", "value: 256"] {
+        assert!(req.contains(fragment), "{req}");
+    }
+    for f in &ir.functions[..2] {
+        let IRExpr::Lam { body, .. } = &f.body else {
+            panic!("missing body")
+        };
+        assert!(
+            matches!(body.as_ref(), IRExpr::App { func, .. } if matches!(func.as_ref(), IRExpr::Var {name,..} if name == &helper.name))
+        );
+    }
+}
+
+#[test]
+fn bitvector_conversion_narrowing_and_sign_extension_reduce_at_destination_width() {
+    let ast = abide_syntax::parse::parse_string(
+        "fn low(n: bv<16>): bv<8> { truncate<8>(n) } fn wide(n: bv<4>): bv<8> { sign_extend<8>(n) }"
+    ).unwrap();
+    let (typed, errors) = abide_sema::elab::elaborate(&ast);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, errors) = super::lower(&typed);
+    assert!(!errors.has_errors(), "{errors:?}");
+    assert_eq!(ir.functions.len(), 2);
+    for f in &ir.functions {
+        let IRExpr::Lam { body, .. } = &f.body else {
+            panic!("missing body")
+        };
+        let IRExpr::BinOp { op, right, .. } = body.as_ref() else {
+            panic!("missing reduction")
+        };
+        assert_eq!(op, "OpMod");
+        assert!(matches!(
+            right.as_ref(),
+            IRExpr::Lit {
+                value: LitVal::Int { value: 256 },
+                ..
+            }
+        ));
+    }
+}

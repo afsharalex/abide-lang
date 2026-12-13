@@ -475,6 +475,43 @@ fn try_encode_slot_app(
     };
 
     if kind != AppHeadKind::Query {
+        if let Some(width) = crate::ir::word_constructor_width(&full_name) {
+            use crate::verify::call_domains;
+            let entry = ctx
+                .vctx
+                .defs
+                .get(&full_name)
+                .ok_or("missing checked word constructor")?;
+            let ([arg], [(param, IRType::Int)], [domain]) = (
+                args.as_slice(),
+                entry.params.as_slice(),
+                entry.requires.as_slice(),
+            ) else {
+                return Err("invalid checked word constructor".into());
+            };
+            let value = try_encode_slot_expr(ctx, arg, step)?;
+            let mut params = ctx.params.clone();
+            params.insert(param.clone(), value.clone());
+            let local = SlotEncodeCtx {
+                params,
+                bindings: ctx.bindings.clone(),
+                ..*ctx
+            };
+            let condition = try_encode_slot_expr(&local, domain, step)?.to_bool()?;
+            if let Some(conditions) = ctx.vctx.defs.call_preconditions(expr) {
+                for requirement in &conditions {
+                    call_domains::record_state_candidate(ctx, requirement);
+                }
+            }
+            call_domains::record_from(
+                condition,
+                call_domains::Source::Word {
+                    width,
+                    input: value.as_int()?.clone(),
+                },
+            );
+            return Ok(value);
+        }
         // Actual arguments are evaluated even if expansion drops an unused
         // formal parameter. Preserve nested argument call-domain obligations.
         for arg in &args {

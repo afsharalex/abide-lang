@@ -690,10 +690,14 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
                 *sp,
             )
         }
-        EExpr::QualCall(_ty, type_name, func_name, args, sp) => {
+        EExpr::QualCall(ty, type_name, func_name, args, sp) => {
             let resolved_args: Vec<EExpr> =
                 args.iter().map(|e| resolve_expr(ctx, bound, e)).collect();
-            let resolved_ty = infer_qualcall_type(ctx, type_name, func_name, &resolved_args);
+            let resolved_ty = if type_name == crate::elab::types::WORD_CONVERSION_SCOPE {
+                ty.clone()
+            } else {
+                infer_qualcall_type(ctx, type_name, func_name, &resolved_args)
+            };
             EExpr::QualCall(
                 resolved_ty,
                 type_name.clone(),

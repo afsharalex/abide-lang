@@ -1049,6 +1049,35 @@ pub(super) fn is_closed_value(expr: &IRExpr) -> bool {
 }
 
 fn encode_pure_app_values(expr: &IRExpr, scope: PureEncodingScope<'_>) -> Result<SmtValue, String> {
+    // Bind the input once. On failure the witness must come from the exact
+    // term used in the failed range check, even for a computed argument.
+    if let (Some(ctx), IRExpr::App { func, arg, .. }) = (scope.precheck, expr) {
+        if let IRExpr::Var { name, .. } = func.as_ref() {
+            if let Some(width) = crate::ir::word_constructor_width(name) {
+                let entry = scope
+                    .defs
+                    .get(name)
+                    .ok_or("missing checked word constructor")?;
+                let ([(param, IRType::Int)], [domain]) =
+                    (entry.params.as_slice(), entry.requires.as_slice())
+                else {
+                    return Err("invalid checked word constructor".into());
+                };
+                let value =
+                    encode_pure_expr_inner(arg, scope.env, scope.vctx, scope.defs, scope.precheck)?;
+                let mut env = scope.env.clone();
+                env.insert(param.clone(), value.clone());
+                check_call_domains(
+                    expr,
+                    scope.with_env(&env),
+                    ctx,
+                    std::slice::from_ref(domain),
+                    Some((width, &value)),
+                )?;
+                return Ok(value);
+            }
+        }
+    }
     verify_call_preconditions(expr, scope)?;
     if let Some(value) = encode_recursive_app(expr, scope)? {
         return Ok(value);
@@ -1103,7 +1132,16 @@ fn verify_call_preconditions(expr: &IRExpr, scope: PureEncodingScope<'_>) -> Res
     if preconditions.is_empty() {
         return Ok(());
     }
+    check_call_domains(expr, scope, ctx, &preconditions, None)
+}
 
+fn check_call_domains(
+    expr: &IRExpr,
+    scope: PureEncodingScope<'_>,
+    ctx: &PrecheckCtx<'_>,
+    preconditions: &[IRExpr],
+    word: Option<(u16, &SmtValue)>,
+) -> Result<(), String> {
     let mut context_bools = Vec::new();
     for req in ctx.fn_requires {
         let req_val = encode_pure_expr(req, scope.env, scope.vctx, scope.defs)?;
@@ -1112,7 +1150,7 @@ fn verify_call_preconditions(expr: &IRExpr, scope: PureEncodingScope<'_>) -> Res
     for assumption in ctx.extra_assumptions {
         context_bools.push(assumption.clone());
     }
-    for pre in &preconditions {
+    for pre in preconditions {
         // Nested calls in a precondition still execute in the caller's
         // context. In particular, an inlined sequence update needs its bounds.
         let pre_val = encode_pure_expr_inner(pre, scope.env, scope.vctx, scope.defs, Some(ctx))?;
@@ -1123,8 +1161,24 @@ fn verify_call_preconditions(expr: &IRExpr, scope: PureEncodingScope<'_>) -> Res
             vc_solver.assert(ctx_bool);
         }
         vc_solver.assert(smt::bool_not(&pre_bool));
-        if super::fn_verify::check_with_fn_domains(&vc_solver) != SatResult::Unsat {
+        let result = super::fn_verify::check_with_fn_domains(&vc_solver);
+        if result != SatResult::Unsat {
             record_fn_precondition_failure_span(super::expr_span(expr));
+            if let Some((width, value)) = word {
+                if result == SatResult::Sat {
+                    let input = value.as_int()?;
+                    if let Some(n) = vc_solver
+                        .get_model()
+                        .and_then(|model| model.eval(input, true))
+                        .and_then(|n| n.as_integer())
+                    {
+                        return Err(crate::ir::word_fit_error(width, &n));
+                    }
+                }
+                return Err(format!(
+                    "could not establish that the input fits bv<{width}>"
+                ));
+            }
             return Err(crate::messages::FN_CALL_PRECONDITION_FAILED.to_owned());
         }
     }

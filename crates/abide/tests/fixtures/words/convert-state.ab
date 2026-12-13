@@ -1,0 +1,20 @@
+system Decoder {
+    raw: int = 255;
+    high: bv<16> = 0;
+    low: bv<8> = 0;
+    wide: bv<16> = 0;
+    command read_word() = {
+        high' = sign_extend<16>(bv<8>(raw));
+        low' = truncate<8>(raw + 1);
+        wide' = zero_extend<16>(bv<8>(raw));
+    }
+}
+verify never_negative [depth: 1] {
+    assume { let d = Decoder {}; }
+    assert always signed(high) >= 0;
+}
+scene decodes {
+    given { let d = Decoder {}; }
+    when { d.read_word(); }
+    then { assert high == 65535 and low == 0 and wide == 255; }
+}

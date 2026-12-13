@@ -251,13 +251,17 @@ impl DefEnv {
     }
 
     /// Follow source arguments and original definitions before substitution can
-    /// erase a strict read. Visit each definition once, including recursive ones.
-    pub(super) fn may_read_partial_collection(&self, expr: &IRExpr) -> bool {
+    /// erase a partial read or checked word conversion. Visit each definition
+    /// once, including recursive ones.
+    pub(super) fn needs_strict_evaluation(&self, expr: &IRExpr) -> bool {
         fn visit(defs: &DefEnv, expr: &IRExpr, seen: &mut HashSet<String>) -> bool {
             if super::collections::is_partial_collection_read(expr) {
                 return true;
             }
             if let IRExpr::Var { name, .. } = expr {
+                if crate::ir::word_constructor_width(name).is_some() {
+                    return true;
+                }
                 if let Some(entry) = defs.get(name) {
                     if seen.insert(name.clone())
                         && (visit(defs, &entry.body, seen)

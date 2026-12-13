@@ -373,6 +373,9 @@ pub(super) fn check_prop_precondition_obligations() -> Option<String> {
         let vc = AbideSolver::new();
         vc.assert(smt::bool_not(obligation));
         if vc.check() != SatResult::Unsat {
+            if let Some(width) = crate::ir::word_constructor_width(fn_name) {
+                return Some(format!("could not establish that the input to bv<{width}> fits at this property call site"));
+            }
             return Some(format!(
                 "precondition of '{fn_name}' may not hold at call site in property"
             ));
@@ -383,7 +386,7 @@ pub(super) fn check_prop_precondition_obligations() -> Option<String> {
 
 // ── Property encoding context ────────────────────────────────────────
 
-type CollectionReadObligations = std::rc::Rc<RefCell<Vec<(Bool, String)>>>;
+type CollectionReadObligations = std::rc::Rc<RefCell<Vec<super::call_domains::Obligation>>>;
 
 /// Tracks quantifier-bound variables mapping `var_name` → (`entity_name`, `slot_index`).
 ///
@@ -2899,7 +2902,7 @@ fn record_prop_app_preconditions(
         return Ok(());
     };
     for arg in &args {
-        if enc.defs.may_read_partial_collection(arg) {
+        if enc.defs.needs_strict_evaluation(arg) {
             encode_prop_value(enc.pool, enc.vctx, enc.defs, enc.property, arg, enc.step)?;
         }
     }
@@ -3333,10 +3336,15 @@ fn encode_prop_binop_value(
                 let obligation = smt::bool_implies(&current_path_guard(), &valid);
                 let name = super::call_domains::SLICE_DOMAIN.to_owned();
                 if let Some(reads) = &enc.property.collection_reads {
-                    reads.borrow_mut().push((obligation, name));
+                    reads
+                        .borrow_mut()
+                        .push(super::call_domains::named((obligation, name)));
                     Ok(())
                 } else {
-                    super::call_domains::violation(&AbideSolver::new(), &[(obligation, name)])
+                    super::call_domains::violation(
+                        &AbideSolver::new(),
+                        &[super::call_domains::named((obligation, name))],
+                    )
                 }
             })
         }
@@ -3687,9 +3695,14 @@ fn encode_prop_index_value(
                 lookup_operand(key),
                 enc.step
             );
-            reads.borrow_mut().push((obligation, lookup));
+            reads
+                .borrow_mut()
+                .push(super::call_domains::named((obligation, lookup)));
         } else {
-            super::call_domains::violation(&AbideSolver::new(), &[(obligation, name)])?;
+            super::call_domains::violation(
+                &AbideSolver::new(),
+                &[super::call_domains::named((obligation, name))],
+            )?;
         }
     }
     collections::encode_collection_index(&arr, &k, expr_type(map), ty)

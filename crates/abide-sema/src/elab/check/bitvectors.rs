@@ -85,6 +85,19 @@ pub(super) fn check(expr: &EExpr, errors: &mut Vec<ElabError>) {
             }
             return;
         }
+        EExpr::QualCall(ty, ns, name, args, _)
+            if ns == crate::elab::types::WORD_CONVERSION_SCOPE =>
+        {
+            match (ty.word_width(), args.as_slice()) {
+                (Some(width), [arg]) => {
+                    match crate::elab::types::check_word_conversion(name, width, &arg.ty()) {
+                        Ok(()) => return,
+                        Err(message) => message,
+                    }
+                }
+                _ => "malformed bitvector conversion".into(),
+            }
+        }
         EExpr::QualCall(_, ns, name, args, _) if ns == crate::elab::types::WORD_SCOPE => {
             match crate::elab::types::word_result(name, args) {
                 Some(Err(message)) => message,

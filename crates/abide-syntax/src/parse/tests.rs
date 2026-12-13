@@ -5483,3 +5483,21 @@ fn bitvector_width_is_a_positive_literal_in_type_positions() {
         assert!(parse_string(&format!("type Word = bv<{width}>;")).is_err());
     }
 }
+
+#[test]
+fn bitvector_conversions_have_a_width_and_a_single_expression() {
+    let ast = parse_program("fn widen(x: bv<4>): bv<8> = sign_extend<8>(x);");
+    assert!(format!("{ast:?}").contains("WordConversion"));
+    parse_program("fn compare(bv: int): bool = bv < 8;");
+    for bad in [
+        "bv<0>(n)",
+        "truncate<65536>(n)",
+        "sign_extend<8>(n,n)",
+        "zero_extend<8>()",
+    ] {
+        assert!(
+            parse_string(&format!("fn f(n: int): bv<8> = {bad};")).is_err(),
+            "{bad}"
+        );
+    }
+}

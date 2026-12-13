@@ -964,6 +964,30 @@ impl Parser {
 
     fn expr_name_atom(&mut self) -> Result<Expr, ParseError> {
         let (n1, n1_span) = self.expect_name()?;
+        // Look through the closing angle and opening parenthesis so a
+        // comparison such as `bv < 8` remains an ordinary comparison.
+        if matches!(
+            n1.as_str(),
+            "bv" | "truncate" | "zero_extend" | "sign_extend"
+        ) && matches!(self.peek(), Some(Token::Lt))
+            && matches!(self.peek_at(1), Some(Token::IntLit(_)))
+            && matches!(self.peek_at(2), Some(Token::Gt))
+            && matches!(self.peek_at(3), Some(Token::LParen))
+        {
+            self.advance();
+            let (width, _) = self.word_width()?;
+            self.expect(&Token::LParen)?;
+            let value = Box::new(self.expr()?);
+            let end = self.expect(&Token::RParen)?;
+            return Ok(Expr {
+                kind: ExprKind::WordConversion {
+                    operation: n1,
+                    width,
+                    value,
+                },
+                span: n1_span.merge(end),
+            });
+        }
         if self.eat(&Token::ColonColon).is_some() {
             return self.expr_qualified_name(n1, n1_span);
         }

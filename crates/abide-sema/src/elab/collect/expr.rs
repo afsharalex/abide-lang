@@ -393,6 +393,17 @@ pub(super) fn collect_expr(expr: &ast::Expr) -> EExpr {
         ast::ExprKind::True => EExpr::Lit(bool_ty(), Literal::Bool(true), sp),
         ast::ExprKind::False => EExpr::Lit(bool_ty(), Literal::Bool(false), sp),
 
+        ast::ExprKind::WordConversion {
+            operation,
+            width,
+            value,
+        } => EExpr::QualCall(
+            Ty::Builtin(BuiltinTy::BitVector(*width)),
+            crate::elab::types::WORD_CONVERSION_SCOPE.into(),
+            operation.clone(),
+            vec![collect_expr(value)],
+            sp,
+        ),
         ast::ExprKind::Qual2(s, n) => EExpr::Qual(u(), s.clone(), n.clone(), sp),
         ast::ExprKind::Qual3(s, t, n) => EExpr::Qual(u(), format!("{s}::{t}"), n.clone(), sp),
         ast::ExprKind::State1(c) => EExpr::Var(u(), c.clone(), sp),

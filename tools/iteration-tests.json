@@ -4,6 +4,36 @@
   "required": [
     {
       "binary": "abide::bitvectors",
+      "name": "word_conversions_preserve_meaning_and_guard_checked_inputs",
+      "purpose": "Check fit, guarded inputs, truncation and both extensions on both solvers"
+    },
+    {
+      "binary": "abide::bitvectors",
+      "name": "word_conversions_check_reachable_command_inputs_only",
+      "purpose": "Distinguish a reachable overflow from a blocked command"
+    },
+    {
+      "binary": "abide::bitvectors",
+      "name": "word_conversions_are_strict_even_if_a_property_ignores_the_result",
+      "purpose": "Preserve checked conversions under helper expansion and temporal reduction"
+    },
+    {
+      "binary": "abide::bitvectors",
+      "name": "word_conversions_prove_wire_round_trips_and_detect_swapped_bytes",
+      "purpose": "Anchor wire byte order, instruction decoding and a genuine negative witness"
+    },
+    {
+      "binary": "abide::bitvectors",
+      "name": "word_conversions_execute_or_stop_at_the_checked_boundary",
+      "purpose": "Check successful simulation and the exact rejected value"
+    },
+    {
+      "binary": "abide::bitvectors",
+      "name": "word_conversions_replay_a_concrete_failure_and_refuse_bad_inputs",
+      "purpose": "Require concrete replay, a reachable scene and invalid-input refusal"
+    },
+    {
+      "binary": "abide::bitvectors",
       "name": "word_command_inputs_cover_exactly_the_admitted_residues",
       "purpose": "Preserve literal-width word arithmetic, typing and evidence"
     },

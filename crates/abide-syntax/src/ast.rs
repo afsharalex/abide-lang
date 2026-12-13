@@ -1275,6 +1275,12 @@ pub enum SetCompBinder {
 /// elaborator enforces that constraint.
 #[derive(Debug, Clone)]
 pub enum ExprKind {
+    /// Explicit literal-width word construction or width change.
+    WordConversion {
+        operation: String,
+        width: u16,
+        value: Box<Expr>,
+    },
     /// Parser error recovery placeholder.
     Error(ErrorNode),
     // Level 0: composition, pipe

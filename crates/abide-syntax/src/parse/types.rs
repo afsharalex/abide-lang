@@ -11,6 +11,14 @@ use crate::span::Span;
 
 impl Parser {
     fn word_type(&mut self, start: Span) -> Result<TypeRef, ParseError> {
+        let (width, end) = self.word_width()?;
+        Ok(TypeRef {
+            kind: TypeRefKind::BitVector(width),
+            span: start.merge(end),
+        })
+    }
+
+    pub(super) fn word_width(&mut self) -> Result<(u16, Span), ParseError> {
         let (value, span) = self.expect_int()?;
         let width = u16::try_from(value)
             .ok()
@@ -23,10 +31,7 @@ impl Parser {
                 )
             })?;
         let end = self.expect(&Token::Gt)?;
-        Ok(TypeRef {
-            kind: TypeRefKind::BitVector(width),
-            span: start.merge(end),
-        })
+        Ok((width, end))
     }
 
     /// Parse `enum Name =...` or `enum Name<T, E> =...`

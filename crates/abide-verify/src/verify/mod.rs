@@ -3940,8 +3940,8 @@ fn record_verify_assert_precondition_obligations(
             .map(|_| ())
     };
     for expr in &verify_block.asserts {
-        if defs.may_read_partial_collection(expr) {
-            check_source_collection_domains(expr, defs, &encode)?;
+        if defs.needs_strict_evaluation(expr) {
+            check_source_expression_domains(expr, defs, &encode)?;
         } else {
             // Record other call and division obligations where the state encoder applies.
             let _ = encode(expr);
@@ -3953,7 +3953,7 @@ fn record_verify_assert_precondition_obligations(
 /// A liveness reduction may inline and discard strict helper arguments. Check
 /// its state predicates before reduction. A future state's presence cannot
 /// be inferred from the trigger in an earlier state.
-fn check_source_collection_domains(
+fn check_source_expression_domains(
     expr: &IRExpr,
     defs: &defenv::DefEnv,
     encode: &impl Fn(&IRExpr) -> Result<(), String>,
@@ -3961,8 +3961,8 @@ fn check_source_collection_domains(
     if temporal::contains_liveness(expr) {
         let mut result = Ok(());
         expr.for_each_child(&mut |child| {
-            if result.is_ok() && defs.may_read_partial_collection(child) {
-                result = check_source_collection_domains(child, defs, encode);
+            if result.is_ok() && defs.needs_strict_evaluation(child) {
+                result = check_source_expression_domains(child, defs, encode);
             }
         });
         result
@@ -6079,11 +6079,11 @@ fn check_verify_block(
     let system = safety.system();
     let bound = system.bound();
 
-    let needs_collection_check = verify_block
+    let needs_source_check = verify_block
         .asserts
         .iter()
-        .any(|expr| defs.may_read_partial_collection(expr));
-    if !needs_collection_check {
+        .any(|expr| defs.needs_strict_evaluation(expr));
+    if !needs_source_check {
         if let Some(result) = relational::try_check_verify_block_relational(
             ir,
             verify_block,
@@ -6124,10 +6124,10 @@ fn check_verify_block(
         return result;
     }
 
-    if !needs_collection_check {
+    if !needs_source_check {
         call_domains::invariants::strengthen(&safety, config, &encoding, &solver);
     }
-    let property_result = if needs_collection_check {
+    let property_result = if needs_source_check {
         // Check the source assertions before expansion or simplification can
         // erase a strict argument. Presence is proved against this prefix,
         // before the property itself is asserted.
@@ -6162,7 +6162,7 @@ fn check_verify_block(
         bound,
         started_at: start,
     };
-    let predicates = if needs_collection_check {
+    let predicates = if needs_source_check {
         &verify_block.asserts[..]
     } else {
         safety.step_properties()

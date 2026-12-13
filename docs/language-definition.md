@@ -154,6 +154,12 @@ a residue in [0, 2^N). Addition, subtraction, multiplication and negation reduce
 at every operation. Division, remainder and ordering are unsigned. Division
 and remainder require a nonzero divisor. Widths do not mix implicitly.
 
+**NUM-5 — Contract.** For mathematical integer x, `bv<N>(x)` preserves x
+and requires 0 ≤ x < 2ᴺ at every evaluated call. `truncate<N>(x)` returns x
+modulo 2ᴺ for integers and the low N bits of strictly wider words.
+`zero_extend<N>(x)` and `sign_extend<N>(x)` widen a word while preserving
+its unsigned and two's-complement signed readings respectively.
+
 ## Computation and obligations
 
 **EXEC-1 — Contract.** Function preconditions are obligations at executable call
@@ -250,6 +256,7 @@ scope and require an actual failing verdict or rejected corrupted witness.
 | NUM-1/2, RESULT-2 | [Integers](../crates/abide/tests/exact_integers.rs), [integer execution](../crates/abide/tests/exact_integer_runtime.rs), [reals](../crates/abide/tests/real_literals.rs), [replay controls](../crates/abide-verify/src/verify/tests/witness_replay.rs) |
 | NUM-3 | [Current float coverage](../crates/abide/tests/float_semantics.rs); the remainder correction is not yet a completed conformance claim |
 | NUM-4 | [Word operations, bounds, scenes and replay](../crates/abide/tests/bitvectors.rs) |
+| NUM-5 | [Conversion and strictness checks](../crates/abide/tests/bitvectors.rs), [wire-format proofs](../examples/bitvectors/wire.ab) |
 | CORE-3, EXEC-1/2 | [Imperative helper bridge](../crates/abide/tests/imperative_system_helpers.rs), [recursive contracts](../crates/abide/tests/escrow_contracts.rs), [nested recursion](../crates/abide/tests/nested_recursion.rs) |
 | STATE-1/2 | [Sequence transitions](../crates/abide/tests/sequence_state.rs), real/replay tests above; general initialization resolution gaps remain documented in capabilities |
 | TRACE-1 | [Terminal prefixes](../crates/abide/tests/terminal_prefix.rs), [temporal checks](../crates/abide/tests/sequence_temporal.rs), [complete finite VM comparisons](../crates/abide/tests/vm_finite.rs) |

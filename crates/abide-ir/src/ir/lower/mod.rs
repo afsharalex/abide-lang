@@ -229,6 +229,13 @@ fn lower_with_mode(er: &E::ElabResult, mode: CompileMode) -> (IRProgram, LowerDi
         }
     }
 
+    // Checked word construction is a partial identity. Emit one private
+    // definition for each used width so the ordinary call-domain machinery
+    // checks it at the use site, including conditional and temporal paths.
+    for &width in ctx.word_constructors.borrow().iter() {
+        program.functions.push(bitvectors::constructor(width, &ctx));
+    }
+
     for scene in &mut program.scenes {
         inline_scene_queries(scene, &program.systems);
     }
@@ -385,6 +392,7 @@ pub struct LowerCtx<'a> {
     /// Parameters keep their refinement types (execution typing).
     refined_params: bool,
     pub variants: &'a VariantInfo<'a>,
+    word_constructors: std::cell::RefCell<std::collections::BTreeSet<u16>>,
     domain_helpers: std::cell::RefCell<std::collections::BTreeSet<String>>,
     active_enums: std::cell::RefCell<std::collections::HashSet<String>>,
     /// Names of newtype declarations. Used to detect newtype constructor
@@ -405,6 +413,7 @@ impl<'a> LowerCtx<'a> {
             refined_params: false,
             variants,
             active_enums: Default::default(),
+            word_constructors: Default::default(),
             domain_helpers: Default::default(),
             newtypes,
             command_returns: CommandReturns::new(),
