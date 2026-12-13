@@ -206,6 +206,8 @@ impl Parser {
         let mut folds = 0usize;
         loop {
             if self.at_end()
+                || (self.fn_body_depth == Some(self.delimiter_depth)
+                    && self.peek() == Some(&Token::Eq))
                 || (self.operation_header
                     && self.peek() == Some(&Token::Eq)
                     && self.peek_at(1) == Some(&Token::LBrace))
@@ -252,7 +254,7 @@ impl Parser {
                 break;
             }
             if let Some((l_bp, r_bp)) = self.peek().and_then(|t| {
-                if self.no_in && matches!(t, Token::In) {
+                if self.in_separator_depth == Some(self.delimiter_depth) && matches!(t, Token::In) {
                     None
                 } else {
                     infix_bp(t)
@@ -420,11 +422,8 @@ impl Parser {
         let ty = self.type_ref()?;
         // Optional `in coll` after the type
         let in_expr = if self.eat(&Token::In).is_some() {
-            let old_no_in = self.no_in;
-            self.no_in = true;
-            // Parse at min_bp=3 so `|` (BP_CHOICE=1) stops the expression.
-            let coll = self.expr_bp(3)?;
-            self.no_in = old_no_in;
+            // Stop at the quantifier pipe. Membership inside groups is still infix.
+            let coll = self.with_in_separator(|p| p.expr_bp(3))?;
             Some(Box::new(coll))
         } else {
             None
@@ -462,10 +461,7 @@ impl Parser {
         let ty = self.type_ref()?;
         // Optional `in coll` after the type
         let in_expr = if self.eat(&Token::In).is_some() {
-            let old_no_in = self.no_in;
-            self.no_in = true;
-            let coll = self.expr_bp(3)?;
-            self.no_in = old_no_in;
+            let coll = self.with_in_separator(|p| p.expr_bp(3))?;
             Some(Box::new(coll))
         } else {
             None
@@ -479,15 +475,25 @@ impl Parser {
         })
     }
 
+    fn with_in_separator<T>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Result<T, ParseError>,
+    ) -> Result<T, ParseError> {
+        let outer = self.in_separator_depth.replace(self.delimiter_depth);
+        let result = parse(self);
+        self.in_separator_depth = outer;
+        result
+    }
+
     fn parse_let_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.expect(&Token::Let)?;
-        let old_no_in = self.no_in;
-        self.no_in = true;
-        let mut binds = vec![self.let_bind()?];
-        while self.eat(&Token::Comma).is_some() {
-            binds.push(self.let_bind()?);
-        }
-        self.no_in = old_no_in;
+        let binds = self.with_in_separator(|p| {
+            let mut binds = vec![p.let_bind()?];
+            while p.eat(&Token::Comma).is_some() {
+                binds.push(p.let_bind()?);
+            }
+            Ok(binds)
+        })?;
         self.expect(&Token::In)?;
         let body = self.expr_bp(7)?; // body is Expr3
         let span = start.merge(body.span);
@@ -860,7 +866,7 @@ impl Parser {
         if !matches!(self.peek_at(1), Some(Token::Colon) | Some(Token::In)) {
             return Ok(None);
         }
-        let saved = self.pos;
+        let saved = (self.pos, self.delimiter_depth);
         let (var, _) = self.expect_name()?;
         let binder = if var == "_" {
             crate::ast::SetCompBinder::Wildcard
@@ -870,7 +876,7 @@ impl Parser {
         let domain = self.parse_optional_comprehension_domain()?;
         let source = self.parse_optional_comprehension_source()?;
         if !matches!(self.peek(), Some(Token::Where)) {
-            self.pos = saved;
+            (self.pos, self.delimiter_depth) = saved;
             return Ok(None);
         }
         self.advance();
@@ -1012,11 +1018,11 @@ impl Parser {
             Some(Token::LParen) => {
                 self.advance();
                 if matches!(&lhs.kind, ExprKind::Var(name) if name == "Rel") {
-                    let saved = self.pos;
+                    let saved = (self.pos, self.delimiter_depth);
                     if let Ok(expr) = self.relation_comprehension_call(start) {
                         return Ok(expr);
                     }
-                    self.pos = saved;
+                    (self.pos, self.delimiter_depth) = saved;
                 }
                 let args = self.comma_sep_expr(&Token::RParen)?;
                 let end = self.expect(&Token::RParen)?;

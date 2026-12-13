@@ -116,6 +116,11 @@ check covers only the reported depth and store scope.
 
 ## Numeric and collection boundaries
 
+In a `let` expression, the ungrouped `in` separates the bindings from the
+body. Group membership in a binding value, for example
+`let present = (2 in Seq(1, 2)) in present`. The same rule applies to a
+choice predicate, as in `let n = choose i: int where (i in Set(1, 2)) in n`.
+
 Arithmetic and ordering operators take `int`, `real` or `float` operands;
 `+`, `-`, `*` and the comparison operators also apply to two sets or relations.
 A `string` supports only `==` and `!=`: concatenation, ordering, length and

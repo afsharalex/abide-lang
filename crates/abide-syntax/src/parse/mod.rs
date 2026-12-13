@@ -279,12 +279,14 @@ pub struct Parser {
     pos: usize,
     errors: Vec<ParseError>,
     recovering: bool,
-    /// When true, `Token::In` is not treated as an infix operator.
-    /// Used inside `let` binding values to avoid consuming the `let...in` separator.
-    no_in: bool,
+    /// Only an ungrouped `in` separates the binding value from the body.
+    in_separator_depth: Option<usize>,
+    delimiter_depth: usize,
     /// Current expression recursion depth, used to bound structural nesting
     /// (see [`MAX_EXPR_DEPTH`]).
     expr_depth: usize,
+    /// At this depth a single equals ends a function contract.
+    fn_body_depth: Option<usize>,
     operation_header: bool,
     process_body: bool,
 }
@@ -297,8 +299,10 @@ impl Parser {
             pos: 0,
             errors: Vec::new(),
             recovering: false,
-            no_in: false,
+            in_separator_depth: None,
+            delimiter_depth: 0,
             expr_depth: 0,
+            fn_body_depth: None,
             operation_header: false,
             process_body: false,
         }
@@ -404,6 +408,13 @@ impl Parser {
 
     fn advance(&mut self) -> (Token, Span) {
         let item = self.tokens[self.pos].clone();
+        match item.0 {
+            Token::LParen | Token::LBracket | Token::LBrace => self.delimiter_depth += 1,
+            Token::RParen | Token::RBracket | Token::RBrace => {
+                self.delimiter_depth = self.delimiter_depth.saturating_sub(1);
+            }
+            _ => {}
+        }
         self.pos = self.pos.saturating_add(1);
         item
     }
@@ -873,7 +884,10 @@ impl Parser {
         self.expect(&Token::Colon)?;
         // Return type: no refinement allowed (use ensures for return constraints)
         let ret_type = self.type_ref_no_refine()?;
-        let contracts = self.contracts()?;
+        self.fn_body_depth = Some(self.delimiter_depth);
+        let contracts = self.contracts();
+        self.fn_body_depth = None;
+        let contracts = contracts?;
         // Two body forms:
         // = expr (pure, no contracts or contracts allowed)
         // { body } (imperative form with blocks, consistent with action/event)

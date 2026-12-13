@@ -372,3 +372,17 @@ fn sequence_slice_rejects_wrong_base_and_endpoint_types() {
         );
     }
 }
+
+#[test]
+fn let_membership_preserves_true_and_false_verdicts() {
+    for solver in ["z3", "cvc5"] {
+        for (element, expected) in [(2, "fn_contract_proved"), (3, "fn_contract_failed")] {
+            let source =
+                format!("fn pick(): bool ensures result = let b = ({element} in Seq(1, 2)) in b;");
+            let (report, success) = report(&source, solver, false);
+            assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+            assert_eq!(report["results"][0]["kind"], expected, "{report}");
+            assert_eq!(success, element == 2);
+        }
+    }
+}

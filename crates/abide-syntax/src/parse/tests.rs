@@ -5439,3 +5439,39 @@ fn process_nested_statement_let_requires_terminator() {
         super::parse_string("system S { command run() { if true { let saved = 3 } } }").is_err()
     );
 }
+
+#[test]
+fn let_delimiter_respects_nested_membership() {
+    for value in [
+        "(2 in Seq(1, 2))",
+        "choose i: int where (i in Set(1, 2))",
+        "let y = (2 in Seq(1, 2)) in y",
+        "(all i: int in Seq(1, 2) | i in Set(1, 2))",
+        "{ i: int in values where i in allowed }",
+        "f(1 in xs, 2 in ys)",
+        "values[if (2 in xs) { 0 } else { 1 }]",
+    ] {
+        let input = format!("let answer = {value} in answer");
+        let ExprKind::Let(bindings, body) = parse_expr_full(&input).kind else {
+            panic!("{input}")
+        };
+        assert_eq!(bindings.len(), 1);
+        assert!(
+            matches!(body.kind, ExprKind::Var(ref name) if name == "answer"),
+            "{input}"
+        );
+    }
+    assert!(super::parse_expr_string("let x = (1 in xs)").is_err());
+}
+
+#[test]
+fn contracted_expression_body_has_its_own_equals() {
+    for source in [
+        "fn yes(): bool ensures result = true;",
+        "fn id(n: int): int requires n >= 0 ensures result == n = n;",
+        "fn has(n: int): bool ensures result == (n in Seq(1,2)) = let xs = Seq(1,2) in n in xs;",
+        "fn down(n: int): int requires n >= 0 decreases n = if n > 0 { down(n - 1) } else { 0 };",
+    ] {
+        assert!(super::parse_string(source).is_ok(), "{source}");
+    }
+}
