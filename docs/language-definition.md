@@ -114,6 +114,19 @@ Use a guard when absence is expected, for example
 `if k in m { m[k] } else { fallback }`. A map frame preserves both membership
 of untouched keys and the stored values at untouched keys that exist.
 
+**TYPE-4 — Sequence slices and membership.** For `s: Seq<T>`, a reached
+`s[lo..hi]` requires integer endpoints with `0 <= lo and lo <= hi and hi <= #s`.
+Omitting `lo` supplies zero. Omitting `hi` supplies `#s`. The result is a
+`Seq<T>` of length `hi - lo` with element `s[lo + k]` at each valid index
+`k`. Equal endpoints give an empty sequence, including at the end. Invalid
+bounds are undefined. Verification must establish the bounds on the path
+that uses the slice. Element refinements still apply. A constraint on
+the whole input, such as nonemptiness, needs a separate proof for the result.
+
+`x in s` holds exactly when some integer `i` satisfies
+`0 <= i and i < #s and s[i] == x`. It is false for an empty sequence.
+For a sequence of sequences the comparison is with one entire element.
+
 **NUM-1 — Contract.** `int` denotes mathematical integers and `real` mathematical
 reals, including irrationals. Decimal real literals are exact rational values.
 `float` is a distinct binary64 domain. There is no implicit real/float conversion.
@@ -229,6 +242,7 @@ scope and require an actual failing verdict or rejected corrupted witness.
 | --- | --- |
 | Grammar and names | [Lexer](../crates/abide-syntax/src/lex.rs), [parser](../crates/abide-syntax/src/parse/mod.rs), [syntax tests](../crates/abide-syntax/src/parse/tests.rs) |
 | TYPE-1/2 | [Records](../crates/abide/tests/record_values.rs), [uniform updates](../crates/abide/tests/uniform_updates.rs) |
+| TYPE-4 | [Slices and element membership](../crates/abide/tests/collection_type_diagnostics.rs), [concrete evaluation](../crates/abide/src/simulate.rs) |
 | NUM-1/2, RESULT-2 | [Integers](../crates/abide/tests/exact_integers.rs), [integer execution](../crates/abide/tests/exact_integer_runtime.rs), [reals](../crates/abide/tests/real_literals.rs), [replay controls](../crates/abide-verify/src/verify/tests/witness_replay.rs) |
 | NUM-3 | [Current float coverage](../crates/abide/tests/float_semantics.rs); the remainder correction is not yet a completed conformance claim |
 | CORE-3, EXEC-1/2 | [Imperative helper bridge](../crates/abide/tests/imperative_system_helpers.rs), [recursive contracts](../crates/abide/tests/escrow_contracts.rs), [nested recursion](../crates/abide/tests/nested_recursion.rs) |

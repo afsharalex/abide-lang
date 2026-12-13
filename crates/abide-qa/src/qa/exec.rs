@@ -2694,6 +2694,7 @@ fn expr_kind_name(kind: &ExprKind) -> &'static str {
         ExprKind::CallR(_, _, _) => "call with refinement args",
         ExprKind::Call(_, _) => "call",
         ExprKind::MapUpdate(_, _, _) => "map update",
+        ExprKind::Slice(_, _, _) => "sequence slice",
         ExprKind::Index(_, _) => "index access",
         ExprKind::SetComp { .. } => "set comprehension",
         ExprKind::RelComp { .. } => "relation comprehension",
@@ -2905,6 +2906,12 @@ impl TemporalTargetCollector {
                 }
                 for arg in args {
                     self.collect_expr(model, arg);
+                }
+            }
+            ExprKind::Slice(base, lo, hi) => {
+                self.collect_expr(model, base);
+                for endpoint in lo.iter().chain(hi) {
+                    self.collect_expr(model, endpoint);
                 }
             }
             ExprKind::MapUpdate(map, key, value) => {

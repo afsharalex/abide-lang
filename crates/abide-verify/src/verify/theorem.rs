@@ -261,7 +261,9 @@ fn theorem_reachable_div_by_zero(
             system.store_ranges(),
             system.relevant_systems(),
         ) {
-            if error.contains(super::call_domains::MAP_KEY_DOMAIN) {
+            if error.contains(super::call_domains::MAP_KEY_DOMAIN)
+                || error.contains(super::call_domains::SLICE_DOMAIN)
+            {
                 return Some(VerificationResult::Unprovable {
                     assumptions: Vec::new(),
                     name: theorem.name.clone(),
@@ -815,7 +817,7 @@ fn handle_theorem_liveness(
     if virtual_verify
         .asserts
         .iter()
-        .any(|expr| defs.may_read_map(expr))
+        .any(|expr| defs.may_read_partial_collection(expr))
         || super::call_domains::operation_collection_domains(ir)
     {
         if let Err(hint) =

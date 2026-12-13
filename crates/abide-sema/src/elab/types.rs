@@ -1417,6 +1417,9 @@ pub enum BinOp {
     Xor,
     /// `<>` — set union, seq concat, map merge (type-directed)
     Diamond,
+    /// Internal slice operations. Both accept the end position.
+    SeqPrefix,
+    SeqSuffix,
     /// `!*` — set disjointness
     Disjoint,
 }

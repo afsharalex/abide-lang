@@ -417,6 +417,13 @@ pub(super) fn encode_pure_expr_inner(
             };
             smt::seq_concat(&lhs, &rhs, element)
         }
+        IRExpr::BinOp { op, left, right, span, .. } if matches!(op.as_str(), "OpSeqPrefix" | "OpSeqSuffix" | "OpSeqContains") => {
+            let lhs = encode_pure_expr_inner(left, env, vctx, defs, precheck)?;
+            let rhs = encode_pure_expr_inner(right, env, vctx, defs, precheck)?;
+            collections::encode_sequence_operation(op, &lhs, &rhs, expr_type(left), |valid| {
+                check_collection_read(valid, super::call_domains::SLICE_DOMAIN, *span, PureEncodingScope {env,vctx,defs,precheck})
+            })
+        }
         IRExpr::BinOp { op, left, right, .. } if op == "OpMapHas" => {
             let map_val = encode_pure_expr_inner(left, env, vctx, defs, precheck)?;
             let key_val = encode_pure_expr_inner(right, env, vctx, defs, precheck)?;
@@ -664,22 +671,8 @@ pub(super) fn encode_pure_expr_inner(
             let key_val = encode_pure_expr_inner(key, env, vctx, defs, precheck)?;
             if let Some(IRType::Map { value, .. }) = expr_type(map) {
                 let present = smt::map_has(&map_val, &key_val, value)?.to_bool()?;
-                let solver = super::fn_verify::new_timed_solver();
-                super::assert_lambda_axioms_on(&solver);
-                solver.assert(super::property::current_harness_div_guard());
-                if let Some(ctx) = precheck {
-                    for req in ctx.fn_requires {
-                        solver.assert(encode_pure_expr(req, env, vctx, defs)?.to_bool()?);
-                    }
-                    for assumption in ctx.extra_assumptions {
-                        solver.assert(assumption);
-                    }
-                }
-                solver.assert(smt::bool_not(&present));
-                if super::fn_verify::check_with_fn_domains(&solver) != SatResult::Unsat {
-                    record_fn_precondition_failure_span(*span);
-                    return Err(super::call_domains::MAP_KEY_DOMAIN.to_owned());
-                }
+                check_collection_read(present, super::call_domains::MAP_KEY_DOMAIN, *span,
+                    PureEncodingScope { env, vctx, defs, precheck })?;
             }
             let selected = collections::encode_collection_index(&map_val, &key_val, expr_type(map), ty)?;
             // Ground instances of sequence element domains avoid asking the
@@ -2092,6 +2085,37 @@ fn encode_partial_application(
     ))))
 }
 
+fn check_collection_read(
+    valid: Bool,
+    message: &str,
+    span: Option<crate::span::Span>,
+    scope: PureEncodingScope<'_>,
+) -> Result<(), String> {
+    let PureEncodingScope {
+        env,
+        vctx,
+        defs,
+        precheck,
+    } = scope;
+    let solver = super::fn_verify::new_timed_solver();
+    super::assert_lambda_axioms_on(&solver);
+    solver.assert(super::property::current_harness_div_guard());
+    if let Some(ctx) = precheck {
+        for req in ctx.fn_requires {
+            solver.assert(encode_pure_expr(req, env, vctx, defs)?.to_bool()?);
+        }
+        for assumption in ctx.extra_assumptions {
+            solver.assert(assumption);
+        }
+    }
+    solver.assert(smt::bool_not(&valid));
+    if super::fn_verify::check_with_fn_domains(&solver) != SatResult::Unsat {
+        record_fn_precondition_failure_span(span);
+        return Err(message.to_owned());
+    }
+    Ok(())
+}
+
 fn encode_pure_guarded(
     expr: &IRExpr,
     scope: PureEncodingScope<'_>,
@@ -2474,6 +2498,37 @@ mod tests {
             }],
             ..empty_ir()
         }
+    }
+
+    #[test]
+    fn sequence_slice_encoder_checks_bounds_before_native_extraction() {
+        let ir =
+            super::super::tests::lower_source_file("prefix.ab", "fn pair(): Seq<int> = Seq(2, 4);");
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let pair = &defs.get("pair").unwrap().body;
+        let prefix = |value| {
+            encode_pure_expr(
+                &IRExpr::BinOp {
+                    op: "OpSeqPrefix".into(),
+                    left: Box::new(pair.clone()),
+                    right: Box::new(IRExpr::Lit {
+                        ty: IRType::Int,
+                        value: LitVal::Int { value },
+                        span: None,
+                    }),
+                    ty: IRType::Seq {
+                        element: Box::new(IRType::Int),
+                    },
+                    span: None,
+                },
+                &HashMap::new(),
+                &vctx,
+                &defs,
+            )
+        };
+        assert!(prefix(3).is_err_and(|e| e.contains("slice")));
+        assert!(prefix(2).is_ok());
     }
 
     #[test]

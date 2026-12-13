@@ -739,8 +739,7 @@ fn lower_match_expr(
 /// - **`Map<K, V>`** → `OpMapHas(s, e): Bool` — *key* membership, the same IR
 ///   the explicit `Map::has(s, e)` lowers to. (Indexing a map returns its
 ///   value type, not a boolean, so it must not be used for membership.)
-/// - **`Seq<T>`** → rejected: sequences are ordered/positional and there is no
-///   sound element-of encoding, so emit a focused diagnostic.
+/// - **`Seq<T>`** → element membership at some valid sequence index.
 /// - **anything else** → rejected: `in` is only a membership test over a
 ///   collection.
 ///
@@ -771,10 +770,13 @@ fn lower_in_expr(
             ty: IRType::Bool,
             span,
         },
-        E::Ty::Seq(_) => {
-            ctx.push_error(crate::messages::IN_NOT_SUPPORTED_FOR_SEQ.to_owned(), span);
-            bool_lit_false(span)
-        }
+        E::Ty::Seq(_) => IRExpr::BinOp {
+            op: "OpSeqContains".to_owned(),
+            left: lowered_collection,
+            right: lowered_elem,
+            ty: IRType::Bool,
+            span,
+        },
         _ => {
             ctx.push_error(
                 crate::messages::IN_REQUIRES_MEMBERSHIP_COLLECTION.to_owned(),
@@ -1335,6 +1337,8 @@ fn lower_binop(op: E::BinOp) -> IRBinOp {
         E::BinOp::Unord => IRBinOp::OpUnord,
         E::BinOp::Conc => IRBinOp::OpConc,
         E::BinOp::Xor => IRBinOp::OpXor,
+        E::BinOp::SeqPrefix => IRBinOp::OpSeqPrefix,
+        E::BinOp::SeqSuffix => IRBinOp::OpSeqSuffix,
         E::BinOp::Diamond => IRBinOp::OpDiamond,
         E::BinOp::Disjoint => IRBinOp::OpDisjoint,
     }

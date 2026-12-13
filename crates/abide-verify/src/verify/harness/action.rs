@@ -388,6 +388,9 @@ pub(super) fn try_eval_expr_with_vars(
                     crate::verify::property::record_harness_div_obligation(r.clone());
                 }
             }
+            if matches!(op.as_str(), "OpSeqPrefix" | "OpSeqSuffix" | "OpSeqContains") {
+                return crate::verify::collections::encode_transition_sequence(op, &l, &r, left);
+            }
             Ok(smt::binop(op, &l, &r)?)
         }
         IRExpr::UnOp { op, operand, .. } => {

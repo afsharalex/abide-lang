@@ -1331,6 +1331,12 @@ pub enum SmtValue {
 pub enum SequenceView {
     Literal(Vec<SmtValue>),
     Concat(SmtValue, SmtValue),
+    Cut {
+        source: SmtValue,
+        start: Int,
+        length: Int,
+        valid: Bool,
+    },
     Tail(SmtValue),
     Choice(Bool, SmtValue, SmtValue),
 }
@@ -1567,6 +1573,9 @@ pub fn seq_length(value: &SmtValue, _element_ty: &IRType) -> Result<SmtValue, St
                 seq_length(left, _element_ty)?.as_int()?,
                 seq_length(right, _element_ty)?.as_int()?,
             ]))),
+            SequenceView::Cut { valid, length, .. } => {
+                Ok(smt_ite(valid, &SmtValue::Int(length.clone()), &native))
+            }
             SequenceView::Tail(original) => {
                 let length = seq_length(original, _element_ty)?;
                 Ok(smt_ite(
@@ -1680,6 +1689,23 @@ pub fn seq_index(
                     )?,
                 )
             }
+            SequenceView::Cut {
+                source,
+                start,
+                length,
+                valid,
+            } => {
+                // Only replace nth when the cut and the read are both defined.
+                // Otherwise preserve the exact native value, including an
+                // unspecified out-of-range nth.
+                let in_range = bool_and(&[valid, &sequence_index_in_bounds(index, length)]);
+                let offset = SmtValue::Int(int_add(&[start, index]));
+                return Ok(smt_ite(
+                    &in_range,
+                    &seq_index(source, &offset, element_ty)?,
+                    &native,
+                ));
+            }
             SequenceView::Tail(original) => seq_index(
                 original,
                 &SmtValue::Int(int_add(&[index, &int_lit(1)])),
@@ -1736,6 +1762,62 @@ pub fn seq_head(value: &SmtValue, element_ty: &IRType) -> Result<SmtValue, Strin
         ));
     }
     Ok(native)
+}
+
+/// Prefix and suffix cuts share an inclusive endpoint domain. A two-ended
+/// slice is a suffix of a prefix, so the second domain also checks ordering.
+pub(super) fn seq_cut(
+    value: &SmtValue,
+    endpoint: &SmtValue,
+    prefix: bool,
+    check: impl FnOnce(Bool) -> Result<(), String>,
+) -> Result<SmtValue, String> {
+    let seq = seq_dynamic(value)?;
+    let i = endpoint.as_int()?;
+    // A second cut uses the first cut's exact length on its valid path.
+    let native_len = backend!(seq_length, &seq);
+    let len = match value {
+        SmtValue::SeqView { view, .. } => match view.as_ref() {
+            SequenceView::Cut { valid, length, .. } => int_ite(valid, length, &native_len),
+            _ => native_len,
+        },
+        _ => native_len,
+    };
+    let zero = int_lit(0);
+    let valid = bool_and(&[&int_ge(i, &zero), &int_le(i, &len)]);
+    check(valid.clone())?;
+    let (start, length) = if prefix {
+        (zero, i.clone())
+    } else {
+        (i.clone(), int_sub(&[&len, i]))
+    };
+    Ok(SmtValue::SeqView {
+        value: backend!(seq_extract, &seq, &start, &length),
+        view: Rc::new(SequenceView::Cut {
+            source: value.clone(),
+            start,
+            length,
+            valid,
+        }),
+    })
+}
+
+/// Use ordinary element equality (including IEEE comparisons) at a valid
+/// position. Out-of-range SMT nth values can never satisfy membership.
+pub(super) fn seq_contains(
+    seq: &SmtValue,
+    needle: &SmtValue,
+    element: &IRType,
+) -> Result<SmtValue, String> {
+    let bound = dynamic_fresh("seq_member", &sort_int());
+    let i = dynamic_to_typed_value(bound.clone(), &IRType::Int);
+    let len = seq_length(seq, element)?;
+    let valid = sequence_index_in_bounds(i.as_int()?, len.as_int()?);
+    let equal = binop("OpEq", &seq_index(seq, &i, element)?, needle)?.to_bool()?;
+    Ok(SmtValue::Bool(exists(
+        &[&bound],
+        &bool_and(&[&valid, &equal]),
+    )))
 }
 
 /// Exact replacement term. Callers must prove 0 <= index < length first.
@@ -2936,6 +3018,34 @@ mod tests {
             assert_eq!(solver.check(), SatResult::Unsat, "{family:?}");
         }
         super::super::set_active_solver_family(SolverFamily::Z3).unwrap();
+    }
+
+    #[test]
+    fn sequence_slice_index_rebases_symbolic_positions() {
+        let ty = IRType::Int;
+        let xs = SmtValue::Dynamic(dynamic_fresh("xs", &seq_sort(&ty).unwrap()));
+        let lo = int_var("lo");
+        let hi = int_var("hi");
+        let j = int_var("j");
+        let solver = AbideSolver::new();
+        solver.set_timeout(1500);
+        let check = |condition: Bool| {
+            solver.assert(condition);
+            Ok(())
+        };
+        let prefix = seq_cut(&xs, &hi, true, check).unwrap();
+        let slice = seq_cut(&prefix, &lo, false, check).unwrap();
+        let offset = SmtValue::Int(int_add(&[lo.as_int().unwrap(), j.as_int().unwrap()]));
+        solver.assert(int_ge(j.as_int().unwrap(), &int_lit(0)));
+        solver.assert(int_lt(offset.as_int().unwrap(), hi.as_int().unwrap()));
+        solver.assert(
+            smt_neq(
+                &seq_index(&slice, &j, &ty).unwrap(),
+                &seq_index(&xs, &offset, &ty).unwrap(),
+            )
+            .unwrap(),
+        );
+        assert_eq!(solver.check(), SatResult::Unsat);
     }
 
     #[test]

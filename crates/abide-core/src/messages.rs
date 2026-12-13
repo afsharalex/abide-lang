@@ -759,17 +759,10 @@ pub fn collection_op_unsupported_arity(type_name: &str, func_name: &str, n: usiz
     format!("{type_name}::{func_name} takes {n} arguments, which is not supported")
 }
 
-/// The membership operator `in` is applied to a sequence. Sequences are
-/// ordered and positional, not membership-tested, and there is no sound
-/// element-of encoding for them, so `e in seq` is rejected.
-pub const IN_NOT_SUPPORTED_FOR_SEQ: &str =
-    "`in` is not supported for sequences — sequences are ordered, not membership-tested; \
-     quantify over the sequence instead (e.g. `some i: int in 0..#s | s[i] == e`)";
-
 /// The membership operator `in` is applied to something that is not a
-/// membership-testable collection (set/store/relation/map).
+/// membership-testable collection (set/store/relation/sequence/map).
 pub const IN_REQUIRES_MEMBERSHIP_COLLECTION: &str = "`in` requires a collection on the right — \
-     set/store/relation membership (`e in S`) and map key membership (`k in Map`) \
+     set/store/relation/sequence membership (`e in S`) and map key membership (`k in Map`) \
      are the only supported forms";
 
 /// The membership operator `in` is applied with a left operand whose type is

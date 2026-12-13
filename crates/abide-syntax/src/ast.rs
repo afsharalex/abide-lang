@@ -1388,6 +1388,8 @@ pub enum ExprKind {
     MapUpdate(Box<Expr>, Box<Expr>, Box<Expr>),
     /// Index access: m[k] — reads from map/seq
     Index(Box<Expr>, Box<Expr>),
+    /// Zero-based sequence slice. One endpoint may be omitted.
+    Slice(Box<Expr>, Option<Box<Expr>>, Option<Box<Expr>>),
     /// Set comprehension: `{ expr | var: Type in source where filter }`
     /// or `{ var in source where filter }`.
     SetComp {

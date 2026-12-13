@@ -323,6 +323,9 @@ fn try_encode_slot_binop_expr(
     } else {
         try_encode_slot_expr(ctx, right, step)?
     };
+    if matches!(op, "OpSeqPrefix" | "OpSeqSuffix" | "OpSeqContains") {
+        return collections::encode_transition_sequence(op, &l, &r, left);
+    }
     if op == "OpSeqConcat" {
         let Some(IRType::Seq { element }) = expr_type(left) else {
             return Err("Seq::concat requires sequence operands".to_owned());

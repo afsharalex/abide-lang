@@ -60,16 +60,46 @@ pub(super) fn finite_map_predicate(
     smt::map_supported_at(&map, key, value, &keys).map(Some)
 }
 
-pub(super) fn is_map_read(expr: &IRExpr) -> bool {
-    matches!(expr, IRExpr::Index { map, .. } if matches!(super::property::expr_type(map), Some(IRType::Map { .. })))
+pub(super) fn encode_transition_sequence(
+    op: &str,
+    seq: &SmtValue,
+    arg: &SmtValue,
+    source: &IRExpr,
+) -> Result<SmtValue, String> {
+    encode_sequence_operation(op, seq, arg, super::property::expr_type(source), |valid| {
+        super::call_domains::record(valid, super::call_domains::SLICE_DOMAIN.to_owned());
+        Ok(())
+    })
 }
 
-pub(super) fn contains_map_read(expr: &IRExpr) -> bool {
-    if is_map_read(expr) {
+pub(super) fn encode_sequence_operation(
+    op: &str,
+    seq: &SmtValue,
+    arg: &SmtValue,
+    ty: Option<&IRType>,
+    check: impl FnOnce(smt::Bool) -> Result<(), String>,
+) -> Result<SmtValue, String> {
+    let Some(IRType::Seq { element }) = ty else {
+        return Err("sequence operation requires a sequence".to_owned());
+    };
+    match op {
+        "OpSeqContains" => smt::seq_contains(seq, arg, element),
+        "OpSeqPrefix" | "OpSeqSuffix" => smt::seq_cut(seq, arg, op == "OpSeqPrefix", check),
+        _ => Err(format!("unknown sequence operation {op}")),
+    }
+}
+
+pub(super) fn is_partial_collection_read(expr: &IRExpr) -> bool {
+    matches!(expr, IRExpr::Index { map, .. } if matches!(super::property::expr_type(map), Some(IRType::Map { .. })))
+        || matches!(expr, IRExpr::BinOp { op, .. } if matches!(op.as_str(), "OpSeqPrefix" | "OpSeqSuffix"))
+}
+
+pub(super) fn contains_partial_collection_read(expr: &IRExpr) -> bool {
+    if is_partial_collection_read(expr) {
         return true;
     }
     let mut found = false;
-    expr.for_each_child(&mut |child| found = found || contains_map_read(child));
+    expr.for_each_child(&mut |child| found = found || contains_partial_collection_read(child));
     found
 }
 

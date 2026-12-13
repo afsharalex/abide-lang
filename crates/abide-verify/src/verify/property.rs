@@ -383,7 +383,7 @@ pub(super) fn check_prop_precondition_obligations() -> Option<String> {
 
 // ── Property encoding context ────────────────────────────────────────
 
-type MapReadObligations = std::rc::Rc<RefCell<Vec<(Bool, String)>>>;
+type CollectionReadObligations = std::rc::Rc<RefCell<Vec<(Bool, String)>>>;
 
 /// Tracks quantifier-bound variables mapping `var_name` → (`entity_name`, `slot_index`).
 ///
@@ -394,7 +394,7 @@ type MapReadObligations = std::rc::Rc<RefCell<Vec<(Bool, String)>>>;
 #[derive(Clone)]
 pub(super) struct PropertyCtx {
     /// Collected only when the caller has an independent solver for this trace prefix.
-    map_reads: Option<MapReadObligations>,
+    collection_reads: Option<CollectionReadObligations>,
     /// Explicit scene system aliases; never inferred from an unknown receiver.
     pub(super) system_aliases: std::collections::BTreeMap<String, String>,
     /// Quantifier-bound variables: `var_name` → (`entity_name`, `slot_index`)
@@ -426,7 +426,7 @@ fn property_ctx_with_locals(ctx: &PropertyCtx, locals: HashMap<String, SmtValue>
         system_fields: ctx.system_fields.clone(),
         system_struct_bases: ctx.system_struct_bases.clone(),
         system_aliases: ctx.system_aliases.clone(),
-        map_reads: ctx.map_reads.clone(),
+        collection_reads: ctx.collection_reads.clone(),
     }
 }
 
@@ -475,7 +475,7 @@ impl PropertyCtx {
             system_fields: HashMap::new(),
             system_struct_bases: HashMap::new(),
             system_aliases: Default::default(),
-            map_reads: None,
+            collection_reads: None,
         }
     }
 
@@ -488,7 +488,7 @@ impl PropertyCtx {
     ) -> Result<Bool, String> {
         let reads = std::rc::Rc::new(RefCell::new(Vec::new()));
         let context = Self {
-            map_reads: Some(reads.clone()),
+            collection_reads: Some(reads.clone()),
             ..self.clone()
         };
         let result = encode(&context)?;
@@ -516,7 +516,7 @@ impl PropertyCtx {
             system_fields: self.system_fields.clone(),
             system_struct_bases: self.system_struct_bases.clone(),
             system_aliases: self.system_aliases.clone(),
-            map_reads: self.map_reads.clone(),
+            collection_reads: self.collection_reads.clone(),
         }
     }
 
@@ -534,7 +534,7 @@ impl PropertyCtx {
             system_fields: self.system_fields.clone(),
             system_struct_bases: self.system_struct_bases.clone(),
             system_aliases: self.system_aliases.clone(),
-            map_reads: self.map_reads.clone(),
+            collection_reads: self.collection_reads.clone(),
         }
     }
 
@@ -549,7 +549,7 @@ impl PropertyCtx {
             system_fields: self.system_fields.clone(),
             system_struct_bases: self.system_struct_bases.clone(),
             system_aliases: self.system_aliases.clone(),
-            map_reads: self.map_reads.clone(),
+            collection_reads: self.collection_reads.clone(),
         }
     }
 
@@ -796,7 +796,7 @@ fn encode_entity_quantifier_expr(
         // evaluated only for an active slot. Scope these collected reads to
         // this slot, including reads in nested quantifiers.
         let slot_reads = ctx
-            .map_reads
+            .collection_reads
             .as_ref()
             .map(|reads| (reads, reads.borrow().len()));
         let body_bool = encode_prop_expr(pool, vctx, defs, &inner_ctx, body, step)?;
@@ -1257,6 +1257,9 @@ pub(super) fn encode_prop_expr(
             }
             let val = encode_prop_value(pool, vctx, defs, ctx, expr, step)?;
             Ok(val.to_bool()?)
+        }
+        IRExpr::BinOp { op, .. } if op == "OpSeqContains" => {
+            encode_prop_value(pool, vctx, defs, ctx, expr, step)?.to_bool()
         }
         IRExpr::BinOp {
             op, left, right, ..
@@ -2896,7 +2899,7 @@ fn record_prop_app_preconditions(
         return Ok(());
     };
     for arg in &args {
-        if enc.defs.may_read_map(arg) {
+        if enc.defs.may_read_partial_collection(arg) {
             encode_prop_value(enc.pool, enc.vctx, enc.defs, enc.property, arg, enc.step)?;
         }
     }
@@ -3323,6 +3326,20 @@ fn encode_prop_binop_value(
     right: &IRExpr,
 ) -> Result<SmtValue, String> {
     match op {
+        "OpSeqPrefix" | "OpSeqSuffix" | "OpSeqContains" => {
+            let l = encode_prop_value(enc.pool, enc.vctx, enc.defs, enc.property, left, enc.step)?;
+            let r = encode_prop_value(enc.pool, enc.vctx, enc.defs, enc.property, right, enc.step)?;
+            collections::encode_sequence_operation(op, &l, &r, expr_type(left), |valid| {
+                let obligation = smt::bool_implies(&current_path_guard(), &valid);
+                let name = super::call_domains::SLICE_DOMAIN.to_owned();
+                if let Some(reads) = &enc.property.collection_reads {
+                    reads.borrow_mut().push((obligation, name));
+                    Ok(())
+                } else {
+                    super::call_domains::violation(&AbideSolver::new(), &[(obligation, name)])
+                }
+            })
+        }
         "OpSeqConcat" => encode_prop_seq_concat_value(enc, left, right),
         "OpMapHas" => encode_prop_map_has_value(enc, left, right),
         "OpMapMerge" => encode_prop_map_merge_value(enc, left, right),
@@ -3662,7 +3679,7 @@ fn encode_prop_index_value(
         let present = smt::map_has(&arr, &k, value)?.to_bool()?;
         let obligation = smt::bool_implies(&current_path_guard(), &present);
         let name = super::call_domains::MAP_KEY_DOMAIN.to_owned();
-        if let Some(reads) = &enc.property.map_reads {
+        if let Some(reads) = &enc.property.collection_reads {
             let lookup = format!(
                 "{}{}[{}] at state {}",
                 super::call_domains::MAP_READ_AT,
@@ -4797,6 +4814,46 @@ mod tests {
     fn empty_pool() -> SlotPool {
         let scopes = HashMap::new();
         create_slot_pool(&[], &scopes, 0).expect("empty test pool")
+    }
+
+    #[test]
+    fn sequence_membership_has_boolean_semantics_in_assertions_and_guards() {
+        let ir = empty_ir();
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let pool = empty_pool();
+        let member = IRExpr::BinOp {
+            op: "OpSeqContains".into(),
+            left: Box::new(IRExpr::SeqLit {
+                elements: vec![bool_literal(true)],
+                ty: IRType::Seq {
+                    element: Box::new(IRType::Bool),
+                },
+                span: None,
+            }),
+            right: Box::new(bool_literal(true)),
+            ty: IRType::Bool,
+            span: None,
+        };
+        let assertion =
+            encode_property_at_step(&pool, &vctx, &defs, &member, 0, &HashMap::new(), &[]);
+        let guard = crate::verify::harness::try_encode_guard_expr(
+            &pool,
+            &vctx,
+            &member,
+            &HashMap::new(),
+            &HashMap::new(),
+            0,
+        );
+        assert!(
+            assertion.is_ok() && guard.is_ok(),
+            "{assertion:?} {guard:?}"
+        );
+        for value in [assertion.unwrap(), guard.unwrap()] {
+            let solver = AbideSolver::new();
+            solver.assert(smt::bool_not(&value));
+            assert_eq!(solver.check(), smt::SatResult::Unsat);
+        }
     }
 
     #[test]

@@ -623,6 +623,18 @@ pub(super) fn collect_expr(expr: &ast::Expr) -> EExpr {
             Box::new(collect_expr(v)),
             sp,
         ),
+        ast::ExprKind::Slice(base, lo, hi) => {
+            // First keep [0, hi), then [lo, hi). Checking each cut against
+            // its own input length enforces lo <= hi without duplicating base.
+            let mut value = collect_expr(base);
+            for (bound, op) in [(hi, BinOp::SeqPrefix), (lo, BinOp::SeqSuffix)] {
+                if let Some(bound) = bound {
+                    value =
+                        EExpr::BinOp(u(), op, Box::new(value), Box::new(collect_expr(bound)), sp);
+                }
+            }
+            value
+        }
         ast::ExprKind::Index(m, k) => EExpr::Index(
             u(),
             Box::new(collect_expr(m)),

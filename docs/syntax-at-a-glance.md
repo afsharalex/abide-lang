@@ -295,6 +295,26 @@ scene successful_payment {
 }
 ```
 
+## Sequence slices and membership
+
+```abide
+fn header(packet: Seq<int>): Seq<int>
+    requires #packet >= 2
+    ensures result == Seq(packet[0], packet[1])
+{
+    packet[..2]
+}
+```
+
+For `xs = Seq(10, 20, 20, 30)`, `xs[1..3]` gives `Seq(20, 20)`,
+`xs[2..]` gives `Seq(20, 30)` and `xs[4..]` is empty.
+Slices start at zero and exclude the upper endpoint. The verifier checks
+`0 <= lo and lo <= hi and hi <= #xs`. Bounds never clip. Use
+`when #xs >= 2` if an operation should wait for two elements.
+
+Use `20 in xs` to check for a value. Use `0 <= i and i < #xs` to check an
+index. Here `0 in xs` is false even though `xs[0]` exists.
+
 ## Immutable updates
 
 ```abide

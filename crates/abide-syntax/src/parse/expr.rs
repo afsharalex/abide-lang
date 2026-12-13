@@ -1027,8 +1027,27 @@ impl Parser {
             }
             Some(Token::LBracket) => {
                 self.advance(); // consume [
+                if self.eat(&Token::DotDot).is_some() {
+                    let hi = self.expr()?;
+                    let end = self.expect(&Token::RBracket)?;
+                    return Ok(Expr {
+                        kind: ExprKind::Slice(Box::new(lhs), None, Some(Box::new(hi))),
+                        span: start.merge(end),
+                    });
+                }
                 let first = self.expr()?;
-                if self.eat(&Token::ColonEq).is_some() {
+                if self.eat(&Token::DotDot).is_some() {
+                    let hi = if self.peek() == Some(&Token::RBracket) {
+                        None
+                    } else {
+                        Some(Box::new(self.expr()?))
+                    };
+                    let end = self.expect(&Token::RBracket)?;
+                    Ok(Expr {
+                        kind: ExprKind::Slice(Box::new(lhs), Some(Box::new(first)), hi),
+                        span: start.merge(end),
+                    })
+                } else if self.eat(&Token::ColonEq).is_some() {
  // Map update: lhs[key:= value]
                     let value = self.expr()?;
                     let end = self.expect(&Token::RBracket)?;

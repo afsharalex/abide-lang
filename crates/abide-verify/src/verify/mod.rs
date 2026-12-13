@@ -3902,8 +3902,8 @@ fn record_verify_assert_precondition_obligations(
             .map(|_| ())
     };
     for expr in &verify_block.asserts {
-        if defs.may_read_map(expr) {
-            check_source_map_domains(expr, defs, &encode)?;
+        if defs.may_read_partial_collection(expr) {
+            check_source_collection_domains(expr, defs, &encode)?;
         } else {
             // Record other call and division obligations where the state encoder applies.
             let _ = encode(expr);
@@ -3915,7 +3915,7 @@ fn record_verify_assert_precondition_obligations(
 /// A liveness reduction may inline and discard strict helper arguments. Check
 /// its state predicates before reduction. A future state's presence cannot
 /// be inferred from the trigger in an earlier state.
-fn check_source_map_domains(
+fn check_source_collection_domains(
     expr: &IRExpr,
     defs: &defenv::DefEnv,
     encode: &impl Fn(&IRExpr) -> Result<(), String>,
@@ -3923,14 +3923,16 @@ fn check_source_map_domains(
     if temporal::contains_liveness(expr) {
         let mut result = Ok(());
         expr.for_each_child(&mut |child| {
-            if result.is_ok() && defs.may_read_map(child) {
-                result = check_source_map_domains(child, defs, encode);
+            if result.is_ok() && defs.may_read_partial_collection(child) {
+                result = check_source_collection_domains(child, defs, encode);
             }
         });
         result
     } else {
         encode(expr).map_err(|err| {
-            if err.contains(call_domains::MAP_KEY_DOMAIN) {
+            if err.contains(call_domains::MAP_KEY_DOMAIN)
+                || err.contains(call_domains::SLICE_DOMAIN)
+            {
                 err
             } else {
                 format!("{}: {err}", call_domains::MAP_KEY_DOMAIN)
@@ -4093,10 +4095,15 @@ fn check_verify_block_tiered(
         .is_some_and(transition::TransitionVerifyObligation::has_liveness);
 
     clear_prop_div_obligations();
-    let map_reads_need_reachability =
+    let collection_domain_failure =
         match record_verify_assert_precondition_obligations(ir, vctx, defs, effective_block) {
-            Ok(()) => false,
-            Err(reason) if reason.contains(call_domains::MAP_KEY_DOMAIN) => true,
+            Ok(()) => None,
+            Err(reason)
+                if reason.contains(call_domains::MAP_KEY_DOMAIN)
+                    || reason.contains(call_domains::SLICE_DOMAIN) =>
+            {
+                Some(reason)
+            }
             Err(reason) => return encoding_failure_result(&effective_block.name, reason),
         };
 
@@ -4117,13 +4124,11 @@ fn check_verify_block_tiered(
         }
     }
 
-    if map_reads_need_reachability {
-        if config.unbounded_only || has_liveness {
-            return verify_unprovable(
-                effective_block,
-                call_domains::MAP_KEY_DOMAIN.to_owned(),
-                effective_block.span,
-            );
+    if let Some(reason) = collection_domain_failure {
+        // A static assertion has no transition prefix to refine its domain.
+        let standalone = effective_block.systems.is_empty() && effective_block.stores.is_empty();
+        if config.unbounded_only || has_liveness || standalone {
+            return verify_unprovable(effective_block, reason, effective_block.span);
         }
         return check_verify_block_with_depth_search(ir, vctx, defs, effective_block, config);
     }
@@ -4563,14 +4568,9 @@ fn check_static_verify_assertions(
     let env = HashMap::new();
     let mut negated = Vec::with_capacity(verify_block.asserts.len());
     for assertion in &verify_block.asserts {
-        let Ok(encoded) = encode_pure_expr(assertion, &env, vctx, defs) else {
-            return VerificationResult::Unprovable {
-                assumptions: Vec::new(),
-                name: verify_block.name.clone(),
-                hint: "verify block did not produce a transition-system obligation".to_owned(),
-                span: verify_block.span,
-                file: verify_block.file.clone(),
-            };
+        let encoded = match encode_pure_expr(assertion, &env, vctx, defs) {
+            Ok(value) => value,
+            Err(reason) => return verify_unprovable(verify_block, reason, expr_span(assertion)),
         };
         let Ok(prop) = encoded.to_bool() else {
             return VerificationResult::Unprovable {
@@ -6041,11 +6041,11 @@ fn check_verify_block(
     let system = safety.system();
     let bound = system.bound();
 
-    let needs_map_check = verify_block
+    let needs_collection_check = verify_block
         .asserts
         .iter()
-        .any(|expr| defs.may_read_map(expr));
-    if !needs_map_check {
+        .any(|expr| defs.may_read_partial_collection(expr));
+    if !needs_collection_check {
         if let Some(result) = relational::try_check_verify_block_relational(
             ir,
             verify_block,
@@ -6086,10 +6086,10 @@ fn check_verify_block(
         return result;
     }
 
-    if !needs_map_check {
+    if !needs_collection_check {
         call_domains::invariants::strengthen(&safety, config, &encoding, &solver);
     }
-    let property_result = if needs_map_check {
+    let property_result = if needs_collection_check {
         // Check the source assertions before expansion or simplification can
         // erase a strict argument. Presence is proved against this prefix,
         // before the property itself is asserted.
@@ -6124,7 +6124,7 @@ fn check_verify_block(
         bound,
         started_at: start,
     };
-    let predicates = if needs_map_check {
+    let predicates = if needs_collection_check {
         &verify_block.asserts[..]
     } else {
         safety.step_properties()

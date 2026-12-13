@@ -6972,6 +6972,9 @@ fn supports_state_expr(
                     | "+"
                     | "OpAdd"
                     | "OpSeqConcat"
+                    | "OpSeqPrefix"
+                    | "OpSeqSuffix"
+                    | "OpSeqContains"
                     | "-"
                     | "OpSub"
                     | "*"
@@ -8730,6 +8733,30 @@ fn eval_binop(
         };
     }
     match op {
+        "OpSeqPrefix" | "OpSeqSuffix" | "OpSeqContains" => {
+            let ExplicitValue::Seq(mut values) = left else {
+                return Err("expected a sequence".into());
+            };
+            if op == "OpSeqContains" {
+                for value in values {
+                    if expect_bool(eval_eq(value, right.clone())?)? {
+                        return Ok(ExplicitValue::Bool(true));
+                    }
+                }
+                return Ok(ExplicitValue::Bool(false));
+            }
+            let cut = right
+                .as_integer()
+                .and_then(|n| usize::try_from(n).ok())
+                .filter(|n| *n <= values.len())
+                .ok_or_else(|| "sequence slice out of bounds".to_owned())?;
+            if op == "OpSeqPrefix" {
+                values.truncate(cut);
+            } else {
+                values = values.split_off(cut);
+            }
+            Ok(ExplicitValue::Seq(values))
+        }
         "OpSeqConcat" => match (left, right) {
             (ExplicitValue::Seq(mut left), ExplicitValue::Seq(right)) => {
                 left.extend(right);
@@ -10669,6 +10696,19 @@ verify completion {{
                 "{body} {result:?}"
             );
         }
+    }
+
+    #[test]
+    fn sequence_slice_and_membership_require_exact_order_and_bounds() {
+        use ExplicitValue::{Bool, Int, Seq};
+        let check = |op: &str, n: i64| eval_binop(op, Seq(vec![Int(3), Int(8), Int(8)]), Int(n));
+        assert_eq!(check("OpSeqPrefix", 2), Ok(Seq(vec![Int(3), Int(8)])));
+        assert_eq!(check("OpSeqSuffix", 1), Ok(Seq(vec![Int(8), Int(8)])));
+        assert_eq!(check("OpSeqSuffix", 3), Ok(Seq(vec![])));
+        assert!(check("OpSeqPrefix", 4).is_err());
+        assert!(check("OpSeqSuffix", -1).is_err());
+        assert_eq!(check("OpSeqContains", 8), Ok(Bool(true)));
+        assert_eq!(check("OpSeqContains", 1), Ok(Bool(false)));
     }
 
     #[test]

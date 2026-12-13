@@ -3113,6 +3113,27 @@ fn eval_binop(op: &str, left: &WitnessValue, right: &WitnessValue) -> Result<Wit
         return result;
     }
     match op {
+        "OpSeqPrefix" | "OpSeqSuffix" | "OpSeqContains" => {
+            let WitnessValue::Seq(values) = left else {
+                return Err("expected a sequence".into());
+            };
+            if op == "OpSeqContains" {
+                for value in values {
+                    if matches!(eval_binop("OpEq", value, right)?, WitnessValue::Bool(true)) {
+                        return Ok(WitnessValue::Bool(true));
+                    }
+                }
+                return Ok(WitnessValue::Bool(false));
+            }
+            let cut = usize::try_from(expect_int(right)?)
+                .ok()
+                .filter(|n| *n <= values.len())
+                .ok_or_else(|| "sequence slice out of bounds".to_owned())?;
+            let (prefix, suffix) = values.split_at(cut);
+            Ok(WitnessValue::Seq(
+                if op == "OpSeqPrefix" { prefix } else { suffix }.to_vec(),
+            ))
+        }
         "OpSeqConcat" | "OpSeqCons" => match (left, right) {
             (WitnessValue::Seq(left), WitnessValue::Seq(right)) => Ok(WitnessValue::Seq(
                 left.iter().chain(right).cloned().collect(),
@@ -3840,6 +3861,19 @@ system Demo(counters: Store<Counter>) {
             state.system_fields()["Demo"]["observed"],
             WitnessValue::Int(0)
         );
+    }
+
+    #[test]
+    fn sequence_slice_and_membership_require_exact_order_and_bounds() {
+        use WitnessValue::{Bool, Int, Seq};
+        let check = |op: &str, n: i64| eval_binop(op, &Seq(vec![Int(3), Int(8), Int(8)]), &Int(n));
+        assert_eq!(check("OpSeqPrefix", 2), Ok(Seq(vec![Int(3), Int(8)])));
+        assert_eq!(check("OpSeqSuffix", 1), Ok(Seq(vec![Int(8), Int(8)])));
+        assert_eq!(check("OpSeqSuffix", 3), Ok(Seq(vec![])));
+        assert!(check("OpSeqPrefix", 4).is_err());
+        assert!(check("OpSeqSuffix", -1).is_err());
+        assert_eq!(check("OpSeqContains", 8), Ok(Bool(true)));
+        assert_eq!(check("OpSeqContains", 1), Ok(Bool(false)));
     }
 
     #[test]

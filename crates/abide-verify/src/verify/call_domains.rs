@@ -17,8 +17,8 @@ pub(in crate::verify) const MAP_KEY_DOMAIN: &str = "map key presence could not b
 pub(super) const ABSENT_MAP_KEY: &str = "map key can be absent for ";
 pub(super) const MAP_READ_AT: &str = "map lookup ";
 
-pub(super) fn operation_map_reads(ir: &crate::ir::types::IRProgram) -> bool {
-    let reads = super::collections::contains_map_read;
+pub(super) fn operation_collection_reads(ir: &crate::ir::types::IRProgram) -> bool {
+    let reads = super::collections::contains_partial_collection_read;
     super::temporal::transitions_contain_expr(&ir.entities, &ir.systems, reads)
         || ir.functions.iter().any(|f| reads(&f.body))
         || ir
@@ -31,12 +31,14 @@ pub(super) fn operation_map_reads(ir: &crate::ir::types::IRProgram) -> bool {
         })
 }
 
+pub(super) const SLICE_DOMAIN: &str = "sequence slice requires 0 <= lo <= hi <= length";
+
 pub(super) const SEQUENCE_WRITE: &str =
     "sequence update index must be provably within 0 <= index < length";
 
 pub(super) fn operation_collection_domains(ir: &crate::ir::types::IRProgram) -> bool {
     use crate::ir::types::IRType;
-    operation_map_reads(ir)
+    operation_collection_reads(ir)
         || ir
             .entities
             .iter()
@@ -392,7 +394,7 @@ fn individual_violation(
                 if let Some(lookup) = name.strip_prefix(MAP_READ_AT) {
                     return Err(format!("{ABSENT_MAP_KEY}{lookup}"));
                 }
-                if name == MAP_KEY_DOMAIN || name == SEQUENCE_WRITE {
+                if name == MAP_KEY_DOMAIN || name == SEQUENCE_WRITE || name == SLICE_DOMAIN {
                     return Err(name.clone());
                 }
                 if name == DIVISION_DOMAIN {

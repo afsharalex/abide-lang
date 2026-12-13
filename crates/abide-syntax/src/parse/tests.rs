@@ -2634,6 +2634,22 @@ fn map_update() {
 }
 
 #[test]
+fn sequence_slice_endpoints_parse_and_chain() {
+    for source in ["s[..i]", "s[i..]", "s[1..2]", "s[i+1..#s][0]"] {
+        let e = parse_expr(source);
+        let base = match &e.kind {
+            ExprKind::Index(inner, _) => inner.as_ref(),
+            _ => &e,
+        };
+        let ExprKind::Slice(_, lo, hi) = &base.kind else {
+            panic!("expected slice: {base:?}")
+        };
+        assert_eq!(lo.is_some(), source != "s[..i]");
+        assert_eq!(hi.is_some(), source != "s[i..]");
+    }
+}
+
+#[test]
 fn map_index() {
     let e = parse_expr("m[k]");
     match &e.kind {

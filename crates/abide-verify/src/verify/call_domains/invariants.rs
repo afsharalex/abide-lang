@@ -538,7 +538,7 @@ pub(in crate::verify) fn strengthen(
         conditional_defaults(system, claim, &mut extra);
     }
     candidates.extend(extra);
-    if operation_map_reads(system.ir) {
+    if operation_collection_reads(system.ir) {
         candidates.extend(defaults(system));
     }
     let edges: Vec<_> = safety

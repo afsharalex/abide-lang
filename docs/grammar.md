@@ -334,7 +334,7 @@ Higher powers bind tighter. Parentheses restart a full expression.
 | `<`, `>`, `<=`, `>=` | 21 / 22 | Left associative |
 | `+`, `-`, `<>` | 23 / 24 | Left associative |
 | `*`, `/`, `%` | 25 / 26 | Left associative |
-| Prime, `.`, call `(...)`, index/update `[...]` | 29 | Postfix |
+| Prime, `.`, call `(...)`, index/update/slice `[...]` | 29 | Postfix |
 
 `not` and temporal/assert/assume prefixes parse their operand at power 17.
 Unary `-` and `#` use power 27. Thus:
@@ -351,6 +351,15 @@ behavior. Named pairs use a separate colon form at power 1 with right operand
 power 3. Quantifiers, aggregates, `let`, lambdas and `match` parse their own
 bodies; they do not inherit the temporal-prefix operand boundary. Their exact
 binder/domain/body productions remain in `expr.rs`.
+
+A sequence slice is a postfix expression. At least one endpoint is required.
+
+```ebnf
+SlicePostfix = "[" (Expr ".." Expr? | ".." Expr) "]"
+```
+
+The upper endpoint is exclusive. The separate store and process bound
+productions above retain their own rules.
 
 The surface `a[x := v]` uses the update postfix production. Its AST's historical
 `MapUpdate` name does not restrict the language to maps: type-directed checking

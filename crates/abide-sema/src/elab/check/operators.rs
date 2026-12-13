@@ -85,7 +85,9 @@ fn binary_operator_symbol(op: BinOp) -> Option<&'static str> {
         BinOp::Le => "<=",
         BinOp::Ge => ">=",
         BinOp::Diamond => "<>",
-        BinOp::Eq
+        BinOp::SeqPrefix
+        | BinOp::SeqSuffix
+        | BinOp::Eq
         | BinOp::NEq
         | BinOp::And
         | BinOp::Or
@@ -152,6 +154,26 @@ fn undefined_operator(
 /// Checks only the node itself; the caller walks the expression tree.
 pub(super) fn check_operator_operands(expr: &EExpr, env: &Env, errors: &mut Vec<ElabError>) {
     match expr {
+        EExpr::BinOp(_, BinOp::SeqPrefix | BinOp::SeqSuffix, base, bound, span) => {
+            let base_ty = base.ty();
+            let bound_ty = bound.ty();
+            let message = if !matches!(underlying(&base_ty, env), Ty::Seq(_) | Ty::Error) {
+                format!("sequence slice requires a Seq, got `{}`", base_ty.name())
+            } else if !matches!(
+                underlying(&bound_ty, env),
+                Ty::Builtin(BuiltinTy::Int) | Ty::Error
+            ) {
+                format!(
+                    "sequence slice endpoint must be an int, got `{}`",
+                    bound_ty.name()
+                )
+            } else {
+                return;
+            };
+            let mut err = ElabError::new(ErrorKind::TypeMismatch, message, "slice");
+            err.span = *span;
+            errors.push(err);
+        }
         EExpr::BinOp(_, op, left, right, span) => {
             let Some(symbol) = binary_operator_symbol(*op) else {
                 return;

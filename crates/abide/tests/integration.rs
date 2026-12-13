@@ -7085,7 +7085,7 @@ fn bad(x: int): bool
 }
 
 // abide-wnby.6.5 — `in` must lower per collection kind: set membership,
-// map *key* membership, and a focused diagnostic for sequences.
+// map *key* membership, and sequence element membership.
 #[test]
 fn membership_in_map_distinguishes_key_presence() {
     // `5 in Map(5->0)` — 5 is a key, so membership is true and the
@@ -7134,26 +7134,26 @@ fn key_absent(): bool
 }
 
 #[test]
-fn membership_in_sequence_is_rejected() {
-    let program = parse_source(
-        r"module T;
-
-fn bad(): bool
-  ensures 2 in Seq(1, 2, 3)
-{
-  true
-}
-",
-    );
-    let (result, _errors) = elab::elaborate(&program);
-    let (_ir, lower_diag) = ir::lower(&result);
-    assert!(
-        lower_diag
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains("`in` is not supported for sequences")),
-        "`in` over a sequence must be rejected with a focused diagnostic: {lower_diag:?}"
-    );
+fn membership_in_sequence_checks_values_in_contracts() {
+    for (needle, expected) in [(2, true), (0, false)] {
+        let ir = lower_source(&format!(
+            "module T; fn test(): bool ensures {needle} in Seq(1, 2, 3) {{ true }}"
+        ));
+        let rows = abide::verify::verify_all(&ir, &abide::verify::VerifyConfig::default());
+        assert!(
+            matches!(
+                (rows.as_slice(), expected),
+                (
+                    [abide::verify::VerificationResult::FnContractProved { .. }],
+                    true
+                ) | (
+                    [abide::verify::VerificationResult::FnContractFailed { .. }],
+                    false
+                )
+            ),
+            "{rows:?}"
+        );
+    }
 }
 
 // abide-wnby.6.6 — integer `/` and `%` are Euclidean across all backends.

@@ -286,6 +286,20 @@ fn infer_relation_field_type(ctx: &Ctx, args: &[EExpr]) -> Ty {
     Ty::Relation(vec![Ty::Entity(entity.name.clone()), field.ty.clone()])
 }
 
+// Slicing preserves the element domain but can invalidate a refinement
+// on the outer sequence (for example, a nonempty sequence can become empty).
+fn slice_result_type(ctx: &Ctx, base: &EExpr) -> Ty {
+    let mut ty = ctx.resolve_ty(&base.ty());
+    while let Ty::Alias(_, inner) | Ty::Refinement(inner, _) | Ty::Newtype(_, inner) = ty {
+        ty = *inner;
+    }
+    if matches!(ty, Ty::Seq(_)) {
+        ty
+    } else {
+        Ty::Error
+    }
+}
+
 fn infer_index_type(map: &EExpr) -> Ty {
     match map.ty() {
         Ty::Map(_, value) => value.as_ref().clone(),
@@ -572,6 +586,16 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
         EExpr::BinOp(ty, op, a, b, sp) => {
             let mut resolved_left = resolve_expr(ctx, bound, a);
             let mut resolved_right = resolve_expr(ctx, bound, b);
+            if matches!(op, BinOp::SeqPrefix | BinOp::SeqSuffix) {
+                let result = slice_result_type(ctx, &resolved_left);
+                return EExpr::BinOp(
+                    result,
+                    *op,
+                    Box::new(resolved_left),
+                    Box::new(resolved_right),
+                    *sp,
+                );
+            }
             if matches!(op, BinOp::Eq | BinOp::NEq) {
                 // Supply missing literal element types without changing an
                 // already resolved collection's representation (Set vs Rel).
@@ -1044,12 +1068,23 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
                 .collect();
             EExpr::TupleLit(Ty::Tuple(item_tys), resolved_items, *sp)
         }
-        EExpr::In(ty, a, b, sp) => EExpr::In(
-            ty.clone(),
-            Box::new(resolve_expr(ctx, bound, a)),
-            Box::new(resolve_expr(ctx, bound, b)),
-            *sp,
-        ),
+        EExpr::In(ty, a, b, sp) => {
+            let mut item = resolve_expr(ctx, bound, a);
+            let mut collection = resolve_expr(ctx, bound, b);
+            if let Ty::Seq(element) = super::unwrap_alias_ty(&collection.ty()) {
+                if has_missing_collection_type(&collection.ty()) {
+                    collection = resolve_expr_with_expected_type(
+                        ctx,
+                        bound,
+                        b,
+                        &Ty::Seq(Box::new(item.ty())),
+                    );
+                } else {
+                    item = resolve_expr_with_expected_type(ctx, bound, a, element);
+                }
+            }
+            EExpr::In(ty.clone(), Box::new(item), Box::new(collection), *sp)
+        }
         EExpr::Card(_ty, e, sp) => EExpr::Card(
             Ty::Builtin(crate::elab::types::BuiltinTy::Int),
             Box::new(resolve_expr(ctx, bound, e)),
@@ -1206,6 +1241,20 @@ impl ExpectedTypeMode {
             return self.resolve(ctx, bound, expr, inner);
         }
         match (expr, &expected_ty) {
+            (
+                EExpr::BinOp(_, op @ (BinOp::SeqPrefix | BinOp::SeqSuffix), base, endpoint, sp),
+                Ty::Seq(_),
+            ) => {
+                let base = self.resolve(ctx, bound, base, written_expected_ty);
+                let result = slice_result_type(ctx, &base);
+                return EExpr::BinOp(
+                    result,
+                    *op,
+                    Box::new(base),
+                    Box::new(resolve_expr(ctx, bound, endpoint)),
+                    *sp,
+                );
+            }
             (EExpr::TupleLit(_, elements, sp), Ty::Tuple(expected_items))
                 if elements.len() == expected_items.len() =>
             {
@@ -2153,6 +2202,24 @@ mod tests {
         assert!(
             matches!(value.ty(), Ty::Enum(name, _) if name == "Option<bool>"),
             "map value should infer Option<bool>, got {value:?}"
+        );
+    }
+
+    #[test]
+    fn sequence_membership_resolves_empty_sequences_by_element() {
+        let ctx = ctx_with_monomorphized_options();
+        let expr = EExpr::In(
+            bool_ty(),
+            Box::new(var("flag", bool_ty())),
+            Box::new(EExpr::SeqLit(Ty::Error, vec![], None)),
+            None,
+        );
+        let bound = HashMap::from([("flag".into(), bool_ty())]);
+        let EExpr::In(_, _, items, _) = resolve_expr(&ctx, &bound, &expr) else {
+            panic!()
+        };
+        assert!(
+            matches!(items.ty(),Ty::Seq(element) if matches!(*element,Ty::Builtin(BuiltinTy::Bool)))
         );
     }
 

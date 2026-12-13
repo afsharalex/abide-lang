@@ -252,9 +252,9 @@ impl DefEnv {
 
     /// Follow source arguments and original definitions before substitution can
     /// erase a strict read. Visit each definition once, including recursive ones.
-    pub(super) fn may_read_map(&self, expr: &IRExpr) -> bool {
+    pub(super) fn may_read_partial_collection(&self, expr: &IRExpr) -> bool {
         fn visit(defs: &DefEnv, expr: &IRExpr, seen: &mut HashSet<String>) -> bool {
-            if super::collections::is_map_read(expr) {
+            if super::collections::is_partial_collection_read(expr) {
                 return true;
             }
             if let IRExpr::Var { name, .. } = expr {

@@ -818,8 +818,7 @@ fn peel_membership_collection_ty(ty: &Ty) -> &Ty {
 /// are rejected instead of silently lowering to a well-typed-but-wrong
 /// membership test.
 ///
-/// Structural rejection of `in` over a `Seq` or a non-collection is left to the
-/// lowering pass (`IN_NOT_SUPPORTED_FOR_SEQ` / `IN_REQUIRES_MEMBERSHIP_COLLECTION`):
+/// Rejection of membership on a non-collection is left to lowering:
 /// lowering runs unconditionally and its diagnostics carry a different code, so
 /// re-emitting them here would duplicate rather than dedup. `Ty::Error`
 /// operands are skipped to avoid cascading from an upstream type error.
@@ -843,7 +842,8 @@ fn check_membership_compatibility(
             }
             ("relation", Ty::Tuple(columns.clone()))
         }
-        // `Seq`, non-collection, and already-errored operands are handled at
+        Ty::Seq(element) => ("sequence", (**element).clone()),
+        // Non-collection and already-errored operands are handled at
         // lowering (or intentionally skipped); see the doc comment.
         _ => return,
     };
@@ -2798,6 +2798,16 @@ mod tests {
                     && e.message.contains("membership expects")
             })
             .collect()
+    }
+
+    #[test]
+    fn sequence_membership_requires_compatible_values() {
+        let expr = membership(str_lit("a"), typed_var("xs", Ty::Seq(Box::new(int_ty()))));
+        let errors = membership_mismatch_errors(&expr);
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0]
+            .message
+            .contains("sequence membership expects `int`"));
     }
 
     #[test]

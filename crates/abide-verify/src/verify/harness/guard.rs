@@ -220,7 +220,14 @@ fn try_encode_guard_inner(
         ) =>
         {
             let l = try_encode_guard_inner(pool, vctx, ctx, left, step)?;
-            let r = try_encode_guard_inner(pool, vctx, ctx, right, step)?;
+            let path = if op == "OpOr" {
+                smt::bool_not(&l)
+            } else {
+                l.clone()
+            };
+            let r = crate::verify::call_domains::with_guard(path, || {
+                try_encode_guard_inner(pool, vctx, ctx, right, step)
+            })?;
             Ok(match IRBinOp::try_from(op.as_str())? {
                 IRBinOp::OpAnd => smt::bool_and(&[&l, &r]),
                 IRBinOp::OpOr => smt::bool_or(&[&l, &r]),
@@ -324,6 +331,9 @@ fn try_encode_guard_value(
         } => {
             let l = try_encode_guard_value(pool, vctx, ctx, left, step)?;
             let r = try_encode_guard_value(pool, vctx, ctx, right, step)?;
+            if matches!(op.as_str(), "OpSeqPrefix" | "OpSeqSuffix" | "OpSeqContains") {
+                return crate::verify::collections::encode_transition_sequence(op, &l, &r, left);
+            }
             Ok(smt::binop(op, &l, &r)?)
         }
         IRExpr::UnOp { op, operand, .. } => {

@@ -29276,6 +29276,19 @@ assert exists o: Order | o.status == @Pending;
 }
 
 #[test]
+fn sequence_slice_static_failure_preserves_the_domain_diagnostic() {
+    let ir = lower_source_file(
+        "invalid.ab",
+        "verify invalid { assert #Seq(1)[1..0] == 0; }",
+    );
+    let rows = verify_all(&ir, &VerifyConfig::default());
+    assert!(
+        matches!(rows.as_slice(), [VerificationResult::Unprovable {hint,..}] if hint.contains(call_domains::SLICE_DOMAIN)),
+        "{rows:?}"
+    );
+}
+
+#[test]
 fn verify_routes_static_relation_join_subset_to_rustsat() {
     let ir = lower_source_file(
         "static_relation_join.ab",
