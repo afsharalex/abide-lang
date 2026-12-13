@@ -34087,3 +34087,31 @@ fn written(): int ensures true { var value: Count = 7; assert value < 0; value }
         }
     }
 }
+
+#[test]
+fn operation_capability_reports_selected_verification_names() {
+    let ir = lower_source_file(
+        "primed.ab",
+        r"
+system S() {
+  x: int = 0;
+  query twice() = x * 2;
+  command inc() ensures twice'() == twice() + 2 = { x' = x + 1; }
+}
+verify v [depth: 1] { assume { let s = S {}; } assert always x >= 0; }
+verify w [depth: 1] { assume { let s = S {}; } assert always x < 100; }
+",
+    );
+    let results = verify_all(
+        &ir,
+        &VerifyConfig {
+            target: Some("verify:v".parse().unwrap()),
+            ..VerifyConfig::default()
+        },
+    );
+    assert!(
+        matches!(results.as_slice(), [VerificationResult::Unprovable { name, hint, span: Some(_), .. }]
+        if name == "v" && hint.contains("unsupported primed form")),
+        "{results:?}"
+    );
+}

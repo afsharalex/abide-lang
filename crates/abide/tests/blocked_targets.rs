@@ -32,9 +32,13 @@ scene switched {
 ";
 
 fn results(extra: &[&str]) -> Vec<(String, String, String)> {
+    results_for(SOURCE, extra)
+}
+
+fn results_for(source: &str, extra: &[&str]) -> Vec<(String, String, String)> {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("blocked.ab");
-    std::fs::write(&path, SOURCE).unwrap();
+    std::fs::write(&path, source).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_abide"))
         .arg("verify")
         .arg(&path)
@@ -182,5 +186,33 @@ fn a_selected_system_checks_only_reachable_function_contracts() {
                 assert!(rows.iter().all(|r| r["name"] != "wrong"), "{report}");
             }
         }
+    }
+}
+
+#[test]
+fn primed_query_capability_reports_all_selected_targets() {
+    let source = r"module Q;
+system S() {
+  x: int = 0;
+  query twice() = x * 2;
+  command inc() ensures twice'() == twice() + 2 = { x' = x + 1; }
+}
+verify v [depth: 3] { assume { let s = S {}; } assert always x >= 0; }
+verify w [depth: 3] { assume { let s = S {}; } assert always x < 100; }";
+    for solver in ["z3", "cvc5"] {
+        let all = results_for(source, &["--solver", solver]);
+        for name in ["v", "w"] {
+            let (_, kind, hint) = find(&all, name);
+            assert_eq!(kind, "unprovable");
+            assert!(
+                hint.contains("not checked")
+                    && hint.contains("unsupported primed form")
+                    && hint.contains("S::inc"),
+                "{hint}"
+            );
+        }
+        let selected = results_for(source, &["--solver", solver, "--target", "verify:w"]);
+        assert_eq!(find(&selected, "w"), find(&all, "w"));
+        assert!(!selected.iter().any(|(n, _, _)| n == "v"));
     }
 }

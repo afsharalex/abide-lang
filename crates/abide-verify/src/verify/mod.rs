@@ -1883,50 +1883,72 @@ impl fmt::Display for VerifyTargetEntry {
 #[must_use]
 pub fn available_verify_targets(ir: &IRProgram) -> Vec<VerifyTargetEntry> {
     let mut targets = Vec::new();
-    targets.extend(ir.verifies.iter().map(|block| VerifyTargetEntry {
-        kind: VerifyTargetKind::Verify,
-        name: block.name.clone(),
-    }));
-    targets.extend(ir.scenes.iter().map(|block| VerifyTargetEntry {
-        kind: VerifyTargetKind::Scene,
-        name: block.name.clone(),
-    }));
-    targets.extend(ir.theorems.iter().map(|block| VerifyTargetEntry {
-        kind: VerifyTargetKind::Theorem,
-        name: block.name.clone(),
-    }));
-    targets.extend(ir.lemmas.iter().map(|block| VerifyTargetEntry {
-        kind: VerifyTargetKind::Lemma,
-        name: block.name.clone(),
-    }));
-    targets.extend(ir.functions.iter().filter_map(|func| {
-        func.prop_target.as_ref().map(|_| VerifyTargetEntry {
-            kind: VerifyTargetKind::Prop,
-            name: func.name.clone(),
-        })
-    }));
-    targets.extend(ir.functions.iter().filter_map(|func| {
-        if func.prop_target.is_none()
-            && (!func.ensures.is_empty()
-                || func.decreases.is_some()
-                || body_contains_assert(&func.body)
-                || body_contains_sorry(&func.body)
-                || body_contains_todo(&func.body))
-        {
-            Some(VerifyTargetEntry {
-                kind: VerifyTargetKind::Fn,
-                name: func.name.clone(),
-            })
-        } else {
-            None
-        }
-    }));
+    visit_verify_targets(ir, |kind, name, _, _| {
+        targets.push(VerifyTargetEntry {
+            kind,
+            name: name.to_owned(),
+        });
+    });
     targets.sort_by(|left, right| {
         left.name
             .cmp(&right.name)
             .then_with(|| left.kind.as_str().cmp(right.kind.as_str()))
     });
     targets
+}
+
+/// Discovery and preflight failures must account for exactly the same targets.
+fn visit_verify_targets(
+    ir: &IRProgram,
+    mut visit: impl FnMut(VerifyTargetKind, &str, Option<crate::span::Span>, Option<&str>),
+) {
+    for block in &ir.verifies {
+        visit(
+            VerifyTargetKind::Verify,
+            &block.name,
+            block.span,
+            block.file.as_deref(),
+        );
+    }
+    for block in &ir.scenes {
+        visit(
+            VerifyTargetKind::Scene,
+            &block.name,
+            block.span,
+            block.file.as_deref(),
+        );
+    }
+    for block in &ir.theorems {
+        visit(
+            VerifyTargetKind::Theorem,
+            &block.name,
+            block.span,
+            block.file.as_deref(),
+        );
+    }
+    for block in &ir.lemmas {
+        visit(
+            VerifyTargetKind::Lemma,
+            &block.name,
+            block.span,
+            block.file.as_deref(),
+        );
+    }
+    for func in &ir.functions {
+        let kind = if func.prop_target.is_some() {
+            VerifyTargetKind::Prop
+        } else if !func.ensures.is_empty()
+            || func.decreases.is_some()
+            || body_contains_assert(&func.body)
+            || body_contains_sorry(&func.body)
+            || body_contains_todo(&func.body)
+        {
+            VerifyTargetKind::Fn
+        } else {
+            continue;
+        };
+        visit(kind, &func.name, func.span, func.file.as_deref());
+    }
 }
 
 fn selected_target_error(ir: &IRProgram, config: &VerifyConfig) -> Option<VerificationResult> {
@@ -2421,24 +2443,40 @@ fn verify_all_inner(
     // each route below either records them or rejects them itself.
     // Programs with interleavable bodies are dispatched to the process route
     // below; every other route still admits only atomic operation bodies.
-    if let Err(hint) = ir
-        .require_checked_operation_bodies()
-        .and_then(|()| postconditions::validate(ir))
-    {
-        let result = VerificationResult::Unprovable {
-            assumptions: Vec::new(),
-            name: "operation capabilities".to_owned(),
-            hint,
-            span: None,
-            file: None,
-        };
+    if let Some(result) = selected_target_error(ir, config) {
         emit_stream_result(event_sink, &result);
         return vec![result];
     }
 
-    if let Some(result) = selected_target_error(ir, config) {
-        emit_stream_result(event_sink, &result);
-        return vec![result];
+    if let Err(hint) = ir
+        .require_checked_operation_bodies()
+        .and_then(|()| postconditions::validate(ir))
+    {
+        let mut blocked = Vec::new();
+        visit_verify_targets(ir, |kind, name, span, file| {
+            if should_run_target(config, kind, name) {
+                blocked.push(VerificationResult::Unprovable {
+                    name: name.to_owned(),
+                    hint: format!("not checked: {hint}"),
+                    assumptions: Vec::new(),
+                    span,
+                    file: file.map(str::to_owned),
+                });
+            }
+        });
+        if blocked.is_empty() {
+            blocked.push(VerificationResult::Unprovable {
+                name: "operation capabilities".to_owned(),
+                hint,
+                assumptions: Vec::new(),
+                span: None,
+                file: None,
+            });
+        }
+        for result in &blocked {
+            emit_stream_result(event_sink, result);
+        }
+        return blocked;
     }
 
     let resolved_chc_family = match chc::resolve_chc_family(config.chc_selection) {

@@ -317,6 +317,12 @@ explicit-state graphs. [Transfer and deadlock controls](../crates/abide/tests/st
 
 ## Atomic actions and imperative functions
 
+When a file fails the operation capability check, each selected verification
+target reports `UNPROVABLE` with the blocking reason. For instance,
+`twice'()` cannot name a query's completion value. The capability check
+precedes verification, so this diagnostic establishes no result about the
+assertions themselves.
+
 Entity actions written with `= { ... }` describe one atomic next-state relation.
 Plain `{ ... }` operation bodies are interleavable processes. Bounded `verify`
 safety checks and single-call scenes run them with their exact process
