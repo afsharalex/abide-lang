@@ -893,6 +893,15 @@ a field or parameter is also named `fit`. The bare name reads the bound value.
 For example, if the field is 5 and the function returns 42, `fit() + fit`
 evaluates to 47 when the call is allowed.
 
+Commands can read a system's `derived` field by name. For example, with
+`derived next = serial + 1;`, the update `serial' = next;` computes the
+value from that receiver's current state on each call. Simulation, bounded
+verification, scenes and replay use the same expression. Calls inside it
+retain their preconditions on the paths that evaluate them. A parameter
+named `next` shadows the field, and `next()` explicitly calls a function.
+Computed fields are read-only. Lowering rejects captures of a dependency by
+a local binding and limits expansion to 64 levels and 4,096 uses per system.
+
 A system can store a record and replace it as a whole. A scene can observe
 the updated value through its instance binding, for example
 `repo.index.staged`. Assigning one member preserves its siblings. A

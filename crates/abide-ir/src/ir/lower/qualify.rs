@@ -29,6 +29,31 @@ pub(super) fn collect_ir_pattern_binders(
     }
 }
 
+/// Both qualification and derived reads need the same lexical scope walk.
+pub(super) trait ScopedNames {
+    fn value(&self, expr: &IRExpr, name: &str, bound: &HashSet<String>) -> IRExpr;
+    fn call_head(&self, expr: &IRExpr, bound: &HashSet<String>) -> IRExpr;
+    fn prime(&self, expr: &IRExpr, bound: &HashSet<String>) -> IRExpr;
+}
+
+impl ScopedNames for HashMap<String, String> {
+    fn value(&self, expr: &IRExpr, name: &str, _: &HashSet<String>) -> IRExpr {
+        let mut renamed = expr.clone();
+        if let (Some(qualified), IRExpr::Var { name, .. }) = (self.get(name), &mut renamed) {
+            name.clone_from(qualified);
+        }
+        renamed
+    }
+
+    fn call_head(&self, expr: &IRExpr, bound: &HashSet<String>) -> IRExpr {
+        qualify_query_vars_scoped(expr, self, bound)
+    }
+
+    fn prime(&self, expr: &IRExpr, bound: &HashSet<String>) -> IRExpr {
+        qualify_query_vars_scoped(expr, self, bound)
+    }
+}
+
 /// Rewrite bare `Var` names that match system query names to their
 /// system-qualified form. Operates on `IRExpr` at IR lowering time,
 /// so the DefEnv at verification time resolves the correct query.
@@ -42,7 +67,7 @@ pub(super) fn collect_ir_pattern_binders(
 /// so new variants cause a compile error (no catch-all).
 pub(super) fn qualify_query_vars_scoped(
     expr: &IRExpr,
-    renames: &HashMap<String, String>,
+    renames: &impl ScopedNames,
     bound: &HashSet<String>,
 ) -> IRExpr {
     let r = |e: &IRExpr| qualify_query_vars_scoped(e, renames, bound);
@@ -50,20 +75,8 @@ pub(super) fn qualify_query_vars_scoped(
         // ── Leaf nodes ──────────────────────────────────────────────
         IRExpr::Lit { .. } | IRExpr::Sorry { .. } | IRExpr::Todo { .. } => expr.clone(),
 
-        IRExpr::Var { name, ty, span } => {
-            // Don't rename if the name is shadowed by a local binding
-            if bound.contains(name) {
-                expr.clone()
-            } else if let Some(qualified) = renames.get(name) {
-                IRExpr::Var {
-                    name: qualified.clone(),
-                    ty: ty.clone(),
-                    span: *span,
-                }
-            } else {
-                expr.clone()
-            }
-        }
+        IRExpr::Var { name, .. } if !bound.contains(name) => renames.value(expr, name, bound),
+        IRExpr::Var { .. } => expr.clone(),
 
         // ── Constructor — recurse into field-value args ─────────────
         IRExpr::Ctor {
@@ -109,7 +122,7 @@ pub(super) fn qualify_query_vars_scoped(
             ty,
             span,
         } => IRExpr::App {
-            func: Box::new(r(func)),
+            func: Box::new(renames.call_head(func, bound)),
             arg: arg.as_deref().map(|arg| Box::new(r(arg))),
             ty: ty.clone(),
             span: *span,
@@ -142,16 +155,17 @@ pub(super) fn qualify_query_vars_scoped(
             span,
         } => {
             let mut inner_bound = bound.clone();
-            for b in bindings {
-                inner_bound.insert(b.name.clone());
-            }
             IRExpr::Let {
                 bindings: bindings
                     .iter()
-                    .map(|b| LetBinding {
-                        name: b.name.clone(),
-                        ty: b.ty.clone(),
-                        expr: qualify_query_vars_scoped(&b.expr, renames, &inner_bound),
+                    .map(|b| {
+                        let expr = qualify_query_vars_scoped(&b.expr, renames, &inner_bound);
+                        inner_bound.insert(b.name.clone());
+                        LetBinding {
+                            name: b.name.clone(),
+                            ty: b.ty.clone(),
+                            expr,
+                        }
                     })
                     .collect(),
                 body: Box::new(qualify_query_vars_scoped(body, renames, &inner_bound)),
@@ -253,7 +267,7 @@ pub(super) fn qualify_query_vars_scoped(
             span: *span,
         },
         IRExpr::Prime { expr: e, span } => IRExpr::Prime {
-            expr: Box::new(r(e)),
+            expr: Box::new(renames.prime(e, bound)),
             span: *span,
         },
 
@@ -522,7 +536,7 @@ pub(super) fn qualify_query_vars_scoped(
 /// Choose/ForAll binders, etc.
 pub(super) fn qualify_action_query_vars(
     action: &IRAction,
-    renames: &HashMap<String, String>,
+    renames: &impl ScopedNames,
     bound: &HashSet<String>,
 ) -> IRAction {
     match action {

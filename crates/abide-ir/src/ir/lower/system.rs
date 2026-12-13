@@ -272,6 +272,7 @@ pub(super) fn lower_system(
         }
     }
 
+    super::derived::expand_reads(&mut ir_system, ctx);
     ir_system
 }
 

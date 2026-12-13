@@ -1,6 +1,121 @@
 use serde_json::Value;
 use std::process::Command;
 
+fn simulate_derived(source: &str) -> Result<String, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("derived.ab");
+    std::fs::write(&path, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("run")
+        .arg(path)
+        .args(["--steps", "2", "--system", "Counter"])
+        .output()
+        .unwrap();
+    if output.status.success() {
+        Ok(String::from_utf8(output.stdout).unwrap())
+    } else {
+        Err(String::from_utf8(output.stderr).unwrap())
+    }
+}
+
+const DERIVED: &str = r"
+fn fit(): int requires false { 42 }
+system Counter {
+  serial: int = 1;
+  derived fit = next_value + 1;
+  derived next_value = serial + 2;
+  command tick() when fit <= 7 = { serial' = fit; }
+}
+verify safe [depth: 2] { assume { let c = Counter {}; } assert always (serial == 1 or serial == 4 or serial == 7); }
+verify changed [depth: 2] { assume { let c = Counter {}; } assert always (serial < 7); }
+scene twice { given { let c = Counter {}; } when { c.tick(); c.tick(); } then { assert c.serial == 7; } }
+";
+
+#[test]
+fn system_derived_reads_recompute_and_replay_the_same_snapshots() {
+    for solver in ["z3", "cvc5"] {
+        let report = verify(DERIVED, solver);
+        assert_kind(&report, "safe", "checked");
+        assert_kind(&report, "twice", "scene_pass");
+        assert_kind(&report, "changed", "counterexample");
+        let result = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "changed")
+            .unwrap();
+        assert_eq!(result["replay"]["checked"], true, "{result}");
+        assert_eq!(result["replay"]["property_violated"], true, "{result}");
+        assert_eq!(result["replay"]["steps"], 2, "{result}");
+        let trace = behavior(result).unwrap();
+        for (step, value) in [1, 4, 7].iter().enumerate() {
+            assert_eq!(
+                trace["states"][step]["system_fields"]["Counter"]["serial"]["value"], *value,
+                "{trace}"
+            );
+        }
+    }
+}
+
+#[test]
+fn system_derived_simulation_distinguishes_the_same_named_function() {
+    let trace = simulate_derived(DERIVED).unwrap();
+    assert!(
+        trace.contains("serial: 1 -> 4") && trace.contains("serial: 4 -> 7"),
+        "{trace}"
+    );
+    let called = DERIVED.replace("serial' = fit;", "serial' = fit();");
+    let error = simulate_derived(&called).unwrap_err();
+    assert!(error.contains("precondition of `fit` failed"), "{error}");
+}
+
+#[test]
+fn system_derived_dependencies_preserve_helper_preconditions() {
+    let source = r"
+fn positive(x: int): int requires x > 0 { x + 1 }
+system Counter {
+  serial: int = 0;
+  derived fit = positive(serial);
+  command tick() = { serial' = fit; }
+}
+verify blocked [depth: 1] { assume { let c = Counter {}; } assert always serial <= 1; }
+scene bad { given { let c = Counter {}; } when { c.tick(); } then { assert c.serial == 1; } }";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        assert_kind(&report, "blocked", "unprovable");
+        assert_kind(&report, "bad", "verification_error");
+        for result in report["results"].as_array().unwrap() {
+            assert!(
+                result.to_string().contains("precondition of 'positive'"),
+                "{result}"
+            );
+        }
+    }
+    let error = simulate_derived(source).unwrap_err();
+    assert!(
+        error.contains("precondition of `positive` failed"),
+        "{error}"
+    );
+    // The partial dependency is only demanded after serial becomes positive.
+    let guarded = source
+        .replace(
+            "serial' = fit;",
+            "serial' = if serial > 0 { fit } else { 2 };",
+        )
+        .replace("serial <= 1", "serial <= 2")
+        .replace("c.serial == 1", "c.serial == 2");
+    for solver in ["z3", "cvc5"] {
+        let report = verify(&guarded, solver);
+        assert_kind(&report, "blocked", "checked");
+        assert_kind(&report, "bad", "scene_pass");
+    }
+    let trace = simulate_derived(&guarded).unwrap();
+    assert!(
+        trace.contains("serial: 0 -> 2") && trace.contains("serial: 2 -> 3"),
+        "{trace}"
+    );
+}
+
 fn nullary_source(field: &str, requires: bool, update: &str) -> String {
     format!(
         r"fn fit(): int requires {requires} {{ 42 }}

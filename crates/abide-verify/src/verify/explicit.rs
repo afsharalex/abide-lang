@@ -582,9 +582,12 @@ impl<'a> ExplicitModel<'a> {
             // operations below; their source metadata is not a replay limit.
             // Keep automatic state-space exploration's admission unchanged:
             // this extension validates a supplied bounded trace.
-            if !sys.derived_fields.is_empty()
-                || (initial_witness.is_none()
-                    && (!sys.let_bindings.is_empty() || !sys.procs.is_empty()))
+            // Derived reads have been lowered inside each command. A supplied
+            // trace can replay those commands without enumerating derived state.
+            if initial_witness.is_none()
+                && (!sys.derived_fields.is_empty()
+                    || !sys.let_bindings.is_empty()
+                    || !sys.procs.is_empty())
             {
                 return Ok(None);
             }

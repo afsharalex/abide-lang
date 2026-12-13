@@ -5,6 +5,66 @@ use crate::ir::types::{IRAction, IRPattern};
 use crate::span::Span;
 
 #[test]
+fn system_derived_reads_lower_in_receiver_scope_and_respect_parameters() {
+    let ast = abide_syntax::parse::parse_string(
+        "fn fit(): int requires false { 42 }
+         system A { n: int = 0; derived fit = offset; derived offset = 5;
+            command tick() = { n' = fit; }
+            command param(fit: int) = { n' = fit; }
+            command call() = { n' = fit(); }
+         }
+         system B { n: int = 0; derived fit = 9; command tick() = { n' = fit; } }",
+    )
+    .unwrap();
+    let (typed, errors) = abide_sema::elab::elaborate(&ast);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, errors) = lower_for_verification(&typed);
+    assert!(!errors.has_errors(), "{errors:?}");
+    let rhs = |owner: &str, action: &str| {
+        let system = ir.systems.iter().find(|s| s.name == owner).unwrap();
+        let step = system.actions.iter().find(|a| a.name == action).unwrap();
+        let IRAction::ExprStmt {
+            expr: IRExpr::BinOp { right, .. },
+        } = &step.body[0]
+        else {
+            panic!("expected update")
+        };
+        right.as_ref()
+    };
+    assert!(matches!(rhs("A", "param"), IRExpr::Var { name, .. } if name == "fit"));
+    assert_eq!(rhs("A", "call").nullary_callee(), Some("fit"));
+    for (owner, expected) in [("A", 5), ("B", 9)] {
+        let value = rhs(owner, "tick");
+        assert!(
+            matches!(value, IRExpr::Lit { value: LitVal::Int { value }, .. } if *value == expected),
+            "{owner}: {value:?}"
+        );
+    }
+}
+
+#[test]
+fn system_derived_reads_reject_dependency_capture_and_writes_to_aliases() {
+    for (command, expected) in [
+        (
+            "tick(serial: int) = { dst' = fit; }",
+            "capture local binding `serial`",
+        ),
+        ("tick() = { fit' = 7; }", "cannot prime derived field `fit`"),
+    ] {
+        let ast = abide_syntax::parse::parse_string(&format!(
+            "system Counter {{ serial: int = 1; dst: int = 0; derived fit = serial; command {command} }}"
+        )).unwrap();
+        let (typed, errors) = abide_sema::elab::elaborate(&ast);
+        assert!(errors.is_empty(), "{errors:?}");
+        let (_, errors) = lower_for_verification(&typed);
+        assert!(
+            errors.has_errors() && format!("{errors:?}").contains(expected),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn nullary_call_survives_lowering_next_to_a_bound_value() {
     let ast = abide_syntax::parse::parse_string(
         "fn fit(): int requires false { 42 }

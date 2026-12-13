@@ -4,6 +4,7 @@
 //! and produces a flat `IRProgram`.
 
 mod bitvectors;
+mod derived;
 mod domains;
 mod expr;
 mod qualify;
