@@ -684,7 +684,10 @@ inconclusive. System checks, scenes and replay never substitute a contract for
 a body. The [operation contract regressions](../crates/abide/tests/operation_contracts.rs)
 compose the original scheduler selector at an ordinary call site on Z3 and
 reject tie-breaking, affinity, termination and admission mutants. A loop
-without `decreases` is currently checked only for partial correctness.
+without a non-wildcard `decreases` measure can establish partial correctness
+only. When the other contract checks succeed, the function reports
+`UNPROVABLE` with a partial-correctness explanation. Its postconditions
+hold if it returns, but termination has not been established.
 
 Enum fields can use generic enums, including `Opt<Chain>` inside `Chain`.
 An inline argument such as `Opt<int { $ >= 0 and $ < 256 }>` keeps its

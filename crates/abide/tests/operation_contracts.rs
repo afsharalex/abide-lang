@@ -688,3 +688,28 @@ fn unsupported_primed_postcondition_forms_are_diagnosed() {
         "{report}"
     );
 }
+
+#[test]
+fn unmeasured_loop_reports_partial_correctness_on_both_backends() {
+    let source = r"
+fn forever(): int ensures result == 42 {
+  var i = 0;
+  while true invariant i == 0 { i = 0; }
+  0
+}
+fn countdown(n: int): int requires n >= 0 ensures result == 0 {
+  var i = n;
+  while i > 0 invariant i >= 0 decreases i { i = i - 1; }
+  i
+}";
+    for backend in ["z3", "cvc5"] {
+        let report = verify(source, backend);
+        assert_kind(&report, "countdown", "fn_contract_proved");
+        assert_kind(&report, "forever", "unprovable");
+        let hint = result(&report, "forever")["hint"].as_str().unwrap();
+        assert!(
+            hint.contains("partial correctness") && hint.contains("termination"),
+            "{hint}"
+        );
+    }
+}

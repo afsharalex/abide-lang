@@ -328,16 +328,36 @@ fn cli_exact_body_execution_does_not_need_a_complete_postcondition() {
 
 #[test]
 fn cli_nonterminating_or_admitted_bodies_do_not_define_transitions() {
-    let cases = [
-        source("var answer = n;\n while true invariant answer == n { answer = answer; }\n answer"),
-        source("assume false;\n var answer = 99;\n answer"),
-    ];
+    let looping =
+        source("var answer = n;\n while true invariant answer == n { answer = answer; }\n answer");
+    let admitted = source("assume false;\n var answer = 99;\n answer");
     for solver in ["z3", "cvc5"] {
-        for text in &cases {
-            let report = verify(text, solver);
-            assert_kind(&report, "bounded", "unprovable");
-            assert_kind(&report, "one_tick", "verification_error");
+        // The loop now blocks both targets before either encoder runs.
+        let report = verify(&looping, solver);
+        let rows = report["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 3, "{report}");
+        for name in ["fn_increment", "bounded", "one_tick"] {
+            assert_kind(&report, name, "unprovable");
+            let row = rows.iter().find(|r| r["name"] == name).unwrap();
+            let hint = row["hint"].as_str().unwrap();
+            if name == "fn_increment" {
+                assert!(
+                    hint.contains("partial correctness") && hint.contains("termination"),
+                    "{report}"
+                );
+            } else {
+                assert!(
+                    hint.contains("not checked") && hint.contains("`increment`"),
+                    "{report}"
+                );
+            }
+            assert!(behavior(row).is_none(), "{row}");
         }
+
+        let report = verify(&admitted, solver);
+        assert_kind(&report, "increment", "fn_contract_admitted");
+        assert_kind(&report, "bounded", "unprovable");
+        assert_kind(&report, "one_tick", "verification_error");
     }
 }
 

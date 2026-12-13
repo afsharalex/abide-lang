@@ -522,6 +522,19 @@ fn verify_function_batch(
             continue;
         }
         let has_assume = body_contains_assume(&func.body);
+        // A postcondition proved under a loop exit assumption says nothing
+        // about whether that exit is reached. Keep failures and admissions
+        // intact, and stop before publishing any total computation evidence.
+        if result.is_ok() && !has_assume && !super::summaries::every_loop_has_measure(&func.body) {
+            emit(VerificationResult::Unprovable {
+                name: format!("fn_{}", func.name),
+                hint: "partial correctness only: loop termination was not proved. Supply a non-wildcard `decreases` measure for every loop.".to_owned(),
+                assumptions: Vec::new(),
+                span: func.span,
+                file: func.file.clone(),
+            });
+            continue;
+        }
         if recursive && !mutual && result.is_ok() && !has_assume {
             if let Err(reason) = super::recursive::register(func, defs) {
                 emit(VerificationResult::Unprovable {
@@ -4312,6 +4325,35 @@ fn impossible(q: Seq<int>): int ensures result > #q {{ count_positive(q) }}"
         };
         assert!(hint.contains("count_positive"), "{hint}");
         assert!(!hint.contains("loop invariant"), "{hint}");
+    }
+
+    #[test]
+    fn partial_loop_contract_cannot_publish_total_success() {
+        let ir = super::super::tests::lower_source_file(
+            "partial.ab",
+            r"fn spins(b: bool): int ensures result == 1 {
+              var n = 1;
+              if b { while n == 1 invariant n == 1 { n = 1; } }
+              n
+            }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let mut results = Vec::new();
+        verify_fn_contracts(
+            &ir,
+            &vctx,
+            &defs,
+            &VerifyConfig::default(),
+            None,
+            &mut |r| results.push(r),
+        );
+        assert!(
+            matches!(results.as_slice(),
+                [VerificationResult::Unprovable { hint, .. }] if hint.contains("partial correctness") && hint.contains("decreases")
+            ),
+            "{results:?}"
+        );
     }
 
     #[test]

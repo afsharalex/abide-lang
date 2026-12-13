@@ -146,7 +146,7 @@ pub(super) fn contains_loop(expr: &IRExpr) -> bool {
     any_subexpr(expr, &|e| matches!(e, IRExpr::While { .. }))
 }
 
-fn every_loop_has_measure(expr: &IRExpr) -> bool {
+pub(super) fn every_loop_has_measure(expr: &IRExpr) -> bool {
     !any_subexpr(expr, &|e| {
         matches!(e, IRExpr::While { decreases, .. }
             if decreases.as_ref().is_none_or(|dec| dec.star || dec.measures.is_empty()))
