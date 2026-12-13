@@ -39,6 +39,111 @@ fn assert_kind(report: &Value, name: &str, expected: &str) {
 }
 
 #[test]
+fn atomic_flat_simulation_agrees_with_verified_replay() {
+    for (fields, body, expected) in [
+        ("", "let fit: int = 8; serial' = fit;", 8),
+        ("derived fit = 5;", "let fit: int = 8; serial' = fit;", 8),
+        (
+            "x: int = 2; y: int = 7;",
+            "let old_x: int = x; x' = y; y' = x; let after: int = y;
+         serial' = 100 * old_x + 10 * x + after;",
+            272,
+        ),
+    ] {
+        let source = format!("system Counter {{
+          serial: int = 0; {fields} command tick() = {{ {body} }}
+        }}
+        verify exact [depth: 1] {{ assume {{ let c = Counter {{}}; }} assert always (serial == 0 or serial == {expected}); }}
+        verify changed [depth: 1] {{ assume {{ let c = Counter {{}}; }} assert always serial == 0; }}");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("local.ab");
+        let trace = dir.path().join("trace.json");
+        std::fs::write(&path, &source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+            .arg("run")
+            .arg(path)
+            .args(["--system", "Counter", "--steps", "1", "--trace-artifact"])
+            .arg(&trace)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{body}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let artifact: Value = serde_json::from_slice(&std::fs::read(trace).unwrap()).unwrap();
+        let simulation = &artifact["artifacts"][0]["payload"]["payload"]["behavior"];
+        assert_eq!(simulation["transitions"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            simulation["states"][1]["system_fields"]["Counter"]["serial"]["value"],
+            expected
+        );
+        for solver in ["z3", "cvc5"] {
+            let report = verify(&source, solver);
+            assert_kind(&report, "exact", "checked");
+            assert_kind(&report, "changed", "counterexample");
+            let result = report["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["name"] == "changed")
+                .unwrap();
+            assert_eq!(result["replay"]["checked"], true, "{result}");
+            assert_eq!(result["replay"]["property_violated"], true);
+            assert_eq!(result["replay"]["steps"], 1);
+            let replay =
+                &result["evidence"]["payload"]["payload"]["payload"]["payload"]["behavior"];
+            assert_eq!(simulation["states"], replay["states"], "{solver} {body}");
+        }
+    }
+}
+
+#[test]
+fn atomic_flat_simulation_refuses_unchecked_postconditions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("contract.ab");
+    std::fs::write(
+        &path,
+        "system Counter { serial: int = 0;
+        command tick() ensures serial' == 9 = { let fit: int = 8; serial' = fit; } }",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("run")
+        .arg(path)
+        .args(["--steps", "1"])
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success()
+            && error.contains("postcondition")
+            && error.contains("unsupported"),
+        "{output:?}"
+    );
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn atomic_flat_simulation_preserves_faults_and_refuses_nested_groups() {
+    for (body, expected) in [
+        ("let fit: int { $ > 0 } = 0; serial' = fit;", "local refinement"),
+        ("let fit: int = 8; serial' = fit; let divisor: int = serial - 8; serial' = 1 / divisor;", "division by zero"),
+        ("let fit: int = 8; serial' = fit; Other::tick();", "unsupported"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bad.ab");
+        std::fs::write(&path, format!("system Other {{ command tick() = {{}} }}
+            system Counter {{ serial: int = 0; command tick() = {{ {body} }} }}")).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_abide")).arg("run").arg(path)
+            .args(["--system", "Counter", "--steps", "1"]).output().unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success() && error.contains("Counter::tick") && error.contains(expected), "{body}: {error}");
+        assert!(output.stdout.is_empty(), "failure published a partial trace");
+    }
+}
+
+#[test]
 fn atomic_scene_same_step_staged_systems_keep_independent_frames() {
     let source = r"
         system A { total: int = 0; command run() -> int = { var n = 2; total' = n; return n; } }

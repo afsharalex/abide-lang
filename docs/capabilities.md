@@ -440,9 +440,18 @@ value choices and repeated writes in one computed group. The staged system
 route does not add arbitrary imperative loops or nested effect forms: supported
 pure computation can be supplied by the same checked helper used in proofs.
 The field-only computation route rejects bare Boolean expression statements.
-The legacy `simulate` path rejects explicit operational groups; exact atomic
-verification/replay uses the operational executor. Unsupported combinations do
-not become partial transitions.
+
+For a top-level atomic command, `abide run` supports immutable `let` bindings
+interleaved with groups of flat system field updates. For example,
+`let fit: int = 8; serial' = fit;` writes 8 even if a derived field is also
+named `fit`. Each group reads one snapshot. The next binding and the final
+return see earlier writes. A failing local refinement or expression stops
+the simulation without publishing partial updates.
+
+Simulation of these explicit groups excludes mutable locals, nested effects,
+field projections as write targets, system FSMs and command postconditions.
+Use verification and replay for the wider operational fragment. Simulation
+samples executions and does not establish contract correctness.
 
 The library now has an explicit supplied-schedule process execution route:
 `driver::lower_files_for_execution`, `execute_process_schedule_with_config`, and

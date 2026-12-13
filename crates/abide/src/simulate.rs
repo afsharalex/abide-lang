@@ -521,7 +521,8 @@ struct Runtime<'a> {
     functions: BTreeMap<String, &'a IRFunction>,
     extern_assume_exprs: Vec<IRExpr>,
     state: RuntimeState,
-    // Command expressions read the atomic event pre-state; writes target `state`.
+    // Ordinary expressions read the atomic event pre-state. Explicit flat
+    // groups instead evaluate against successive private snapshots.
     command_pre_state: Option<std::sync::Arc<RuntimeState>>,
     rng: LcgRng,
     next_identity: usize,
@@ -1093,6 +1094,32 @@ impl<'a> Runtime<'a> {
         params: &BTreeMap<String, WitnessValue>,
         top_level: bool,
     ) -> Result<AtomicCapture, ExecutionError> {
+        if step
+            .body
+            .iter()
+            .any(|a| matches!(a, IRAction::UpdateGroup { .. }))
+        {
+            if step.postcondition.is_some() {
+                return Err(ExecutionError::Evaluation(
+                    "postconditions on staged commands are unsupported in simulation".into(),
+                )
+                .in_command(&system.name, &step.name));
+            }
+            if self.command_pre_state.is_some() || !system.fsm_decls.is_empty() {
+                return Err(ExecutionError::Evaluation(
+                    "staged simulation is unsupported for nested calls or FSMs".into(),
+                )
+                .in_command(&system.name, &step.name));
+            }
+            // No command-wide read snapshot here. Keep every write private
+            // until the complete body and its return expression succeed.
+            let mut private = self.clone();
+            let capture = private
+                .execute_step_body(system, step, params, top_level, true)
+                .map_err(|error| error.in_command(&system.name, &step.name))?;
+            self.state = private.state;
+            return Ok(capture);
+        }
         // Nested delegation belongs to the same atomic event. Restore the read
         // scope on both success and error so candidate probes cannot leak it.
         let owns_snapshot = self.command_pre_state.is_none();
@@ -1100,7 +1127,7 @@ impl<'a> Runtime<'a> {
             self.command_pre_state = Some(std::sync::Arc::new(self.state.clone()));
         }
         let result = self
-            .execute_step_body(system, step, params, top_level)
+            .execute_step_body(system, step, params, top_level, false)
             .map_err(|error| error.in_command(&system.name, &step.name));
         if owns_snapshot {
             self.command_pre_state = None;
@@ -1114,6 +1141,7 @@ impl<'a> Runtime<'a> {
         step: &IRSystemAction,
         params: &BTreeMap<String, WitnessValue>,
         top_level: bool,
+        staged: bool,
     ) -> Result<AtomicCapture, ExecutionError> {
         let mut locals = params.clone();
         let env = Self::eval_env(&system.name, None, &locals);
@@ -1140,7 +1168,9 @@ impl<'a> Runtime<'a> {
         }
 
         let mut observations = Vec::new();
-        {
+        if staged {
+            self.execute_flat_stages(&system.name, &step.body, &mut locals)?;
+        } else {
             let ctx = ActionExecutionCtx {
                 system,
                 current_system: &system.name,
@@ -1182,6 +1212,91 @@ impl<'a> Runtime<'a> {
                 .map_err(|err| format!("failed to build atomic simulation step: {err}"))?,
             observations,
         })
+    }
+
+    fn execute_flat_stages(
+        &mut self,
+        system: &str,
+        body: &[IRAction],
+        locals: &mut BTreeMap<String, WitnessValue>,
+    ) -> Result<(), ExecutionError> {
+        for action in body {
+            match action {
+                IRAction::ExprStmt {
+                    expr: IRExpr::Let { bindings, body, .. },
+                } => {
+                    if !matches!(body.as_ref(), IRExpr::Tuple { elements, .. } if elements.is_empty()) {
+                        return Err("unsupported expression body in staged let".to_owned().into());
+                    }
+                    for binding in bindings {
+                        let mut env = Self::eval_env(system, None, locals);
+                        let value = self.eval_expr(&binding.expr, &env)?;
+                        let mut ty = &binding.ty;
+                        while let IRType::Refinement { base, predicate } = ty {
+                            env.locals.insert("$".into(), value.clone());
+                            env.locals.insert(binding.name.clone(), value.clone());
+                            self.check_requirements(
+                                "local refinement",
+                                std::slice::from_ref(predicate.as_ref()),
+                                &env,
+                            )?;
+                            ty = base;
+                        }
+                        locals.insert(binding.name.clone(), value);
+                    }
+                }
+                IRAction::UpdateGroup { ops } if IRAction::valid_update_group(ops) => {
+                    self.execute_flat_group(ops, &Self::eval_env(system, None, locals))?;
+                }
+                _ => return Err(ExecutionError::Evaluation(
+                    "unsupported staged simulation body, expected immutable locals and flat system updates".into(),
+                )),
+            }
+        }
+        Ok(())
+    }
+
+    // Match exact replay: every RHS reads the same group entry state.
+    // Contradictory equalities disable the transition. Evaluation errors
+    // instead propagate through candidate selection.
+    fn execute_flat_group(
+        &mut self,
+        ops: &[IRAction],
+        env: &EvalEnv<'_>,
+    ) -> Result<(), ExecutionError> {
+        let mut pending = BTreeMap::new();
+        for op in ops {
+            let IRAction::ExprStmt {
+                expr: IRExpr::BinOp { left, right, .. },
+            } = op
+            else {
+                return Err("invalid atomic update group".to_owned().into());
+            };
+            let IRExpr::Prime { expr, .. } = left.as_ref() else {
+                return Err("expected a primed update target".to_owned().into());
+            };
+            let IRExpr::Var { name, .. } = expr.as_ref() else {
+                return Err("non-flat update group unsupported in simulation"
+                    .to_owned()
+                    .into());
+            };
+            let value = self.eval_expr(right, env)?;
+            if pending.get(name).is_some_and(|prior| prior != &value) {
+                return Err(ExecutionError::Disabled(format!(
+                    "conflicting updates to `{name}`"
+                )));
+            }
+            pending.insert(name, value);
+        }
+        let fields = self
+            .state
+            .system_fields
+            .get_mut(env.current_system)
+            .ok_or_else(|| format!("missing runtime system scope `{}`", env.current_system))?;
+        for (name, value) in pending {
+            assign_system_record_value(fields, name, value)?;
+        }
+        Ok(())
     }
 
     fn execute_action(
@@ -3503,6 +3618,107 @@ fn render_type(ty: &IRType) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn atomic_flat_simulation_publishes_only_the_final_group_and_return() {
+        let lowered = lower_source(
+            "system Counter { x: int = 2; y: int = 7;
+               command tick() -> int = {
+                 let before: int = x;
+                 x' = y; y' = x;
+                 let after: int { $ > before } = x;
+                 y' = after + before;
+                 return y + before;
+               }
+             }",
+        );
+        assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+        let config = SimulateConfig::default();
+        let selected = select_systems(&lowered.ir_program, &config).unwrap();
+        let mut runtime = Runtime::new(&lowered.ir_program, config, &selected).unwrap();
+        let step = &selected[0].actions[0];
+        assert_eq!(runtime.command_candidates().unwrap().len(), 1);
+        assert_eq!(
+            runtime.state.system_fields["Counter"]["x"],
+            WitnessValue::Int(2)
+        );
+        let result = runtime
+            .execute_step(selected[0], step, &BTreeMap::new(), true)
+            .unwrap();
+        assert_eq!(result.result().unwrap(), &WitnessValue::Int(11));
+        assert_eq!(
+            runtime.state.system_fields["Counter"]["x"],
+            WitnessValue::Int(7)
+        );
+        assert_eq!(
+            runtime.state.system_fields["Counter"]["y"],
+            WitnessValue::Int(9)
+        );
+        assert_eq!(runtime.state.system_fields["Counter"].len(), 2);
+        assert_eq!(result.observations.len(), 1);
+        assert!(runtime.command_pre_state.is_none());
+    }
+
+    #[test]
+    fn atomic_flat_simulation_requires_agreement_on_repeated_writes() {
+        for (other, enabled) in [(8, true), (9, false)] {
+            let lowered = lower_source(&format!(
+                "system S {{ x: int = 0;
+                  command tick() = {{ let n: int = 8; x' = n; x' = {other}; }}
+                }}"
+            ));
+            assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+            let config = SimulateConfig::default();
+            let selected = select_systems(&lowered.ir_program, &config).unwrap();
+            let runtime = Runtime::new(&lowered.ir_program, config, &selected).unwrap();
+            assert_eq!(
+                runtime.command_candidates().unwrap().len(),
+                usize::from(enabled)
+            );
+            assert_eq!(runtime.state.system_fields["S"]["x"], WitnessValue::Int(0));
+        }
+    }
+
+    #[test]
+    fn atomic_flat_simulation_cannot_admit_an_unchecked_contract() {
+        let lowered = lower_source(
+            "system S { x: int = 0;
+              command tick() ensures x' == 9 = { let n: int = 8; x' = n; }
+            }",
+        );
+        assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+        let config = SimulateConfig::default();
+        let selected = select_systems(&lowered.ir_program, &config).unwrap();
+        let runtime = Runtime::new(&lowered.ir_program, config, &selected).unwrap();
+        let candidates = runtime.command_candidates();
+        assert!(
+            matches!(&candidates, Err(reason) if reason.contains("postcondition")),
+            "{candidates:?}"
+        );
+    }
+
+    #[test]
+    fn atomic_flat_simulation_rolls_back_a_late_fault() {
+        let lowered = lower_source(
+            "system S { x: int = 1;
+              command tick() = { let saved: int = x; x' = saved + 1;
+                let n: int = x - 2; x' = 1 / n; }
+            }",
+        );
+        assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+        let config = SimulateConfig::default();
+        let selected = select_systems(&lowered.ir_program, &config).unwrap();
+        let mut runtime = Runtime::new(&lowered.ir_program, config, &selected).unwrap();
+        let error = runtime
+            .execute_step(selected[0], &selected[0].actions[0], &BTreeMap::new(), true)
+            .unwrap_err();
+        assert!(
+            matches!(&error, ExecutionError::Evaluation(reason) if reason.contains("division by zero")),
+            "{error}"
+        );
+        assert_eq!(runtime.state.system_fields["S"]["x"], WitnessValue::Int(1));
+        assert!(runtime.command_pre_state.is_none());
+    }
+
     #[test]
     fn pure_callees_resolve_nullary_helpers_in_their_own_scope() {
         let lowered = lower_source(
