@@ -724,6 +724,7 @@ pub(super) fn verify_claims_as_contract(
         span,
     };
     let claim = crate::ir::types::IRFunction {
+        is_nullary_fn: false,
         is_atomic_computation: false,
         name: name.to_owned(),
         ty: crate::ir::types::IRType::Bool,
@@ -780,7 +781,7 @@ fn numeric_roots<'a>(
 ) -> impl Iterator<Item = &'a str> {
     use crate::ir::types::IRType;
     fn produces_sequence(expr: &IRExpr, measure: &str) -> bool {
-        if matches!(expr, IRExpr::App {arg, ty: IRType::Seq { .. }, ..}
+        if matches!(expr, IRExpr::App {arg: Some(arg), ty: IRType::Seq { .. }, ..}
             if matches!(arg.as_ref(), IRExpr::Var {name, ..} if name == measure))
         {
             return true;
@@ -3310,7 +3311,12 @@ fn collect_recursive_calls(
                     ));
                 }
             }
-            if let IRExpr::App { func, arg, .. } = expr {
+            if let IRExpr::App {
+                func,
+                arg: Some(arg),
+                ..
+            } = expr
+            {
                 collect_recursive_calls(func, env, search)?;
                 collect_recursive_calls(arg, env, search)?;
             }
@@ -4847,7 +4853,7 @@ fn bad(d: int): int requires d == 0 ensures result == 0 { select_value(1 / d, fa
     fn int_app(func: IRExpr, arg: IRExpr) -> IRExpr {
         IRExpr::App {
             func: Box::new(func),
-            arg: Box::new(arg),
+            arg: Some(Box::new(arg)),
             ty: IRType::Int,
             span: None,
         }

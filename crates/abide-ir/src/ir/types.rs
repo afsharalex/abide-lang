@@ -491,7 +491,8 @@ pub enum IRExpr {
     /// `IRAction::{Apply,CrossCall,...}` and `IRSceneEvent`.
     App {
         func: Box<IRExpr>,
-        arg: Box<IRExpr>,
+        /// None is an explicit nullary application. A bare value uses Var.
+        arg: Option<Box<IRExpr>>,
         #[serde(rename = "type")]
         ty: IRType,
         #[serde(default, skip_serializing_if = "omit_source_location")]
@@ -1960,6 +1961,10 @@ pub struct IRConst {
 /// `requires` / `ensures` / `decreases` clauses.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRFunction {
+    /// A declared zero-parameter fn still requires an application. Other
+    /// parameterless definitions (e.g. propositions) expand as values.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_nullary_fn: bool,
     /// Compiler-generated atomic body, verified before actual-body execution.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_atomic_computation: bool,
@@ -2041,6 +2046,37 @@ pub struct IRTypeEntry {
 }
 
 impl IRExpr {
+    /// Only a direct, empty application names a nullary call.
+    pub fn nullary_callee(&self) -> Option<&str> {
+        let Self::App {
+            func, arg: None, ..
+        } = self
+        else {
+            return None;
+        };
+        let Self::Var { name, .. } = func.as_ref() else {
+            return None;
+        };
+        Some(name)
+    }
+
+    /// Peel a curried application in source order, retaining zero actuals
+    /// for an explicit empty call. Only App is a call, even at arity zero.
+    pub fn application_parts(&self) -> (&Self, Vec<&Self>) {
+        let mut head = self;
+        let mut args = Vec::new();
+        while let Self::App { func, arg, .. } = head {
+            // In f()(x) the head of the second call is itself a call.
+            if arg.is_none() && !args.is_empty() {
+                break;
+            }
+            args.extend(arg.as_deref());
+            head = func;
+        }
+        args.reverse();
+        (head, args)
+    }
+
     /// Root of a path through a record value. Entity references take a
     /// separate route, even when their fields have the same names.
     pub fn record_root(&self) -> Option<&str> {
@@ -2087,7 +2123,9 @@ impl IRExpr {
             | IRExpr::Assume { expr: e, .. } => visit(e),
             IRExpr::App { func, arg, .. } => {
                 visit(func);
-                visit(arg);
+                if let Some(arg) = arg {
+                    visit(arg);
+                }
             }
             IRExpr::Let { bindings, body, .. } => {
                 bindings.iter().for_each(|binding| visit(&binding.expr));

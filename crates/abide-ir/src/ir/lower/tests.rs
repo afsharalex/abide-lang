@@ -5,6 +5,26 @@ use crate::ir::types::{IRAction, IRPattern};
 use crate::span::Span;
 
 #[test]
+fn nullary_call_survives_lowering_next_to_a_bound_value() {
+    let ast = abide_syntax::parse::parse_string(
+        "fn fit(): int requires false { 42 }
+         system S { fit: int = 5; x: int = 0; command tick() = { x' = fit() + fit; } }",
+    )
+    .unwrap();
+    let (typed, errors) = abide_sema::elab::elaborate(&ast);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, errors) = lower_for_verification(&typed);
+    assert!(!errors.has_errors(), "{errors:?}");
+    let action = serde_json::to_value(&ir.systems[0].actions[0].body[0]).unwrap();
+    let sum = &action["expr"]["right"];
+    assert_eq!(sum["right"]["tag"], "Var", "{sum}");
+    assert_eq!(sum["right"]["name"], "fit", "{sum}");
+    assert_eq!(sum["left"]["tag"], "App", "{sum}");
+    assert_eq!(sum["left"]["func"]["name"], "fit", "{sum}");
+    assert!(sum["left"]["arg"].is_null(), "{sum}");
+}
+
+#[test]
 fn scene_system_aliases_survive_lowering() {
     let ast = abide_syntax::parse::parse_string("system S { total: int = 0; } scene read { given { let s = S {}; } when {} then { assert s.total == 0; } }").unwrap();
     let (typed, errors) = abide_sema::elab::elaborate(&ast);
@@ -2134,10 +2154,19 @@ fn checkout_index_keeps_its_record_type_and_function_initializer() {
     let (ir, errors) = super::lower(&typed);
     assert!(!errors.has_errors(), "{errors:?}");
     let fields = &ir.systems[0].fields;
-    assert!(
-        matches!(&fields[..], [IRField { name, ty: IRType::Record { .. }, default: Some(IRExpr::Var { name: init, .. }), .. }] if name == "index" && init == "initial"),
-        "{fields:?}"
-    );
+    let [IRField {
+        name,
+        ty,
+        default: Some(initializer),
+        ..
+    }] = fields.as_slice()
+    else {
+        panic!("expected a single initialized field: {fields:?}");
+    };
+    assert_eq!(name, "index");
+    assert!(matches!(ty, IRType::Record { name, .. } if name == "IndexState"));
+    assert_eq!(initializer.nullary_callee(), Some("initial"));
+    assert!(matches!(initializer, IRExpr::App { ty: result, .. } if result == ty));
 }
 
 #[test]

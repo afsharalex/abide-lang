@@ -75,7 +75,9 @@ pub(super) fn expr_uses_float(expr: &IRExpr) -> bool {
         } => expr_uses_float(left) || expr_uses_float(right) || ty_uses_float(ty),
         IRExpr::UnOp { operand, ty, .. } => expr_uses_float(operand) || ty_uses_float(ty),
         IRExpr::App { func, arg, ty, .. } => {
-            expr_uses_float(func) || expr_uses_float(arg) || ty_uses_float(ty)
+            expr_uses_float(func)
+                || arg.as_deref().is_some_and(expr_uses_float)
+                || ty_uses_float(ty)
         }
         IRExpr::Lam {
             param_type, body, ..
@@ -375,6 +377,7 @@ mod tests {
                 result: Box::new(IRType::Bool),
             },
             body: bool_lit(),
+            is_nullary_fn: false,
             is_atomic_computation: false,
             prop_target: None,
             requires: Vec::new(),

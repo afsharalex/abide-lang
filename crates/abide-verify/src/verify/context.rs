@@ -418,7 +418,9 @@ fn collect_enum_types_from_expr<'a>(expr: &'a IRExpr, out: &mut EnumUses<'a>) {
         IRExpr::App { func, arg, ty, .. } => {
             collect_enum_types_from_ty(ty, out);
             collect_enum_types_from_expr(func, out);
-            collect_enum_types_from_expr(arg, out);
+            if let Some(arg) = arg {
+                collect_enum_types_from_expr(arg, out);
+            }
         }
         IRExpr::Lam {
             param_type, body, ..

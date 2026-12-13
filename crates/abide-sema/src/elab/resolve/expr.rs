@@ -644,6 +644,22 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
             EExpr::UnOp(resolved_ty, *op, Box::new(operand), *sp)
         }
         EExpr::Call(ty, f, args, sp) => {
+            // A declared nullary function has its result type, without a
+            // curried Fn layer. Resolve the call head in the function namespace
+            // before a same-named value can supply the wrong type.
+            if let (EExpr::Var(_, name, head_span), []) = (f.as_ref(), args.as_slice()) {
+                let canonical = ctx.canonical_name(name);
+                if let Some(result) = ctx.functions.get(canonical) {
+                    if !matches!(result, Ty::Fn(..)) {
+                        return EExpr::Call(
+                            result.clone(),
+                            Box::new(EExpr::Var(result.clone(), canonical.to_owned(), *head_span)),
+                            vec![],
+                            *sp,
+                        );
+                    }
+                }
+            }
             let resolved_func = resolve_expr(ctx, bound, f);
             let mut result_ty = resolved_func.ty();
             let typed_call = matches!(result_ty, Ty::Fn(..))

@@ -120,8 +120,8 @@ impl Collector<'_> {
                 let Some(body) = self.defs.expand_var(name) else {
                     return Ok(());
                 };
-                // Lowering represents a zero-argument call as a bare name.
-                let entry = self.defs.get(name).ok_or_else(|| format!("missing definition for '{name}'"))?;
+                // Bare definitions such as propositions can contain calls.
+                let entry = self.defs.value_entry(name).ok_or_else(|| format!("missing definition for '{name}'"))?;
                 self.definition(name, &entry.requires, &body, scope, depth)
             }
             IRExpr::BinOp {
@@ -471,6 +471,25 @@ verify v { assume { let j = Job {}; stutter; } assert done; }",
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn nullary_helper_domain_only_attaches_to_calls() {
+        let ir = lower(
+            "fn fit(): int requires false { 42 }
+system Job { fit: int = 5; command tick() = { fit' = 5; } }
+verify v { assume { let j = Job {}; stutter; } assert always fit == 5; assert eventually fit() == 42; }",
+        );
+        let defs = DefEnv::from_ir(&ir);
+        let claims = &ir.verifies[0].asserts;
+        let field = property_call_obligations(&claims[..1], &defs).unwrap();
+        assert!(
+            field.is_empty(),
+            "the bare field inherited a function precondition"
+        );
+        let call = property_call_obligations(&claims[1..], &defs).unwrap();
+        assert_eq!(call.len(), 1);
+        assert_eq!(call[0].helper, "fit");
     }
 
     #[test]

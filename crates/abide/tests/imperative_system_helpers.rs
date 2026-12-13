@@ -1,6 +1,176 @@
 use serde_json::Value;
 use std::process::Command;
 
+fn nullary_source(field: &str, requires: bool, update: &str) -> String {
+    format!(
+        r"fn fit(): int requires {requires} {{ 42 }}
+system Counter {{
+  {field} serial: int = 256;
+  command tick() = {{ serial' = {update}; }}
+}}
+verify collision [depth: 1] {{
+  assume {{ let c = Counter {{}}; }}
+  assert always (serial == 256 or serial == 5);
+}}"
+    )
+}
+
+#[test]
+fn nullary_call_checks_domain_even_with_a_same_named_field() {
+    for solver in ["z3", "cvc5"] {
+        for field in ["fit: int = 5;", "fit: bool = true;", "derived fit = 5;", ""] {
+            let report = verify(&nullary_source(field, false, "fit()"), solver);
+            assert_kind(&report, "collision", "unprovable");
+            let result = &report["results"][0];
+            assert!(
+                result.to_string().contains("precondition of 'fit'"),
+                "{result}"
+            );
+        }
+    }
+}
+
+#[test]
+fn nullary_scene_uses_helper_type_and_domain_even_with_a_boolean_field() {
+    let source = r"fn fit(): int requires false { 42 }
+system Counter { fit: bool = true; serial: int = 256; command tick() = { serial' = fit(); } }
+scene called {
+ given { let c = Counter {}; }
+ when { c.tick(); }
+ then { assert c.serial == 42; assert c.fit; }
+}";
+    for solver in ["z3", "cvc5"] {
+        let bad = verify(source, solver);
+        assert_kind(&bad, "called", "verification_error");
+        assert!(bad.to_string().contains("precondition of 'fit'"), "{bad}");
+        let good = verify(&source.replace("requires false", "requires true"), solver);
+        assert_kind(&good, "called", "scene_pass");
+    }
+}
+
+#[test]
+fn nullary_call_replays_helper_value_and_bare_read_keeps_field() {
+    for solver in ["z3", "cvc5"] {
+        let field = "fit: int = 5;";
+        let bare = verify(&nullary_source(field, false, "fit"), solver);
+        assert_kind(&bare, "collision", "checked");
+        let called = verify(&nullary_source(field, true, "fit()"), solver);
+        assert_kind(&called, "collision", "counterexample");
+        let result = &called["results"][0];
+        assert_eq!(result["replay"]["checked"], true, "{result}");
+        assert_eq!(result["replay"]["property_violated"], true, "{result}");
+        assert_eq!(result["replay"]["steps"], 1, "{result}");
+        let trace = behavior(result).unwrap();
+        assert_eq!(
+            trace["states"][1]["system_fields"]["Counter"]["serial"]["value"], 42,
+            "{trace}"
+        );
+    }
+}
+
+#[test]
+fn nullary_property_keeps_bare_field_and_checks_only_explicit_call() {
+    for solver in ["z3", "cvc5"] {
+        for (requires, claim, kind) in [
+            (false, "fit == 5", "checked"),
+            (true, "fit == 5 and fit() == 42", "checked"),
+            (false, "fit() == 42", "unprovable"),
+        ] {
+            let source = nullary_source("fit: int = 5;", requires, "fit")
+                .replace("serial == 256 or serial == 5", claim);
+            let report = verify(&source, solver);
+            assert_kind(&report, "collision", kind);
+            if !requires && claim.contains("()") {
+                assert!(
+                    report["results"][0]["hint"]
+                        .as_str()
+                        .unwrap()
+                        .contains("precondition of 'fit'"),
+                    "{report}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn nullary_call_ignores_caller_parameter_but_keeps_its_use_as_a_value() {
+    for solver in ["z3", "cvc5"] {
+        let source = "fn fit(): int requires true { 42 }
+            fn use_it(fit: int): int ensures result == fit + 42 { fit() + fit }";
+        assert_kind(&verify(source, solver), "use_it", "fn_contract_proved");
+        let bad = verify(&source.replace("requires true", "requires false"), solver);
+        assert_kind(&bad, "fn_use_it", "unprovable");
+        assert!(
+            bad["results"][0]["hint"]
+                .as_str()
+                .unwrap()
+                .contains("precondition"),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn nullary_record_initializer_resolves_nested_calls_without_assuming_domains() {
+    let source = r"struct Cell { value: int, retained: int }
+fn answer(): int { 42 }
+fn initial(): Cell { Cell { value: answer(), retained: 7 } }
+system Counter {
+ cell: Cell = initial(); serial: int = 0;
+ command tick() = { serial' = cell.value; }
+}
+verify kept [depth: 1] { assume { let c = Counter {}; } assert always (serial == 0 or serial == 42); }";
+    for solver in ["z3", "cvc5"] {
+        assert_kind(&verify(source, solver), "kept", "checked");
+        let bad = source.replace("answer(): int", "answer(): int requires false");
+        assert_kind(&verify(&bad, solver), "kept", "unprovable");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("record.ab");
+    std::fs::write(&path, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("run")
+        .arg(&path)
+        .args(["--system", "Counter", "--steps", "1"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("serial: 0 -> 42"), "{stdout}");
+}
+
+#[test]
+fn nullary_simulation_distinguishes_field_from_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("collision.ab");
+    for (requires, update, expected) in [
+        (false, "fit", Some(5)),
+        (true, "fit()", Some(42)),
+        (false, "fit()", None),
+    ] {
+        std::fs::write(&path, nullary_source("fit: int = 5;", requires, update)).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+            .arg("run")
+            .arg(&path)
+            .args(["--system", "Counter", "--steps", "1"])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if let Some(value) = expected {
+            assert!(output.status.success(), "{stderr}");
+            assert!(
+                stdout.contains(&format!("serial: 256 -> {value}")),
+                "{stdout}"
+            );
+        } else {
+            assert!(!output.status.success(), "{stdout}");
+            assert!(stderr.contains("precondition of `fit` failed"), "{stderr}");
+        }
+    }
+}
+
 const SYSTEM: &str = r"
 entity Counter {
   value: int = 0;

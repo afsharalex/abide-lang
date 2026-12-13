@@ -751,7 +751,9 @@ fn expr_quantifies_over_entity(expr: &IRExpr, entity_name: &str) -> bool {
         }
         IRExpr::App { func, arg, .. } => {
             expr_quantifies_over_entity(func, entity_name)
-                || expr_quantifies_over_entity(arg, entity_name)
+                || arg
+                    .as_deref()
+                    .is_some_and(|a| expr_quantifies_over_entity(a, entity_name))
         }
         IRExpr::Always { body, .. } | IRExpr::Eventually { body, .. } => {
             expr_quantifies_over_entity(body, entity_name)
@@ -960,7 +962,9 @@ pub(super) fn collect_saw_systems_expr(expr: &IRExpr, targets: &mut Vec<String>)
         }
         IRExpr::App { func, arg, .. } => {
             collect_saw_systems_expr(func, targets);
-            collect_saw_systems_expr(arg, targets);
+            if let Some(arg) = arg {
+                collect_saw_systems_expr(arg, targets);
+            }
         }
         IRExpr::Tuple { elements, .. } => {
             for element in elements {

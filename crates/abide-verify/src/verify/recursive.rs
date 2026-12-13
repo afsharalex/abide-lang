@@ -287,7 +287,7 @@ fn apply_function(function: &IRFunction, args: &[IRExpr]) -> Option<IRExpr> {
         ty = *result;
         call = IRExpr::App {
             func: Box::new(call),
-            arg: Box::new(arg.clone()),
+            arg: Some(Box::new(arg.clone())),
             ty: ty.clone(),
             span: None,
         };

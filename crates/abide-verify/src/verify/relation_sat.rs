@@ -980,7 +980,11 @@ fn collect_relation_project_columns(expr: &IRExpr, out: &mut Vec<usize>) -> Resu
             );
             Ok(())
         }
-        IRExpr::App { func, arg, .. } if is_tuple_app(func) => {
+        IRExpr::App {
+            func,
+            arg: Some(arg),
+            ..
+        } if is_tuple_app(func) => {
             collect_relation_project_columns(func, out)?;
             collect_relation_project_columns(arg, out)
         }
@@ -1054,7 +1058,11 @@ fn tuple_app_values(expr: &IRExpr) -> Result<Vec<String>, String> {
     let mut current = expr;
     loop {
         match current {
-            IRExpr::App { func, arg, .. } => {
+            IRExpr::App {
+                func,
+                arg: Some(arg),
+                ..
+            } => {
                 values.push(atom_value(arg)?);
                 current = func;
             }
@@ -1520,9 +1528,11 @@ fn contains_relation_surface(expr: &IRExpr) -> bool {
                         .is_some_and(|source| contains_relation_surface(source))
                 })
         }
-        IRExpr::App { func, arg, .. } => {
-            contains_relation_surface(func) || contains_relation_surface(arg)
-        }
+        IRExpr::App {
+            func,
+            arg: Some(arg),
+            ..
+        } => contains_relation_surface(func) || contains_relation_surface(arg),
         IRExpr::Tuple { elements, .. } => elements.iter().any(contains_relation_surface),
         IRExpr::Card { expr, .. }
         | IRExpr::Assert { expr, .. }
@@ -1543,9 +1553,11 @@ fn contains_set_comprehension(expr: &IRExpr) -> bool {
         | IRExpr::Assert { expr: operand, .. }
         | IRExpr::Assume { expr: operand, .. }
         | IRExpr::Prime { expr: operand, .. } => contains_set_comprehension(operand),
-        IRExpr::App { func, arg, .. } => {
-            contains_set_comprehension(func) || contains_set_comprehension(arg)
-        }
+        IRExpr::App {
+            func,
+            arg: Some(arg),
+            ..
+        } => contains_set_comprehension(func) || contains_set_comprehension(arg),
         IRExpr::Tuple { elements, .. } => elements.iter().any(contains_set_comprehension),
         _ => false,
     }
@@ -1716,7 +1728,7 @@ mod tests {
             },
             |func, arg| IRExpr::App {
                 func: Box::new(func),
-                arg: Box::new(arg),
+                arg: Some(Box::new(arg)),
                 ty: tuple_ty.clone(),
                 span: None,
             },

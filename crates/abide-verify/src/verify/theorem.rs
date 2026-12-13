@@ -90,7 +90,7 @@ fn needs_property_encoder(expr: &IRExpr) -> bool {
             needs_property_encoder(left) || needs_property_encoder(right)
         }
         IRExpr::App { func, arg, .. } => {
-            needs_property_encoder(func) || needs_property_encoder(arg)
+            needs_property_encoder(func) || arg.as_deref().is_some_and(needs_property_encoder)
         }
         IRExpr::Forall { domain, body, .. }
         | IRExpr::Exists { domain, body, .. }
@@ -2199,7 +2199,7 @@ mod tests {
         });
         assert_needs(IRExpr::App {
             func: Box::new(var("f", IRType::Bool)),
-            arg: Box::new(choose.clone()),
+            arg: Some(Box::new(choose.clone())),
             ty: IRType::Bool,
             span: None,
         });

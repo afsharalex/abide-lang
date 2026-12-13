@@ -7222,7 +7222,7 @@ pub(super) fn strip_assert_assume(expr: &IRExpr) -> IRExpr {
             span,
         } => IRExpr::App {
             func: boxed(func),
-            arg: boxed(arg),
+            arg: arg.as_deref().map(boxed),
             ty: ty.clone(),
             span: *span,
         },
@@ -7591,7 +7591,9 @@ fn expand_expr_node(expr: &IRExpr, defs: &defenv::DefEnv) -> IRExpr {
         },
         IRExpr::App { func, arg, ty, .. } => IRExpr::App {
             func: Box::new(expand_through_defs(func, defs)),
-            arg: Box::new(expand_through_defs(arg, defs)),
+            arg: arg
+                .as_deref()
+                .map(|a| Box::new(expand_through_defs(a, defs))),
             ty: ty.clone(),
             span: None,
         },
@@ -7811,7 +7813,9 @@ fn collect_var_refs_in_expr(expr: &IRExpr, refs: &mut HashSet<String>) {
         IRExpr::UnOp { operand, .. } => collect_var_refs_in_expr(operand, refs),
         IRExpr::App { func, arg, .. } => {
             collect_var_refs_in_expr(func, refs);
-            collect_var_refs_in_expr(arg, refs);
+            if let Some(arg) = arg {
+                collect_var_refs_in_expr(arg, refs);
+            }
         }
         _ => {}
     }

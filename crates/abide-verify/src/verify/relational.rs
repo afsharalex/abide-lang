@@ -3718,7 +3718,11 @@ fn collect_relation_project_columns(expr: &IRExpr, out: &mut Vec<usize>) -> Opti
             out.push((*value).try_into().ok()?);
             Some(())
         }
-        IRExpr::App { func, arg, .. } if is_relation_tuple_app(func) => {
+        IRExpr::App {
+            func,
+            arg: Some(arg),
+            ..
+        } if is_relation_tuple_app(func) => {
             collect_relation_project_columns(func, out)?;
             collect_relation_project_columns(arg, out)
         }
@@ -3784,7 +3788,11 @@ fn relation_projection_items(expr: &IRExpr) -> Option<Vec<&IRExpr>> {
     let mut current = expr;
     loop {
         match current {
-            IRExpr::App { func, arg, .. } => {
+            IRExpr::App {
+                func,
+                arg: Some(arg),
+                ..
+            } => {
                 items.push(arg.as_ref());
                 current = func;
             }

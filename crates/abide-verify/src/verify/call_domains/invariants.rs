@@ -202,7 +202,7 @@ pub(super) fn defaults(system: &TransitionSystemSpec<'_>) -> Vec<IRExpr> {
             let resolved;
             let default = if super::super::encode::is_closed_value(default) {
                 default
-            } else if let IRExpr::Var { name, .. } = default {
+            } else if let Some(name) = system.vctx.defs.data_initializer_name(default) {
                 let Some(value) = system.vctx.defs.nullary_data_value(name) else {
                     continue;
                 };

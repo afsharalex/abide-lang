@@ -518,7 +518,7 @@ mod tests {
                     },
                     span: None,
                 }),
-                arg: Box::new(int_lit()),
+                arg: Some(Box::new(int_lit())),
                 ty: bool_ty.clone(),
                 span: None,
             },

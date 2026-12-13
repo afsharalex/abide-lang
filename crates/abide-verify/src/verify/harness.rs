@@ -972,16 +972,19 @@ fn try_encode_field_default_expr(
         }
     }
 
-    if let (IRType::Record { .. }, IRExpr::Var { name, .. }) = (field_ty, default_expr) {
+    if let (IRType::Record { .. }, Some(name)) =
+        (field_ty, ctx.vctx.defs.data_initializer_name(default_expr))
+    {
         if ctx.vctx.defs.get(name).is_some() {
-            if ctx
-                .pool
-                .system_field_at(ctx.system_name, name, step)
-                .is_some()
-                || ctx
+            if matches!(default_expr, IRExpr::Var { .. })
+                && (ctx
                     .pool
-                    .field_at(ctx.entity, ctx.slot, name, step)
+                    .system_field_at(ctx.system_name, name, step)
                     .is_some()
+                    || ctx
+                        .pool
+                        .field_at(ctx.entity, ctx.slot, name, step)
+                        .is_some())
             {
                 return Err(format!(
                     "ambiguous record initializer `{name}` also names a state field"

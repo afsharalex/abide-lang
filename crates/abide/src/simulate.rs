@@ -614,12 +614,18 @@ fn initial_system_fields(
 ) -> Result<BTreeMap<String, WitnessValue>, String> {
     let mut fields = BTreeMap::new();
     for field in &system.fields {
-        let value = match (&field.ty, &field.default) {
-            (IRType::Record { .. }, Some(IRExpr::Var { name, .. })) => {
+        let initializer = field
+            .default
+            .as_ref()
+            .and_then(|expr| defaults.data_initializer_name(expr));
+        let value = match (&field.ty, initializer) {
+            (IRType::Record { .. }, Some(name)) => {
                 let data = defaults
                     .nullary_data_value(name)
                     .ok_or_else(|| format!("unsupported record initializer `{name}`"))?;
-                if system.fields.iter().any(|f| &f.name == name) {
+                if matches!(field.default, Some(IRExpr::Var { .. }))
+                    && system.fields.iter().any(|f| f.name == name)
+                {
                     return Err(format!(
                         "ambiguous record initializer `{name}` also names a state field"
                     ));
@@ -2045,16 +2051,10 @@ impl<'a> Runtime<'a> {
         {
             return self.eval_expr(&constant.value, env);
         }
-        // A zero-argument call lowers to a bare variable. Preserve local and
-        // state shadowing, and reject cycles before evaluating the same call.
+        // Only definitions with value syntax (e.g. propositions) expand here.
         if let Some(function) = self.functions.get(name) {
-            if !matches!(function.body, IRExpr::Lam { .. }) {
-                if !self.active_nullary.borrow_mut().insert(name.to_owned()) {
-                    return Err(format!("recursive nullary call to `{name}` in simulation"));
-                }
-                let result = self.eval_named_callable(function, &[], env, false);
-                self.active_nullary.borrow_mut().remove(name);
-                return result;
+            if !function.is_nullary_fn && !matches!(function.body, IRExpr::Lam { .. }) {
+                return self.eval_nullary(function, env);
             }
         }
         Err(format!("unknown variable `{name}` in simulation"))
@@ -2320,8 +2320,22 @@ impl<'a> Runtime<'a> {
         self.eval_expr(rest, &local_env)
     }
 
+    fn eval_nullary(
+        &self,
+        function: &IRFunction,
+        env: &EvalEnv<'_>,
+    ) -> Result<WitnessValue, String> {
+        let name = &function.name;
+        if !self.active_nullary.borrow_mut().insert(name.clone()) {
+            return Err(format!("recursive nullary call to `{name}` in simulation"));
+        }
+        let result = self.eval_named_callable(function, &[], env, false);
+        self.active_nullary.borrow_mut().remove(name);
+        result
+    }
+
     fn eval_app(&self, expr: &IRExpr, env: &EvalEnv<'_>) -> Result<WitnessValue, String> {
-        let (head, args) = flatten_app(expr);
+        let (head, args) = expr.application_parts();
         let IRExpr::Var { name, .. } = head else {
             return Err(
                 "simulation only supports simple named function/query applications".to_owned(),
@@ -2329,6 +2343,9 @@ impl<'a> Runtime<'a> {
         };
 
         if let Some(function) = self.functions.get(name) {
+            if args.is_empty() {
+                return self.eval_nullary(function, env);
+            }
             return self.eval_named_callable(function, &args, env, false);
         }
 
@@ -2940,17 +2957,6 @@ fn collect_action_crosscalls<'a>(
         IRAction::Create { .. } | IRAction::Apply { .. } | IRAction::ExprStmt { .. } => {}
     }
     Ok(())
-}
-
-fn flatten_app(expr: &IRExpr) -> (&IRExpr, Vec<&IRExpr>) {
-    let mut args = Vec::new();
-    let mut current = expr;
-    while let IRExpr::App { func, arg, .. } = current {
-        args.push(arg.as_ref());
-        current = func.as_ref();
-    }
-    args.reverse();
-    (current, args)
 }
 
 fn lam_chain(expr: &IRExpr) -> (Vec<(String, IRType)>, &IRExpr) {

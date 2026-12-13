@@ -210,6 +210,7 @@ pub(super) fn constructor(width: u16, ctx: &super::LowerCtx<'_>) -> super::IRFun
         ensures: Vec::new(),
         decreases: None,
         prop_target: None,
+        is_nullary_fn: false,
         is_atomic_computation: false,
         file: None,
         span: None,
@@ -247,7 +248,7 @@ pub(super) fn conversion(
                     ty: constructor_type(),
                     span,
                 }),
-                arg: Box::new(value),
+                arg: Some(Box::new(value)),
                 ty: IRType::Int,
                 span,
             }

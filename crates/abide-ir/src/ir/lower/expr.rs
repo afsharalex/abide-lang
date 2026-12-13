@@ -170,7 +170,7 @@ pub(super) fn lower_expr(e: &E::EExpr, ctx: &LowerCtx<'_>) -> IRExpr {
         },
         E::EExpr::Pipe(ty, a, f, sp) => IRExpr::App {
             func: Box::new(lower_expr(f, ctx)),
-            arg: Box::new(lower_expr(a, ctx)),
+            arg: Some(Box::new(lower_expr(a, ctx))),
             ty: lower_ty(ty, ctx),
             span: *sp,
         },
@@ -386,6 +386,16 @@ fn lower_call_expr(
     if let Some(arg) = transparent_newtype_arg(func, args, ctx) {
         return lower_expr(arg, ctx);
     }
+    if args.is_empty()
+        && matches!(func, E::EExpr::Var(_, name, _) if ctx.nullary_functions.contains(name.as_str()))
+    {
+        return IRExpr::App {
+            func: Box::new(lower_expr(func, ctx)),
+            arg: None,
+            ty: lower_ty(ty, ctx),
+            span,
+        };
+    }
     apply_args(lower_expr(func, ctx), args, lower_ty(ty, ctx), span, ctx)
 }
 
@@ -425,7 +435,7 @@ fn apply_args(
 ) -> IRExpr {
     args.iter().fold(base, |acc, arg| IRExpr::App {
         func: Box::new(acc),
-        arg: Box::new(lower_expr(arg, ctx)),
+        arg: Some(Box::new(lower_expr(arg, ctx))),
         ty: ty.clone(),
         span,
     })
@@ -519,7 +529,7 @@ fn lower_relation_projection_columns(
         },
         |acc, arg| IRExpr::App {
             func: Box::new(acc),
-            arg: Box::new(arg),
+            arg: Some(Box::new(arg)),
             ty: tuple_ty.clone(),
             span,
         },

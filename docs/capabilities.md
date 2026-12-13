@@ -887,6 +887,12 @@ retry regression without a user-written helper. It is a narrow induction
 strategy, not general lemma discovery. Explicit checked helpers remain usable,
 including during targeted verification.
 
+An explicit [zero-argument function call](../crates/abide/tests/imperative_system_helpers.rs)
+such as `fit()` invokes the function and checks its preconditions, even when
+a field or parameter is also named `fit`. The bare name reads the bound value.
+For example, if the field is 5 and the function returns 42, `fit() + fit`
+evaluates to 47 when the call is allowed.
+
 A system can store a record and replace it as a whole. A scene can observe
 the updated value through its instance binding, for example
 `repo.index.staged`. Assigning one member preserves its siblings. A

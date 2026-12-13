@@ -822,13 +822,12 @@ pub(super) fn contains_liveness(expr: &IRExpr) -> bool {
         | IRExpr::Card { expr: body, .. }
         | IRExpr::Assert { expr: body, .. }
         | IRExpr::Assume { expr: body, .. } => contains_liveness(body),
-        IRExpr::BinOp { left, right, .. }
-        | IRExpr::Since { left, right, .. }
-        | IRExpr::App {
-            func: left,
-            arg: right,
-            ..
-        } => contains_liveness(left) || contains_liveness(right),
+        IRExpr::BinOp { left, right, .. } | IRExpr::Since { left, right, .. } => {
+            contains_liveness(left) || contains_liveness(right)
+        }
+        IRExpr::App { func, arg, .. } => {
+            contains_liveness(func) || arg.as_deref().is_some_and(contains_liveness)
+        }
         IRExpr::Tuple { elements, .. } => elements.iter().any(contains_liveness),
         IRExpr::Forall { body, .. }
         | IRExpr::Exists { body, .. }
@@ -937,12 +936,10 @@ pub(super) fn contains_temporal(expr: &IRExpr) -> bool {
         | IRExpr::Card { expr: body, .. }
         | IRExpr::Assert { expr: body, .. }
         | IRExpr::Assume { expr: body, .. } => contains_temporal(body),
-        IRExpr::BinOp { left, right, .. }
-        | IRExpr::App {
-            func: left,
-            arg: right,
-            ..
-        } => contains_temporal(left) || contains_temporal(right),
+        IRExpr::BinOp { left, right, .. } => contains_temporal(left) || contains_temporal(right),
+        IRExpr::App { func, arg, .. } => {
+            contains_temporal(func) || arg.as_deref().is_some_and(contains_temporal)
+        }
         IRExpr::Tuple { elements, .. } => elements.iter().any(contains_temporal),
         IRExpr::Forall { body, .. }
         | IRExpr::Exists { body, .. }
@@ -1054,13 +1051,12 @@ pub(super) fn contains_integer_div(expr: &IRExpr) -> bool {
                 || contains_integer_div(left)
                 || contains_integer_div(right)
         }
-        IRExpr::Until { left, right, .. }
-        | IRExpr::Since { left, right, .. }
-        | IRExpr::App {
-            func: left,
-            arg: right,
-            ..
-        } => contains_integer_div(left) || contains_integer_div(right),
+        IRExpr::Until { left, right, .. } | IRExpr::Since { left, right, .. } => {
+            contains_integer_div(left) || contains_integer_div(right)
+        }
+        IRExpr::App { func, arg, .. } => {
+            contains_integer_div(func) || arg.as_deref().is_some_and(contains_integer_div)
+        }
         IRExpr::UnOp { operand: body, .. }
         | IRExpr::Field { expr: body, .. }
         | IRExpr::Prime { expr: body, .. }
@@ -1244,13 +1240,12 @@ pub(super) fn contains_past_time(expr: &IRExpr) -> bool {
         | IRExpr::Card { expr: body, .. }
         | IRExpr::Assert { expr: body, .. }
         | IRExpr::Assume { expr: body, .. } => contains_past_time(body),
-        IRExpr::BinOp { left, right, .. }
-        | IRExpr::Until { left, right, .. }
-        | IRExpr::App {
-            func: left,
-            arg: right,
-            ..
-        } => contains_past_time(left) || contains_past_time(right),
+        IRExpr::BinOp { left, right, .. } | IRExpr::Until { left, right, .. } => {
+            contains_past_time(left) || contains_past_time(right)
+        }
+        IRExpr::App { func, arg, .. } => {
+            contains_past_time(func) || arg.as_deref().is_some_and(contains_past_time)
+        }
         IRExpr::Tuple { elements, .. } => elements.iter().any(contains_past_time),
         IRExpr::Forall { body, .. }
         | IRExpr::Exists { body, .. }
@@ -1412,7 +1407,7 @@ mod tests {
                     ty: IRType::Float,
                     span: None,
                 }),
-                arg: Box::new(operation("OpDiv", IRType::Int)),
+                arg: Some(Box::new(operation("OpDiv", IRType::Int))),
                 ty: IRType::Float,
                 span: None,
             }),

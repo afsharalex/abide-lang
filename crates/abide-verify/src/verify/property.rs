@@ -1496,7 +1496,10 @@ fn property_expr_mentions_var(expr: &IRExpr, target: &str) -> bool {
             property_expr_mentions_var(left, target) || property_expr_mentions_var(right, target)
         }
         IRExpr::App { func, arg, .. } => {
-            property_expr_mentions_var(func, target) || property_expr_mentions_var(arg, target)
+            property_expr_mentions_var(func, target)
+                || arg
+                    .as_deref()
+                    .is_some_and(|a| property_expr_mentions_var(a, target))
         }
         IRExpr::Let { bindings, body, .. } => {
             bindings
@@ -1923,7 +1926,12 @@ fn normalize_verifier_choose_term(
                 },
             ))
         }
-        IRExpr::App { func, arg, ty, .. } => {
+        IRExpr::App {
+            func,
+            arg: Some(arg),
+            ty,
+            ..
+        } => {
             let (mut bindings, func) = normalize_verifier_choose_term(func)?;
             let (arg_bindings, arg) = normalize_verifier_choose_term(arg)?;
             bindings.extend(arg_bindings);
@@ -1931,7 +1939,7 @@ fn normalize_verifier_choose_term(
                 bindings,
                 IRExpr::App {
                     func: Box::new(func),
-                    arg: Box::new(arg),
+                    arg: Some(Box::new(arg)),
                     ty: ty.clone(),
                     span: None,
                 },
@@ -5637,7 +5645,7 @@ mod tests {
                 ty: IRType::Bool,
                 span: None,
             }),
-            arg: Box::new(bool_literal(true)),
+            arg: Some(Box::new(bool_literal(true))),
             ty: IRType::Bool,
             span: None,
         };
@@ -5665,6 +5673,7 @@ mod tests {
                     body: Box::new(bool_literal(true)),
                     span: None,
                 },
+                is_nullary_fn: false,
                 is_atomic_computation: false,
                 prop_target: None,
                 requires: vec![IRExpr::Var {

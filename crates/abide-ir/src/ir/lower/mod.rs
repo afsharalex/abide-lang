@@ -116,6 +116,12 @@ fn lower_with_mode(er: &E::ElabResult, mode: CompileMode) -> (IRProgram, LowerDi
         .map(|t| t.name.clone())
         .collect();
     let mut ctx = LowerCtx::new(&variant_info, newtypes);
+    ctx.nullary_functions.extend(
+        er.fns
+            .iter()
+            .filter(|f| f.params.is_empty())
+            .map(|f| f.name.as_str()),
+    );
     ctx.mode = mode;
     ctx.refined_params = mode == CompileMode::Execution
         || (mode == CompileMode::Verification && has_process_body(er));
@@ -388,6 +394,7 @@ type VariantInfo<'a> = std::collections::HashMap<String, &'a [E::EVariant]>;
 pub type CommandReturns<'a> = std::collections::HashMap<(String, String), &'a E::Ty>;
 
 pub struct LowerCtx<'a> {
+    nullary_functions: std::collections::HashSet<&'a str>,
     mode: CompileMode,
     /// Parameters keep their refinement types (execution typing).
     refined_params: bool,
@@ -410,6 +417,7 @@ impl<'a> LowerCtx<'a> {
     fn new(variants: &'a VariantInfo<'a>, newtypes: std::collections::HashSet<String>) -> Self {
         Self {
             mode: CompileMode::Atomic,
+            nullary_functions: Default::default(),
             refined_params: false,
             variants,
             active_enums: Default::default(),
@@ -710,6 +718,7 @@ fn lower_fn(ef: &E::EFn, ctx: &LowerCtx<'_>) -> IRFunction {
         ty: fn_ty,
         body,
         is_atomic_computation: ef.is_atomic_computation,
+        is_nullary_fn: ef.params.is_empty(),
         prop_target: None,
         requires: all_requires,
         ensures,
@@ -752,6 +761,7 @@ fn lower_domain_helper(declaration: &E::EType, ctx: &LowerCtx<'_>) -> Option<IRF
             measures: vec![lower_expr(&value, ctx)],
             star: false,
         }),
+        is_nullary_fn: false,
         is_atomic_computation: false,
         prop_target: None,
         span: declaration.span,
@@ -784,6 +794,7 @@ fn lower_pred(ep: &E::EPred, ctx: &LowerCtx<'_>) -> IRFunction {
         name: ep.name.clone(),
         ty: fn_ty,
         body,
+        is_nullary_fn: false,
         is_atomic_computation: false,
         prop_target: None,
         requires: vec![],
@@ -801,6 +812,7 @@ fn lower_prop(ep: &E::EProp, ctx: &LowerCtx<'_>) -> IRFunction {
         name: ep.name.clone(),
         ty: IRType::Bool,
         body: lower_expr(&ep.body, ctx),
+        is_nullary_fn: false,
         is_atomic_computation: false,
         prop_target: ep.target.clone(),
         requires: vec![],

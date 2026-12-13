@@ -3001,7 +3001,7 @@ pub(super) fn encode_expr(
             ))
         }
         IRExpr::App { func, arg, .. } => {
-            let IRExpr::Lam { param, body, .. } = func.as_ref() else {
+            let (IRExpr::Lam { param, body, .. }, Some(arg)) = (func.as_ref(), arg) else {
                 return Err("cvc5 SyGuS only supports inline lambda application today".to_owned());
             };
             let arg_term = encode_expr(tm, arg, vars, enum_catalog)?;

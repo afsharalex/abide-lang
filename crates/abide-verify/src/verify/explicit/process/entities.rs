@@ -20,7 +20,7 @@ pub(super) fn install<'a>(
             .get(&entity.name)
             .copied()
             .unwrap_or(slots_per_entity);
-        let mut spec = build_entity_spec(entity, slots, None)?;
+        let mut spec = build_entity_spec(entity, slots, None, defs, false)?;
         // Atomic applications check entity `requires` with the same sound
         // helper expansion as system `requires`.
         for transition in spec.transitions.values_mut() {

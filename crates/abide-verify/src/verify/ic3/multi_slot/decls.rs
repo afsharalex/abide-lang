@@ -351,7 +351,9 @@ pub(in crate::verify::ic3) fn collect_ic3_expr_datatype_enums<'a>(
         }
         IRExpr::App { func, arg, .. } => {
             collect_ic3_expr_datatype_enums(func, out);
-            collect_ic3_expr_datatype_enums(arg, out);
+            if let Some(arg) = arg {
+                collect_ic3_expr_datatype_enums(arg, out);
+            }
         }
         IRExpr::Block { exprs, .. } => {
             for expr in exprs {

@@ -190,7 +190,8 @@ fn expr_mentions_var(expr: &IRExpr, target: &str) -> bool {
             expr_mentions_var(left, target) || expr_mentions_var(right, target)
         }
         IRExpr::App { func, arg, .. } => {
-            expr_mentions_var(func, target) || expr_mentions_var(arg, target)
+            expr_mentions_var(func, target)
+                || arg.as_deref().is_some_and(|a| expr_mentions_var(a, target))
         }
         IRExpr::Let { bindings, body, .. } => {
             bindings
@@ -1019,7 +1020,12 @@ fn encode_pure_app(expr: &IRExpr, scope: PureEncodingScope<'_>) -> Result<SmtVal
                 let mut call = expr.clone();
                 let mut cursor = &mut call;
                 for variable in variables.into_iter().rev() {
-                    let IRExpr::App { func, arg, .. } = cursor else {
+                    let IRExpr::App {
+                        func,
+                        arg: Some(arg),
+                        ..
+                    } = cursor
+                    else {
                         unreachable!("decomposed application retains its arity")
                     };
                     **arg = variable;
@@ -1051,7 +1057,15 @@ pub(super) fn is_closed_value(expr: &IRExpr) -> bool {
 fn encode_pure_app_values(expr: &IRExpr, scope: PureEncodingScope<'_>) -> Result<SmtValue, String> {
     // Bind the input once. On failure the witness must come from the exact
     // term used in the failed range check, even for a computed argument.
-    if let (Some(ctx), IRExpr::App { func, arg, .. }) = (scope.precheck, expr) {
+    if let (
+        Some(ctx),
+        IRExpr::App {
+            func,
+            arg: Some(arg),
+            ..
+        },
+    ) = (scope.precheck, expr)
+    {
         if let IRExpr::Var { name, .. } = func.as_ref() {
             if let Some(width) = crate::ir::word_constructor_width(name) {
                 let entry = scope
@@ -1320,7 +1334,7 @@ fn encode_func_application(
     expr: &IRExpr,
     scope: PureEncodingScope<'_>,
 ) -> Result<Option<SmtValue>, String> {
-    let (base, arg_exprs) = decompose_curried_app(expr);
+    let (base, arg_exprs) = expr.application_parts();
     let func_result =
         encode_pure_expr_inner(base, scope.env, scope.vctx, scope.defs, scope.precheck);
     let Ok(SmtValue::Func(ref ft)) = func_result else {
@@ -1348,17 +1362,6 @@ fn encode_func_application(
         "too many arguments — function expects {arity} but got {}",
         arg_exprs.len()
     ))
-}
-
-fn decompose_curried_app(expr: &IRExpr) -> (&IRExpr, Vec<&IRExpr>) {
-    let mut base = expr;
-    let mut arg_exprs = Vec::new();
-    while let IRExpr::App { func, arg, .. } = base {
-        arg_exprs.push(arg.as_ref());
-        base = func;
-    }
-    arg_exprs.reverse();
-    (base, arg_exprs)
 }
 
 fn encode_pure_card(inner: &IRExpr, scope: PureEncodingScope<'_>) -> Result<SmtValue, String> {
@@ -3214,6 +3217,7 @@ mod tests {
                 }),
                 span: None,
             },
+            is_nullary_fn: false,
             is_atomic_computation: false,
             prop_target: None,
             span: None,
@@ -3242,11 +3246,11 @@ mod tests {
                 },
                 span: None,
             }),
-            arg: Box::new(IRExpr::Lit {
+            arg: Some(Box::new(IRExpr::Lit {
                 ty: IRType::Int,
                 value: LitVal::Int { value: 0 },
                 span: None,
-            }),
+            })),
             ty: IRType::Int,
             span: None,
         };

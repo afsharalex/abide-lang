@@ -224,7 +224,9 @@ pub(super) fn body_contains_assert(expr: &IRExpr) -> bool {
             body_contains_assert(left) || body_contains_assert(right)
         }
         IRExpr::UnOp { operand, .. } => body_contains_assert(operand),
-        IRExpr::App { func, arg, .. } => body_contains_assert(func) || body_contains_assert(arg),
+        IRExpr::App { func, arg, .. } => {
+            body_contains_assert(func) || arg.as_deref().is_some_and(body_contains_assert)
+        }
         IRExpr::Let { bindings, body, .. } => {
             bindings.iter().any(|b| body_contains_assert(&b.expr)) || body_contains_assert(body)
         }
@@ -334,7 +336,9 @@ pub(super) fn body_contains_assume(expr: &IRExpr) -> bool {
             body_contains_assume(left) || body_contains_assume(right)
         }
         IRExpr::UnOp { operand, .. } => body_contains_assume(operand),
-        IRExpr::App { func, arg, .. } => body_contains_assume(func) || body_contains_assume(arg),
+        IRExpr::App { func, arg, .. } => {
+            body_contains_assume(func) || arg.as_deref().is_some_and(body_contains_assume)
+        }
         IRExpr::Let { bindings, body, .. } => {
             bindings.iter().any(|b| body_contains_assume(&b.expr)) || body_contains_assume(body)
         }
@@ -425,7 +429,9 @@ fn body_contains_admitted_stub(expr: &IRExpr, predicate: fn(&IRExpr) -> bool) ->
         IRExpr::UnOp { operand, .. } => body_contains_admitted_stub(operand, predicate),
         IRExpr::App { func, arg, .. } => {
             body_contains_admitted_stub(func, predicate)
-                || body_contains_admitted_stub(arg, predicate)
+                || arg
+                    .as_deref()
+                    .is_some_and(|a| body_contains_admitted_stub(a, predicate))
         }
         IRExpr::Let { bindings, body, .. } => {
             bindings
@@ -787,12 +793,14 @@ pub(super) fn collect_def_refs_inner(
         }
         IRExpr::App { func, arg, .. } => {
             if let IRExpr::Var { name, .. } = func.as_ref() {
-                if !bound.contains(name) {
+                if arg.is_none() || !bound.contains(name) {
                     refs.insert(name.clone());
                 }
             }
             collect_def_refs_inner(func, bound, refs);
-            collect_def_refs_inner(arg, bound, refs);
+            if let Some(arg) = arg {
+                collect_def_refs_inner(arg, bound, refs);
+            }
         }
         IRExpr::Forall { var, body, .. }
         | IRExpr::Exists { var, body, .. }
@@ -1254,7 +1262,7 @@ pub(super) fn count_entity_quantifiers(expr: &IRExpr, counts: &mut HashMap<Strin
         | IRExpr::Until { left, right, .. }
         | IRExpr::App {
             func: left,
-            arg: right,
+            arg: Some(right),
             ..
         } => {
             count_entity_quantifiers(left, counts);
@@ -1521,7 +1529,12 @@ fn find_unsupported_scene_expr_inner(
         }
         // Generated recursive membership is encoded directly at the call,
         // never by expanding its definition to an arbitrary depth.
-        if let IRExpr::App { func, arg, .. } = expr {
+        if let IRExpr::App {
+            func,
+            arg: Some(arg),
+            ..
+        } = expr
+        {
             if matches!(&**func, IRExpr::Var{name,..} if name.starts_with("$domain_")) {
                 return check(arg);
             }
@@ -1672,9 +1685,9 @@ fn find_unsupported_scene_expr_inner(
             // beta-redex the encoder reduces; check the lambda body and the
             // argument rather than rejecting the lambda as an opaque value.
             if let IRExpr::Lam { body, .. } = func.as_ref() {
-                return check(body).or_else(|| check(arg));
+                return check(body).or_else(|| arg.as_deref().and_then(check));
             }
-            check(func).or_else(|| check(arg))
+            check(func).or_else(|| arg.as_deref().and_then(check))
         }
         IRExpr::Forall { body, .. }
         | IRExpr::Exists { body, .. }
@@ -4011,7 +4024,7 @@ extern Gateway { command notify(key: identity); may notify {} }",
                     result: Box::new(IRType::Bool),
                 },
             )),
-            arg: Box::new(int_lit(1)),
+            arg: Some(Box::new(int_lit(1))),
             ty: IRType::Bool,
             span: None,
         };

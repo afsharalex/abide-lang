@@ -451,7 +451,12 @@ fn try_encode_slot_app(
     expr: &IRExpr,
     step: usize,
 ) -> Result<SmtValue, String> {
-    if let IRExpr::App { func, arg, .. } = expr {
+    if let IRExpr::App {
+        func,
+        arg: Some(arg),
+        ..
+    } = expr
+    {
         if let IRExpr::Var { name, .. } = &**func {
             if let Some(owner) = name.strip_prefix("$domain_") {
                 let subject = try_encode_slot_expr(ctx, arg, step)?;
@@ -1162,12 +1167,7 @@ fn try_encode_ctor_app(
 }
 
 fn decompose_ctor_app(expr: &IRExpr) -> Option<(&str, &str, Vec<&IRExpr>)> {
-    let mut args = Vec::new();
-    let mut head = expr;
-    while let IRExpr::App { func, arg, .. } = head {
-        args.push(arg.as_ref());
-        head = func.as_ref();
-    }
+    let (head, args) = expr.application_parts();
     let IRExpr::Ctor {
         enum_name,
         ctor,
@@ -1180,7 +1180,6 @@ fn decompose_ctor_app(expr: &IRExpr) -> Option<(&str, &str, Vec<&IRExpr>)> {
     if !named_args.is_empty() {
         return None;
     }
-    args.reverse();
     Some((enum_name, ctor, args))
 }
 

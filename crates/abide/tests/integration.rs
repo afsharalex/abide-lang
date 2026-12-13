@@ -20491,7 +20491,7 @@ program Shop(orders: Store<Order>) {
                 ..
             } => expr_op == op || contains_op(operand, op),
             abide::ir::types::IRExpr::App { func, arg, .. } => {
-                contains_op(func, op) || contains_op(arg, op)
+                contains_op(func, op) || arg.as_deref().is_some_and(|a| contains_op(a, op))
             }
             abide::ir::types::IRExpr::Prime { expr, .. } => contains_op(expr, op),
             abide::ir::types::IRExpr::Index { map, key, .. } => {

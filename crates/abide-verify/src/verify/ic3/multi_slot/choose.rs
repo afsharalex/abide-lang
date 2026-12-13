@@ -434,7 +434,10 @@ pub(in crate::verify::ic3) fn ic3_expr_mentions_var(expr: &IRExpr, target: &str)
                 })
         }
         IRExpr::App { func, arg, .. } => {
-            ic3_expr_mentions_var(func, target) || ic3_expr_mentions_var(arg, target)
+            ic3_expr_mentions_var(func, target)
+                || arg
+                    .as_deref()
+                    .is_some_and(|a| ic3_expr_mentions_var(a, target))
         }
         IRExpr::Block { exprs, .. } => exprs.iter().any(|expr| ic3_expr_mentions_var(expr, target)),
         IRExpr::VarDecl { init, rest, .. } => {

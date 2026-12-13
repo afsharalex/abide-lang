@@ -199,15 +199,17 @@ fn diagnose_pooled_sygus_expr_support_inner(expr: &IRExpr) -> Option<PooledSyGuS
             .iter()
             .find_map(|(_, arg)| diagnose_pooled_sygus_expr_support_inner(arg)),
         IRExpr::App { func, arg, .. } => {
-            if !matches!(func.as_ref(), IRExpr::Lam { .. }) {
+            if arg.is_none() || !matches!(func.as_ref(), IRExpr::Lam { .. }) {
                 return Some(unsupported_expr(
                     expr,
                     "application",
                     "pooled SyGuS only supports inline lambda application today",
                 ));
             }
-            diagnose_pooled_sygus_expr_support_inner(func)
-                .or_else(|| diagnose_pooled_sygus_expr_support_inner(arg))
+            diagnose_pooled_sygus_expr_support_inner(func).or_else(|| {
+                arg.as_deref()
+                    .and_then(diagnose_pooled_sygus_expr_support_inner)
+            })
         }
         IRExpr::Lam { body, .. } => diagnose_pooled_sygus_expr_support_inner(body),
         IRExpr::Field { expr: recv, .. } | IRExpr::Prime { expr: recv, .. } => {
@@ -3958,7 +3960,7 @@ fn encode_pooled_expr(
             })
         }
         IRExpr::App { func, arg, .. } => {
-            let IRExpr::Lam { param, body, .. } = func.as_ref() else {
+            let (IRExpr::Lam { param, body, .. }, Some(arg)) = (func.as_ref(), arg) else {
                 return Err(
                     "cvc5 SyGuS pooled system safety only supports inline lambda application today"
                         .to_owned(),

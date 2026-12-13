@@ -30,6 +30,9 @@ pub struct DefEntry {
 #[derive(Debug, Clone)]
 pub struct DefEnv {
     defs: HashMap<String, DefEntry>,
+    /// Never substitute a function body for a same-named field or binder.
+    call_only: HashSet<String>,
+    system_derived: HashMap<String, DefEntry>,
     /// Exact, total replacements established by function verification. Keep
     /// original bodies/contracts for proof checking and call-domain obligations.
     exact_helpers: std::cell::RefCell<HashMap<String, IRExpr>>,
@@ -71,6 +74,8 @@ impl DefEnv {
     pub fn empty() -> Self {
         Self {
             defs: HashMap::new(),
+            call_only: HashSet::new(),
+            system_derived: HashMap::new(),
             exact_helpers: Default::default(),
             checked_computations: Default::default(),
             mutual_members: Default::default(),
@@ -129,12 +134,11 @@ impl DefEnv {
             entity_field_names.insert(ent.name.clone(), names);
         }
 
-        // system-level derived fields are
-        // nullary, so they slot into the existing `defs` map and
-        // are expanded by `expand_var` (mirroring `prop` expansion).
+        // A derived value must never replace a callable or its contract.
+        let mut system_derived = HashMap::new();
         for sys in &program.systems {
             for d in &sys.derived_fields {
-                defs.insert(
+                system_derived.insert(
                     d.name.clone(),
                     DefEntry {
                         params: vec![],
@@ -189,6 +193,13 @@ impl DefEnv {
 
         Self {
             defs,
+            system_derived,
+            call_only: program
+                .functions
+                .iter()
+                .filter(|f| f.is_nullary_fn)
+                .map(|f| f.name.clone())
+                .collect(),
             exact_helpers: Default::default(),
             checked_computations: Default::default(),
             mutual_members: std::rc::Rc::new(super::recursive::mutual_members(program)),
@@ -234,11 +245,13 @@ impl DefEnv {
         }
     }
 
-    /// Nullary calls lower to a bare definition reference. For mutual functions
-    /// these need the same checked call edge as a nonempty application.
+    /// A bare mutual definition can occur in generated proof terms.
     pub(super) fn proof_application(&self, expr: &IRExpr) -> Option<(String, Vec<IRExpr>)> {
         if let IRExpr::Var { name, .. } = expr {
-            if self.mutual_members.contains_key(name) && self.get(name)?.params.is_empty() {
+            if !self.call_only.contains(name)
+                && self.mutual_members.contains_key(name)
+                && self.get(name)?.params.is_empty()
+            {
                 return Some((name.clone(), Vec::new()));
             }
         }
@@ -247,7 +260,19 @@ impl DefEnv {
 
     /// Look up a definition by name.
     pub fn get(&self, name: &str) -> Option<&DefEntry> {
-        self.defs.get(name)
+        self.defs
+            .get(name)
+            .or_else(|| self.system_derived.get(name))
+    }
+
+    pub(super) fn value_entry(&self, name: &str) -> Option<&DefEntry> {
+        if let Some(value) = self.system_derived.get(name) {
+            return Some(value);
+        }
+        if self.call_only.contains(name) || self.mutual_members.contains_key(name) {
+            return None;
+        }
+        self.defs.get(name).filter(|entry| entry.params.is_empty())
     }
 
     /// Follow source arguments and original definitions before substitution can
@@ -359,20 +384,60 @@ impl DefEnv {
 
     /// Try to expand a `Var` reference. Returns `Some(body)` for nullary defs (props).
     pub fn expand_var(&self, name: &str) -> Option<IRExpr> {
-        if self.mutual_members.contains_key(name) {
-            return None;
+        let entry = self.value_entry(name)?;
+        if self.system_derived.contains_key(name) {
+            return Some(entry.body.clone());
         }
-        let entry = self.defs.get(name)?;
-        if entry.params.is_empty() {
-            Some(self.instantiate_computation(name, self.expansion_body(name, entry)))
-        } else {
-            None // parameterized def — needs App to supply args
+        Some(self.instantiate_computation(name, self.expansion_body(name, entry)))
+    }
+
+    /// A name can denote a constant initializer, or an explicit function call.
+    pub fn data_initializer_name<'a>(&self, expr: &'a IRExpr) -> Option<&'a str> {
+        match expr {
+            IRExpr::Var { name, .. } if !self.call_only.contains(name) => Some(name),
+            _ => expr.nullary_callee(),
         }
     }
 
     /// Resolve a closed data initializer without substituting caller state or
     /// bypassing a function contract. Only total literal constructors qualify.
     pub fn nullary_data_value(&self, name: &str) -> Option<IRExpr> {
+        fn close_data(
+            defs: &DefEnv,
+            expr: &mut IRExpr,
+            visiting: &mut HashSet<String>,
+        ) -> Option<()> {
+            if let Some(name) = expr.nullary_callee() {
+                *expr = resolve(defs, name, visiting)?;
+                return Some(());
+            }
+            match expr {
+                IRExpr::Lit { .. } => (),
+                IRExpr::Var { name, .. } if !defs.call_only.contains(name) => {
+                    *expr = resolve(defs, name, visiting)?;
+                }
+                IRExpr::Ctor { args, .. } => {
+                    for (_, value) in args {
+                        close_data(defs, value, visiting)?;
+                    }
+                }
+                IRExpr::Tuple { elements, .. }
+                | IRExpr::SeqLit { elements, .. }
+                | IRExpr::SetLit { elements, .. } => {
+                    for value in elements {
+                        close_data(defs, value, visiting)?;
+                    }
+                }
+                IRExpr::MapLit { entries, .. } => {
+                    for (key, value) in entries {
+                        close_data(defs, key, visiting)?;
+                        close_data(defs, value, visiting)?;
+                    }
+                }
+                _ => return None,
+            }
+            Some(())
+        }
         fn resolve(defs: &DefEnv, name: &str, visiting: &mut HashSet<String>) -> Option<IRExpr> {
             let entry = defs.get(name)?;
             if !entry.params.is_empty()
@@ -382,12 +447,9 @@ impl DefEnv {
                 return None;
             }
             let mut body = entry.body.clone();
-            for dependency in free_vars(&body) {
-                let value = resolve(defs, &dependency, visiting)?;
-                body = substitute_var(body, &dependency, &value);
-            }
+            close_data(defs, &mut body, visiting)?;
             visiting.remove(name);
-            super::encode::is_closed_value(&body).then_some(body)
+            Some(body)
         }
         resolve(self, name, &mut HashSet::new())
     }
@@ -604,19 +666,25 @@ fn rewrite_self_field_refs_inner(
             ty,
             span: None,
         },
-        IRExpr::App { func, arg, ty, .. } => IRExpr::App {
+        IRExpr::App { arg: None, .. } => expr,
+        IRExpr::App {
+            func,
+            arg: Some(arg),
+            ty,
+            ..
+        } => IRExpr::App {
             func: Box::new(rewrite_self_field_refs_inner(
                 *func,
                 receiver,
                 field_names,
                 bound,
             )),
-            arg: Box::new(rewrite_self_field_refs_inner(
+            arg: Some(Box::new(rewrite_self_field_refs_inner(
                 *arg,
                 receiver,
                 field_names,
                 bound,
-            )),
+            ))),
             ty,
             span: None,
         },
@@ -1379,18 +1447,12 @@ pub fn classify_app_chain_public(
 ///
 /// `App(App(Var("p"), a1), a2)` → `Some(("p", [a1, a2]))`
 fn decompose_app_chain(expr: &IRExpr) -> Option<(String, Vec<IRExpr>)> {
-    let mut args = Vec::new();
-    let mut current = expr;
-    while let IRExpr::App { func, arg, .. } = current {
-        args.push(arg.as_ref().clone());
-        current = func.as_ref();
+    if !matches!(expr, IRExpr::App { .. }) {
+        return None;
     }
-    args.reverse();
-    if let IRExpr::Var { name, .. } = current {
-        if args.is_empty() {
-            return None; // bare Var, not an App chain
-        }
-        Some((name.clone(), args))
+    let (head, args) = expr.application_parts();
+    if let IRExpr::Var { name, .. } = head {
+        Some((name.clone(), args.into_iter().cloned().collect()))
     } else {
         None // head is not a Var
     }
@@ -1465,7 +1527,9 @@ fn free_vars_inner(expr: &IRExpr, bound: &mut HashSet<String>, fv: &mut HashSet<
         IRExpr::UnOp { operand, .. } => free_vars_inner(operand, bound, fv),
         IRExpr::App { func, arg, .. } => {
             free_vars_inner(func, bound, fv);
-            free_vars_inner(arg, bound, fv);
+            if let Some(arg) = arg {
+                free_vars_inner(arg, bound, fv);
+            }
         }
         IRExpr::Tuple { elements, .. } => {
             for element in elements {
@@ -1776,9 +1840,21 @@ fn substitute_var_inner(
             ty,
             span: None,
         },
-        IRExpr::App { func, arg, ty, .. } => IRExpr::App {
+        // An explicit zero-argument call names a declaration, never a local.
+        IRExpr::App { arg: None, .. } => expr,
+        IRExpr::App {
+            func,
+            arg: Some(arg),
+            ty,
+            ..
+        } => IRExpr::App {
             func: Box::new(substitute_var_inner(*func, var_name, replacement, repl_fv)),
-            arg: Box::new(substitute_var_inner(*arg, var_name, replacement, repl_fv)),
+            arg: Some(Box::new(substitute_var_inner(
+                *arg,
+                var_name,
+                replacement,
+                repl_fv,
+            ))),
             ty,
             span: None,
         },
@@ -2626,9 +2702,8 @@ fn find_var_type(expr: &IRExpr, name: &str) -> Option<IRType> {
             find_var_type(left, name).or_else(|| find_var_type(right, name))
         }
         IRExpr::UnOp { operand, .. } => find_var_type(operand, name),
-        IRExpr::App { func, arg, .. } => {
-            find_var_type(func, name).or_else(|| find_var_type(arg, name))
-        }
+        IRExpr::App { func, arg, .. } => find_var_type(func, name)
+            .or_else(|| arg.as_deref().and_then(|a| find_var_type(a, name))),
         IRExpr::Lam { body, .. }
         | IRExpr::Forall { body, .. }
         | IRExpr::Exists { body, .. }
@@ -3023,7 +3098,7 @@ mod tests {
             },
             IRExpr::App {
                 func: Box::new(var("pred", IRType::Bool)),
-                arg: Box::new(status_ref.clone()),
+                arg: Some(Box::new(status_ref.clone())),
                 ty: IRType::Bool,
                 span: None,
             },
@@ -3221,7 +3296,7 @@ mod tests {
                 },
                 IRExpr::App {
                     func: Box::new(var("f", IRType::Bool)),
-                    arg: Box::new(target.clone()),
+                    arg: Some(Box::new(target.clone())),
                     ty: IRType::Bool,
                     span: None,
                 },
@@ -3508,12 +3583,12 @@ mod tests {
 
                 span: None,
             }),
-            arg: Box::new(IRExpr::Lit {
+            arg: Some(Box::new(IRExpr::Lit {
                 ty: IRType::Int,
                 value: LitVal::Int { value: 42 },
 
                 span: None,
-            }),
+            })),
             ty: IRType::Bool,
 
             span: None,
@@ -3533,22 +3608,22 @@ mod tests {
 
                     span: None,
                 }),
-                arg: Box::new(IRExpr::Var {
+                arg: Some(Box::new(IRExpr::Var {
                     name: "a".to_owned(),
                     ty: IRType::Int,
 
                     span: None,
-                }),
+                })),
                 ty: IRType::Bool,
 
                 span: None,
             }),
-            arg: Box::new(IRExpr::Var {
+            arg: Some(Box::new(IRExpr::Var {
                 name: "b".to_owned(),
                 ty: IRType::Int,
 
                 span: None,
-            }),
+            })),
             ty: IRType::Bool,
 
             span: None,
@@ -3567,19 +3642,19 @@ mod tests {
                     ty: IRType::Bool,
                     span: None,
                 }),
-                arg: Box::new(IRExpr::Lit {
+                arg: Some(Box::new(IRExpr::Lit {
                     ty: IRType::Int,
                     value: LitVal::Int { value: 1 },
                     span: None,
-                }),
+                })),
                 ty: IRType::Bool,
                 span: None,
             }),
-            arg: Box::new(IRExpr::Lit {
+            arg: Some(Box::new(IRExpr::Lit {
                 ty: IRType::Int,
                 value: LitVal::Int { value: 2 },
                 span: None,
-            }),
+            })),
             ty: IRType::Bool,
             span: None,
         };
@@ -3648,6 +3723,7 @@ mod tests {
                     }),
                     span: None,
                 },
+                is_nullary_fn: false,
                 is_atomic_computation: false,
                 prop_target: None,
                 requires: vec![],
@@ -3687,11 +3763,11 @@ mod tests {
                 ty: IRType::Bool,
                 span: None,
             }),
-            arg: Box::new(IRExpr::Lit {
+            arg: Some(Box::new(IRExpr::Lit {
                 ty: IRType::Int,
                 value: LitVal::Int { value: 1 },
                 span: None,
-            }),
+            })),
             ty: IRType::Bool,
             span: None,
         };
@@ -3701,11 +3777,11 @@ mod tests {
                 ty: IRType::Bool,
                 span: None,
             }),
-            arg: Box::new(IRExpr::Lit {
+            arg: Some(Box::new(IRExpr::Lit {
                 ty: IRType::Int,
                 value: LitVal::Int { value: 1 },
                 span: None,
-            }),
+            })),
             ty: IRType::Bool,
             span: None,
         };
@@ -3726,6 +3802,66 @@ mod tests {
     }
 
     #[test]
+    fn nullary_function_and_derived_field_have_separate_definitions() {
+        let program = crate::verify::tests::lower_source_file(
+            "derived.ab",
+            "fn fit(): int requires false { 42 }
+             system S { derived fit = 5; command tick() = {} }",
+        );
+        let defs = DefEnv::from_ir(&program);
+        let function = defs.get("fit").unwrap();
+        assert_eq!(function.requires.len(), 1);
+        assert!(matches!(
+            function.body,
+            IRExpr::Lit {
+                value: LitVal::Int { value: 42 },
+                ..
+            }
+        ));
+        assert!(matches!(
+            defs.expand_var("fit"),
+            Some(IRExpr::Lit {
+                value: LitVal::Int { value: 5 },
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn nullary_record_data_resolves_only_total_calls() {
+        for (domain, total) in [("", true), ("requires false", false)] {
+            let program = crate::verify::tests::lower_source_file(
+                "data.ab",
+                &format!(
+                    "struct Cell {{ value: int }}
+                    fn answer(): int {domain} {{ 42 }}
+                    fn initial(): Cell {{ Cell {{ value: answer() }} }}"
+                ),
+            );
+            let data = DefEnv::from_ir(&program).nullary_data_value("initial");
+            if total {
+                let Some(IRExpr::Tuple {
+                    elements,
+                    ty: IRType::Record { .. },
+                    ..
+                }) = data
+                else {
+                    panic!("expected closed record, got {data:?}")
+                };
+                assert!(matches!(
+                    &elements[0],
+                    IRExpr::Lit {
+                        value: LitVal::Int { value: 42 },
+                        ..
+                    }
+                ));
+            } else {
+                assert!(data.is_none(), "{data:?}");
+            }
+        }
+    }
+
+    #[test]
     fn expand_nullary_prop() {
         let program = IRProgram {
             interfaces: vec![],
@@ -3740,6 +3876,7 @@ mod tests {
 
                     span: None,
                 },
+                is_nullary_fn: false,
                 is_atomic_computation: false,
                 prop_target: None,
                 requires: vec![],
@@ -3804,6 +3941,7 @@ mod tests {
 
                     span: None,
                 },
+                is_nullary_fn: false,
                 is_atomic_computation: false,
                 prop_target: None,
                 requires: vec![],
@@ -3830,12 +3968,12 @@ mod tests {
 
                 span: None,
             }),
-            arg: Box::new(IRExpr::Lit {
+            arg: Some(Box::new(IRExpr::Lit {
                 ty: IRType::Int,
                 value: LitVal::Int { value: 5 },
 
                 span: None,
-            }),
+            })),
             ty: IRType::Bool,
 
             span: None,
@@ -3870,6 +4008,7 @@ mod tests {
 
                     span: None,
                 },
+                is_nullary_fn: false,
                 is_atomic_computation: false,
                 prop_target: None,
                 requires: vec![],
@@ -3929,6 +4068,7 @@ mod tests {
                     result: Box::new(IRType::Bool),
                 },
                 body,
+                is_nullary_fn: false,
                 is_atomic_computation: false,
                 prop_target: None,
                 requires: vec![req],
@@ -3953,11 +4093,11 @@ mod tests {
                 ty: IRType::Bool,
                 span: None,
             }),
-            arg: Box::new(IRExpr::Lit {
+            arg: Some(Box::new(IRExpr::Lit {
                 ty: IRType::Int,
                 value: LitVal::Int { value: 5 },
                 span: None,
-            }),
+            })),
             ty: IRType::Bool,
             span: None,
         };
@@ -4655,9 +4795,7 @@ mod tests {
         assert_eq!(name, "status");
     }
 
-    /// a system-level derived field is registered
-    /// in the existing `defs` map (as a nullary def, like `prop`) so
-    /// that bare-`Var` references to it expand via `expand_var`.
+    /// A system-level derived field expands in value position.
     #[test]
     fn system_derived_field_expands_via_var() {
         use crate::ir::types::{IRDerivedField, IRSystem};

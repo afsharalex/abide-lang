@@ -416,6 +416,7 @@ fn hidden_extern_pred_with_body(name: &str, body: IRExpr) -> IRFunction {
         name: name.to_owned(),
         ty: IRType::Bool,
         body,
+        is_nullary_fn: false,
         is_atomic_computation: false,
         prop_target: None,
         requires: Vec::new(),

@@ -4490,11 +4490,11 @@ fn try_encode_slot_expr_and_guard_support_query_apps() {
             ty: IRType::Bool,
             span: None,
         }),
-        arg: Box::new(IRExpr::Lit {
+        arg: Some(Box::new(IRExpr::Lit {
             ty: IRType::Int,
             value: LitVal::Int { value: 1 },
             span: None,
-        }),
+        })),
         ty: IRType::Bool,
         span: None,
     };

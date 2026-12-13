@@ -110,7 +110,7 @@ pub(super) fn qualify_query_vars_scoped(
             span,
         } => IRExpr::App {
             func: Box::new(r(func)),
-            arg: Box::new(r(arg)),
+            arg: arg.as_deref().map(|arg| Box::new(r(arg))),
             ty: ty.clone(),
             span: *span,
         },

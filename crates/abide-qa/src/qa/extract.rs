@@ -885,7 +885,11 @@ fn display_ir_expr(expr: &IRExpr) -> String {
             display_ir_expr(body)
         ),
         IRExpr::App { func, arg, .. } => {
-            format!("{}({})", display_ir_expr(func), display_ir_expr(arg))
+            format!(
+                "{}({})",
+                display_ir_expr(func),
+                arg.as_deref().map(display_ir_expr).unwrap_or_default()
+            )
         }
         IRExpr::Lam { param, body, .. } => format!("fn({param}) => {}", display_ir_expr(body)),
         IRExpr::Let { bindings, body, .. } => {
@@ -1901,7 +1905,7 @@ mod tests {
         assert_eq!(
             display_ir_expr(&IRExpr::App {
                 func: Box::new(var("valid")),
-                arg: Box::new(var("x")),
+                arg: Some(Box::new(var("x"))),
                 ty: IRType::Bool,
                 span: None,
             }),

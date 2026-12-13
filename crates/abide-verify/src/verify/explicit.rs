@@ -538,16 +538,13 @@ impl<'a> ExplicitModel<'a> {
             let Some(&slot_count) = system.slots_per_entity().get(entity.name.as_str()) else {
                 continue;
             };
-            let built = if initial_witness.is_some() {
-                build_entity_spec_for_replay(
-                    entity,
-                    slot_count,
-                    vctx.entities.get(&entity.name),
-                    Some(&defs),
-                )
-            } else {
-                build_entity_spec(entity, slot_count, vctx.entities.get(&entity.name))
-            };
+            let built = build_entity_spec(
+                entity,
+                slot_count,
+                vctx.entities.get(&entity.name),
+                &defs,
+                initial_witness.is_some(),
+            );
             let mut spec = match built {
                 Ok(spec) => spec,
                 Err(err) if err.contains("unsupported explicit-state unconstrained int field") => {
@@ -592,6 +589,22 @@ impl<'a> ExplicitModel<'a> {
                 return Ok(None);
             }
             for field in &sys.fields {
+                // Enumeration and replay must compare against the same
+                // checked, closed initializer as the slot encoder.
+                let resolved;
+                let field =
+                    if let Some(name) = field.default.as_ref().and_then(IRExpr::nullary_callee) {
+                        let value = defs.nullary_data_value(name).ok_or_else(|| {
+                            format!("unsupported explicit-state initializer `{name}`")
+                        })?;
+                        resolved = IRField {
+                            default: Some(value),
+                            ..field.clone()
+                        };
+                        &resolved
+                    } else {
+                        field
+                    };
                 let idx = system_fields.len();
                 system_fields.push(ExplicitFieldRef {
                     system: sys.name.clone(),
@@ -3567,7 +3580,12 @@ fn recursive_member(root: &IRType, value: &ExplicitValue) -> Result<bool, String
 // Lowering generates this private predicate in the command guard. Evaluate it
 // on the actual subtree instead of recursively inlining an infinite definition.
 fn recursive_domain_call(expr: &IRExpr) -> Option<(&IRType, &IRExpr)> {
-    let IRExpr::App { func, arg, .. } = expr else {
+    let IRExpr::App {
+        func,
+        arg: Some(arg),
+        ..
+    } = expr
+    else {
         return None;
     };
     let IRExpr::Var {
@@ -4134,15 +4152,8 @@ fn build_entity_spec<'a>(
     entity: &'a IREntity,
     slot_count: usize,
     entity_info: Option<&EntityInfo>,
-) -> Result<ExplicitEntitySpec<'a>, String> {
-    build_entity_spec_for_replay(entity, slot_count, entity_info, None)
-}
-
-fn build_entity_spec_for_replay<'a>(
-    entity: &'a IREntity,
-    slot_count: usize,
-    entity_info: Option<&EntityInfo>,
-    replay_defs: Option<&defenv::DefEnv>,
+    defs: &defenv::DefEnv,
+    replay: bool,
 ) -> Result<ExplicitEntitySpec<'a>, String> {
     let fields = entity
         .fields
@@ -4155,17 +4166,22 @@ fn build_entity_spec_for_replay<'a>(
             {
                 field.default = Some(default.clone());
             }
-            if let (Some(defs), Some(IRExpr::Var { name, .. })) = (replay_defs, &field.default) {
-                if let Some(value) = defs.nullary_data_value(name) {
-                    field.default = Some(value);
-                }
+            // A declared default must be evaluated before either enumeration
+            // or replay. Only replay may supply otherwise unspecified values.
+            if let Some(value) = field
+                .default
+                .as_ref()
+                .and_then(|expr| defs.data_initializer_name(expr))
+                .and_then(|name| defs.nullary_data_value(name))
+            {
+                field.default = Some(value);
             }
             field
         })
         .collect::<Vec<_>>();
     let mut field_indices = HashMap::new();
     for (index, field) in fields.iter().enumerate() {
-        let supplied = replay_defs.is_some() && supplied_replay_field(field);
+        let supplied = replay && supplied_replay_field(field);
         if let Some(initial_constraint) = &field.initial_constraint {
             let value_locals = HashSet::from(["$".to_owned()]);
             let initial_constraint_field_types =
@@ -4188,8 +4204,7 @@ fn build_entity_spec_for_replay<'a>(
                 ));
             }
         } else if !supplied
-            && !(replay_defs.is_some()
-                && matches!(explicit_runtime_type(&field.ty), IRType::Entity { .. }))
+            && !(replay && matches!(explicit_runtime_type(&field.ty), IRType::Entity { .. }))
         {
             // Replay initializes active slots below. A reference in an inactive
             // workflow slot only acquires its value when the invocation starts.
@@ -9898,6 +9913,59 @@ mod tests {
     }
 
     #[test]
+    fn nullary_entity_default_is_resolved_before_enumeration() {
+        let ir = crate::verify::tests::lower_source_file(
+            "entity_default.ab",
+            "struct Cell { value: int }
+             fn initial(): Cell { Cell { value: 42 } }
+             entity Case { data: Cell = initial(); }
+             system S(cases: Store<Case>) { command tick() = {} }
+             verify v { assume { store cases: Case[1]; let s = S { cases: cases }; }
+               assert always all c: Case | c.data.value == 42; }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let obligation =
+            transition::TransitionVerifyObligation::for_verify(&ir, &vctx, &ir.verifies[0], &defs)
+                .unwrap();
+        let (model, _) = ExplicitModel::from_obligation(&obligation, &vctx)
+            .unwrap()
+            .expect("finite entity model");
+        let field = model.entity_specs[0]
+            .fields
+            .iter()
+            .find(|f| f.name == "data")
+            .unwrap();
+        assert!(
+            matches!(entity_field_default_value(field, "Case", 0).unwrap(),
+                         ExplicitValue::Record(fields) if fields.get("value") == Some(&ExplicitValue::Int(42)))
+        );
+    }
+
+    #[test]
+    fn nullary_record_default_is_concrete_in_the_initial_state() {
+        let ir = crate::verify::tests::lower_source_file(
+            "initial.ab",
+            "struct Cell { value: int }
+             fn initial(): Cell { Cell { value: 42 } }
+             system S { cell: Cell = initial(); command tick() = {} }
+             verify v { assume { let s = S {}; } assert always cell.value == 42; }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let obligation =
+            transition::TransitionVerifyObligation::for_verify(&ir, &vctx, &ir.verifies[0], &defs)
+                .unwrap();
+        let (_, initial) = ExplicitModel::from_obligation(&obligation, &vctx)
+            .unwrap()
+            .expect("finite record model");
+        assert_eq!(initial.len(), 1);
+        assert!(
+            matches!(initial[0].system_values.as_slice(), [ExplicitValue::Record(fields)] if fields.get("value") == Some(&ExplicitValue::Int(42)))
+        );
+    }
+
+    #[test]
     fn record_values_preserve_names_projection_and_replay() {
         let ty = IRType::Record {
             name: "Cell".to_owned(),
@@ -12010,7 +12078,7 @@ system Pair {
             fsm_decls: vec![],
         };
 
-        let spec = build_entity_spec(&entity, 1, None)
+        let spec = build_entity_spec(&entity, 1, None, &defenv::DefEnv::empty(), false)
             .expect("payload initial constraints should validate as explicit-state finite");
         let states = enumerate_initial_states(
             &[spec],
@@ -12051,7 +12119,7 @@ system Pair {
             fsm_decls: vec![],
         };
 
-        let spec = build_entity_spec(&entity, 1, None)
+        let spec = build_entity_spec(&entity, 1, None, &defenv::DefEnv::empty(), false)
             .expect("unconstrained payload fields should validate as finite explicit-state fields");
         let states = enumerate_initial_states(
             &[spec],
@@ -12117,7 +12185,7 @@ system Pair {
             invariants: vec![],
             fsm_decls: vec![],
         };
-        let spec = build_entity_spec(&entity, 1, None)
+        let spec = build_entity_spec(&entity, 1, None, &defenv::DefEnv::empty(), false)
             .expect("payload create constraints should validate as explicit-state finite");
         let model = ExplicitModel {
             roots: vec!["Queue".to_owned()],
@@ -13300,8 +13368,14 @@ system Pair {
             actions: vec![],
         };
 
-        let spec = build_entity_spec(&entity, 1, Some(&entity_info))
-            .expect("entity spec should consume structured context defaults");
+        let spec = build_entity_spec(
+            &entity,
+            1,
+            Some(&entity_info),
+            &defenv::DefEnv::empty(),
+            false,
+        )
+        .expect("entity spec should consume structured context defaults");
 
         assert_eq!(
             entity_field_default_value(&spec.fields[0], "Task", 0).unwrap(),
