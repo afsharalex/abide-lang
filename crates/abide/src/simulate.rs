@@ -512,6 +512,8 @@ struct RuntimeState {
 
 #[derive(Clone, Debug)]
 struct Runtime<'a> {
+    requirement_depth: std::cell::Cell<usize>,
+    active_nullary: std::cell::RefCell<BTreeSet<String>>,
     program: &'a IRProgram,
     systems: BTreeMap<String, &'a IRSystem>,
     entry_systems: BTreeSet<String>,
@@ -528,6 +530,14 @@ struct Runtime<'a> {
 struct ParameterSamples {
     bindings: Vec<BTreeMap<String, WitnessValue>>,
     exhaustive: bool,
+}
+
+fn exhaustive_candidates(ty: &IRType) -> bool {
+    match ty {
+        IRType::Bool | IRType::Entity { .. } => true,
+        IRType::Enum { variants, .. } => variants.iter().all(|v| v.fields.is_empty()),
+        _ => false,
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -723,6 +733,8 @@ impl<'a> Runtime<'a> {
         }
 
         let runtime = Self {
+            requirement_depth: std::cell::Cell::default(),
+            active_nullary: std::cell::RefCell::default(),
             program,
             systems,
             entry_systems,
@@ -893,11 +905,7 @@ impl<'a> Runtime<'a> {
             // Only these domains are enumerated fully by candidate_values.
             // Numeric/string/identity samples and omitted compound values
             // cannot establish absence of an enabled command.
-            exhaustive &= match &param.ty {
-                IRType::Bool | IRType::Entity { .. } => true,
-                IRType::Enum { variants, .. } => variants.iter().all(|v| v.fields.is_empty()),
-                _ => false,
-            };
+            exhaustive &= exhaustive_candidates(&param.ty);
             product_size = product_size.and_then(|n| n.checked_mul(values.len()));
             candidates_per_param.push((param.name.clone(), values));
         }
@@ -2037,6 +2045,18 @@ impl<'a> Runtime<'a> {
         {
             return self.eval_expr(&constant.value, env);
         }
+        // A zero-argument call lowers to a bare variable. Preserve local and
+        // state shadowing, and reject cycles before evaluating the same call.
+        if let Some(function) = self.functions.get(name) {
+            if !matches!(function.body, IRExpr::Lam { .. }) {
+                if !self.active_nullary.borrow_mut().insert(name.to_owned()) {
+                    return Err(format!("recursive nullary call to `{name}` in simulation"));
+                }
+                let result = self.eval_named_callable(function, &[], env, false);
+                self.active_nullary.borrow_mut().remove(name);
+                return result;
+            }
+        }
         Err(format!("unknown variable `{name}` in simulation"))
     }
 
@@ -2130,6 +2150,11 @@ impl<'a> Runtime<'a> {
                 EvalQuantifierMode::One | EvalQuantifierMode::Lone if holds => count += 1,
                 _ => {}
             }
+        }
+        // A concrete witness or a failing instance above is decisive. Exhausting
+        // a sample cannot establish a helper's domain, even under negation.
+        if self.requirement_depth.get() != 0 && !exhaustive_candidates(domain) {
+            return Err("incomplete quantifier domain in simulation".into());
         }
         Ok(WitnessValue::Bool(match mode {
             EvalQuantifierMode::Exists => false,
@@ -2304,7 +2329,7 @@ impl<'a> Runtime<'a> {
         };
 
         if let Some(function) = self.functions.get(name) {
-            return self.eval_named_callable(function, &args, env);
+            return self.eval_named_callable(function, &args, env, false);
         }
 
         if let Some(system) = self.systems.get(env.current_system) {
@@ -2325,6 +2350,7 @@ impl<'a> Runtime<'a> {
                     current_slot: env.current_slot.clone(),
                     locals,
                 };
+                self.check_requirements(name, &query.requires, &local_env)?;
                 let mut query_locals = local_env.locals.clone();
                 return self.eval_exec_expr(
                     &query.body,
@@ -2334,11 +2360,34 @@ impl<'a> Runtime<'a> {
                 );
             }
             if let Some(pred) = system.preds.iter().find(|pred| pred.name == *name) {
-                return self.eval_named_callable(pred, &args, env);
+                return self.eval_named_callable(pred, &args, env, true);
             }
         }
 
         Err(format!("unknown callable `{name}` in simulation"))
+    }
+
+    fn check_requirements(
+        &self,
+        name: &str,
+        requirements: &[IRExpr],
+        env: &EvalEnv<'_>,
+    ) -> Result<(), String> {
+        for requirement in requirements {
+            let depth = self.requirement_depth.get();
+            if depth >= 32 {
+                return Err(format!(
+                    "nested precondition evaluation limit reached for `{name}`"
+                ));
+            }
+            self.requirement_depth.set(depth + 1);
+            let result = self.eval_bool(requirement, env);
+            self.requirement_depth.set(depth);
+            if !result.map_err(|reason| format!("evaluating precondition of `{name}`: {reason}"))? {
+                return Err(format!("precondition of `{name}` failed in simulation"));
+            }
+        }
+        Ok(())
     }
 
     fn eval_named_callable(
@@ -2346,6 +2395,7 @@ impl<'a> Runtime<'a> {
         function: &IRFunction,
         args: &[&IRExpr],
         env: &EvalEnv<'_>,
+        system_predicate: bool,
     ) -> Result<WitnessValue, String> {
         let (params, body) = lam_chain(&function.body);
         if params.len() != args.len() {
@@ -2356,13 +2406,24 @@ impl<'a> Runtime<'a> {
                 args.len()
             ));
         }
-        let mut locals = env.locals.clone();
+        // Evaluate actuals in the caller. Only a system predicate has a
+        // receiver. A pure definition must not capture a caller's locals or
+        // fields, including names used for zero-argument calls in requires.
+        let mut locals = BTreeMap::new();
         for ((param_name, _param_ty), arg) in params.iter().zip(args) {
             locals.insert(param_name.clone(), self.eval_expr(arg, env)?);
         }
         let local_env = EvalEnv {
-            current_system: env.current_system,
-            current_slot: env.current_slot.clone(),
+            current_system: if system_predicate {
+                env.current_system
+            } else {
+                ""
+            },
+            current_slot: if system_predicate {
+                env.current_slot.clone()
+            } else {
+                None
+            },
             locals,
         };
         if let Some(width) = crate::ir::word_constructor_width(&function.name) {
@@ -2377,6 +2438,8 @@ impl<'a> Runtime<'a> {
                     .ok_or("expected an integer argument to checked word construction")?;
                 return Err(crate::ir::word_fit_error(width, &value));
             }
+        } else {
+            self.check_requirements(&function.name, &function.requires, &local_env)?;
         }
         let mut call_locals = local_env.locals.clone();
         self.eval_exec_expr(
@@ -3434,6 +3497,59 @@ fn render_type(ty: &IRType) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pure_callees_resolve_nullary_helpers_in_their_own_scope() {
+        let lowered = lower_source(
+            "fn bound(): int requires true { 42 }
+            fn check(n: int): bool requires n <= bound() { true }
+            system Guard { bound: int = 43; command step() when check(bound) = {} }",
+        );
+        assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+        let config = SimulateConfig::default();
+        let selected = select_systems(&lowered.ir_program, &config).unwrap();
+        let runtime = Runtime::new(&lowered.ir_program, config, &selected).unwrap();
+        let env = EvalEnv {
+            current_system: "Guard",
+            current_slot: None,
+            locals: BTreeMap::new(),
+        };
+        let result = runtime.eval_bool(&selected[0].actions[0].guard, &env);
+        assert!(
+            matches!(result, Err(ref reason) if reason.contains("precondition") && reason.contains("check")),
+            "{result:?}"
+        );
+    }
+    #[test]
+    fn helper_preconditions_use_actual_parameters_and_propagate_nested_errors() {
+        let src = "fn limit(x: int): bool requires x != 0 { 10 / x > 0 }
+                   fn check(x: int, y: int): bool requires x < y requires limit(x) { true }
+                   system Guard { x: int = 7; command step() when CALL = {} }";
+        for (call, expected) in [
+            ("check(1, x)", Ok(true)),
+            ("check(7, x)", Err("check")),
+            ("check(0, x)", Err("limit")),
+            ("false and check(0, x)", Ok(false)),
+        ] {
+            let lowered = lower_source(&src.replace("CALL", call));
+            assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+            let config = SimulateConfig::default();
+            let selected = select_systems(&lowered.ir_program, &config).unwrap();
+            let runtime = Runtime::new(&lowered.ir_program, config, &selected).unwrap();
+            let env = EvalEnv {
+                current_system: "Guard",
+                current_slot: None,
+                locals: BTreeMap::new(),
+            };
+            let result = runtime.eval_bool(&selected[0].actions[0].guard, &env);
+            match expected {
+                Ok(value) => assert_eq!(result, Ok(value), "{call}"),
+                Err(name) => assert!(
+                    matches!(result, Err(ref reason) if reason.contains("precondition") && reason.contains(name) && !reason.contains("division by zero")),
+                    "{call}: {result:?}"
+                ),
+            }
+        }
+    }
     #[test]
     fn algebraic_real_execution_reports_capability_without_rounding() {
         let root = super::WitnessValue::Real("(root-obj (+ (^ x 2) (- 2)) 2)".to_owned());

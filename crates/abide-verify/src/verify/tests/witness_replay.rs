@@ -1342,3 +1342,43 @@ fn collection_replay_rejects_forged_channel_counts() {
     let forged = replace_witness_slot(witness, 2, slot, replacement.build());
     assert!(!replay_counterexample_witness(&ir, &verify, &forged).checked);
 }
+
+#[test]
+fn replay_checks_the_reached_nested_helper_domain() {
+    for (value, call, accepted) in [
+        (255, "wrap(serial)", true),
+        (256, "wrap(serial)", false),
+        (256, "if serial < 256 { wrap(serial) } else { 42 }", true),
+    ] {
+        let ir = lower_source_file("replay_helper.ab", &format!("
+            fn fit(x: int): int requires 0 <= x and x < 256 {{ x }}
+            fn wrap(n: int): int {{ fit(n) }}
+            system Counter {{ serial: int = {value}; command tick() = {{ serial' = ({call}) + 1; }} }}
+            verify exact [depth: 1] {{ assume {{ let c = Counter {{}}; stutter; }} assert always serial == {value}; }}"));
+        let state = |x| {
+            op::State::builder()
+                .system_field("Counter", "serial", op::WitnessValue::Int(x))
+                .build()
+        };
+        let step =
+            op::AtomicStep::builder(op::AtomicStepId::new("step").unwrap(), "Counter", "tick")
+                .build()
+                .unwrap();
+        let transition = op::Transition::builder().atomic_step(step).build().unwrap();
+        let after = if call.starts_with("if") {
+            43
+        } else {
+            value + 1
+        };
+        let witness = op::OperationalWitness::counterexample(
+            op::Behavior::from_parts(vec![state(value), state(after)], vec![transition]).unwrap(),
+        )
+        .unwrap();
+        let report = replay_counterexample_witness(&ir, &ir.verifies[0], &witness);
+        assert_eq!(report.checked, accepted, "{value} {call}: {report:?}");
+        assert_eq!(
+            report.property_violated, accepted,
+            "{value} {call}: {report:?}"
+        );
+    }
+}
