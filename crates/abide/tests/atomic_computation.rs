@@ -116,12 +116,31 @@ fn atomic_flat_simulation_refuses_unchecked_postconditions() {
         .unwrap();
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(
-        !output.status.success()
-            && error.contains("postcondition")
-            && error.contains("unsupported"),
+        !output.status.success() && error.contains("operation postcondition failed: Counter::tick"),
         "{output:?}"
     );
     assert!(output.stdout.is_empty());
+    let path = dir.path().join("valid.ab");
+    std::fs::write(
+        &path,
+        "system Counter { serial: int = 2;
+        command tick() -> int ensures serial' == serial + 8 and result == serial' =
+        { let fit: int = 8; serial' = fit + serial; return serial; } }",
+    )
+    .unwrap();
+    let valid = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("run")
+        .arg(path)
+        .args(["--steps", "1"])
+        .output()
+        .unwrap();
+    let trace = String::from_utf8_lossy(&valid.stdout);
+    assert!(
+        valid.status.success()
+            && trace.contains("serial: 2 -> 10")
+            && trace.contains("result = 10"),
+        "{valid:?}"
+    );
 }
 
 #[test]

@@ -10,7 +10,7 @@ use std::collections::HashSet;
 
 /// Reject primed forms whose meaning is not the decided one: only `field'`
 /// for a shared field of the operation's own owner is supported.
-pub(super) fn validate(ir: &IRProgram) -> Result<(), String> {
+pub fn validate(ir: &IRProgram) -> Result<(), String> {
     for entity in &ir.entities {
         let fields: HashSet<&str> = entity.fields.iter().map(|f| f.name.as_str()).collect();
         for action in &entity.transitions {
@@ -50,7 +50,7 @@ fn check(expr: &IRExpr, fields: &HashSet<&str>, owner: &str, op: &str) -> Result
 }
 
 /// Local name carrying `field`'s completion value during evaluation.
-pub(super) fn post_local(field: &str) -> String {
+pub fn post_local(field: &str) -> String {
     format!("{field}'")
 }
 
@@ -60,7 +60,7 @@ pub(super) fn post_local(field: &str) -> String {
 /// values for these locals then evaluates the two-state meaning. The rewrite
 /// works on the serialized tagged form, so it covers every expression variant
 /// by construction; only `Prime(Var)` nodes change. Returns the primed fields.
-pub(super) fn split_states(expr: &IRExpr) -> Result<(IRExpr, Vec<String>), String> {
+pub fn split_states(expr: &IRExpr) -> Result<(IRExpr, Vec<String>), String> {
     fn rewrite(value: &mut serde_json::Value, fields: &mut Vec<String>) {
         let primed_var = value
             .get("tag")

@@ -52,6 +52,190 @@ fn assert_not_proved(report: &Value, name: &str) {
     assert_ne!(kind, "proved", "{report}");
 }
 
+fn simulate(source: &str, system: &str, steps: &str) -> Result<String, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("contracts.ab");
+    let trace = dir.path().join("run.json");
+    std::fs::write(&path, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("run")
+        .arg(path)
+        .args([
+            "--system",
+            system,
+            "--steps",
+            steps,
+            "--slots",
+            "1",
+            "--trace-artifact",
+        ])
+        .arg(&trace)
+        .output()
+        .unwrap();
+    if output.status.success() {
+        assert!(trace.exists());
+        Ok(String::from_utf8(output.stdout).unwrap())
+    } else {
+        assert!(!trace.exists(), "failed simulation published a trace");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        Err(String::from_utf8(output.stderr).unwrap())
+    }
+}
+
+#[test]
+fn simulation_ensures_checks_the_actual_transition_before_reporting_success() {
+    let source = "system Counter { serial: int = 0;
+        command tick() ensures serial' == 9 = { serial' = 8; }
+    }
+    verify v [depth: 1] { assume { let c = Counter {}; } assert always serial >= 0; }";
+    let constant = source.replace("serial' == 9", "serial' == serial + 8");
+    let valid = constant.replace("serial' = 8;", "serial' = serial + 8;");
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        assert_kind(&report, "v", "unprovable");
+        assert!(result(&report, "v")["hint"]
+            .as_str()
+            .unwrap()
+            .contains("operation postcondition failed: Counter::tick"));
+        assert_kind(&verify(&valid, solver), "v", "checked");
+    }
+    let error = simulate(source, "Counter", "1").unwrap_err();
+    assert!(
+        error.contains("operation postcondition failed: Counter::tick"),
+        "{error}"
+    );
+    // A constant assignment satisfies the increment only on the first step.
+    assert!(simulate(&constant, "Counter", "1")
+        .unwrap()
+        .contains("serial: 0 -> 8"));
+    assert!(simulate(&constant, "Counter", "2")
+        .unwrap_err()
+        .contains("operation postcondition failed: Counter::tick"));
+    let trace = simulate(&valid, "Counter", "2").unwrap();
+    assert!(
+        trace.contains("serial: 0 -> 8") && trace.contains("serial: 8 -> 16"),
+        "{trace}"
+    );
+}
+
+#[test]
+fn simulation_ensures_delegated_calls_have_distinct_snapshots_and_results() {
+    let source = "system Worker {
+        serial: int = 2;
+        command add(n: int) -> int when serial < 6
+            ensures serial' == serial + n and result == serial'
+        = { serial' = serial + n; return serial; }
+    }
+    system Caller {
+        value: int = 0;
+        command tick() ensures value' == 6 = {
+            Worker::add(2);
+            let got = Worker::add(2);
+            value' = got;
+        }
+    }
+    verify v [depth: 1] { assume { let c = Caller {}; } assert always (value == 0 or value == 6); }";
+    let bad = source.replace("result == serial'", "result == serial' and result <= 5");
+    for solver in ["z3", "cvc5"] {
+        assert_kind(&verify(source, solver), "v", "checked");
+        let report = verify(&bad, solver);
+        assert_kind(&report, "v", "unprovable");
+        assert!(result(&report, "v")["hint"]
+            .as_str()
+            .unwrap()
+            .contains("operation postcondition failed: Worker::add"));
+    }
+    let trace = simulate(source, "Caller", "1").unwrap();
+    assert!(
+        trace.contains("serial: 2 -> 6") && trace.contains("value: 0 -> 6"),
+        "{trace}"
+    );
+    let error = simulate(&bad, "Caller", "1").unwrap_err();
+    assert!(
+        error.contains("Caller::tick")
+            && error.contains("operation postcondition failed: Worker::add"),
+        "{error}"
+    );
+}
+
+#[test]
+fn simulation_ensures_checks_each_selected_entity_call() {
+    let source = "entity Cell {
+        value: int = 0;
+        action add(n: int) ensures value' == value + n and value' <= 4 = { value' = value + n; }
+    }
+    system Caller(cells: Store<Cell>) {
+        ready: bool = false;
+        command init() when not ready = { create Cell {} ready' = true; }
+        command twice() when ready = { choose c: Cell where true { c.add(2); c.add(2); } }
+    }";
+    let trace = simulate(source, "Caller", "2").unwrap();
+    assert!(trace.contains("value: 0 -> 4"), "{trace}");
+    let error = simulate(&source.replace("<= 4", "<= 3"), "Caller", "2").unwrap_err();
+    assert!(
+        error.contains("Caller::twice")
+            && error.contains("operation postcondition failed: Cell::add"),
+        "{error}"
+    );
+
+    // The bounded encoder supports a single action here. Independently check
+    // the value reached by simulation and the negative contract on both solvers.
+    let once = source.replace("c.add(2); c.add(2);", "c.add(2);");
+    let claim =
+        "verify v [depth: 2] { assume { store cells: Cell[0..1]; let c = Caller { cells: cells }; }
+        assert always all x: Cell in cells | x.value <= 2; }";
+    let model = format!("{once}\n{claim}");
+    assert!(simulate(&once, "Caller", "2")
+        .unwrap()
+        .contains("value: 0 -> 2"));
+    assert!(simulate(&once.replace("<= 4", "<= 1"), "Caller", "2")
+        .unwrap_err()
+        .contains("operation postcondition failed: Cell::add"));
+    for solver in ["z3", "cvc5"] {
+        assert_kind(&verify(&model, solver), "v", "checked");
+        let witness = verify(&model.replace("x.value <= 2", "x.value == 0"), solver);
+        let reached = result(&witness, "v");
+        assert_eq!(reached["kind"], "counterexample");
+        assert_eq!(reached["replay"]["steps"], 2);
+        assert_eq!(reached["replay"]["checked"], true);
+        assert_eq!(reached["replay"]["property_violated"], true);
+        assert_postcondition_violation(
+            &verify(&model.replace("<= 4", "<= 1"), solver),
+            "v",
+            "Cell::add",
+        );
+    }
+}
+
+#[test]
+fn simulation_ensures_never_certifies_a_sampled_universal() {
+    let source = "system S { n: int = 0;
+        command go() ensures (all i: int | i != 1234567) = { n' = 1; } }";
+    let error = simulate(source, "S", "1").unwrap_err();
+    assert!(
+        error.contains("postcondition") && error.contains("incomplete quantifier domain"),
+        "{error}"
+    );
+    assert!(!error.contains("postcondition failed"), "{error}");
+}
+
+#[test]
+fn simulation_ensures_distinguishes_partial_and_incomplete_evaluation_from_false() {
+    for (claim, reason) in [
+        ("1 / n == 0", "division by zero"),
+        ("1 / (n' - 1) == 0", "division by zero"),
+    ] {
+        let source =
+            format!("system S {{ n: int = 0; command go() ensures {claim} = {{ n' = 1; }} }}");
+        let error = simulate(&source, "S", "1").unwrap_err();
+        assert!(
+            error.contains("postcondition") && error.contains(reason),
+            "{error}"
+        );
+        assert!(!error.contains("postcondition failed"), "{error}");
+    }
+}
+
 /// The original general priority/FIFO/eligibility scan, shared with the
 /// atomic-transition regressions.
 fn selector() -> &'static str {

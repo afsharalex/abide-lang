@@ -258,6 +258,16 @@ the command line. If more than one system exists, choose one with `--system`.
 Directory target support and a future `--target` selector are tracked
 separately.
 
+For supported atomic commands and entity actions, `run` checks `ensures`
+when the operation completes. In `ensures balance' == balance + n`, the
+two balances are the values after and before that particular call.
+This includes delegated calls and operations evaluated while looking for
+executable candidates. A false postcondition stops the run with the
+operation name. An evaluation error, such as incomplete quantifier
+coverage, also stops the run and explains what could not be checked.
+Neither error writes a successful trace. A successful run covers only
+the executions sampled.
+
 ## `abide simulate`
 
 `simulate` has the same behavior and flags as `run`.

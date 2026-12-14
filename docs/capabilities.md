@@ -389,6 +389,15 @@ admission versus completion clauses, mixed clauses, nested admission, body
 mutants, the admission/first-step and last-write/completion distinctions, and
 a false postcondition that must not filter reachable transitions.
 
+`abide run` checks the same two-state `ensures` expressions for supported
+atomic commands and entity actions. Each delegated call has its own
+admission and completion snapshots. Return expressions observe completed
+writes. A false postcondition during execution or candidate selection
+stops simulation, rolls back the enclosing step and names the operation.
+An unevaluable clause is reported separately. For example, exhausting
+a sample of integers cannot establish a universal claim. Simulation does
+not prove postconditions for other inputs or schedules.
+
 Deterministic field-only atomic bodies support `var`, local assignments,
 statement `if` and terminating `while` computations. Contiguous primed updates
 read one shared snapshot. A local/control statement ends that update group;
@@ -449,7 +458,7 @@ return see earlier writes. A failing local refinement or expression stops
 the simulation without publishing partial updates.
 
 Simulation of these explicit groups excludes mutable locals, nested effects,
-field projections as write targets, system FSMs and command postconditions.
+field projections as write targets and system FSMs.
 Use verification and replay for the wider operational fragment. Simulation
 samples executions and does not establish contract correctness.
 

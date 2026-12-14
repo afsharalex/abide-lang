@@ -17,6 +17,7 @@ use crate::ir::types::{
     IRMatchArm, IRPattern, IRProgram, IRSystem, IRSystemAction, IRTransition, IRType, IRVariant,
     LetBinding, LitVal,
 };
+use crate::verify::postconditions;
 use crate::witness::op::{
     self, AtomicStepId, Behavior, Binding, Choice, EntitySlotRef, EntityState,
     TransitionObservation, WitnessValue,
@@ -291,6 +292,7 @@ pub fn simulate_program(
     config: &SimulateConfig,
 ) -> Result<SimulationResult, String> {
     program.require_atomic_operations()?;
+    postconditions::validate(program)?;
     let selected_systems = select_systems(program, config)?;
     let mut runtime = Runtime::new(program, config.clone(), &selected_systems)?;
 
@@ -512,7 +514,7 @@ struct RuntimeState {
 
 #[derive(Clone, Debug)]
 struct Runtime<'a> {
-    requirement_depth: std::cell::Cell<usize>,
+    contract_depth: std::cell::Cell<usize>,
     active_nullary: std::cell::RefCell<BTreeSet<String>>,
     program: &'a IRProgram,
     systems: BTreeMap<String, &'a IRSystem>,
@@ -740,7 +742,7 @@ impl<'a> Runtime<'a> {
         }
 
         let runtime = Self {
-            requirement_depth: std::cell::Cell::default(),
+            contract_depth: std::cell::Cell::default(),
             active_nullary: std::cell::RefCell::default(),
             program,
             systems,
@@ -1094,43 +1096,48 @@ impl<'a> Runtime<'a> {
         params: &BTreeMap<String, WitnessValue>,
         top_level: bool,
     ) -> Result<AtomicCapture, ExecutionError> {
-        if step
+        let staged = step
             .body
             .iter()
-            .any(|a| matches!(a, IRAction::UpdateGroup { .. }))
-        {
-            if step.postcondition.is_some() {
-                return Err(ExecutionError::Evaluation(
-                    "postconditions on staged commands are unsupported in simulation".into(),
-                )
-                .in_command(&system.name, &step.name));
-            }
-            if self.command_pre_state.is_some() || !system.fsm_decls.is_empty() {
-                return Err(ExecutionError::Evaluation(
-                    "staged simulation is unsupported for nested calls or FSMs".into(),
-                )
-                .in_command(&system.name, &step.name));
-            }
-            // No command-wide read snapshot here. Keep every write private
-            // until the complete body and its return expression succeed.
-            let mut private = self.clone();
-            let capture = private
-                .execute_step_body(system, step, params, top_level, true)
-                .map_err(|error| error.in_command(&system.name, &step.name))?;
-            self.state = private.state;
-            return Ok(capture);
+            .any(|a| matches!(a, IRAction::UpdateGroup { .. }));
+        if staged && (self.command_pre_state.is_some() || !system.fsm_decls.is_empty()) {
+            return Err(ExecutionError::Evaluation(
+                "staged simulation is unsupported for nested calls or FSMs".into(),
+            )
+            .in_command(&system.name, &step.name));
         }
-        // Nested delegation belongs to the same atomic event. Restore the read
-        // scope on both success and error so candidate probes cannot leak it.
-        let owns_snapshot = self.command_pre_state.is_none();
-        if owns_snapshot {
-            self.command_pre_state = Some(std::sync::Arc::new(self.state.clone()));
+        // Each invocation admits against the current private state, even
+        // when the caller has an older snapshot for its own expressions.
+        let caller = self.command_pre_state.take();
+        let admission = std::sync::Arc::new(self.state.clone());
+        let identity = self.next_identity;
+        let rng = self.rng.clone();
+        if !staged {
+            self.command_pre_state = Some(admission.clone());
         }
         let result = self
-            .execute_step_body(system, step, params, top_level, false)
-            .map_err(|error| error.in_command(&system.name, &step.name));
-        if owns_snapshot {
-            self.command_pre_state = None;
+            .execute_step_body(system, step, params, top_level, staged)
+            .map_err(|error| error.in_command(&system.name, &step.name))
+            .and_then(|capture| {
+                if let Some(post) = &step.postcondition {
+                    self.command_pre_state = Some(admission.clone());
+                    let mut env = Self::eval_env(&system.name, None, params);
+                    if let Some(value) = capture.atomic_step.result() {
+                        env.locals.insert("result".into(), value.clone());
+                    }
+                    let fields =
+                        self.state.system_fields.get(&system.name).ok_or_else(|| {
+                            format!("missing runtime system scope `{}`", system.name)
+                        })?;
+                    self.check_postcondition(&system.name, &step.name, post, env, fields)?;
+                }
+                Ok(capture)
+            });
+        self.command_pre_state = caller;
+        if result.is_err() {
+            self.state = std::sync::Arc::unwrap_or_clone(admission);
+            self.next_identity = identity;
+            self.rng = rng;
         }
         result
     }
@@ -1193,6 +1200,8 @@ impl<'a> Runtime<'a> {
             observations.push(observation);
         }
 
+        // A return observes the completed writes, including nested calls.
+        self.command_pre_state = None;
         let result = if let Some(expr) = &step.return_expr {
             let env = Self::eval_env(&system.name, None, &locals);
             Some(self.eval_expr(expr, &env)?)
@@ -1618,10 +1627,7 @@ impl<'a> Runtime<'a> {
         }
         let mut executable_steps = Vec::new();
         for step in steps {
-            let guard_env = Self::eval_env(&target.name, None, &params);
-            if !self.eval_bool(&step.guard, &guard_env)? {
-                continue;
-            }
+            // execute_step checks the guard in the callee's admission state.
             let mut probe = self.clone();
             match probe.execute_step(target, step, &params, false) {
                 Ok(_) => {
@@ -1895,8 +1901,19 @@ impl<'a> Runtime<'a> {
             .get_mut(slot.entity())
             .and_then(|slots| slots.get_mut(slot.slot()))
             .ok_or_else(|| format!("missing slot {}[{}]", slot.entity(), slot.slot()))?;
-        for (field, value) in new_values {
-            slot_state.fields.insert(field, value);
+        if let Some(post) = &transition.postcondition {
+            let mut completion = slot_state.fields.clone();
+            completion.extend(new_values);
+            action_runtime.check_postcondition(
+                slot.entity(),
+                transition_name,
+                post,
+                local_env,
+                &completion,
+            )?;
+            slot_state.fields = completion;
+        } else {
+            slot_state.fields.extend(new_values);
         }
         Ok(())
     }
@@ -2268,7 +2285,7 @@ impl<'a> Runtime<'a> {
         }
         // A concrete witness or a failing instance above is decisive. Exhausting
         // a sample cannot establish a helper's domain, even under negation.
-        if self.requirement_depth.get() != 0 && !exhaustive_candidates(domain) {
+        if self.contract_depth.get() != 0 && !exhaustive_candidates(domain) {
             return Err("incomplete quantifier domain in simulation".into());
         }
         Ok(WitnessValue::Bool(match mode {
@@ -2499,6 +2516,47 @@ impl<'a> Runtime<'a> {
         Err(format!("unknown callable `{name}` in simulation"))
     }
 
+    /// Bare reads (including entity refs) use this invocation's admission.
+    /// Only owner primes and the returned value come from completion.
+    fn check_postcondition(
+        &self,
+        owner: &str,
+        operation: &str,
+        post: &IRExpr,
+        mut env: EvalEnv<'_>,
+        completion: &BTreeMap<String, WitnessValue>,
+    ) -> Result<(), String> {
+        let mut evaluate = || -> Result<bool, String> {
+            let (expr, primed) = postconditions::split_states(post)?;
+            for field in primed {
+                let value = system_record_value(completion, &field)
+                    .ok_or_else(|| format!("missing completion field `{field}`"))?;
+                env.locals.insert(postconditions::post_local(&field), value);
+            }
+            self.eval_contract_bool(&expr, &env)
+        };
+        if !evaluate().map_err(|reason| {
+            format!("evaluating postcondition of {owner}::{operation}: {reason}")
+        })? {
+            return Err(format!(
+                "{}: {owner}::{operation}",
+                crate::messages::OPERATION_POSTCONDITION_FAILED
+            ));
+        }
+        Ok(())
+    }
+
+    fn eval_contract_bool(&self, expr: &IRExpr, env: &EvalEnv<'_>) -> Result<bool, String> {
+        let depth = self.contract_depth.get();
+        if depth >= 32 {
+            return Err("nested contract evaluation limit reached".into());
+        }
+        self.contract_depth.set(depth + 1);
+        let result = self.eval_bool(expr, env);
+        self.contract_depth.set(depth);
+        result
+    }
+
     fn check_requirements(
         &self,
         name: &str,
@@ -2506,15 +2564,7 @@ impl<'a> Runtime<'a> {
         env: &EvalEnv<'_>,
     ) -> Result<(), String> {
         for requirement in requirements {
-            let depth = self.requirement_depth.get();
-            if depth >= 32 {
-                return Err(format!(
-                    "nested precondition evaluation limit reached for `{name}`"
-                ));
-            }
-            self.requirement_depth.set(depth + 1);
-            let result = self.eval_bool(requirement, env);
-            self.requirement_depth.set(depth);
+            let result = self.eval_contract_bool(requirement, env);
             if !result.map_err(|reason| format!("evaluating precondition of `{name}`: {reason}"))? {
                 return Err(format!("precondition of `{name}` failed in simulation"));
             }
@@ -3619,6 +3669,86 @@ fn render_type(ty: &IRType) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn simulation_ensures_rolls_back_the_entire_delegating_command() {
+        let lowered = lower_source(
+            "system Worker { x: int = 1; command bump() ensures x' < 3 = { x' = x + 1; } }
+             system Caller { mark: int = 0;
+               command twice() = { mark' = 7; Worker::bump(); Worker::bump(); }
+             }",
+        );
+        assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+        let config = SimulateConfig {
+            system: Some("Caller".into()),
+            ..Default::default()
+        };
+        let selected = select_systems(&lowered.ir_program, &config).unwrap();
+        let mut runtime = Runtime::new(&lowered.ir_program, config, &selected).unwrap();
+        let error = runtime
+            .execute_step(selected[0], &selected[0].actions[0], &BTreeMap::new(), true)
+            .unwrap_err();
+        assert!(
+            matches!(&error, ExecutionError::Evaluation(msg) if msg.contains("operation postcondition failed: Worker::bump")),
+            "{error}"
+        );
+        assert_eq!(
+            runtime.state.system_fields["Caller"]["mark"],
+            WitnessValue::Int(0)
+        );
+        assert_eq!(
+            runtime.state.system_fields["Worker"]["x"],
+            WitnessValue::Int(1)
+        );
+        assert!(runtime.command_pre_state.is_none());
+    }
+
+    #[test]
+    fn simulation_ensures_checks_return_and_parameters_against_their_own_snapshot() {
+        let lowered = lower_source(
+            "system Counter { x: int = 2; command add(n: int) -> int
+                ensures x' == x + n and result == x' = { x' = x + n; return x; } }",
+        );
+        assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+        let config = SimulateConfig::default();
+        let selected = select_systems(&lowered.ir_program, &config).unwrap();
+        let mut runtime = Runtime::new(&lowered.ir_program, config, &selected).unwrap();
+        let params = BTreeMap::from([("n".to_owned(), WitnessValue::Int(3))]);
+        let capture = runtime
+            .execute_step(selected[0], &selected[0].actions[0], &params, true)
+            .unwrap();
+        assert_eq!(capture.result().unwrap(), &WitnessValue::Int(5));
+    }
+
+    #[test]
+    fn simulation_ensures_entity_fault_keeps_the_admission_slot() {
+        let lowered = lower_source(
+            "entity Cell { n: int = 0; action add(k: int) ensures n' == n = { n' = n + k; } }
+             system S(cells: Store<Cell>) { command init() = { create Cell {} } }",
+        );
+        assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+        let config = SimulateConfig::default();
+        let selected = select_systems(&lowered.ir_program, &config).unwrap();
+        let mut runtime = Runtime::new(&lowered.ir_program, config, &selected).unwrap();
+        runtime
+            .execute_step(selected[0], &selected[0].actions[0], &BTreeMap::new(), true)
+            .unwrap();
+        let slot = EntitySlotRef::new("Cell", 0);
+        let arg = IRExpr::Lit {
+            value: LitVal::Int { value: 3 },
+            ty: IRType::Int,
+            span: None,
+        };
+        let env = Runtime::eval_env("S", None, &BTreeMap::new());
+        let error = runtime
+            .apply_entity_transition(&slot, "add", &[], &[arg], &env)
+            .unwrap_err();
+        assert!(
+            matches!(&error, ExecutionError::Evaluation(msg) if msg.contains("operation postcondition failed: Cell::add")),
+            "{error}"
+        );
+        assert_eq!(runtime.slot_field(&slot, "n"), Some(&WitnessValue::Int(0)));
+    }
+
+    #[test]
     fn atomic_flat_simulation_publishes_only_the_final_group_and_return() {
         let lowered = lower_source(
             "system Counter { x: int = 2; y: int = 7;
@@ -3691,7 +3821,7 @@ mod tests {
         let runtime = Runtime::new(&lowered.ir_program, config, &selected).unwrap();
         let candidates = runtime.command_candidates();
         assert!(
-            matches!(&candidates, Err(reason) if reason.contains("postcondition")),
+            matches!(&candidates, Err(reason) if reason.contains("operation postcondition failed: S::tick")),
             "{candidates:?}"
         );
     }

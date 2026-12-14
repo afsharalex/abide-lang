@@ -50,7 +50,7 @@ pub use explicit::{
 #[allow(clippy::wildcard_imports)]
 use temporal::*;
 pub use temporal::{export_verify_temporal_formulas, TemporalFormulaExport, VerifyTemporalExport};
-mod postconditions;
+pub mod postconditions;
 mod preflight;
 mod recursive;
 pub use recursive::required_function_names;
