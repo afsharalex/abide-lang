@@ -462,6 +462,9 @@ fn validate_store_decl_bounds(
     stores: &[EStoreDecl],
     errors: &mut Vec<ElabError>,
 ) {
+    // Stores of one entity share a slot index space. Valid individual
+    // bounds do not guarantee that the last range is representable.
+    let mut capacities = HashMap::new();
     for store in stores {
         if store.lo < 0 || store.hi < 0 || store.lo > store.hi {
             errors.push(ElabError::new(
@@ -469,6 +472,23 @@ fn validate_store_decl_bounds(
                 format!(
                     "{owner_kind} `{owner_name}` store `{}` has invalid finite bounds [{}..{}]",
                     store.name, store.lo, store.hi
+                ),
+                owner_kind,
+            ));
+            continue;
+        }
+        let capacity = capacities.entry(&store.entity_type).or_insert(0usize);
+        if let Some(total) = usize::try_from(store.hi)
+            .ok()
+            .and_then(|hi| capacity.checked_add(hi))
+        {
+            *capacity = total;
+        } else {
+            errors.push(ElabError::new(
+                ErrorKind::TypeMismatch,
+                format!(
+                    "{owner_kind} `{owner_name}` combined store capacity for `{}` exceeds the slot index range",
+                    store.entity_type
                 ),
                 owner_kind,
             ));
@@ -3980,6 +4000,30 @@ enum Local = Here;",
                 .all(|error| !error.message.contains("circular use dependency")),
             "same-module imports should not create use-cycle diagnostics: {:?}",
             env.errors
+        );
+    }
+
+    #[test]
+    fn combined_store_capacity_counts_each_entity_separately() {
+        let max = i64::try_from(usize::MAX / 2).unwrap();
+        let source = format!(
+            "entity Cell {{ x: int = 0; }}
+            entity Other {{ x: int = 0; }}
+            system Caller(a: Store<Cell>) {{}}
+            verify huge {{ assume {{
+                store a: Cell[0..{max}]; store b: Cell[0..{max}]; store c: Other[0..2];
+                let s = Caller {{ a: a }};
+            }} assert true; }}"
+        );
+        let (_, valid) = elaborate_all(&source);
+        assert!(valid.is_empty(), "{valid:?}");
+        let (_, overflow) = elaborate_all(&source.replace("c: Other", "c: Cell"));
+        assert!(
+            overflow
+                .iter()
+                .any(|error| error.message.contains("combined store capacity")
+                    && error.message.contains("Cell")),
+            "{overflow:?}"
         );
     }
 

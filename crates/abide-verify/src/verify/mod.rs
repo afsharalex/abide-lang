@@ -59,6 +59,7 @@ mod walkers;
 #[allow(clippy::wildcard_imports)]
 use walkers::*;
 mod scope;
+pub use scope::VerifyStoreLayout;
 #[allow(clippy::wildcard_imports)]
 use scope::*;
 mod encode;

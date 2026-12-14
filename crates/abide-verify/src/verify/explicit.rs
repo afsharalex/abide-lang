@@ -8488,7 +8488,7 @@ fn quantifier_bindings_for_body<'a>(
         QuantifierMode::Exists | QuantifierMode::One | QuantifierMode::Lone => "OpAnd",
     };
     let Some((range, guarded_body)) =
-        explicit_store_scoped_quantifier_body(ctx, var, entity_name, body, guard_op)
+        explicit_store_scoped_quantifier_body(ctx.store_ranges, var, entity_name, body, guard_op)
     else {
         return quantifier_bindings(
             ctx.state,
@@ -8565,8 +8565,8 @@ fn store_scoped_quantifier_body<'a>(
     Some((store_name, right.as_ref()))
 }
 
-fn explicit_store_scoped_quantifier_body<'a>(
-    ctx: ExplicitEvalCtx<'_, '_>,
+pub(super) fn explicit_store_scoped_quantifier_body<'a>(
+    stores: &HashMap<String, VerifyStoreRange>,
     var: &str,
     entity_name: &str,
     body: &'a IRExpr,
@@ -8574,7 +8574,7 @@ fn explicit_store_scoped_quantifier_body<'a>(
 ) -> Option<(std::ops::Range<usize>, &'a IRExpr)> {
     let (store_name, guarded_body) =
         store_scoped_quantifier_body(var, entity_name, body, guard_op)?;
-    let range = ctx.store_ranges.get(store_name)?;
+    let range = stores.get(store_name)?;
     if range.entity_type != entity_name {
         return None;
     }

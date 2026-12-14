@@ -53,6 +53,15 @@ fn assert_not_proved(report: &Value, name: &str) {
 }
 
 fn simulate(source: &str, system: &str, steps: &str) -> Result<String, String> {
+    simulate_with_slots(source, system, steps, "1")
+}
+
+fn simulate_with_slots(
+    source: &str,
+    system: &str,
+    steps: &str,
+    slots: &str,
+) -> Result<String, String> {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("contracts.ab");
     let trace = dir.path().join("run.json");
@@ -66,7 +75,7 @@ fn simulate(source: &str, system: &str, steps: &str) -> Result<String, String> {
             "--steps",
             steps,
             "--slots",
-            "1",
+            slots,
             "--trace-artifact",
         ])
         .arg(&trace)
@@ -194,6 +203,87 @@ fn repeated_action_postconditions_use_each_private_completion() {
             assert_kind(&verify(&disabled, solver), "v", "checked");
         }
     }
+}
+
+#[test]
+fn sampled_store_assertions_match_single_and_repeated_action_replay() {
+    for (source, expected) in [
+        (TWO_CALLS.replace("c.add(2); c.add(2);", "c.add(2);"), 2),
+        (TWO_CALLS.to_owned(), 4),
+    ] {
+        let model = format!("{source}
+            verify v [depth: 2] {{ assume {{ store cells: Cell[0..1]; let c = Caller {{ cells: cells }}; }}
+                assert always all x: Cell in cells | x.value <= {expected}; }}");
+        let trace = simulate(&model, "Caller", "2").unwrap();
+        assert!(
+            trace.contains(&format!("value: 0 -> {expected}")),
+            "{trace}"
+        );
+        assert!(
+            trace.contains("sampled assertions: no violations found"),
+            "{trace}"
+        );
+        let bad = model.replace(&format!("x.value <= {expected}"), "x.value == 0");
+        let trace = simulate(&bad, "Caller", "2").unwrap();
+        assert!(trace.contains("v assert #1 failed at state 2"), "{trace}");
+        assert_eq!(trace.matches("failed at state").count(), 1, "{trace}");
+        for solver in ["z3", "cvc5"] {
+            assert_kind(&verify(&model, solver), "v", "checked");
+            let report = verify(&bad, solver);
+            let hit = result(&report, "v");
+            assert_eq!(hit["kind"], "counterexample", "{report}");
+            assert_eq!(hit["replay"]["steps"], 2);
+            assert_eq!(hit["replay"]["checked"], true);
+            assert_eq!(hit["replay"]["property_violated"], true);
+        }
+    }
+}
+
+#[test]
+fn sampled_store_assertions_reject_unrepresentable_slot_totals() {
+    let source = format!(
+        "{TWO_CALLS}
+        verify huge {{ assume {{
+            store cells: Cell[0..9223372036854775807];
+            store extra: Cell[0..9223372036854775807];
+            store overflow: Cell[0..2];
+            let c = Caller {{ cells: cells }};
+        }} assert always all x: Cell in cells | x.value >= 0; }}"
+    );
+    let error = simulate(&source, "Caller", "1").unwrap_err();
+    assert!(
+        error.contains("combined store capacity") && error.contains("Cell"),
+        "{error}"
+    );
+    assert!(!error.contains("panicked"), "{error}");
+}
+
+#[test]
+fn sampled_store_assertions_separate_same_type_stores_and_aliases() {
+    let source = "entity Cell { value: int = 0; }
+        system Caller(a: Store<Cell>, b: Store<Cell>) {
+            n: int = 0;
+            command next_cell() when n < 2 = { create Cell { value = n; } n' = n + 1; }
+        }
+        verify isolated [depth: 2] {
+            assume { store left: Cell[0..1]; store right: Cell[0..1]; let c = Caller { a: left, b: right }; }
+            assert always all x: Cell in left | x.value == 0;
+            assert always all x: Cell in right | x.value == 1;
+            assert always all x: Cell in right | x.value == 0;
+        }";
+    let trace = simulate_with_slots(source, "Caller", "2", "2").unwrap();
+    assert_eq!(trace.matches("failed at state").count(), 1, "{trace}");
+    assert!(
+        trace.contains("isolated assert #3 failed at state 2"),
+        "{trace}"
+    );
+    // An extra live simulated cell cannot silently fall outside both stores.
+    let overflow = source.replace("n < 2", "n < 3");
+    let error = simulate_with_slots(&overflow, "Caller", "3", "3").unwrap_err();
+    assert!(
+        error.contains("Cell") && error.contains("outside the declared stores"),
+        "{error}"
+    );
 }
 
 #[test]

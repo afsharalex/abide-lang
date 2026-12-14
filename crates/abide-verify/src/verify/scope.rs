@@ -82,6 +82,62 @@ pub(super) fn allocate_initial_activations(
     Ok(out)
 }
 
+/// Named slot partitions of a single verification block. A simulator samples
+/// its own live state against these ranges without applying proof assumptions.
+#[derive(Debug)]
+pub struct VerifyStoreLayout {
+    capacities: HashMap<String, usize>,
+    ranges: HashMap<String, VerifyStoreRange>,
+}
+
+impl VerifyStoreLayout {
+    pub fn new(verify: &IRVerify) -> Self {
+        let mut capacities = HashMap::new();
+        let mut ranges = HashMap::new();
+        for store in &verify.stores {
+            let capacity = capacities.entry(store.entity_type.clone()).or_default();
+            #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+            let slot_count = store.hi.max(0) as usize;
+            #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+            let min_active = (store.lo.max(0) as usize).min(slot_count);
+            ranges.insert(
+                store.name.clone(),
+                VerifyStoreRange {
+                    entity_type: store.entity_type.clone(),
+                    start_slot: *capacity,
+                    min_active,
+                    slot_count,
+                },
+            );
+            // Elaboration checks the total per entity before lowering.
+            *capacity += slot_count;
+        }
+        Self { capacities, ranges }
+    }
+
+    pub fn capacity(&self, entity: &str) -> Option<usize> {
+        self.capacities.get(entity).copied()
+    }
+
+    /// Strip only the typed guard generated for a store-qualified binder.
+    pub fn quantified_body<'a>(
+        &self,
+        var: &str,
+        entity: &str,
+        body: &'a IRExpr,
+        universal: bool,
+    ) -> Option<(std::ops::Range<usize>, &'a IRExpr)> {
+        let guard = if universal { "OpImplies" } else { "OpAnd" };
+        super::explicit::explicit_store_scoped_quantifier_body(
+            &self.ranges,
+            var,
+            entity,
+            body,
+            guard,
+        )
+    }
+}
+
 /// Compute the canonical entity scope and reachable systems for a
 /// verify block. This is the **single source of truth** for the bounded
 /// semantics scope used by every proof technique attached to a verify
@@ -117,38 +173,18 @@ pub(super) fn compute_verify_scope(
     usize,
     HashMap<String, VerifyStoreRange>,
 ) {
-    let mut scope: HashMap<String, usize> = HashMap::new();
+    let VerifyStoreLayout {
+        capacities: mut scope,
+        ranges: store_ranges,
+    } = VerifyStoreLayout::new(verify_block);
     let mut system_names: Vec<String> = Vec::new();
     // Apply the depth override early so it seeds pool sizing and
     // cross-call expansion. Without this, transitive systems that inherit
     // the generic inferred_bound path would use the default 3 instead of the
     // user-specified depth.
     let mut inferred_bound = verify_block.depth.unwrap_or(3).max(1);
-    let mut store_ranges: HashMap<String, VerifyStoreRange> = HashMap::new();
-
-    // Size entities from per-store declarations. Each store gets its own
-    // slot range, and sizes are summed so same-type stores get
-    // independent slots. Example: two `Order[0..3]` stores → 6 slots total.
-    for store in &verify_block.stores {
-        #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-        let slot_count = store.hi.max(0) as usize;
-        #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-        let min_active = (store.lo.max(0) as usize).min(slot_count);
-        inferred_bound = inferred_bound.max(slot_count);
-        // abide-audit: allow-silent-fallback -- bounded count or slot conversion intentionally collapses invalid capacity to zero
-        let existing = scope.get(&store.entity_type).copied().unwrap_or(0);
-        // Track this store's slot range before accumulating.
-        store_ranges.insert(
-            store.name.clone(),
-            VerifyStoreRange {
-                entity_type: store.entity_type.clone(),
-                start_slot: existing,
-                min_active,
-                slot_count,
-            },
-        );
-        // Each store gets its own slot range within the entity pool.
-        scope.insert(store.entity_type.clone(), existing + slot_count);
+    for range in store_ranges.values() {
+        inferred_bound = inferred_bound.max(range.slot_count);
     }
 
     // Collect system names from the verify target list.

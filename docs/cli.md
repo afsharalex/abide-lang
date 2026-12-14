@@ -268,6 +268,16 @@ coverage, also stops the run and explains what could not be checked.
 Neither error writes a successful trace. A successful run covers only
 the executions sampled.
 
+When sampling a state assertion such as
+`assert always all x: Cell in cells | x.value >= 0;`, `run` checks only
+active slots in the named store. Each `verify` block assigns separate
+ranges to stores of the same entity type in declaration order. For two
+`Cell[0..1]` stores, slot 0 belongs to the first and slot 1 to the second.
+Use `--scope Cell=2` to provide both slots. If a live cell falls outside
+the declared ranges, evaluating a store-qualified assertion reports an error.
+The simulation still starts with empty stores and uses its own slot limits.
+Sampling an assertion does not apply the block's other assumptions.
+
 ## `abide simulate`
 
 `simulate` has the same behavior and flags as `run`.

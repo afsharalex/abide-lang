@@ -17,7 +17,7 @@ use crate::ir::types::{
     IRMatchArm, IRPattern, IRProgram, IRSystem, IRSystemAction, IRTransition, IRType, IRVariant,
     LetBinding, LitVal,
 };
-use crate::verify::postconditions;
+use crate::verify::{postconditions, VerifyStoreLayout};
 use crate::witness::op::{
     self, AtomicStepId, Behavior, Binding, Choice, EntitySlotRef, EntityState,
     TransitionObservation, WitnessValue,
@@ -818,6 +818,7 @@ impl<'a> Runtime<'a> {
                 exhaustive &= samples.exhaustive;
                 for params in samples.bindings {
                     let env = EvalEnv {
+                        stores: None,
                         current_system: &system.name,
                         current_slot: None,
                         locals: params.clone(),
@@ -859,11 +860,13 @@ impl<'a> Runtime<'a> {
                 .systems
                 .first()
                 .map_or_else(|| self.default_eval_system(), |system| system.name.clone());
+            let stores = VerifyStoreLayout::new(verify);
             for (assert_index, assertion) in verify.asserts.iter().enumerate() {
                 let Some(state_expr) = simulation_state_assertion(assertion) else {
                     continue;
                 };
                 let env = EvalEnv {
+                    stores: Some(&stores),
                     current_system: &current_system,
                     current_slot: None,
                     locals: BTreeMap::new(),
@@ -1653,6 +1656,7 @@ impl<'a> Runtime<'a> {
         let default_system = self.default_eval_system();
         for expr in &self.extern_assume_exprs {
             let env = EvalEnv {
+                stores: None,
                 current_system: &default_system,
                 current_slot: None,
                 locals: BTreeMap::new(),
@@ -1867,6 +1871,7 @@ impl<'a> Runtime<'a> {
             locals.insert(name, value);
         }
         let local_env = EvalEnv {
+            stores: None,
             current_system: env.current_system,
             current_slot: Some(slot.clone()),
             locals,
@@ -2272,8 +2277,38 @@ impl<'a> Runtime<'a> {
         env: &EvalEnv<'_>,
         mode: EvalQuantifierMode,
     ) -> Result<WitnessValue, String> {
+        // A qualified binder ranges over its live slots, even when the
+        // verification block names a different system first. Do not evaluate
+        // its predicate on inactive slots or members of another store.
+        let scoped = match (env.stores, domain) {
+            (Some(stores), IRType::Entity { name }) => stores
+                .quantified_body(var, name, body, matches!(mode, EvalQuantifierMode::Forall))
+                .map(|(range, predicate)| (stores, name, range, predicate)),
+            _ => None,
+        };
+        let (candidates, body) = if let Some((stores, name, range, predicate)) = scoped {
+            let slots =
+                self.read_state().entity_slots.get(name).ok_or_else(|| {
+                    format!("store entity `{name}` is outside the simulation scope")
+                })?;
+            let capacity = stores
+                .capacity(name)
+                .ok_or_else(|| format!("missing store capacity for `{name}`"))?;
+            if slots.iter().skip(capacity).any(|slot| slot.active) {
+                return Err(format!(
+                    "active `{name}` slot outside the declared stores in simulation"
+                ));
+            }
+            let active = (range.start..range.end.min(slots.len()))
+                .filter(|&i| slots[i].active)
+                .map(|i| WitnessValue::SlotRef(EntitySlotRef::new(name.clone(), i)))
+                .collect();
+            (active, predicate)
+        } else {
+            (self.candidate_values_for_quantifier(domain, env), body)
+        };
         let mut count = 0usize;
-        for candidate in self.candidate_values_for_quantifier(domain, env) {
+        for candidate in candidates {
             let local_env = env.with_binding(var, candidate);
             let holds = self.eval_bool(body, &local_env)?;
             match mode {
@@ -2495,6 +2530,7 @@ impl<'a> Runtime<'a> {
                     locals.insert(param.name.clone(), self.eval_expr(arg, env)?);
                 }
                 let local_env = EvalEnv {
+                    stores: None,
                     current_system: env.current_system,
                     current_slot: env.current_slot.clone(),
                     locals,
@@ -2596,6 +2632,7 @@ impl<'a> Runtime<'a> {
             locals.insert(param_name.clone(), self.eval_expr(arg, env)?);
         }
         let local_env = EvalEnv {
+            stores: None,
             current_system: if system_predicate {
                 env.current_system
             } else {
@@ -2657,11 +2694,7 @@ impl<'a> Runtime<'a> {
             if let Some(bindings) = pattern_bindings(scrutinee, &arm.pattern) {
                 let mut locals = env.locals.clone();
                 locals.extend(bindings);
-                let local_env = EvalEnv {
-                    current_system: env.current_system,
-                    current_slot: env.current_slot.clone(),
-                    locals: locals.clone(),
-                };
+                let local_env = env.with_locals(locals.clone());
                 if let Some(guard) = &arm.guard {
                     if !self.eval_bool(guard, &local_env)? {
                         continue;
@@ -2683,11 +2716,7 @@ impl<'a> Runtime<'a> {
             if let Some(bindings) = pattern_bindings(scrutinee, &arm.pattern) {
                 let mut locals = env.locals.clone();
                 locals.extend(bindings);
-                let local_env = EvalEnv {
-                    current_system: env.current_system,
-                    current_slot: env.current_slot.clone(),
-                    locals: locals.clone(),
-                };
+                let local_env = env.with_locals(locals.clone());
                 if let Some(guard) = &arm.guard {
                     if !self.eval_bool(guard, &local_env)? {
                         continue;
@@ -2713,6 +2742,7 @@ impl<'a> Runtime<'a> {
         locals: &BTreeMap<String, WitnessValue>,
     ) -> EvalEnv<'b> {
         EvalEnv {
+            stores: None,
             current_system,
             current_slot: current_slot.cloned(),
             locals: locals.clone(),
@@ -2824,6 +2854,7 @@ impl<'a> Runtime<'a> {
 
 #[derive(Clone, Debug)]
 struct EvalEnv<'a> {
+    stores: Option<&'a VerifyStoreLayout>,
     current_system: &'a str,
     current_slot: Option<EntitySlotRef>,
     locals: BTreeMap<String, WitnessValue>,
@@ -2832,6 +2863,7 @@ struct EvalEnv<'a> {
 impl EvalEnv<'_> {
     fn with_locals(&self, locals: BTreeMap<String, WitnessValue>) -> Self {
         Self {
+            stores: self.stores,
             current_system: self.current_system,
             current_slot: self.current_slot.clone(),
             locals,
@@ -3861,6 +3893,7 @@ mod tests {
         let selected = select_systems(&lowered.ir_program, &config).unwrap();
         let runtime = Runtime::new(&lowered.ir_program, config, &selected).unwrap();
         let env = EvalEnv {
+            stores: None,
             current_system: "Guard",
             current_slot: None,
             locals: BTreeMap::new(),
@@ -3888,6 +3921,7 @@ mod tests {
             let selected = select_systems(&lowered.ir_program, &config).unwrap();
             let runtime = Runtime::new(&lowered.ir_program, config, &selected).unwrap();
             let env = EvalEnv {
+                stores: None,
                 current_system: "Guard",
                 current_slot: None,
                 locals: BTreeMap::new(),
@@ -4091,6 +4125,7 @@ system Caller { command step() = { Worker::fail(); } }
             let selected = select_systems(&lowered.ir_program, &config).unwrap();
             let runtime = Runtime::new(&lowered.ir_program, config, &selected).unwrap();
             let env = EvalEnv {
+                stores: None,
                 current_system: "Guard",
                 current_slot: None,
                 locals: BTreeMap::new(),
@@ -4678,6 +4713,44 @@ system Defaults {
         assert!(
             result.steps_executed > 0,
             "expected at least one simulated step"
+        );
+    }
+
+    #[test]
+    fn sampled_store_assertions_visit_only_live_members_of_each_binder() {
+        let lowered = lower_source(
+            "entity Cell { value: int = 0; }
+             system Caller(a: Store<Cell>, b: Store<Cell>) {
+                 n: int = 0;
+                 command next_cell() when n < 2 = { create Cell { value = n; } n' = n + 1; }
+             }
+             verify isolated [depth: 2] {
+                 assume { store left: Cell[0..1]; store right: Cell[0..1]; let c = Caller { a: left, b: right }; }
+                 assert always (n == 2 implies (exists x: Cell in left | one y: Cell in right | y.value == x.value + 1));
+                 assert always lone x: Cell in left | true;
+                 assert always (exists x: Cell in right | true);
+                 assert always all x: Cell in right | 1 / x.value == 1;
+             }",
+        );
+        assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+        let result = simulate_program(
+            &lowered.ir_program,
+            &SimulateConfig {
+                system: Some("Caller".into()),
+                steps: 2,
+                slots_per_entity: 2,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(result.steps_executed, 2);
+        assert_eq!(
+            result
+                .violations
+                .iter()
+                .map(|v| (v.assert_index, v.step))
+                .collect::<Vec<_>>(),
+            [(2, 0), (2, 1)]
         );
     }
 
