@@ -46,7 +46,7 @@ pub(in crate::verify::harness) fn required(
     }
     fn scan(
         body: &[IRAction],
-        compact_receiver: Option<&str>,
+        compact_receiver: Option<(&str, &str)>,
         systems: &[IRSystem],
         entities: &[IREntity],
         seen: &mut HashSet<(String, String)>,
@@ -63,14 +63,21 @@ pub(in crate::verify::harness) fn required(
                     args,
                     ..
                 } => {
-                    Some(target.as_str()) != compact_receiver
+                    let Some((name, entity)) = compact_receiver else {
+                        return true;
+                    };
+                    target != name
                         || args.iter().any(|arg| !compact(arg))
                         || entities
                             .iter()
+                            .filter(|e| e.name == entity)
                             .flat_map(|e| &e.transitions)
                             .filter(|action| action.name == *transition)
                             .any(|action| {
-                                !compact(&action.guard)
+                                // The compact chain has no per-call completion
+                                // obligations. Use the staged receiver snapshots.
+                                action.postcondition.is_some()
+                                    || !compact(&action.guard)
                                     || action.updates.iter().any(|update| !compact(&update.value))
                             })
                 }
@@ -98,7 +105,10 @@ pub(in crate::verify::harness) fn required(
             } if op == "OpAssign" => true,
             // Root framing reads top-level writes only; nested-block system
             // writes need the staged relation (abide-qhln).
-            IRAction::Choose { var, ops, .. } | IRAction::ForAll { var, ops, .. } => {
+            IRAction::Choose {
+                var, entity, ops, ..
+            }
+            | IRAction::ForAll { var, entity, ops } => {
                 // A bound slot can be read by an inner operation without being
                 // written. Keep both bindings in scope and frame the actual
                 // receiver, including when both selections name the same type.
@@ -116,7 +126,7 @@ pub(in crate::verify::harness) fn required(
                         _ => false,
                     })
                     || writes_system_fields(ops)
-                    || scan(ops, Some(var), systems, entities, seen)
+                    || scan(ops, Some((var, entity)), systems, entities, seen)
             }
             IRAction::CrossCall {
                 system, command, ..
@@ -1037,6 +1047,37 @@ impl Execution<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_action_postconditions_require_private_receiver_states() {
+        let ir = crate::verify::tests::lower_source_file(
+            "calls.ab",
+            "entity Cell {
+                value: int = 0;
+                action add() ensures value' == value + 1 = { value' = value + 1; }
+                action noop() = {}
+            }
+            entity Other { value: int = 0; action add() = { value' = value + 1; } }
+            system Caller(cells: Store<Cell>, others: Store<Other>) {
+                command add_once() = { choose c: Cell where true { c.add(); } }
+                command plain() = { choose c: Other where true { c.add(); c.add(); } }
+                command add_first() = { choose c: Cell where true { c.add(); c.noop(); } }
+                command add_last() = { choose c: Cell where true { c.noop(); c.add(); } }
+            }",
+        );
+        let needs_stages = |name| {
+            let step = ir.systems[0]
+                .actions
+                .iter()
+                .find(|a| a.name == name)
+                .unwrap();
+            required(&step.body, &ir.systems, &ir.entities)
+        };
+        assert!(!needs_stages("add_once"));
+        assert!(!needs_stages("plain"));
+        assert!(needs_stages("add_first"));
+        assert!(needs_stages("add_last"));
+    }
 
     #[test]
     fn receiver_frame_reuses_the_unaffected_slots_of_a_compound_store() {

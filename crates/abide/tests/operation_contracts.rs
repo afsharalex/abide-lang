@@ -158,9 +158,7 @@ fn simulation_ensures_delegated_calls_have_distinct_snapshots_and_results() {
     );
 }
 
-#[test]
-fn simulation_ensures_checks_each_selected_entity_call() {
-    let source = "entity Cell {
+const TWO_CALLS: &str = "entity Cell {
         value: int = 0;
         action add(n: int) ensures value' == value + n and value' <= 4 = { value' = value + n; }
     }
@@ -169,6 +167,38 @@ fn simulation_ensures_checks_each_selected_entity_call() {
         command init() when not ready = { create Cell {} ready' = true; }
         command twice() when ready = { choose c: Cell where true { c.add(2); c.add(2); } }
     }";
+
+#[test]
+fn repeated_action_postconditions_use_each_private_completion() {
+    let model = format!("{TWO_CALLS}
+        verify v [depth: 2] {{ assume {{ store cells: Cell[0..1]; let c = Caller {{ cells: cells }}; }}
+            assert always all x: Cell in cells | x.value == 0 or x.value == 4; }}");
+    for solver in ["z3", "cvc5"] {
+        assert_kind(&verify(&model, solver), "v", "checked");
+        // The value 2 must be private, and the second write must really occur.
+        let witness = verify(
+            &model.replace("x.value == 0 or x.value == 4", "x.value <= 2"),
+            solver,
+        );
+        let hit = result(&witness, "v");
+        assert_eq!(hit["kind"], "counterexample", "{witness}");
+        assert_eq!(hit["replay"]["steps"], 2);
+        assert_eq!(hit["replay"]["checked"], true);
+        assert_eq!(hit["replay"]["property_violated"], true);
+
+        // Fail only the first or only the second call. Neither may filter the event.
+        for constraint in ["value' != 2", "value' <= 3"] {
+            let broken = model.replace("value' <= 4", constraint);
+            assert_postcondition_violation(&verify(&broken, solver), "v", "Cell::add");
+            let disabled = broken.replace("where true", "where false");
+            assert_kind(&verify(&disabled, solver), "v", "checked");
+        }
+    }
+}
+
+#[test]
+fn simulation_ensures_checks_each_selected_entity_call() {
+    let source = TWO_CALLS;
     let trace = simulate(source, "Caller", "2").unwrap();
     assert!(trace.contains("value: 0 -> 4"), "{trace}");
     let error = simulate(&source.replace("<= 4", "<= 3"), "Caller", "2").unwrap_err();
@@ -178,8 +208,7 @@ fn simulation_ensures_checks_each_selected_entity_call() {
         "{error}"
     );
 
-    // The bounded encoder supports a single action here. Independently check
-    // the value reached by simulation and the negative contract on both solvers.
+    // Independently check a single action and its negative contract on both solvers.
     let once = source.replace("c.add(2); c.add(2);", "c.add(2);");
     let claim =
         "verify v [depth: 2] { assume { store cells: Cell[0..1]; let c = Caller { cells: cells }; }

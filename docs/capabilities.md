@@ -388,6 +388,9 @@ and [process regressions](../crates/abide/tests/process_execution.rs) cover
 admission versus completion clauses, mixed clauses, nested admission, body
 mutants, the admission/first-step and last-write/completion distinctions, and
 a false postcondition that must not filter reachable transitions.
+When an atomic command calls actions repeatedly on a selected entity,
+bounded verification checks each action against its own admission and
+completion values. Only the final state is visible at the command boundary.
 
 `abide run` checks the same two-state `ensures` expressions for supported
 atomic commands and entity actions. Each delegated call has its own
