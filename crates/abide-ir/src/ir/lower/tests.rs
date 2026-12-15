@@ -170,6 +170,29 @@ fn nullary_call_survives_lowering_next_to_a_bound_value() {
 }
 
 #[test]
+fn activated_scene_receiver_keeps_its_entity_and_map_sorts() {
+    let ast = abide_syntax::parse::parse_string(
+        r#"
+        entity Repo { refs: Map<string, int> = Map("main", 1); }
+        system Git(repos: Store<Repo>) {}
+        scene read {
+          given { store repos: Repo[1]; activate {repo} in repos; let g = Git { repos: repos }; }
+          when {} then { assert repo.refs["main"] == 1; }
+        }
+    "#,
+    )
+    .unwrap();
+    let (typed, errors) = abide_sema::elab::elaborate(&ast);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, errors) = lower_for_verification(&typed);
+    assert!(!errors.has_errors(), "{errors:?}");
+    let assertion = serde_json::to_value(&ir.scenes[0].assertions[0]).unwrap();
+    let field = &assertion["left"]["map"];
+    assert_eq!(field["expr"]["type"]["tag"], "Entity", "{field}");
+    assert_eq!(field["type"]["tag"], "Map", "{field}");
+}
+
+#[test]
 fn scene_system_aliases_survive_lowering() {
     let ast = abide_syntax::parse::parse_string("system S { total: int = 0; } scene read { given { let s = S {}; } when {} then { assert s.total == 0; } }").unwrap();
     let (typed, errors) = abide_sema::elab::elaborate(&ast);

@@ -2657,6 +2657,20 @@ fn resolve_scenes(env: &mut Env, ctx: &mut Ctx) {
                 ctx.resolve_ty(&Ty::Store(store.entity_type.clone())),
             );
         }
+        // Activated names are entity binders too. Resolve their fields before
+        // lowering so a map read keeps both its value and presence checks.
+        for activation in &scene.activations {
+            if let Some(store) = scene
+                .stores
+                .iter()
+                .find(|s| s.name == activation.store_name)
+            {
+                let ty = ctx.resolve_ty(&Ty::Entity(store.entity_type.clone()));
+                for name in &activation.instances {
+                    scene_bound.insert(name.clone(), ty.clone());
+                }
+            }
+        }
         for given in &mut scene.givens {
             let resolved_ty = ctx.resolve_ty(&Ty::Named(given.entity_type.clone()));
             scene_bound.insert(given.var.clone(), resolved_ty);

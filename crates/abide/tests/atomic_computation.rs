@@ -1166,6 +1166,41 @@ fn quantified_record_removal_preserves_each_surviving_job() {
 }
 
 #[test]
+fn git_deletion_observes_the_activated_repos_map() {
+    let source = r#"
+        entity Repo {
+          refs: Map<string, int> = Map("master", 42, "feature", 42);
+          action drop_ref(name: string) when refs[name] == refs["master"] = {
+            refs' = refs[name := 0];
+          }
+        }
+        system Git(repos: Store<Repo>) {
+          command branch_delete(r: Repo) = { r.drop_ref("feature"); }
+        }
+        scene deleted {
+          given { store repos: Repo[1]; activate {repo} in repos; let git = Git { repos: repos }; }
+          when { git.branch_delete(repo); }
+          then { assert repo.refs["master"] == 42; assert repo.refs["feature"] == 0; }
+        }
+    "#;
+    for solver in ["z3", "cvc5"] {
+        assert_kind(&verify(source, solver), "deleted", "scene_pass");
+        let wrong = source.replace("== 0", "!= 0");
+        assert_kind(&verify(&wrong, solver), "deleted", "scene_fail");
+        let absent = source.replace(r#"repo.refs["feature"]"#, r#"repo.refs["missing"]"#);
+        let report = verify(&absent, solver);
+        assert_kind(&report, "deleted", "verification_error");
+        assert!(
+            report["results"][0]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("map key"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn recursive_branch_deletion_guard_follows_exactly_the_requested_links() {
     let source = include_str!("fixtures/recursive_guard.ab");
     for solver in ["z3", "cvc5"] {
