@@ -358,14 +358,8 @@ pub(crate) fn check_verify_block(
             );
         }
     }
-    let aliases = scoped
-        .systems
-        .iter()
-        .filter_map(|s| s.instance.as_ref().map(|a| (a.clone(), s.name.clone())))
-        .collect();
-    for assertion in &mut scoped.asserts {
-        rewrite_alias_fields(assertion, &aliases);
-    }
+    // Verify reads are resolved under their original binders. Rewriting
+    // matching names here would also capture shadowing locals.
     if layout.is_empty() {
         return check_scoped_verify(ir, vctx, defs, &scoped, config);
     }

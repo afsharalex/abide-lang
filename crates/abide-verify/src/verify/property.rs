@@ -563,6 +563,10 @@ impl PropertyCtx {
     pub(super) fn with_system_fields(mut self, systems: &[IRSystem]) -> Self {
         for sys in systems {
             for field in &sys.fields {
+                self.system_fields.insert(
+                    abide_core::operation::qualified_system_field_name(&sys.name, &field.name),
+                    sys.name.clone(),
+                );
                 if let Some(existing) = self.system_fields.get(&field.name) {
                     if existing != &sys.name {
                         // Ambiguous: same field name in multiple systems
@@ -3248,7 +3252,8 @@ fn encode_prop_var_value(enc: PropertyEncodingCtx<'_>, name: &str) -> Result<Smt
                 "ambiguous system field `{name}`: exists in multiple in-scope systems"
             ));
         }
-        if let Some(val) = enc.pool.system_field_at(sys_name, name, enc.step) {
+        let field = name.rsplit_once("::").map_or(name, |(_, field)| field);
+        if let Some(val) = enc.pool.system_field_at(sys_name, field, enc.step) {
             return Ok(val.clone());
         }
     }
@@ -5140,6 +5145,15 @@ mod tests {
         assert_eq!(ctx.bindings.get("g"), Some(&("Order".to_owned(), 4)));
         assert!(matches!(ctx.locals.get("n"), Some(SmtValue::Int(_))));
         assert_eq!(ctx.store_ranges["orders"].start_slot, 2);
+        for owner in ["UI", "Other"] {
+            assert_eq!(
+                ctx.system_fields
+                    .get(&format!("{owner}::screen"))
+                    .map(String::as_str),
+                Some(owner)
+            );
+        }
+        assert!(!ctx.system_fields.contains_key("Other::ui.screen"));
         assert_eq!(
             ctx.system_fields.get("screen").map(String::as_str),
             Some("")

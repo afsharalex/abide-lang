@@ -4,9 +4,7 @@
 use super::*;
 use crate::ir::types::{IRScene, IRVerify};
 
-pub(super) fn replica_owner(system: &str, instance: &str) -> String {
-    format!("{system}[{instance}]")
-}
+pub(super) use abide_core::operation::replica_owner;
 
 #[derive(Default)]
 pub struct ProcessInstances {

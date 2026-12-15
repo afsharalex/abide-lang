@@ -380,9 +380,7 @@ fn unique_callee_store_ranges(
         .collect()
 }
 
-pub(super) fn qualified_system_field_name(system: &str, field: &str) -> String {
-    format!("{system}::{field}")
-}
+pub(super) use abide_core::operation::qualified_system_field_name;
 
 fn resolve_system_field_index(
     name: &str,

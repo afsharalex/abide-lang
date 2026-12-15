@@ -433,6 +433,12 @@ private group, so a legal `A → B → C` computation does not require a direct
 refinement predicates are reached obligations at initialization and mutation;
 a later disabled guard cannot hide a violation.
 
+In a verification block with `let k = Bank {};`, `k.a` reads the stored field
+of that receiver. For example, `assert always k.a + k.b == 100;` observes each
+intermediate process state and the boundary of each atomic operation. A process
+invariant uses the fields of its own receiver even if another system has fields
+with the same names.
+
 Scenes can contain system state without entity stores. Final assertions resolve
 explicit scene aliases such as `s.total`; bare system field names are accepted
 only when unambiguous among the in-scope systems. Scene frames preserve untouched

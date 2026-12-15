@@ -49,6 +49,60 @@ const INTERLEAVED: &str = "    command transfer() when a >= 10 {
         b' = b + 10;
     }\n";
 
+#[test]
+fn verify_alias_retains_the_declared_receiver_through_replay() {
+    for solver in ["z3", "cvc5"] {
+        let original = "module Q;
+            system S() { x: int = 0; command inc() = { x' = 1; } }
+            verify v [depth: 3] { assume { let s = S {}; } assert always s.x <= 1; }";
+        let report = verify(original, solver);
+        assert_eq!(result(&report, "v")["kind"], "checked", "{report}");
+        let both = "system S { x: int = 0; command inc() = { x' = 1; } }
+            system Other { x: int = 7; command stay() = { x' = x; } }
+            verify safe [depth: 3] { assume { let s = S {}; let o = Other {}; stutter; }
+                assert always (s.x <= 1 and o.x == 7); }
+            verify broken [depth: 3] { assume { let o = Other {}; let s = S {}; stutter; }
+                assert always s.x == 0; }";
+        let report = verify(both, solver);
+        assert_eq!(result(&report, "safe")["kind"], "checked", "{report}");
+        let bad = result(&report, "broken");
+        assert_eq!(bad["kind"], "counterexample", "{report}");
+        assert_eq!(bad["replay"]["checked"], true, "{report}");
+        assert_eq!(bad["replay"]["property_violated"], true);
+        assert_eq!(bad["replay"]["steps"], 1);
+    }
+}
+
+#[test]
+fn verify_alias_observes_atomic_and_intermediate_balances() {
+    for solver in ["z3", "cvc5"] {
+        for definition in [INTERLEAVED, DECLARATIVE] {
+            let input = source(definition)
+                .replace(
+                    "a + b == 100",
+                    "(if k.a == 100 { k.b == 0 } else { k.a + k.b == 100 })",
+                )
+                .replace("a + b <= 100", "k.a + k.b <= 100");
+            let report = verify(&input, solver);
+            let claim = result(&report, "conserved");
+            if definition == INTERLEAVED {
+                assert_eq!(claim["kind"], "counterexample", "{report}");
+                assert_eq!(balances(behavior(claim)), vec![(100, 0), (100, 0), (90, 0)]);
+                assert_eq!(claim["replay"]["checked"], true);
+                assert_eq!(claim["replay"]["property_violated"], true);
+            } else {
+                assert_eq!(claim["kind"], "checked", "{report}");
+            }
+            assert_eq!(
+                result(&report, "bounded_total")["kind"],
+                "checked",
+                "{report}"
+            );
+            assert_eq!(result(&report, "moved")["kind"], "scene_pass", "{report}");
+        }
+    }
+}
+
 fn source(definition: &str) -> String {
     format!("{STATE}{definition}}}\n{CLAIMS}")
 }

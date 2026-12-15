@@ -36,6 +36,8 @@ use validate::{
 /// Namespace snapshot for expression resolution, cloned once from Env.
 pub(super) struct Ctx {
     observation_instances: HashMap<String, String>,
+    // Verify reads name state cells. Scenes keep their own alias/given scope.
+    verify_owners: HashMap<String, String>,
     unresolved_scope: Option<String>,
     types: HashMap<String, Ty>,
     functions: HashMap<String, Ty>,
@@ -110,6 +112,28 @@ impl Ctx {
             .collect();
     }
 
+    fn set_verify_instances(&mut self, instances: &[ELetBinding]) {
+        self.set_observation_instances(instances);
+        let mut seen = HashSet::new();
+        let repeated: HashSet<_> = self
+            .observation_instances
+            .values()
+            .filter(|ty| !seen.insert(*ty))
+            .collect();
+        self.verify_owners = self
+            .observation_instances
+            .iter()
+            .map(|(alias, ty)| {
+                let owner = if repeated.contains(ty) {
+                    abide_core::operation::replica_owner(ty, alias)
+                } else {
+                    ty.clone()
+                };
+                (alias.clone(), owner)
+            })
+            .collect();
+    }
+
     fn from_env(env: &Env) -> Self {
         let entity_canonical: HashMap<String, String> = env
             .entities
@@ -134,6 +158,7 @@ impl Ctx {
             system_state: HashMap::new(),
             command_returns: HashMap::new(),
             observation_instances: HashMap::new(),
+            verify_owners: HashMap::new(),
             unresolved_scope: None,
             types: env
                 .types
@@ -2602,13 +2627,14 @@ fn resolve_verifies(env: &mut Env, ctx: &mut Ctx) {
                 ctx.resolve_ty(&Ty::Store(store.entity_type.clone())),
             )
         }));
-        ctx.set_observation_instances(&verify.let_bindings);
+        ctx.set_verify_instances(&verify.let_bindings);
         verify.asserts = verify
             .asserts
             .iter()
             .map(|e| resolve_expr(ctx, &bound, e))
             .collect();
         ctx.observation_instances.clear();
+        ctx.verify_owners.clear();
         verify.initial_constraints = verify
             .initial_constraints
             .iter()
@@ -3067,6 +3093,45 @@ mod tests {
         );
         assert!(matches!(function.ty(), Ty::Fn(..)), "{function:?}");
         assert!(ctx.missing_calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn verify_alias_binds_typed_fields_without_capturing_a_local() {
+        let env = elaborate_src(
+            "system Bank { x: real = 0.0; }
+             verify v { assume { let k = Bank {}; } assert k.x == 0.0; }
+             verify both { assume { let l = Bank {}; let r = Bank {}; } assert l.x == r.x; }",
+        );
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        let EExpr::BinOp(_, _, left, _, _) = &env.verifies[0].asserts[0] else {
+            panic!()
+        };
+        assert!(
+            matches!(left.as_ref(), EExpr::Var(Ty::Builtin(BuiltinTy::Real), key, _) if key == "Bank::x"),
+            "{left:?}"
+        );
+        let EExpr::BinOp(_, _, left, right, _) = &env.verifies[1].asserts[0] else {
+            panic!()
+        };
+        for (value, expected) in [(left, "Bank[l]::x"), (right, "Bank[r]::x")] {
+            assert!(
+                matches!(value.as_ref(), EExpr::Var(_,key,_) if key == expected),
+                "{value:?}"
+            );
+        }
+        let mut ctx = Ctx::from_env(&env);
+        ctx.set_verify_instances(&env.verifies[0].let_bindings);
+        let local = HashMap::from([("k".to_owned(), Ty::Builtin(BuiltinTy::Int))]);
+        let read = EExpr::Field(
+            Ty::Error,
+            Box::new(EExpr::Var(Ty::Error, "k".to_owned(), None)),
+            "x".to_owned(),
+            None,
+        );
+        assert!(matches!(
+            resolve_expr(&ctx, &local, &read),
+            EExpr::Field(..)
+        ));
     }
 
     #[test]

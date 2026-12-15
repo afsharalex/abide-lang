@@ -565,19 +565,29 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
             }
         }
         EExpr::Field(_ty, e, f, sp) => {
-            let resolved_base = resolve_expr(ctx, bound, e);
-            let instance_owner = match e.as_ref() {
-                EExpr::Var(_, name, _) if !bound.contains_key(name) => {
-                    ctx.observation_instances.get(name)
-                }
+            // Resolve under lexical binders, including inside nested expressions.
+            let instance = match e.as_ref() {
+                EExpr::Var(_, name, _) if !bound.contains_key(name) => ctx
+                    .observation_instances
+                    .get(name)
+                    .map(|owner| (name, owner)),
                 _ => None,
             };
-            let resolved_ty = if let Some(owner) = instance_owner {
-                ctx.system_state
+            let resolved_base = resolve_expr(ctx, bound, e);
+            let resolved_ty = if let Some((alias, owner)) = instance {
+                let ty = ctx
+                    .system_state
                     .get(owner)
                     .and_then(|fields| fields.get(f))
                     .cloned()
-                    .unwrap_or(Ty::Error)
+                    .unwrap_or(Ty::Error);
+                if let Some(receiver) = ctx.verify_owners.get(alias) {
+                    if !matches!(ty, Ty::Error) {
+                        let key = abide_core::operation::qualified_system_field_name(receiver, f);
+                        return EExpr::Var(ty, key, *sp);
+                    }
+                }
+                ty
             } else {
                 infer_field_type(ctx, &resolved_base, f)
             };

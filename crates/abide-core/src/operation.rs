@@ -1,6 +1,16 @@
 //! Operation categories shared by syntax, checked interfaces and IR.
 use serde::{Deserialize, Serialize};
 
+/// State keys shared by property resolution, symbolic checks and execution.
+pub fn qualified_system_field_name(system: &str, field: &str) -> String {
+    format!("{system}::{field}")
+}
+
+/// Only repeated nominal systems have a private receiver per binding.
+pub fn replica_owner(system: &str, instance: &str) -> String {
+    format!("{system}[{instance}]")
+}
+
 /// An atomic relation or a resumable process, never inferred from punctuation
 /// inside the body. Pure functions and queries do not have this category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
