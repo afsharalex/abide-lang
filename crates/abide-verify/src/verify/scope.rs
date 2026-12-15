@@ -544,6 +544,36 @@ pub(super) fn collect_in_scope_invariants(
     wrapped
 }
 
+/// The process machine shares a state vector across receivers. Resolve free
+/// field reads before merging each owner's obligations into that scope.
+pub(super) fn collect_process_invariants(
+    defs: &defenv::DefEnv,
+    entities: &[IREntity],
+    systems: &[IRSystem],
+) -> Vec<IRExpr> {
+    let mut claims = collect_in_scope_invariants(defs, entities, &[]);
+    for system in systems {
+        for mut claim in collect_in_scope_invariants(defs, &[], std::slice::from_ref(system)) {
+            let free = defenv::free_vars(&claim);
+            for field in &system.fields {
+                if free.contains(&field.name) {
+                    let read = IRExpr::Var {
+                        name: super::explicit::qualified_system_field_name(
+                            &system.name,
+                            &field.name,
+                        ),
+                        ty: unrefined_field_type(&field.ty).clone(),
+                        span: None,
+                    };
+                    claim = defenv::substitute_var(claim, &field.name, &read);
+                }
+            }
+            claims.push(claim);
+        }
+    }
+    claims
+}
+
 fn unrefined_field_type(ty: &IRType) -> &IRType {
     match ty {
         IRType::Refinement { base, .. } => unrefined_field_type(base),
@@ -1363,6 +1393,40 @@ mod tests {
         assert_eq!(ranges["archived"].start_slot, 2);
         assert_eq!(ranges["archived"].min_active, 0);
         assert_eq!(ranges["archived"].slot_count, 3);
+    }
+
+    #[test]
+    fn process_invariant_qualification_preserves_local_binders() {
+        let ir = crate::verify::tests::lower_source_file(
+            "owners.ab",
+            "system Left { n: int = 0; command idle() when false = { n' = 0; } }
+             system Right { n: int = 0; invariant local { n == 0 and (all n: int | n == n) }
+                command change() = { n' = 1; } }
+             verify v [depth: 4] { assume { let l = Left {}; let r = Right {}; stutter; }
+                 assert always true; }",
+        );
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let merged = crate::verify::with_scope_invariants(
+            &ir,
+            &defs,
+            &ir.verifies[0],
+            collect_process_invariants,
+        );
+        assert_eq!(merged.asserts.len(), 2);
+        let IRExpr::Always { body, .. } = &merged.asserts[1] else {
+            panic!()
+        };
+        let IRExpr::BinOp { left, right, .. } = body.as_ref() else {
+            panic!()
+        };
+        assert_eq!(
+            defenv::free_vars(left),
+            HashSet::from(["Right::n".to_owned()])
+        );
+        assert!(
+            defenv::free_vars(right).is_empty(),
+            "the local n was captured"
+        );
     }
 
     #[test]

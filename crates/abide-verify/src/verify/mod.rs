@@ -4042,6 +4042,7 @@ pub(crate) fn with_scope_invariants<'a>(
     ir: &IRProgram,
     defs: &defenv::DefEnv,
     verify_block: &'a IRVerify,
+    collect: impl FnOnce(&defenv::DefEnv, &[crate::ir::types::IREntity], &[IRSystem]) -> Vec<IRExpr>,
 ) -> std::borrow::Cow<'a, IRVerify> {
     let (scope, system_names, _bound, _store_ranges) = compute_verify_scope(ir, verify_block);
     let (relevant_entities, _) = select_verify_relevant(ir, &scope, &system_names);
@@ -4056,7 +4057,7 @@ pub(crate) fn with_scope_invariants<'a>(
         .filter(|s| target_system_names.contains(s.name.as_str()))
         .cloned()
         .collect();
-    let invariant_asserts = collect_in_scope_invariants(defs, &relevant_entities, &target_systems);
+    let invariant_asserts = collect(defs, &relevant_entities, &target_systems);
     if invariant_asserts.is_empty() {
         return std::borrow::Cow::Borrowed(verify_block);
     }
@@ -4083,7 +4084,8 @@ fn check_verify_block_tiered(
     // compute_verify_scope independently and thread store_ranges to
     // PropertyCtx when applicable.
     let (relevant_entities, relevant_systems) = select_verify_relevant(ir, &scope, &system_names);
-    let with_invariants = with_scope_invariants(ir, defs, verify_block);
+    let with_invariants =
+        with_scope_invariants(ir, defs, verify_block, collect_in_scope_invariants);
     let effective_block: &IRVerify = &with_invariants;
 
     let mut domain_config;

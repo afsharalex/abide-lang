@@ -380,7 +380,7 @@ fn unique_callee_store_ranges(
         .collect()
 }
 
-fn qualified_system_field_name(system: &str, field: &str) -> String {
+pub(super) fn qualified_system_field_name(system: &str, field: &str) -> String {
     format!("{system}::{field}")
 }
 

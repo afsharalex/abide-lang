@@ -411,7 +411,12 @@ fn check_scoped_verify(
 ) -> VerificationResult {
     // The declared invariants in scope are obligations of every claim,
     // checked as safety properties alongside it, also for a return claim.
-    let with_invariants = crate::verify::with_scope_invariants(ir, defs, block);
+    let with_invariants = crate::verify::with_scope_invariants(
+        ir,
+        defs,
+        block,
+        crate::verify::collect_process_invariants,
+    );
     let block: &IRVerify = &with_invariants;
     let name = block.name.as_str();
     let unsupported = |reason: String| capability(name, reason, block.span, block.file.clone());

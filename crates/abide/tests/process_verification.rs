@@ -2695,6 +2695,39 @@ fn implicit_invariants_are_checked_on_every_route_and_claim() {
     }
 }
 
+#[test]
+fn process_invariants_keep_their_owner_when_fields_collide() {
+    for solver in ["z3", "cvc5"] {
+        for other in ["unrelated", "n"] {
+            for broken in [false, true] {
+                let invariant = "invariant zero { n == 0 }";
+                let (left, right, l_inv, r_inv) = if broken {
+                    (other, "n", "", invariant)
+                } else {
+                    ("n", other, invariant, "")
+                };
+                let source = format!("
+                    system Left {{ {left}: int = 0; {l_inv} command idle() when false {{ {left}' = 0; }} }}
+                    system Right {{ {right}: int = 0; {r_inv}
+                        command change() when {right} == 0 = {{ {right}' = 1; }} }}
+                    verify safe [depth: 4] {{ assume {{ let l = Left {{}}; let r = Right {{}}; stutter; }}
+                        assert returns Right::change; }}");
+                let report = verify_exhaustive(&source, solver);
+                let claim = result(&report, "safe");
+                if broken {
+                    assert_eq!(claim["kind"], "counterexample", "{report}");
+                    assert!(claim["pending_invocation"].is_null());
+                    assert_eq!(claim["replay"]["checked"], true);
+                    assert_eq!(claim["replay"]["property_violated"], true);
+                    assert_eq!(claim["replay"]["steps"], 1);
+                } else {
+                    assert_eq!(claim["kind"], "proved", "{report}");
+                }
+            }
+        }
+    }
+}
+
 /// An entity's invariant travels with the entity into the claims of the
 /// system that creates it, on both routes.
 #[test]
