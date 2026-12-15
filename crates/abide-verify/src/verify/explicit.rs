@@ -9291,6 +9291,31 @@ fn eval_static_finite_expr_with_locals(
     expected_ty: Option<&IRType>,
 ) -> Result<ExplicitValue, String> {
     match expr {
+        IRExpr::MapUpdate {
+            map,
+            key,
+            value,
+            ty:
+                ty @ IRType::Map {
+                    key: key_ty,
+                    value: value_ty,
+                },
+            ..
+        } => {
+            // Evaluate every write in source order, including overwritten
+            // entries. Match the runtime map update's concrete key semantics.
+            let ExplicitValue::Map(mut entries) =
+                eval_static_finite_expr_with_locals(map, value_locals, Some(ty))?
+            else {
+                return Err("expected map for update".into());
+            };
+            let key = eval_static_finite_expr_with_locals(key, value_locals, Some(key_ty))?
+                .concrete_member()?;
+            let value = eval_static_finite_expr_with_locals(value, value_locals, Some(value_ty))?
+                .concrete_member()?;
+            entries.insert(key, value);
+            Ok(ExplicitValue::Map(entries))
+        }
         IRExpr::MapLit { entries, .. } => entries
             .iter()
             .map(|(k, v)| {
@@ -14025,6 +14050,44 @@ system Pair {
             .unwrap(),
             ExplicitValue::Bool(true)
         );
+    }
+
+    #[test]
+    fn static_map_updates_keep_other_keys_and_last_write() {
+        let ty = IRType::Map {
+            key: Box::new(IRType::Int),
+            value: Box::new(IRType::Int),
+        };
+        let base = IRExpr::MapLit {
+            entries: vec![(int_lit(4), int_lit(3))],
+            ty: ty.clone(),
+            span: None,
+        };
+        let write = |map, key, value| IRExpr::MapUpdate {
+            map: Box::new(map),
+            key: Box::new(int_lit(key)),
+            value: Box::new(value),
+            ty: ty.clone(),
+            span: None,
+        };
+        let updated = write(write(base.clone(), 3, int_lit(99)), 3, int_lit(2));
+        assert_eq!(
+            eval_static_finite_expr(&updated).unwrap(),
+            ExplicitValue::Map(BTreeMap::from([
+                (ExplicitValue::Int(4), ExplicitValue::Int(3)),
+                (ExplicitValue::Int(3), ExplicitValue::Int(2))
+            ]))
+        );
+        // A subsequent overwrite must not erase a failing earlier expression.
+        let invalid = IRExpr::Var {
+            name: "missing".into(),
+            ty: IRType::Int,
+            span: None,
+        };
+        let hidden = write(write(base, 3, invalid), 3, int_lit(2));
+        assert!(eval_static_finite_expr(&hidden)
+            .unwrap_err()
+            .contains("missing"));
     }
 
     #[test]
