@@ -676,11 +676,13 @@ assertions, admissions and parameter mutation. It does not add system steps.
 The [atomic computation controls](../crates/abide/tests/atomic_computation.rs)
 exercise collection loops and false-result/false-contract controls on both
 solvers. The original general scheduler selector, with record/set inputs and
-quantified priority/FIFO contracts, currently proves and composes on Z3.
+quantified priority/FIFO contracts, proves and composes on Z3 and CVC5.
 Changing the expected winner of a tie from index 0 to index 1 yields a
-one-step counterexample that replays through the original selection loop. Its
-general contract alone exceeds the tested CVC5 deadline; no CVC5 proof is claimed
-for that example. The same original scan is also tested directly inside an
+one-step counterexample that replays through the original selection loop.
+Both solvers also prove the length and element-by-element ordering of
+[recursive removal](../crates/abide/tests/fixtures/record_removal.ab)
+for arbitrary input lengths and valid indices. Other quantified contracts
+can still time out. The same original scan is also tested directly inside an
 atomic entity action. Independent replay executes actual bodies and checks call
 domains, loop invariants and decreases; it never treats a postcondition as an
 execution. Replay may still report unsupported when exact computation cannot

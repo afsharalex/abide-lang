@@ -738,28 +738,26 @@ fn direct_atomic_scheduler_reuses_the_original_scan() {
 #[test]
 fn same_general_scheduler_selector_defines_atomic_transition_and_scene() {
     let source = include_str!("fixtures/atomic_selection.ab");
-    // This original quantified record/set selector currently proves on Z3.
-    // CVC5 times out on the original contract alone, including on the frozen
-    // pre-migration compiler; that proof-cost limitation is tracked separately.
-    // The shared finite-computation bridge is exercised on both solvers below.
-    let report = verify(source, "z3");
-    assert_kind(&report, "select", "fn_contract_proved");
-    assert_kind(&report, "scheduler_choice", "checked");
-    assert_kind(&report, "selected", "scene_pass");
-    let wrong = source.replace("d.chosen == 0", "d.chosen == 1");
-    let report = verify(&wrong, "z3");
-    assert_kind(&report, "select", "fn_contract_proved");
-    assert_kind(&report, "scheduler_choice", "counterexample");
-    assert_kind(&report, "selected", "scene_fail");
-    let replay = &report["results"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["name"] == "scheduler_choice")
-        .unwrap()["replay"];
-    assert_eq!(replay["checked"], true, "{replay}");
-    assert_eq!(replay["property_violated"], true);
-    assert_eq!(replay["steps"], 1);
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        assert_kind(&report, "select", "fn_contract_proved");
+        assert_kind(&report, "scheduler_choice", "checked");
+        assert_kind(&report, "selected", "scene_pass");
+        let wrong = source.replace("d.chosen == 0", "d.chosen == 1");
+        let report = verify(&wrong, solver);
+        assert_kind(&report, "select", "fn_contract_proved");
+        assert_kind(&report, "scheduler_choice", "counterexample");
+        assert_kind(&report, "selected", "scene_fail");
+        let replay = &report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == "scheduler_choice")
+            .unwrap()["replay"];
+        assert_eq!(replay["checked"], true, "{replay}");
+        assert_eq!(replay["property_violated"], true);
+        assert_eq!(replay["steps"], 1);
+    }
 }
 
 #[test]
@@ -1146,5 +1144,23 @@ fn atomic_match_scope_false_claim_has_replayed_finite_counterexample() {
             .unwrap();
         assert_eq!(result["replay"]["checked"], true, "{report}");
         assert_eq!(result["replay"]["property_violated"], true, "{report}");
+    }
+}
+
+#[test]
+fn quantified_record_removal_preserves_each_surviving_job() {
+    let source = include_str!("fixtures/record_removal.ab");
+    // A wrong frame only at index 2 refutes any scheme checking just the
+    // first two elements. Use integer elements for concrete model extraction.
+    let wrong = source
+        .split_once('\n')
+        .unwrap()
+        .1
+        .replace("JobValue", "int")
+        .replace("j >= 0", "j == 2")
+        .replace("q[j+1]", "q[j]");
+    for solver in ["z3", "cvc5"] {
+        assert_kind(&verify(source, solver), "remove_at", "fn_contract_proved");
+        assert_kind(&verify(&wrong, solver), "remove_at", "fn_contract_failed");
     }
 }

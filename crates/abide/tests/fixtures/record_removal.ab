@@ -1,0 +1,12 @@
+struct JobValue { id: int, priority: int, affinity: Set<int>, deps: Set<int> }
+
+fn remove_at(q: Seq<JobValue>, index: int): Seq<JobValue>
+  requires index >= 0 and index < #q
+  ensures #result == #q - 1
+  ensures all j: int | j >= 0 and j < #result implies
+    result[j] == (if j < index { q[j] } else { q[j+1] })
+  decreases #q
+{
+  if index == 0 { Seq::tail(q) }
+  else { Seq::concat(Seq(q[0]), remove_at(Seq::tail(q), index - 1)) }
+}

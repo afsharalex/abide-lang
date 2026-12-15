@@ -29,7 +29,7 @@ static LOOP_VAR_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomi
 // encodes the function's ensures clauses (with actual args + result var
 // substituted) and pushes them here. The caller asserts them on the main solver.
 thread_local! {
-    static RECURSIVE_CALL_CONSTRAINTS: RefCell<Vec<Bool>> =
+    static RECURSIVE_CALL_CONSTRAINTS: RefCell<Vec<RecursiveFact>> =
         const { RefCell::new(Vec::new()) };
     static FN_SOLVER_TIMEOUT_MS: Cell<u64> = const { Cell::new(0) };
     static FN_TYPE_DOMAINS: RefCell<Vec<Bool>> = const { RefCell::new(Vec::new()) };
@@ -63,11 +63,20 @@ pub(super) fn check_with_fn_domains(solver: &AbideSolver) -> SatResult {
     solver.check()
 }
 
-pub(super) fn push_recursive_call_constraint(c: Bool) {
-    RECURSIVE_CALL_CONSTRAINTS.with(|v| v.borrow_mut().push(c));
+#[derive(Clone)]
+struct RecursiveFact {
+    formula: Bool,
+    frame: Option<IndexFrame>,
 }
 
-pub(super) fn take_recursive_call_constraints() -> Vec<Bool> {
+#[derive(Clone)]
+struct IndexFrame {
+    reached: Bool,
+    env: HashMap<String, SmtValue>,
+    clause: IRExpr,
+}
+
+fn take_recursive_call_constraints() -> Vec<RecursiveFact> {
     RECURSIVE_CALL_CONSTRAINTS.with(|v| std::mem::take(&mut *v.borrow_mut()))
 }
 
@@ -221,7 +230,7 @@ impl Drop for FunctionProofFacts {
 // supplies the facts needed by the enclosing contract, without unrelated VCs.
 struct LoopProofFacts {
     lambdas: Vec<ProofFact>,
-    recursive: Vec<Bool>,
+    recursive: Vec<RecursiveFact>,
 }
 
 impl LoopProofFacts {
@@ -912,6 +921,55 @@ fn prove_by_constructor(
     true
 }
 
+// For a universal postcondition, a fresh, unrestricted index is an arbitrary
+// witness for its negation. A recursive call may provide the corresponding
+// fact at that index or one earlier (a tail). These are consequences of the
+// original guarded hypothesis, never bounds on the sequence or its indices.
+fn index_instance(
+    clause: &IRExpr,
+    env: &HashMap<String, SmtValue>,
+    index: &smt::Int,
+    vctx: &VerifyContext,
+    defs: &defenv::DefEnv,
+) -> Option<Bool> {
+    let IRExpr::Forall {
+        var,
+        domain: crate::ir::types::IRType::Int,
+        body,
+        ..
+    } = clause
+    else {
+        return None;
+    };
+    // Re-encode only local data expressions. In particular, don't unfold a
+    // helper or introduce new proof facts while attempting this shortcut.
+    fn local_term(expr: &IRExpr, var: &str, env: &HashMap<String, SmtValue>) -> bool {
+        match expr {
+            IRExpr::Lit { .. } => true,
+            IRExpr::Var { name, .. } => name == var || env.contains_key(name),
+            IRExpr::BinOp { .. }
+            | IRExpr::IfElse { .. }
+            | IRExpr::Card { .. }
+            | IRExpr::Index { .. }
+            | IRExpr::UnOp { .. } => {
+                let mut local = true;
+                expr.for_each_child(&mut |child| local &= local_term(child, var, env));
+                local
+            }
+            _ => false,
+        }
+    }
+    if !local_term(body, var, env) {
+        return None;
+    }
+    let mut scope = env.clone();
+    scope.insert(var.clone(), SmtValue::Int(index.clone()));
+    encode_pure_expr(body, &scope, vctx, defs)
+        .ok()?
+        .to_bool()
+        .ok()
+}
+
 fn verify_contract_attempt(
     func: &IRFunction,
     params: &[(String, crate::ir::types::IRType)],
@@ -1034,7 +1092,8 @@ fn verify_contract_attempt(
     // Assert ensures constraints from recursive self-calls (modular reasoning).
     // These assume the function's postcondition holds for recursive calls,
     // which is sound because proves the postcondition by induction.
-    let recursive_constraints = take_recursive_call_constraints();
+    let recursive_facts = take_recursive_call_constraints();
+    let recursive_constraints: Vec<_> = recursive_facts.iter().map(|f| f.formula.clone()).collect();
     for c in &recursive_constraints {
         solver.assert(c);
     }
@@ -1147,6 +1206,46 @@ fn verify_contract_attempt(
             {
                 return Ok(());
             }
+        }
+    }
+
+    // All original obligations have already been encoded and checked for
+    // definedness. Omitted hypotheses weaken this attempt. Only UNSAT can
+    // discharge it, otherwise keep the original quantified query and model.
+    if structural && recursive_facts.iter().any(|f| f.frame.is_some()) {
+        let _local = LoopProofFacts::enter();
+        let proof = new_timed_solver();
+        let timeout = FN_SOLVER_TIMEOUT_MS.with(Cell::get);
+        proof.set_timeout(if timeout == 0 { 200 } else { timeout.min(200) });
+        let index = smt::dynamic_as_int(&smt::dynamic_fresh("frame_index", &smt::sort_int()))
+            .ok_or_else(|| FnContractError::EncodingError("invalid frame index".to_owned()))?;
+        for fact in entry_assumptions.iter().chain(&solver_constraints) {
+            proof.assert(fact);
+        }
+        for fact in &recursive_facts {
+            if let Some(frame) = &fact.frame {
+                for j in [&index, &smt::int_sub(&[&index, &smt::int_lit(1)])] {
+                    if let Some(term) = index_instance(&frame.clause, &frame.env, j, vctx, defs) {
+                        proof.assert(smt::bool_implies(&frame.reached, &term));
+                    }
+                }
+            } else {
+                proof.assert(&fact.formula);
+            }
+        }
+        let goals: Vec<_> = func
+            .ensures
+            .iter()
+            .zip(&ensures_bools)
+            .map(|(clause, original)| {
+                index_instance(clause, &env, &index, vctx, defs).unwrap_or_else(|| original.clone())
+            })
+            .collect();
+        proof.assert(smt::bool_not(&smt::bool_and(
+            &goals.iter().collect::<Vec<_>>(),
+        )));
+        if proof.check() == SatResult::Unsat {
+            return Ok(());
         }
     }
 
@@ -2206,6 +2305,19 @@ fn verify_loop_preservation(
         vc_solver.assert(c);
     }
 
+    // Name updated indices once, outside all invariant quantifiers. Substituting
+    // a branch condition into each read can duplicate nested quantifiers.
+    for name in modified {
+        if let Some(SmtValue::Int(value)) = post_env.get_mut(name) {
+            let fresh = smt::dynamic_fresh("loop_post", &smt::sort_int());
+            let index = smt::dynamic_as_int(&fresh).ok_or_else(|| {
+                FnContractError::EncodingError("invalid loop post-state integer".to_owned())
+            })?;
+            vc_solver.assert(smt::int_eq(&index, value));
+            *value = index;
+        }
+    }
+
     // Assert ¬invariant[post] — looking for counterexample to preservation
     let mut post_inv_bools = Vec::new();
     for inv in invariants {
@@ -2496,9 +2608,9 @@ fn execute_loop_body(
 
             // Merge: for each variable that changed in either branch,
             // set it to ite(cond, then_val, else_val)
-            let all_keys: HashSet<String> =
-                then_env.keys().chain(else_env.keys()).cloned().collect();
-            for key in all_keys {
+            let mut changes = Vec::new();
+            collect_modified_vars(body, &mut changes)?;
+            for key in changes {
                 let then_val = then_env.get(&key);
                 let else_val = else_env.get(&key);
                 if let (Some(tv), Some(ev)) = (then_val, else_val) {
@@ -2754,14 +2866,30 @@ pub(super) fn encode_recursive_self_call(
     let reached = smt::bool_and(&context.iter().collect::<Vec<_>>());
     SELF_CALL_REACH.with(|guards| guards.borrow_mut().push(reached.clone()));
     for postcondition in &self_fn.ensures {
-        let postcondition =
-            encode_pure_expr(postcondition, &call_env, scope.vctx, scope.defs)?.to_bool()?;
-        let hypothesis = smt::bool_implies(&reached, &postcondition);
+        let term = encode_pure_expr(postcondition, &call_env, scope.vctx, scope.defs)?.to_bool()?;
+        let hypothesis = smt::bool_implies(&reached, &term);
         // A local well-founded induction hypothesis, never a published callee
         // theorem. Clearing per-function axioms and successful registration are
         // still required; a false base case cannot be removed by another branch.
         push_lambda_axiom(hypothesis.clone());
-        push_recursive_call_constraint(hypothesis);
+        let frame = matches!(
+            postcondition,
+            IRExpr::Forall {
+                domain: crate::ir::types::IRType::Int,
+                ..
+            }
+        )
+        .then(|| IndexFrame {
+            reached: reached.clone(),
+            env: call_env.clone(),
+            clause: postcondition.clone(),
+        });
+        RECURSIVE_CALL_CONSTRAINTS.with(|facts| {
+            facts.borrow_mut().push(RecursiveFact {
+                formula: hypothesis,
+                frame,
+            })
+        });
     }
     Ok(result)
 }
@@ -3724,6 +3852,44 @@ fn invalid(p: Page): bool requires p == @C ensures result { p == @A }",
             verify_single_fn_contract(invalid, &vctx, &defs),
             Err(FnContractError::Counterexample(_))
         ));
+    }
+
+    fn check_quantified_sequence(
+        source: &str,
+        name: &str,
+        family: super::super::solver::SolverFamily,
+    ) {
+        use super::super::solver::{active_solver_family, set_active_solver_family};
+        let previous = active_solver_family();
+        set_active_solver_family(family).unwrap();
+        let ir = super::super::tests::lower_source_file("sequence.ab", source);
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let f = ir.functions.iter().find(|f| f.name == name).unwrap();
+        let timeout = FN_SOLVER_TIMEOUT_MS.with(Cell::get);
+        set_fn_solver_timeout_ms(1500);
+        let result = verify_single_fn_contract(f, &vctx, &defs);
+        set_fn_solver_timeout_ms(timeout);
+        set_active_solver_family(previous).unwrap();
+        result.unwrap_or_else(|err| panic!("{}", err.into_message_and_span().0));
+    }
+
+    #[test]
+    fn quantified_sequence_scan_preserves_prefix_on_cvc5() {
+        check_quantified_sequence(
+            include_str!("../../../abide/tests/fixtures/atomic_selection.ab"),
+            "select",
+            super::super::solver::SolverFamily::Cvc5,
+        );
+    }
+
+    #[test]
+    fn quantified_sequence_recursive_frame_on_z3() {
+        check_quantified_sequence(
+            include_str!("../../../abide/tests/fixtures/record_removal.ab"),
+            "remove_at",
+            super::super::solver::SolverFamily::Z3,
+        );
     }
 
     fn check_composition_pass(source: &str, name: &str) {
