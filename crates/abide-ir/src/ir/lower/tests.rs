@@ -50,6 +50,46 @@ fn query_body_binds_only_free_system_fields() {
 
 #[test]
 
+fn entity_guard_embeds_only_resolved_literal_constants() {
+    let ast = abide_syntax::parse::parse_string(
+        "module Q; const LIMIT = 3; const CALC = 1 + 2;
+         entity C { n:int=0; action inc() when n < LIMIT = { n' = n + 1; }
+            action shadow(LIMIT: int) when n < LIMIT = { n' = n + 1; }
+            action computed() when n < CALC = { n' = n + 1; } }",
+    )
+    .unwrap();
+    let (typed, errors) = abide_sema::elab::elaborate(&ast);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, errors) = lower_for_verification(&typed);
+    assert!(!errors.has_errors(), "{errors:?}");
+    let guard = |name: &str| {
+        let action = ir.entities[0]
+            .transitions
+            .iter()
+            .find(|a| a.name == name)
+            .unwrap();
+        let IRExpr::BinOp { right, .. } = &action.guard else {
+            panic!()
+        };
+        right.as_ref()
+    };
+    assert!(
+        matches!(
+            guard("inc"),
+            IRExpr::Lit {
+                value: LitVal::Int { value: 3 },
+                ..
+            }
+        ),
+        "{:?}",
+        guard("inc")
+    );
+    assert!(matches!(guard("shadow"),IRExpr::Var{name,..} if name=="LIMIT"));
+    assert!(matches!(guard("computed"),IRExpr::Var{name,..} if name.ends_with("::CALC")));
+}
+
+#[test]
+
 fn system_derived_reads_lower_in_receiver_scope_and_respect_parameters() {
     let ast = abide_syntax::parse::parse_string(
         "fn fit(): int requires false { 42 }

@@ -305,6 +305,13 @@ fn lower_var_expr(
     span: Option<crate::span::Span>,
     ctx: &LowerCtx<'_>,
 ) -> IRExpr {
+    if let Some(value) = ctx.entity_literals.get(name) {
+        return IRExpr::Lit {
+            ty: lower_ty(ty, ctx),
+            value: value.clone(),
+            span,
+        };
+    }
     if enum_constructors(ty).is_some_and(|ctors| ctors.iter().any(|ctor| ctor == name)) {
         let E::Ty::Enum(enum_name, _) = ty else {
             unreachable!("constructor lookup only succeeds for enum types");

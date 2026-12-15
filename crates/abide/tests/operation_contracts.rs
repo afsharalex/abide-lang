@@ -261,6 +261,30 @@ fn assignment_target_stays_a_field_when_argument_has_same_name() {
     }
 }
 
+#[test]
+fn entity_guard_reads_module_constants_and_respects_shadowing() {
+    for solver in ["z3", "cvc5"] {
+        for (module, local, max) in [
+            ("module Q;", "", 3),
+            ("", "", 3),
+            ("module Q;", "LIMIT: int = 2;", 2),
+        ] {
+            let input=format!("{module}
+                const LIMIT = 3;
+                entity C {{ identity id; n: int = 0; {local} action inc() when n < LIMIT = {{ n' = n + 1; }} }}
+                system S(cs: Store<C>) {{ command inc(c: C) = {{ c.inc(); }} }}
+                verify bounded [depth: 4] {{ assume {{ store cs: C[1]; let s = S {{ cs: cs }}; }} assert always all c: C | c.n <= {max}; }}
+                verify reaches [depth: 4] {{ assume {{ store cs: C[1]; let s = S {{ cs: cs }}; }} assert always all c: C | c.n < {max}; }}");
+            let report = verify(&input, solver);
+            assert_kind(&report, "bounded", "checked");
+            assert_kind(&report, "reaches", "counterexample");
+            let replay = &result(&report, "reaches")["replay"];
+            assert_eq!(replay["checked"], true, "{report}");
+            assert_eq!(replay["property_violated"], true);
+        }
+    }
+}
+
 fn assert_not_proved(report: &Value, name: &str) {
     let kind = &result(report, name)["kind"];
     assert_ne!(kind, "fn_contract_proved", "{report}");

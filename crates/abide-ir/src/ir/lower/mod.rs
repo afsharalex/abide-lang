@@ -169,7 +169,20 @@ fn lower_with_mode(er: &E::ElabResult, mode: CompileMode) -> (IRProgram, LowerDi
         functions.push(lower_prop(prop, &ctx));
     }
 
+    // Entity transitions execute in a slot scope without a module environment.
+    // Only resolved, closed literals can be copied without adding obligations.
+    ctx.entity_literals = er
+        .consts
+        .iter()
+        .filter_map(|c| match &c.body {
+            E::EExpr::Lit(_, value, _) if c.name.contains("::") => {
+                Some((c.name.as_str(), expr::lower_lit(value)))
+            }
+            _ => None,
+        })
+        .collect();
     let mut entities: Vec<IREntity> = er.entities.iter().map(|e| lower_entity(e, &ctx)).collect();
+    ctx.entity_literals.clear();
     entities.extend(
         er.systems
             .iter()
@@ -414,6 +427,7 @@ type VariantInfo<'a> = std::collections::HashMap<String, &'a [E::EVariant]>;
 pub type CommandReturns<'a> = std::collections::HashMap<(String, String), &'a E::Ty>;
 
 pub struct LowerCtx<'a> {
+    entity_literals: std::collections::HashMap<&'a str, LitVal>,
     nullary_functions: std::collections::HashSet<&'a str>,
     mode: CompileMode,
     /// Parameters keep their refinement types (execution typing).
@@ -438,6 +452,7 @@ impl<'a> LowerCtx<'a> {
         Self {
             mode: CompileMode::Atomic,
             nullary_functions: Default::default(),
+            entity_literals: Default::default(),
             refined_params: false,
             variants,
             active_enums: Default::default(),
