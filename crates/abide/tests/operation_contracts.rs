@@ -46,6 +46,86 @@ fn assert_kind(report: &Value, name: &str, expected: &str) {
     assert_eq!(result(report, name)["kind"], expected, "{report}");
 }
 
+#[test]
+fn initial_system_assumptions_constrain_only_the_first_state() {
+    for solver in ["z3", "cvc5"] {
+        for (ty, initial, zero) in [("int", "7", "0"), ("real", "1.0 / 3.0", "0.0")] {
+            for read in ["x", "n.x"] {
+                let source = format!("
+                    system Numbers {{ x: {ty}; command step() = {{ x' = x; }} }}
+                    verify preserved [depth: 1] {{ assume {{ let n = Numbers {{}}; assume {read} == {initial}; stutter; }}
+                        assert always x == {initial}; }}
+                    verify wrong [depth: 1] {{ assume {{ let n = Numbers {{}}; assume {read} == {initial}; stutter; }}
+                        assert always x == {zero}; }}");
+                let report = verify(&source, solver);
+                assert_kind(&report, "preserved", "checked");
+                let changed = verify(&source.replace("x' = x", &format!("x' = {zero}")), solver);
+                for (report, name) in [(&report, "wrong"), (&changed, "preserved")] {
+                    let hit = result(report, name);
+                    assert_eq!(hit["kind"], "counterexample", "{source} {report}");
+                    assert_eq!(hit["replay"]["checked"], true, "{report}");
+                    assert_eq!(hit["replay"]["property_violated"], true);
+                    // BMC returns the entire depth-one prefix even when the
+                    // initial state already violates the assertion.
+                    assert_eq!(hit["replay"]["steps"], 1);
+                    let states = hit
+                        .pointer("/evidence/payload/payload/payload/payload/behavior/states")
+                        .unwrap();
+                    let start = &states[0]["system_fields"]["Numbers"]["x"];
+                    let end = &states[1]["system_fields"]["Numbers"]["x"];
+                    assert_eq!(start["kind"], ty);
+                    if ty == "int" {
+                        assert_eq!(start["value"], 7);
+                    } else {
+                        assert!(
+                            matches!(start["value"].as_str(), Some("(/ 1.0 3.0)" | "(/ 1 3)")),
+                            "{start}"
+                        );
+                    }
+                    if name == "wrong" {
+                        assert_eq!(end, start);
+                    } else if ty == "int" {
+                        assert_eq!(end["value"], 0);
+                    } else {
+                        assert_eq!(end["value"], "0.0");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn initial_system_assumptions_distinguish_same_named_fields() {
+    for solver in ["z3", "cvc5"] {
+        let source = "
+            system A { x: int; command keep() = { x' = x; } }
+            system B { x: int; command keep() = { x' = x; } }
+            verify v [depth: 1] { assume { let a = A {}; let b = B {}; assume a.x == 3; assume b.x == 7; stutter; }
+                 assert always (a.x == 3 and b.x == 7); }";
+        assert_kind(&verify(source, solver), "v", "checked");
+        let swapped = verify(
+            &source.replace("a.x == 3 and b.x == 7", "a.x == 7 and b.x == 3"),
+            solver,
+        );
+        assert_kind(&swapped, "v", "counterexample");
+        assert_eq!(
+            result(&swapped, "v")["replay"]["checked"],
+            true,
+            "{swapped}"
+        );
+        let ambiguous = verify(&source.replace("assume a.x", "assume x"), solver);
+        assert_kind(&ambiguous, "v", "unprovable");
+        assert!(
+            result(&ambiguous, "v")["hint"]
+                .as_str()
+                .unwrap()
+                .contains("ambiguous system field"),
+            "{ambiguous}"
+        );
+    }
+}
+
 fn assert_not_proved(report: &Value, name: &str) {
     let kind = &result(report, name)["kind"];
     assert_ne!(kind, "fn_contract_proved", "{report}");

@@ -439,6 +439,11 @@ intermediate process state and the boundary of each atomic operation. A process
 invariant uses the fields of its own receiver even if another system has fields
 with the same names.
 
+For atomic systems an initial constraint such as `assume n.x == 1.0 / 3.0;`
+inside the assumption block applies at step zero. Later operations may change
+`x`. A bare field must be unambiguous. Process verification still rejects
+initial constraints it cannot execute.
+
 Scenes can contain system state without entity stores. Final assertions resolve
 explicit scene aliases such as `s.total`; bare system field names are accepted
 only when unambiguous among the in-scope systems. Scene frames preserve untouched

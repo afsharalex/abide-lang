@@ -628,9 +628,15 @@ impl<'a> ExplicitModel<'a> {
                         system_field_types.insert(field.name.clone(), field.ty.clone());
                     }
                 }
-                let candidates = if let Some(witness) =
-                    initial_witness.filter(|_| supplied_replay_field(field))
-                {
+                // A trace supplies one integer, not a finite domain. Validate
+                // its type here and check all block assumptions on the complete
+                // state below. Exploration still requires an enumerable domain.
+                let candidates = if let Some(witness) = initial_witness.filter(|_| {
+                    supplied_replay_field(field)
+                        || (field.ty == IRType::Int
+                            && field.default.is_none()
+                            && field.initial_constraint.is_none())
+                }) {
                     replay_initial_values(
                         field,
                         witness
@@ -11625,6 +11631,38 @@ system Pair {
         assert_eq!(model.step_successors(&empty_state()).unwrap().len(), 1);
         model.steps[0].external = true;
         assert!(model.step_successors(&empty_state()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn supplied_initial_system_integer_must_satisfy_the_assumption() {
+        let ir = crate::verify::tests::lower_source_file("supplied.ab",
+            "system S { x: int; command keep() = { x' = x; } }
+             verify v [depth: 1] { assume { let s = S {}; assume s.x == 7; stutter; } assert always x == 7; }");
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let obligation =
+            transition::TransitionVerifyObligation::for_verify(&ir, &vctx, &ir.verifies[0], &defs)
+                .unwrap();
+        // A witness does not provide a finite domain for exploration.
+        assert!(
+            ExplicitModel::build_with_extern_calls(&obligation, &vctx, false, None, None)
+                .unwrap()
+                .is_none()
+        );
+        for value in [7, 8] {
+            let witness = op::State::builder()
+                .system_field("S", "x", op::WitnessValue::Int(value))
+                .build();
+            let replay = ExplicitModel::build_with_extern_calls(
+                &obligation,
+                &vctx,
+                true,
+                Some(&witness),
+                None,
+            )
+            .unwrap();
+            assert_eq!(replay.is_some(), value == 7, "initial value {value}");
+        }
     }
 
     #[test]

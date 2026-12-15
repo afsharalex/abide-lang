@@ -2633,13 +2633,13 @@ fn resolve_verifies(env: &mut Env, ctx: &mut Ctx) {
             .iter()
             .map(|e| resolve_expr(ctx, &bound, e))
             .collect();
-        ctx.observation_instances.clear();
-        ctx.verify_owners.clear();
         verify.initial_constraints = verify
             .initial_constraints
             .iter()
             .map(|e| resolve_expr(ctx, &bound, e))
             .collect();
+        ctx.observation_instances.clear();
+        ctx.verify_owners.clear();
         ctx.report_missing_calls(&mut env.errors, verify.file.as_deref());
     }
 }
@@ -3093,6 +3093,24 @@ mod tests {
         );
         assert!(matches!(function.ty(), Ty::Fn(..)), "{function:?}");
         assert!(ctx.missing_calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn initial_system_alias_preserves_exact_real_type() {
+        let env = elaborate_src("system S { x: real; }
+            verify initial { assume { let s = S {}; assume s.x == 1.0 / 3.0; } assert always true; }");
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        let mut constraint = &env.verifies[0].initial_constraints[0];
+        if let EExpr::Assume(_, inner, _) = constraint {
+            constraint = inner;
+        }
+        let EExpr::BinOp(_, _, left, _, _) = constraint else {
+            panic!("{constraint:?}")
+        };
+        assert!(
+            matches!(left.as_ref(),EExpr::Var(Ty::Builtin(BuiltinTy::Real), key,_) if key == "S::x"),
+            "{left:?}"
+        );
     }
 
     #[test]

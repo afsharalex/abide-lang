@@ -1102,6 +1102,7 @@ impl<'a> TransitionSmtEncoding<'a> {
         if !system.initial_constraints().is_empty() {
             let defs = defenv::DefEnv::from_ir(system.ir);
             let ctx = PropertyCtx::new()
+                .with_system_fields(system.relevant_systems())
                 .with_store_ranges(system.store_ranges().clone())
                 .with_given_bindings(&initial_bindings.bindings);
             for expr in system.initial_constraints() {
@@ -2085,6 +2086,35 @@ verify check {{ assume {{ let s = Signal {{}}; stutter; }} assert {claim}; }}"
 
         assert_eq!(spec.system_names(), &["Orders".to_owned()]);
         assert_eq!(spec.slots_per_entity().get("Order"), Some(&2));
+    }
+
+    #[test]
+    fn system_initial_assumptions_bind_step_zero_and_leave_the_successor_free() {
+        for field in ["x", "n.x"] {
+            let ir = super::super::tests::lower_source_file("initial.ab", &format!(
+                "system Numbers {{ x: int; command step() = {{ x' = 0; }} }}
+                verify v [depth: 1] {{ assume {{ let n = Numbers {{}}; assume {field} == 7; stutter; }} assert always true; }}"
+            ));
+            let vctx = VerifyContext::from_ir(&ir);
+            let defs = defenv::DefEnv::from_ir(&ir);
+            let system =
+                TransitionSystemSpec::for_verify(&ir, &vctx, &ir.verifies[0], &defs).unwrap();
+            let encoding = TransitionSmtEncoding::for_bmc(system, 1).unwrap();
+            for (step, expected) in [(0, SatResult::Unsat), (1, SatResult::Sat)] {
+                let solver = AbideSolver::new();
+                for constraint in encoding.initial_constraints() {
+                    solver.assert(constraint);
+                }
+                let value = encoding
+                    .pool()
+                    .system_field_at("Numbers", "x", step)
+                    .unwrap()
+                    .as_int()
+                    .unwrap();
+                solver.assert(smt::bool_not(&smt::int_eq(value, &smt::int_lit(7))));
+                assert_eq!(solver.check(), expected);
+            }
+        }
     }
 
     #[test]
