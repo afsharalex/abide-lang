@@ -156,6 +156,7 @@ class IterationGateAcceptance(unittest.TestCase):
             self.assertIn("process_verification", targets)
             self.assertIn("operation_syntax", targets)
             self.assertIn("module_declaration_scope", targets)
+            self.assertIn("integration", targets)
             self.assertIn("static_fallback_audit", targets)
 
     def test_discovery_and_execution_failures_replace_stale_success(self):
