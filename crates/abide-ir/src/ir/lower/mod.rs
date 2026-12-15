@@ -174,6 +174,7 @@ fn lower_with_mode(er: &E::ElabResult, mode: CompileMode) -> (IRProgram, LowerDi
     ctx.entity_literals = er
         .consts
         .iter()
+        // abide-audit: allow-silent-fallback -- this index is only for closed literal substitutions. All constants still lower into IRProgram.constants and other references stay intact.
         .filter_map(|c| match &c.body {
             E::EExpr::Lit(_, value, _) if c.name.contains("::") => {
                 Some((c.name.as_str(), expr::lower_lit(value)))
