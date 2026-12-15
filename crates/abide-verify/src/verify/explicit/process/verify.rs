@@ -469,7 +469,7 @@ fn check_scoped_verify(
         max_live_roots: depth.max(1),
         max_call_depth: depth.max(1),
     };
-    let properties = obligation.safety().step_properties().to_vec();
+    let mut properties = obligation.safety().step_properties().to_vec();
     let mut assumptions =
         build_assumptions_for_system_scope(ir, system.system_names(), &block.assumption_set, &[]);
     let mut root_names: Vec<String> = roots
@@ -520,6 +520,15 @@ fn check_scoped_verify(
         },
     ) {
         return result;
+    }
+    // The shared normalizer deliberately retains calls in conditional arms.
+    // Finish executable expansion only after collecting their guarded domains.
+    if !monitored {
+        for expr in &mut properties {
+            if let Err(reason) = super::super::expand_entity_state_expr(expr, defs) {
+                return unsupported(reason);
+            }
+        }
     }
     let started = std::time::Instant::now();
     // `assert returns X;`: every admitted invocation of `X` eventually
@@ -583,6 +592,18 @@ fn check_scoped_verify(
                 IRExpr::Always { body, .. } => body.as_ref().clone(),
                 other => other.clone(),
             }));
+        }
+        for expr in safety
+            .iter_mut()
+            .chain(monitors.iter_mut().flat_map(|monitor| {
+                [&mut monitor.trigger, &mut monitor.response]
+                    .into_iter()
+                    .chain(monitor.obligations.iter_mut().map(|(_, expr)| expr))
+            }))
+        {
+            if let Err(reason) = super::super::expand_entity_state_expr(expr, defs) {
+                return unsupported(reason);
+            }
         }
         let outcome = check_process_liveness(
             ir,
@@ -944,10 +965,15 @@ fn check_call_obligations(
         return None;
     }
     let name = block.name.as_str();
-    let expanded: Vec<IRExpr> = obligations
+    let mut expanded: Vec<IRExpr> = obligations
         .iter()
         .map(|obligation| crate::verify::expand_through_defs(&obligation.expr, defs))
         .collect();
+    for expr in &mut expanded {
+        if let Err(reason) = super::super::expand_entity_state_expr(expr, defs) {
+            return Some(capability(name, reason, block.span, block.file.clone()));
+        }
+    }
     let outcome = check_process_safety(
         ir,
         &ProcessSafetyScope {
@@ -1464,6 +1490,27 @@ pub(crate) fn check_scene(ir: &IRProgram, scene: &IRScene) -> VerificationResult
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn process_verifier_evaluates_conditional_calls_after_domain_checks() {
+        let ir = super::super::tests::lower(
+            "fn positive(k:int):int requires k>0 { 1 }
+            system Job { n:int=1; command step() { n' = 0; } }
+            verify v [depth: 4] { assume { let j = Job {}; stutter; }
+                assert always (if n > 0 { positive(n) == 1 } else { true }); }",
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let config = VerifyConfig {
+            bounded_only: true,
+            ..VerifyConfig::default()
+        };
+        let outcome = check_verify_block(&ir, &vctx, &defs, &ir.verifies[0], &config);
+        assert!(
+            matches!(outcome, VerificationResult::Checked { .. }),
+            "{outcome:?}"
+        );
+    }
 
     #[test]
     fn process_scene_preserves_reachable_callee_fault_beside_an_unrelated_system() {

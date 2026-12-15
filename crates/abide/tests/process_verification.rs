@@ -1252,16 +1252,27 @@ verify in_trigger [depth: 8] { assume { let j = Job {}; stutter; FAIR } assert a
 verify in_response [depth: 8] { assume { let j = Job {}; stutter; FAIR } assert always (not done implies eventually positive(n) == 1); }
 ";
 
-/// A helper call in an `if` branch: checked when the branch is never taken.
-/// When it is taken the process route does not yet expand the call and says
-/// so; it is never a pass on an unevaluated call.
-fn if_branch_is_never_a_wrong_pass(report: &Value, never_taken: bool, solver: &str) {
-    let guarded = result(report, "guarded_if");
-    if never_taken {
-        assert_eq!(guarded["kind"], "checked", "{solver}: {report}");
-    } else {
-        assert_eq!(guarded["kind"], "verification_error", "{solver}: {report}");
-        assert_eq!(guarded["category"], "unsupported", "{solver}: {report}");
+#[test]
+fn process_conditional_calls_check_only_reached_domains_and_replay() {
+    let claims = "
+        verify safe [depth: 4] { assume { let j = Job {}; stutter; } assert always (if n > 0 { wrap(n) == 1 } else { true }); }
+        verify wrong [depth: 4] { assume { let j = Job {}; stutter; } assert always (if n == 0 { positive(1) == 0 } else { true }); }
+        verify invalid [depth: 4] { assume { let j = Job {}; stutter; } assert always (if n > 0 { true } else { positive(n) == 1 }); }";
+    let source = partial(2, "{", claims);
+    for solver in ["z3", "cvc5"] {
+        let report = verify(&source, solver);
+        assert_eq!(result(&report, "safe")["kind"], "checked", "{report}");
+        let wrong = result(&report, "wrong");
+        assert_eq!(wrong["kind"], "counterexample", "{report}");
+        let schedule = reported_schedule(behavior(wrong));
+        assert!(!schedule.is_empty());
+        execute_process_schedule(&execution_ir(&source), &schedule).unwrap();
+        let invalid = result(&report, "invalid");
+        assert_eq!(invalid["kind"], "unprovable", "{report}");
+        assert!(
+            reason(invalid).contains("precondition of 'positive'"),
+            "{report}"
+        );
     }
 }
 
@@ -1296,7 +1307,7 @@ fn helper_preconditions_are_obligations_of_process_properties() {
                     "{solver} n={initial} {name}: {report}"
                 );
             }
-            if_branch_is_never_a_wrong_pass(&report, initial == 0, solver);
+            assert_eq!(result(&report, "guarded_if")["kind"], "checked", "{report}");
         }
         // Valid throughout (no step from 3): the claims keep their bounded
         // strength (this helper runs `--bounded-only`; exhaustive proof is
@@ -1309,7 +1320,7 @@ fn helper_preconditions_are_obligations_of_process_properties() {
                 "{solver} {name}: {report}"
             );
         }
-        if_branch_is_never_a_wrong_pass(&report, false, solver);
+        assert_eq!(result(&report, "guarded_if")["kind"], "checked", "{report}");
         for name in ["in_trigger", "in_response"] {
             let valid = result(&report, name);
             assert_ne!(valid["kind"], "unprovable", "{solver} {name}: {report}");
@@ -2896,9 +2907,24 @@ verify unguarded_safety [depth: 6] {
 }
 ";
 
-/// A trigger in an earlier state does not discharge the precondition of a
-/// helper the response calls in a later state; the response is checked
-/// where the monitor evaluates it, and only there.
+#[test]
+fn conditional_process_response_observes_the_current_branch() {
+    let source = RESPONSE_DOMAINS.replace(
+        "n == 0 and valid(n) == 7",
+        "if n == 0 { valid(n) == 7 } else { false }",
+    );
+    for solver in ["z3", "cvc5"] {
+        let report = verify_exhaustive(&source, solver);
+        assert_eq!(
+            result(&report, "local_guard")["kind"],
+            "liveness_violation",
+            "{report}"
+        );
+    }
+}
+
+/// A trigger in an earlier state cannot discharge a precondition of a
+/// helper the response calls in a later state.
 #[test]
 fn response_helpers_are_checked_in_the_state_that_evaluates_them() {
     for solver in ["z3", "cvc5"] {
