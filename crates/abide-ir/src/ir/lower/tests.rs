@@ -170,6 +170,33 @@ fn nullary_call_survives_lowering_next_to_a_bound_value() {
 }
 
 #[test]
+fn activated_verify_receiver_is_typed_in_initial_and_step_predicates() {
+    let ast = abide_syntax::parse::parse_string(r"
+        entity Repo { parent: Map<int, int> = Map(4, 3); }
+        system Git(repos: Store<Repo>) {}
+        verify ancestry {
+          assume { store repos: Repo[1]; activate {r} in repos; let g = Git { repos: repos }; assume r.parent[4] == 3; }
+          assert always r.parent[4] == 3;
+        }
+    ").unwrap();
+    let (typed, errors) = abide_sema::elab::elaborate(&ast);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, errors) = lower_for_verification(&typed);
+    assert!(!errors.has_errors(), "{errors:?}");
+    let block = &ir.verifies[0];
+    for predicate in [&block.initial_constraints[0], &block.asserts[0]] {
+        let mut expr = predicate;
+        while let IRExpr::Assume { expr: body, .. } | IRExpr::Always { body, .. } = expr {
+            expr = body;
+        }
+        let assertion = serde_json::to_value(expr).unwrap();
+        let field = &assertion["left"]["map"];
+        assert_eq!(field["expr"]["type"]["tag"], "Entity", "{field}");
+        assert_eq!(field["type"]["tag"], "Map", "{field}");
+    }
+}
+
+#[test]
 fn activated_scene_receiver_keeps_its_entity_and_map_sorts() {
     let ast = abide_syntax::parse::parse_string(
         r#"

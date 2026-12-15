@@ -471,6 +471,14 @@ impl<'a> TransitionSystemSpec<'a> {
         &self.activations
     }
 
+    pub(super) fn property_context(&self) -> Result<PropertyCtx, String> {
+        PropertyCtx::for_verify(
+            self.store_ranges(),
+            self.relevant_systems(),
+            self.activations(),
+        )
+    }
+
     pub fn relevant_entities(&self) -> &[IREntity] {
         &self.relevant_entities
     }
@@ -1110,15 +1118,27 @@ impl<'a> TransitionSmtEncoding<'a> {
                 .with_system_fields(system.relevant_systems())
                 .with_store_ranges(system.store_ranges().clone())
                 .with_given_bindings(&initial_bindings.bindings);
+            // Check partial reads against the initialized store. A predicate
+            // must never establish the presence of its own missing key.
+            let initial_solver = system
+                .initial_constraints()
+                .iter()
+                .any(|expr| defs.needs_strict_evaluation(expr))
+                .then(|| {
+                    let solver = AbideSolver::new();
+                    for fact in &initial_constraints {
+                        solver.assert(fact);
+                    }
+                    solver
+                });
             for expr in system.initial_constraints() {
-                initial_constraints.push(encode_prop_expr_with_ctx(
-                    &pool,
-                    system.vctx,
-                    &defs,
-                    &ctx,
-                    expr,
-                    0,
-                )?);
+                let encode = |ctx: &PropertyCtx| {
+                    encode_prop_expr_with_ctx(&pool, system.vctx, &defs, ctx, expr, 0)
+                };
+                initial_constraints.push(match &initial_solver {
+                    Some(solver) => ctx.at_reached_state(solver, encode)?,
+                    None => encode(&ctx)?,
+                });
             }
         }
         let system_initial_constraints = if plan.include_system_initial_constraints {
@@ -1135,7 +1155,7 @@ impl<'a> TransitionSmtEncoding<'a> {
             Vec::new()
         };
         let symmetry_constraints = if plan.include_symmetry_constraints {
-            symmetry_breaking_constraints(&pool)
+            symmetry_breaking_constraints(&pool, system.store_ranges())
         } else {
             Vec::new()
         };
@@ -2124,6 +2144,30 @@ verify check {{ assume {{ let s = Signal {{}}; stutter; }} assert {claim}; }}"
             ));
             assert_eq!(solver.check(), SatResult::Unsat);
         }
+    }
+
+    #[test]
+    fn store_symmetry_keeps_the_second_store_reachable_when_the_first_is_empty() {
+        let ir = super::super::tests::lower_source_file("partition.ab",
+            "entity Repo { deleted: bool = false; }
+             system Git(repos: Store<Repo>) {}
+             verify v [depth: 1] {
+               assume { store archive: Repo[0..1]; store repos: Repo[1]; activate {r} in repos; let g = Git { repos: repos }; stutter; }
+               assert always not r.deleted;
+             }");
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let system = TransitionSystemSpec::for_verify(&ir, &vctx, &ir.verifies[0], &defs).unwrap();
+        let encoding = TransitionSmtEncoding::for_bmc(system, 1).unwrap();
+        let solver = AbideSolver::new();
+        for fact in encoding.initial_constraints() {
+            solver.assert(fact);
+        }
+        assert_eq!(solver.check(), SatResult::Sat);
+        for fact in encoding.symmetry_constraints() {
+            solver.assert(fact);
+        }
+        assert_eq!(solver.check(), SatResult::Sat);
     }
 
     #[test]

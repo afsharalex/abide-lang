@@ -1242,6 +1242,119 @@ fn git_deletion_observes_the_activated_repos_map() {
 }
 
 #[test]
+fn verify_reads_the_activated_repository_through_deletion() {
+    let source = include_str!("fixtures/recursive_guard.ab")
+        .split_once("verify untouched")
+        .unwrap()
+        .0;
+    let check = r"
+verify ancestry [depth: 1] {
+  assume { store repos: Repo[1]; activate {r} in repos; let git = Git { repos: repos }; stutter; }
+  assert always r.parent[4] == 3;
+}
+";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(&format!("{source}{check}"), solver);
+        assert_kind(&report, "merged", "scene_pass");
+        assert_kind(&report, "ancestry", "checked");
+        for missing in [
+            check.replace("parent[4] == 3", "parent[9] == 0"),
+            check.replace("stutter;", "assume r.parent[9] == 0; stutter;"),
+        ] {
+            let report = verify(&format!("{source}{missing}"), solver);
+            assert_kind(&report, "ancestry", "unprovable");
+            assert!(
+                report
+                    .to_string()
+                    .contains("map key can be absent for r.parent[9] at state 0"),
+                "{report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn empty_archive_does_not_exclude_an_active_repository_in_another_store() {
+    let source = include_str!("fixtures/recursive_guard.ab")
+        .split_once("verify untouched")
+        .unwrap()
+        .0;
+    for solver in ["z3", "cvc5"] {
+        for (activation, read) in [
+            ("activate {second} in repos;", "second.parent[4] == 3"),
+            ("", "(all x: Repo in repos | x.parent[4] == 3)"),
+        ] {
+            let case = format!(
+                r"{source}
+verify archive_present [depth: 1] {{
+  assume {{ store archive: Repo[0..1]; store repos: Repo[1]; {activation} let git = Git {{ repos: repos }}; stutter; }}
+  assert always ({read} and (exists a: Repo in archive | true));
+}}"
+            );
+            let report = verify(&case, solver);
+            assert_kind(&report, "archive_present", "counterexample");
+            let result = report["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["name"] == "archive_present")
+                .unwrap();
+            assert_eq!(result["replay"]["property_violated"], true, "{result}");
+            let slots = result
+                .pointer("/evidence/payload/payload/payload/payload/behavior/states/0/entity_slots")
+                .unwrap_or_else(|| panic!("{result}"))
+                .as_array()
+                .unwrap();
+            for (slot, active) in [(0, false), (1, true)] {
+                let repo = slots
+                    .iter()
+                    .find(|r| r["slot_ref"]["slot"] == slot)
+                    .unwrap();
+                assert_eq!(repo["state"]["active"], active, "{result}");
+            }
+        }
+    }
+}
+
+#[test]
+fn activated_repository_replay_preserves_slot_and_store_offsets() {
+    let source = include_str!("fixtures/recursive_guard.ab")
+        .split_once("verify untouched")
+        .unwrap()
+        .0;
+    for solver in ["z3", "cvc5"] {
+        for stores in [
+            "store repos: Repo[2]; activate {first, second} in repos;",
+            "store archive: Repo[1]; store repos: Repo[1]; activate {first} in archive; activate {second} in repos;",
+        ] {
+            for predicate in [
+                "first.deleted or not second.deleted",
+                "second.parent[4] == 3 and (first.deleted or not second.deleted)",
+            ] {
+                let case = format!(r"{source}
+verify untouched [depth: 1] {{
+  assume {{ {stores} let git = Git {{ repos: repos }}; assume second.parent[4] == 3; stutter; }}
+  assert always ({predicate});
+}}");
+                let report = verify(&case, solver);
+                assert_kind(&report, "untouched", "counterexample");
+                let result = report["results"].as_array().unwrap().iter()
+                    .find(|r| r["name"] == "untouched").unwrap();
+                assert_eq!(result["replay"]["checked"], true, "{result}");
+                assert_eq!(result["replay"]["property_violated"], true);
+                assert_eq!(result["replay"]["steps"], 1);
+                let slots = result.pointer("/evidence/payload/payload/payload/payload/behavior/states/1/entity_slots")
+                    .unwrap_or_else(|| panic!("{result}")).as_array().unwrap();
+                for (slot, deleted) in [(0, false), (1, true)] {
+                    let repo = slots.iter().find(|r| r["slot_ref"]["slot"] == slot).unwrap();
+                    assert_eq!(repo["state"]["fields"]["deleted"]["value"], deleted, "{result}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn recursive_branch_deletion_guard_follows_exactly_the_requested_links() {
     let source = include_str!("fixtures/recursive_guard.ab");
     let updated = source.replace("Map(4, 3, 3, 2, 2, 1)", "Map(4, 3)[3 := 2][2 := 1]");

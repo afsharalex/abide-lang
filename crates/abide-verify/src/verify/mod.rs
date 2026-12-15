@@ -3936,9 +3936,9 @@ fn record_verify_assert_precondition_obligations(
     let pool =
         create_slot_pool_with_systems(&relevant_entities, &scope, pool_bound, &relevant_systems)?;
 
+    let ctx = PropertyCtx::for_verify(&store_ranges, &relevant_systems, &verify_block.activations)?;
     let encode = |expr: &IRExpr| {
-        encode_property_at_step(&pool, vctx, defs, expr, 0, &store_ranges, &relevant_systems)
-            .map(|_| ())
+        property::encode_prop_expr_with_ctx(&pool, vctx, defs, &ctx, expr, 0).map(|_| ())
     };
     for expr in &verify_block.asserts {
         if bound == 0 && expr.contains_prime() {
@@ -6170,9 +6170,10 @@ fn check_verify_block(
         // Check the source assertions before expansion or simplification can
         // erase a strict argument. Presence is proved against this prefix,
         // before the property itself is asserted.
-        let ctx = PropertyCtx::new()
-            .with_system_fields(system.relevant_systems())
-            .with_store_ranges(system.store_ranges().clone());
+        let ctx = match system.property_context() {
+            Ok(ctx) => ctx,
+            Err(error) => return verify_unprovable(verify_block, error, verify_block.span),
+        };
         let mut properties = Vec::new();
         for property in &verify_block.asserts {
             for step in property::property_steps(property, 0, bound) {
@@ -6554,8 +6555,7 @@ fn bmc_properties_all_steps(
         defs,
         safety.step_properties(),
         system.bound(),
-        system.store_ranges(),
-        system.relevant_systems(),
+        &system.property_context()?,
     )
 }
 

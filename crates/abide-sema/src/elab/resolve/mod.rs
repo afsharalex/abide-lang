@@ -2618,15 +2618,34 @@ fn property_state_bindings(ctx: &Ctx, instances: &[ELetBinding]) -> HashMap<Stri
     bound
 }
 
+// A named activation introduces an entity receiver in the whole block.
+// Preserve its field sorts even when the first use is in an assumption.
+fn bind_property_stores(
+    ctx: &Ctx,
+    bound: &mut HashMap<String, Ty>,
+    stores: &[EStoreDecl],
+    activations: &[super::types::EActivation],
+) {
+    for store in stores {
+        bound.insert(
+            store.name.clone(),
+            ctx.resolve_ty(&Ty::Store(store.entity_type.clone())),
+        );
+    }
+    for activation in activations {
+        if let Some(store) = stores.iter().find(|s| s.name == activation.store_name) {
+            let ty = ctx.resolve_ty(&Ty::Entity(store.entity_type.clone()));
+            for name in &activation.instances {
+                bound.insert(name.clone(), ty.clone());
+            }
+        }
+    }
+}
+
 fn resolve_verifies(env: &mut Env, ctx: &mut Ctx) {
     for verify in &mut env.verifies {
         let mut bound = property_state_bindings(ctx, &verify.let_bindings);
-        bound.extend(verify.stores.iter().map(|store| {
-            (
-                store.name.clone(),
-                ctx.resolve_ty(&Ty::Store(store.entity_type.clone())),
-            )
-        }));
+        bind_property_stores(ctx, &mut bound, &verify.stores, &verify.activations);
         ctx.set_verify_instances(&verify.let_bindings);
         verify.asserts = verify
             .asserts
@@ -2651,26 +2670,7 @@ fn resolve_scenes(env: &mut Env, ctx: &mut Ctx) {
         // entity type, enabling downstream checks like match exhaustiveness.
         ctx.set_observation_instances(&scene.let_bindings);
         let mut scene_bound = property_state_bindings(ctx, &scene.let_bindings);
-        for store in &scene.stores {
-            scene_bound.insert(
-                store.name.clone(),
-                ctx.resolve_ty(&Ty::Store(store.entity_type.clone())),
-            );
-        }
-        // Activated names are entity binders too. Resolve their fields before
-        // lowering so a map read keeps both its value and presence checks.
-        for activation in &scene.activations {
-            if let Some(store) = scene
-                .stores
-                .iter()
-                .find(|s| s.name == activation.store_name)
-            {
-                let ty = ctx.resolve_ty(&Ty::Entity(store.entity_type.clone()));
-                for name in &activation.instances {
-                    scene_bound.insert(name.clone(), ty.clone());
-                }
-            }
-        }
+        bind_property_stores(ctx, &mut scene_bound, &scene.stores, &scene.activations);
         for given in &mut scene.givens {
             let resolved_ty = ctx.resolve_ty(&Ty::Named(given.entity_type.clone()));
             scene_bound.insert(given.var.clone(), resolved_ty);

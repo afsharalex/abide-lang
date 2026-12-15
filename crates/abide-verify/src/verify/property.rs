@@ -470,6 +470,21 @@ struct MatchRelation<'a> {
 }
 
 impl PropertyCtx {
+    /// Use the same store partition and declaration order as initialization.
+    /// Only the identity is fixed. Field reads still use the requested step.
+    pub(super) fn for_verify(
+        ranges: &HashMap<String, VerifyStoreRange>,
+        systems: &[IRSystem],
+        activations: &[crate::ir::types::IRActivation],
+    ) -> Result<Self, String> {
+        let initial = super::scope::allocate_initial_activations(ranges, activations)?;
+        let mut ctx = Self::new()
+            .with_store_ranges(ranges.clone())
+            .with_system_fields(systems);
+        ctx.bindings = initial.bindings;
+        Ok(ctx)
+    }
+
     pub(super) fn new() -> Self {
         Self {
             bindings: HashMap::new(),
@@ -639,15 +654,13 @@ pub(super) fn encode_step_properties_all_steps(
     defs: &defenv::DefEnv,
     step_properties: &[IRExpr],
     bound: usize,
-    store_ranges: &HashMap<String, VerifyStoreRange>,
-    systems: &[IRSystem],
+    ctx: &PropertyCtx,
 ) -> Result<Bool, String> {
     let mut all_props = Vec::new();
 
     for property in step_properties {
         for step in property_steps(property, 0, bound) {
-            let prop =
-                encode_property_at_step(pool, vctx, defs, property, step, store_ranges, systems)?;
+            let prop = encode_prop_expr_with_ctx(pool, vctx, defs, ctx, property, step)?;
             all_props.push(prop);
         }
     }
@@ -5263,8 +5276,7 @@ mod tests {
                 &defs,
                 std::slice::from_ref(body.as_ref()),
                 depth,
-                &ranges,
-                systems,
+                &PropertyCtx::for_verify(&ranges, systems, &[]).unwrap(),
             )
             .unwrap();
             let suffix =

@@ -774,6 +774,30 @@ impl<'a> ExplicitModel<'a> {
             }
         }
 
+        // Initial activations bind identities throughout the verification
+        // block. Command bodies keep their own parameter scope.
+        let initial_bindings =
+            allocate_initial_activations(system.store_ranges(), system.activations())?;
+        let mut initial_validation_slots = HashMap::new();
+        let mut initial_slot_locals = HashMap::new();
+        let mut initial_active_slots = HashSet::new();
+        for (name, (entity, slot)) in &initial_bindings.bindings {
+            let Some(&entity_index) = entity_indices.get(entity) else {
+                return Err(format!(
+                    "activated instance `{name}` references unknown entity `{entity}`"
+                ));
+            };
+            initial_validation_slots.insert(name.clone(), entity_index);
+            initial_slot_locals.insert(
+                name.clone(),
+                ExplicitSlotBinding {
+                    entity_index,
+                    slot: *slot,
+                },
+            );
+            initial_active_slots.insert((entity_index, *slot));
+        }
+
         let (properties, liveness_monitors) = if obligation.has_liveness() {
             let Some(liveness) = obligation.liveness() else {
                 return Ok(None);
@@ -786,7 +810,7 @@ impl<'a> ExplicitModel<'a> {
             let mut monitors = Vec::new();
             for recipe in liveness.recipes() {
                 let mut slot_local_names = HashSet::new();
-                let mut static_slot_locals = HashMap::new();
+                let mut static_slot_locals = initial_validation_slots.clone();
                 let bindings = if recipe.is_quantified() {
                     let (Some(var), Some(entity_name)) = recipe.quantified_binding() else {
                         return Ok(None);
@@ -887,7 +911,7 @@ impl<'a> ExplicitModel<'a> {
                 &system_field_types,
                 &entity_specs,
                 &HashSet::new(),
-                &HashMap::new(),
+                &initial_validation_slots,
             ) {
                 return Ok(None);
             }
@@ -907,28 +931,6 @@ impl<'a> ExplicitModel<'a> {
                 return Ok(None);
             }
         }
-        let initial_bindings =
-            allocate_initial_activations(system.store_ranges(), system.activations())?;
-        let mut initial_validation_slots = HashMap::new();
-        let mut initial_slot_locals = HashMap::new();
-        let mut initial_active_slots = HashSet::new();
-        for (name, (entity, slot)) in &initial_bindings.bindings {
-            let Some(&entity_index) = entity_indices.get(entity) else {
-                return Err(format!(
-                    "activated instance `{name}` references unknown entity `{entity}`"
-                ));
-            };
-            initial_validation_slots.insert(name.clone(), entity_index);
-            initial_slot_locals.insert(
-                name.clone(),
-                ExplicitSlotBinding {
-                    entity_index,
-                    slot: *slot,
-                },
-            );
-            initial_active_slots.insert((entity_index, *slot));
-        }
-
         // In an initial-predicate position, `assume P` asserts the same
         // initialization constraint as bare `P`. Keep and evaluate P; do not
         // erase assumptions inside general executable expressions.
@@ -1084,7 +1086,7 @@ impl<'a> ExplicitModel<'a> {
 
     fn state_satisfies_extern_assumptions(&self, state: &ExplicitState) -> Result<bool, String> {
         for expr in &self.extern_assume_exprs {
-            if !self.eval_bool(state, expr)? {
+            if !self.eval_bool(state, expr, &HashMap::new())? {
                 return Ok(false);
             }
         }
@@ -1112,7 +1114,12 @@ impl<'a> ExplicitModel<'a> {
         Ok(true)
     }
 
-    fn eval_bool(&self, state: &ExplicitState, expr: &IRExpr) -> Result<bool, String> {
+    fn eval_bool(
+        &self,
+        state: &ExplicitState,
+        expr: &IRExpr,
+        slot_locals: &HashMap<String, ExplicitSlotBinding>,
+    ) -> Result<bool, String> {
         match eval_expr_with_store_ranges(
             ExplicitEvalCtx {
                 state,
@@ -1122,7 +1129,7 @@ impl<'a> ExplicitModel<'a> {
                 entity_specs: &self.entity_specs,
                 store_ranges: &self.store_ranges,
                 value_locals: &HashMap::new(),
-                slot_locals: &HashMap::new(),
+                slot_locals,
             },
             expr,
         )? {
@@ -1141,7 +1148,7 @@ impl<'a> ExplicitModel<'a> {
             }
         }
         for property in &self.safety_properties {
-            if !self.eval_bool(state, property)? {
+            if !self.eval_bool(state, property, &self.initial_slot_locals)? {
                 return Ok(false);
             }
         }
@@ -1373,7 +1380,7 @@ impl<'a> ExplicitModel<'a> {
     ) -> Result<Vec<MonitorStatus>, MonitorError> {
         let mut out = Vec::with_capacity(monitors.len());
         for (status, monitor) in monitors.iter().zip(&self.liveness_monitors) {
-            let mut slot_locals = HashMap::new();
+            let mut slot_locals = self.initial_slot_locals.clone();
             let mut slot_active = true;
             if let Some((var, binding)) = &monitor.slot_binding {
                 slot_locals.insert(var.clone(), *binding);
@@ -11743,6 +11750,31 @@ system Pair {
         assert_eq!(model.step_successors(&empty_state()).unwrap().len(), 1);
         model.steps[0].external = true;
         assert!(model.step_successors(&empty_state()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn activated_verify_property_reads_the_named_slot_in_each_state() {
+        let ir = crate::verify::tests::lower_source_file("named.ab",
+            "entity Repo { deleted: bool = false; }
+             system Git(repos: Store<Repo>) {}
+             verify untouched [depth: 1] {
+               assume { store repos: Repo[2]; activate {a, b} in repos; let g = Git { repos: repos }; stutter; }
+               assert always not b.deleted;
+             }");
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let obligation =
+            transition::TransitionVerifyObligation::for_verify(&ir, &vctx, &ir.verifies[0], &defs)
+                .unwrap();
+        let (model, states) =
+            ExplicitModel::build_with_extern_calls(&obligation, &vctx, false, None, None)
+                .unwrap()
+                .expect("activated predicates must support explicit evaluation");
+        let mut state = states[0].clone();
+        state.entity_slots[0][0].values[0] = ExplicitValue::Bool(true);
+        assert!(model.property_holds(&state, &mut []).unwrap());
+        state.entity_slots[0][1].values[0] = ExplicitValue::Bool(true);
+        assert!(!model.property_holds(&state, &mut []).unwrap());
     }
 
     #[test]

@@ -1040,13 +1040,12 @@ pub fn store_active_cardinality_constraints(
     constraints
 }
 
-/// Symmetry breaking: for each entity type, require that slots are activated
-/// in order. If slot i is inactive at step k, then slot i+1 must also be
-/// inactive at step k. This eliminates equivalent states where the same
-/// entities appear in different slot orderings.
-///
-/// Halves (or more) the search space without excluding any behaviors.
-pub fn symmetry_breaking_constraints(pool: &SlotPool) -> Vec<Bool> {
+/// Order active slots only within the same store. Two stores of the same
+/// entity type have independent populations and observable membership.
+pub fn symmetry_breaking_constraints(
+    pool: &SlotPool,
+    ranges: &HashMap<String, VerifyStoreRange>,
+) -> Vec<Bool> {
     let mut constraints = Vec::new();
 
     // Group slots by entity type
@@ -1060,9 +1059,14 @@ pub fn symmetry_breaking_constraints(pool: &SlotPool) -> Vec<Bool> {
         if *n_slots < 2 {
             continue;
         }
-        // For each step, slot i inactive → slot i+1 inactive
-        for step in 0..=pool.bound {
-            for slot in 0..(*n_slots - 1) {
+        for slot in 0..(*n_slots - 1) {
+            if ranges
+                .values()
+                .any(|range| &range.entity_type == entity && range.start_slot == slot + 1)
+            {
+                continue;
+            }
+            for step in 0..=pool.bound {
                 if let (Some(SmtValue::Bool(act_i)), Some(SmtValue::Bool(act_j))) = (
                     pool.active_at(entity, slot, step),
                     pool.active_at(entity, slot + 1, step),
