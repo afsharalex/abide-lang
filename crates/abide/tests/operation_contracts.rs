@@ -170,6 +170,97 @@ fn mixed_real_branches_execute_exactly_in_simulation() {
     assert!(run.contains("1.25") || run.contains("5/4"), "{run}");
 }
 
+#[test]
+fn command_guards_resolve_receiver_queries_and_predicates() {
+    for solver in ["z3", "cvc5"] {
+        for (declaration, call) in [
+            ("derived pos = x > 0", "pos"),
+            ("query pos() = x > 0", "pos()"),
+            ("pred pos() = x > 0", "pos()"),
+            ("query pos(limit: int) = x > limit", "pos(0)"),
+            ("pred pos(limit: int) = x > limit", "pos(0)"),
+        ] {
+            let model=format!("module Q;
+                system S() {{ x: int = 0; {declaration};
+                    command inc() when not {call} = {{ x' = x + 1; }} }}
+                verify v [depth: 3] {{ assume {{ let s = S {{}}; }} assert always s.x <= 1; }}
+                verify reaches [depth: 3] {{ assume {{ let s = S {{}}; }} assert always s.x <= 0; }}");
+            let report = verify(&model, solver);
+            assert_kind(&report, "v", "checked");
+            assert_kind(&report, "reaches", "counterexample");
+            let replay = &result(&report, "reaches")["replay"];
+            assert_eq!(replay["checked"], true, "{report}");
+            assert_eq!(replay["property_violated"], true);
+        }
+    }
+}
+
+#[test]
+fn query_guard_cannot_capture_a_callers_parameter() {
+    for solver in ["z3", "cvc5"] {
+        for kind in ["query", "pred"] {
+            for param in ["y", "x"] {
+                let input = format!(
+                    "module Q;
+                    system S {{ x: int = 0; {kind} pos() = x > 0;
+                        command inc({param}: int) when {param} == 7 and not pos() = {{ x' = 2; }} }}
+                    verify v [depth: 3] {{ assume {{ let s = S {{}}; }} assert always s.x <= 1; }}"
+                );
+                let report = verify(&input, solver);
+                assert_kind(&report, "v", "counterexample");
+                let replay = &result(&report, "v")["replay"];
+                assert_eq!(replay["checked"], true, "{report}");
+                assert_eq!(replay["property_violated"], true);
+                let disabled = verify(
+                    &input
+                        .replace("x: int = 0", "x: int = 1")
+                        .replace("== 7", "== 0"),
+                    solver,
+                );
+                assert_kind(&disabled, "v", "checked");
+            }
+        }
+    }
+}
+
+#[test]
+fn simulation_resolves_query_guard_and_same_owner_alias() {
+    for kind in ["query", "pred"] {
+        let source = format!(
+            "system S {{ x: int = 0; {kind} pos() = x > 0;
+            command inc() when not pos() = {{ x' = x + 1; }} }}
+            verify v [depth: 2] {{ assume {{ let s = S {{}}; }} assert always s.x <= 1; }}"
+        );
+        let trace = simulate(&source, "S", "1").unwrap();
+        assert!(trace.contains("inc"), "{trace}");
+    }
+}
+
+#[test]
+fn assignment_target_stays_a_field_when_argument_has_same_name() {
+    for solver in ["z3", "cvc5"] {
+        for param in ["y", "x"] {
+            let input = format!(
+                "system S {{ x: int = 0;
+                command inc({param}: int) when {param} == 7 = {{ x' = 2; }} }}
+                verify v [depth: 3] {{ assume {{ let s = S {{}}; }} assert always s.x <= 1; }}"
+            );
+            let report = verify(&input, solver);
+            assert_kind(&report, "v", "counterexample");
+            assert_eq!(
+                result(&report, "v")["replay"]["property_violated"],
+                true,
+                "{report}"
+            );
+            assert_kind(
+                &verify(&input.replace("x' = 2", "x' = 1"), solver),
+                "v",
+                "checked",
+            );
+        }
+    }
+}
+
 fn assert_not_proved(report: &Value, name: &str) {
     let kind = &result(report, name)["kind"];
     assert_ne!(kind, "fn_contract_proved", "{report}");

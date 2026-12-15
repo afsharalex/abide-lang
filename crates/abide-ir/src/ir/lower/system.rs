@@ -273,6 +273,33 @@ pub(super) fn lower_system(
     }
 
     super::derived::expand_reads(&mut ir_system, ctx);
+    // Query expansion occurs under the caller's parameters. Resolve free
+    // stored fields now so those parameters cannot capture the reads.
+    let fields: HashMap<_, _> = ir_system
+        .fields
+        .iter()
+        .map(|f| {
+            (
+                f.name.clone(),
+                abide_core::operation::qualified_system_field_name(&es.name, &f.name),
+            )
+        })
+        .collect();
+    if !fields.is_empty() {
+        for query in &mut ir_system.queries {
+            let bound = query.params.iter().map(|p| p.name.clone()).collect();
+            for value in query
+                .requires
+                .iter_mut()
+                .chain(std::iter::once(&mut query.body))
+            {
+                *value = qualify_query_vars_scoped(value, &fields, &bound);
+            }
+        }
+        for pred in &mut ir_system.preds {
+            pred.body = qualify_query_vars_scoped(&pred.body, &fields, &HashSet::new());
+        }
+    }
     ir_system
 }
 

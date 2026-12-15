@@ -2089,6 +2089,39 @@ verify check {{ assume {{ let s = Signal {{}}; stutter; }} assert {claim}; }}"
     }
 
     #[test]
+    fn primed_assignment_writes_through_argument_shadowing() {
+        for (rhs, expected) in [("2", 2), ("x", 7)] {
+            let ir = super::super::tests::lower_source_file(
+                "shadow.ab",
+                &format!(
+                    "system S {{ x: int = 0; command inc(x: int) when x == 7 = {{ x' = {rhs}; }} }}
+                verify v [depth: 1] {{ assume {{ let s = S {{}}; }} assert always true; }}"
+                ),
+            );
+            let vctx = VerifyContext::from_ir(&ir);
+            let defs = defenv::DefEnv::from_ir(&ir);
+            let system =
+                TransitionSystemSpec::for_verify(&ir, &vctx, &ir.verifies[0], &defs).unwrap();
+            let encoding = TransitionSmtEncoding::for_bmc(system, 1).unwrap();
+            let solver = AbideSolver::new();
+            for c in encoding
+                .initial_constraints()
+                .iter()
+                .chain(&encoding.fire_tracking().constraints)
+            {
+                solver.assert(c);
+            }
+            solver.assert(&encoding.fire_tracking().fire_vars[&("S".into(), "inc".into())][0]);
+            assert_eq!(solver.check(), SatResult::Sat);
+            let after = encoding.pool().system_field_at("S", "x", 1).unwrap();
+            solver.assert(smt::bool_not(
+                &smt::smt_eq(after, &smt::int_val(expected)).unwrap(),
+            ));
+            assert_eq!(solver.check(), SatResult::Unsat);
+        }
+    }
+
+    #[test]
     fn system_initial_assumptions_bind_step_zero_and_leave_the_successor_free() {
         for field in ["x", "n.x"] {
             let ir = super::super::tests::lower_source_file("initial.ab", &format!(

@@ -30,7 +30,21 @@ pub(super) fn try_encode_action_expr_stmt(
     } = expr
     {
         if op == "OpEq" && matches!(left.as_ref(), IRExpr::Prime { .. }) {
-            let target = try_encode_slot_expr(ctx, left, step)?;
+            // A bare assignment target names storage even when a command
+            // argument of the same name shadows reads in the guard or RHS.
+            let storage = match left.as_ref() {
+                IRExpr::Prime { expr, .. } if ctx.entity.is_empty() => match expr.as_ref() {
+                    IRExpr::Var { name, .. } => {
+                        ctx.pool.system_field_at(ctx.system_name, name, step + 1)
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            let target = match storage {
+                Some(field) => field.clone(),
+                None => try_encode_slot_expr(ctx, left, step)?,
+            };
             let value = try_encode_slot_expr(ctx, right, step)?;
             return smt::smt_eq(&target, &value);
         }
@@ -111,7 +125,11 @@ pub(super) fn try_encode_slot_var_or_field_expr(
                 }
             }
             if !ctx.system_name.is_empty() {
-                if let Some(val) = ctx.pool.system_field_at(ctx.system_name, name, step) {
+                let field = name
+                    .rsplit_once("::")
+                    .filter(|(owner, _)| *owner == ctx.system_name)
+                    .map_or(name.as_str(), |(_, field)| field);
+                if let Some(val) = ctx.pool.system_field_at(ctx.system_name, field, step) {
                     return Some(Ok(val.clone()));
                 }
             }

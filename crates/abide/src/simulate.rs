@@ -2167,6 +2167,16 @@ impl<'a> Runtime<'a> {
     }
 
     fn eval_var_expr(&self, name: &str, env: &EvalEnv<'_>) -> Result<WitnessValue, String> {
+        if let Some((owner, field)) = name.rsplit_once("::") {
+            if let Some(value) = self
+                .read_state()
+                .system_fields
+                .get(owner)
+                .and_then(|fields| system_record_value(fields, field))
+            {
+                return Ok(value);
+            }
+        }
         if let Some(value) = env.locals.get(name) {
             return Ok(value.clone());
         }
@@ -2517,7 +2527,11 @@ impl<'a> Runtime<'a> {
         }
 
         if let Some(system) = self.systems.get(env.current_system) {
-            if let Some(query) = system.queries.iter().find(|query| query.name == *name) {
+            let member = name
+                .rsplit_once("::")
+                .filter(|(owner, _)| *owner == env.current_system)
+                .map_or(name.as_str(), |(_, member)| member);
+            if let Some(query) = system.queries.iter().find(|query| query.name == member) {
                 if query.params.len() != args.len() {
                     return Err(format!(
                         "arity mismatch calling query `{name}`: expected {}, found {}",
@@ -2525,7 +2539,7 @@ impl<'a> Runtime<'a> {
                         args.len()
                     ));
                 }
-                let mut locals = env.locals.clone();
+                let mut locals = BTreeMap::new();
                 for (param, arg) in query.params.iter().zip(args) {
                     locals.insert(param.name.clone(), self.eval_expr(arg, env)?);
                 }
@@ -2544,7 +2558,7 @@ impl<'a> Runtime<'a> {
                     &mut query_locals,
                 );
             }
-            if let Some(pred) = system.preds.iter().find(|pred| pred.name == *name) {
+            if let Some(pred) = system.preds.iter().find(|pred| pred.name == member) {
                 return self.eval_named_callable(pred, &args, env, true);
             }
         }
@@ -4115,6 +4129,25 @@ system Caller { command step() = { Worker::fail(); } }
         );
         let reason = result.expect_err("delegated evaluation failure must propagate");
         assert!(reason.contains("division by zero"), "{reason}");
+    }
+
+    #[test]
+    fn simulation_query_guard_reads_receiver_before_caller_locals() {
+        let lowered=lower_source("system S { x:int=0; query pos() = x > 0; command inc(x:int) when not pos() = { x' = 1; } }");
+        assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+        let config = SimulateConfig::default();
+        let selected = select_systems(&lowered.ir_program, &config).unwrap();
+        let runtime = Runtime::new(&lowered.ir_program, config, &selected).unwrap();
+        let env = EvalEnv {
+            stores: None,
+            current_system: "S",
+            current_slot: None,
+            locals: BTreeMap::from([("x".into(), WitnessValue::Int(7))]),
+        };
+        assert_eq!(
+            runtime.eval_bool(&selected[0].actions[0].guard, &env),
+            Ok(true)
+        );
     }
 
     #[test]

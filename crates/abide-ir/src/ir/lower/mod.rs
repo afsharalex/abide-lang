@@ -156,8 +156,6 @@ fn lower_with_mode(er: &E::ElabResult, mode: CompileMode) -> (IRProgram, LowerDi
             }
         }
     }
-    let ctx = ctx;
-
     // All definitions (fn, pred, prop) are lowered uniformly into IRFunction.
     // pred is fn -> Bool with params. prop is nullary fn -> Bool.
     let mut functions: Vec<IRFunction> = Vec::new();
@@ -177,6 +175,32 @@ fn lower_with_mode(er: &E::ElabResult, mode: CompileMode) -> (IRProgram, LowerDi
             .iter()
             .flat_map(|s| synthesize_proc_entities(s, a, &ctx)),
     );
+    // Preserve explicit calls before qualification, while each receiver's
+    // local query and predicate namespace is known. Do not leak it to other
+    // systems, global functions or claims.
+    let mut systems = Vec::new();
+    for system in &er.systems {
+        let locals = system
+            .queries
+            .iter()
+            .filter(|q| q.params.is_empty())
+            .map(|q| q.name.as_str())
+            .chain(
+                system
+                    .preds
+                    .iter()
+                    .filter(|p| p.params.is_empty())
+                    .map(|p| p.name.as_str()),
+            );
+        let added: Vec<_> = locals
+            .filter(|name| ctx.nullary_functions.insert(name))
+            .collect();
+        systems.push(lower_system(system, &er.systems, a, &ctx));
+        for name in added {
+            ctx.nullary_functions.remove(name);
+        }
+    }
+    systems.extend(er.externs.iter().map(|e| lower_extern(e, &ctx)));
     let mut program = IRProgram {
         types: er.types.iter().map(|t| lower_type(t, &ctx)).collect(),
         constants: er.consts.iter().map(|c| lower_const(c, &ctx)).collect(),
@@ -187,12 +211,7 @@ fn lower_with_mode(er: &E::ElabResult, mode: CompileMode) -> (IRProgram, LowerDi
             .iter()
             .map(|interface| lower_interface(interface, er, a, &ctx))
             .collect(),
-        systems: er
-            .systems
-            .iter()
-            .map(|s| lower_system(s, &er.systems, a, &ctx))
-            .chain(er.externs.iter().map(|e| lower_extern(e, &ctx)))
-            .collect(),
+        systems,
         verifies: er
             .verifies
             .iter()

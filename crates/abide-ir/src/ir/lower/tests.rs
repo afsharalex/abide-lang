@@ -5,6 +5,51 @@ use crate::ir::types::{IRAction, IRPattern};
 use crate::span::Span;
 
 #[test]
+fn system_guard_keeps_the_nullary_call_and_its_owner() {
+    let ast = abide_syntax::parse::parse_string(
+        "system A { x:int=0; query ok() = x == 0; command tick() when ok() = { x' = 1; } }
+         system B { x:int=1; pred ok() = x == 1; command tick() when ok() = { x' = 2; } }",
+    )
+    .unwrap();
+    let (typed, errors) = abide_sema::elab::elaborate(&ast);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, errors) = lower_for_verification(&typed);
+    assert!(!errors.has_errors(), "{errors:?}");
+    for system in &ir.systems {
+        let guard = &system.actions[0].guard;
+        assert_eq!(
+            guard.nullary_callee(),
+            Some(format!("{}::ok", system.name).as_str()),
+            "{guard:?}"
+        );
+    }
+}
+
+#[test]
+
+fn query_body_binds_only_free_system_fields() {
+    let ast = abide_syntax::parse::parse_string(
+        "system S { x:int=0; query pos() = x > 0; query formal(x:int) = x > 0; }",
+    )
+    .unwrap();
+    let (typed, errors) = abide_sema::elab::elaborate(&ast);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, errors) = lower_for_verification(&typed);
+    assert!(!errors.has_errors(), "{errors:?}");
+    for query in &ir.systems[0].queries {
+        let IRExpr::BinOp { left, .. } = &query.body else {
+            panic!()
+        };
+        let expected = if query.name == "pos" { "S::x" } else { "x" };
+        assert!(
+            matches!(left.as_ref(),IRExpr::Var{name,..} if name==expected),
+            "{query:?}"
+        );
+    }
+}
+
+#[test]
+
 fn system_derived_reads_lower_in_receiver_scope_and_respect_parameters() {
     let ast = abide_syntax::parse::parse_string(
         "fn fit(): int requires false { 42 }
