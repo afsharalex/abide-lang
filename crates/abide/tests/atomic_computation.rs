@@ -1166,6 +1166,47 @@ fn quantified_record_removal_preserves_each_surviving_job() {
 }
 
 #[test]
+fn branch_list_removal_exposes_a_concrete_shift_error() {
+    // An ordered branch list has to shift the suffix after deletion.
+    let source = include_str!("fixtures/record_removal.ab")
+        .replace("JobValue", "RefEntry")
+        .replace(" id:", " ref_id:")
+        .replace("priority:", "tip:")
+        .replace("affinity:", "owners:")
+        .replace("deps:", "reviewers:")
+        .replace("remove_at", "remove_ref");
+    for solver in ["z3", "cvc5"] {
+        assert_kind(&verify(&source, solver), "remove_ref", "fn_contract_proved");
+        let report = verify(&source.replace("q[j+1]", "q[j]"), solver);
+        assert_kind(&report, "remove_ref", "fn_contract_failed");
+        let inputs = &report["results"][0]["counterexample"];
+        assert_eq!(inputs[0][0], "q");
+        assert_eq!(inputs[1][0], "index");
+        let index = inputs[1][1].as_str().unwrap().parse::<usize>().unwrap();
+        let rendered = inputs[0][1].as_str().unwrap();
+        assert!(!rendered.contains('?'), "{inputs}");
+        let refs: Vec<_> = rendered
+            .strip_prefix("[{owners: ")
+            .unwrap()
+            .strip_suffix("}]")
+            .unwrap()
+            .split("}, {owners: ")
+            .collect();
+        assert!(
+            refs.iter().all(|row| row.starts_with('{')
+                && row.contains("reviewers: {")
+                && row.contains("ref_id: ")
+                && row.contains("tip: ")),
+            "{inputs}"
+        );
+        assert!(
+            index < refs.len() && refs[index..].windows(2).any(|w| w[0] != w[1]),
+            "{inputs}"
+        );
+    }
+}
+
+#[test]
 fn git_deletion_observes_the_activated_repos_map() {
     let source = r#"
         entity Repo {

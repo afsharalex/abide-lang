@@ -1531,6 +1531,40 @@ fn verify_contract_attempt(
     }))
 }
 
+/// Short sequences can still contain infinite SMT sets. Try a pair of
+/// independent rows with empty sets so scalar differences across
+/// adjacent rows can be decoded faithfully. If the example cannot be
+/// constructed, leave the ordinary unrestricted query unchanged.
+fn finite_record_pair(ty: &crate::ir::types::IRType, value: &SmtValue) -> Option<Bool> {
+    use crate::ir::types::IRType;
+    let IRType::Seq { element } = ty else {
+        return None;
+    };
+    let IRType::Record { fields, .. } = element.as_ref() else {
+        return None;
+    };
+    if !fields.iter().any(|f| matches!(f.ty, IRType::Set { .. })) {
+        return None;
+    }
+    let row = || {
+        let mut columns = Vec::new();
+        for field in fields {
+            let column = if matches!(field.ty, IRType::Set { .. }) {
+                smt::dynamic_to_typed_value(smt::default_dynamic(&field.ty).ok()?, &field.ty)
+            } else {
+                smt::dynamic_to_typed_value(
+                    smt::dynamic_fresh("diagnostic_field", &smt::ir_type_to_sort(&field.ty).ok()?),
+                    &field.ty,
+                )
+            };
+            columns.push(column);
+        }
+        smt::product_value(element, columns).ok()
+    };
+    let pair = smt::seq_literal(element, &[row()?, row()?]).ok()?;
+    Some(smt::dynamic_eq(&value.to_dynamic(), &pair.to_dynamic()))
+}
+
 /// Small structural witness probes explore base cases and nonempty inputs. They only guide counterexample search, never proofs.
 fn append_counterexample_probes(
     ty: &crate::ir::types::IRType,
@@ -1545,6 +1579,9 @@ fn append_counterexample_probes(
             let length = smt::seq_length(value, element)?;
             probes.push(smt::int_eq(length.as_int()?, &smt::int_lit(0)));
             probes.push(smt::int_eq(length.as_int()?, &smt::int_lit(1)));
+            if let Some(pair) = finite_record_pair(ty, value) {
+                probes.push(pair);
+            }
         }
         IRType::Map {
             key,
@@ -3804,6 +3841,25 @@ fn partial(): bool { exists m:Map<Color,int> | m[@Red] == 7 }
             .find(|f| f.is_atomic_computation)
             .unwrap();
         assert!(verify_single_fn_contract(function, &vctx, &defs).is_ok());
+    }
+
+    #[test]
+    fn recursive_frame_countermodel_decodes_sets_in_sequence_elements() {
+        let source = include_str!("../../../abide/tests/fixtures/record_removal.ab")
+            .replace("q[j+1]", "q[j]");
+        let ir = super::super::tests::lower_source_file("frame.ab", &source);
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let Err(FnContractError::Counterexample(values)) =
+            verify_single_fn_contract(&ir.functions[0], &vctx, &defs)
+        else {
+            panic!("expected a confirmed violation with finite sets on every record");
+        };
+        let q = &values[0].1;
+        let index: usize = values[1].1.parse().unwrap();
+        let len = q.matches("affinity: {").count();
+        assert_eq!(q.matches("deps: {").count(), len);
+        assert!(index + 1 < len && !q.contains('?'), "{values:?}");
     }
 
     #[test]
