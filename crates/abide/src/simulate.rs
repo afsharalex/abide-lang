@@ -2105,6 +2105,7 @@ impl<'a> Runtime<'a> {
             } => self.eval_if_else_expr(cond, then_body, else_body.as_deref(), env),
             IRExpr::App { .. } => self.eval_app(expr, env),
             IRExpr::SetLit { elements, .. } => self.eval_set_lit_expr(elements, env),
+            IRExpr::SetComp { .. } => self.eval_set_comp_expr(expr, env),
             IRExpr::SeqLit { elements, .. } => self.eval_seq_lit_expr(elements, env),
             IRExpr::Tuple { elements, ty, .. } => self.eval_tuple_expr(elements, ty, env),
             IRExpr::MapLit { entries, .. } => {
@@ -2131,7 +2132,6 @@ impl<'a> Runtime<'a> {
             | IRExpr::Since { .. }
             | IRExpr::Aggregate { .. }
             | IRExpr::Saw { .. }
-            | IRExpr::SetComp { .. }
             | IRExpr::RelComp { .. }
             | IRExpr::While { .. } => Err(format!(
                 "simulation does not yet support expression kind `{}`",
@@ -2393,17 +2393,47 @@ impl<'a> Runtime<'a> {
         Ok(last)
     }
 
+    fn eval_set_comp_expr(&self, expr: &IRExpr, env: &EvalEnv<'_>) -> Result<WitnessValue, String> {
+        // A sampled type domain cannot stand in for the complete source.
+        let IRExpr::SetComp {
+            var,
+            source: Some(source),
+            filter,
+            projection,
+            ..
+        } = expr
+        else {
+            return Err(
+                "simulation needs an explicit finite set source for a comprehension".into(),
+            );
+        };
+        let WitnessValue::Set(members) = self.eval_expr(source, env)? else {
+            return Err("simulation requires a concrete set comprehension source".into());
+        };
+        let mut image = Vec::new();
+        for member in members {
+            let local = env.with_binding(var, member.clone());
+            if self.eval_bool(filter, &local)? {
+                let value = match projection {
+                    Some(expr) => self.eval_expr(expr, &local)?,
+                    None => member,
+                };
+                insert_set_member(&mut image, value);
+            }
+        }
+        Ok(WitnessValue::Set(image))
+    }
+
     fn eval_set_lit_expr(
         &self,
         elements: &[IRExpr],
         env: &EvalEnv<'_>,
     ) -> Result<WitnessValue, String> {
-        Ok(WitnessValue::Set(
-            elements
-                .iter()
-                .map(|element| self.eval_expr(element, env))
-                .collect::<Result<Vec<_>, _>>()?,
-        ))
+        let mut members = Vec::new();
+        for element in elements {
+            insert_set_member(&mut members, self.eval_expr(element, env)?);
+        }
+        Ok(WitnessValue::Set(members))
     }
 
     fn eval_seq_lit_expr(
@@ -2459,6 +2489,7 @@ impl<'a> Runtime<'a> {
         let map = self.eval_expr(map, env)?;
         let key = self.eval_expr(key, env)?;
         match map {
+            WitnessValue::Set(values) => Ok(WitnessValue::Bool(set_contains(&values, &key))),
             WitnessValue::Map(entries) => entries
                 .into_iter()
                 .find(|(existing, _)| *existing == key)
@@ -3463,9 +3494,7 @@ fn eval_binop(op: &str, left: &WitnessValue, right: &WitnessValue) -> Result<Wit
             (WitnessValue::Set(l), WitnessValue::Set(r)) => {
                 let mut values = l.clone();
                 for value in r {
-                    if !values.contains(value) {
-                        values.push(value.clone());
-                    }
+                    insert_set_member(&mut values, value.clone());
                 }
                 Ok(WitnessValue::Set(values))
             }
@@ -3490,9 +3519,8 @@ fn eval_binop(op: &str, left: &WitnessValue, right: &WitnessValue) -> Result<Wit
             )),
         },
         "in" => match right {
-            WitnessValue::Set(values) | WitnessValue::Seq(values) => {
-                Ok(WitnessValue::Bool(values.contains(left)))
-            }
+            WitnessValue::Set(values) => Ok(WitnessValue::Bool(set_contains(values, left))),
+            WitnessValue::Seq(values) => Ok(WitnessValue::Bool(values.contains(left))),
             _ => Err(format!(
                 "unsupported `in` right operand: {}",
                 render_value(right)
@@ -3502,8 +3530,23 @@ fn eval_binop(op: &str, left: &WitnessValue, right: &WitnessValue) -> Result<Wit
     }
 }
 
+fn set_contains(members: &[WitnessValue], value: &WitnessValue) -> bool {
+    members
+        .iter()
+        .any(|member| witness_values_equal(member, value))
+}
+
+fn insert_set_member(members: &mut Vec<WitnessValue>, value: WitnessValue) {
+    if !set_contains(members, &value) {
+        members.push(value);
+    }
+}
+
 fn witness_values_equal(left: &WitnessValue, right: &WitnessValue) -> bool {
     match (left, right) {
+        (WitnessValue::Set(a), WitnessValue::Set(b)) => {
+            a.iter().all(|v| set_contains(b, v)) && b.iter().all(|v| set_contains(a, v))
+        }
         (
             WitnessValue::EnumVariant {
                 enum_name: left_enum,
@@ -4811,6 +4854,53 @@ system Defaults {
                 .collect::<Vec<_>>(),
             [(2, 0), (2, 1)]
         );
+    }
+
+    #[test]
+    fn finite_set_image_filters_before_projection_and_keeps_errors() {
+        let sample = |expr: &str| {
+            let lowered = lower_source(&format!(
+                "system S {{ x:int=7; command stay() = {{ x' = x; }} }}
+                verify v {{ assume {{ let s = S {{}}; }} assert {expr}; }}"
+            ));
+            assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+            simulate_program(
+                &lowered.ir_program,
+                &SimulateConfig {
+                    steps: 1,
+                    ..SimulateConfig::default()
+                },
+            )
+        };
+        for expr in [
+            "{ 12 / x | x in Set(0,2) where x > 0 } == Set(6) and x == 7",
+            "#{ x % 2 | x in Set(1,2,3,4) where true } == 2",
+            "#{ x | x in Set(1,2) where x > 2 } == 0",
+            "2 in { x | x in Set(1,2) where x > 1 }",
+        ] {
+            assert!(sample(expr).unwrap().violations.is_empty(), "{expr}");
+        }
+        for expr in [
+            "{ 12 / x | x in Set(0,2) where true } == Set(6)",
+            "{ x | x in Set(0,2) where 12 / x > 0 } == Set(2)",
+        ] {
+            let error = sample(expr).unwrap_err();
+            assert!(error.contains("division by zero"), "{error}");
+        }
+    }
+
+    #[test]
+    fn sampled_set_values_are_extensional_but_sequences_are_ordered() {
+        use WitnessValue::{Int, Seq, Set};
+        let a = Set(vec![Int(1), Int(2)]);
+        let b = Set(vec![Int(2), Int(1), Int(2)]);
+        assert!(witness_values_equal(&a, &b));
+        assert!(witness_values_equal(&b, &a));
+        assert!(!witness_values_equal(&a, &Set(vec![Int(1), Int(3)])));
+        assert!(!witness_values_equal(
+            &Seq(vec![Int(1), Int(2)]),
+            &Seq(vec![Int(2), Int(1)])
+        ));
     }
 
     #[test]

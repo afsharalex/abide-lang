@@ -345,6 +345,81 @@ fn primed_entity_fields_preserve_slots_and_partial_lookup() {
     }
 }
 
+#[test]
+fn scheduler_planning_samples_the_actual_comprehension() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/task-scheduler/checks/planning.ab");
+    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("run")
+        .arg(path)
+        .args([
+            "--steps",
+            "4",
+            "--slots",
+            "2",
+            "--system",
+            "SchedulerPlanning::Planning",
+            "--seed",
+            "7",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let run = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        run.contains("steps: 4/4") && run.contains("sampled assertions: no violations found"),
+        "{run}"
+    );
+}
+
+#[test]
+fn finite_comprehension_samples_match_bounded_verdicts() {
+    for (expected, valid) in [("Set(6,4)", true), ("Set(6,2)", false)] {
+        let model=format!("system S {{ n:int=0; command inc() = {{ n' = n+1; }} }}
+            verify image [depth:2] {{ assume {{ let s = S {{}}; }} assert {{ x * 2 | x in Set(1,2,3) where x > 1 }} == {expected}; }}");
+        for solver in ["z3", "cvc5"] {
+            assert_kind(
+                &verify(&model, solver),
+                "image",
+                if valid { "checked" } else { "counterexample" },
+            );
+        }
+        let trace = simulate(&model, "S", "2").unwrap();
+        if valid {
+            assert!(
+                trace.contains("sampled assertions: no violations found"),
+                "{trace}"
+            );
+        } else {
+            for step in 0..=2 {
+                assert!(
+                    trace.contains(&format!("image assert #1 failed at state {step}")),
+                    "{trace}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn sampled_sets_ignore_order_and_duplicates_and_check_membership() {
+    let model = "system S { n:int=0; command inc() = { n' = n+1; } }
+        verify sets [depth:2] { assume { let s = S {}; }
+          assert Set(4,6) == Set(6,4);
+          assert #Set(4,6,4) == 2;
+          assert Set(4,6) != Set(6,3);
+          assert 4 in Set(6,4);
+          assert not (3 in Set(6,4)); }";
+    for solver in ["z3", "cvc5"] {
+        assert_kind(&verify(model, solver), "sets", "checked");
+    }
+    let trace = simulate(model, "S", "2").unwrap();
+    assert!(
+        trace.contains("sampled assertions: no violations found"),
+        "{trace}"
+    );
+}
+
 fn assert_not_proved(report: &Value, name: &str) {
     let kind = &result(report, name)["kind"];
     assert_ne!(kind, "fn_contract_proved", "{report}");
