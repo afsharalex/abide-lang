@@ -1551,6 +1551,9 @@ fn find_unsupported_scene_expr_inner(
                 find_unsupported_scene_expr_inner(&expanded, Some(defs), expansion_depth + 1)
             });
         }
+        if let Some(reason) = defs.recursion_refusal(expr) {
+            return Some(reason);
+        }
     }
     match expr {
         IRExpr::Lam { .. } => Some("Lam"),

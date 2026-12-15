@@ -514,6 +514,18 @@ impl DefEnv {
         Some(expanded)
     }
 
+    /// A known declaration whose recursion cannot be expanded is distinct
+    /// from an unresolved name. Consult only after expansion has failed.
+    pub(super) fn recursion_refusal(&self, expr: &IRExpr) -> Option<&'static str> {
+        if !matches!(expr, IRExpr::App { .. }) {
+            return None;
+        }
+        let name = decompose_app_chain_name(expr)?;
+        self.recursive_ranks.contains_key(&name).then_some(
+            "recursive or excessively deep function expansion in state expression: expected finite descent on a closed integer argument",
+        )
+    }
+
     /// Expand the original executable body with eager, hygienic argument
     /// bindings and checked call domains. No verified summaries or registration
     /// are consulted: exact replay independently evaluates the resulting checks.
@@ -3192,8 +3204,11 @@ mod tests {
             )
         };
         assert_eq!(check("fixed"), None);
-        assert!(check("symbolic").is_some());
-        assert!(check("over_budget").is_some());
+        for name in ["symbolic", "over_budget"] {
+            assert!(check(name)
+                .unwrap()
+                .contains("recursive or excessively deep"));
+        }
         let mut call = defs.get("fixed").unwrap().body.clone();
         for depth in 0..4 {
             let expanded = defs.expand_app_for_execution(&call).unwrap().unwrap();

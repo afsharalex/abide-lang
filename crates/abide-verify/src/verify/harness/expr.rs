@@ -550,6 +550,9 @@ fn try_encode_slot_app(
         if let Some(expanded) = ctx.vctx.defs.expand_state_app(expr) {
             return try_encode_slot_expr(ctx, &expanded, step);
         }
+        if let Some(reason) = ctx.vctx.defs.recursion_refusal(expr) {
+            return Err(format!("{reason} in `{full_name}`"));
+        }
         return Err(format!(
             "slot expression reached pure application `{full_name}` \
              without expansion; App in slot encoding is reserved for \

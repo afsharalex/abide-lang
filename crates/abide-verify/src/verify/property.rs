@@ -2904,7 +2904,13 @@ fn expand_prop_expr(enc: PropertyEncodingCtx<'_>, expr: &IRExpr) -> Result<Optio
         }
         IRExpr::App { .. } => {
             record_prop_app_preconditions(enc, expr)?;
-            enc.defs.expand_state_app(expr)
+            let expanded = enc.defs.expand_state_app(expr);
+            if expanded.is_none() {
+                if let Some(reason) = enc.defs.recursion_refusal(expr) {
+                    return Err(reason.to_owned());
+                }
+            }
+            expanded
         }
         _ => None,
     })
@@ -2987,6 +2993,9 @@ fn encode_prop_constructor_field_or_call_value(
                     &expanded,
                     enc.step,
                 )?));
+            }
+            if let Some(reason) = enc.defs.recursion_refusal(expr) {
+                return Err(reason.to_owned());
             }
             encode_unexpanded_app_error(func, expr).map(Some)
         }

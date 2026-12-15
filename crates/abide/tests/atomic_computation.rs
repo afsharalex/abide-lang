@@ -1200,5 +1200,22 @@ fn recursive_branch_deletion_guard_follows_exactly_the_requested_links() {
             .0
             .replace("Map(4, 3, 3, 2, 2, 1)", "Map(4, 3)[3 := 2][2 := 1]");
         assert_kind(&verify(&updated, solver), "merged", "scene_pass");
+        let symbolic = updated.replace("tip, 1, 3", "tip, 1, tip");
+        let report = verify(&symbolic, solver);
+        assert_kind(&report, "merged", "verification_error");
+        let rejected = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "merged")
+            .unwrap();
+        assert_eq!(rejected["category"], "unsupported");
+        assert!(
+            rejected["reason"]
+                .as_str()
+                .unwrap()
+                .contains("recursive or excessively deep"),
+            "{rejected}"
+        );
     }
 }
