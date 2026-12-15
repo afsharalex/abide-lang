@@ -311,6 +311,28 @@ fn infer_index_type(map: &EExpr) -> Ty {
     }
 }
 
+// The first branch supplies the expression type to enclosing arithmetic
+// and inferred locals. Embed integer arms before that type is observed.
+fn join_numeric_branches<'a>(arms: impl IntoIterator<Item = &'a mut EExpr>) {
+    let mut integers = Vec::new();
+    let mut real = false;
+    for arm in arms {
+        let ty = arm.ty();
+        if super::expected_real_ty(&ty) {
+            real = true;
+        } else if super::can_embed_in_real(&ty) {
+            integers.push(arm);
+        } else {
+            return;
+        }
+    }
+    if real {
+        for arm in integers {
+            super::embed_real_result(arm, &Ty::Builtin(super::BuiltinTy::Real));
+        }
+    }
+}
+
 fn resolve_if_else_expr(
     ctx: &Ctx,
     bound: &HashMap<String, Ty>,
@@ -319,12 +341,13 @@ fn resolve_if_else_expr(
     else_body: Option<&EExpr>,
     sp: Option<crate::span::Span>,
 ) -> EExpr {
-    EExpr::IfElse(
-        Box::new(resolve_expr(ctx, bound, cond)),
-        Box::new(resolve_expr(ctx, bound, then_body)),
-        else_body.map(|e| Box::new(resolve_expr(ctx, bound, e))),
-        sp,
-    )
+    let condition = resolve_expr(ctx, bound, cond);
+    let mut yes = resolve_expr(ctx, bound, then_body);
+    let mut no = else_body.map(|e| Box::new(resolve_expr(ctx, bound, e)));
+    if let Some(other) = no.as_deref_mut() {
+        join_numeric_branches([&mut yes, other]);
+    }
+    EExpr::IfElse(Box::new(condition), Box::new(yes), no, sp)
 }
 
 fn resolve_block_expr(
@@ -941,7 +964,7 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
         }
         EExpr::Match(scrut, arms, sp) => {
             let resolved_scrut = resolve_expr(ctx, bound, scrut);
-            let resolved_arms = arms
+            let mut resolved_arms: Vec<_> = arms
                 .iter()
                 .map(|(pat, guard, body)| {
                     let mut arm_bound: HashMap<String, Ty> = bound.clone();
@@ -956,6 +979,7 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
                     (pat.clone(), resolved_guard, resolved_body)
                 })
                 .collect();
+            join_numeric_branches(resolved_arms.iter_mut().map(|(_, _, body)| body));
             EExpr::Match(Box::new(resolved_scrut), resolved_arms, *sp)
         }
         EExpr::Choose(_ty, binder, domain_ty, predicate, sp) => {

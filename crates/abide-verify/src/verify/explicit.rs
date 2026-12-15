@@ -8731,9 +8731,20 @@ fn eval_binop(
     left: ExplicitValue,
     right: ExplicitValue,
 ) -> Result<ExplicitValue, String> {
-    if let (ExplicitValue::Real(left), ExplicitValue::Real(right)) = (&left, &right) {
-        let l = parse_replay_real(left)?;
-        let r = parse_replay_real(right)?;
+    use ExplicitValue::{BigInt, Int, Real};
+    if matches!(
+        (&left, &right),
+        (Real(_), Real(_) | Int(_) | BigInt(_)) | (Int(_) | BigInt(_), Real(_))
+    ) {
+        let operand = |value: &ExplicitValue| match value {
+            ExplicitValue::Real(text) => parse_replay_real(text),
+            _ => abide_core::real::Real::from_integer(
+                value.as_integer().ok_or("expected mathematical number")?,
+            )
+            .map_err(|err| err.to_string()),
+        };
+        let l = operand(&left)?;
+        let r = operand(&right)?;
         let result = match op {
             "+" | "OpAdd" => l.checked_add(r),
             "-" | "OpSub" => l.checked_sub(r),
@@ -11266,6 +11277,20 @@ verify safety [depth: 3] {
             compare_reals("OpLt", "1/3", "0.3333333333333333334"),
             Ok(true)
         );
+    }
+
+    #[test]
+    fn mixed_real_replay_division_is_exact_in_both_orders() {
+        use ExplicitValue::{Int, Real};
+        assert_eq!(
+            eval_binop("OpDiv", Real("1".into()), Int(3)),
+            Ok(Real("1/3".into()))
+        );
+        assert_eq!(
+            eval_binop("OpDiv", Int(1), Real("3".into())),
+            Ok(Real("1/3".into()))
+        );
+        assert!(eval_binop("OpDiv", Real("1".into()), Int(0)).is_err());
     }
 
     #[test]

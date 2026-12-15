@@ -87,6 +87,12 @@ impl Real {
         }
     }
 
+    /// Exact embedding for mixed mathematical arithmetic in concrete execution.
+    pub fn from_integer(value: crate::integer::BigInt) -> Result<Real, RealArithError> {
+        let num = i128::try_from(value).map_err(|_| RealArithError::Overflow)?;
+        Ok(Real { num, den: 1 })
+    }
+
     /// Exact numerator and positive denominator for backend literal construction.
     #[must_use]
     pub fn parts(self) -> (i128, i128) {

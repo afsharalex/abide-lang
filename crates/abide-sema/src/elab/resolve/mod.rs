@@ -3167,6 +3167,39 @@ mod tests {
     }
 
     #[test]
+    fn numeric_branch_join_precedes_division_and_local_inference() {
+        let env = elaborate_src(
+            "
+            fn a(b: bool): real { (if b { 1 } else { 2.5 }) / 2 }
+            fn b(n: int): real { (match n { k if k == 1 => k
+                _ => 2.5 }) / 2 }
+            fn c(b: bool): int { (if b { 1 } else { 3 }) / 2 }",
+        );
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        for name in ["a", "b", "c"] {
+            let mut value = &env.fns[name].body;
+            while let EExpr::Block(items, _) = value {
+                value = items.last().unwrap();
+            }
+            if let EExpr::BinOp(_, BinOp::Add, _, rhs, _) = value {
+                value = rhs;
+            }
+            let EExpr::BinOp(ty, BinOp::Div, left, _, _) = value else {
+                panic!("{value:?}")
+            };
+            if name == "c" {
+                assert!(matches!(ty, Ty::Builtin(BuiltinTy::Int)));
+            } else {
+                assert!(
+                    matches!(left.ty(), Ty::Builtin(BuiltinTy::Real)),
+                    "{value:?}"
+                );
+                assert!(matches!(ty, Ty::Builtin(BuiltinTy::Real)));
+            }
+        }
+    }
+
+    #[test]
     fn real_function_boundary_resolves_exact_integer_embedding() {
         let env = elaborate_src("fn embed(n: int): real { n }");
         assert!(env.errors.is_empty(), "{:?}", env.errors);

@@ -126,6 +126,50 @@ fn initial_system_assumptions_distinguish_same_named_fields() {
     }
 }
 
+#[test]
+fn mixed_real_branches_prove_and_replay_at_the_common_sort() {
+    for solver in ["z3", "cvc5"] {
+        let functions = "
+            fn mixed(flag: bool): real ensures result == (if flag { 0.5 } else { 1.25 }) {
+                (if flag { 1 } else { 2.5 }) / 2
+            }
+            fn reversed(flag: bool): real ensures result == (if flag { 1.25 } else { 0.5 }) {
+                let n = if flag { 2.5 } else { 1 } in n / 2
+            }
+            fn guarded(n: int): real ensures result == (if n == 1 { 0.5 } else { 1.25 }) {
+                (match n { k if k == 1 => k
+                    _ => 2.5 }) / 2
+            }";
+        let valid = verify(functions, solver);
+        let invalid = verify(&functions.replace("0.5", "0.0"), solver);
+        for name in ["mixed", "reversed", "guarded"] {
+            assert_kind(&valid, name, "fn_contract_proved");
+            assert_kind(&invalid, name, "fn_contract_failed");
+        }
+        let model = "
+            system S { x: real = 0.0; command step() = { x' = (if x == 0.0 { 1 } else { 2.5 }) / 2; } }
+            verify halves [depth: 2] { assume { let s = S {}; stutter; } assert always s.x <= 1.25; }
+            verify wrong [depth: 2] { assume { let s = S {}; stutter; } assert always s.x <= 0.5; }
+            scene half { given { let s = S {}; } when { s.step(); } then { assert s.x == 0.5; } }";
+        let report = verify(model, solver);
+        assert_kind(&report, "halves", "checked");
+        assert_kind(&report, "half", "scene_pass");
+        assert_kind(&report, "wrong", "counterexample");
+        let replay = &result(&report, "wrong")["replay"];
+        assert_eq!(replay["checked"], true, "{report}");
+        assert_eq!(replay["property_violated"], true);
+        assert_eq!(replay["steps"], 2);
+    }
+}
+
+#[test]
+fn mixed_real_branches_execute_exactly_in_simulation() {
+    let model = "system S { x: real = 0.0; command step() = { x' = (if x == 0.0 { 1 } else { 2.5 }) / 2; } }
+        verify halves [depth: 2] { assume { let s = S {}; } assert always x <= 1.25; }";
+    let run = simulate(model, "S", "2").unwrap();
+    assert!(run.contains("1.25") || run.contains("5/4"), "{run}");
+}
+
 fn assert_not_proved(report: &Value, name: &str) {
     let kind = &result(report, name)["kind"];
     assert_ne!(kind, "fn_contract_proved", "{report}");

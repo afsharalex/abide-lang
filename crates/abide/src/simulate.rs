@@ -3297,14 +3297,23 @@ fn real_witness(value: abide_core::real::Real) -> WitnessValue {
 
 /// Evaluate supported real operations exactly on rational representations.
 /// This is a partial evaluator of mathematical real arithmetic, never an
-/// approximation through `f64`. Returns `None` unless BOTH operands are
-/// real-typed, so integer/other handling is unaffected.
+/// approximation through `f64`. Only embed integers when paired with a real.
 fn try_real_binop(
     op: &str,
     left: &WitnessValue,
     right: &WitnessValue,
 ) -> Option<Result<WitnessValue, String>> {
-    let (left, right) = (real_operand(left)?, real_operand(right)?);
+    if !matches!(left, WitnessValue::Real(_)) && !matches!(right, WitnessValue::Real(_)) {
+        return None;
+    }
+    let operand = |value: &WitnessValue| {
+        real_operand(value).or_else(|| {
+            value
+                .as_integer()
+                .map(|int| abide_core::real::Real::from_integer(int).map_err(|err| err.to_string()))
+        })
+    };
+    let (left, right) = (operand(left)?, operand(right)?);
     Some((|| {
         let (l, r) = (left?, right?);
         let arith = |res: Result<abide_core::real::Real, abide_core::real::RealArithError>| {
@@ -4604,6 +4613,20 @@ system Defaults {
             );
         }
         assert!(eval_binop("OpMod", &float_witness(f64::NAN), &float_witness(-0.0)).is_err());
+    }
+
+    #[test]
+    fn mixed_real_simulation_division_is_exact_in_both_orders() {
+        use super::WitnessValue::{Int, Real};
+        assert_eq!(
+            super::eval_binop("OpDiv", &Real("1".into()), &Int(3)),
+            Ok(Real("1/3".into()))
+        );
+        assert_eq!(
+            super::eval_binop("OpDiv", &Int(1), &Real("3".into())),
+            Ok(Real("1/3".into()))
+        );
+        assert!(super::eval_binop("OpDiv", &Real("1".into()), &Int(0)).is_err());
     }
 
     #[test]
