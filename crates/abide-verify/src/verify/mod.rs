@@ -6120,7 +6120,9 @@ fn check_verify_block(
         .iter()
         .any(|expr| defs.needs_strict_evaluation(expr));
     let edge_claim = verify_block.asserts.iter().any(IRExpr::contains_prime);
-    if !needs_source_check && !edge_claim {
+    // RustSAT already checks next-store relations over real edges. Keep its
+    // fragment dispatch before the scalar encoder, which has no store values.
+    if !needs_source_check && (!edge_claim || bound > 0) {
         if let Some(result) = relational::try_check_verify_block_relational(
             ir,
             verify_block,
