@@ -1630,12 +1630,18 @@ fn free_vars_inner(expr: &IRExpr, bound: &mut HashSet<String>, fv: &mut HashSet<
         IRExpr::While {
             cond,
             invariants,
+            decreases,
             body,
             ..
         } => {
             free_vars_inner(cond, bound, fv);
             for inv in invariants {
                 free_vars_inner(inv, bound, fv);
+            }
+            if let Some(rank) = decreases {
+                for measure in &rank.measures {
+                    free_vars_inner(measure, bound, fv);
+                }
             }
             free_vars_inner(body, bound, fv);
         }
@@ -2089,7 +2095,14 @@ fn substitute_var_inner(
                 .into_iter()
                 .map(|e| substitute_var_inner(e, var_name, replacement, repl_fv))
                 .collect(),
-            decreases,
+            decreases: decreases.map(|mut rank| {
+                rank.measures = rank
+                    .measures
+                    .into_iter()
+                    .map(|e| substitute_var_inner(e, var_name, replacement, repl_fv))
+                    .collect();
+                rank
+            }),
             body: Box::new(substitute_var_inner(*body, var_name, replacement, repl_fv)),
             span: None,
         },
@@ -2923,6 +2936,30 @@ mod tests {
             key: Box::new(IRType::Int),
             value: Box::new(IRType::Bool),
         }
+    }
+
+    #[test]
+    fn loop_measure_only_references_follow_argument_substitution() {
+        let expr = IRExpr::While {
+            cond: Box::new(bool_lit(false)),
+            invariants: vec![],
+            decreases: Some(IRDecreases {
+                star: false,
+                measures: vec![int_lit(4), var("bound", IRType::Int)],
+            }),
+            body: Box::new(int_lit(0)),
+            span: None,
+        };
+        let replaced = substitute_var(expr.clone(), "bound", &int_lit(3));
+        let IRExpr::While {
+            decreases: Some(rank),
+            ..
+        } = replaced
+        else {
+            panic!()
+        };
+        assert_eq!(rank.measures, [int_lit(4), int_lit(3)]);
+        assert!(free_vars(&expr).contains("bound"));
     }
 
     #[test]

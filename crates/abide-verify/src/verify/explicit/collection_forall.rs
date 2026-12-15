@@ -4,6 +4,7 @@ use super::*;
 
 pub(super) enum Domain<'a> {
     Indices(&'a IRExpr),
+    Prefix(&'a IRExpr),
     Support(Vec<&'a IRExpr>),
 }
 
@@ -17,8 +18,8 @@ fn independent(expr: &IRExpr, var: &str) -> bool {
 }
 
 pub(super) fn domain<'a>(var: &str, body: &'a IRExpr) -> Option<Domain<'a>> {
-    if let Some(seq) = index_guard(var, body) {
-        return Some(Domain::Indices(seq));
+    if let Some(domain) = index_guard(var, body) {
+        return Some(domain);
     }
     let mut sources = Vec::new();
     if collect(body, var, &mut sources) && !sources.is_empty() {
@@ -28,16 +29,25 @@ pub(super) fn domain<'a>(var: &str, body: &'a IRExpr) -> Option<Domain<'a>> {
     }
 }
 
-fn index_guard<'a>(var: &str, body: &'a IRExpr) -> Option<&'a IRExpr> {
+fn index_guard<'a>(var: &str, body: &'a IRExpr) -> Option<Domain<'a>> {
     let IRExpr::BinOp { op, left, .. } = body else {
         return None;
     };
     if op != "OpImplies" {
         return None;
     }
+    // A prefix invariant can further restrict eligible indices. Only peel
+    // trailing conjuncts. Evaluation still checks the entire implication.
+    let mut guard = left.as_ref();
+    while let IRExpr::BinOp { op, left, .. } = guard {
+        if op != "OpAnd" || !matches!(left.as_ref(), IRExpr::BinOp { op, .. } if op == "OpAnd") {
+            break;
+        }
+        guard = left;
+    }
     let IRExpr::BinOp {
         op, left, right, ..
-    } = left.as_ref()
+    } = guard
     else {
         return None;
     };
@@ -68,10 +78,20 @@ fn index_guard<'a>(var: &str, body: &'a IRExpr) -> Option<&'a IRExpr> {
     if op != "OpLt" || !variable(i, var) {
         return None;
     }
+    if matches!(
+        len.as_ref(),
+        IRExpr::Var {
+            ty: IRType::Int,
+            ..
+        }
+    ) && independent(len, var)
+    {
+        return Some(Domain::Prefix(len));
+    }
     let IRExpr::Card { expr, .. } = len.as_ref() else {
         return None;
     };
-    (is_sequence_expr(expr) && independent(expr, var)).then_some(expr)
+    (is_sequence_expr(expr) && independent(expr, var)).then_some(Domain::Indices(expr))
 }
 
 // Outside the union of these finite supports every observed membership and
@@ -132,6 +152,16 @@ impl Domain<'_> {
         let limit = "integer quantifier exceeds explicit collection budget";
         let mut points = BTreeSet::new();
         match self {
+            Self::Prefix(end) => {
+                let end = eval_expr_with_store_ranges(ctx, end)?
+                    .as_integer()
+                    .ok_or("expected concrete integer prefix bound")?;
+                let end = i64::try_from(end.max(0.into())).map_err(|_| limit)?;
+                if end > 256 {
+                    return Err(limit.into());
+                }
+                Ok((0..end).map(ExplicitValue::Int).collect())
+            }
             Self::Indices(seq) => {
                 let ExplicitValue::Seq(xs) = eval_expr_with_store_ranges(ctx, seq)? else {
                     return Err("expected sequence".into());

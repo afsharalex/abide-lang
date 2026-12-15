@@ -6938,6 +6938,12 @@ fn supports_state_expr(
                 return true;
             }
             if matches!(op.as_str(), "OpSetSubset" | "OpDisjoint") {
+                if [left, right]
+                    .iter()
+                    .all(|side| matches!(explicit_expr_type(side), Some(IRType::Set { .. })))
+                {
+                    return supported(left) && supported(right);
+                }
                 return supports_finite_set_literal_expr(
                     left,
                     current_system,
@@ -7744,8 +7750,19 @@ fn eval_expr_with_store_ranges(
                 ));
             }
             if matches!(op.as_str(), "OpSetSubset" | "OpDisjoint") {
-                let left = eval_finite_set_literal_values(ctx, left)?;
-                let right = eval_finite_set_literal_values(ctx, right)?;
+                let operand = |expr: &IRExpr| {
+                    if matches!(explicit_expr_type(expr), Some(IRType::Set { .. })) {
+                        let ExplicitValue::Set(values) = eval_expr_with_store_ranges(ctx, expr)?
+                        else {
+                            return Err("expected a concrete set".to_owned());
+                        };
+                        Ok(values.into_iter().collect::<HashSet<_>>())
+                    } else {
+                        eval_finite_set_literal_values(ctx, expr)
+                    }
+                };
+                let left = operand(left)?;
+                let right = operand(right)?;
                 let result = match op.as_str() {
                     "OpSetSubset" => left.is_subset(&right),
                     "OpDisjoint" => left.is_disjoint(&right),
@@ -10505,6 +10522,46 @@ verify safety {
     }
 
     #[test]
+    fn explicit_scheduler_selector_executes_the_source_scan() {
+        let original = include_str!("../../../abide/tests/fixtures/atomic_selection.ab");
+        for (source, expected) in [
+            (original.to_owned(), 0),
+            (
+                original.replace(
+                    "id: 1, priority: priority, affinity: Set(0), deps: Set()",
+                    "id: 1, priority: priority, affinity: Set(0), deps: Set(7)",
+                ),
+                1,
+            ),
+            (original.replace("affinity: Set(1)", "affinity: Set(0)"), 2),
+        ] {
+            let ir = crate::verify::tests::lower_source_file("scheduler.ab", &source);
+            let graph = explore_verify_state_space(
+                &ir,
+                &ir.verifies[0],
+                &super::super::VerifyConfig::default(),
+            )
+            .unwrap()
+            .expect("exact scheduler execution");
+            let states: Vec<_> = graph
+                .states
+                .iter()
+                .map(|state| {
+                    let fields = state.entity_slots().values().next().unwrap().fields();
+                    (fields["chosen"].clone(), fields["untouched"].clone())
+                })
+                .collect();
+            assert_eq!(
+                states,
+                vec![
+                    (op::WitnessValue::Int(-1), op::WitnessValue::Int(41)),
+                    (op::WitnessValue::Int(expected), op::WitnessValue::Int(41)),
+                ]
+            );
+        }
+    }
+
+    #[test]
     fn explicit_direct_atomic_computation_preserves_exact_state() {
         let ir = crate::verify::tests::lower_source_file(
             "direct.ab",
@@ -10733,17 +10790,24 @@ verify completion {{
             ("xs[0] == i implies i in m", Some(false)),
             ("i >= 0 and i < #xs implies xs[i] < 7", Some(false)),
             ("i >= 0 and i < #xs implies xs[i] <= 7", Some(true)),
+            ("i >= 0 and i < n and i != 0 implies xs[i] == 7", Some(true)),
+            ("i >= 0 and i < n and i != 0 implies xs[i] < 7", Some(false)),
+            ("i >= 0 and i < big implies i != 256", None),
+            ("i >= 0 and i < i implies false", None),
+            ("(i >= 0 and i < n or i == 9) implies i != 9", None),
             ("i in m or i + 1 != 10", None),
         ] {
             let ir = crate::verify::tests::lower_source_file(
                 "support.ab",
-                &format!("fn ok(m: Map<int,int>, xs:Seq<int>):bool = all i:int | {body};"),
+                &format!("fn ok(m: Map<int,int>, xs:Seq<int>, n:int, big:int):bool = all i:int | {body};"),
             );
             let mut expr = &ir.functions[0].body;
             while let IRExpr::Lam { body, .. } = expr {
                 expr = body;
             }
             let values = HashMap::from([
+                ("n".to_owned(), ExplicitValue::Int(2)),
+                ("big".to_owned(), ExplicitValue::Int(257)),
                 (
                     "m".to_owned(),
                     ExplicitValue::Map(BTreeMap::from([(

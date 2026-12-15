@@ -748,8 +748,18 @@ fn same_general_scheduler_selector_defines_atomic_transition_and_scene() {
     assert_kind(&report, "selected", "scene_pass");
     let wrong = source.replace("d.chosen == 0", "d.chosen == 1");
     let report = verify(&wrong, "z3");
+    assert_kind(&report, "select", "fn_contract_proved");
     assert_kind(&report, "scheduler_choice", "counterexample");
     assert_kind(&report, "selected", "scene_fail");
+    let replay = &report["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "scheduler_choice")
+        .unwrap()["replay"];
+    assert_eq!(replay["checked"], true, "{replay}");
+    assert_eq!(replay["property_violated"], true);
+    assert_eq!(replay["steps"], 1);
 }
 
 #[test]
