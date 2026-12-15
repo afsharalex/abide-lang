@@ -1947,10 +1947,16 @@ fn through_alias(
     system: &crate::ir::types::IRSystem,
 ) -> Option<IRExpr> {
     Some(match body {
-        IRExpr::Var { name, ty, span } if system.fields.iter().any(|f| f.name == *name) => {
+        IRExpr::Var { name, ty, span } => {
+            let field = match name.rsplit_once("::") {
+                Some((owner, field)) if owner == system.name => field,
+                Some(_) => return None,
+                None => name.as_str(),
+            };
+            let stored = system.fields.iter().find(|f| f.name == field)?;
             IRExpr::Field {
                 expr: Box::new(alias.clone()),
-                field: name.clone(),
+                field: stored.name.clone(),
                 ty: ty.clone(),
                 span: *span,
             }
