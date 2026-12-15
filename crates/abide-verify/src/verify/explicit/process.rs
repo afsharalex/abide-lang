@@ -888,6 +888,7 @@ impl<'m, 'ir> StateProperties<'m, 'ir> {
             let value = eval_expr_with_store_ranges(
                 ExplicitEvalCtx {
                     state,
+                    successor: None,
                     current_system: None,
                     system_fields: &self.fields,
                     entity_specs: &self.model.entity_specs,

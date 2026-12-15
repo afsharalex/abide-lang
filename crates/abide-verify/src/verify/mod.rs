@@ -3941,6 +3941,9 @@ fn record_verify_assert_precondition_obligations(
             .map(|_| ())
     };
     for expr in &verify_block.asserts {
+        if bound == 0 && expr.contains_prime() {
+            continue;
+        }
         if defs.needs_strict_evaluation(expr) {
             check_source_expression_domains(expr, defs, &encode)?;
         } else {
@@ -4066,6 +4069,22 @@ pub(crate) fn with_scope_invariants<'a>(
     std::borrow::Cow::Owned(merged)
 }
 
+fn unsupported_edge_formula(assertion: &IRExpr) -> bool {
+    fn nested_prime(expr: &IRExpr) -> bool {
+        if let IRExpr::Prime { expr, .. } = expr {
+            return expr.contains_prime();
+        }
+        let mut nested = false;
+        expr.for_each_child(&mut |child| nested |= nested_prime(child));
+        nested
+    }
+    let body = match assertion {
+        IRExpr::Always { body, .. } => body.as_ref(),
+        other => other,
+    };
+    temporal::contains_temporal(body) || nested_prime(body)
+}
+
 fn check_verify_block_tiered(
     ir: &IRProgram,
     vctx: &VerifyContext,
@@ -4125,6 +4144,15 @@ fn check_verify_block_tiered(
         config
     };
 
+    let edge_claim = effective_block.asserts.iter().any(IRExpr::contains_prime);
+    if edge_claim
+        && (config.unbounded_only
+            || config.finite_bmc
+            || relevant_systems.is_empty()
+            || effective_block.asserts.iter().any(unsupported_edge_formula))
+    {
+        return verify_unprovable(effective_block, "primed assertions require bounded atomic system safety checks with a single successor and no nested temporal operators".into(), effective_block.span);
+    }
     if config.finite_bmc {
         return finite_bmc::check(ir, effective_block, config);
     }
@@ -4165,6 +4193,11 @@ fn check_verify_block_tiered(
         }
     }
 
+    if edge_claim {
+        // State-only proof rules and liveness reductions do not establish an
+        // edge obligation. BMC also checks strict reads at each reached edge.
+        return check_verify_block_with_depth_search(ir, vctx, defs, effective_block, config);
+    }
     if let Some(reason) = collection_domain_failure {
         // A static assertion has no transition prefix to refine its domain.
         let standalone = effective_block.systems.is_empty() && effective_block.stores.is_empty();
@@ -6086,7 +6119,8 @@ fn check_verify_block(
         .asserts
         .iter()
         .any(|expr| defs.needs_strict_evaluation(expr));
-    if !needs_source_check {
+    let edge_claim = verify_block.asserts.iter().any(IRExpr::contains_prime);
+    if !needs_source_check && !edge_claim {
         if let Some(result) = relational::try_check_verify_block_relational(
             ir,
             verify_block,
@@ -6127,7 +6161,7 @@ fn check_verify_block(
         return result;
     }
 
-    if !needs_source_check {
+    if !needs_source_check && !edge_claim {
         call_domains::invariants::strengthen(&safety, config, &encoding, &solver);
     }
     let property_result = if needs_source_check {
@@ -6139,7 +6173,7 @@ fn check_verify_block(
             .with_store_ranges(system.store_ranges().clone());
         let mut properties = Vec::new();
         for property in &verify_block.asserts {
-            for step in 0..=bound {
+            for step in property::property_steps(property, 0, bound) {
                 match ctx.at_reached_state(&solver, |ctx| {
                     property::encode_prop_expr_with_ctx(pool, vctx, defs, ctx, property, step)
                 }) {
@@ -6170,7 +6204,11 @@ fn check_verify_block(
     } else {
         safety.step_properties()
     };
-    let solver = match harness::collection_paths::proves(system, pool, predicates, config) {
+    let solver = match if edge_claim {
+        None
+    } else {
+        harness::collection_paths::proves(system, pool, predicates, config)
+    } {
         Some(true) => return bmc_checked(&ctx),
         // Rebuild the original constraints with model search enabled before
         // any assertions. No path assumptions participate in extraction.
@@ -6534,7 +6572,10 @@ fn bmc_checked(ctx: &BmcResultCtx<'_>) -> VerificationResult {
     VerificationResult::Checked {
         name: ctx.verify_block.name.clone(),
         depth: ctx.bound,
-        method: None,
+        method: (ctx.bound == 0 && ctx.verify_block.asserts.iter().any(IRExpr::contains_prime))
+            .then(|| {
+                "bounded safety (no transitions, primed assertions hold vacuously)".to_owned()
+            }),
         time_ms: elapsed,
         assumptions: verify_assumptions(ctx.ir, ctx.verify_block),
         backend_diagnostics: vec![],

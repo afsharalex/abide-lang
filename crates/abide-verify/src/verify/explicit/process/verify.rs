@@ -316,6 +316,9 @@ pub(crate) fn check_verify_block(
 ) -> VerificationResult {
     let unsupported =
         |reason: String| capability(&block.name, reason, block.span, block.file.clone());
+    if block.asserts.iter().any(IRExpr::contains_prime) {
+        return unsupported("primed assertions are not supported across process boundaries".into());
+    }
     let layout = match ProcessInstances::for_verify(block) {
         Ok(layout) => layout,
         Err(reason) => return unsupported(reason),

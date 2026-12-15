@@ -318,6 +318,30 @@ Boolean and integer transitions. Symbolic deadlock checks outside the supported
 term fragment may return `UNPROVABLE`. The finite VM acceptance uses complete
 explicit-state graphs. [Transfer and deadlock controls](../crates/abide/tests/state_expression_soundness.rs)
 
+### Primed assertions over transitions
+
+In bounded atomic system verification, `assert always n' >= n;` compares the
+successor value with the current value on each actual transition. A stutter
+counts, so `n' > n` fails if stuttering is permitted. A trace of depth three
+has three edges and four states. There is no extra edge after the last state.
+At depth zero a transition assertion holds vacuously.
+
+The whole assertion containing a prime is checked on edges. Keep state
+requirements separate so they also cover the final state.
+
+```abide
+assert always n' >= n;
+assert always n <= 10;
+```
+
+For `assert always all c: C | c.n' >= c.n;` the quantifier selects the
+current slots and compares each with the same slot in the successor.
+Partial reads still need defined keys. Replay compares adjacent states only
+after matching the operation and its actual successor. Use bounded atomic
+safety checks for these assertions. Nested temporal operators, multiple
+successor levels, process boundaries and single-state sampling are unsupported.
+The result has the reported depth and store bounds.
+
 ## Atomic actions and imperative functions
 
 When a file fails the operation capability check, each selected verification

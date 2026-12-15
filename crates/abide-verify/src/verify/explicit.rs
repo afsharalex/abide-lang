@@ -347,6 +347,8 @@ struct ExplicitValidationScope<'a> {
 #[derive(Clone, Copy)]
 struct ExplicitEvalCtx<'a, 'spec> {
     state: &'a ExplicitState,
+    /// Present only while replaying a matched pair of witness states.
+    successor: Option<&'a ExplicitState>,
     current_system: Option<&'a str>,
     system_fields: &'a HashMap<String, usize>,
     entity_specs: &'a [ExplicitEntitySpec<'spec>],
@@ -869,6 +871,15 @@ impl<'a> ExplicitModel<'a> {
             // Property expansion can leave a declared call in a conditional
             // branch. Use the checked execution expansion before evaluating it.
             expand_entity_state_expr(&mut property, &defs)?;
+            if property.contains_prime() {
+                // The graph checker evaluates predicates at nodes. Only replay
+                // has an independently matched successor for this evaluation.
+                if initial_witness.is_none() {
+                    return Ok(None);
+                }
+                safety_properties.push(property);
+                continue;
+            }
             if !supports_state_expr(
                 &property,
                 None,
@@ -1085,6 +1096,7 @@ impl<'a> ExplicitModel<'a> {
             if !eval_bool_with_store_ranges(
                 ExplicitEvalCtx {
                     state,
+                    successor: None,
                     current_system: None,
                     system_fields: &self.system_field_indices,
                     entity_specs: &self.entity_specs,
@@ -1104,6 +1116,7 @@ impl<'a> ExplicitModel<'a> {
         match eval_expr_with_store_ranges(
             ExplicitEvalCtx {
                 state,
+                successor: None,
                 current_system: None,
                 system_fields: &self.system_field_indices,
                 entity_specs: &self.entity_specs,
@@ -1262,6 +1275,7 @@ impl<'a> ExplicitModel<'a> {
             if !eval_bool_with_store_ranges(
                 ExplicitEvalCtx {
                     state,
+                    successor: None,
                     current_system: Some(&step.system),
                     system_fields: &self.system_field_indices,
                     entity_specs: &self.entity_specs,
@@ -1289,6 +1303,7 @@ impl<'a> ExplicitModel<'a> {
         if !eval_bool_with_store_ranges(
             ExplicitEvalCtx {
                 state,
+                successor: None,
                 current_system: Some(&step.system),
                 system_fields: &self.system_field_indices,
                 entity_specs: &self.entity_specs,
@@ -1372,6 +1387,7 @@ impl<'a> ExplicitModel<'a> {
                 let value_locals = HashMap::new();
                 let ctx = ExplicitEvalCtx {
                     state,
+                    successor: None,
                     current_system: None,
                     system_fields: &self.system_field_indices,
                     entity_specs: &self.entity_specs,
@@ -2375,7 +2391,7 @@ fn visit_counterexample_witness(
             .iter()
             .map(|step| (step.system().to_owned(), step.command().to_owned()))
     }));
-    let (model, initial_states) = match ExplicitModel::build_with_extern_calls(
+    let (mut model, initial_states) = match ExplicitModel::build_with_extern_calls(
         &obligation,
         &vctx,
         true,
@@ -2413,6 +2429,11 @@ fn visit_counterexample_witness(
         );
     };
 
+    let (edge_properties, state_properties): (Vec<_>, Vec<_>) = model
+        .safety_properties
+        .into_iter()
+        .partition(IRExpr::contains_prime);
+    model.safety_properties = state_properties;
     let mut armed = vec![false; model.persistent_responses.len()];
     let mut property_violated = match model.property_holds(&current_state, &mut armed) {
         Ok(holds) => !holds,
@@ -2453,6 +2474,28 @@ fn visit_counterexample_witness(
                 format!("no matching operational successor for witness transition {index}"),
             );
         };
+        for expr in &edge_properties {
+            let ctx = ExplicitEvalCtx {
+                state: &current_state,
+                successor: Some(&next_state),
+                current_system: None,
+                system_fields: &model.system_field_indices,
+                entity_specs: &model.entity_specs,
+                store_ranges: &model.store_ranges,
+                value_locals: &HashMap::new(),
+                slot_locals: &model.initial_slot_locals,
+            };
+            match eval_bool_with_store_ranges(ctx, expr) {
+                Ok(holds) => property_violated |= !holds,
+                Err(err) => {
+                    return CounterexampleReplayReport::failed(
+                        steps,
+                        "explicit-state",
+                        format!("could not evaluate witness transition {index}: {err}"),
+                    )
+                }
+            }
+        }
         current_state = next_state;
         match model.property_holds(&current_state, &mut armed) {
             Ok(holds) => property_violated |= !holds,
@@ -5348,6 +5391,7 @@ fn execute_action(
 ) -> ExplicitBranches {
     let local_ctx = ExplicitEvalCtx {
         state: &state,
+        successor: None,
         current_system: Some(current_system),
         system_fields: &model.system_field_indices,
         entity_specs: &model.entity_specs,
@@ -6135,6 +6179,7 @@ fn execute_cross_call_like_result(
             eval_bool_with_store_ranges(
                 ExplicitEvalCtx {
                     state: &state,
+                    successor: None,
                     current_system: Some(&callee.system),
                     system_fields: &model.system_field_indices,
                     entity_specs: &model.entity_specs,
@@ -7514,6 +7559,7 @@ fn eval_expr(
     eval_expr_with_store_ranges(
         ExplicitEvalCtx {
             state,
+            successor: None,
             current_system,
             system_fields,
             entity_specs,
@@ -7540,6 +7586,16 @@ fn eval_expr_with_store_ranges(
         return recursive_member(root, &value).map(ExplicitValue::Bool);
     }
     match expr {
+        IRExpr::Prime { expr, .. } => eval_expr_with_store_ranges(
+            ExplicitEvalCtx {
+                state: ctx
+                    .successor
+                    .ok_or_else(|| "primed expression needs a successor".to_owned())?,
+                successor: None,
+                ..ctx
+            },
+            expr,
+        ),
         IRExpr::SetLit { elements, .. } => elements
             .iter()
             .map(|e| eval_expr_with_store_ranges(ctx, e)?.concrete_member())
@@ -8419,6 +8475,7 @@ fn eval_quantifier(
         if eval_bool_with_store_ranges(
             ExplicitEvalCtx {
                 state,
+                successor: ctx.successor,
                 current_system,
                 system_fields,
                 entity_specs,
@@ -8705,6 +8762,7 @@ fn eval_bool_with_locals(
     eval_bool_with_store_ranges(
         ExplicitEvalCtx {
             state,
+            successor: None,
             current_system,
             system_fields,
             entity_specs,
@@ -10180,6 +10238,7 @@ mod tests {
             let result = eval_expr_with_store_ranges(
                 ExplicitEvalCtx {
                     state: &state,
+                    successor: None,
                     current_system: None,
                     system_fields: &HashMap::new(),
                     entity_specs: &specs,
@@ -10202,6 +10261,7 @@ mod tests {
         let slots = HashMap::new();
         let ctx = ExplicitEvalCtx {
             state: &state,
+            successor: None,
             current_system: None,
             system_fields: &fields,
             entity_specs: &specs,
@@ -10294,6 +10354,7 @@ mod tests {
             )]);
             let ctx = ExplicitEvalCtx {
                 state: &state,
+                successor: None,
                 current_system: None,
                 system_fields: &fields,
                 entity_specs: &specs,
@@ -11706,6 +11767,45 @@ system Pair {
         );
         assert_eq!(replay_initial_values(branch, supplied), Ok(Vec::new()));
         assert!(replay_initial_values(source, Some(&op::WitnessValue::Int(1))).is_err());
+    }
+
+    #[test]
+    fn primed_replay_compares_only_actual_successors() {
+        let state = |n| {
+            op::State::builder()
+                .system_field("S", "n", op::WitnessValue::Int(n))
+                .build()
+        };
+        let transition = op::Transition::builder()
+            .atomic_step(
+                op::AtomicStep::builder(op::AtomicStepId::new("first").unwrap(), "S", "inc")
+                    .build()
+                    .unwrap(),
+            )
+            .build()
+            .unwrap();
+        let counterexample = |n| {
+            op::OperationalWitness::counterexample(
+                op::Behavior::from_parts(vec![state(0), state(n)], vec![transition.clone()])
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        for (claim, violated) in [("n' == n+1", false), ("n' == n", true)] {
+            let ir = crate::verify::tests::lower_source_file(
+                "replay.ab",
+                &format!(
+                    "system S {{ n:int = 0; command inc() = {{ n' = n+1; }} }}
+                 verify v [depth: 1] {{ assume {{ let s = S {{}}; }} assert always {claim}; }}"
+                ),
+            );
+            let report = replay_counterexample_witness(&ir, &ir.verifies[0], &counterexample(1));
+            assert!(report.checked, "{report:?}");
+            assert_eq!(report.property_violated, violated);
+            assert!(
+                !replay_counterexample_witness(&ir, &ir.verifies[0], &counterexample(2)).checked
+            );
+        }
     }
 
     #[test]

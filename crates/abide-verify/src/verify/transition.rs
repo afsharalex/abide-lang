@@ -594,6 +594,11 @@ fn simplify_static_bool_fragments(
     vctx: &VerifyContext,
     defs: &defenv::DefEnv,
 ) -> IRExpr {
+    // Folding away a prime can turn an edge predicate into a state
+    // predicate and spuriously require it at the final state.
+    if expr.contains_prime() {
+        return expr;
+    }
     if let Some(value) = static_bool_value(&expr, vctx, defs) {
         return bool_lit(value);
     }

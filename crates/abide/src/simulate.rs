@@ -862,6 +862,9 @@ impl<'a> Runtime<'a> {
                 .map_or_else(|| self.default_eval_system(), |system| system.name.clone());
             let stores = VerifyStoreLayout::new(verify);
             for (assert_index, assertion) in verify.asserts.iter().enumerate() {
+                if assertion.contains_prime() {
+                    return Err("primed assertions need adjacent states and cannot be sampled as state assertions".into());
+                }
                 let Some(state_expr) = simulation_state_assertion(assertion) else {
                     continue;
                 };

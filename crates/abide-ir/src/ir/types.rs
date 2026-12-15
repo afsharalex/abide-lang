@@ -2046,6 +2046,13 @@ pub struct IRTypeEntry {
 }
 
 impl IRExpr {
+    /// A primed observation needs a pair of adjacent states.
+    pub fn contains_prime(&self) -> bool {
+        let mut found = matches!(self, Self::Prime { .. });
+        self.for_each_child(&mut |child| found = found || child.contains_prime());
+        found
+    }
+
     /// Only a direct, empty application names a nullary call.
     pub fn nullary_callee(&self) -> Option<&str> {
         let Self::App {

@@ -285,6 +285,66 @@ fn entity_guard_reads_module_constants_and_respects_shadowing() {
     }
 }
 
+#[test]
+fn primed_assertions_check_real_edges_and_last_state_separately() {
+    let input = "
+        system S { n: int = 0; command inc() = { n' = n + 1; } }
+        verify monotone [depth: 3] { assume { let s = S {}; stutter; } assert always n' >= n; }
+        verify strict [depth: 3] { assume { let s = S {}; stutter; } assert always n' > n; }
+        verify last_edge [depth: 3] { assume { let s = S {}; stutter; } assert always n' <= 2; }
+        verify last_state [depth: 3] { assume { let s = S {}; stutter; } assert always n' >= n; assert always n <= 2; }
+        verify exact [depth: 3] { assume { let s = S {}; no stutter; } assert always n' == n + 1; }
+        verify together [depth: 3] { assume { let s = S {}; no stutter; } assert always (n' > n and n < 3); }
+        verify initial [depth: 0] { assume { let s = S {}; stutter; } assert always n' != n; }
+        verify zero [depth: 0] { assume { let s = S {}; stutter; } assert always n' != n; assert always n != 0; }
+        verify mixed [depth: 3] { assume { let s = S {}; stutter; } assert eventually n' > n; }";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(input, solver);
+        for name in ["monotone", "exact", "initial", "together"] {
+            assert_kind(&report, name, "checked");
+        }
+        assert!(
+            result(&report, "initial")["method"]
+                .as_str()
+                .is_some_and(|m| m.contains("no transitions")),
+            "{report}"
+        );
+        for name in ["strict", "last_edge", "last_state", "zero"] {
+            assert_kind(&report, name, "counterexample");
+            let replay = &result(&report, name)["replay"];
+            assert_eq!(replay["checked"], true, "{report}");
+            assert_eq!(replay["property_violated"], true, "{report}");
+        }
+        assert_kind(&report, "mixed", "unprovable");
+        assert!(result(&report, "mixed").to_string().contains("primed"));
+    }
+}
+
+#[test]
+fn primed_entity_fields_preserve_slots_and_partial_lookup() {
+    let input = "module Q;
+        entity C { identity id; n: int = 0; m: Map<int, int> = Map(); action inc() = { n' = n + 1; m' = m[1 := n + 1]; } }
+        system S(cs: Store<C>) { command inc(c: C) = { c.inc(); } }
+        verify monotone [depth: 3] { assume { store cs: C[1]; let s = S { cs: cs }; } assert always all c: C | c.n' >= c.n; }
+        verify frozen [depth: 3] { assume { store cs: C[1]; let s = S { cs: cs }; } assert always all c: C | c.n' == c.n; }
+        verify absent [depth: 3] { assume { store cs: C[1]; let s = S { cs: cs }; } assert always all c: C | c.m'[1] >= c.m[1]; }";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(input, solver);
+        assert_kind(&report, "monotone", "checked");
+        assert_kind(&report, "frozen", "counterexample");
+        assert_eq!(
+            result(&report, "frozen")["replay"]["property_violated"],
+            true,
+            "{report}"
+        );
+        assert_kind(&report, "absent", "unprovable");
+        assert!(
+            result(&report, "absent").to_string().contains("map key"),
+            "{report}"
+        );
+    }
+}
+
 fn assert_not_proved(report: &Value, name: &str) {
     let kind = &result(report, name)["kind"];
     assert_ne!(kind, "fn_contract_proved", "{report}");

@@ -622,6 +622,17 @@ pub(super) fn prop_domain_predicate(
     )
 }
 
+/// At depth d the trace has d edges and d+1 states. A single assertion
+/// containing a prime is evaluated as a whole at each edge's source.
+pub(super) fn property_steps(
+    expr: &IRExpr,
+    start: usize,
+    bound: usize,
+) -> impl Iterator<Item = usize> {
+    let edge = expr.contains_prime();
+    (start..=bound).take_while(move |step| !edge || *step < bound)
+}
+
 pub(super) fn encode_step_properties_all_steps(
     pool: &SlotPool,
     vctx: &VerifyContext,
@@ -634,7 +645,7 @@ pub(super) fn encode_step_properties_all_steps(
     let mut all_props = Vec::new();
 
     for property in step_properties {
-        for step in 0..=bound {
+        for step in property_steps(property, 0, bound) {
             let prop =
                 encode_property_at_step(pool, vctx, defs, property, step, store_ranges, systems)?;
             all_props.push(prop);
@@ -1370,8 +1381,11 @@ fn encode_prop_always_suffix(
     }
 
     let mut conjuncts = Vec::with_capacity(pool.bound - step + 1);
-    for future_step in step..=pool.bound {
+    for future_step in property_steps(body, step, pool.bound) {
         conjuncts.push(encode_prop_expr(pool, vctx, defs, ctx, body, future_step)?);
+    }
+    if conjuncts.is_empty() {
+        return Ok(smt::bool_const(true));
     }
     let refs: Vec<&Bool> = conjuncts.iter().collect();
     Ok(smt::bool_and(&refs))
@@ -5213,6 +5227,66 @@ mod tests {
             encode_prop_expr(&pool, &vctx, &defs, &ctx, &case.expr, 0).expect_err(
                 "unsupported property corpus case must not encode to a successful SMT bool",
             );
+        }
+    }
+
+    #[test]
+    fn primed_property_uses_each_transition_once_without_terminal_padding() {
+        for depth in [0, 1, 3] {
+            let ir = super::super::tests::lower_source_file("edges.ab", &format!(
+                "system S {{ n:int = 0; command inc() = {{ n' = n + 1; }} }}
+                verify v [depth: {depth}] {{ assume {{ let s = S {{}}; no stutter; }} assert always n' == n+1; }}"
+            ));
+            let vctx = VerifyContext::from_ir(&ir);
+            let defs = defenv::DefEnv::from_ir(&ir);
+            let systems = &ir.systems;
+            let pool =
+                crate::verify::create_slot_pool_with_systems(&[], &HashMap::new(), depth, systems)
+                    .unwrap();
+            let claim = &ir.verifies[0].asserts[0];
+            let IRExpr::Always { body, .. } = claim else {
+                panic!("{claim:?}")
+            };
+            let ranges = HashMap::new();
+            let all = encode_step_properties_all_steps(
+                &pool,
+                &vctx,
+                &defs,
+                std::slice::from_ref(body.as_ref()),
+                depth,
+                &ranges,
+                systems,
+            )
+            .unwrap();
+            let suffix =
+                encode_property_at_step(&pool, &vctx, &defs, claim, 0, &ranges, systems).unwrap();
+            for encoded in [all, suffix] {
+                for bad_edge in 0..=depth {
+                    let solver = AbideSolver::new();
+                    for t in 0..=depth {
+                        let n = pool.system_field_at("S", "n", t).unwrap();
+                        solver.assert(
+                            smt::smt_eq(
+                                n,
+                                &smt::int_val(
+                                    i64::try_from(t + usize::from(t > bad_edge)).unwrap(),
+                                ),
+                            )
+                            .unwrap(),
+                        );
+                    }
+                    if bad_edge == depth {
+                        solver.assert(smt::bool_not(&encoded));
+                    } else {
+                        solver.assert(&encoded);
+                    }
+                    assert_eq!(
+                        solver.check(),
+                        SatResult::Unsat,
+                        "depth {depth}, edge {bad_edge}"
+                    );
+                }
+            }
         }
     }
 

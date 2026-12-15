@@ -67,6 +67,7 @@ impl PersistentResponse {
         let slots = HashMap::from([(self.var.clone(), self.slot)]);
         let ctx = ExplicitEvalCtx {
             state,
+            successor: None,
             current_system: None,
             system_fields: &model.system_field_indices,
             entity_specs: &model.entity_specs,
