@@ -39,6 +39,9 @@ pub struct DefEnv {
     /// Original imperative bodies whose contracts were checked in this session.
     /// Instantiation still requires complete exact execution, never a summary.
     checked_computations: std::cell::RefCell<HashSet<String>>,
+    // Position of a directly recursive function's integer ranking parameter,
+    // if it has one. State encoders need finite definitions, not hypotheses.
+    recursive_ranks: HashMap<String, Option<usize>>,
     pub(super) mutual_members: std::rc::Rc<HashMap<String, (usize, crate::ir::types::IRFunction)>>,
     pub(super) recursive_functions: std::cell::RefCell<
         HashMap<String, std::rc::Rc<super::recursive::VerifiedRecursiveFunction>>,
@@ -78,6 +81,7 @@ impl DefEnv {
             system_derived: HashMap::new(),
             exact_helpers: Default::default(),
             checked_computations: Default::default(),
+            recursive_ranks: HashMap::new(),
             mutual_members: Default::default(),
             recursive_functions: Default::default(),
             checked_summaries: Default::default(),
@@ -105,8 +109,23 @@ impl DefEnv {
                 );
             }
         }
+        let mut recursive_ranks = HashMap::new();
         for f in &program.functions {
             let (params, body) = uncurry(&f.body);
+            if super::recursive::is_recursive(f) {
+                let rank = f.decreases.as_ref().filter(|d| !d.star).and_then(|d| {
+                    let [IRExpr::Var {
+                        name,
+                        ty: IRType::Int,
+                        ..
+                    }] = d.measures.as_slice()
+                    else {
+                        return None;
+                    };
+                    params.iter().position(|(p, _)| p == name)
+                });
+                recursive_ranks.insert(f.name.clone(), rank);
+            }
             defs.insert(
                 f.name.clone(),
                 DefEntry {
@@ -203,6 +222,7 @@ impl DefEnv {
             exact_helpers: Default::default(),
             checked_computations: Default::default(),
             mutual_members: std::rc::Rc::new(super::recursive::mutual_members(program)),
+            recursive_ranks,
             recursive_functions: Default::default(),
             checked_summaries: Default::default(),
             entity_derived,
@@ -473,6 +493,27 @@ impl DefEnv {
         ))
     }
 
+    /// Specialize one layer only. Keep each remaining call intact so its
+    /// actual arguments and requires clauses are checked on its own path.
+    pub(super) fn expand_state_app(&self, expr: &IRExpr) -> Option<IRExpr> {
+        let mut expanded = self.expand_app(expr)?;
+        let name = decompose_app_chain_name(expr)?;
+        if let Some(rank) = self.recursive_ranks.get(&name) {
+            let rank = (*rank)?;
+            let (_, args) = decompose_app_chain(expr)?;
+            let fuel = literal_fuel(args.get(rank)?)?;
+            if !(0..64).contains(&fuel) {
+                return None;
+            }
+            prune_static_branches(&mut expanded);
+            let mut calls = 0;
+            if !finite_descent(&expanded, &name, rank, fuel, &mut calls) {
+                return None;
+            }
+        }
+        Some(expanded)
+    }
+
     /// Expand the original executable body with eager, hygienic argument
     /// bindings and checked call domains. No verified summaries or registration
     /// are consulted: exact replay independently evaluates the resulting checks.
@@ -489,22 +530,37 @@ impl DefEnv {
         let mut bindings = Vec::new();
         let mut body = entry.body.clone();
         let mut requires = entry.requires.clone();
-        for ((param, ty), arg) in entry.params.iter().zip(args) {
-            let name = fresh_name("__execution_argument");
+        for (position, ((param, ty), arg)) in entry.params.iter().zip(args).enumerate() {
+            let binding = fresh_name("__execution_argument");
             let value = IRExpr::Var {
-                name: name.clone(),
+                name: binding.clone(),
                 ty: ty.clone(),
                 span: None,
             };
-            body = substitute_var(body, param, &value);
+            // Keep the eager binding and all domain checks. Only a closed,
+            // total rank can also be propagated into the original body so
+            // the next expansion can recognize the literal base case.
+            let rank = if self.recursive_ranks.get(&name) == Some(&Some(position)) {
+                literal_fuel(&arg).map(|value| IRExpr::Lit {
+                    ty: IRType::Int,
+                    value: crate::ir::types::LitVal::Int { value },
+                    span: None,
+                })
+            } else {
+                None
+            };
+            body = substitute_var(body, param, rank.as_ref().unwrap_or(&value));
             for requirement in &mut requires {
                 *requirement = substitute_var(requirement.clone(), param, &value);
             }
             bindings.push(crate::ir::types::LetBinding {
-                name,
+                name: binding,
                 ty: ty.clone(),
                 expr: arg,
             });
+        }
+        if self.recursive_ranks.contains_key(&name) {
+            prune_static_branches(&mut body);
         }
         let mut checks: Vec<_> = requires
             .into_iter()
@@ -1364,6 +1420,91 @@ fn collect_ir_pattern_names(pat: &crate::ir::types::IRPattern, into: &mut Vec<St
             collect_ir_pattern_names(right, into);
         }
     }
+}
+
+fn literal_fuel(expr: &IRExpr) -> Option<i64> {
+    match expr {
+        IRExpr::Lit {
+            value: crate::ir::types::LitVal::Int { value },
+            ty: IRType::Int,
+            ..
+        } => Some(*value),
+        IRExpr::BinOp {
+            op,
+            left,
+            right,
+            ty: IRType::Int,
+            ..
+        } if op == "OpSub" => literal_fuel(left)?.checked_sub(literal_fuel(right)?),
+        _ => None,
+    }
+}
+
+// Fold only closed, total tests. In particular a true right disjunct
+// cannot erase a partial read or a call obligation in the left operand.
+fn static_test(expr: &IRExpr) -> Option<bool> {
+    let IRExpr::BinOp {
+        op, left, right, ..
+    } = expr
+    else {
+        return None;
+    };
+    Some(match op.as_str() {
+        "OpOr" => static_test(left)? || static_test(right)?,
+        "OpAnd" => static_test(left)? && static_test(right)?,
+        "OpEq" => literal_fuel(left)? == literal_fuel(right)?,
+        "OpLe" => literal_fuel(left)? <= literal_fuel(right)?,
+        "OpGt" => literal_fuel(left)? > literal_fuel(right)?,
+        _ => return None,
+    })
+}
+
+fn prune_static_branches(expr: &mut IRExpr) {
+    if let IRExpr::IfElse {
+        cond,
+        then_body,
+        else_body: Some(other),
+        ..
+    } = expr
+    {
+        if let Some(take_then) = static_test(cond) {
+            *expr = if take_then {
+                *then_body.clone()
+            } else {
+                *other.clone()
+            };
+            prune_static_branches(expr);
+        } else {
+            prune_static_branches(then_body);
+            prune_static_branches(other);
+        }
+    }
+}
+
+// A single remaining self-call with a smaller closed rank bounds expansion
+// even in slot encoders without a separate preflight. Never truncate a call.
+fn finite_descent(expr: &IRExpr, name: &str, rank: usize, fuel: i64, calls: &mut usize) -> bool {
+    if let IRExpr::App { .. } = expr {
+        if decompose_app_chain_name(expr).as_deref() == Some(name) {
+            *calls += 1;
+            let Some((_, args)) = decompose_app_chain(expr) else {
+                return false;
+            };
+            return *calls == 1
+                && args
+                    .get(rank)
+                    .and_then(literal_fuel)
+                    .is_some_and(|n| (0..fuel).contains(&n))
+                && args
+                    .iter()
+                    .all(|arg| finite_descent(arg, name, rank, fuel, calls));
+        }
+    }
+    let mut valid = true;
+    expr.for_each_child(&mut |child| {
+        valid = valid && finite_descent(child, name, rank, fuel, calls)
+    });
+    valid
 }
 
 /// Peel off `Lam` wrappers to extract parameter list and innermost body.
@@ -3027,6 +3168,54 @@ mod tests {
             matches!(*body, IRExpr::Var { name, .. } if name == "status"),
             "let-bound names should shadow entity fields"
         );
+    }
+
+    #[test]
+    fn recursive_guard_expansion_stops_at_the_literal_base_case() {
+        let ir = super::super::tests::lower_source_file(
+            "guard.ab",
+            r"
+            fn reaches(x: int, n: int): bool requires n >= 0 decreases n {
+                if x == 1 { true } else if n == 0 or x == 0 { false }
+                else { reaches(x - 1, n - 1) }
+            }
+            fn fixed(x: int): bool = reaches(x, 3);
+            fn over_budget(x: int): bool = reaches(x, 64);
+            fn symbolic(x: int, n: int): bool = reaches(x, n);
+        ",
+        );
+        let defs = DefEnv::from_ir(&ir);
+        let check = |name| {
+            super::super::walkers::find_unsupported_transition_expr(
+                &defs.get(name).unwrap().body,
+                &defs,
+            )
+        };
+        assert_eq!(check("fixed"), None);
+        assert!(check("symbolic").is_some());
+        assert!(check("over_budget").is_some());
+        let mut call = defs.get("fixed").unwrap().body.clone();
+        for depth in 0..4 {
+            let expanded = defs.expand_app_for_execution(&call).unwrap().unwrap();
+            fn nested(expr: &IRExpr) -> Option<IRExpr> {
+                if matches!(expr, IRExpr::App { .. })
+                    && decompose_app_chain_name(expr).as_deref() == Some("reaches")
+                {
+                    return Some(expr.clone());
+                }
+                let mut child_call = None;
+                expr.for_each_child(&mut |child| {
+                    child_call = child_call.take().or_else(|| nested(child))
+                });
+                child_call
+            }
+            let Some(child) = nested(&expanded) else {
+                assert_eq!(depth, 3);
+                return;
+            };
+            call = child;
+        }
+        panic!("execution retained a recursive call past the zero case");
     }
 
     #[test]

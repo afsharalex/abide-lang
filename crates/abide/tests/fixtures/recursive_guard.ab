@@ -1,0 +1,28 @@
+fn reaches(parent: Map<int,int>, from: int, target: int, fuel: int): bool
+  requires fuel >= 0
+  decreases fuel
+{
+  if from == target { true }
+  else if fuel == 0 or from == 0 or not (from in parent) { false }
+  else { reaches(parent, parent[from], target, fuel - 1) }
+}
+entity Repo {
+  parent: Map<int,int> = Map(4, 3, 3, 2, 2, 1);
+  tip: int = 4;
+  deleted: bool = false;
+  action drop_ref() when reaches(parent, tip, 1, 3) = {
+    deleted' = true;
+  }
+}
+system Git(repos: Store<Repo>) {
+  command branch_delete(r: Repo) = { r.drop_ref(); }
+}
+scene merged {
+  given { store repos: Repo[1]; activate {r} in repos; let git = Git { repos: repos }; }
+  when { git.branch_delete(r); }
+  then { assert r.deleted; }
+}
+verify untouched [depth: 1] {
+  assume { store repos: Repo[1]; let git = Git { repos: repos }; stutter; }
+  assert always all r: Repo in repos | not r.deleted;
+}

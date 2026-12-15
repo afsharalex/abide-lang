@@ -2904,7 +2904,7 @@ fn expand_prop_expr(enc: PropertyEncodingCtx<'_>, expr: &IRExpr) -> Result<Optio
         }
         IRExpr::App { .. } => {
             record_prop_app_preconditions(enc, expr)?;
-            enc.defs.expand_app(expr)
+            enc.defs.expand_state_app(expr)
         }
         _ => None,
     })
@@ -2978,7 +2978,7 @@ fn encode_prop_constructor_field_or_call_value(
         } => Ok(Some(encode_prop_ctor_value(enc, enum_name, ctor, args)?)),
         IRExpr::App { func, .. } => {
             record_prop_app_preconditions(enc, expr)?;
-            if let Some(expanded) = enc.defs.expand_app(expr) {
+            if let Some(expanded) = enc.defs.expand_state_app(expr) {
                 return Ok(Some(encode_prop_value(
                     enc.pool,
                     enc.vctx,

@@ -547,7 +547,7 @@ fn try_encode_slot_app(
                 crate::verify::call_domains::record(condition, full_name.clone());
             }
         }
-        if let Some(expanded) = ctx.vctx.defs.expand_app(expr) {
+        if let Some(expanded) = ctx.vctx.defs.expand_state_app(expr) {
             return try_encode_slot_expr(ctx, &expanded, step);
         }
         return Err(format!(

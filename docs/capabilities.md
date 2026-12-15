@@ -673,6 +673,18 @@ body unsupported; they never truncate execution and publish a partial result.
 This route requires successful function verification and currently excludes
 assertions, admissions and parameter mutation. It does not add system steps.
 
+An atomic guard can also call a [recursive ancestry test](../crates/abide/tests/fixtures/recursive_guard.ab)
+with a fixed integer argument such as `reaches(parent, tip, target, 3)`.
+The function checks equality before testing for zero remaining links, so a
+target exactly three parents away is reachable. An absent parent ends the
+search. Those choices come from the function body. The verifier expands
+the actual conditional branches, preserving argument and precondition checks.
+This route requires a single integer ranking parameter, a literal or closed
+subtraction in the range 0 through 63, and at most one remaining self-call
+with a strictly smaller nonnegative rank per expansion. The base case must
+be recognizable without evaluating symbolic data. An unresolved call or
+exhausted expansion budget is unsupported and cannot prove a property.
+
 The [atomic computation controls](../crates/abide/tests/atomic_computation.rs)
 exercise collection loops and false-result/false-contract controls on both
 solvers. The original general scheduler selector, with record/set inputs and

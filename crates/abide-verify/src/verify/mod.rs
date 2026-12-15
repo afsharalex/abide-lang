@@ -7598,7 +7598,7 @@ fn expand_direct_def(expr: &IRExpr, defs: &defenv::DefEnv) -> Option<IRExpr> {
         }
     }
     if let IRExpr::App { .. } = expr {
-        if let Some(expanded) = defs.expand_app(expr) {
+        if let Some(expanded) = defs.expand_state_app(expr) {
             return Some(expanded);
         }
     }

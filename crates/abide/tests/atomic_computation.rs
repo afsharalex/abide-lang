@@ -1164,3 +1164,41 @@ fn quantified_record_removal_preserves_each_surviving_job() {
         assert_kind(&verify(&wrong, solver), "remove_at", "fn_contract_failed");
     }
 }
+
+#[test]
+fn recursive_branch_deletion_guard_follows_exactly_the_requested_links() {
+    let source = include_str!("fixtures/recursive_guard.ab");
+    for solver in ["z3", "cvc5"] {
+        for (target, fuel, verdict) in [
+            (4, 0, "scene_pass"),
+            (1, 3, "scene_pass"),
+            (1, 2, "scene_fail"),
+            (9, 4, "scene_fail"),
+        ] {
+            let case = source.replace("tip, 1, 3", &format!("tip, {target}, {fuel}"));
+            let report = verify(&case, solver);
+            assert_kind(&report, "reaches", "fn_contract_proved");
+            assert_kind(&report, "merged", verdict);
+            if verdict == "scene_pass" {
+                assert_kind(&report, "untouched", "counterexample");
+                let replay = &report["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["name"] == "untouched")
+                    .unwrap()["replay"];
+                assert_eq!(replay["checked"], true, "{replay}");
+                assert_eq!(replay["property_violated"], true, "{replay}");
+                assert_eq!(replay["steps"], 1);
+            } else {
+                assert_kind(&report, "untouched", "checked");
+            }
+        }
+        let updated = source
+            .split_once("verify untouched")
+            .unwrap()
+            .0
+            .replace("Map(4, 3, 3, 2, 2, 1)", "Map(4, 3)[3 := 2][2 := 1]");
+        assert_kind(&verify(&updated, solver), "merged", "scene_pass");
+    }
+}

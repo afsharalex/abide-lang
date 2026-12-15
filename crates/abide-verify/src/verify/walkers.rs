@@ -1539,7 +1539,7 @@ fn find_unsupported_scene_expr_inner(
                 return check(arg);
             }
         }
-        if let Some(expanded) = defs.expand_app(expr) {
+        if let Some(expanded) = defs.expand_state_app(expr) {
             if expansion_depth >= 64 {
                 return Some(
                     "recursive or excessively deep function expansion in state expression",

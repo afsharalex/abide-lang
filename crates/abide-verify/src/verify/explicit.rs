@@ -4017,7 +4017,8 @@ fn collect_initial_int_equality_candidate(
 /// Expand actual pure bodies, without the property normalizer's assert/assume
 /// erasure. Pure calls retain the raw unsupported-body precheck; imperative
 /// calls must normalize their complete executable body and runtime obligations.
-/// Recursive/admitted or incomplete execution remains unsupported.
+/// Only finite recursive expansion is allowed. Admitted or incomplete
+/// execution remains unsupported.
 fn expand_entity_state_expr(expr: &mut IRExpr, defs: &defenv::DefEnv) -> Result<(), String> {
     expand_entity_state_expr_at(expr, defs, 0)
 }
