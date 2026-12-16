@@ -227,8 +227,11 @@ These are deliberately visible, rather than silently replaced by assumptions:
   paths. They are **ADMITTED**, not checked Lean/Agda artifacts. Paths are
   explicitly placeholders. No such admission is imported into the main checks.
 - **QA output.** The structure script returns valid JSON for quoted contracts.
-  The [overlay script](qa/hypotheticals.qa) also prints a plain-text confirmation
-  in JSON mode. The suite checks the human assertion summary and exit code.
+  Run `abide qa examples/task-scheduler/qa/hypotheticals.qa --format json`
+  to see four lines. The first assertion finds no cycle, the overlay adds
+  `reopen`, the second assertion finds a cycle, and the explanation shows
+  the path back to `@Draft`. The overlay changes only this QA session.
+  The human summary counts two passing assertions and three executed queries.
   Exact terminal-set assertions for Worker and QueuePolicy have positive and
   negative controls;
   Job's graph summary remains informational because of its complex guards.

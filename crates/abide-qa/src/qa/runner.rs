@@ -101,13 +101,53 @@ pub fn run_qa_script_with_hooks<H: RunnerHooks>(
                 passed: 0,
                 failed: 0,
                 executed: 0,
-                output: vec![format!("error: cannot read {}: {e}", script_path.display())],
+                output: vec![message(
+                    json_mode,
+                    "load",
+                    "error",
+                    format!("error: cannot read {}: {e}", script_path.display()),
+                )],
                 diagnostics: Vec::new(),
             };
         }
     };
 
     run_qa_source_with_hooks(script_path, &script_content, spec_dir, json_mode, hooks)
+}
+
+// Query results already have a structured schema. Other runner events must
+// also occupy a single JSON line, even for multiline diagnostics and views.
+fn message(json: bool, verb: &str, status: &str, text: String) -> String {
+    if json {
+        serde_json::json!({"verb":verb,"status":status,"message":text}).to_string()
+    } else {
+        text
+    }
+}
+
+fn storage_notice(json: bool, count: usize) -> String {
+    if json {
+        serde_json::json!({"verb":"artifact","status":"stored","count":count}).to_string()
+    } else {
+        format!("stored {count} artifact(s)")
+    }
+}
+
+fn overlay_failure(
+    json: bool,
+    stage: &str,
+    error: impl std::fmt::Display,
+    cleared: usize,
+) -> String {
+    if json {
+        serde_json::json!({"verb":"abide","status":"error","stage":stage,
+            "message":error.to_string(),"invalidated":cleared})
+        .to_string()
+    } else if stage == "rebuild" {
+        format!("  ERROR: {error}")
+    } else {
+        format!("  ERROR: abide block {stage} error: {error}")
+    }
 }
 
 pub fn run_qa_source_with_hooks<H: RunnerHooks>(
@@ -125,7 +165,12 @@ pub fn run_qa_source_with_hooks<H: RunnerHooks>(
                 passed: 0,
                 failed: 0,
                 executed: 0,
-                output: vec![format!("error: {}: {e}", script_path.display())],
+                output: vec![message(
+                    json_mode,
+                    "parse",
+                    "error",
+                    format!("error: {}: {e}", script_path.display()),
+                )],
                 diagnostics: vec![diagnostic],
             };
         }
@@ -164,7 +209,10 @@ pub fn run_qa_source_with_hooks<H: RunnerHooks>(
                 passed: 0,
                 failed: 0,
                 executed: 0,
-                output: errors,
+                output: errors
+                    .into_iter()
+                    .map(|e| message(json_mode, "load", "error", e))
+                    .collect(),
                 diagnostics: Vec::new(),
             };
         }
@@ -188,7 +236,7 @@ pub fn run_qa_source_with_hooks<H: RunnerHooks>(
                 Ok(parsed) => {
                     if !parsed.errors.is_empty() {
                         for err in &parsed.errors {
-                            output.push(format!("  ERROR: abide block parse error: {err}"));
+                            output.push(overlay_failure(json_mode, "parse", err, 0));
                         }
                         failed += 1;
                         continue;
@@ -200,16 +248,20 @@ pub fn run_qa_source_with_hooks<H: RunnerHooks>(
                     match rebuild_model(&base_env) {
                         Ok(new_model) => {
                             model = new_model;
-                            output.push("  OK: abide block applied (in-memory)".to_owned());
-                            if cleared > 0 {
-                                output.push(format!(
+                            if json_mode {
+                                output.push(serde_json::json!({"verb":"abide","status":"ok","invalidated":cleared}).to_string());
+                            } else {
+                                output.push("  OK: abide block applied (in-memory)".to_owned());
+                                if cleared > 0 {
+                                    output.push(format!(
                                     "  OK: invalidated {cleared} stored artifacts after model change"
                                 ));
+                                }
                             }
                         }
                         Err(errors) => {
                             for e in &errors {
-                                output.push(format!("  ERROR: {e}"));
+                                output.push(overlay_failure(json_mode, "rebuild", e, cleared));
                             }
                             failed += 1;
                         }
@@ -217,7 +269,7 @@ pub fn run_qa_source_with_hooks<H: RunnerHooks>(
                 }
                 Err(errors) => {
                     for err in errors {
-                        output.push(format!("  ERROR: abide block lex error: {err}"));
+                        output.push(overlay_failure(json_mode, "lex", err, 0));
                     }
                     failed += 1;
                 }
@@ -231,14 +283,19 @@ pub fn run_qa_source_with_hooks<H: RunnerHooks>(
                     let results = verify_all(&ir_program, &VerifyConfig::default());
                     let stored = artifacts.record_verify_results(&results);
                     for result in &results {
-                        output.push(result.to_string());
+                        output.push(message(json_mode, "verify", "result", result.to_string()));
                     }
-                    output.push(format!("stored {stored} artifact(s)"));
+                    output.push(storage_notice(json_mode, stored));
                 }
                 Err(errors) => {
                     failed += 1;
                     for e in errors {
-                        output.push(format!("  ERROR: {e}"));
+                        output.push(message(
+                            json_mode,
+                            "verify",
+                            "error",
+                            format!("  ERROR: {e}"),
+                        ));
                     }
                 }
             }
@@ -255,18 +312,33 @@ pub fn run_qa_source_with_hooks<H: RunnerHooks>(
                             .or_else(|| simulation.systems.first().cloned())
                             .unwrap_or_else(|| "simulation".to_owned());
                         let stored = artifacts.record_simulation_result(name, simulation.clone());
-                        output.push(render_simulation_summary(&simulation));
-                        output.push(format!("stored {stored} artifact(s)"));
+                        output.push(message(
+                            json_mode,
+                            "simulate",
+                            "result",
+                            render_simulation_summary(&simulation),
+                        ));
+                        output.push(storage_notice(json_mode, stored));
                     }
                     Err(err) => {
                         failed += 1;
-                        output.push(format!("error: {err}"));
+                        output.push(message(
+                            json_mode,
+                            "simulate",
+                            "error",
+                            format!("error: {err}"),
+                        ));
                     }
                 },
                 Err(errors) => {
                     failed += 1;
                     for e in errors {
-                        output.push(format!("  ERROR: {e}"));
+                        output.push(message(
+                            json_mode,
+                            "simulate",
+                            "error",
+                            format!("  ERROR: {e}"),
+                        ));
                     }
                 }
             }
@@ -279,18 +351,33 @@ pub fn run_qa_source_with_hooks<H: RunnerHooks>(
                     Ok(state_space) => {
                         let name = state_space_artifact_name(&state_space, request);
                         let stored = artifacts.record_state_space_result(name, state_space.clone());
-                        output.push(render_state_space_summary(&state_space));
-                        output.push(format!("stored {stored} artifact(s)"));
+                        output.push(message(
+                            json_mode,
+                            "explore",
+                            "result",
+                            render_state_space_summary(&state_space),
+                        ));
+                        output.push(storage_notice(json_mode, stored));
                     }
                     Err(err) => {
                         failed += 1;
-                        output.push(format!("error: {err}"));
+                        output.push(message(
+                            json_mode,
+                            "explore",
+                            "error",
+                            format!("error: {err}"),
+                        ));
                     }
                 },
                 Err(errors) => {
                     failed += 1;
                     for e in errors {
-                        output.push(format!("  ERROR: {e}"));
+                        output.push(message(
+                            json_mode,
+                            "explore",
+                            "error",
+                            format!("  ERROR: {e}"),
+                        ));
                     }
                 }
             }
@@ -299,21 +386,37 @@ pub fn run_qa_source_with_hooks<H: RunnerHooks>(
         if matches!(stmt, QAStatement::Artifacts) {
             executed += 1;
             if artifacts.is_empty() {
-                output.push("No stored artifacts.".to_owned());
+                output.push(message(
+                    json_mode,
+                    "artifacts",
+                    "empty",
+                    "No stored artifacts.".to_owned(),
+                ));
             } else {
                 for artifact in artifacts.artifacts() {
-                    output.push(artifact.summary_line());
+                    output.push(message(
+                        json_mode,
+                        "artifacts",
+                        "result",
+                        artifact.summary_line(),
+                    ));
                 }
             }
             continue;
         }
-        if let Some(rendered) = handle_artifact_statement(stmt, &artifacts) {
+        if let Some(rendered) = handle_artifact_statement(stmt, &artifacts, json_mode) {
             executed += 1;
             match rendered {
-                Ok(text) => output.push(text),
+                Ok(text) if matches!(stmt, QAStatement::ExportArtifact { .. }) => output.push(text),
+                Ok(text) => output.push(message(json_mode, "artifact", "result", text)),
                 Err(err) => {
                     failed += 1;
-                    output.push(format!("error: {err}"));
+                    output.push(message(
+                        json_mode,
+                        "artifact",
+                        "error",
+                        format!("error: {err}"),
+                    ));
                 }
             }
             continue;
@@ -754,6 +857,94 @@ status: TicketStatus = @Open;
         assert_eq!(result.executed, 1, "{:?}", result.output);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn overlay_rows(result: &QARunResult) -> Vec<serde_json::Value> {
+        result
+            .output
+            .join("\n")
+            .lines()
+            .map(|line| {
+                serde_json::from_str(line)
+                    .unwrap_or_else(|e| panic!("invalid JSON line {line:?}: {e}"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn qa_overlay_json_invalidation_clears_artifacts_and_keeps_counts() {
+        let dir = std::env::temp_dir().join(format!("abide-qa-overlay-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        write_basic_runner_spec(&dir);
+        let result = run_qa_source_with_hooks(
+            &dir.join("query.qa"),
+            r#"load "model.ab"
+assert terminal Ticket.status == { @Open, @Closed }
+simulate --system Commerce --steps 1
+export artifact 1 json
+abide { entity Invoice { identity id; } }
+artifacts
+assert reachable Ticket.status -> @Closed
+"#,
+            None,
+            true,
+            &mut StubSimulationHooks,
+        );
+        let _ = fs::remove_dir_all(dir);
+        assert_eq!(
+            (result.passed, result.failed, result.executed),
+            (1, 1, 5),
+            "{:?}",
+            result.output
+        );
+        let rows = overlay_rows(&result);
+        assert_eq!(rows.len(), 7);
+        assert_eq!(rows[0]["status"], "pass");
+        assert_eq!(rows[1]["verb"], "simulate");
+        assert_eq!(rows[2]["status"], "stored");
+        assert_eq!(rows[2]["count"], 1);
+        assert_eq!(rows[3]["systems"][0], "Commerce");
+        assert_eq!(
+            rows[4],
+            serde_json::json!({"verb":"abide","status":"ok","invalidated":1})
+        );
+        assert_eq!(rows[5]["verb"], "artifacts");
+        assert_eq!(rows[5]["status"], "empty");
+        assert_eq!(rows[6]["status"], "fail");
+    }
+
+    #[test]
+    fn qa_overlay_json_errors_identify_the_failed_stage() {
+        let dir = std::env::temp_dir().join(format!("abide-qa-stages-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        write_basic_runner_spec(&dir);
+        for (stage, code) in [
+            ("lex", r#"entity Broken { status: int = " }"#),
+            ("parse", "entity Broken { status: }"),
+            ("rebuild", "entity Broken { status: MissingType; }"),
+        ] {
+            let result = run_qa_source(
+                &dir.join("query.qa"),
+                &format!("load \"model.ab\"\nabide {{ {code} }}\n"),
+                None,
+                true,
+            );
+            assert_eq!(
+                (result.passed, result.failed, result.executed),
+                (0, 1, 0),
+                "{:?}",
+                result.output
+            );
+            let rows = overlay_rows(&result);
+            assert!(!rows.is_empty());
+            for row in rows {
+                assert_eq!(row["verb"], "abide");
+                assert_eq!(row["status"], "error");
+                assert_eq!(row["stage"], stage);
+                assert!(!row["message"].as_str().unwrap().is_empty());
+            }
+        }
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1323,6 +1514,7 @@ system Commerce(orders: Store<Order>) {
                 index: 0,
             },
             &store,
+            false,
         )
         .expect("state statement")
         .expect("state render");
@@ -1335,6 +1527,7 @@ system Commerce(orders: Store<Order>) {
                 to: 1,
             },
             &store,
+            false,
         )
         .expect("diff statement")
         .expect("diff render");
@@ -1346,6 +1539,7 @@ system Commerce(orders: Store<Order>) {
                 format: "json".to_owned(),
             },
             &store,
+            false,
         )
         .expect("export statement")
         .expect("json export");
@@ -1357,6 +1551,7 @@ system Commerce(orders: Store<Order>) {
                 format: "text".to_owned(),
             },
             &store,
+            false,
         )
         .expect("export statement")
         .unwrap_err();
@@ -1611,6 +1806,7 @@ pub fn render_state_space_summary(state_space: &StateSpaceArtifact) -> String {
 fn handle_artifact_statement(
     stmt: &QAStatement,
     artifacts: &ArtifactStore,
+    json_mode: bool,
 ) -> Option<Result<String, String>> {
     match stmt {
         QAStatement::ShowArtifact(selector) => Some(
@@ -1643,7 +1839,7 @@ fn handle_artifact_statement(
                 .ok_or_else(|| format!("unknown artifact selector `{selector}`"))
                 .and_then(|artifact| {
                     if format == "json" {
-                        artifact.export_json()
+                        artifact.render_json(json_mode)
                     } else {
                         Err(format!("unsupported export format `{format}`"))
                     }

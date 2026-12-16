@@ -213,12 +213,23 @@ impl Artifact {
     }
 
     pub fn export_json(&self) -> Result<String, String> {
+        self.render_json(false)
+    }
+
+    pub(super) fn render_json(&self, compact: bool) -> Result<String, String> {
+        fn encode<T: serde::Serialize>(value: &T, compact: bool) -> serde_json::Result<String> {
+            if compact {
+                serde_json::to_string(value)
+            } else {
+                serde_json::to_string_pretty(value)
+            }
+        }
         match &self.payload {
-            ArtifactPayload::Evidence(evidence) => serde_json::to_string_pretty(evidence)
+            ArtifactPayload::Evidence(evidence) => encode(evidence, compact)
                 .map_err(|err| format!("failed to serialize evidence: {err}")),
-            ArtifactPayload::Simulation(simulation) => serde_json::to_string_pretty(simulation)
+            ArtifactPayload::Simulation(simulation) => encode(simulation, compact)
                 .map_err(|err| format!("failed to serialize simulation: {err}")),
-            ArtifactPayload::StateSpace(state_space) => serde_json::to_string_pretty(state_space)
+            ArtifactPayload::StateSpace(state_space) => encode(state_space, compact)
                 .map_err(|err| format!("failed to serialize state space: {err}")),
         }
     }

@@ -92,7 +92,7 @@ ask systems                                  // list all systems
 ask types                                    // list all types
 ask invariants on Account                    // declared entity invariants (listing, not proof)
 ask invariants on Banking                    // declared system invariants (listing, not proof)
-ask contracts on Account.deposit             // guards/ensures on an action
+ask contracts on Account.deposit             // when, requires, ensures and updates
 ask events on Order.status                   // which events touch this field
 ask match-coverage Order.status              // match arm completeness
 ```
@@ -267,12 +267,28 @@ Structural QA queries execute against a FlowModel — a precomputed graph of sta
 
 **`explain` over `why_not`.** One keyword for both positive and negative diagnostics. `explain reachable ...` tells you why something is reachable. `explain not reachable ...` tells you why not.
 
-**JSON output for CI.** Use `--format json` for query results and check
-the command's exit status. The [scheduler structure script](../examples/task-scheduler/qa/structure.qa)
-emits JSON objects, including contract text with embedded quotes.
-An embedded `abide { ... }` block currently prints a plain-text confirmation
-even in JSON mode. The [overlay example](../examples/task-scheduler/qa/hypotheticals.qa)
-therefore produces a mixed stream. Run that script in human mode.
+**Reading action contracts.** `ask contracts on E.action` lists the enabledness
+guard (`when`), each caller obligation (`requires`), the postcondition (`ensures`)
+if present, and the updates. An action with `when true` can still have caller
+obligations. Record updates use bracket notation, such as
+`updates data' = data[objects := data.objects[oid := obj]]`. This is a structural
+view of the compiled model. Use verification to check the claims.
+
+**JSON output for CI.** With `--format json`, parse each line of standard
+output as a JSON object and check the exit status. The [scheduler overlay
+example](../examples/task-scheduler/qa/hypotheticals.qa) emits this event between
+two passing assertions.
+
+```json
+{"verb":"abide","status":"ok","invalidated":0}
+```
+
+`invalidated` counts discarded artifacts. An overlay adds no assertion or
+executed query. A failed block gives a nonzero exit and emits errors with
+`status` set to `error`, a `stage` of `lex`, `parse` or `rebuild`, and a
+`message`. Verification, simulation and exploration summaries use
+`status` set to `result`, which carries no proof guarantee. An explicit
+`export artifact ... json` emits the artifact itself on one line.
 
 ## Block-Form Queries
 

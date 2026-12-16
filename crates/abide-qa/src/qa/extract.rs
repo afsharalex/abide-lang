@@ -71,6 +71,11 @@ pub fn extract(ir: &IRProgram) -> FlowModel {
                 entity: entity.name.clone(),
                 action: transition.name.clone(),
                 guard: display_ir_expr(&transition.guard),
+                preconditions: transition
+                    .preconditions
+                    .iter()
+                    .map(display_ir_expr)
+                    .collect(),
                 postcondition: transition.postcondition.as_ref().map(display_ir_expr),
                 updates: transition
                     .updates
@@ -761,6 +766,70 @@ fn collect_event_actions(
     }
 }
 
+// Relative precedence of the binary operators rendered below. Keep explicit
+// grouping at equal precedence, including subtraction and implication.
+fn binary_precedence(op: &str) -> u8 {
+    match op {
+        "OpImplies" => 1,
+        "OpOr" => 2,
+        "OpAnd" => 3,
+        "OpEq" | "OpNEq" | "OpMapHas" | "OpSeqContains" => 4,
+        "OpLt" | "OpGt" | "OpLe" | "OpGe" => 5,
+        "OpAdd" | "OpSub" => 6,
+        "OpMul" | "OpDiv" | "OpMod" => 7,
+        _ => 0,
+    }
+}
+
+fn operand_text(expr: &IRExpr, parent: u8) -> String {
+    let text = display_ir_expr(expr);
+    let group = match expr {
+        IRExpr::BinOp { op, .. } => binary_precedence(op) <= parent,
+        IRExpr::Let { .. } | IRExpr::Forall { .. } | IRExpr::Exists { .. } => true,
+        IRExpr::UnOp { op, .. } => op == "OpNot" && parent >= 4,
+        _ => false,
+    };
+    if group {
+        format!("({text})")
+    } else {
+        text
+    }
+}
+
+/// Recover only the compiler's single-evaluation record update. All other
+/// fields must project their own value from the same temporary.
+fn display_record_update(
+    bindings: &[crate::ir::types::LetBinding],
+    body: &IRExpr,
+) -> Option<String> {
+    let [binding] = bindings else { return None };
+    let IRExpr::Tuple {
+        ty: ty @ IRType::Record { fields, .. },
+        elements,
+        ..
+    } = body
+    else {
+        return None;
+    };
+    if binding.name != "$record_update" || binding.ty != *ty || fields.len() != elements.len() {
+        return None;
+    }
+    let mut changed = fields.iter().zip(elements).filter(|(decl, value)| {
+        !matches!(value, IRExpr::Field { expr, field, .. }
+            if *field == decl.name && matches!(expr.as_ref(), IRExpr::Var { name, .. } if *name == binding.name))
+    });
+    let (field, value) = changed.next()?;
+    if changed.next().is_some() {
+        return None;
+    }
+    Some(format!(
+        "{}[{} := {}]",
+        display_ir_expr(&binding.expr),
+        field.name,
+        display_ir_expr(value)
+    ))
+}
+
 /// Render an IR expression as a human-readable string for QA output.
 fn display_ir_expr(expr: &IRExpr) -> String {
     match expr {
@@ -770,7 +839,7 @@ fn display_ir_expr(expr: &IRExpr) -> String {
             crate::ir::types::LitVal::Bool { value } => value.to_string(),
             crate::ir::types::LitVal::Real { value } => value.to_string(),
             crate::ir::types::LitVal::Float { value } => value.to_string(),
-            crate::ir::types::LitVal::Str { value } => format!("\"{value}\""),
+            crate::ir::types::LitVal::Str { value } => format!("{value:?}"),
         },
         IRExpr::Var { name, .. } => name.clone(),
         IRExpr::Ctor { ctor, args, .. } => {
@@ -791,6 +860,15 @@ fn display_ir_expr(expr: &IRExpr) -> String {
         IRExpr::BinOp {
             op, left, right, ..
         } => {
+            let level = binary_precedence(op);
+            // The lowered membership test takes the collection first.
+            if matches!(op.as_str(), "OpMapHas" | "OpSeqContains") {
+                return format!(
+                    "{} in {}",
+                    operand_text(right, level),
+                    operand_text(left, level)
+                );
+            }
             let op_str = match op.as_str() {
                 "OpEq" => "==",
                 "OpNEq" => "!=",
@@ -810,9 +888,9 @@ fn display_ir_expr(expr: &IRExpr) -> String {
             };
             format!(
                 "{} {} {}",
-                display_ir_expr(left),
+                operand_text(left, level),
                 op_str,
-                display_ir_expr(right)
+                operand_text(right, level)
             )
         }
         IRExpr::UnOp { op, operand, .. } => {
@@ -821,7 +899,7 @@ fn display_ir_expr(expr: &IRExpr) -> String {
                 "OpNeg" => "-",
                 other => other,
             };
-            format!("{op_str} {}", display_ir_expr(operand))
+            format!("{op_str} {}", operand_text(operand, u8::MAX))
         }
         IRExpr::Always { body, .. } => format!("always {}", display_ir_expr(body)),
         IRExpr::Eventually { body, .. } => format!("eventually {}", display_ir_expr(body)),
@@ -893,6 +971,9 @@ fn display_ir_expr(expr: &IRExpr) -> String {
         }
         IRExpr::Lam { param, body, .. } => format!("fn({param}) => {}", display_ir_expr(body)),
         IRExpr::Let { bindings, body, .. } => {
+            if let Some(update) = display_record_update(bindings, body) {
+                return update;
+            }
             let binds: Vec<String> = bindings
                 .iter()
                 .map(|b| format!("{} = {}", b.name, display_ir_expr(&b.expr)))
@@ -924,6 +1005,25 @@ fn display_ir_expr(expr: &IRExpr) -> String {
         IRExpr::SeqLit { elements, .. } => {
             let elems: Vec<String> = elements.iter().map(display_ir_expr).collect();
             format!("Seq({})", elems.join(", "))
+        }
+        IRExpr::Tuple {
+            elements,
+            ty: IRType::Record { name, fields },
+            ..
+        } => {
+            if fields.len() != elements.len() {
+                return format!("<invalid {name} record>");
+            }
+            let values: Vec<_> = fields
+                .iter()
+                .zip(elements)
+                .map(|(field, value)| format!("{}: {}", field.name, display_ir_expr(value)))
+                .collect();
+            format!("{name} {{ {} }}", values.join(", "))
+        }
+        IRExpr::Tuple { elements, .. } => {
+            let values: Vec<_> = elements.iter().map(display_ir_expr).collect();
+            format!("({})", values.join(", "))
         }
         IRExpr::MapLit { entries, .. } => {
             let pairs: Vec<String> = entries
@@ -2049,6 +2149,31 @@ mod tests {
         );
         let (ir, _) = crate::ir::lower::lower_for_verification(&result);
         extract(&ir)
+    }
+
+    #[test]
+    fn qa_contracts_render_chained_updates_without_confusing_record_construction() {
+        let model = model_of(
+            r"
+            struct Index { entries: Map<int, int>, revision: int }
+            entity Repo {
+                data: Index;
+                action store(k: int, v: int) = {
+                    data' = data[entries := data.entries[k := v]][revision := data.revision + 1];
+                }
+                action reset() = { data' = Index { entries: data.entries, revision: 0 }; }
+            }
+        ",
+        );
+        let update = |name: &str| &model.action_contracts[&("Repo".into(), name.into())].updates;
+        assert_eq!(
+            update("store"),
+            &["data' = data[entries := data.entries[k := v]][revision := data.revision + 1]"]
+        );
+        assert_eq!(
+            update("reset"),
+            &["data' = Index { entries: data.entries, revision: 0 }"]
+        );
     }
 
     fn edges(model: &FlowModel, owner: &str) -> Vec<(String, Option<String>, String)> {

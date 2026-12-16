@@ -339,8 +339,8 @@ Flags:
 - `-f, --from <dir>`
 - `--format {human,json}`
 
-For scripts containing embedded Abide blocks, see the
-[QA output limitation](qa-language.md#execution-model) before parsing JSON.
+With `--format json`, read one JSON object per line of standard output and
+check the exit status. See [QA output and overlays](qa-language.md#execution-model).
 
 ## `abide repl`
 

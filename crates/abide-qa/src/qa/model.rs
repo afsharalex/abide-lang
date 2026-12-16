@@ -169,6 +169,8 @@ pub struct ActionContract {
     pub action: String,
     /// Availability guard (when) clause as a human-readable string.
     pub guard: String,
+    /// Caller obligations in declaration order, separate from availability.
+    pub preconditions: Vec<String>,
     /// Postcondition (ensures) clause, if present.
     pub postcondition: Option<String>,
     /// Fields updated by this action.

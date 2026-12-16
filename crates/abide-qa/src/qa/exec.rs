@@ -481,6 +481,12 @@ fn execute_contracts_query(model: &FlowModel, entity: &str, action: &str) -> Que
     };
 
     let mut parts = vec![format!("when {}", contract.guard)];
+    parts.extend(
+        contract
+            .preconditions
+            .iter()
+            .map(|p| format!("requires {p}")),
+    );
     if let Some(post) = &contract.postcondition {
         parts.push(format!("ensures {post}"));
     }
@@ -3705,6 +3711,39 @@ system Ledger { open: bool = true; invariant usable { open } command tick() = {}
     }
 
     #[test]
+    fn qa_contracts_preserve_guard_and_ordered_preconditions() {
+        let (_, model) = semantic_env_and_model(
+            r"entity Ledger {
+                amount: int = 0;
+                action add(n: int) when amount < 100 requires n > 0
+                    requires amount + n <= 100 ensures amount' == amount + n = {
+                    amount' = amount + n;
+                }
+            }",
+            "contract_clauses",
+        );
+        let QueryResult::NameList(lines) = execute_query(
+            &model,
+            &Query::Contracts {
+                entity: "Ledger".into(),
+                action: "add".into(),
+            },
+        ) else {
+            panic!("expected a contract listing")
+        };
+        assert_eq!(
+            lines,
+            [
+                "when amount < 100",
+                "requires n > 0",
+                "requires amount + n <= 100",
+                "ensures amount' == amount + n",
+                "updates amount' = amount + n"
+            ]
+        );
+    }
+
+    #[test]
     fn exec_invariants_does_not_report_action_guards() {
         let mut m = commerce_model();
         m.action_contracts.insert(
@@ -3713,6 +3752,7 @@ system Ledger { open: bool = true; invariant usable { open } command tick() = {}
                 entity: "Order".to_owned(),
                 action: "submit".to_owned(),
                 guard: "status == @Pending".to_owned(),
+                preconditions: vec![],
                 postcondition: None,
                 updates: vec![],
             },
@@ -3723,6 +3763,7 @@ system Ledger { open: bool = true; invariant usable { open } command tick() = {}
                 entity: "Order".to_owned(),
                 action: "touch".to_owned(),
                 guard: "true".to_owned(),
+                preconditions: vec![],
                 postcondition: None,
                 updates: vec![],
             },
@@ -3733,6 +3774,7 @@ system Ledger { open: bool = true; invariant usable { open } command tick() = {}
                 entity: "Payment".to_owned(),
                 action: "submit".to_owned(),
                 guard: "status == @Open".to_owned(),
+                preconditions: vec![],
                 postcondition: None,
                 updates: vec![],
             },
