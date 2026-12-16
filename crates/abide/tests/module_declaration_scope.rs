@@ -2,6 +2,10 @@ use serde_json::Value;
 use std::process::Command;
 
 fn verify(library: &str, main: &str, solver: &str) -> (Value, bool) {
+    verify_with_options(library, main, solver, &[])
+}
+
+fn verify_with_options(library: &str, main: &str, solver: &str, options: &[&str]) -> (Value, bool) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("library.ab"),
@@ -24,6 +28,7 @@ include "library.ab";
     let output = Command::new(env!("CARGO_BIN_EXE_abide"))
         .arg("verify")
         .arg(&path)
+        .args(options)
         .args(["--solver", solver, "--timeout", "5", "--report", "json"])
         .arg(dir.path())
         .output()
@@ -450,32 +455,36 @@ entity Cell { value: Missing = Missing { value: 1 }; }",
 
 #[test]
 fn imported_property_retains_target_system_identity_and_field_scope() {
-    // Flat system fields currently use bounded fallback even without imports.
-    // Require the same exact verdict for both forms; do not call it a proof.
+    // Both induction and the bounded route must use the declaring system,
+    // even when the importer has an identically named idle one.
     for solver in ["z3", "cvc5"] {
-        for (bound, expected) in [(1, "checked"), (0, "counterexample")] {
-            let (baseline, baseline_success) = verify(
-                "",
-                &format!(
-                    r"system Counter {{ value: int = 0; command up() = {{ value' = 1; }} }}
+        for (options, positive) in [(&[][..], "proved"), (&["--bounded-only"][..], "checked")] {
+            for (bound, expected) in [(1, positive), (0, "counterexample")] {
+                let (baseline, baseline_success) = verify_with_options(
+                    "",
+                    &format!(
+                        r"system Counter {{ value: int = 0; command up() = {{ value' = 1; }} }}
 prop state_bound for Counter = always value <= {bound};"
-                ),
-                solver,
-            );
-            assert_result(&baseline, "prop_state_bound", expected);
-            assert_eq!(baseline_success, bound == 1, "{baseline}");
-            let (report, success) = verify(
-                &format!(
-                    r"system Counter {{ value: int = 0; command up() = {{ value' = 1; }} }}
+                    ),
+                    solver,
+                    options,
+                );
+                assert_result(&baseline, "prop_state_bound", expected);
+                assert_eq!(baseline_success, bound == 1, "{baseline}");
+                let (report, success) = verify_with_options(
+                    &format!(
+                        r"system Counter {{ value: int = 0; command up() = {{ value' = 1; }} }}
 prop state_bound for Counter = always value <= {bound};"
-                ),
-                r"use Library::Counter as Foreign;
+                    ),
+                    r"use Library::Counter as Foreign;
 use Library::state_bound;
 system Counter { value: int = 0; command idle() = { value' = 0; } }",
-                solver,
-            );
-            assert_result(&report, "prop_Library::state_bound", expected);
-            assert_eq!(success, bound == 1, "{report}");
+                    solver,
+                    options,
+                );
+                assert_result(&report, "prop_Library::state_bound", expected);
+                assert_eq!(success, bound == 1, "{report}");
+            }
         }
     }
 }
