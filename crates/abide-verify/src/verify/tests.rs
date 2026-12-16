@@ -404,6 +404,19 @@ fn target_selector_test_ir() -> IRProgram {
 }
 
 #[test]
+fn alias_target_distinguishes_module_and_kind_separators() {
+    for (text, kind) in [
+        ("Library::answer", None),
+        ("fn:Library::answer", Some(VerifyTargetKind::Fn)),
+    ] {
+        let selector: VerifyTargetSelector = text.parse().expect("qualified target");
+        assert_eq!(selector.kind, kind);
+        assert!(selector.matches(VerifyTargetKind::Fn, "Library::answer"));
+        assert!(!selector.matches(VerifyTargetKind::Fn, "Other::answer"));
+    }
+}
+
+#[test]
 fn verify_target_selector_parses_typed_and_untyped_forms() {
     let typed: VerifyTargetSelector = "verify:safety".parse().expect("typed target");
     assert_eq!(typed.kind, Some(VerifyTargetKind::Verify));

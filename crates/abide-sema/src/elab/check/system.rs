@@ -1087,7 +1087,7 @@ fn validate_command_actions(
                 let mut scoped_return_types = local_return_types.clone();
                 validate_command_actions(ctx, body, errors, &mut scoped_return_types);
             }
-            EEventAction::LetCrossCall(name, target, command, args) => {
+            EEventAction::LetCrossCall(name, target, command, args, _) => {
                 validate_crosscall_target(ctx, target, command, args, errors);
                 if let Some(return_type) = command_return_type(ctx.env, target, command) {
                     local_return_types.insert(name.clone(), return_type.clone());

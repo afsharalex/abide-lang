@@ -218,7 +218,9 @@ fn tag_file_errors(env: &mut Env, errors_before: usize, path: &Path) {
 }
 
 fn restore_file_scope(env: &mut Env, scope: FileScope) {
-    if scope.saved_module.is_some() {
+    // A file with no module declaration is still the importer. An included
+    // module must never become that file's root.
+    if scope.saved_module.is_some() || scope.saved_file.is_some() {
         env.module_name = scope.saved_module;
         env.module_inherited = false;
     }
@@ -427,6 +429,27 @@ mod tests {
         assert_eq!(env.module_name.as_deref(), Some("Parent"));
         assert!(!env.module_inherited);
         assert_eq!(env.current_file.as_deref(), Some("parent.ab"));
+    }
+
+    #[test]
+    fn namespace_include_preserves_the_unnamed_importer() {
+        let dir = tempfile::tempdir().unwrap();
+        let entry = dir.path().join("entry.ab");
+        std::fs::write(&entry, r#"include "lib.ab"; use Library::* as L;"#).unwrap();
+        std::fs::write(
+            dir.path().join("lib.ab"),
+            "module Library; fn answer(): int = 1;",
+        )
+        .unwrap();
+        let (mut env, errors, _) = load_files(&[entry]);
+        assert!(errors.is_empty());
+        assert_eq!(env.module_name, None);
+        env.build_working_namespace();
+        assert!(!env.fns.contains_key("answer"));
+        let (result, errors) =
+            crate::elab::elaborate_env(load_files(&[dir.path().join("entry.ab")]).0);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(result.aliases["L::answer"], "Library::answer");
     }
 
     #[test]

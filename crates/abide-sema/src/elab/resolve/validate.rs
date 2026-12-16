@@ -203,7 +203,7 @@ pub(crate) fn walk_event_action(action: &EEventAction, visit: &mut impl FnMut(&E
                 walk_expr(value, visit);
             }
         }
-        EEventAction::CrossCall(_, _, args) | EEventAction::LetCrossCall(_, _, _, args) => {
+        EEventAction::CrossCall(_, _, args) | EEventAction::LetCrossCall(_, _, _, args, _) => {
             for arg in args {
                 walk_expr(arg, visit);
             }
@@ -928,7 +928,7 @@ fn validate_set_comprehension_event_action(item: &EEventAction, errors: &mut Vec
                 validate_set_comprehension_expr(e, errors);
             }
         }
-        EEventAction::CrossCall(_, _, args) | EEventAction::LetCrossCall(_, _, _, args) => {
+        EEventAction::CrossCall(_, _, args) | EEventAction::LetCrossCall(_, _, _, args, _) => {
             for a in args {
                 validate_set_comprehension_expr(a, errors);
             }
@@ -1348,7 +1348,7 @@ pub(super) fn collect_ty_params_in_event_action(
                 collect_ty_params_in_expr(a, out);
             }
         }
-        EEventAction::LetCrossCall(_, _, _, args) => {
+        EEventAction::LetCrossCall(_, _, _, args, _) => {
             for a in args {
                 collect_ty_params_in_expr(a, out);
             }

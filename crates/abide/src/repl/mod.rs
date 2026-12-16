@@ -46,6 +46,7 @@ struct ReplState {
     model: Option<FlowModel>,
     /// Lowered IR used for on-demand verification runs.
     ir_program: Option<crate::ir::types::IRProgram>,
+    aliases: std::collections::HashMap<String, String>,
     /// Session-local native evidence artifacts.
     artifacts: ArtifactStore,
     /// Names for tab completion.
@@ -60,6 +61,7 @@ impl ReplState {
             overlay_env: Env::new(),
             model: None,
             ir_program: None,
+            aliases: std::collections::HashMap::new(),
             artifacts: ArtifactStore::default(),
             env_names: Vec::new(),
         };
@@ -120,6 +122,7 @@ impl ReplState {
         let (ir_program, _lower_diag) = ir::lower(&result);
         self.model = Some(extract::extract(&ir_program));
         self.ir_program = Some(ir_program);
+        self.aliases = result.aliases;
     }
 
     /// Add a parsed program's declarations to the overlay and rebuild.
@@ -210,12 +213,13 @@ impl ReplState {
             .ir_program
             .as_ref()
             .ok_or_else(|| "no elaborated program available for verification".to_owned())?;
+        let config = VerifyConfig {
+            target,
+            ..VerifyConfig::default()
+        };
         let results = crate::verify::verify_all(
             ir_program,
-            &VerifyConfig {
-                target,
-                ..VerifyConfig::default()
-            },
+            &crate::driver::resolve_target(&config, &self.aliases),
         );
         let stored = self.artifacts.record_verify_results(&results);
         Ok((results, stored))

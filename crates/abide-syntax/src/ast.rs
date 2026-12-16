@@ -95,13 +95,12 @@ pub enum Visibility {
     Private,
 }
 
-/// A `use` import. The variants distinguish the four shapes the surface
-/// syntax accepts: `use M::*`, `use M::{a, b}`, `use M::name`, and
-/// `use M::name as alias`.
+/// A wildcard may bind a namespace prefix instead of opening bare names.
 #[derive(Debug, Clone)]
 pub enum UseDecl {
     All {
         module: String,
+        alias: Option<String>,
         span: Span,
     },
     Items {
@@ -793,6 +792,7 @@ pub enum EventItem {
 pub struct EventLetCall {
     pub name: String,
     pub system: String,
+    pub separator: PathSeparator,
     pub command: String,
     pub args: Vec<Expr>,
     pub span: Span,

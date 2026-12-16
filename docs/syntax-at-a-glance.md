@@ -5,15 +5,16 @@ A quick reference to syntax accepted by the current implementation.
 ## Modules
 
 ```abide
-module Commerce;
-include "billing.ab";
-use Commerce::Order;
-use Commerce::*;
+module Checkout;
+include "commerce.ab";
+use Commerce::* as C;
+fn is_paid(status: C::Status): bool = status == @C::Status::Paid;
 ```
 
-The intended namespace-alias form `use Commerce::* as C` makes `C::X` refer to
-`Commerce::X`. The current parser does not yet accept that form; plain wildcard
-imports and selected-name aliases remain supported.
+`C::Status` names the original `Commerce::Status` type. The prefix keeps
+the imported names separate from local declarations. To bring names into
+scope directly use `use Commerce::*;` or select one with
+`use Commerce::Status as OrderStatus;`.
 
 ## Types
 

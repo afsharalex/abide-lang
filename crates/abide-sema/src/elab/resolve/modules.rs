@@ -1,7 +1,7 @@
 //! Preserve declaration identity and lexical scope across module imports.
 use super::{resolve_all_types, resolve_expr, resolve_fn, resolve_use_declarations, Ctx, Env};
 use crate::elab::env::DeclKind;
-use crate::elab::types::{EConst, EExpr, EFn, EPred, EProp, Ty};
+use crate::elab::types::{EConst, EExpr, EFn, EPred, EProc, EProp, Ty};
 use std::collections::{BTreeSet, HashMap};
 
 fn canonical_name(module: Option<&str>, name: &str, root: Option<&str>) -> String {
@@ -70,15 +70,92 @@ pub(super) fn canonicalize_declarations(env: &mut Env, root: Option<&str>) {
     canonicalize!(props, Prop);
 }
 
-fn context_for_module(env: &mut Env, module: &str) -> Ctx {
+fn scope_for_module(env: &mut Env, module: &str) -> Env {
     let mut scope = env.lexical_namespace(module);
     resolve_use_declarations(&mut scope);
     canonicalize_declarations(&mut scope, env.module_name.as_deref());
     resolve_all_types(&mut scope);
-    env.errors.extend(scope.errors.iter().cloned());
+    env.errors.append(&mut scope.errors);
+    scope
+}
+
+fn context_for_module(env: &mut Env, module: &str) -> Ctx {
+    let scope = scope_for_module(env, module);
     let mut ctx = Ctx::from_env(&scope);
     ctx.unresolved_scope = Some(module.to_owned());
     ctx
+}
+
+/// Expansion substitutes actual receivers, so resolve formal owners and
+/// free names before copying any nodes into the caller's scope.
+pub(super) fn reusable_procs(env: &mut Env) -> HashMap<String, EProc> {
+    let mut definitions = env.procs.clone();
+    let mut foreign = BTreeSet::new();
+    for (local, proc) in &mut definitions {
+        if let Some(module) = env.defining_module(DeclKind::Proc, local) {
+            if Some(module) != env.module_name.as_deref() {
+                foreign.insert(module.to_owned());
+                continue;
+            }
+        }
+        for (_, ty) in &mut proc.params {
+            if let Ty::Named(name) = ty {
+                if let Some(system) = env.lookup_system(name) {
+                    name.clone_from(&system.name);
+                }
+            }
+        }
+    }
+    for module in foreign {
+        let scope = scope_for_module(env, &module);
+        let mut ctx = Ctx::from_env(&scope);
+        ctx.unresolved_scope = Some(module.clone());
+        for (local, proc) in &mut definitions {
+            if env.defining_module(DeclKind::Proc, local) != Some(module.as_str()) {
+                continue;
+            }
+            let (mut params, bound) = super::resolve_params_lr(&ctx, &proc.params, HashMap::new());
+            for (_, ty) in &mut params {
+                if let Ty::Named(name) = ty {
+                    if let Some(system) = scope.lookup_system(name) {
+                        name.clone_from(&system.name);
+                    } else if !name.contains("::") {
+                        *name = format!("{module}::{name}");
+                    }
+                }
+            }
+            proc.params = params;
+            if let Some(requires) = &mut proc.requires {
+                *requires = resolve_expr(&ctx, &bound, requires);
+            }
+            for node in &mut proc.nodes {
+                for arg in &mut node.args {
+                    *arg = resolve_expr(&ctx, &bound, arg);
+                }
+            }
+            for child in &mut proc.proc_uses {
+                let key = (DeclKind::Proc, child.proc_name.clone());
+                child.proc_name = scope
+                    .origins
+                    .get(&key)
+                    .cloned()
+                    .unwrap_or_else(|| format!("{module}::{}", child.proc_name));
+            }
+            ctx.report_missing_calls(&mut env.errors, None);
+        }
+    }
+    // A child referenced under its defining name must also be available
+    // under that identity if the caller imported it with a different name.
+    for local in env.procs.keys() {
+        if let Some(origin) = env.origins.get(&(DeclKind::Proc, local.clone())) {
+            if origin != local {
+                if let Some(definition) = definitions.get(local).cloned() {
+                    definitions.insert(origin.clone(), definition);
+                }
+            }
+        }
+    }
+    definitions
 }
 
 pub(super) fn declaration_contexts(env: &mut Env) -> HashMap<String, Ctx> {

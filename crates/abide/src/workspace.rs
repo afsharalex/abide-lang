@@ -397,7 +397,10 @@ impl CompilerWorkspace {
                 },
                 diagnostics: lowered.diagnostics.clone(),
             },
-            results: crate::verify::verify_all(&lowered.ir_program, config),
+            results: crate::verify::verify_all(
+                &lowered.ir_program,
+                &driver::resolve_target(config, &lowered.result.aliases),
+            ),
         });
         let dependencies = self
             .lower_cache
@@ -633,6 +636,36 @@ struct Broken { x: }",
             second.diagnostics.iter().any(Diagnostic::is_error),
             "expected diagnostics from broken include, got {:?}",
             second.diagnostics
+        );
+    }
+
+    #[test]
+    fn alias_target_cannot_hide_a_workspace_ambiguity() {
+        let mut workspace = CompilerWorkspace::with_root_dir("/tmp");
+        workspace.set_file_source(
+            "lib.ab",
+            "module Library; fn answer(): int ensures result == 1 { 1 }",
+        );
+        let root = workspace.set_file_source(
+            "app.ab",
+            r#"module App; include "lib.ab";
+            use Library::answer as renamed; lemma renamed { true; }"#,
+        );
+        let config = VerifyConfig {
+            target: Some("renamed".parse().unwrap()),
+            ..VerifyConfig::default()
+        };
+        let verified = workspace.verify(root, &config).unwrap();
+        assert!(
+            verified.lowered.diagnostics.is_empty(),
+            "{:?}",
+            verified.lowered.diagnostics
+        );
+        assert!(
+            matches!(verified.results.as_slice(),
+            [crate::verify::VerificationResult::Unprovable { hint, .. }] if hint.contains("ambiguous")),
+            "{:?}",
+            verified.results
         );
     }
 

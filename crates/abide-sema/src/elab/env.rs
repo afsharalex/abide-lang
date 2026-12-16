@@ -342,6 +342,23 @@ impl Env {
         self.fns.insert(key, f);
     }
 
+    /// Register the block and its owner together. Generated checks (such as
+    /// a temporal QA query) share the current file's scope with source blocks.
+    pub fn insert_verify(&mut self, verify: EVerify) {
+        let key = format!("verify:{}", verify.name);
+        let info = DeclInfo {
+            kind: DeclKind::Verify,
+            name: key.clone(),
+            ty: None,
+            visibility: Visibility::Public,
+            module: self.module_name.clone(),
+            span: verify.span,
+            file: verify.file.clone(),
+        };
+        self.add_decl(&key, info);
+        self.verifies.push(verify);
+    }
+
     /// Build the bare-name working namespace from qualified semantic maps.
     ///
     /// Replaces the semantic maps (types, entities, systems, preds, props)
@@ -440,19 +457,24 @@ impl Env {
         self.qualified_generic_types = self.generic_types.clone();
 
         let current = self.module_name.clone();
-        self.rebuild_origins(current.as_deref());
+        // Only project-wide loads have neither a module nor a root file.
+        // The empty prefix is the unnamed module: only bare keys match it.
+        let scope = current
+            .as_deref()
+            .or(self.current_file.as_ref().map(|_| ""));
+        self.rebuild_origins(scope);
 
-        self.types = Self::flatten_sorted(&self.types, current.as_deref());
-        self.entities = Self::flatten_sorted(&self.entities, current.as_deref());
-        self.interfaces = Self::flatten_sorted(&self.interfaces, current.as_deref());
-        self.externs = Self::flatten_sorted(&self.externs, current.as_deref());
-        self.systems = Self::flatten_sorted(&self.systems, current.as_deref());
-        self.procs = Self::flatten_sorted(&self.procs, current.as_deref());
-        self.preds = Self::flatten_sorted(&self.preds, current.as_deref());
-        self.props = Self::flatten_sorted(&self.props, current.as_deref());
-        self.consts = Self::flatten_sorted(&self.consts, current.as_deref());
-        self.fns = Self::flatten_sorted(&self.fns, current.as_deref());
-        self.generic_types = Self::flatten_sorted(&self.generic_types, current.as_deref());
+        self.types = Self::flatten_sorted(&self.types, scope);
+        self.entities = Self::flatten_sorted(&self.entities, scope);
+        self.interfaces = Self::flatten_sorted(&self.interfaces, scope);
+        self.externs = Self::flatten_sorted(&self.externs, scope);
+        self.systems = Self::flatten_sorted(&self.systems, scope);
+        self.procs = Self::flatten_sorted(&self.procs, scope);
+        self.preds = Self::flatten_sorted(&self.preds, scope);
+        self.props = Self::flatten_sorted(&self.props, scope);
+        self.consts = Self::flatten_sorted(&self.consts, scope);
+        self.fns = Self::flatten_sorted(&self.fns, scope);
+        self.generic_types = Self::flatten_sorted(&self.generic_types, scope);
 
         // Filter verify/scene/theorem/axiom/lemma vectors by module.
         // These use their decl key (prefixed with "verify:", "scene:", etc.) to check module.
@@ -469,7 +491,7 @@ impl Env {
                 self.decls
                     .get(&decl_key_bare)
                     .is_some_and(|di| di.module.is_none())
-                    || current.is_none()
+                    || scope.is_none()
             }
         };
 
@@ -477,11 +499,11 @@ impl Env {
             .retain(|v| is_current_module("verify:", &v.name));
         self.scenes.retain(|s| is_current_module("scene:", &s.name));
         let under_is_current = |idx: usize| {
-            current.as_deref().is_none_or(|current_module| {
-                self.under_blocks
+            scope.is_none()
+                || self
+                    .under_blocks
                     .get(idx)
-                    .is_some_and(|ub| ub.module.as_deref() == Some(current_module))
-            })
+                    .is_some_and(|ub| ub.module == current)
         };
         self.theorems.retain(|t| {
             t.enclosing_under_idx
@@ -507,7 +529,7 @@ impl Env {
         let mut kept_unders: Vec<crate::elab::types::EUnderBlock> =
             Vec::with_capacity(original_under_count);
         for (old_idx, ub) in self.under_blocks.iter().enumerate() {
-            if cur_mod_for_under.is_none() || ub.module.as_deref() == cur_mod_for_under {
+            if scope.is_none() || ub.module.as_deref() == cur_mod_for_under {
                 under_remap[old_idx] = Some(kept_unders.len());
                 kept_unders.push(ub.clone());
             }
@@ -600,11 +622,11 @@ impl Env {
         self.qualified_fns.get(name)
     }
 
-    /// Import a specific declaration into the bare-name working namespace.
+    /// Import a declaration under a local name or namespace-qualified key.
     ///
     /// Reads from the frozen qualified stores (preserved by `build_working_namespace`)
-    /// and inserts into the bare-name working maps. Explicit imports override
-    /// existing entries (last `use` wins for the same local name).
+    /// and inserts into the working maps. The resolver checks for conflicting
+    /// imports before calling this method.
     pub fn import_into_namespace(
         &mut self,
         local_name: &str,

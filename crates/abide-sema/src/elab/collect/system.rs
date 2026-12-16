@@ -509,7 +509,7 @@ fn collect_system_prime_assignments_inner(
             }
         }
         EEventAction::Create(_, _, _)
-        | EEventAction::LetCrossCall(_, _, _, _)
+        | EEventAction::LetCrossCall(..)
         | EEventAction::CrossCall(_, _, _)
         | EEventAction::Apply(_, _, _, _) => {}
     }
@@ -861,6 +861,7 @@ fn collect_event_item(item: &ast::EventItem, kind: OperationBodyKind, out: &mut 
             call.system.clone(),
             call.command.clone(),
             call.args.iter().map(collect_expr).collect(),
+            call.separator,
         ),
         ast::EventItem::Match(mb) => EEventAction::Match(
             collect_match_scrutinee(&mb.scrutinee),

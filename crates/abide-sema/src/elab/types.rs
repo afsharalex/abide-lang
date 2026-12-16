@@ -511,7 +511,13 @@ pub enum EEventAction {
     /// create `EntityName` [in `store_name`] { field = expr,... }
     Create(String, Option<String>, Vec<(String, EExpr)>),
     /// `let r = Sys::command(args)`
-    LetCrossCall(String, String, String, Vec<EExpr>),
+    LetCrossCall(
+        String,
+        String,
+        String,
+        Vec<EExpr>,
+        crate::ast::PathSeparator,
+    ),
     /// `System::event(args)`
     CrossCall(String, String, Vec<EExpr>),
     /// `match r { ... }` or `match Sys::command(args) { ... }`

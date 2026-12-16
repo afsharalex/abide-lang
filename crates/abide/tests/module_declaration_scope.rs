@@ -6,6 +6,16 @@ fn verify(library: &str, main: &str, solver: &str) -> (Value, bool) {
 }
 
 fn verify_with_options(library: &str, main: &str, solver: &str, options: &[&str]) -> (Value, bool) {
+    verify_in_module("module Application;", library, main, solver, options)
+}
+
+fn verify_in_module(
+    module: &str,
+    library: &str,
+    main: &str,
+    solver: &str,
+    options: &[&str],
+) -> (Value, bool) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("library.ab"),
@@ -19,7 +29,7 @@ fn verify_with_options(library: &str, main: &str, solver: &str, options: &[&str]
     std::fs::write(
         &path,
         format!(
-            r#"module Application;
+            r#"{module}
 include "library.ab";
 {main}"#
         ),
@@ -50,6 +60,416 @@ fn assert_result(report: &Value, name: &str, expected: &str) {
         .find(|r| r["name"] == name)
         .unwrap_or_else(|| panic!("{report}"));
     assert_eq!(result["kind"], expected, "{report}");
+}
+
+#[test]
+fn namespace_alias_cannot_replace_a_local_definition() {
+    for solver in ["z3", "cvc5"] {
+        let (report, ok) = verify(
+            "fn answer(): int = 1;",
+            "use Library::answer as pick; fn pick(): int = 2;
+             fn check_scope(): int ensures result == 1 { pick() }",
+            solver,
+        );
+        assert!(
+            !ok && report["results"] == serde_json::json!([]),
+            "{report}"
+        );
+        assert!(
+            report["diagnostics"].to_string().contains("pick"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn namespace_calls_keep_defining_scope_and_qualified_types() {
+    for solver in ["z3", "cvc5"] {
+        for (import, ns) in [
+            ("use Library::* as L;", "L"),
+            ("use Library::*;", "Library"),
+        ] {
+            for (expected, kind) in [(1, "fn_contract_proved"), (2, "fn_contract_failed")] {
+                let local = if ns == "L" {
+                    "fn answer(): int = 2; enum Flag = Off;"
+                } else {
+                    ""
+                };
+                let (report, ok) = verify(
+                    "enum Flag = On | Off; fn helper(): int = 1; fn answer(): int { helper() }",
+                    &format!(
+                        "{import} {local}
+                    fn check_scope(x: {ns}::Flag): int ensures result == {expected} {{
+                      if x == @{ns}::Flag::On {{ {ns}::answer() }} else {{ 1 }}
+                    }}"
+                    ),
+                    solver,
+                );
+                assert_result(&report, "check_scope", kind);
+                assert_eq!(ok, expected == 1, "{report}");
+            }
+        }
+    }
+}
+
+#[test]
+fn namespace_program_uses_the_imported_component() {
+    for solver in ["z3", "cvc5"] {
+        for (value, verdict) in [(1, "scene_pass"), (2, "scene_fail")] {
+            let (report, _) = verify(
+                "entity Cell { value: int = 0; action put() = { value' = 1; } }
+                 system Counter(cells: Store<Cell>) { command put() = { choose c: Cell where true { c.put(); } } }",
+                &format!("use Library::* as L;
+                    program App(cells: Store<L::Cell>[..1]) {{
+                      let counter = L::Counter {{ cells: cells }};
+                      proc publish() {{ write = counter.put(); }}
+                    }}
+                    scene observed {{
+                      given {{ store cells: L::Cell[1]; let app = App {{ cells: cells }}; let c = one L::Cell in cells; }}
+                      when {{ app.publish(); }} then {{ assert c.value == {value}; }}
+                    }}"),
+                solver,
+            );
+            assert_result(&report, "observed", verdict);
+        }
+    }
+}
+
+#[test]
+fn alias_target_requires_kind_when_a_lemma_has_the_same_name() {
+    for solver in ["z3", "cvc5"] {
+        let (report, ok) = verify_with_options(
+            "fn answer(): int ensures result == 1 { 1 }",
+            "use Library::answer as renamed; lemma renamed { true; }",
+            solver,
+            &["--target", "renamed"],
+        );
+        assert!(
+            !ok && report["results"][0]["kind"] == "unprovable",
+            "{report}"
+        );
+        assert!(
+            report["results"][0]["hint"]
+                .as_str()
+                .unwrap()
+                .contains("ambiguous"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn alias_target_selects_the_canonical_function_only() {
+    for solver in ["z3", "cvc5"] {
+        for target in [
+            "fn:renamed",
+            "renamed",
+            "Library::answer",
+            "fn:Library::answer",
+        ] {
+            let (report, ok) = verify_with_options(
+                "fn answer(): int ensures result == 1 { 1 }",
+                "use Library::answer as renamed; fn unrelated(): int ensures result == 0 { 1 }",
+                solver,
+                &["--target", target],
+            );
+            assert_result(&report, "Library::answer", "fn_contract_proved");
+            assert!(
+                ok && report["results"].as_array().unwrap().len() == 1,
+                "{report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn alias_target_keeps_dependencies_and_rejects_disabled_targets() {
+    for solver in ["z3", "cvc5"] {
+        let library = "fn helper(n: int): int ensures result == n { n + 1 }
+                       fn answer(n: int): int ensures result == n { helper(n) }";
+        for target in ["L::answer", "fn:L::answer", "Library::answer"] {
+            let (report, ok) = verify_with_options(
+                library,
+                "use Library::* as L;",
+                solver,
+                &["--target", target],
+            );
+            assert_result(&report, "Library::helper", "fn_contract_failed");
+            assert!(!ok, "{report}");
+        }
+        for (target, hint) in [
+            ("fn:L::answer", "disabled"),
+            ("fn:answer", "unknown"),
+            ("lemma:L::answer", "unknown"),
+        ] {
+            let (report, ok) = verify_with_options(
+                library,
+                "use Library::* as L;",
+                solver,
+                &["--target", target, "--no-fn-verify"],
+            );
+            assert!(
+                !ok && report["results"][0]["kind"] == "unprovable",
+                "{report}"
+            );
+            assert!(
+                report["results"][0]["hint"]
+                    .as_str()
+                    .unwrap()
+                    .contains(hint),
+                "{report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn alias_target_observes_the_imported_proposition() {
+    for solver in ["z3", "cvc5"] {
+        let (report, ok) = verify_with_options(
+            "system Counter { value: int = 0; command up() = { value' = 1; } }
+             prop zero for Counter = always value == 0;",
+            "use Library::* as L; system Counter { value: int = 0; command idle() = { value' = 0; } }",
+            solver, &["--target", "prop:L::zero", "--bounded-only"]);
+        assert_result(&report, "prop_Library::zero", "counterexample");
+        assert!(!ok, "{report}");
+    }
+}
+
+#[test]
+fn namespace_external_uses_the_original_declaration() {
+    let application = "use Library::* as L;
+entity Cell { value: int = 0; action set(x: int) = { value' = x; } }
+system Runner(cells: Store<Cell>) { dep L::Gateway; command pick() = { let result = L::Gateway::pick(); choose c: Cell where true { c.set(result); } } }
+scene identity { given { store cells: Cell[1]; let runner = Runner { cells: cells }; let c = one Cell in cells; } when { runner.pick(); } then { assert c.value == 1; assert saw L::Gateway::pick(); } }";
+    for solver in ["z3", "cvc5"] {
+        for (source, ok_case) in [
+            (application.to_owned(), true),
+            (application.replace("== 1", "== 3"), false),
+        ] {
+            let (report, ok) = verify(
+                "interface Provider { command pick() -> int; }
+extern Gateway implements Provider { command pick() -> int; may pick { return 1; return 2; } }",
+                &source,
+                solver,
+            );
+            assert_result(
+                &report,
+                "identity",
+                if ok_case { "scene_pass" } else { "scene_fail" },
+            );
+            assert_eq!(ok, ok_case, "{report}");
+        }
+    }
+}
+
+#[test]
+fn namespace_let_uses_the_original_declaration() {
+    let application = "use Library::* as L;
+system Runner { value: int = 0; command pick() = { let x = L::answer(); value' = x; } }
+scene identity { given { let r = Runner {}; } when { r.pick(); } then { assert r.value == 1; } }";
+    for solver in ["z3", "cvc5"] {
+        for (source, ok_case) in [
+            (application.to_owned(), true),
+            (application.replace("== 1", "== 2"), false),
+        ] {
+            let (report, ok) = verify("fn answer(): int = 1;", &source, solver);
+            assert_result(
+                &report,
+                "identity",
+                if ok_case { "scene_pass" } else { "scene_fail" },
+            );
+            assert_eq!(ok, ok_case, "{report}");
+        }
+    }
+}
+
+#[test]
+fn namespace_fairness_and_returns_share_the_operation() {
+    let application = "use Library::* as L;
+verify done [depth: 6] { assume { let r = L::Runner {}; stutter; fair* L::Runner::pick; } assert returns L::Runner::pick; }";
+    for solver in ["z3", "cvc5"] {
+        for (source, ok_case) in [
+            (application.to_owned(), true),
+            (application.replace("fair* L::Runner::pick;", ""), false),
+        ] {
+            let (report, ok) = verify(
+                "system Runner { value: int = 0; command pick() { value' = 1; } }",
+                &source,
+                solver,
+            );
+            assert_result(
+                &report,
+                "done",
+                if ok_case {
+                    "checked"
+                } else {
+                    "liveness_violation"
+                },
+            );
+            assert_eq!(ok, ok_case, "{report}");
+        }
+    }
+}
+
+#[test]
+fn namespace_constructors_preserve_payloads() {
+    let application = "use Library::* as L;
+fn get(): int ensures result == 1 { let p = L::Pair { x: 1 } in p.x }
+fn get2(): int ensures result == 1 { let v = @L::Token::Value { payload: 1 } in match v { Value { payload: n } => n Other => 2 } }";
+    for solver in ["z3", "cvc5"] {
+        for (source, ok_case) in [
+            (application.to_owned(), true),
+            (application.replace("payload: 1", "payload: 3"), false),
+        ] {
+            let (report, ok) = verify(
+                "struct Pair { x: int }
+enum Token = Value { payload: int } | Other;",
+                &source,
+                solver,
+            );
+            assert_result(
+                &report,
+                "get2",
+                if ok_case {
+                    "fn_contract_proved"
+                } else {
+                    "fn_contract_failed"
+                },
+            );
+            assert_result(&report, "get", "fn_contract_proved");
+            assert_eq!(ok, ok_case, "{report}");
+        }
+    }
+}
+
+#[test]
+fn namespace_proc_rejects_a_same_named_foreign_receiver() {
+    let library = "entity Cell { value: int = 0; action put() = { value' = 1; } }
+        system Counter(cells: Store<Cell>) { command put() = { choose c: Cell where true { c.put(); } } }
+        proc publish(counter: Counter) { write = counter.put(); }";
+    for solver in ["z3", "cvc5"] {
+        let (report, ok) = verify(library,
+            "use Library::{Cell, publish};
+             system Counter(cells: Store<Cell>) { command put() = {} }
+             program App(cells: Store<Cell>[..1]) { let counter = Counter { cells: cells }; use publish(counter); }
+             scene observed { given { store cells: Cell[1]; let app = App { cells: cells }; let c = one Cell in cells; }
+             when { app.publish(); } then { assert c.value == 0; } }", solver);
+        assert!(
+            !ok && report["results"] == serde_json::json!([]),
+            "{report}"
+        );
+        assert!(
+            report["diagnostics"]
+                .to_string()
+                .contains("Library::Counter"),
+            "{report}"
+        );
+        for (value, kind) in [(1, "scene_pass"), (0, "scene_fail")] {
+            let (report, _) = verify(library, &format!("use Library::* as L;
+                program App(cells: Store<L::Cell>[..1]) {{ let counter = L::Counter {{ cells: cells }}; use L::publish(counter); }}
+                scene observed {{ given {{ store cells: L::Cell[1]; let app = App {{ cells: cells }}; let c = one L::Cell in cells; }}
+                when {{ app.publish(); }} then {{ assert c.value == {value}; }} }}"), solver);
+            assert_result(&report, "observed", kind);
+        }
+    }
+}
+
+#[test]
+fn namespace_proc_arguments_use_the_defining_helper() {
+    for solver in ["z3", "cvc5"] {
+        for (value, kind) in [(2, "scene_fail"), (1, "scene_pass")] {
+            let (report, _) = verify(
+                "fn amount(): int = 1;
+                 entity Cell { value: int = 0; action put(n: int) = { value' = n; } }
+                 system Counter(cells: Store<Cell>) { command put(n: int) = { choose c: Cell where true { c.put(n); } } }
+                 proc publish(counter: Counter) { write = counter.put(amount()); }",
+                &format!("use Library::{{Cell, Counter, publish}};
+                  fn amount(): int = 2;
+                  program App(cells: Store<Cell>[..1]) {{ let counter = Counter {{ cells: cells }}; use publish(counter); }}
+                  scene observed {{ given {{ store cells: Cell[1]; let app = App {{ cells: cells }}; let c = one Cell in cells; }}
+                  when {{ app.publish(); }} then {{ assert c.value == {value}; }} }}"), solver);
+            assert_result(&report, "observed", kind);
+        }
+    }
+}
+
+#[test]
+fn namespace_prefix_is_exclusive_and_does_not_open_the_module() {
+    for conflict in [
+        "enum L = Local;",
+        "use Library::* as L;",
+        "use Library::answer as L;",
+    ] {
+        let (report, ok) = verify(
+            "fn answer(): int = 1;",
+            &format!("use Library::* as L; {conflict} fn read(): int ensures result == 1 {{ L::answer() }}"),
+            "z3",
+        );
+        assert!(
+            !ok && report["results"] == serde_json::json!([]),
+            "{report}"
+        );
+        assert!(
+            report["diagnostics"].to_string().contains("ambiguous"),
+            "{report}"
+        );
+    }
+    let (report, ok) = verify(
+        "fn answer(): int = 1;",
+        "use Library::* as L; fn read(): int ensures result == 1 { answer() }",
+        "z3",
+    );
+    assert!(
+        !ok && report["results"][0]["kind"] == "unprovable",
+        "{report}"
+    );
+    assert!(
+        report["results"][0]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("unbound variable"),
+        "{report}"
+    );
+}
+
+#[test]
+fn namespace_unnamed_entry_keeps_its_own_scope() {
+    for solver in ["z3", "cvc5"] {
+        let library = "fn answer(): int = 1;";
+        let (report, ok) = verify_in_module(
+            "",
+            library,
+            "use Library::* as L; fn read(): int ensures result == 1 { answer() }",
+            solver,
+            &[],
+        );
+        assert!(
+            !ok && report["results"][0]["kind"] == "unprovable",
+            "{report}"
+        );
+        assert!(
+            report["results"][0]["hint"]
+                .as_str()
+                .unwrap()
+                .contains("unbound variable"),
+            "{report}"
+        );
+        for expression in ["L::answer()", "chosen()"] {
+            let (report, ok) = verify_in_module(
+                "",
+                library,
+                &format!(
+                    "use Library::* as L; use Library::answer as chosen;
+                  fn read(): int ensures result == 1 {{ {expression} }}"
+                ),
+                solver,
+                &[],
+            );
+            assert_result(&report, "read", "fn_contract_proved");
+            assert!(ok);
+        }
+    }
 }
 
 #[test]

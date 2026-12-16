@@ -1684,11 +1684,15 @@ fn resolve_occurrence_symbol(
 
     if let Some(qualifier) = qualifier_before_scope(source.as_ref(), occurrence.span.start) {
         return best_symbol_match(
-            index
-                .module_exports(&qualifier)
-                .into_iter()
-                .chain(index.enum_variants_by_type(&qualifier))
-                .filter(|symbol| symbol.name == occurrence.name),
+            scoped_symbols(
+                index,
+                Some(occurrence.file_id),
+                source.as_ref(),
+                occurrence.span.start,
+                &qualifier,
+            )
+            .into_iter()
+            .filter(|symbol| symbol.name == occurrence.name),
             occurrence.file_id,
         )
         .cloned();
@@ -1966,13 +1970,10 @@ fn completion_symbols_for_context(
         ),
         CompletionContext::AfterScope => {
             qualifier_before_scope(source, offset).map_or_else(Vec::new, |owner| {
-                let mut scoped = index
-                    .module_exports(&owner)
+                scoped_symbols(index, file_id, source, offset, &owner)
                     .into_iter()
                     .cloned()
-                    .collect::<Vec<_>>();
-                scoped.extend(index.enum_variants_by_type(&owner).into_iter().cloned());
-                scoped
+                    .collect::<Vec<_>>()
             })
         }
     };
@@ -2024,6 +2025,37 @@ fn is_general_completion_symbol(symbol: &IdeSymbol) -> bool {
             | IdeSymbolKind::Const
             | IdeSymbolKind::Function
     )
+}
+
+/// Share the owner lookup between completion and navigation. In
+/// `C::Status::Paid`, only the Status declared in C can contribute Paid.
+fn scoped_symbols<'a>(
+    index: &'a WorkspaceIndex,
+    file: Option<FileId>,
+    source: &str,
+    offset: usize,
+    owner: &str,
+) -> Vec<&'a IdeSymbol> {
+    let parent = source
+        .get(..offset)
+        .and_then(|s| s.trim_end().strip_suffix("::"))
+        .and_then(|s| s.trim_end().strip_suffix(owner))
+        .and_then(|s| qualifier_before_scope(s, s.len()));
+    if let Some(prefix) = parent {
+        let module = file.map_or(prefix.as_str(), |id| index.namespace_module(id, &prefix));
+        return index
+            .enum_variants_by_type(owner)
+            .into_iter()
+            .chain(index.members_by_owner(owner))
+            .filter(|item| item.module.as_deref() == Some(module))
+            .collect();
+    }
+    let module = file.map_or(owner, |id| index.namespace_module(id, owner));
+    let mut symbols = index.module_exports(module);
+    if module == owner {
+        symbols.extend(index.enum_variants_by_type(owner));
+    }
+    symbols
 }
 
 fn qualifier_before_dot(source: &str, offset: usize) -> Option<String> {
@@ -4189,6 +4221,45 @@ assert @
             !labels.contains(&"Order".to_owned()),
             "variant completions should suppress non-variant symbols: {labels:#?}"
         );
+    }
+
+    #[test]
+    fn namespace_completion_uses_the_declaring_module_for_variants() {
+        let mut state = empty_lsp_state();
+        state
+            .snapshot
+            .set_file_source("/tmp/status.ab", "module Library; enum Flag = Imported;");
+        let uri = Url::parse("file:///tmp/app.ab").unwrap();
+        let source = "module App; use Library::* as L; enum Flag = Local;\nfn get(): L::Flag { @L::Flag::Imported }";
+        let file_id = state.snapshot.set_file_source("/tmp/app.ab", source);
+        state.documents.insert(
+            uri.clone(),
+            OpenDocument {
+                file_id,
+                version: 1,
+            },
+        );
+        for (suffix, expected, excluded) in [
+            ("L::", "Flag", "Imported"),
+            ("L::Flag::", "Imported", "Local"),
+        ] {
+            let line = source.lines().nth(1).unwrap();
+            let offset = line.rfind(suffix).unwrap() + suffix.len();
+            let items = completion_items_for_open_document(
+                &mut state,
+                &uri,
+                Position::new(1, u32::try_from(offset).unwrap()),
+            )
+            .unwrap();
+            let labels = items
+                .iter()
+                .map(|item| item.label.as_str())
+                .collect::<Vec<_>>();
+            assert!(
+                labels.contains(&expected) && !labels.contains(&excluded),
+                "{labels:?}"
+            );
+        }
     }
 
     #[test]

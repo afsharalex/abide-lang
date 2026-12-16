@@ -192,6 +192,7 @@ pub struct IdeOccurrence {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IdeImportKind {
     Glob,
+    Namespace(String),
     Single { name: String, alias: Option<String> },
 }
 
@@ -285,6 +286,27 @@ impl WorkspaceIndex {
     }
 
     #[must_use]
+    pub fn namespace_module<'a>(&'a self, file: FileId, prefix: &'a str) -> &'a str {
+        let module = self
+            .file_modules
+            .iter()
+            .find(|(id, _)| *id == file)
+            .and_then(|(_, m)| m.as_deref());
+        self.imports
+            .iter()
+            .find(|import| {
+                matches!(&import.kind, IdeImportKind::Namespace(name) if name == prefix)
+                    && (import.file_id == file
+                        || module.is_some_and(|name| {
+                            self.file_modules
+                                .iter()
+                                .any(|(id, m)| *id == import.file_id && m.as_deref() == Some(name))
+                        }))
+            })
+            .map_or(prefix, |import| &import.module)
+    }
+
+    #[must_use]
     pub fn module_exports(&self, module: &str) -> Vec<&IdeSymbol> {
         let mut exports = self
             .symbols
@@ -361,6 +383,7 @@ impl WorkspaceIndex {
             .filter(|import| import.file_id == file_id)
         {
             match &import.kind {
+                IdeImportKind::Namespace(_) => {}
                 IdeImportKind::Glob => {
                     visible.extend(self.module_exports(&import.module).into_iter().cloned());
                 }
@@ -825,10 +848,16 @@ fn collect_program_imports_and_includes(
 
 fn collect_use_decl(imports: &mut Vec<IdeImport>, file_id: FileId, use_decl: &UseDecl) {
     match use_decl {
-        UseDecl::All { module, span } => imports.push(IdeImport {
+        UseDecl::All {
+            module,
+            alias,
+            span,
+        } => imports.push(IdeImport {
             file_id,
             module: module.clone(),
-            kind: IdeImportKind::Glob,
+            kind: alias
+                .clone()
+                .map_or(IdeImportKind::Glob, IdeImportKind::Namespace),
             span: *span,
         }),
         UseDecl::Single { module, name, span } => imports.push(IdeImport {
@@ -2218,6 +2247,24 @@ fn second(): int { 1 }
             find_name_span(&interface_tokens, command_span, "identity").expect("identity span");
         assert_eq!(identity_span.start, identity_start);
         assert_eq!(identity_span.end, identity_start + "identity".len());
+    }
+
+    #[test]
+    fn namespace_index_resolves_the_prefix_only_in_the_importing_module() {
+        let mut workspace = CompilerWorkspace::with_root_dir("/tmp");
+        let lib = workspace.set_file_source("lib.ab", "module Library; fn answer(): int = 1;");
+        let app = workspace.set_file_source("main.ab", "module App; use Library::* as L;");
+        let peer =
+            workspace.set_file_source("peer.ab", "module App; fn read(): int { L::answer() }");
+        let index = build_workspace_index(&mut workspace).unwrap();
+        for file in [app, peer] {
+            assert_eq!(index.namespace_module(file, "L"), "Library");
+            assert!(!index
+                .visible_symbols(file, 0)
+                .iter()
+                .any(|s| s.name == "answer"));
+        }
+        assert_eq!(index.namespace_module(lib, "L"), "L");
     }
 
     #[test]

@@ -52,6 +52,22 @@ pub struct LoweredFiles {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// Resolve against the current root module before dispatch, including when
+/// verification runs in a worker that receives only IR and configuration.
+pub(crate) fn resolve_target(
+    config: &VerifyConfig,
+    aliases: &std::collections::HashMap<String, String>,
+) -> VerifyConfig {
+    let mut config = config.clone();
+    if let Some(target) = &mut config.target {
+        target.imported_name = aliases
+            .get(&target.name)
+            .filter(|name| name.contains("::"))
+            .cloned();
+    }
+    config
+}
+
 /// Result of running verification on a lowered program.
 pub struct VerifiedFiles {
     pub lowered: LoweredFiles,
@@ -239,7 +255,8 @@ where
     if has_error_diagnostics(&lowered.diagnostics) {
         return Err(lowered.diagnostics);
     }
-    let results = verify::verify_all_with_events(&lowered.ir_program, config, event_sink);
+    let config = resolve_target(config, &lowered.result.aliases);
+    let results = verify::verify_all_with_events(&lowered.ir_program, &config, event_sink);
     Ok(VerifiedFiles { lowered, results })
 }
 

@@ -100,6 +100,13 @@ Selected flags:
 - `--target <target>`
 - `--trace-artifact <path>`
 
+With `use Commerce::* as C;`, select an imported function with
+`--target fn:C::total` or `--target fn:Commerce::total`. A unique name
+also works without the kind, as in `--target Commerce::total`. If a
+selected import and a lemma both use `total`, specify `fn:total` or
+`lemma:total`. Reports use the defining module's name for the imported
+function. Focused checks retain required dependencies.
+
 `CHECKED` is the bounded trace-prefix result kind. It means no counterexample
 was found within the explored transition depth. The depth can include stutter
 steps, and it is not exhaustive reachable-state exploration or all-instance

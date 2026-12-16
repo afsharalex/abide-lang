@@ -1129,7 +1129,7 @@ fn evaluate_temporal_query_semantic(
     let (verify, mode_suffix) =
         build_semantic_verify(env, owner_kind, &resolved.owner, bounds, top)?;
     let mut synthetic_env = env.clone();
-    synthetic_env.verifies.push(verify);
+    synthetic_env.insert_verify(verify);
 
     let (result, elab_errors) = abide_sema::elab::elaborate_env_for_verification(synthetic_env);
     let semantic_errors: Vec<String> = elab_errors

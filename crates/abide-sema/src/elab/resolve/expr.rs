@@ -748,6 +748,21 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
             EExpr::UnOp(resolved_ty, *op, Box::new(operand), *sp)
         }
         EExpr::Call(ty, f, args, sp) => {
+            // A qualified module function uses the same call checking and
+            // lexical definition as a selected import, including nullary calls.
+            if let EExpr::Qual(_, owner, member, head_span) = f.as_ref() {
+                let name = format!("{owner}::{member}");
+                if ctx.functions.contains_key(ctx.canonical_name(&name))
+                    || ctx.types.contains_key(&name)
+                {
+                    let head = EExpr::Var(Ty::Error, name, *head_span);
+                    return resolve_expr(
+                        ctx,
+                        bound,
+                        &EExpr::Call(ty.clone(), Box::new(head), args.clone(), *sp),
+                    );
+                }
+            }
             if let Some(call) = resolve_scene_query(ctx, bound, f, args, *sp) {
                 return call;
             }
@@ -1213,6 +1228,11 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
             )
         }
         EExpr::Qual(_, s, n, sp) => {
+            let name = format!("{s}::{n}");
+            let canonical = ctx.canonical_name(&name);
+            if ctx.functions.contains_key(canonical) || ctx.constants.contains_key(canonical) {
+                return resolve_expr(ctx, bound, &EExpr::Var(Ty::Error, name, *sp));
+            }
             let ty = ctx
                 .types
                 .get(s.as_str())
@@ -1328,10 +1348,8 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
         }
         // resolve `saw Extern::command(args)`.
         //
-        // Only explicit two-segment type-qualified forms are intended for the
-        // extern-boundary slice. We still preserve unqualified and 3+ segment
-        // shapes here so `validate_saw_expressions` can reject them with the
-        // dedicated boundary diagnostic after alias canonicalization.
+        // Resolve qualified owners only for known external commands. Preserve
+        // malformed paths for the dedicated boundary diagnostic.
         EExpr::Saw(ty, sys, evt, args, sp) => {
             let resolved_args: Vec<Option<Box<EExpr>>> = args
                 .iter()
@@ -1340,7 +1358,14 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
 
             use crate::elab::types::ObservationOwner;
             let canonical_sys = match sys {
-                ObservationOwner::External(name) if !name.is_empty() && !name.contains("::") => {
+                ObservationOwner::External(name)
+                    if !name.is_empty()
+                        && (!name.contains("::")
+                            || ctx.event_arities.contains_key(&(
+                                ctx.canonical_name(name).to_owned(),
+                                evt.clone(),
+                            ))) =>
+                {
                     ObservationOwner::External(ctx.canonical_name(name).to_owned())
                 }
                 ObservationOwner::External(_) => sys.clone(),

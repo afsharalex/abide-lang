@@ -579,6 +579,17 @@ impl Parser {
         }
     }
 
+    /// A reference to a top-level declaration, optionally module-qualified.
+    fn declaration_ref(&mut self) -> Result<(String, Span), ParseError> {
+        let (first, start) = self.expect_name()?;
+        if self.eat(&Token::ColonColon).is_some() {
+            let (item, end) = self.expect_name()?;
+            Ok((format!("{first}::{item}"), start.merge(end)))
+        } else {
+            Ok((first, start))
+        }
+    }
+
     fn expect_qualified_name_segment(&mut self) -> Result<(String, Span), ParseError> {
         match self.peek() {
             Some(Token::Sum) => {
@@ -806,9 +817,16 @@ impl Parser {
         self.expect(&Token::ColonColon)?;
 
         if let Some(star_span) = self.eat(&Token::Star) {
+            let (alias, end) = if self.eat(&Token::As).is_some() {
+                let (name, end) = self.expect_name()?;
+                (Some(name), end)
+            } else {
+                (None, star_span)
+            };
             return Ok(UseDecl::All {
                 module,
-                span: start.merge(star_span),
+                alias,
+                span: start.merge(end),
             });
         }
 
@@ -1544,10 +1562,10 @@ impl Parser {
 
         let systems = if self.eat(&Token::For).is_some() {
             let mut names = vec![];
-            let (n, _) = self.expect_name()?;
+            let (n, _) = self.declaration_ref()?;
             names.push(n);
             while self.eat(&Token::Comma).is_some() {
-                let (n, _) = self.expect_name()?;
+                let (n, _) = self.declaration_ref()?;
                 names.push(n);
             }
             names
@@ -1687,7 +1705,7 @@ impl Parser {
         let start = self.expect(&Token::Store)?;
         let (name, _) = self.expect_name()?;
         self.expect(&Token::Colon)?;
-        let (entity_type, _) = self.expect_name()?;
+        let (entity_type, _) = self.declaration_ref()?;
         let (bounds, end) = self.store_bounds()?;
         Ok(StoreDecl {
             name,
@@ -1757,7 +1775,7 @@ impl Parser {
         let start = self.expect(&Token::Let)?;
         let (name, _) = self.expect_name()?;
         self.expect(&Token::Eq)?;
-        let (system_type, _) = self.expect_name()?;
+        let (system_type, _) = self.declaration_ref()?;
         self.expect(&Token::LBrace)?;
         let fields = self.comma_sep(&Token::RBrace, |p| {
             let (field_name, _) = p.expect_name()?;
@@ -1988,10 +2006,10 @@ impl Parser {
         self.expect(&Token::For)?;
 
         let mut systems = vec![];
-        let (n, _) = self.expect_name()?;
+        let (n, _) = self.declaration_ref()?;
         systems.push(n);
         while self.eat(&Token::Comma).is_some() {
-            let (n, _) = self.expect_name()?;
+            let (n, _) = self.declaration_ref()?;
             systems.push(n);
         }
 
@@ -2359,7 +2377,7 @@ impl Parser {
                 // `SystemType {... }` (system instantiation).
                 if matches!(self.peek(), Some(Token::One)) {
                     self.advance();
-                    let (entity_type, _) = self.expect_name()?;
+                    let (entity_type, _) = self.declaration_ref()?;
                     // Optional `in store_name`
                     let store_name = if self.eat(&Token::In).is_some() {
                         let (sn, _) = self.expect_name()?;
@@ -2384,7 +2402,7 @@ impl Parser {
                     })
                 } else {
                     // System instantiation: `let name = SystemType { field: store }`
-                    let (system_type, _) = self.expect_name()?;
+                    let (system_type, _) = self.declaration_ref()?;
                     self.expect(&Token::LBrace)?;
                     let fields = self.comma_sep(&Token::RBrace, |p| {
                         let (field_name, _) = p.expect_name()?;

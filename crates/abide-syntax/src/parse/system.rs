@@ -60,7 +60,7 @@ impl Parser {
         };
 
         let implements = if self.eat(&Token::Implements).is_some() {
-            let (iface, _) = self.expect_name()?;
+            let (iface, _) = self.declaration_ref()?;
             Some(iface)
         } else {
             None
@@ -94,7 +94,7 @@ impl Parser {
         let start = self.expect(&Token::Extern)?;
         let (name, _) = self.expect_name()?;
         let implements = if self.eat(&Token::Implements).is_some() {
-            let (iface, _) = self.expect_name()?;
+            let (iface, _) = self.declaration_ref()?;
             Some(iface)
         } else {
             None
@@ -273,7 +273,7 @@ impl Parser {
         allow_alias: bool,
     ) -> Result<ProcUseDecl, ParseError> {
         let start = self.expect(&Token::Use)?;
-        let (proc_name, _) = self.expect_name()?;
+        let (proc_name, _) = self.declaration_ref()?;
         self.expect(&Token::LParen)?;
         let args = self.comma_sep(&Token::RParen, |p| {
             let (name, _) = p.expect_name()?;
@@ -548,7 +548,7 @@ impl Parser {
             ));
         }
         self.expect(&Token::Lt)?;
-        let (entity_type, _) = self.expect_name()?;
+        let (entity_type, _) = self.declaration_ref()?;
         let gt_span = self.expect(&Token::Gt)?;
         let (bounds, end) = if matches!(self.peek(), Some(Token::LBracket)) {
             let (bounds, end) = self.store_bounds()?;
@@ -640,7 +640,7 @@ impl Parser {
 
     fn dep_decl_contents(&mut self) -> Result<DepDecl, ParseError> {
         let start = self.expect(&Token::Dep)?;
-        let (name, end) = self.expect_name()?;
+        let (name, end) = self.declaration_ref()?;
         Ok(DepDecl {
             name,
             span: start.merge(end),
@@ -958,9 +958,12 @@ impl Parser {
         if binding.ty.is_none() {
             if let ExprKind::Call(callee, args) = &binding.value.kind {
                 let target = match &callee.kind {
-                    ExprKind::Qual2(system, command) => Some((system, command)),
+                    ExprKind::Qual2(system, command) => Some((system.clone(), command)),
+                    ExprKind::Qual3(module, system, command) => {
+                        Some((format!("{module}::{system}"), command))
+                    }
                     ExprKind::Field(receiver, command) => match &receiver.kind {
-                        ExprKind::Var(system) => Some((system, command)),
+                        ExprKind::Var(system) => Some((system.clone(), command)),
                         _ => None,
                     },
                     _ => None,
@@ -968,7 +971,12 @@ impl Parser {
                 if let Some((system, command)) = target {
                     return Ok(EventItem::LetCall(EventLetCall {
                         name: binding.name.clone(),
-                        system: system.clone(),
+                        system,
+                        separator: if matches!(callee.kind, ExprKind::Field(..)) {
+                            crate::ast::PathSeparator::Member
+                        } else {
+                            crate::ast::PathSeparator::Qualified
+                        },
                         command: command.clone(),
                         args: args.clone(),
                         span,
@@ -992,6 +1000,11 @@ impl Parser {
         let (first, start) = self.expect_name()?;
         if self.eat(&Token::ColonColon).is_some() {
             let (command, _) = self.expect_name()?;
+            let (first, command) = if self.eat(&Token::ColonColon).is_some() {
+                (format!("{first}::{command}"), self.expect_name()?.0)
+            } else {
+                (first, command)
+            };
             self.expect(&Token::LParen)?;
             let args = self.comma_sep(&Token::RParen, Parser::expr)?;
             let end = self.expect(&Token::RParen)?;
@@ -1063,7 +1076,7 @@ impl Parser {
         let start = self.expect(&Token::Choose)?;
         let (var, _) = self.expect_name()?;
         self.expect(&Token::Colon)?;
-        let (ty, _) = self.expect_name()?;
+        let (ty, _) = self.declaration_ref()?;
         self.expect(&Token::Where)?;
         let condition = self.expr()?;
         self.expect(&Token::LBrace)?;
@@ -1095,7 +1108,7 @@ impl Parser {
         let start = self.expect(&Token::For)?;
         let (var, _) = self.expect_name()?;
         self.expect(&Token::Colon)?;
-        let (ty, _) = self.expect_name()?;
+        let (ty, _) = self.declaration_ref()?;
         self.expect(&Token::LBrace)?;
         let mut body = Vec::new();
         while !matches!(self.peek(), Some(Token::RBrace) | None) {
@@ -1122,7 +1135,7 @@ impl Parser {
 
     fn create_block(&mut self) -> Result<CreateBlock, ParseError> {
         let start = self.expect(&Token::Create)?;
-        let (ty, _) = self.expect_name()?;
+        let (ty, _) = self.declaration_ref()?;
         // Optional `in store_name` clause: `create User in users {... }`
         let store = if self.eat(&Token::In).is_some() {
             Some(self.expect_name()?.0)

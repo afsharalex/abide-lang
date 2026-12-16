@@ -320,7 +320,7 @@ fn resolve_return_claims(
     }
     for claim in &verify.return_claims {
         let resolved = match claim.path.segments.as_slice() {
-            [_, operation] => super::path_owner(
+            [_, operation] | [_, _, operation] => super::path_owner(
                 &claim.path,
                 |name| systems.iter().any(|s| s == name),
                 |name| instances.get(name).cloned(),

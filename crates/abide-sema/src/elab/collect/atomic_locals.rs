@@ -222,8 +222,10 @@ impl Scope {
                         self.value(value, names);
                     }
                 }
-                EEventAction::LetCrossCall(local, system, _, args) => {
-                    name(system, names);
+                EEventAction::LetCrossCall(local, system, _, args, separator) => {
+                    if *separator == crate::ast::PathSeparator::Member {
+                        name(system, names);
+                    }
                     for arg in args {
                         self.value(arg, names);
                     }

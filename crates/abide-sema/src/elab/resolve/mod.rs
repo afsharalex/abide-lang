@@ -673,14 +673,20 @@ fn resolve_proc_bounds(env: &mut Env) {
 }
 
 fn expand_proc_uses(env: &mut Env) {
-    let proc_defs = env.procs.clone();
+    let proc_defs = modules::reusable_procs(env);
     let mut errors = Vec::new();
 
     for system in env.systems.values_mut() {
         let let_bindings: HashMap<String, String> = system
             .let_bindings
             .iter()
-            .map(|binding| (binding.name.clone(), binding.system_type.clone()))
+            .map(|binding| {
+                let owner = env
+                    .aliases
+                    .get(&binding.system_type)
+                    .unwrap_or(&binding.system_type);
+                (binding.name.clone(), owner.clone())
+            })
             .collect();
         let mut expanded_program_uses = Vec::new();
 
@@ -1569,6 +1575,11 @@ fn resolve_use_declarations(env: &mut Env) {
 
     // Collect imports to apply: (local_name, source_module, source_name)
     let mut imports: Vec<(String, String, String)> = Vec::new();
+    let mut namespaces = HashSet::new();
+    let root_decl = |name: &str| {
+        env.decls
+            .get(&Env::qualified_key(root_module.as_deref(), name))
+    };
     let mut errors: Vec<ElabError> = Vec::new();
 
     for entry in &use_decls {
@@ -1577,7 +1588,35 @@ fn resolve_use_declarations(env: &mut Env) {
         let use_file = entry.source_file.as_deref();
 
         match ud {
-            UseDecl::All { module, span } => {
+            UseDecl::All {
+                module,
+                alias,
+                span,
+            } => {
+                if let Some(prefix) = alias {
+                    if !namespaces.insert(prefix.clone())
+                        || root_decl(prefix).is_some()
+                        || (known_modules.contains(prefix) && prefix != module)
+                        || matches!(prefix.as_str(), "Set" | "Seq" | "Map" | "Rel")
+                    {
+                        errors.push(ElabError::with_span(
+                            ErrorKind::DuplicateDecl,
+                            format!("ambiguous namespace alias `{prefix}`"),
+                            "use declaration",
+                            *span,
+                        ));
+                        continue;
+                    }
+                    if !known_modules.contains(module) {
+                        errors.push(ElabError::with_span(
+                            ErrorKind::UndefinedRef,
+                            format!("unknown module `{module}` for namespace `{prefix}`"),
+                            "use declaration",
+                            *span,
+                        ));
+                        continue;
+                    }
+                }
                 if !known_modules.contains(module) {
                     // In multi-module mode (at least one module declaration exists),
                     // an unknown module is likely a typo or missing file — warn.
@@ -1607,7 +1646,10 @@ fn resolve_use_declarations(env: &mut Env) {
                     .map(|d| d.name.clone())
                     .collect();
                 for name in imported_decls {
-                    imports.push((name.clone(), module.clone(), name));
+                    let local = alias
+                        .as_ref()
+                        .map_or_else(|| name.clone(), |prefix| format!("{prefix}::{name}"));
+                    imports.push((local, module.clone(), name));
                 }
                 let _ = span;
             }
@@ -1672,6 +1714,34 @@ fn resolve_use_declarations(env: &mut Env) {
         }
     }
 
+    // Never let import order silently change which declaration is verified.
+    // Proof block names are independently selectable by target kind.
+    let mut seen = HashMap::new();
+    for (local, module, name) in &imports {
+        use super::env::DeclKind;
+        let collision = root_decl(local).is_some_and(|d| {
+            !matches!(
+                d.kind,
+                DeclKind::Verify
+                    | DeclKind::Scene
+                    | DeclKind::Theorem
+                    | DeclKind::Lemma
+                    | DeclKind::Axiom
+            ) && (d.module.as_ref() != Some(module) || name != local)
+        });
+        if collision
+            || namespaces.contains(local)
+            || seen
+                .insert(local, (module, name))
+                .is_some_and(|other| other != (module, name))
+        {
+            errors.push(ElabError::new(
+                ErrorKind::DuplicateDecl,
+                format!("ambiguous import `{local}` from `{module}::{name}`"),
+                "use a distinct import alias",
+            ));
+        }
+    }
     env.errors.extend(errors);
 
     // Apply imports: use import_into_namespace which handles all decl kinds
@@ -1680,7 +1750,7 @@ fn resolve_use_declarations(env: &mut Env) {
         env.import_into_namespace(local_name, source_module, source_name);
         // Track alias → canonical name mapping so resolve_expr can rewrite
         // aliased variable references to canonical names for lowering.
-        if local_name != source_name {
+        if local_name != source_name && !local_name.contains("::") {
             env.aliases.insert(local_name.clone(), source_name.clone());
         }
     }
@@ -2476,7 +2546,7 @@ fn resolve_event_actions(
         .iter()
         .map(|action| {
             let mut resolved = resolve_event_action(ctx, bound, action);
-            if let EEventAction::LetCrossCall(name, system, event, _) = &resolved {
+            if let EEventAction::LetCrossCall(name, system, event, _, _) = &resolved {
                 let owner = match bound.get(system) {
                     Some(Ty::Named(owner)) => owner.as_str(),
                     _ => ctx.canonical_name(system),
@@ -2544,7 +2614,23 @@ fn resolve_event_action(ctx: &Ctx, bound: &HashMap<String, Ty>, ea: &EEventActio
                 .map(|(n, e)| (n.clone(), resolve_expr(ctx, bound, e)))
                 .collect(),
         ),
-        EEventAction::LetCrossCall(name, sys, ev, args) => EEventAction::LetCrossCall(
+        // The parser cannot distinguish a qualified pure helper from a
+        // command when it sees `let x = M::f(...);`. Decide in lexical scope.
+        EEventAction::LetCrossCall(name, sys, ev, args, crate::ast::PathSeparator::Qualified)
+            if ctx
+                .functions
+                .contains_key(ctx.canonical_name(&format!("{sys}::{ev}"))) =>
+        {
+            let head = EExpr::Var(Ty::Error, format!("{sys}::{ev}"), None);
+            let call = EExpr::Call(Ty::Error, Box::new(head), args.clone(), None);
+            let value = resolve_expr(ctx, bound, &call);
+            EEventAction::Expr(EExpr::Let(
+                vec![(name.clone(), None, value)],
+                Box::new(EExpr::TupleLit(Ty::Tuple(vec![]), vec![], None)),
+                None,
+            ))
+        }
+        EEventAction::LetCrossCall(name, sys, ev, args, separator) => EEventAction::LetCrossCall(
             name.clone(),
             if bound.contains_key(sys) {
                 sys.clone()
@@ -2553,6 +2639,7 @@ fn resolve_event_action(ctx: &Ctx, bound: &HashMap<String, Ty>, ea: &EEventActio
             },
             ev.clone(),
             args.iter().map(|e| resolve_expr(ctx, bound, e)).collect(),
+            *separator,
         ),
         EEventAction::CrossCall(sys, ev, args) => EEventAction::CrossCall(
             if bound.contains_key(sys) {
@@ -2797,10 +2884,15 @@ pub(super) fn path_owner(
     is_system: impl Fn(&str) -> bool,
     instance_system: impl Fn(&str) -> Option<String>,
 ) -> Option<String> {
-    let first = path.segments.first()?;
-    match path.separators.first()? {
-        crate::ast::PathSeparator::Member => instance_system(first),
-        crate::ast::PathSeparator::Qualified => is_system(first).then(|| first.clone()),
+    use crate::ast::PathSeparator::{Member, Qualified};
+    match (path.segments.as_slice(), path.separators.as_slice()) {
+        ([instance, _], [Member]) => instance_system(instance),
+        ([system, _], [Qualified]) => is_system(system).then(|| system.clone()),
+        ([module, system, _], [Qualified, Qualified]) => {
+            let owner = format!("{module}::{system}");
+            is_system(&owner).then_some(owner)
+        }
+        _ => None,
     }
 }
 
@@ -2833,11 +2925,8 @@ fn resolve_event_path(
 ) -> Option<(crate::elab::types::EventRef, bool)> {
     use crate::elab::types::EventRef;
     let segments: &[String] = &path.segments;
-    match segments.len() {
-        2 => {
-            let first = &segments[0];
-            let event = &segments[1];
-
+    match segments {
+        [_, event] | [_, _, event] => {
             let sys = if let Some(sys) = path_owner(
                 path,
                 |name| scope.iter().any(|s| s == name),
@@ -2845,6 +2934,7 @@ fn resolve_event_path(
             ) {
                 sys
             } else {
+                let first = segments[..segments.len() - 1].join("::");
                 errors.push(
                     ElabError::with_span(
                         ErrorKind::InvalidScope,
@@ -2885,8 +2975,7 @@ fn resolve_event_path(
             );
             None
         }
-        1 => {
-            let event = &segments[0];
+        [event] => {
             // Search across the verification site's scope for any system
             // declaring this event. Each match also carries the
             // parameterized flag from the event's signature.
@@ -5080,6 +5169,131 @@ module MyMod;",
             source.as_deref(),
             Some("MyMod"),
             "use before module should be retroactively patched to MyMod"
+        );
+    }
+
+    #[test]
+    fn namespace_proc_arguments_keep_the_defining_helper() {
+        let mut env = Env::new();
+        for source in [
+            "module Library; fn amount(): int = 1; system Counter { command put(n: int) = {} }
+             proc publish(counter: Counter) { write = counter.put(amount()); }",
+            "module App; use Library::{Counter,publish}; fn amount(): int = 2;
+             program App { let counter = Counter {}; use publish(counter); }",
+        ] {
+            env.module_name = None;
+            let program = Parser::new(lex::lex(source).unwrap())
+                .parse_program()
+                .unwrap();
+            collect::collect_into(&mut env, &program);
+        }
+        env.build_working_namespace();
+        resolve(&mut env);
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        let argument = &env.systems["App"].procs[0].nodes[0].args[0];
+        assert!(
+            matches!(argument, EExpr::Call(_, head, _, _) if matches!(head.as_ref(), EExpr::Var(_, name, _) if name == "Library::amount")),
+            "{argument:?}"
+        );
+    }
+
+    #[test]
+    fn namespace_proc_expansion_compares_canonical_systems() {
+        let mut env = Env::new();
+        for source in [
+            "module Library; system Counter { command put() = {} }
+             proc publish(counter: Counter) { write = counter.put(); }",
+            "module App; use Library::publish; system Counter { command put() = {} }
+             program Wrong { let counter = Counter {}; use publish(counter); }",
+        ] {
+            env.module_name = None;
+            let program = Parser::new(lex::lex(source).unwrap())
+                .parse_program()
+                .unwrap();
+            collect::collect_into(&mut env, &program);
+        }
+        env.build_working_namespace();
+        resolve(&mut env);
+        assert!(
+            env.systems["Wrong"].procs.is_empty(),
+            "expanded a different receiver"
+        );
+        assert!(
+            env.errors
+                .iter()
+                .any(|error| error.message.contains("Library::Counter")),
+            "{:?}",
+            env.errors
+        );
+    }
+
+    #[test]
+    fn namespace_operation_owners_keep_their_scope() {
+        let mut env = Env::new();
+        for source in [
+            "module Library; fn answer(): int = 1; extern Gate { command pick() -> int; may pick { return 1; } }
+             system Runner { value: int = 0; command pick() { value' = 1; } }",
+            "module App; use Library::* as L;
+             system S { value: int = 0; command pick() = { let a = L::answer(); value' = a; } }
+             verify done [depth: 6] { assume { let r = L::Runner {}; stutter; fair* L::Runner::pick; } assert returns L::Runner::pick; }"
+        ] {
+            env.module_name = None;
+            let program = Parser::new(lex::lex(source).unwrap()).parse_program().unwrap();
+            collect::collect_into(&mut env, &program);
+        }
+        env.build_working_namespace();
+        resolve(&mut env);
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        assert_eq!(env.verifies[0].returns[0].system, "Library::Runner");
+        let ctx = Ctx::from_env(&env);
+        let observed = resolve_expr(
+            &ctx,
+            &HashMap::new(),
+            &EExpr::Saw(
+                Ty::Builtin(BuiltinTy::Bool),
+                crate::elab::types::ObservationOwner::External("L::Gate".into()),
+                "pick".into(),
+                vec![],
+                None,
+            ),
+        );
+        assert!(
+            matches!(&observed, EExpr::Saw(_, crate::elab::types::ObservationOwner::External(name), ..) if name == "Library::Gate"),
+            "{observed:?}"
+        );
+        assert!(matches!(
+            &env.systems["S"].actions[0].body[0],
+            EEventAction::Expr(EExpr::Let(..))
+        ));
+    }
+
+    #[test]
+    fn namespace_resolution_rejects_alias_capture_and_keeps_call_identity() {
+        let load = |body: &str| {
+            let mut env = crate::elab::env::Env::new();
+            for source in ["module Library; fn answer(): int = 1;", body] {
+                env.module_name = None;
+                let program = Parser::new(lex::lex(source).unwrap())
+                    .parse_program()
+                    .unwrap();
+                collect::collect_into(&mut env, &program);
+            }
+            crate::elab::elaborate_env(env)
+        };
+        let (_, errors) = load("module App; use Library::answer as pick; fn pick(): int = 2;");
+        assert!(
+            errors.iter().any(|e| e.message.contains("pick")),
+            "{errors:?}"
+        );
+        let (result, errors) = load(
+            "module App; use Library::* as L; fn answer(): int = 2; fn read(): int { L::answer() }",
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(result.aliases["L::answer"], "Library::answer");
+        let read = result.fns.iter().find(|f| f.name == "read").unwrap();
+        assert!(
+            matches!(&read.body, crate::elab::types::EExpr::Call(_, head, _, _) if matches!(head.as_ref(), crate::elab::types::EExpr::Var(_, name, _) if name == "Library::answer")),
+            "{read:?}"
         );
     }
 

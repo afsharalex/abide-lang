@@ -681,16 +681,7 @@ fn collect_verify(env: &mut Env, vd: &ast::VerifyDecl) {
         span: Some(vd.span),
         file: env.current_file.clone(),
     };
-    let key = format!("verify:{name}");
-    let info = env.make_decl_info(
-        DeclKind::Verify,
-        key.clone(),
-        None,
-        Visibility::Public,
-        vd.span,
-    );
-    env.add_decl(&key, info);
-    env.verifies.push(ev);
+    env.insert_verify(ev);
 }
 
 pub(super) fn resolve_proc_bound(

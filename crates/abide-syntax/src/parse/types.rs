@@ -254,7 +254,7 @@ impl Parser {
                 })
             }
         } else {
-            let (name, start) = self.expect_name()?;
+            let (name, start) = self.declaration_ref()?;
             if self.eat(&Token::Lt).is_some() {
                 if name == "bv" {
                     return self.word_type(start);
@@ -299,12 +299,12 @@ impl Parser {
                 })
             }
         } else {
-            let (name, start) = self.expect_name()?;
+            let (name, start) = self.declaration_ref()?;
             // Named refinement: `name: Type{pred}`
             // e.g. `b: bool{b == true}`, `x: int{x > 0}`
             // Parse name, colon, base type name, then {pred}.
             if self.eat(&Token::Colon).is_some() {
-                let (base_name, base_start) = self.expect_name()?;
+                let (base_name, base_start) = self.declaration_ref()?;
                 let base = TypeRef {
                     kind: TypeRefKind::Simple(base_name),
                     span: base_start,

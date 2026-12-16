@@ -1216,7 +1216,7 @@ pub(super) fn lower_event_action<'a>(
                 })
                 .collect(),
         },
-        E::EEventAction::LetCrossCall(name, sys, ev, args) => {
+        E::EEventAction::LetCrossCall(name, sys, ev, args, _) => {
             // Record the result type so a later `match` over this binding can be
             // lowered type-directed.
             if let Some(ty) = command_return_ty(ctx, aliases, sys, ev) {

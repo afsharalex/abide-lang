@@ -1668,6 +1668,10 @@ pub enum VerificationStreamEvent {
 pub struct VerifyTargetSelector {
     pub kind: Option<VerifyTargetKind>,
     pub name: String,
+    /// Additional canonical candidate for a function or proposition imported
+    /// into the current module. Keep the spelling for cross-kind ambiguity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_name: Option<String>,
 }
 
 impl VerifyTargetSelector {
@@ -1676,7 +1680,10 @@ impl VerifyTargetSelector {
     /// the same name; ambiguity is resolved at dispatch time.
     #[must_use]
     pub fn matches(&self, kind: VerifyTargetKind, name: &str) -> bool {
-        self.name == name && self.kind.is_none_or(|selected| selected == kind)
+        self.kind.is_none_or(|selected| selected == kind)
+            && (self.name == name
+                || (matches!(kind, VerifyTargetKind::Fn | VerifyTargetKind::Prop)
+                    && self.imported_name.as_deref() == Some(name)))
     }
 }
 
@@ -1698,7 +1705,10 @@ impl FromStr for VerifyTargetSelector {
         if input.is_empty() {
             return Err("verification target must not be empty".to_owned());
         }
-        if let Some((kind, name)) = input.split_once(':') {
+        if let Some((kind, name)) = input
+            .split_once(':')
+            .filter(|(_, name)| !name.starts_with(':'))
+        {
             let kind = VerifyTargetKind::parse(kind).ok_or_else(|| {
                 format!(
                     "unknown verification target kind `{kind}`; expected one of verify, scene, theorem, lemma, prop, fn"
@@ -1711,11 +1721,13 @@ impl FromStr for VerifyTargetSelector {
             Ok(Self {
                 kind: Some(kind),
                 name: name.to_owned(),
+                imported_name: None,
             })
         } else {
             Ok(Self {
                 kind: None,
                 name: input.to_owned(),
+                imported_name: None,
             })
         }
     }

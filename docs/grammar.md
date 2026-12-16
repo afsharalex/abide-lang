@@ -74,18 +74,19 @@ diagnostics; a recovered error node is not an accepted declaration.
 ```text
 ModuleDecl  = "module" Name ";"
 IncludeDecl = "include" string-token ";"
-UseDecl     = "use" Name "::" ("*" | "{" list(UseItem) "}" | UseItem) ";"
+UseDecl     = "use" Name "::" ("*" ("as" Name)? | "{" list(UseItem) "}" | UseItem) ";"
 UseItem     = Name ("as" Name)?
+DeclRef     = Name ("::" Name)?
 ConstDecl   = "const" Name "=" Expr ";"
 ```
 
-Wildcard imports are supported: `use Commerce::*` imports the module names.
-The parser returns immediately after `*`, so the additional namespace alias in
-`use Commerce::* as C` is not yet accepted by the implementation. Its intended
-meaning is a namespace alias: `C::X` refers to `Commerce::X`. This is an
-implementation gap, not a decision to remove that form from the language. Aliases apply to selected imported names, for
-example `use Commerce::Order as Purchase`. The module declaration consumes one
-name; this production does not introduce nested module paths.
+`use Commerce::*;` imports names directly. With `use Commerce::* as C;`,
+`C::Order` refers to `Commerce::Order` and the bare name `Order` remains
+available for a local declaration. Use `use Commerce::Order as Purchase;`
+to rename one declaration. Imports apply within the importing module.
+Two different declarations cannot claim the same imported name. A module
+name has one segment. A member such as `C::Status::Paid` has a qualified
+owner followed by the member name.
 
 ## Type declarations and references
 
@@ -103,7 +104,7 @@ TypeRef     = TypeAtom ("->" TypeRef)?
 TypeAtom    = "(" TypeRef ("," TypeRef)* ")"
             | "bv" "<" PositiveInteger ">"
             | Name ":" Name "{" Expr "}"
-            | Name ("<" list(TypeRef) ">")? ("{" Expr "}")?
+            | DeclRef ("<" list(TypeRef) ">")? ("{" Expr "}")?
 ```
 
 For [bitvectors](bitvectors.md), `PositiveInteger` is a single integer literal
@@ -122,7 +123,7 @@ Function return types use a separate entry point:
 ReturnType = ReturnAtom ("->" ReturnType)?
 ReturnAtom = "(" ReturnType ("," ReturnType)* ")"
            | "bv" "<" PositiveInteger ">"
-           | Name ("<" list(TypeRef) ">")?
+           | DeclRef ("<" list(TypeRef) ">")?
 ```
 
 This accurately records that the parser suppresses a direct refinement suffix
@@ -180,10 +181,10 @@ FSM semantics. A structural invariant declaration takes no parameter list.
 ## Systems and external interfaces
 
 ```text
-StoreParam = Name ":" ("Store" | "store") "<" Name ">" StoreBounds?
+StoreParam = Name ":" ("Store" | "store") "<" DeclRef ">" StoreBounds?
 SystemDecl = "system" Name ("(" list(StoreParam) ")")?
-             ("implements" Name)? "{" SystemItem* "}"
-SystemItem = "dep" Name ";" | SystemCommand | SystemAction | QueryDecl
+             ("implements" DeclRef)? "{" SystemItem* "}"
+SystemItem = "dep" DeclRef ";" | SystemCommand | SystemAction | QueryDecl
            | PredDecl | ProcDecl | FsmDecl | DerivedDecl | InvariantDecl | FieldDecl
 CommandSig = "command" Name "(" list(ActionParam) ")" ("->" ReturnType)?
 SystemCommand = CommandSig OperationClause* (CommandBody | ";")
@@ -193,7 +194,7 @@ QueryDecl = "query" Name "(" list(ActionParam) ")" "=" Expr ";"
 
 InterfaceDecl = "interface" Name "{" (CommandSig OperationClause* ";" | QuerySig)* "}"
 QuerySig = "query" Name "(" list(ActionParam) ")" "->" TypeRef ";"
-ExternDecl = "extern" Name ("implements" Name)? "{" ExternItem* "}"
+ExternDecl = "extern" Name ("implements" DeclRef)? "{" ExternItem* "}"
 ExternItem = CommandSig OperationClause* ";" | MayDecl | ExternAssume
 MayDecl = "may" Name "{" ("return" Expr ";")* "}"
 ExternAssume = "assume" "{" (ExternAssumeItem ";")* "}"
@@ -239,11 +240,11 @@ production does not import verify setup declarations.
 
 ```text
 PredDecl = "pred" Name "(" list(ActionParam) ")" "=" Expr ";"
-PropDecl = "prop" Name ("for" Name ("," Name)*)? "=" Expr ";"
+PropDecl = "prop" Name ("for" DeclRef ("," DeclRef)*)? "=" Expr ";"
 VerifyDecl = "verify" Name ("[" "depth" ":" integer-token "]")?
              "{" AssumeBlock? (("assert" Expr ";")* | "assert" "returns" EventPath ";") "}"
 TheoremDecl = "theorem" Name "=" Expr ("by" string-token)? ";"
-            | "theorem" Name "for" Name ("," Name)*
+            | "theorem" Name "for" DeclRef ("," DeclRef)*
               ("invariant" Expr)* "{" AssumeBlock? TheoremItem* "}"
 TheoremItem = ("show" Expr | "by" LemmaPath ("," LemmaPath)*) ";"
 LemmaPath  = Name ("::" Name)*
@@ -255,10 +256,10 @@ AssumeItem = "fair" "*"? EventPath | "strong" "fair" "*"? EventPath
            | "stutter" | "no" "stutter"
            | StoreDecl | ProcBound | SystemBinding | ActivateDecl | Expr
 EventPath  = Name (("::" | ".") Name)*
-StoreDecl  = "store" Name ":" Name StoreBounds
+StoreDecl  = "store" Name ":" DeclRef StoreBounds
 StoreBounds = "[" (Bound | Bound ".." Bound | ".." Bound) "]"
 ProcBound  = "proc" EventPath "[" Bound ".." Bound "]"
-SystemBinding = "let" Name "=" Name "{" list(StoreBinding) "}"
+SystemBinding = "let" Name "=" DeclRef "{" list(StoreBinding) "}"
 StoreBinding = Name ":" Name
 ActivateDecl = "activate" "{" list(Name) "}" "in" Name
 Bound = integer-token

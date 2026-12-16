@@ -1154,6 +1154,12 @@ fn private_by_default() {
 }
 
 #[test]
+fn namespace_import_and_type_paths_parse() {
+    let prog = parse_program("use Library::* as L; fn pick(x: L::Token): L::Token { x }");
+    assert_eq!(prog.decls.len(), 2);
+}
+
+#[test]
 fn use_all() {
     let prog = parse_program("use Billing :: *;");
     if let TopDecl::Use(UseDecl::All { module, .. }) = &prog.decls[0] {

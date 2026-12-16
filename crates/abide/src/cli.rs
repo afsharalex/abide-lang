@@ -763,7 +763,8 @@ fn verify_files_for_cli(
     if has_error_diagnostics(&lowered.diagnostics) {
         return Err(lowered.diagnostics);
     }
-    let results = crate::solver_worker::verify(&lowered.ir_program, config, &mut |result| {
+    let resolved = crate::driver::resolve_target(config, &lowered.result.aliases);
+    let results = crate::solver_worker::verify(&lowered.ir_program, &resolved, &mut |result| {
         if args.output.stream {
             render::report_verification_result(
                 result,

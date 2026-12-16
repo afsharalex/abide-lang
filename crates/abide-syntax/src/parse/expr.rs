@@ -753,6 +753,13 @@ impl Parser {
         let (n2, n2_span) = self.expect_name()?;
         if self.eat(&Token::ColonColon).is_some() {
             let (n3, n3_span) = self.expect_name()?;
+            if self.is_ctor_record_start() {
+                let (fields, end) = self.parse_ctor_fields()?;
+                return Ok(Expr {
+                    kind: ExprKind::State2Record(format!("{n1}::{n2}"), n3, fields),
+                    span: start.merge(end),
+                });
+            }
             Ok(Expr {
                 kind: ExprKind::State3(n1, n2, n3),
                 span: start.merge(n3_span),
@@ -1012,6 +1019,12 @@ impl Parser {
             Ok(Expr {
                 kind: ExprKind::Qual3(n1, n2, n3),
                 span: n1_span.merge(n3_span),
+            })
+        } else if self.is_ctor_record_start() {
+            let (fields, end) = self.parse_ctor_fields()?;
+            Ok(Expr {
+                kind: ExprKind::StructCtor(format!("{n1}::{n2}"), fields),
+                span: n1_span.merge(end),
             })
         } else {
             Ok(Expr {
