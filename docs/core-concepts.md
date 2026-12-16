@@ -120,7 +120,7 @@ When several constructs could name a Boolean or fact, choose by audience:
 - Reusable pure computation: use `fn`, even when it returns `bool`.
 - Computed entity/system field: use `derived`.
 - Durable entity/system state fact: use `invariant`.
-- Named system property that should be auto-verified: use `prop`.
+- Named system proposition that should be auto-verified: use `prop`.
 - Reusable proof fact: use `lemma`.
 - Proof-style obligation: use `theorem`.
 
@@ -170,7 +170,7 @@ Choose verification and inspection constructs by the question you are asking:
 
 - Could this fail? Use `verify`.
 - Can this happen? Use `scene`.
-- Should this reusable system property be checked automatically? Use `prop`.
+- Should this reusable system proposition be checked automatically? Use `prop`.
 - Does this need an unbounded proof-style obligation? Use `theorem`.
 - Is this a reusable proof fact? Use `lemma`.
 - Is this an external trust boundary? Use `axiom`.

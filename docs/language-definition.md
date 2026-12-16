@@ -65,7 +65,7 @@ coverage evidence is linked below.
 | Functional computation | `fn`, calls, lambdas, `let`, `if`, `match`, patterns | Pure computation and contract verification; higher-order support is route-dependent. |
 | Imperative computation | `var`, assignment, blocks, `while`, `invariant`, `decreases` | Sequential local state and loop obligations, distinct from primed system-state assignments. |
 | Entity structure | `entity`, fields, `identity`, `derived`, `invariant`, `fsm`, `action` | Persistent state, computed observations and atomic or interleavable actions; a parsed FSM form is not a universal backend promise. |
-| System behavior | `system`, `command`, `action`, `query`, `pred`, `prop` | Public behavior/observations, internal implementation and properties. |
+| System behavior | `system`, `command`, `action`, `query`, `pred`, `prop` | Public behavior/observations, internal implementation and named propositions. |
 | Action selection and allocation | `choose`, `for`, `create`, guards, primed assignment | Selection over declared domains and state changes subject to capacity and definedness. |
 | External boundaries | `interface`, `implements`, `extern`, `dep`, `may`, `return` | Declared call interfaces and allowed outcomes; declarations do not prove external implementations. |
 | Workflow structure | `proc`, `program`, `needs`, `->`, `&`, `||`, `|`, `^|` | Existing composition surface; broader algebraic laws remain open. |

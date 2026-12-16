@@ -12,7 +12,7 @@ proc inspect(staging: Staging) {
 program PackageWorkflow(packages: Store<Package>) {
   let staging = Staging { packages: packages };
   proc release() {
-    // Without `as checks`, child references use the default `inspect::` prefix.
+    // Inside a proc the alias is required. Refer to child nodes as checks::node.
     use inspect(staging) as checks;
     publish = staging.publish();
     reject = staging.reject();

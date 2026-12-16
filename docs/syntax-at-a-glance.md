@@ -170,7 +170,7 @@ Notes:
 | Reusable pure computation | `fn` |
 | Computed entity/system field | `derived` |
 | Durable entity/system state fact | `invariant` |
-| Auto-verified system property | `prop` |
+| Auto-verified system proposition | `prop` |
 | Reusable proof fact | `lemma` |
 | Proof-style obligation | `theorem` |
 

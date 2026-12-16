@@ -17,7 +17,7 @@ Syntax and semantics are evolving. Early feedback is welcome.
 | Atomic and interleavable operations | `= { ... }` is atomic. Plain braces allow interleaving. `when` guards availability, `requires` is a caller obligation and `ensures` checks completion. See [verification scopes and limits](capabilities.md#system-verification-with-interleavable-operations). |
 | Systems, commands, actions, and queries | Implemented |
 | Entity reference parameters (`[ref: Entity]`) | Implemented |
-| Predicates (`pred`) and properties (`prop`) | Implemented |
+| Predicates (`pred`) and propositions (`prop`) | Implemented |
 | Pure functions (`fn ... = expr`) | Implemented |
 | Constants (`const`) | Implemented |
 | Match expressions (patterns, guards, or-patterns, wildcards) | Implemented |
