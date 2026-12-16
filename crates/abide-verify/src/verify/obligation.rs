@@ -1524,6 +1524,7 @@ fn unrelated(n: int): int ensures result != n { n }
 
     fn theorem_block(name: &str, shows: Vec<IRExpr>, span_start: usize) -> IRTheorem {
         IRTheorem {
+            stores: vec![],
             name: name.to_owned(),
             systems: vec!["Sys".to_owned()],
             assumption_set: IRAssumptionSet::default_for_theorem_or_lemma(),

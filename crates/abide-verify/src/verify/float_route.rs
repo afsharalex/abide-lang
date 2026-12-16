@@ -440,6 +440,7 @@ mod tests {
 
         let mut program = empty_program();
         program.theorems.push(IRTheorem {
+            stores: vec![],
             name: "thm".to_owned(),
             systems: vec!["System".to_owned()],
             assumption_set: IRAssumptionSet::default_for_theorem_or_lemma(),

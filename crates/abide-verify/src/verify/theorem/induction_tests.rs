@@ -133,3 +133,36 @@ fn flat_state_is_a_real_scope_but_an_unknown_system_is_not() {
     theorem.systems.clear();
     assert!(theorem_scope(&ir, &theorem, &defs).is_err());
 }
+
+#[test]
+fn theorem_uses_shared_declared_slots_with_their_lower_bound() {
+    let ir = super::super::tests::lower_source_file(
+        "shared.ab",
+        r"
+        entity Cell { n: int = 1; }
+        system Reader(cells: Store<Cell>) {}
+        system Writer(cells: Store<Cell>) {}
+        theorem bound for Reader, Writer {
+          assume {
+            store cells: Cell[1..3];
+            let r = Reader {cells: cells};
+            let w = Writer {cells: cells};
+          }
+          show always all c: Cell | c.n == 1;
+        }
+    ",
+    );
+    let defs = defenv::DefEnv::from_ir(&ir);
+    let vctx = VerifyContext::from_ir(&ir);
+    let theorem = &ir.theorems[0];
+    let (slots, _, ranges) = theorem_scope(&ir, theorem, &defs).unwrap();
+    assert_eq!(slots["Cell"], 3);
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges["cells"].min_active, 1);
+    let spec =
+        super::super::transition::TransitionSystemSpec::for_theorem(&ir, &vctx, theorem, &defs)
+            .unwrap();
+    assert_eq!(spec.slots_per_entity()["Cell"], 3);
+    assert_eq!(spec.store_ranges()["cells"].min_active, 1);
+    assert_eq!(theorem_store_decls(&ir, theorem, &defs).len(), 1);
+}

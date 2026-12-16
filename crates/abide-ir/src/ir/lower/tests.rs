@@ -1978,7 +1978,7 @@ fn lower_theorem_propagates_span_and_file() {
     };
     let vi = VariantInfo::new();
     let ctx = LowerCtx::new(&vi, std::collections::HashSet::new());
-    let ir = lower_theorem(&et, &std::collections::HashMap::new(), &ctx);
+    let ir = lower_theorem(&et, &[], &[], &std::collections::HashMap::new(), &ctx);
     assert_eq!(ir.span, Some(sp));
     assert_eq!(ir.file.as_deref(), Some("/proof.ab"));
     assert_eq!(ir.by_file.as_deref(), Some("proofs/thm.agda"));

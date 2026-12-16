@@ -2257,6 +2257,7 @@ fn synthetic_prop_name(func: &IRFunction) -> String {
 
 fn synthetic_prop_theorem(func: &IRFunction, target_system: &str) -> IRTheorem {
     IRTheorem {
+        stores: vec![],
         name: synthetic_prop_name(func),
         systems: target_system.split(',').map(str::to_owned).collect(),
         // Synthetic theorem for a top-level prop. Props verified through the

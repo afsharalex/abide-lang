@@ -1802,6 +1802,10 @@ impl IRAssumptionSet {
 pub struct IRTheorem {
     pub name: std::string::String,
     pub systems: Vec<std::string::String>,
+    /// Explicit store populations, shared across the selected systems.
+    /// Omission requests the inferred theorem scope.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stores: Vec<IRStoreDecl>,
     /// Normalized assumption set. See `IRVerify::assumption_set`.
     pub assumption_set: IRAssumptionSet,
     pub invariants: Vec<IRExpr>,

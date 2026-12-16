@@ -92,9 +92,13 @@ pub struct VerifyStoreLayout {
 
 impl VerifyStoreLayout {
     pub fn new(verify: &IRVerify) -> Self {
+        Self::from_stores(&verify.stores)
+    }
+
+    fn from_stores(stores: &[crate::ir::types::IRStoreDecl]) -> Self {
         let mut capacities = HashMap::new();
         let mut ranges = HashMap::new();
-        for store in &verify.stores {
+        for store in stores {
             let capacity = capacities.entry(store.entity_type.clone()).or_default();
             #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
             let slot_count = store.hi.max(0) as usize;
@@ -319,8 +323,10 @@ pub(super) fn compute_theorem_scope(
     // entity at max(2, quantifier_depth + 1): enough for the
     // simultaneously bound variables plus one slot for Create
     // transitions.
-    let mut scope: HashMap<String, usize> = HashMap::new();
-    let mut store_ranges: HashMap<String, VerifyStoreRange> = HashMap::new();
+    let VerifyStoreLayout {
+        capacities: mut scope,
+        ranges: mut store_ranges,
+    } = VerifyStoreLayout::from_stores(&theorem.stores);
     let mut system_names: Vec<String> = theorem.systems.clone();
     let theorem_target_systems: HashSet<&str> =
         theorem.systems.iter().map(String::as_str).collect();
@@ -346,7 +352,7 @@ pub(super) fn compute_theorem_scope(
                 }
             }
             let mut store_entities: HashSet<&str> = HashSet::new();
-            if theorem_target_systems.contains(sys.name.as_str()) {
+            if theorem.stores.is_empty() && theorem_target_systems.contains(sys.name.as_str()) {
                 for store in &sys.store_params {
                     let required_for_entity = match required_slots.get(&store.entity_type) {
                         Some(required) => *required,

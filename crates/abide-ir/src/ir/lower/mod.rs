@@ -215,6 +215,11 @@ fn lower_with_mode(er: &E::ElabResult, mode: CompileMode) -> (IRProgram, LowerDi
         }
     }
     systems.extend(er.externs.iter().map(|e| lower_extern(e, &ctx)));
+    let theorems = er
+        .theorems
+        .iter()
+        .map(|t| lower_theorem(t, &er.under_blocks, &systems, a, &ctx))
+        .collect();
     let mut program = IRProgram {
         types: er.types.iter().map(|t| lower_type(t, &ctx)).collect(),
         constants: er.consts.iter().map(|c| lower_const(c, &ctx)).collect(),
@@ -231,11 +236,7 @@ fn lower_with_mode(er: &E::ElabResult, mode: CompileMode) -> (IRProgram, LowerDi
             .iter()
             .map(|v| lower_verify(v, a, &ctx))
             .collect(),
-        theorems: er
-            .theorems
-            .iter()
-            .map(|t| lower_theorem(t, a, &ctx))
-            .collect(),
+        theorems,
         axioms: er.axioms.iter().map(|ax| lower_axiom(ax, &ctx)).collect(),
         lemmas: er.lemmas.iter().map(|l| lower_lemma(l, &ctx)).collect(),
         scenes: er.scenes.iter().map(|s| lower_scene(s, a, &ctx)).collect(),
@@ -1766,16 +1767,111 @@ fn lower_verify(
 
 fn lower_theorem(
     et: &E::ETheorem,
+    under_blocks: &[E::EUnderBlock],
+    systems: &[super::types::IRSystem],
     aliases: &std::collections::HashMap<String, String>,
     ctx: &LowerCtx<'_>,
 ) -> IRTheorem {
+    use abide_syntax::ast::AssumeItem;
+    let targets: Vec<_> = et
+        .targets
+        .iter()
+        .map(|t| canonical(aliases, t).to_owned())
+        .collect();
+    let inherited = et
+        .enclosing_under_idx
+        .and_then(|index| under_blocks.get(index));
+    let items = inherited
+        .into_iter()
+        .flat_map(|block| &block.items)
+        .chain(et.assume_block.iter().flat_map(|block| &block.items));
+    let mut stores = Vec::<super::types::IRStoreDecl>::new();
+    let mut bindings = std::collections::HashMap::new();
+    for item in items {
+        match item {
+            AssumeItem::Store(store) => {
+                let entity = canonical(aliases, &store.entity_type);
+                // The induction encoder shares a pool by entity type. Distinct
+                // stores of the same type need explicit transition routing.
+                if store.lo < 0
+                    || store.lo > store.hi
+                    || usize::try_from(store.hi).is_err()
+                    || stores
+                        .iter()
+                        .any(|s| s.name == store.name || s.entity_type == entity)
+                {
+                    ctx.push_error(format!("theorem requires valid bounds and one distinct store per entity type for `{}`", store.name), Some(store.span));
+                    continue;
+                }
+                stores.push(super::types::IRStoreDecl {
+                    name: store.name.clone(),
+                    entity_type: entity.to_owned(),
+                    lo: store.lo,
+                    hi: store.hi,
+                });
+            }
+            AssumeItem::Let(binding) => {
+                let target = canonical(aliases, &binding.system_type);
+                if !targets.iter().any(|name| name == target)
+                    || bindings.insert(target, binding).is_some()
+                {
+                    ctx.push_error(
+                        format!("theorem requires one binding per selected system `{target}`"),
+                        Some(binding.span),
+                    );
+                }
+            }
+            AssumeItem::Activate(_) | AssumeItem::Constraint { .. } => {
+                ctx.push_error(
+                    "theorem initial predicates and activations are unsupported".into(),
+                    et.span,
+                );
+            }
+            _ => {}
+        }
+    }
+    if !stores.is_empty() || !bindings.is_empty() {
+        for system in systems
+            .iter()
+            .filter(|system| targets.contains(&system.name))
+        {
+            let binding = bindings.get(system.name.as_str());
+            if binding.is_some_and(|b| b.fields.len() != system.store_params.len()) {
+                ctx.push_error(
+                    format!("incomplete or extra store bindings for `{}`", system.name),
+                    et.span,
+                );
+            }
+            for param in &system.store_params {
+                let name = match binding {
+                    Some(b) => b
+                        .fields
+                        .iter()
+                        .find(|(field, _)| field == &param.name)
+                        .map(|(_, name)| name),
+                    None => Some(&param.name),
+                };
+                if !stores.iter().any(|s| {
+                    Some(&s.name) == name
+                        && s.entity_type == param.entity_type
+                        && param.lo.is_none_or(|lo| s.lo >= lo)
+                        && param.hi.is_none_or(|hi| s.hi <= hi)
+                }) {
+                    ctx.push_error(
+                        format!(
+                            "missing or incompatible theorem store for `{}::{}`",
+                            system.name, param.name
+                        ),
+                        et.span,
+                    );
+                }
+            }
+        }
+    }
     IRTheorem {
         name: et.name.clone(),
-        systems: et
-            .targets
-            .iter()
-            .map(|t| canonical(aliases, t).to_owned())
-            .collect(),
+        systems: targets,
+        stores,
         assumption_set: crate::ir::types::IRAssumptionSet::from_elab(&et.assumption_set),
         invariants: et.invariants.iter().map(|e| lower_expr(e, ctx)).collect(),
         shows: et.shows.iter().map(|e| lower_expr(e, ctx)).collect(),

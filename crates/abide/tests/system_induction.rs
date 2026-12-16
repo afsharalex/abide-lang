@@ -155,3 +155,41 @@ theorem bounded_value for Counter { show always value <= 1; }";
         }
     }
 }
+
+#[test]
+fn theorem_preserves_the_declared_population_instead_of_proving_over_empty_stores() {
+    let source = r"
+entity Cell { n: int = 1; }
+system Bank(cells: Store<Cell>) { command skip() = {} }
+theorem must_fail for Bank {
+  assume { store cells: Cell[1]; let b = Bank {cells: cells}; }
+  show always all c: Cell | c.n == 0;
+}
+verify negative [depth: 1] {
+  assume { store cells: Cell[1]; let b = Bank {cells: cells}; }
+  assert always all c: Cell | c.n == 0;
+}";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver, "--unbounded-only");
+        let hit = result(&report, "negative");
+        assert_eq!(hit["kind"], "counterexample", "{report}");
+        assert_eq!(hit["replay"]["property_violated"], true);
+        let theorem = result(&report, "must_fail");
+        assert_eq!(theorem["kind"], "unprovable", "{report}");
+        assert!(
+            theorem["hint"]
+                .as_str()
+                .unwrap()
+                .contains("base case failed"),
+            "{theorem}"
+        );
+        let valid = verify(
+            &source.replace("n == 0", "n == 1"),
+            solver,
+            "--unbounded-only",
+        );
+        let proof = result(&valid, "must_fail");
+        assert_eq!(proof["kind"], "proved", "{valid}");
+        assert_eq!(proof["method"], "1-induction (finite entity scope: Cell=1)");
+    }
+}

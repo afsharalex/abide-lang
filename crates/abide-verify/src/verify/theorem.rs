@@ -720,6 +720,7 @@ fn theorem_with_scope_invariants(
     Some(IRTheorem {
         name: theorem.name.clone(),
         systems: theorem.systems.clone(),
+        stores: theorem.stores.clone(),
         assumption_set: theorem.assumption_set.clone(),
         invariants: merged,
         shows: theorem.shows.clone(),
@@ -1588,6 +1589,11 @@ fn try_ic3_on_theorem(
     config: &VerifyConfig,
     deadline: Option<Instant>,
 ) -> Option<VerificationResult> {
+    // The CHC initial relation starts with no active entities. Use staged
+    // induction when that would omit a required initial population.
+    if theorem.stores.iter().any(|store| store.lo > 0) {
+        return None;
+    }
     let start = Instant::now();
 
     let safety = super::transition::TransitionSafetySpec::for_theorem(ir, vctx, theorem, defs)?;
@@ -2057,6 +2063,7 @@ mod tests {
 
     fn theorem(name: &str, shows: Vec<IRExpr>, by_file: Option<&str>) -> IRTheorem {
         IRTheorem {
+            stores: vec![],
             name: name.to_owned(),
             systems: vec![],
             assumption_set: IRAssumptionSet::default_for_theorem_or_lemma(),

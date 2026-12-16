@@ -12192,6 +12192,7 @@ fn theorem_proved_by_induction() {
     );
     ir.verifies.clear(); // remove verify block
     ir.theorems.push(IRTheorem {
+        stores: vec![],
         assumption_set: crate::ir::types::IRAssumptionSet::default_for_theorem_or_lemma(),
         name: "status_valid".to_owned(),
         systems: vec!["Commerce".to_owned()],
@@ -12304,6 +12305,7 @@ fn theorem_unprovable_when_not_inductive() {
     });
     ir.verifies.clear();
     ir.theorems.push(IRTheorem {
+        stores: vec![],
         assumption_set: crate::ir::types::IRAssumptionSet::default_for_theorem_or_lemma(),
         name: "always_pending".to_owned(),
         systems: vec!["Commerce".to_owned()],
@@ -12582,6 +12584,7 @@ fn make_unreachable_ship_theorem_ir(show_expr: IRExpr) -> IRProgram {
         return_expr: None,
     });
     ir.theorems.push(IRTheorem {
+        stores: vec![],
         assumption_set: IRAssumptionSet::default_for_theorem_or_lemma(),
         name: "orders_never_ship".to_owned(),
         systems: vec!["Commerce".to_owned()],
@@ -12668,6 +12671,7 @@ fn theorem_by_file_is_admitted_with_proof_artifact_evidence() {
     );
     ir.verifies.clear();
     ir.theorems.push(IRTheorem {
+        stores: vec![],
         assumption_set: crate::ir::types::IRAssumptionSet::default_for_theorem_or_lemma(),
         name: "crypto_safe".to_owned(),
         systems: vec!["Commerce".to_owned()],
@@ -12894,6 +12898,7 @@ fn make_dead_event_theorem_ir(invariants: Vec<IRExpr>, shows: Vec<IRExpr>) -> IR
         systems: vec![system],
         verifies: vec![],
         theorems: vec![IRTheorem {
+            stores: vec![],
             // Explicit no-stutter assumption set: this is the
             // only configuration in which Finding 1's vacuity
             // bug fires. Theorems default to stutter ON; the
@@ -13664,6 +13669,7 @@ fn ic3_proves_property_induction_cannot() {
             returns: Vec::new(),
         }],
         theorems: vec![IRTheorem {
+            stores: vec![],
             assumption_set: crate::ir::types::IRAssumptionSet::default_for_theorem_or_lemma(),
             name: "counter_bounded_thm".to_owned(),
             systems: vec!["S".to_owned()],
@@ -14041,6 +14047,7 @@ fn make_two_counter_ir_with_verify_hi(verify_hi: i64) -> IRProgram {
             returns: Vec::new(),
         }],
         theorems: vec![IRTheorem {
+            stores: vec![],
             assumption_set: crate::ir::types::IRAssumptionSet::default_for_theorem_or_lemma(),
             name: "counter_bounded_thm".to_owned(),
             systems: vec!["S".to_owned()],
@@ -14360,6 +14367,7 @@ fn compute_theorem_scope_follows_let_bindings_and_crosscalls() {
     };
 
     let theorem = IRTheorem {
+        stores: vec![],
         name: "t".to_owned(),
         systems: vec!["Program".to_owned()],
         assumption_set: IRAssumptionSet::default_for_theorem_or_lemma(),
@@ -14428,6 +14436,7 @@ fn compute_theorem_scope_derives_store_ranges_from_system_params() {
         procs: vec![],
     };
     let theorem = IRTheorem {
+        stores: vec![],
         name: "orders_nonempty".to_owned(),
         systems: vec!["Commerce".to_owned()],
         assumption_set: IRAssumptionSet::default_for_theorem_or_lemma(),
@@ -14521,6 +14530,7 @@ fn compute_theorem_scope_does_not_duplicate_composed_store_params() {
         procs: vec![],
     };
     let theorem = IRTheorem {
+        stores: vec![],
         name: "orders_nonempty".to_owned(),
         systems: vec!["CommerceProgram".to_owned()],
         assumption_set: IRAssumptionSet::default_for_theorem_or_lemma(),
@@ -18224,6 +18234,7 @@ fn prop_skipped_when_covered_by_theorem() {
         verifies: vec![],
         // Theorem already references my_prop
         theorems: vec![IRTheorem {
+            stores: vec![],
             assumption_set: crate::ir::types::IRAssumptionSet::default_for_theorem_or_lemma(),
             name: "explicit_thm".to_owned(),
             systems: vec!["S".to_owned()],
@@ -19463,6 +19474,7 @@ fn multi_apply_ic3_proves_property() {
         systems: vec![system],
         verifies: vec![],
         theorems: vec![IRTheorem {
+            stores: vec![],
             assumption_set: crate::ir::types::IRAssumptionSet::default_for_theorem_or_lemma(),
             name: "multi_apply_ic3".to_owned(),
             systems: vec!["S".to_owned()],
@@ -21252,6 +21264,7 @@ fn function_contracts_only_does_not_dispatch_verify_blocks() {
 fn proof_obligations_only_reports_theorem_admission_without_verify_blocks() {
     let mut ir = make_empty_ir();
     ir.theorems.push(IRTheorem {
+        stores: vec![],
         name: "external_fact".to_owned(),
         systems: vec![],
         assumption_set: IRAssumptionSet::default_for_theorem_or_lemma(),
