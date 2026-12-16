@@ -719,6 +719,40 @@ fn process_exact_execution_does_not_invent_an_initial_integer() {
 }
 
 #[test]
+fn process_positional_constructor_matches_declared_payload_order() {
+    let source = r"enum Answer = Got { z: int, a: int }; system Counter {
+        total: int = 0;
+        command run() {
+            let answer: Answer = @Got(3, 7);
+            match answer { Got { z: x, a: y } => { total' = x * 10 + y; } }
+        }
+    }";
+    for decl in ["let", "var"] {
+        for value in [
+            "@Got { a: 7, z: 3 }",
+            "@Got(3, 7)",
+            "@Answer::Got(3, 7)",
+            "@Got(7, 3)",
+        ] {
+            let ir = program(
+                &source
+                    .replace("let answer", &format!("{decl} answer"))
+                    .replace("@Got(3, 7)", value),
+            );
+            let mut schedule = vec![start("run")];
+            schedule.extend((0..4).map(|_| resume(0)));
+            let trace = execute_process_schedule(&ir, &schedule).unwrap();
+            assert_eq!(trace.completed, vec![0], "{decl} {value}");
+            assert_eq!(
+                trace.states.last().unwrap().system_fields()["Counter"]["total"],
+                WitnessValue::Int(if value == "@Got(7, 3)" { 73 } else { 37 }),
+                "{decl} {value}"
+            );
+        }
+    }
+}
+
+#[test]
 fn process_match_payload_cannot_overwrite_outer_parameter() {
     let ir = program(
         r"enum Answer = Got { value: int }; system Counter {

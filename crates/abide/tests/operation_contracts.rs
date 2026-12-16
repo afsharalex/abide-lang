@@ -370,6 +370,17 @@ fn scheduler_planning_samples_the_actual_comprehension() {
         run.contains("steps: 4/4") && run.contains("sampled assertions: no violations found"),
         "{run}"
     );
+    for slot in 0..2 {
+        for change in [
+            "<absent> -> {1 -> 10, 2 -> 20}",
+            "{1 -> 10, 2 -> 20} -> {1 -> 15, 2 -> 20}",
+        ] {
+            assert!(
+                run.contains(&format!("QueuePolicy[{slot}].tenant_limits: {change}")),
+                "{run}"
+            );
+        }
+    }
 }
 
 #[test]

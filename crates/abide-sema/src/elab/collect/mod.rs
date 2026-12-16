@@ -1313,6 +1313,37 @@ mod tests {
     }
 
     #[test]
+    fn atomic_git_branch_rejects_direct_and_hidden_writes_to_let() {
+        for statement in [
+            "saved = 4; x' = saved;",
+            "x' = if true { saved = 4; saved } else { 0 };",
+        ] {
+            let env = collect_src(&format!("system S {{ x: int = 0; command run() = {{ let saved = 3; if saved == 3 {{ {statement} }} }} }}"));
+            assert!(
+                env.errors.iter().any(|e| e.message.contains("immutable")),
+                "{statement}: {:?}",
+                env.errors
+            );
+        }
+    }
+
+    #[test]
+    fn atomic_git_branch_keeps_an_immutable_continuation() {
+        let env = collect_src("system Repo { tip: int = 0; command publish(v: int) = { let candidate = v; if candidate > 0 { tip' = candidate; } } }");
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        let f = env.fns.values().find(|f| f.is_atomic_computation).unwrap();
+        let mut scoped = false;
+        crate::elab::resolve::validate::walk_expr(&f.body, &mut |expr| {
+            if let EExpr::VarDecl(name, _, init, body, _) = expr {
+                scoped |= name == "candidate"
+                    && matches!(init.as_ref(), EExpr::Var(_, n, _) if n == "v")
+                    && matches!(body.as_ref(), EExpr::IfElse(..) | EExpr::Block(..));
+            }
+        });
+        assert!(scoped, "{:?}", f.body);
+    }
+
+    #[test]
     fn direct_atomic_system_computation_retains_checked_bodies() {
         let env = collect_src("system Pair { x: int = 1; command flip() = { if x == 1 { x' = 3; } else { x' = 9; } } }");
         assert!(env.errors.is_empty(), "{:?}", env.errors);

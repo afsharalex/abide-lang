@@ -90,7 +90,9 @@ Selected flags:
 - `--ic3`
 - `--cvc5-sygus`
 - `--no-prop-verify`
-- `--no-fn-verify`
+- `--no-fn-verify` skips standalone function contracts. Generated atomic
+  operation bodies still require safety and termination checks. Computed
+  constants that require initializer verification remain unavailable.
 - `--no-relational-symmetry-breaking`
 - `--stream` — print completed verification results as targets finish
 - `--witness-semantics {operational,relational}`

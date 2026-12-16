@@ -394,9 +394,7 @@ fn complete_failed_run(
         .iter()
         .filter(|target| {
             let enabled = match target.kind {
-                VerifyTargetKind::Fn => {
-                    !config.no_fn_verify && required_functions.contains(&target.name)
-                }
+                VerifyTargetKind::Fn => required_functions.contains(&target.name),
                 VerifyTargetKind::Prop if config.no_prop_verify => false,
                 _ => config
                     .target

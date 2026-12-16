@@ -49,6 +49,7 @@ fn update(expr: &Expr) -> Option<(&str, &Expr)> {
 struct Compiler<'a> {
     fields: &'a [EField],
     changed: BTreeSet<String>,
+    immutable: HashSet<String>,
     next: usize,
 }
 impl Compiler<'_> {
@@ -67,6 +68,9 @@ impl Compiler<'_> {
                 if matches!(target, EExpr::Var(_, name, _) if self.fields.iter().any(|f| f.name == *name))
                 {
                     error = Some("shared fields require a primed atomic update");
+                }
+                if matches!(target, EExpr::Var(_, name, _) if self.immutable.contains(name)) {
+                    error = Some("cannot assign to an immutable atomic local");
                 }
             }
             EExpr::VarDecl(name, ..) if self.fields.iter().any(|f| f.name == *name) => {
@@ -132,7 +136,11 @@ impl Compiler<'_> {
     fn statement(&mut self, source: &Expr) -> Result<Expr, &'static str> {
         let mut result = source.clone();
         match &mut result.kind {
-            ExprKind::Block(items) => *items = self.body(items)?,
+            ExprKind::Block(items) => {
+                let outer = self.immutable.clone();
+                *items = self.body(items)?;
+                self.immutable = outer;
+            }
             ExprKind::IfElse {
                 cond,
                 then_body,
@@ -166,14 +174,35 @@ impl Compiler<'_> {
                 }
                 **body = self.statement(body)?;
             }
+            // Statement lets use a unit placeholder, unlike let-in expressions.
+            // Check writes against the source binding here. The private helper
+            // uses the existing scoped local representation so the initializer
+            // executes once and retains its type and domain obligations.
+            ExprKind::Let(bindings, unit) if matches!(&unit.kind, ExprKind::TupleLit(items) if items.is_empty()) =>
+            {
+                let [binding] = bindings.as_slice() else {
+                    return Err("expected one atomic local binding");
+                };
+                self.pure(source)?;
+                self.immutable.insert(binding.name.clone());
+                result.kind = ExprKind::VarDecl {
+                    name: binding.name.clone(),
+                    ty: binding.ty.clone(),
+                    init: Box::new(binding.value.clone()),
+                };
+            }
             ExprKind::VarDecl { name, init, .. } => {
                 if self.fields.iter().any(|f| f.name == *name) {
                     return Err("local shadowing of atomic fields is not yet supported");
                 }
                 self.pure(init)?;
+                self.immutable.remove(name);
             }
             ExprKind::Assign(lhs, rhs) => {
                 if let ExprKind::Var(name) = &lhs.kind {
+                    if self.immutable.contains(name) {
+                        return Err("cannot assign to an immutable atomic local");
+                    }
                     if self.fields.iter().any(|f| f.name == *name) {
                         return Err("shared fields require a primed atomic update");
                     }
@@ -261,6 +290,7 @@ fn compile_body(
     let mut compiler = Compiler {
         fields,
         changed: BTreeSet::new(),
+        immutable: HashSet::new(),
         next: 0,
     };
     let computation = compiler.body(source.items)?;

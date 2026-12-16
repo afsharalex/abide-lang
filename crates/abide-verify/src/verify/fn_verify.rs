@@ -5666,6 +5666,30 @@ mod exact_helper_tests {
     }
 
     #[test]
+    fn scalar_inequality_requires_equivalence_outside_the_precondition() {
+        for (guard, exact) in [("n != 0", true), ("n > 0", false)] {
+            let ir = super::super::tests::lower_source_file(
+                "inequality.ab",
+                &format!(
+                    "
+                fn choose_value(n: int): int requires n >= 0
+                ensures result == (if n != 0 {{ 1 }} else {{ 0 }})
+                {{ var k = 0; if {guard} {{ k = 1; }} k }}"
+                ),
+            );
+            let vctx = VerifyContext::from_ir(&ir);
+            let defs = defenv::DefEnv::from_ir(&ir);
+            let f = &ir.functions[0];
+            assert!(verify_single_fn_contract(f, &vctx, &defs).is_ok());
+            assert_eq!(
+                super::super::exact_helpers::prove(f, &vctx, &defs).is_some(),
+                exact,
+                "{guard}"
+            );
+        }
+    }
+
+    #[test]
     fn proved_imperative_helper_expands_to_exact_value_in_both_environments() {
         let ir = super::super::tests::lower_source_file(
             "exact_helper.ab",

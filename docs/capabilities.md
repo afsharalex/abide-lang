@@ -485,7 +485,9 @@ a sample of integers cannot establish a universal claim. Simulation does
 not prove postconditions for other inputs or schedules.
 
 Deterministic field-only atomic bodies support `var`, local assignments,
-statement `if` and terminating `while` computations. Contiguous primed updates
+statement `if` and terminating `while` computations. A command can capture
+an immutable local such as `let candidate = v;` before a conditional update.
+Contiguous primed updates
 read one shared snapshot. A local/control statement ends that update group;
 subsequent computation reads the resulting private state. Only the final state
 is published as one system transition. For example:
@@ -504,6 +506,14 @@ in checked internal functions. These have mandatory body-safety and loop checks,
 without a fabricated postcondition. Their successful check is not a new user
 postcondition theorem. System checks still verify the actual resulting relation.
 Failed or skipped body checking cannot enable exact-body proof reuse.
+The `--no-fn-verify` flag skips standalone function proofs. It still checks
+these internal functions, including the safety of unused initializers.
+
+In an operation local such as `let answer: Answer = @Got(3);`, positional
+payloads follow declaration order. For `enum Answer = Got { value: int };`
+this gives the same value as `@Got { value: 3 }`. If a function called `Got`
+is also in scope, use `@Answer::Got(3)` for the constructor. The checker
+rejects an ambiguous positional call before execution.
 
 System atomic bodies also retain operational locals across receiver selection,
 creation, iteration, constructor matches and stateful calls. Immutable `let`

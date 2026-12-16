@@ -80,7 +80,7 @@ fn pure(expr: &IRExpr) -> bool {
                     | "OpSub"
                     | "OpMul"
                     | "OpEq"
-                    | "OpNe"
+                    | "OpNEq"
                     | "OpLt"
                     | "OpLe"
                     | "OpGt"

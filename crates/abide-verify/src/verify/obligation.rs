@@ -975,9 +975,6 @@ fn collect_function_obligations(
     config: &VerifyConfig,
     out: &mut Vec<VerificationObligation>,
 ) {
-    if config.no_fn_verify {
-        return;
-    }
     let required = super::required_function_names(ir, config);
     let mutual = super::recursive::mutual_members(ir);
     for func in &ir.functions {
@@ -1320,6 +1317,33 @@ fn ordinary(n: int): int decreases n { n }
             ..VerifyConfig::default()
         };
         assert!(collect_verification_obligations(&ir, &config).is_empty());
+    }
+
+    #[test]
+    fn atomic_delivery_requires_generated_proofs_even_when_functions_are_skipped() {
+        let ir = crate::verify::tests::lower_source_file(
+            "delivery.ab",
+            "fn unrelated(): int ensures result == 2 { 1 }
+             system Network { first: bool = true; command deliver() = { if first { first' = false; } } }",
+        );
+        let helper = ir
+            .functions
+            .iter()
+            .find(|f| f.is_atomic_computation)
+            .unwrap();
+        let config = VerifyConfig {
+            no_fn_verify: true,
+            ..VerifyConfig::default()
+        };
+        let obligations = collect_verification_obligations(&ir, &config);
+        let expected = format!("fn:{}/postcondition", helper.name);
+        let names: Vec<_> = obligations.iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(names, [expected]);
+        let results = crate::verify::verify_all(&ir, &config);
+        assert!(
+            matches!(&results[..], [crate::verify::VerificationResult::FnContractProved { name,.. }] if name == &helper.name),
+            "{results:?}"
+        );
     }
 
     #[test]

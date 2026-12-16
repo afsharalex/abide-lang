@@ -7,28 +7,34 @@ fn verify(source: &str, solver: &str) -> Value {
 }
 
 fn run_verify(source: &str, solver: &str) -> (Value, std::process::ExitStatus) {
+    run_verify_options(source, solver, &["--bounded-only"])
+}
+
+fn run_verify_options(
+    source: &str,
+    solver: &str,
+    options: &[&str],
+) -> (Value, std::process::ExitStatus) {
+    let (report, status) = raw_report(source, solver, options);
+    assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+    (report, status)
+}
+
+fn raw_report(source: &str, solver: &str, options: &[&str]) -> (Value, std::process::ExitStatus) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("atomic.ab");
     std::fs::write(&path, source).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_abide"))
         .arg("verify")
         .arg(path)
-        .args([
-            "--bounded-only",
-            "--solver",
-            solver,
-            "--timeout",
-            "15",
-            "--report",
-            "json",
-        ])
+        .args(options)
+        .args(["--solver", solver, "--timeout", "15", "--report", "json"])
         .arg(dir.path())
         .output()
         .unwrap();
     let text = std::fs::read_to_string(dir.path().join("atomic.report.json"))
         .unwrap_or_else(|error| panic!("{error}: {output:?}"));
     let report: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
     (report, output.status)
 }
 
@@ -590,6 +596,252 @@ fn atomic_locals_cross_calls_selection_and_returns_exactly() {
             .find(|r| r["name"] == "exact")
             .unwrap();
         assert_eq!(result["replay"]["checked"], true, "{report}");
+    }
+}
+
+#[test]
+fn atomic_git_branch_local_preserves_both_outcomes() {
+    let source = r"
+        system Repo {
+          tip_oid: int = 0;
+          code: int = 0;
+          command publish(v: int) = {
+            let candidate = v;
+            if candidate > 0 { tip_oid' = candidate; code' = 1; }
+            else { code' = 2; }
+          }
+        }
+        scene published { given { let r = Repo {}; } when { r.publish(3); } then { assert r.tip_oid == 3 and r.code == 1; } }
+        scene retained { given { let r = Repo {}; } when { r.publish(3); r.publish(0); } then { assert r.tip_oid == 3 and r.code == 2; } }
+        scene lost { given { let r = Repo {}; } when { r.publish(3); r.publish(0); } then { assert r.tip_oid == 0; } }
+    ";
+    let inline = source
+        .replace("let candidate = v;", "")
+        .replace("candidate", "v");
+    for solver in ["z3", "cvc5"] {
+        for body in [inline.as_str(), source] {
+            let report = verify(body, solver);
+            assert_kind(&report, "published", "scene_pass");
+            assert_kind(&report, "retained", "scene_pass");
+            assert_kind(&report, "lost", "scene_fail");
+        }
+    }
+}
+
+#[test]
+fn atomic_git_branch_capture_is_immutable_and_scoped() {
+    let source = r"
+        system Repo {
+          x: int = 2; y: int = 7;
+          command swap() = {
+            x' = y; y' = x;
+            let saved: int = x;
+            if saved == 7 { var saved = y; x' = saved; } else { x' = 99; }
+            y' = saved;
+          }
+        }
+        scene final_pair { given { let r = Repo {}; } when { r.swap(); } then { assert r.x == 2 and r.y == 7; } }
+    ";
+    for solver in ["z3", "cvc5"] {
+        assert_kind(&verify(source, solver), "final_pair", "scene_pass");
+        assert_kind(
+            &verify(&source.replace("r.y == 7", "r.y == 2"), solver),
+            "final_pair",
+            "scene_fail",
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("assignment.ab");
+    std::fs::write(&path, source.replace("var saved = y;", "saved = y;")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("elaborate")
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("immutable"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn atomic_delivery_skip_keeps_body_safety_and_replay() {
+    let source = r"
+        fn unrelated(): int ensures result == 2 { 1 }
+        system S { x: int = 0; command run(n: int) = { if x == 0 { x' = 1; } } }
+        verify safe [depth: 1] { assume { let s = S {}; } assert always (x == 0 or x == 1); }
+        verify broken [depth: 1] { assume { let s = S {}; } assert always x == 0; }
+    ";
+    for solver in ["z3", "cvc5"] {
+        let flags = &["--bounded-only", "--no-fn-verify"];
+        let (report, _) = run_verify_options(source, solver, flags);
+        assert_kind(&report, "safe", "checked");
+        assert_kind(&report, "broken", "counterexample");
+        let results = report["results"].as_array().unwrap();
+        assert_eq!(results.len(), 3, "{report}");
+        assert!(
+            results.iter().any(|r| r["name"] == "broken"
+                && r["replay"]["checked"] == true
+                && r["replay"]["property_violated"] == true),
+            "{report}"
+        );
+        for bad in [
+            source.replace("x' = 1", "x' = 1 / n"),
+            source.replace("if x", "let unused = 1 / n; if x"),
+        ] {
+            let (report, status) = run_verify_options(&bad, solver, flags);
+            assert!(!status.success());
+            assert_kind(&report, "safe", "unprovable");
+            assert!(
+                report["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["kind"] == "unprovable"
+                        && r["hint"]
+                            .as_str()
+                            .is_some_and(|h| h.contains("division/modulo by zero"))),
+                "{report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn atomic_delivery_without_standalone_function_checks() {
+    let source = include_str!("../../../examples/fairness/delivery.ab");
+    for solver in ["z3", "cvc5"] {
+        for (flags, kind) in [
+            (&[][..], "proved"),
+            (&["--bounded-only"][..], "checked"),
+            (&["--no-fn-verify"][..], "proved"),
+            (&["--bounded-only", "--no-fn-verify"][..], "checked"),
+        ] {
+            let (report, _) = run_verify_options(source, solver, flags);
+            assert_kind(&report, "some_delivery", kind);
+            assert_kind(&report, "second_is_delivered", "liveness_violation");
+        }
+    }
+}
+
+#[test]
+fn process_positional_constructor_does_not_capture_function_calls() {
+    let source = r"
+        enum Answer = Got { value: int };
+        fn Got(n: int): Answer { @Got { value: n + 1 } }
+        system Counter {
+            total: int = 0;
+            command run() {
+                let answer: Answer = Got(3);
+                match answer { Got { value: saved } => { total' = saved; } }
+                total' = total + 7;
+            }
+        }
+        verify domain [depth: 6] {
+            assume { let c = Counter {}; stutter; }
+            assert always (total == 0 or total == 3 or total == 10);
+        }
+        verify wrong [depth: 6] {
+            assume { let c = Counter {}; stutter; }
+            assert always total == 0;
+        }
+        scene exact { given { let c = Counter {}; } when { c.run(); } then { assert c.total == 10; } }
+    ";
+    for solver in ["z3", "cvc5"] {
+        let qualified = source.replace("= Got(3);", "= @Answer::Got(3);");
+        let report = verify(&qualified, solver);
+        assert_kind(&report, "exact", "scene_pass");
+        assert_kind(&report, "domain", "checked");
+        assert_kind(&report, "wrong", "counterexample");
+        assert!(
+            report["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["name"] == "wrong" && r["replay"]["property_violated"] == true),
+            "{report}"
+        );
+        for (expr, diagnostic) in [
+            ("Got(3)", "ambiguous"),
+            ("@Got(3)", "ambiguous"),
+            ("@Answer::Got(3, 7)", "expects 1"),
+            ("@Answer::Got(true)", "expects `int`"),
+        ] {
+            let bad = source.replace("= Got(3);", &format!("= {expr};"));
+            let (report, status) = raw_report(&bad, solver, &["--bounded-only"]);
+            assert!(!status.success());
+            assert_eq!(report["results"], serde_json::json!([]), "{report}");
+            assert!(
+                report["diagnostics"][0]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains(diagnostic),
+                "{report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn private_system_action_calls_report_the_unsupported_operation() {
+    for call in ["Bank::debit(10)", "debit(10)"] {
+        for local in ["var amount = 10; b' = b + amount;", "b' = b + 10;"] {
+            let source = format!("system Bank {{
+                a: int = 100; b: int = 0;
+                command transfer() when a >= 10 = {{ {call}; {local} }}
+                action debit(n: int) = {{ a' = a - n; }}
+            }}
+            verify conserved [depth: 6] {{ assume {{ let k = Bank {{}}; stutter; }} assert always a + b == 100; }}
+            scene moved {{ given {{ let k = Bank {{}}; }} when {{ k.transfer(); }} then {{ assert k.a == 90 and k.b == 10; }} }}");
+            for solver in ["z3", "cvc5"] {
+                let (report, status) = raw_report(&source, solver, &[]);
+                assert!(!status.success());
+                assert_eq!(report["results"], serde_json::json!([]), "{report}");
+                let d = &report["diagnostics"][0];
+                assert!(
+                    d["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("private system action `Bank::debit`"),
+                    "{report}"
+                );
+                assert!(
+                    !d["span"].is_null() && d["help"].as_str().unwrap().contains("command"),
+                    "{report}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn scalar_inequality_exact_loop_serves_scenes_and_system_checks() {
+    let source = r"
+        fn scan(n: int): int
+          ensures result == (if n > 0 { n } else { 0 })
+        {
+          var i = 0;
+          while i < n invariant i >= 0 and (i <= n or i == 0) decreases n - i {
+            if i != n { i = i + 1; }
+          }
+          i
+        }
+        system Run { x: int = 3; command pick() = { x' = scan(x); } }
+        verify stays [depth: 2] { assume { let r = Run {}; stutter; } assert always x == 3; }
+        scene kept { given { let r = Run {}; } when { r.pick(); } then { assert r.x == 3; } }
+        scene changed { given { let r = Run {}; } when { r.pick(); } then { assert r.x != 3; } }
+    ";
+    for solver in ["z3", "cvc5"] {
+        for guard in ["not (i == n)", "i != n"] {
+            let report = verify(&source.replace("i != n", guard), solver);
+            assert_kind(&report, "scan", "fn_contract_proved");
+            assert_kind(&report, "stays", "checked");
+            assert_kind(&report, "kept", "scene_pass");
+            assert_kind(&report, "changed", "scene_fail");
+        }
+        let bad = source.replace("n > 0 { n }", "n > 0 { n + 1 }");
+        assert_kind(&verify(&bad, solver), "scan", "fn_contract_failed");
     }
 }
 

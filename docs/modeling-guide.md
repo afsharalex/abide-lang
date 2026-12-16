@@ -43,7 +43,9 @@ system Commerce(orders: Store<Order>) {
 ```
 
 Model systems over explicit finite `Store<T>` pools and route behavior through commands and queries.
-Treat the system as the public boundary: callers use commands and queries; commands may call private entity or system actions to do the work.
+Callers use commands and queries. A command can invoke an action on a selected
+entity. Calls to private system actions are currently unsupported. To keep a
+group of updates in one atomic command, write the updates in its `= { ... }` body.
 
 ## Commands, actions, queries, predicates
 

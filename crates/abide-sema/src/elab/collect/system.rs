@@ -260,7 +260,9 @@ pub(super) fn collect_system(env: &mut Env, sd: &ast::SystemDecl) {
                 ),
                 String::new(),
                 span,
-            ));
+            ).with_help("Use primed updates for shared fields and `var` for mutable locals. A `let` binding is immutable."));
+            // This was a computed body, not an operational value expression.
+            continue;
         }
         env.errors.extend(super::atomic_locals::resolve(action));
     }

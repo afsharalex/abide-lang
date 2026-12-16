@@ -2560,13 +2560,17 @@ fn resolve_event_actions(
                     .unwrap_or(Ty::Error);
                 bound.insert(name.clone(), ty);
             }
-            if let EEventAction::Expr(EExpr::VarDecl(name, Some(ty), ..)) = &mut resolved {
+            if let EEventAction::Expr(EExpr::VarDecl(name, Some(ty), init, ..)) = &mut resolved {
+                constructor::normalize_local_payload(ctx, ty, init);
                 *ty = resolve_binding_ty(ctx, name, ty, bound);
                 bound.insert(name.clone(), ty.clone());
             }
             if let EEventAction::Expr(EExpr::Let(bindings, body, _)) = &mut resolved {
                 if matches!(body.as_ref(), EExpr::TupleLit(_, values, _) if values.is_empty()) {
                     for (name, ty, value) in bindings {
+                        if let Some(declared) = ty.as_ref() {
+                            constructor::normalize_local_payload(ctx, declared, value);
+                        }
                         let resolved_ty = resolve_binding_ty(
                             ctx,
                             name,
@@ -3353,6 +3357,68 @@ fn payload(v: Choice): int { match v { Value { amount: n } => n
             "{:?}",
             env.fns["payload"].body
         );
+    }
+
+    #[test]
+    fn process_positional_constructor_collisions_need_an_owner() {
+        for init in ["Got(3)", "@Got(3)", "@Answer::Got(3)"] {
+            let env = elaborate_src(&format!(
+                "enum Answer = Got {{ value: int }};
+                fn Got(n: int): Answer {{ @Got {{ value: n + 1 }} }}
+                system Counter {{ command run() {{ var answer: Answer = {init}; }} }}"
+            ));
+            if init == "@Answer::Got(3)" {
+                assert!(env.errors.is_empty(), "{:?}", env.errors);
+            } else {
+                assert!(
+                    env.errors.iter().any(|e| e.kind == ErrorKind::AmbiguousRef
+                        && e.help
+                            .as_deref()
+                            .is_some_and(|h| h.contains("@Answer::Got"))),
+                    "{init}: {:?}",
+                    env.errors
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn process_positional_constructor_resolves_to_named_fields() {
+        let env = elaborate_src("enum Answer = Got { value: int }; system Counter { command run() { let answer: Answer = @Got(3); } }");
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        let statement = &env.systems["Counter"].actions[0].body[0];
+        let EEventAction::Expr(EExpr::Let(bindings, ..)) = statement else {
+            panic!("{statement:?}")
+        };
+        assert!(
+            matches!(&bindings[0].2, EExpr::CtorRecord(Ty::Enum(owner,_),_,ctor,fields,_) if owner == "Answer" && ctor == "Got" && fields.len()==1 && fields[0].0 == "value"),
+            "{statement:?}"
+        );
+    }
+
+    #[test]
+    fn private_system_action_diagnostic_respects_resolved_functions() {
+        for (call, helper, blocked) in [
+            ("debit", "", true),
+            ("Bank::debit", "", true),
+            ("debit", "fn debit(n: int): int { n }", false),
+        ] {
+            let env = elaborate_src(&format!(
+                "system Bank {{
+                a: int = 100; b: int = 0;
+                command transfer() = {{ {call}(10); var amount = 10; b' = b + amount; }}
+                action debit(n: int) = {{ a' = a - n; }}
+            }} {helper}"
+            ));
+            let (_, errors) = crate::elab::check::check(&env);
+            assert_eq!(
+                errors
+                    .iter()
+                    .any(|e| e.message.contains("private system action `Bank::debit`")),
+                blocked,
+                "{call} {helper}: {errors:?}"
+            );
+        }
     }
 
     #[test]

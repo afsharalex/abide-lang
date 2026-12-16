@@ -3415,7 +3415,7 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
     fn verify_function_contracts(&mut self) {
         if self.config.no_fn_verify {
             if self.ir.computed_constant_names().next().is_some() {
-                let required = required_function_names(self.ir, self.config);
+                let required = recursive::reachable_function_names(self.ir, self.config);
                 for name in self
                     .ir
                     .computed_constant_names()
@@ -3428,7 +3428,9 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
                     });
                 }
             }
-            return;
+            if !self.ir.functions.iter().any(|f| f.is_atomic_computation) {
+                return;
+            }
         }
         if let Err(hint) = set_active_solver_family(self.solver_family) {
             self.push_result(unavailable_solver_result("fn_verification", hint));

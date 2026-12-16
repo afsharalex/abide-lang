@@ -195,7 +195,7 @@ enum Command {
         #[arg(long)]
         no_prop_verify: bool,
 
-        /// Skip function contract verification
+        /// Skip standalone function contracts, retaining mandatory atomic body checks
         #[arg(long)]
         no_fn_verify: bool,
 

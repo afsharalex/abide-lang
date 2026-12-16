@@ -33,12 +33,63 @@ pub(super) fn expected_constructor_call(
     let Ty::Enum(enum_name, _) = &expected_ty else {
         return None;
     };
+    // The collected call head no longer distinguishes Got(x) from @Got(x).
+    // An expected enum result cannot decide which computation was intended.
+    if let EExpr::Var(_, name, span) = callee {
+        if ctx.functions.contains_key(ctx.canonical_name(name)) {
+            let mut error = super::ElabError::new(
+                super::ErrorKind::AmbiguousRef,
+                format!("ambiguous call to `{name}` matches a function and a constructor of `{enum_name}`"),
+                name,
+            ).with_help(format!("Use `@{enum_name}::{name}(...)` for the constructor or give the function a distinct name."));
+            error.span = *span;
+            let mut errors = ctx.missing_calls.borrow_mut();
+            if !errors.contains(&error) {
+                errors.push(error);
+            }
+            return None;
+        }
+    }
     let payload_fields =
         expected_constructor_payload_fields(ctx, written_expected_ty, enum_name, &ctor_name);
     Some(ExpectedConstructorCall {
         expected_ty,
         payload_fields,
     })
+}
+
+/// Once the local has an enum owner, use the same field identities as a
+/// named initializer. Never zip an unchecked argument count or consume a
+/// function application merely because its result happens to be an enum.
+pub(super) fn normalize_local_payload(ctx: &Ctx, declared: &Ty, value: &mut EExpr) {
+    let EExpr::Call(result, callee, args, span) = value else {
+        return;
+    };
+    let Some(constructor) = expected_constructor_call(ctx, declared, callee) else {
+        return;
+    };
+    let Ty::Enum(owner, _) = &constructor.expected_ty else {
+        return;
+    };
+    if !matches!(result, Ty::Enum(name, _) if name == owner)
+        || !matches!(callee.ty(), Ty::Enum(name, _) if name == *owner)
+    {
+        return;
+    }
+    let name = match callee.as_ref() {
+        EExpr::Var(_, name, _) | EExpr::Qual(_, _, name, _) => name.clone(),
+        _ => return,
+    };
+    let fields = constructor.payload_fields;
+    if args.len() != fields.len() {
+        return;
+    }
+    let values = fields
+        .into_iter()
+        .zip(std::mem::take(args))
+        .map(|((field, _), arg)| (field, arg))
+        .collect();
+    *value = EExpr::CtorRecord(result.clone(), Some(owner.clone()), name, values, *span);
 }
 
 fn expected_constructor_ty(ctx: &Ctx, written_expected_ty: &Ty) -> Ty {

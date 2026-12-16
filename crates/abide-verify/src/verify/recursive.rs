@@ -752,6 +752,23 @@ pub(super) fn function_dependencies(f: &IRFunction) -> HashSet<String> {
 /// Keep unrelated functions out of targeted execution and obligation planning.
 #[must_use]
 pub fn required_function_names(ir: &IRProgram, config: &super::VerifyConfig) -> HashSet<String> {
+    let mut required = reachable_function_names(ir, config);
+    if config.no_fn_verify {
+        // Generated projections are the operation body. Their safety and
+        // termination obligations are mandatory even without user fn proofs.
+        for f in &ir.functions {
+            if !f.is_atomic_computation {
+                required.remove(&f.name);
+            }
+        }
+    }
+    required
+}
+
+pub(super) fn reachable_function_names(
+    ir: &IRProgram,
+    config: &super::VerifyConfig,
+) -> HashSet<String> {
     let functions: HashMap<_, _> = ir.functions.iter().map(|f| (f.name.as_str(), f)).collect();
     use super::VerifyTargetKind;
     let selected = super::obligation::selected_target_kind(ir, config);

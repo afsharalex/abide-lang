@@ -118,7 +118,16 @@ pub(super) fn check_system(env: &Env, system: &ESystem) -> Vec<ElabError> {
         return errors;
     }
 
+    let private: HashSet<_> = system
+        .actions
+        .iter()
+        .filter(|action| !system.commands.iter().any(|c| c.name == action.name))
+        .map(|action| action.name.as_str())
+        .collect();
     for step in &system.actions {
+        if !private.is_empty() {
+            check_private_calls(env, system, &private, &step.body, &mut errors);
+        }
         let crosscall_ctx = CrossCallValidationCtx {
             env,
             system_name: &system.name,
@@ -263,7 +272,7 @@ pub(super) fn check_system(env: &Env, system: &ESystem) -> Vec<ElabError> {
                             if members.contains(&ctor) {
                                 check_return_payload(
                                     env,
-                                    &step.name,
+                                    &format!("action `{}` returns", step.name),
                                     node,
                                     &owner,
                                     &ctor,
@@ -286,7 +295,7 @@ pub(super) fn check_system(env: &Env, system: &ESystem) -> Vec<ElabError> {
                     } else if variants.contains(name) {
                         check_return_payload(
                             env,
-                            &step.name,
+                            &format!("action `{}` returns", step.name),
                             ret_expr,
                             enum_name,
                             name,
@@ -1067,6 +1076,58 @@ pub(super) fn check_extern(env: &Env, ext: &EExtern) -> Vec<ElabError> {
     errors
 }
 
+fn private_call_error(owner: &str, name: &str, span: Option<crate::span::Span>) -> ElabError {
+    let mut error = ElabError::new(
+        ErrorKind::InvalidScope,
+        format!("calling private system action `{owner}::{name}` is not supported"),
+        owner,
+    )
+    .with_help(
+        "Write the updates directly in the command body to keep them in the same operation.",
+    );
+    error.span = span;
+    error
+}
+
+// Check after resolution so a real function (including a later declaration)
+// wins over a same-named action. Each field projection repeats the source
+// computation, but a call should be diagnosed only once.
+fn check_private_calls(
+    env: &Env,
+    system: &ESystem,
+    private: &HashSet<&str>,
+    body: &[EEventAction],
+    errors: &mut Vec<ElabError>,
+) {
+    use super::super::resolve::validate::{walk_event_action, walk_expr};
+    let mut inspect = |node: &EExpr| {
+        let EExpr::Call(_, target, _, span) = node else {
+            return;
+        };
+        let name = match target.as_ref() {
+            EExpr::Var(Ty::Error, name, _) => name,
+            EExpr::Qual(Ty::Named(_), owner, name, _) if owner == &system.name => name,
+            _ => return,
+        };
+        if private.contains(name.as_str()) {
+            let error = private_call_error(&system.name, name, *span);
+            if !errors.contains(&error) {
+                errors.push(error);
+            }
+        }
+    };
+    for action in body {
+        walk_event_action(action, &mut |expr| {
+            inspect(expr);
+            if let EExpr::Var(_, name, _) = expr {
+                if let Some(f) = env.fns.get(name).filter(|f| f.is_atomic_computation) {
+                    walk_expr(&f.body, &mut inspect);
+                }
+            }
+        });
+    }
+}
+
 struct CrossCallValidationCtx<'a> {
     env: &'a Env,
     system_name: &'a str,
@@ -1146,6 +1207,22 @@ fn validate_command_actions(
             }
             EEventAction::Expr(expr) => {
                 let mut check_value = |value: &EExpr, ty: &Ty| {
+                    if matches!(value, EExpr::Call(..) | EExpr::CtorRecord(..)) {
+                        if let (Ty::Enum(owner, members), Some(ctor)) =
+                            (value.ty(), extract_return_ctor_name(value))
+                        {
+                            if members.contains(&ctor) {
+                                check_return_payload(
+                                    ctx.env,
+                                    "local initializer uses",
+                                    value,
+                                    &owner,
+                                    &ctor,
+                                    errors,
+                                );
+                            }
+                        }
+                    }
                     errors.extend(super::functions::check_operation_value(
                         value,
                         ty,
@@ -1270,6 +1347,8 @@ fn validate_crosscall_target(
                         span,
                     ));
                 }
+            } else if target_sys.actions.iter().any(|a| a.name == command) {
+                errors.push(private_call_error(target, command, Some(span)));
             } else {
                 errors.push(ElabError::with_span(
                     ErrorKind::UndefinedRef,
@@ -1370,7 +1449,7 @@ pub(super) fn extract_return_ctor_name(expr: &EExpr) -> Option<String> {
 
 fn check_return_payload(
     env: &Env,
-    action: &str,
+    context: &str,
     expr: &EExpr,
     owner: &str,
     ctor: &str,
@@ -1387,11 +1466,7 @@ fn check_return_payload(
         })
         .unwrap_or(&[]);
     let mut report = |kind, message: String| {
-        let mut err = ElabError::new(
-            kind,
-            format!("action `{action}` returns `@{ctor}` {message}"),
-            action,
-        );
+        let mut err = ElabError::new(kind, format!("{context} `@{ctor}` {message}"), context);
         err.span = expr.span();
         errors.push(err);
     };
