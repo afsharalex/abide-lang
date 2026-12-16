@@ -232,10 +232,9 @@ These are deliberately visible, rather than silently replaced by assumptions:
   Exact terminal-set assertions for Worker and QueuePolicy have positive and
   negative controls;
   Job's graph summary remains informational because of its complex guards.
-- **Query and execution limits:** calling an instance query in a scene `then`
-  currently reaches an unsupported application expression. The ownership query
-  is instead exercised in a command guard, and scenes state the same condition
-  directly. Forward execution of the collection policy currently rejects its
+- **Query and execution limits.** The dispatch scene checks both
+  `scheduler.owns(j, w)` and `admission.accepted(j)` against the final state
+  alongside the corresponding field assertions. Forward execution of the collection policy currently rejects its
   map-literal default; SMT verification and scenes do support this model.
 - **Module boundaries.** Planning's record and algorithms share a module
   across files. Map constructors take alternating keys and values.

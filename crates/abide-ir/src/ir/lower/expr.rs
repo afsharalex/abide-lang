@@ -394,7 +394,8 @@ fn lower_call_expr(
         return lower_expr(arg, ctx);
     }
     if args.is_empty()
-        && matches!(func, E::EExpr::Var(_, name, _) if ctx.nullary_functions.contains(name.as_str()))
+        && matches!(func, E::EExpr::Var(_, name, _) if ctx.nullary_functions.contains(name.as_str())
+            || name.starts_with(abide_core::operation::SCENE_QUERY_PREFIX))
     {
         return IRExpr::App {
             func: Box::new(lower_expr(func, ctx)),

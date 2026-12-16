@@ -364,6 +364,41 @@ impl DefEnv {
         decompose_app_chain(expr)
     }
 
+    /// Bind a scene receiver's complete local call graph at once. A query can
+    /// delegate to another query or predicate that reads the receiver's store.
+    pub(super) fn bind_scene_queries(
+        &mut self,
+        system: &crate::ir::types::IRSystem,
+        alias: &str,
+        mut names: HashMap<String, String>,
+    ) -> Result<(), String> {
+        let mut members = Vec::new();
+        for member in system
+            .queries
+            .iter()
+            .map(|q| &q.name)
+            .chain(system.preds.iter().map(|p| &p.name))
+        {
+            let source = format!("{}::{member}", system.name);
+            let dest = abide_core::operation::scene_query_name(alias, member);
+            names.insert(source.clone(), dest.clone());
+            members.push((source, dest));
+        }
+        for (source, dest) in members {
+            let mut entry = self
+                .defs
+                .get(&source)
+                .cloned()
+                .ok_or_else(|| format!("missing scene definition {source}"))?;
+            let bound = entry.params.iter().map(|(n, _)| n.clone()).collect();
+            for expr in std::iter::once(&mut entry.body).chain(&mut entry.requires) {
+                *expr = crate::ir::lower::rename_free_names(expr, &names, &bound);
+            }
+            self.defs.insert(dest, entry);
+        }
+        Ok(())
+    }
+
     /// Look up a definition by name.
     pub fn get(&self, name: &str) -> Option<&DefEntry> {
         self.defs

@@ -854,7 +854,22 @@ pub(super) fn check_scene_block(
     if let Err(result) = validate_scene_givens(scene, defs) {
         return *result;
     }
-    let stores = scene_store_ranges(scene);
+    let mut stores = scene_store_ranges(scene);
+    let mut local;
+    let defs = if scene.query_bindings.is_empty() {
+        defs
+    } else {
+        local = defs.clone();
+        if let Err(msg) = bind_scene_queries(
+            scene,
+            &scope.relevant_systems,
+            &mut stores.property,
+            &mut local,
+        ) {
+            return *scene_encoding_error(scene, msg, scene.span);
+        }
+        &local
+    };
     let mut domains = match bindings::binding_domains(scene, &stores, &scope.scope) {
         Ok(domains) => domains,
         Err(result) => return *result,
@@ -1690,8 +1705,14 @@ fn build_scene_firing_plan<'a>(
 
 fn validate_scene_assertions(scene: &IRScene, defs: &defenv::DefEnv) -> SceneCheckResult<()> {
     for assertion in &scene.assertions {
-        let expanded = strip_assert_assume(&expand_through_defs(assertion, defs));
-        if let Some(kind) = find_unsupported_scene_expr(&expanded) {
+        let unsupported = if scene.query_bindings.is_empty() {
+            find_unsupported_scene_expr(&strip_assert_assume(&expand_through_defs(assertion, defs)))
+        } else {
+            // Validate the receiver's call graph before expansion, including
+            // cycles and arguments unused by the query body.
+            super::walkers::find_unsupported_transition_expr(&strip_assert_assume(assertion), defs)
+        };
+        if let Some(kind) = unsupported {
             return Err(scene_encoding_error(
                 scene,
                 format!("unsupported expression kind in scene then assertion: {kind}"),
@@ -2864,6 +2885,51 @@ fn assert_scene_first_instance_activation(
     }
 }
 
+fn bind_scene_queries(
+    scene: &IRScene,
+    systems: &[IRSystem],
+    ranges: &mut HashMap<String, VerifyStoreRange>,
+    defs: &mut defenv::DefEnv,
+) -> Result<(), String> {
+    for binding in &scene.query_bindings {
+        let system = systems
+            .iter()
+            .find(|s| s.name == binding.system_type)
+            .ok_or_else(|| format!("unknown query receiver {}", binding.name))?;
+        if !system.fields.is_empty()
+            && scene
+                .system_aliases
+                .values()
+                .filter(|owner| **owner == system.name)
+                .count()
+                > 1
+        {
+            return Err(format!(
+                "cannot share state across query receivers of {}",
+                system.name
+            ));
+        }
+        let mut names = HashMap::new();
+        for param in &system.store_params {
+            let actual = binding
+                .store_bindings
+                .iter()
+                .find(|(formal, _)| formal == &param.name)
+                .map_or(&param.name, |(_, actual)| actual);
+            let range = ranges
+                .get(actual)
+                .filter(|r| r.entity_type == param.entity_type)
+                .ok_or_else(|| format!("no matching store for {}.{}", binding.name, param.name))?;
+            // Never capture a caller binder with the same spelling as a store.
+            let key = format!("$store::{}::{}", binding.name, param.name);
+            ranges.insert(key.clone(), range.clone());
+            names.insert(param.name.clone(), key);
+        }
+        defs.bind_scene_queries(system, &binding.name, names)?;
+    }
+    Ok(())
+}
+
 fn assert_scene_then_assertions(ctx: &SceneTransitionCtx<'_>) -> SceneCheckResult<PropertyCtx> {
     let final_step = ctx.bound;
     let mut then_ctx = scene_then_ctx(ctx.store_ranges, ctx.given_bindings)
@@ -3075,6 +3141,7 @@ mod tests {
 
     pub(super) fn empty_scene() -> IRScene {
         IRScene {
+            query_bindings: vec![],
             system_aliases: Default::default(),
             name: "empty_scene".to_owned(),
             systems: vec![],
@@ -3307,6 +3374,7 @@ mod tests {
 
     fn scene_with_unsupported_given() -> IRScene {
         IRScene {
+            query_bindings: vec![],
             system_aliases: Default::default(),
             name: "unsupported_given".to_owned(),
             systems: vec![],
@@ -3354,6 +3422,7 @@ mod tests {
         activations: Vec<crate::ir::types::IRActivation>,
     ) -> IRScene {
         IRScene {
+            query_bindings: vec![],
             system_aliases: Default::default(),
             name: name.to_owned(),
             systems: vec![],
@@ -3787,6 +3856,7 @@ entity Item { present: bool = true; }",
             procs: vec![],
         });
         let scene = IRScene {
+            query_bindings: vec![],
             system_aliases: Default::default(),
             name: "reject_state_assume".to_owned(),
             systems: vec![],

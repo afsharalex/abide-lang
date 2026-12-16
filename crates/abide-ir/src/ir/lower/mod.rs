@@ -300,8 +300,21 @@ fn lower_with_mode(er: &E::ElabResult, mode: CompileMode) -> (IRProgram, LowerDi
         program.functions.push(bitvectors::constructor(width, &ctx));
     }
 
-    for scene in &mut program.scenes {
+    for (scene, source) in program.scenes.iter_mut().zip(&er.scenes) {
         inline_scene_queries(scene, &program.systems);
+        let mut receivers = std::collections::HashSet::new();
+        for assertion in &scene.assertions {
+            query_receivers(assertion, &mut receivers);
+        }
+        for binding in &source.let_bindings {
+            if receivers.contains(binding.name.as_str()) {
+                scene.query_bindings.push(crate::ir::types::IRLetBinding {
+                    name: binding.name.clone(),
+                    system_type: canonical(a, &binding.system_type).to_owned(),
+                    store_bindings: binding.store_bindings.clone(),
+                });
+            }
+        }
     }
     for verify in &program.verifies {
         let root_owners: std::collections::HashSet<_> =
@@ -1960,6 +1973,7 @@ fn lower_scene(
         .collect();
 
     IRScene {
+        query_bindings: vec![],
         system_aliases: es
             .let_bindings
             .iter()
@@ -2008,11 +2022,29 @@ fn lower_scene(
     }
 }
 
-/// `alias.q()` in a scene assertion (lowered as a field access) where the
-/// alias's system declares no field `q` but a parameterless query `q` without
-/// preconditions denotes the query body, with the system's fields read
-/// through the alias. Bodies outside literals, fields and operators are left
-/// alone, so the verifier still rejects them rather than misreading them.
+fn query_receivers<'a>(expr: &'a IRExpr, receivers: &mut std::collections::HashSet<&'a str>) {
+    if let IRExpr::Var { name, .. } = expr {
+        if let Some((alias, _)) = name
+            .strip_prefix(abide_core::operation::SCENE_QUERY_PREFIX)
+            .and_then(|path| path.split_once("::"))
+        {
+            receivers.insert(alias);
+        }
+    }
+    expr.for_each_child(&mut |child| query_receivers(child, receivers));
+}
+
+/// Apply simultaneous, lexical renames to the free names of a definition.
+pub fn rename_free_names(
+    expr: &IRExpr,
+    names: &std::collections::HashMap<String, String>,
+    bound: &std::collections::HashSet<String>,
+) -> IRExpr {
+    qualify::qualify_query_vars_scoped(expr, names, bound)
+}
+
+/// Simple nullary queries can also execute in process scenes. Keep their
+/// field reads on the replica and leave other calls for checked expansion.
 fn inline_scene_queries(scene: &mut IRScene, systems: &[crate::ir::types::IRSystem]) {
     let aliases = scene.system_aliases.clone();
     for assertion in &mut scene.assertions {
@@ -2025,6 +2057,32 @@ fn inline_queries(
     aliases: &std::collections::BTreeMap<String, String>,
     systems: &[crate::ir::types::IRSystem],
 ) {
+    if let Some((alias, member)) = expr
+        .nullary_callee()
+        .and_then(|name| name.strip_prefix(abide_core::operation::SCENE_QUERY_PREFIX))
+        .and_then(|path| path.split_once("::"))
+    {
+        if let Some(system) = aliases
+            .get(alias)
+            .and_then(|owner| systems.iter().find(|s| s.name == *owner))
+        {
+            if let Some(query) = system
+                .queries
+                .iter()
+                .find(|q| q.name == member && q.params.is_empty() && q.requires.is_empty())
+            {
+                let target = IRExpr::Var {
+                    name: alias.to_owned(),
+                    ty: IRType::Int,
+                    span: None,
+                };
+                if let Some(body) = through_alias(&query.body, &target, system) {
+                    *expr = body;
+                }
+            }
+        }
+        return;
+    }
     if let IRExpr::Field {
         expr: target,
         field,

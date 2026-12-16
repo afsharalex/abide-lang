@@ -11,6 +11,13 @@ pub fn replica_owner(system: &str, instance: &str) -> String {
     format!("{system}[{instance}]")
 }
 
+/// Receiver-specific definitions are local to one scene, outside user namespaces.
+pub const SCENE_QUERY_PREFIX: &str = "$scene::";
+
+pub fn scene_query_name(instance: &str, query: &str) -> String {
+    format!("{SCENE_QUERY_PREFIX}{instance}::{query}")
+}
+
 /// An atomic relation or a resumable process, never inferred from punctuation
 /// inside the body. Pure functions and queries do not have this category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -1602,6 +1602,7 @@ fn unrelated(n: int): int ensures result != n { n }
 
     fn scene_block(name: &str, span_start: usize) -> IRScene {
         IRScene {
+            query_bindings: vec![],
             system_aliases: Default::default(),
             name: name.to_owned(),
             systems: vec!["Sys".to_owned()],

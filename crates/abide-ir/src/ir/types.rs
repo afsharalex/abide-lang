@@ -1871,6 +1871,9 @@ pub struct IRLemma {
 /// firing the `events` under `ordering`, and matching the `assertions`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IRScene {
+    /// Wiring for query receivers, including instances with no event in when.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub query_bindings: Vec<IRLetBinding>,
     /// Explicit scene instance aliases mapped to canonical system names.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub system_aliases: std::collections::BTreeMap<std::string::String, std::string::String>,

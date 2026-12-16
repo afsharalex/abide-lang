@@ -65,6 +65,12 @@ has an unsupported encoding path. Mixed update bodies can bind an integer
 returned by a call and use it in later receiver updates. Binding a result
 before the nested block and using it inside is covered by the
 [imported command-result controls](../crates/abide/tests/module_declaration_scope.rs).
+In symbolic scenes, `then` can call a bound system's query, as in
+`assert scheduler.owns(j, w);`. Arguments must match its signature and
+satisfy parameter refinements. The query reads the final state through
+the receiver's store bindings. Multiple receivers of the same system with
+private state require separate replica support.
+
 In a scene, calling a program proc observes admission. Its component commands
 can run in later steps. A partial map read in a scene assertion reports the
 lookup and observed state when the solver finds that its key can be absent.

@@ -41,6 +41,7 @@ scene reservation_is_reachable {
     assert j.status == @Running and j.held == 0.25 and w.used == 1;
     assert j.status == @Running and w.status == @Busy and j.worker == w.id and w.job == j.id;
     assert j.authorization == "approved";
+    assert scheduler.owns(j, w) and admission.accepted(j);
     assert saw Executor::authorize(j.id, j.units);
   }
 }

@@ -220,6 +220,25 @@ fn activated_scene_receiver_keeps_its_entity_and_map_sorts() {
 }
 
 #[test]
+fn scene_query_application_retains_receiver_and_boolean_result() {
+    let ast = abide_syntax::parse::parse_string(
+        "system HeadRef { tip: int = 1; query points(n:int) = tip == n; }
+         scene read { given { let refs = HeadRef {}; } when {} then { assert refs.points(1); } }",
+    )
+    .unwrap();
+    let (typed, errors) = abide_sema::elab::elaborate(&ast);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, errors) = lower_for_verification(&typed);
+    assert!(!errors.has_errors(), "{errors:?}");
+    let call = &ir.scenes[0].assertions[0];
+    assert!(
+        matches!(call, IRExpr::App { func, ty: IRType::Bool, arg: Some(_), .. }
+        if matches!(func.as_ref(), IRExpr::Var { name, .. } if name.ends_with("refs::points"))),
+        "{call:?}"
+    );
+}
+
+#[test]
 fn scene_system_aliases_survive_lowering() {
     let ast = abide_syntax::parse::parse_string("system S { total: int = 0; } scene read { given { let s = S {}; } when {} then { assert s.total == 0; } }").unwrap();
     let (typed, errors) = abide_sema::elab::elaborate(&ast);

@@ -32,6 +32,75 @@ fn check_verdicts(source: &str, expected: &[(&str, &str)]) {
     }
 }
 
+fn publication_scene(observation: &str) -> String {
+    r"
+    entity CommitCase { tip: int = 1; action publish() = { tip' = 2; } }
+    system HeadRef(cases: Store<CommitCase>) {
+      query points(c: CommitCase, n: int { $ > 0 }) = c.tip == n;
+      query published() = exists c: CommitCase in cases | c.tip == 2;
+      command update(c: CommitCase) = { c.publish(); }
+    }
+    scene observed {
+      given {
+        store work: CommitCase[1]; store spare: CommitCase[1];
+        let refs = HeadRef { cases: work };
+        let other = HeadRef { cases: spare };
+        let c = one CommitCase in work;
+      }
+      when { refs.update(c); }
+      then { assert OBSERVATION; }
+    }
+    "
+    .replace("OBSERVATION", observation)
+}
+
+#[test]
+fn scene_query_reads_the_published_tip() {
+    for (expr, verdict) in [
+        ("c.tip == 2", "scene_pass"),
+        ("refs.points(c,2)", "scene_pass"),
+        ("refs.points(c,1)", "scene_fail"),
+    ] {
+        check_verdicts(&publication_scene(expr), &[("observed", verdict)]);
+    }
+}
+
+#[test]
+fn scene_query_keeps_receiver_store_wiring() {
+    for (expr, verdict) in [
+        ("refs.published() and not other.published()", "scene_pass"),
+        ("other.published()", "scene_fail"),
+    ] {
+        check_verdicts(&publication_scene(expr), &[("observed", verdict)]);
+    }
+}
+
+#[test]
+fn scene_query_checks_the_argument_domain() {
+    for solver in ["z3", "cvc5"] {
+        let report = verify(&publication_scene("not refs.points(c,0)"), solver);
+        let row = &report["results"][0];
+        assert_eq!(row["kind"], "verification_error", "{report}");
+        assert_eq!(row["category"], "invalid_input", "{row}");
+        assert!(
+            row["reason"].as_str().unwrap().contains("precondition"),
+            "{row}"
+        );
+    }
+}
+
+#[test]
+fn scene_query_checks_argument_types_and_arity() {
+    for expr in ["refs.points(c,true)", "refs.points(c)"] {
+        let report = verify(&publication_scene(expr), "z3");
+        assert!(
+            report["diagnostics"].to_string().contains("points"),
+            "{report}"
+        );
+        assert_eq!(report["results"], serde_json::json!([]));
+    }
+}
+
 #[test]
 fn unresolved_membership_cannot_prove_a_property() {
     let source = "system S { command noop() = {} }

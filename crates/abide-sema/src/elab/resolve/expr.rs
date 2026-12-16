@@ -10,6 +10,76 @@ use super::constructor::{
 };
 use super::Ctx;
 
+fn resolve_scene_query(
+    ctx: &Ctx,
+    bound: &HashMap<String, Ty>,
+    head: &EExpr,
+    args: &[EExpr],
+    span: Option<crate::span::Span>,
+) -> Option<EExpr> {
+    let EExpr::Field(_, base, member, _) = head else {
+        return None;
+    };
+    let EExpr::Var(_, alias, _) = base.as_ref() else {
+        return None;
+    };
+    if bound.contains_key(alias) {
+        return None;
+    }
+    let query = ctx.scene_queries.get(&(alias.clone(), member.clone()))?;
+    let error = |detail: String| {
+        let mut error = super::ElabError::new(
+            super::ErrorKind::TypeMismatch,
+            format!("scene query {alias}.{member} {detail}"),
+            member,
+        );
+        error.span = span;
+        ctx.missing_calls.borrow_mut().push(error);
+    };
+    if query.params.len() != args.len() {
+        error(format!(
+            "expects {} arguments, got {}",
+            query.params.len(),
+            args.len()
+        ));
+        return Some(EExpr::Call(
+            Ty::Error,
+            Box::new(head.clone()),
+            args.to_vec(),
+            span,
+        ));
+    }
+    let actuals = args
+        .iter()
+        .zip(&query.params)
+        .map(|(arg, (name, ty))| {
+            let actual = resolve_expr_with_expected_type(ctx, bound, arg, ty);
+            if !crate::elab::check::expr_compatible_with_ty(&actual, ty) {
+                error(format!(
+                    "expects {name} to have type {}, got {}",
+                    ty.name(),
+                    actual.ty().name()
+                ));
+            }
+            actual
+        })
+        .collect();
+    let sig = query
+        .params
+        .iter()
+        .rev()
+        .fold(query.return_type.clone(), |ret, (_, ty)| {
+            Ty::Fn(Box::new(ty.clone()), Box::new(ret))
+        });
+    let name = abide_core::operation::scene_query_name(alias, member);
+    Some(EExpr::Call(
+        query.return_type.clone(),
+        Box::new(EExpr::Var(sig, name, span)),
+        actuals,
+        span,
+    ))
+}
+
 fn infer_field_type(ctx: &Ctx, base: &EExpr, field_name: &str) -> Ty {
     let base_ty = ctx.resolve_ty(&base.ty());
     if let Ty::Record(_, fields) = super::unwrap_alias_ty(&base_ty) {
@@ -678,6 +748,9 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
             EExpr::UnOp(resolved_ty, *op, Box::new(operand), *sp)
         }
         EExpr::Call(ty, f, args, sp) => {
+            if let Some(call) = resolve_scene_query(ctx, bound, f, args, *sp) {
+                return call;
+            }
             // A declared nullary function has its result type, without a
             // curried Fn layer. Resolve the call head in the function namespace
             // before a same-named value can supply the wrong type.

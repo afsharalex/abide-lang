@@ -10,8 +10,8 @@ use super::env::Env;
 use super::error::{ElabError, ErrorKind};
 use super::types::{
     BuiltinTy, EContract, EEventAction, EExpr, ELetBinding, EMatchArm, EMatchScrutinee, EProc,
-    EProcDepCond, EProcEdge, EProcNode, EProcUse, ESceneWhen, EStoreDecl, ESystem, GenericTypeDef,
-    Literal, Ty, VariantFieldsMap,
+    EProcDepCond, EProcEdge, EProcNode, EProcUse, EQuerySig, ESceneWhen, EStoreDecl, ESystem,
+    GenericTypeDef, Literal, Ty, VariantFieldsMap,
 };
 use crate::ast::UseDecl;
 
@@ -36,6 +36,7 @@ use validate::{
 /// Namespace snapshot for expression resolution, cloned once from Env.
 pub(super) struct Ctx {
     observation_instances: HashMap<String, String>,
+    scene_queries: HashMap<(String, String), EQuerySig>,
     // Verify reads name state cells. Scenes keep their own alias/given scope.
     verify_owners: HashMap<String, String>,
     unresolved_scope: Option<String>,
@@ -158,6 +159,7 @@ impl Ctx {
             system_state: HashMap::new(),
             command_returns: HashMap::new(),
             observation_instances: HashMap::new(),
+            scene_queries: HashMap::new(),
             verify_owners: HashMap::new(),
             unresolved_scope: None,
             types: env
@@ -2710,11 +2712,27 @@ fn resolve_scenes(env: &mut Env, ctx: &mut Ctx) {
                 }
             }
         }
+        for (alias, owner) in &ctx.observation_instances {
+            if let Some(system) = env.systems.values().find(|s| s.name == *owner) {
+                for q in &system.queries {
+                    ctx.scene_queries.insert(
+                        (alias.clone(), q.name.clone()),
+                        EQuerySig {
+                            name: q.name.clone(),
+                            params: q.params.clone(),
+                            return_type: q.body.ty(),
+                            span: q.span,
+                        },
+                    );
+                }
+            }
+        }
         scene.thens = scene
             .thens
             .iter()
             .map(|e| resolve_expr(ctx, &scene_bound, e))
             .collect();
+        ctx.scene_queries.clear();
         ctx.observation_instances.clear();
         ctx.report_missing_calls(&mut env.errors, scene.file.as_deref());
     }

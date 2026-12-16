@@ -475,6 +475,7 @@ mod tests {
 
         let mut program = empty_program();
         program.scenes.push(IRScene {
+            query_bindings: vec![],
             system_aliases: Default::default(),
             name: "scene".to_owned(),
             systems: vec!["System".to_owned()],
