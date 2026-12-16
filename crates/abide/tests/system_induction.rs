@@ -1,0 +1,78 @@
+//! Public proof and counterexample controls for system state and transition guards.
+use serde_json::Value;
+use std::process::Command;
+
+fn verify(source: &str, solver: &str, mode: &str) -> Value {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("model.ab");
+    std::fs::write(&path, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+        .arg("verify")
+        .arg(&path)
+        .args([
+            mode,
+            "--solver",
+            solver,
+            "--timeout",
+            "15",
+            "--report",
+            "json",
+        ])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    let text = std::fs::read_to_string(dir.path().join("model.report.json"))
+        .unwrap_or_else(|error| panic!("{error}: {output:?}"));
+    let report: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+    report
+}
+
+fn result<'a>(report: &'a Value, name: &str) -> &'a Value {
+    report["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == name)
+        .unwrap_or_else(|| panic!("missing {name}: {report}"))
+}
+
+const LEDGER: &str = r"
+system Ledger {
+  total: int = 0;
+  command post(amount: int) when total < 1000 and amount > 0 = {
+    total' = total + amount;
+  }
+}
+verify ledger_root [depth: 4] {
+  assume { let l = Ledger {}; }
+  assert always total >= 0;
+}";
+
+#[test]
+fn symbolic_ledger_uses_defaults_only_at_the_base() {
+    for solver in ["z3", "cvc5"] {
+        let report = verify(LEDGER, solver, "--unbounded-only");
+        let row = result(&report, "ledger_root");
+        assert_eq!(row["kind"], "proved", "{solver}: {row}");
+        assert_eq!(row["method"], "1-induction");
+        for source in [
+            LEDGER.replace("int = 0", "int = -1"),
+            LEDGER.replace("total + amount", "total - amount"),
+            // The first post is safe. Reasserting the default in the step
+            // would hide the second post, which can make the balance negative.
+            LEDGER.replace("total + amount", "if total == 0 { amount } else { -1 }"),
+        ] {
+            let report = verify(&source, solver, "--unbounded-only");
+            assert_eq!(
+                result(&report, "ledger_root")["kind"],
+                "unprovable",
+                "{report}"
+            );
+            let report = verify(&source, solver, "--bounded-only");
+            let hit = result(&report, "ledger_root");
+            assert_eq!(hit["kind"], "counterexample", "{solver}: {hit}");
+            assert_eq!(hit["replay"]["property_violated"], true, "{hit}");
+        }
+    }
+}

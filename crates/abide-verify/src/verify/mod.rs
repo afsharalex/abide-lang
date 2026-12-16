@@ -4490,11 +4490,13 @@ fn check_verify_block_tiered(
         }
     }
 
-    // Tier 1a: Try induction only for explicit proof-search modes.
+    // Ordinary SMT induction works on either solver. Do not mask a
+    // specifically requested CVC5 synthesis or CHC backend with it.
     if proof_search_enabled
         && !config.bounded_only
         && !has_liveness
-        && active_solver_family() == SolverFamily::Z3
+        && (active_solver_family() == SolverFamily::Z3
+            || (config.no_ic3 && !config.cvc5_sygus && config.chc_selection != ChcSelection::Cvc5))
     {
         let Some(induction_config) = clamp_config_to_deadline(config, deadline) else {
             return VerificationResult::Unprovable {
@@ -4975,8 +4977,15 @@ fn prove_induction_base(
         system.relevant_systems(),
     )?;
     let domains = domain_constraints(&pool, vctx, system.relevant_entities())?;
+    // Field defaults constrain the initial state, never the arbitrary
+    // predecessor in the inductive step.
+    let solver = induction_solver(config);
+    for selected in system.relevant_systems() {
+        for fact in harness::try_system_field_initial_constraints(&pool, vctx, selected)? {
+            solver.assert(&fact);
+        }
+    }
     Ok((|| {
-        let solver = induction_solver(config);
         let initial_bindings =
             allocate_initial_activations(system.store_ranges(), system.activations()).ok()?;
         let initial_active_slots = initial_active_slots_with_store_ranges(

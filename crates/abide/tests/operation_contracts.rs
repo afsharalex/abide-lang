@@ -1151,9 +1151,8 @@ fn caller_obligations_are_proved_not_filtered_into_enabledness() {
         assert_precondition_violation(&bounded, "wallet_root_invalid", "pay");
         assert_kind(&bounded, "ledger_root", "checked");
 
-        // System-field induction is a separate completeness limit
-        // (abide-1sgt); unbounded positives are covered by entity operations.
         let (unbounded, _) = run_verify(PAYMENTS, &["--unbounded-only", "--solver", solver]);
+        assert_kind(&unbounded, "ledger_root", "proved");
         for name in [
             "refund_invalid",
             "closed_refund_invalid",
@@ -1220,18 +1219,16 @@ fn valid_entity_caller_obligations_prove_and_invalid_domains_cannot() {
             // establishes the entity action's requirement.
             if mode == "--bounded-only" {
                 assert_kind(&report, "bank_safe", "checked");
-            } else if solver == "z3" {
-                assert_kind(&report, "bank_safe", "proved");
             } else {
-                // CVC5 induction fails on this model even without contracts;
-                // contracts must not change that verdict or its reason.
+                assert_kind(&report, "bank_safe", "proved");
                 let control = BANK
                     .replace("    requires n > 0\n", "")
                     .replace("    requires amount > 0\n", "");
                 let (control, _) = run_verify(&control, &[mode, "--solver", solver]);
+                assert_kind(&control, "bank_safe", "proved");
                 assert_eq!(
-                    result(&report, "bank_safe")["hint"],
-                    result(&control, "bank_safe")["hint"]
+                    result(&report, "bank_safe")["method"],
+                    result(&control, "bank_safe")["method"]
                 );
             }
             assert_precondition_violation(&report, "refunds_invalid", "Account::debit");

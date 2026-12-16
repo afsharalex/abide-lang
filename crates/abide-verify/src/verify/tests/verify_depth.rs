@@ -11,6 +11,59 @@ verify initial [depth: 0] {
 ";
 
 #[test]
+fn ordinary_cvc5_proof_search_uses_symbolic_induction() {
+    let ir = lower_source_file(
+        "ledger.ab",
+        r"
+        system Ledger { total: int = 0;
+          command post(a: int) when a > 0 = { total' = total + a; }
+        }
+        verify start { assume { let l = Ledger {}; } assert always total >= 0; }
+    ",
+    );
+    let config = VerifyConfig {
+        solver_selection: SolverSelection::Cvc5,
+        unbounded_only: true,
+        no_ic3: true,
+        cvc5_sygus: false,
+        ..short_solver_regression_config()
+    };
+    let results = verify_all(&ir, &config);
+    assert!(
+        matches!(results.as_slice(), [VerificationResult::Proved { method, .. }] if method == "1-induction"),
+        "{results:?}"
+    );
+}
+
+#[test]
+fn induction_base_uses_the_declared_system_balance_only_at_zero() {
+    for (initial, expected) in [("7", true), ("-1", false)] {
+        let source = format!(
+            r"
+        system Ledger {{ total: int = {initial};
+          command post(a: int) when a > 0 = {{ total' = total + a; }}
+        }}
+        verify start {{ assume {{ let l = Ledger {{}}; }} assert always total >= 7; }}
+        "
+        );
+        let ir = lower_source_file("ledger.ab", &source);
+        let vctx = VerifyContext::from_ir(&ir);
+        let spec =
+            transition::TransitionSafetySpec::for_verify(&ir, &vctx, &ir.verifies[0], &vctx.defs)
+                .unwrap();
+        let config = short_solver_regression_config();
+        assert_eq!(
+            prove_induction_base(&spec, &vctx, &vctx.defs, &config).unwrap(),
+            Some(expected)
+        );
+        assert_eq!(
+            prove_induction_step(&spec, &vctx, &vctx.defs, &config),
+            Some(true)
+        );
+    }
+}
+
+#[test]
 fn initial_feasibility_precedes_successor_and_property_checks() {
     for (depth, mode) in [(0, "stutter"), (1, "no stutter")] {
         let source = format!(
