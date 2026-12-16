@@ -111,3 +111,47 @@ fn multi_target_propositions_reject_unknown_systems() {
         }
     }
 }
+#[test]
+fn flat_system_propositions_and_theorems_need_no_dummy_store() {
+    let source = r"
+system Counter { value: int = 0; command up() = { value' = 1; } }
+prop state_bound for Counter = always value <= 1;
+theorem bounded_value for Counter { show always value <= 1; }";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver, "--unbounded-only");
+        for name in ["prop_state_bound", "bounded_value"] {
+            let row = result(&report, name);
+            assert_eq!(row["kind"], "proved", "{solver}: {row}");
+            assert_eq!(row["method"], "1-induction");
+        }
+        for (bad, failure, prop_kind) in [
+            (
+                source.replace("int = 0", "int = 2"),
+                "base case failed",
+                "unprovable",
+            ),
+            (
+                source.replace("value' = 1", "value' = 2"),
+                "inductive step",
+                "counterexample",
+            ),
+        ] {
+            let report = verify(&bad, solver, "--unbounded-only");
+            let theorem = result(&report, "bounded_value");
+            assert_eq!(theorem["kind"], "unprovable", "{report}");
+            assert!(
+                theorem["hint"].as_str().unwrap().contains(failure),
+                "{theorem}"
+            );
+            let prop = result(&report, "prop_state_bound");
+            assert_eq!(prop["kind"], prop_kind, "{report}");
+            if prop_kind == "counterexample" {
+                assert_eq!(prop["replay"]["property_violated"], true, "{prop}");
+            }
+            let report = verify(&bad, solver, "--bounded-only");
+            let hit = result(&report, "prop_state_bound");
+            assert_eq!(hit["kind"], "counterexample", "{hit}");
+            assert_eq!(hit["replay"]["property_violated"], true, "{hit}");
+        }
+    }
+}

@@ -113,3 +113,23 @@ fn induction_obligations_no_stutter_vacuity_fails() {
         crate::messages::THEOREM_VACUOUS_UNDER_NO_STUTTER,
     );
 }
+
+#[test]
+fn flat_state_is_a_real_scope_but_an_unknown_system_is_not() {
+    let ir = super::super::tests::lower_source_file(
+        "flat.ab",
+        r"
+        system Counter { value: int = 0; command up() = { value' = 1; } }
+        theorem bound for Counter { show always value <= 1; }
+    ",
+    );
+    let defs = defenv::DefEnv::from_ir(&ir);
+    let mut theorem = ir.theorems[0].clone();
+    let (slots, names, _) = theorem_scope(&ir, &theorem, &defs).unwrap();
+    assert!(slots.is_empty());
+    assert_eq!(names, ["Counter"]);
+    theorem.systems = vec!["Missing".to_owned()];
+    assert!(theorem_scope(&ir, &theorem, &defs).is_err());
+    theorem.systems.clear();
+    assert!(theorem_scope(&ir, &theorem, &defs).is_err());
+}

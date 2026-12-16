@@ -856,6 +856,22 @@ pub fn entity_field_initial_constraints(
         .unwrap_or_else(|msg| panic!("{msg}"))
 }
 
+/// Base-state facts shared by verification, theorem induction and its
+/// initial falsification and no-stutter probes. Never use at the step.
+pub(super) fn try_initial_field_constraints(
+    pool: &SlotPool,
+    vctx: &VerifyContext,
+    entities: &[IREntity],
+    systems: &[IRSystem],
+    active_slots: &HashSet<(String, usize)>,
+) -> Result<Vec<Bool>, String> {
+    let mut facts = try_entity_field_initial_constraints(pool, vctx, entities, active_slots)?;
+    for system in systems {
+        facts.extend(try_system_field_initial_constraints(pool, vctx, system)?);
+    }
+    Ok(facts)
+}
+
 pub fn try_entity_field_initial_constraints(
     pool: &SlotPool,
     vctx: &VerifyContext,

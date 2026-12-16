@@ -129,7 +129,7 @@ use self::context::VerifyContext;
 use self::harness::{
     create_slot_pool_with_systems, domain_constraints, initial_active_slots_with_store_ranges,
     initial_state_constraints_with_store_ranges, store_active_cardinality_constraints,
-    try_entity_field_initial_constraints, SlotPool,
+    try_initial_field_constraints, SlotPool,
 };
 use self::smt::SmtValue;
 use self::solver::{
@@ -4992,36 +4992,28 @@ fn prove_induction_base(
         system.relevant_systems(),
     )?;
     let domains = domain_constraints(&pool, vctx, system.relevant_entities())?;
-    // Field defaults constrain the initial state, never the arbitrary
-    // predecessor in the inductive step.
     let solver = induction_solver(config);
-    for selected in system.relevant_systems() {
-        for fact in harness::try_system_field_initial_constraints(&pool, vctx, selected)? {
-            solver.assert(&fact);
-        }
+    let initial_bindings =
+        allocate_initial_activations(system.store_ranges(), system.activations())?;
+    let initial_active_slots = initial_active_slots_with_store_ranges(
+        &initial_bindings.active_slots,
+        system.store_ranges(),
+    );
+    for fact in try_initial_field_constraints(
+        &pool,
+        vctx,
+        system.relevant_entities(),
+        system.relevant_systems(),
+        &initial_active_slots,
+    )? {
+        solver.assert(&fact);
     }
     Ok((|| {
-        let initial_bindings =
-            allocate_initial_activations(system.store_ranges(), system.activations()).ok()?;
-        let initial_active_slots = initial_active_slots_with_store_ranges(
-            &initial_bindings.active_slots,
-            system.store_ranges(),
-        );
         for c in initial_state_constraints_with_store_ranges(
             &pool,
             &initial_bindings.active_slots,
             system.store_ranges(),
         ) {
-            solver.assert(&c);
-        }
-        for c in try_entity_field_initial_constraints(
-            &pool,
-            vctx,
-            system.relevant_entities(),
-            &initial_active_slots,
-        )
-        .ok()?
-        {
             solver.assert(&c);
         }
         for c in store_active_cardinality_constraints(&pool, system.store_ranges()) {

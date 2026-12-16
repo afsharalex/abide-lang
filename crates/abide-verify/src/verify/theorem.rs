@@ -19,7 +19,7 @@ use super::encode::encode_pure_expr_inner;
 use super::harness::{
     create_slot_pool_with_systems, domain_constraints, initial_active_slots_with_store_ranges,
     initial_state_constraints_with_store_ranges, store_active_cardinality_constraints,
-    try_entity_field_initial_constraints, try_transition_constraints, SlotPool,
+    try_initial_field_constraints, try_transition_constraints, SlotPool,
 };
 use super::property::{
     clear_prop_div_obligations, encode_prop_expr_with_ctx, prop_div_obligations_present,
@@ -493,10 +493,11 @@ fn theorem_initial_state_falsification(
     ) {
         solver.assert(&constraint);
     }
-    for constraint in try_entity_field_initial_constraints(
+    for constraint in try_initial_field_constraints(
         &pool,
         vctx,
         system.relevant_entities(),
+        system.relevant_systems(),
         &initial_active_slots,
     )
     .ok()?
@@ -621,7 +622,16 @@ fn theorem_scope(
         .collect();
     let scope_parts = compute_theorem_scope(ir, theorem, &quantifier_exprs, defs);
 
-    if scope_parts.slots_per_entity.is_empty() {
+    let has_system_state = ir
+        .systems
+        .iter()
+        .any(|system| scope_parts.system_names.contains(&system.name) && !system.fields.is_empty());
+    if (scope_parts.slots_per_entity.is_empty() && !has_system_state)
+        || theorem
+            .systems
+            .iter()
+            .any(|name| !ir.systems.iter().any(|system| &system.name == name))
+    {
         return Err(Box::new(VerificationResult::Unprovable {
             assumptions: Vec::new(),
             name: theorem.name.clone(),
@@ -1311,10 +1321,11 @@ fn assert_theorem_initial_state(
         solver.assert(&constraint);
     }
     let active_slots = initial_active_slots_with_store_ranges(&HashSet::new(), ctx.store_ranges);
-    let field_constraints = match try_entity_field_initial_constraints(
+    let field_constraints = match try_initial_field_constraints(
         pool,
         ctx.vctx,
         ctx.relevant_entities,
+        ctx.relevant_systems,
         &active_slots,
     ) {
         Ok(constraints) => constraints,
@@ -1624,10 +1635,11 @@ fn try_ic3_on_theorem(
         }
         let active_slots =
             initial_active_slots_with_store_ranges(&HashSet::new(), system.store_ranges());
-        let field_constraints = match try_entity_field_initial_constraints(
+        let field_constraints = match try_initial_field_constraints(
             &pool,
             vctx,
             system.relevant_entities(),
+            system.relevant_systems(),
             &active_slots,
         ) {
             Ok(constraints) => constraints,
