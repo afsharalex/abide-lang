@@ -873,3 +873,27 @@ fn explicit_record_scheduler_checks_every_bounded_temporal_assertion() {
         "{result:?}"
     );
 }
+
+#[test]
+fn proposition_targets_are_preserved_on_both_routes() {
+    let ir = lower_source_file(
+        "scope.ab",
+        r"
+        system A { command idle() = {} }
+        system B { command noop() = {} }
+        prop safe for A, B = always true;
+    ",
+    );
+    let prop = &ir.functions[0];
+    let targets = prop.prop_target.as_deref().unwrap();
+    assert_eq!(synthetic_prop_theorem(prop, targets).systems, ["A", "B"]);
+    let bounded = synthetic_prop_verify(prop, targets, 10);
+    assert_eq!(
+        bounded
+            .systems
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect::<Vec<_>>(),
+        ["A", "B"]
+    );
+}

@@ -2258,7 +2258,7 @@ fn synthetic_prop_name(func: &IRFunction) -> String {
 fn synthetic_prop_theorem(func: &IRFunction, target_system: &str) -> IRTheorem {
     IRTheorem {
         name: synthetic_prop_name(func),
-        systems: vec![target_system.to_owned()],
+        systems: target_system.split(',').map(str::to_owned).collect(),
         // Synthetic theorem for a top-level prop. Props verified through the
         // theorem path keep theorem/lemma defaults (stutter on).
         assumption_set: IRAssumptionSet::default_for_theorem_or_lemma(),
@@ -2284,12 +2284,15 @@ fn synthetic_prop_verify(
     IRVerify {
         name: synthetic_prop_name(func),
         depth: Some(depth),
-        systems: vec![IRVerifySystem {
-            instance: None,
-            name: target_system.to_owned(),
-            lo: 0,
-            hi: bound,
-        }],
+        systems: target_system
+            .split(',')
+            .map(|name| IRVerifySystem {
+                instance: None,
+                name: name.to_owned(),
+                lo: 0,
+                hi: bound,
+            })
+            .collect(),
         stores: vec![],
         // Props verified through the bounded verify fallback still represent
         // top-level proof obligations, so keep theorem/lemma defaults.
@@ -3545,6 +3548,18 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
         target_system: &str,
         config: &VerifyConfig,
     ) -> VerificationResult {
+        if let Some(missing) = target_system
+            .split(',')
+            .find(|name| !self.ir.systems.iter().any(|system| system.name == *name))
+        {
+            return VerificationResult::Unprovable {
+                name: synthetic_prop_name(func),
+                hint: format!("unknown proposition target system `{missing}`"),
+                assumptions: Vec::new(),
+                span: func.span,
+                file: func.file.clone(),
+            };
+        }
         if config.bounded_only {
             return check_prop_bmc_fallback(
                 self.ir,

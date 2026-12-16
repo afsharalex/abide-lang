@@ -150,15 +150,19 @@ impl Declaration {
             }
             Self::Property(p, _) => {
                 if let Some(target) = &mut p.target {
-                    *target = ctx.canonical_name(target).to_owned();
+                    // The serialized target list contains identifiers, each
+                    // with its own lexical module or import alias.
+                    *target = target
+                        .split(',')
+                        .map(|name| ctx.canonical_name(name))
+                        .collect::<Vec<_>>()
+                        .join(",");
                 }
-                let empty = HashMap::new();
-                let bound = p
-                    .target
-                    .as_ref()
-                    .and_then(|target| ctx.system_state.get(target))
-                    .unwrap_or(&empty);
-                p.body = resolve_expr(ctx, bound, &p.body);
+                let bound = super::state_bindings_for_targets(
+                    ctx,
+                    p.target.iter().flat_map(|names| names.split(',')),
+                );
+                p.body = resolve_expr(ctx, &bound, &p.body);
                 super::validate::walk_expr(&p.body, &mut visit);
             }
         }

@@ -2601,12 +2601,21 @@ fn resolve_event_action(ctx: &Ctx, bound: &HashMap<String, Ty>, ea: &EEventActio
 /// Bare state names in a property belong to its selected systems. Lexical
 /// binders (stores, givens and quantifiers) are added afterwards and shadow them.
 fn property_state_bindings(ctx: &Ctx, instances: &[ELetBinding]) -> HashMap<String, Ty> {
+    state_bindings_for_targets(
+        ctx,
+        instances
+            .iter()
+            .map(|instance| ctx.canonical_name(&instance.system_type)),
+    )
+}
+
+fn state_bindings_for_targets<'a>(
+    ctx: &Ctx,
+    targets: impl Iterator<Item = &'a str>,
+) -> HashMap<String, Ty> {
     let mut bound = HashMap::new();
-    for instance in instances {
-        if let Some(fields) = ctx
-            .system_state
-            .get(ctx.canonical_name(&instance.system_type))
-        {
+    for target in targets {
+        if let Some(fields) = ctx.system_state.get(target) {
             for (name, ty) in fields {
                 bound
                     .entry(name.clone())
@@ -4733,6 +4742,40 @@ use Library::*;",
             matches!(names.as_slice(), [(name, Ty::Builtin(BuiltinTy::Int))] if name == "outcome"),
             "{names:?}"
         );
+    }
+
+    #[test]
+    fn multi_target_property_resolves_each_import_and_its_fields() {
+        let mut env = Env::new();
+        for source in [
+            "module Library; system Counter { value: int = 0; } system Gate { enabled: bool = true; }",
+            "module User; use Library::Counter as C; use Library::Gate as G;
+             prop holds for C, G = always (enabled implies value >= 0);",
+        ] {
+            env.module_name = None;
+            let mut parser = Parser::new(lex::lex(source).unwrap());
+            collect::collect_into(&mut env, &parser.parse_program().unwrap());
+        }
+        env.build_working_namespace();
+        resolve(&mut env);
+        assert!(env.errors.is_empty(), "{:?}", env.errors);
+        let property = &env.props["holds"];
+        assert_eq!(
+            property.target.as_deref(),
+            Some("Library::Counter,Library::Gate")
+        );
+        let mut names = Vec::new();
+        validate::walk_expr(&property.body, &mut |expr| {
+            if let EExpr::Var(ty, name, _) = expr {
+                names.push((name.clone(), ty.clone()));
+            }
+        });
+        assert!(names
+            .iter()
+            .any(|(name, ty)| name == "value" && matches!(ty, Ty::Builtin(BuiltinTy::Int))));
+        assert!(names
+            .iter()
+            .any(|(name, ty)| name == "enabled" && matches!(ty, Ty::Builtin(BuiltinTy::Bool))));
     }
 
     #[test]

@@ -76,3 +76,38 @@ fn symbolic_ledger_uses_defaults_only_at_the_base() {
         }
     }
 }
+#[test]
+fn multi_target_propositions_keep_the_system_with_the_violation() {
+    let source = r"
+entity Cell { n: int = 0; action corrupt() = { n' = 1; } }
+system A { command noop() = {} }
+system B(items: Store<Cell>) {
+  command add() = { create Cell {} }
+  command update(c: Cell) = { c.corrupt(); }
+}
+prop untouched for A, B = always all c: Cell | c.n == 0;";
+    for solver in ["z3", "cvc5"] {
+        for targets in ["B", "A, B", "B, A"] {
+            let model = source.replace("A, B", targets);
+            let report = verify(&model, solver, "--bounded-only");
+            let row = result(&report, "prop_untouched");
+            assert_eq!(row["kind"], "counterexample", "{targets} {row}");
+            assert_eq!(row["replay"]["property_violated"], true, "{row}");
+            let safe = verify(&model.replace("n' = 1", "n' = 0"), solver, "--bounded-only");
+            assert_eq!(result(&safe, "prop_untouched")["kind"], "checked", "{safe}");
+        }
+    }
+}
+
+#[test]
+fn multi_target_propositions_reject_unknown_systems() {
+    let source = "system Live { command ping() = {} } prop ok for Live, Missing = always true;";
+    for solver in ["z3", "cvc5"] {
+        for mode in ["--bounded-only", "--unbounded-only"] {
+            let report = verify(source, solver, mode);
+            let row = result(&report, "prop_ok");
+            assert_eq!(row["kind"], "unprovable", "{row}");
+            assert!(row["hint"].as_str().unwrap().contains("Missing"), "{row}");
+        }
+    }
+}
