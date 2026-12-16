@@ -20,10 +20,11 @@
 | [Syntax at a Glance](syntax-at-a-glance.md) | One-page cheat sheet with compact examples |
 | [Core Concepts](core-concepts.md) | The modeling ladder and how the main constructs fit together |
 | [Keyword Reference](keywords.md) | Current reserved words, legal contexts, and context-sensitive meanings |
+| [Keywords and Operators by Context](operators-by-context.md) | Abide declarations, keywords and symbols by role, including proc dependencies, scene operators and nondeterministic outcomes |
 | [Examples](examples.md) | Curated examples with commentary |
 | [CLI Reference](cli.md) | Current command surface, flags, reporting modes, and file conventions |
 | [REPL](repl.md) | Interactive specification authoring, verification, simulation, and artifact exploration |
-| [QA Language](qa-language.md) | Structural query language plus verification/simulation artifact scripting |
+| [QA Language](qa-language.md) | QA statements, query vocabulary, punctuation, block predicates and verification artifacts |
 | [Editor Integration](editor-integration.md) | LSP verification policy, freshness guarantees, and editor status codes |
 | [Roadmap](roadmap.md) | What works now, what's next, what's deferred |
 | [Tested Capabilities](capabilities.md) | Execution and proof support by context, executable evidence, and limits |

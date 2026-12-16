@@ -15,8 +15,8 @@ enum happens to declare a variant spelled `done`.
 | `match.ab` | Outcome match; comma-separated successors both become eligible |
 | `reusable.ab` | Top-level proc instantiated with program `use` |
 | `nested-use.ab` | Static proc composition, `as` alias, `checks::node` references |
-| `system-owned.ab` | System-local proc using `self`, proc-start `requires` |
-| `scene-operators.ab` | Scene `->`, `&`, `||`, `|`, `^|`, optional occurrences |
+| `system-owned.ab` | System-local proc using `self`, proc-start `when` |
+| `scene-operators.ab` | Scene `->`, `&`, `\|\|`, `\|`, `^\|`, optional occurrences |
 
 The program-root examples declare one package and a workflow instance pool
 `[0..1]`, with a depth of six transitions. Both Z3 and CVC5 check ordering safety

@@ -1,6 +1,6 @@
 # The QA Language
 
-QA (Query Abide) is a small, purpose-built language for querying specifications structurally. It answers questions about your spec without running the solver — what states are reachable, where are the cycles, what transitions exist, what events touch a field.
+QA scripts inspect declarations and extracted state graphs, run verification or simulation, and inspect the resulting evidence. Ordinary statements occupy one line. A multi-line `abide { ... }` block embeds Abide source. Its contents use the [Abide language reference](operators-by-context.md).
 
 QA runs in two contexts:
 - **Interactive** — via `/qa` mode in the [REPL](repl.md)
@@ -16,6 +16,8 @@ QA runs in two contexts:
 | `load "path"` | Load specs from file or directory | N/A (scripts only) |
 | `verify` | Run verification on the current in-memory spec and store evidence-bearing results as artifacts | Verification results + stored artifacts |
 | `simulate [options]` | Run one seeded forward simulation and store the run as an artifact | Simulation summary + stored artifact |
+| `explore [options]` | Enumerate the supported operational state space, optionally up to a transition depth | State-space artifact |
+| `abide { ... }` | Embed Abide source in the current session | Updated in-memory model |
 | `artifacts` | List stored artifacts from earlier `verify`, `simulate`, or `explore` statements | Artifact summaries |
 | `show artifact <selector>` | Show artifact metadata and evidence summary | Artifact details |
 | `draw artifact <selector>` | Draw a timeline view when the artifact is temporal | Timeline |
@@ -25,18 +27,49 @@ QA runs in two contexts:
 
 ## Query Vocabulary
 
+The following forms can follow `ask`, `explain` or `assert`. An assertion needs a Boolean answer. The separate `ask { ... }` table form is described under [Block-form queries](#block-form-queries).
+
+| Form | What the answer describes |
+| --- | --- |
+| `entities`, `systems`, `types`, `interfaces` | Lists of declarations in the loaded model. |
+| `reachable E.f -> @B`, `path E.f @A -> @B` | Reachability from the initial state, or a graph path between the supplied endpoints. |
+| `initial E.f`, `terminal E.f`, `cycles E.f` | Initial value, sinks, or cycles in the extracted field graph. |
+| `transitions from E.f == @A`, `updates on E.f @A -> @B`, `events on E.f` | Outgoing edges from A, updates responsible for the specified edge, or events affecting the field. |
+| `fsms on E`, `transitions of E::f`, `terminal states of E::f` | Declared FSMs, their declared edges, or their declared terminal states. |
+| `invariants on Owner`, `contracts on E.action`, `match-coverage E.f` | Declared invariants, operation contract information, or match coverage for the field. Listing a contract supplies no proof of it. |
+| `cross-calls from S`, `deadlock S` | Cross-system calls, or whether a field graph of the system or a participating entity has a reachable sink. A sink in one field can coexist with enabled commands elsewhere. |
+| `always [options] [on Owner] expr`, `eventually [options] [on Owner.f] expr` | Temporal property over the selected target. Both operators accept an owner or a field target. Inspect the result mode and bounds to see what was checked. |
+| `not query`, `initial E.f == { @A }`, `terminal E.f == {}`, `terminal states of E::f == { @B }` | Negate a Boolean answer, or compare one of the three state-set queries with an exact set. |
+
+**Why `from` and `of` matter.** Suppose the FSM permits `Ready -> Done` and `Ready -> Hidden`, and the only action updates `Ready` to `Done`. Then `ask transitions of Job::phase` lists **two** allowed edges. `ask transitions from Job.phase == @Ready` lists **one** extracted action edge. Both answers are useful when checking whether a documented lifecycle has an implementation.
+
+### QA words and punctuation by context
+
+| Spelling | Meaning |
+| --- | --- |
+| `on`, `from`, `of`, `states`, `.`, `::` | Identify a query target or its source. Write `E.f` for a field graph, `E.action` for a contract, and `E::f` after `transitions of` or `terminal states of` for the FSM declaration. |
+| `@`, `->`, `==`, `{}`, `,` | State name, directed edge, or equality. In `transitions from E.f == @A`, equality selects the edge source. After a state-set query it compares the entire result. Commas separate set elements. |
+| `ask { ... }`, `for`, `where`, `not`, `select` | Bind columns from the extracted graph, filter rows, exclude matches and project columns. `not` inside a block applies to its following predicate. |
+| `state`, `initial`, `terminal`, `transition`, `(...)`, `from:`, `to:` | The four block predicates take arguments. A transition can be restricted by either endpoint. The statement `state artifact ...` instead reads a stored trace state. |
+| `artifact`, `:`, `json` | Identify an artifact for inspection or export. A selector can be a session ID, a name, or `kind:name`. `export artifact selector json` emits the artifact itself. |
+| `--steps`, `--seed`, `--depth`, `--system` | `simulate` accepts a step limit and random seed. `explore` accepts a depth. Both accept a system selector. |
+| `--slots`, `--scope E=N`, `=` | Default finite slot count and per-entity overrides for `simulate`, `explore`, and semantic temporal queries. The equals sign binds an entity name to a count. |
+| `"path"`, `//`, newline | Quote a load path. A double slash outside a quoted string starts a comment. A newline ends an ordinary script statement, including a block-form `ask`. |
+
+The `--format json` option belongs to the CLI invocation. Slash commands such as `/qa` belong to the [interactive REPL](repl.md).
+
 ### State Machine Queries
 
 ```
 ask terminal Order.status                    // sink states (no outgoing transitions)
-ask initial Order.status                     // source states (default values)
+ask initial Order.status                     // initial value recorded for the field
 ask reachable Order.status -> @Shipped       // can @Shipped be reached?
 ask path Order.status @Pending -> @Shipped   // transition path between states
 ask cycles Order.status                      // circular transitions
 ask transitions from Order.status == @Paid   // outgoing transitions from @Paid
 ```
 
-These queries operate on the entity's state graph — the graph of possible transitions derived from actions and their guards.
+These queries read the extracted graph of a finite lifecycle field on an entity or system. An edge summarizes a possible field update. Other state and guards may constrain whether a full execution can take that edge.
 
 ### Block queries
 
@@ -84,6 +117,14 @@ assert eventually --slots 3 on Order (status == @Shipped)
 `--slots` sets the default finite store scope. `--scope Entity=N` overrides one entity type. Scope overrides must name an entity used by the query; unknown or unused overrides fail instead of being ignored. Results that use semantic verification include the effective bound in their mode, such as `semantic:proved[slots=3]` or `semantic:counterexample[scopes=Order=2,Payment=4]`.
 
 A field graph can check each owner's lifecycle, for example `assert always on Worker.status (all w: Worker | w.status == @Ready)`. Counting owners, selecting from a collection, or combining population claims inside a Boolean expression requires the semantic verifier. Its result reports the store scope. For example, with exactly two workers, `one w: Worker | true` is false. An unsupported collection expression produces a diagnostic.
+
+The temporal body uses Abide expression syntax. The field-graph evaluator supports Boolean connectives and nested `always` and `eventually` over the selected field. It cannot establish how many entities satisfy a property. For example, this assertion previously passed incorrectly in `graph:field-projection` mode:
+
+```qa
+assert always on Job.phase (one j: Job in Set() | true)
+```
+
+Exactly one member cannot exist in an empty set. The old field projection dropped the binder's source and evaluated its body on the selected field. The current checker sends this claim to semantic verification. For a local Job declaration it returns a counterexample. Inspect the effective scope and any unsupported-query diagnostic. [Temporal evaluator](../crates/abide-qa/src/qa/exec.rs)
 
 ### Diagnostic Queries (`explain`)
 
@@ -212,46 +253,9 @@ second JSON line describing the stored artifact:
 {"verb":"artifact","status":"stored","id":1,"name":"qa_temporal_always_on_commerce_true","kind":"deadlock","selector":"deadlock:qa_temporal_always_on_commerce_true"}
 ```
 
-## Hypothetical Scenarios
+## Embedded Abide
 
-QA scripts can test "what if" scenarios using inline `abide { }` blocks that extend existing entities with new actions. The block must declare its module so the extension merges correctly:
-
-```
-// tests/refund.qa
-load "src/commerce/"
-
-abide {
-  module Commerce;
-
-  entity Order {
-    action refund() when status == @Confirmed = {
-      status' = @Refunded;
-    }
-  }
-}
-
-assert reachable Order.status -> @Refunded
-explain path Order.status @Pending -> @Refunded
-```
-
-The `abide { }` block adds the `refund` action to the existing `Order` entity in-memory. The original spec files are not modified. This lets you explore design alternatives without changing production specs.
-
-**Key rules:**
-- `abide { }` blocks must include a `module` declaration matching the loaded specs
-- Actions and fields are merged into existing entities (new actions added, existing ones preserved)
-- `load` stays pure — it loads Abide files normally; duplicate entities across files are errors
-- The `FlowModel` is rebuilt after each `abide { }` block
-
-## Name Disambiguation
-
-QA commands (`ask reachable ...`) and user function calls (`ask(x)`) are syntactically disjoint. The parser distinguishes by the second token — a QA subcommand keyword vs a parenthesis:
-
-```
-ask reachable Order.status -> @Shipped    // QA command (ask + reachable)
-ask(42)                                    // user function call (ask + parenthesis)
-```
-
-If a user-defined name shadows a QA subcommand keyword, the module qualifier resolves the ambiguity: `Commerce::reachable(x)`.
+An `abide { ... }` statement extends the in-memory model. An extension to a loaded entity uses its module. QA rebuilds the model and invalidates earlier artifacts when the specification changes. Keep the closing brace on its own line for a multi-line block. [Runnable example](../examples/lsp-commerce/qa/hypotheticals.qa)
 
 ## Execution Model
 
@@ -267,14 +271,12 @@ Structural QA queries execute against a FlowModel — a precomputed graph of sta
 
 ## Block-Form Queries
 
-For power users, advanced relational queries:
+A block-form `ask` is a single QA statement. Write it on one line in a script.
 
-```
-ask {
-  for e, f, s where state(e, f, s)
-  not transition(e, f, from: s)
-  select e, f, s
-}
+```qa
+ask { for e, f, s where state(e, f, s) not transition(e, f, from: s) select e, f, s }
 ```
 
-Available predicates: `state`, `transition`, `initial`, `terminal`. This is a small relational query language over the FlowModel.
+The current evaluator starts with extracted (entity, field, state) rows. `for` names the columns positionally, `where` keeps rows matching a predicate, `not` excludes matching rows, and `select` projects output columns. `state(e,f,s)`, `initial(e,f,s)` and `terminal(e,f,s)` test the named state. `transition(e,f, from: s1, to: s2)` tests an edge; either named endpoint can be omitted. An empty result is a table with zero rows. [Evaluator](../crates/abide-qa/src/qa/exec.rs)
+
+An unknown block predicate previously evaluated to false without a diagnostic. On a three-state field, `where statte(e, f, s)` therefore returned zero rows and `not statte(e, f, s)` returned all three. Both had status `ok`. Both now report the unknown name and fail the script.

@@ -224,10 +224,11 @@ signatures, are not currently supported.
 checker schedules admission and subsequent steps separately. Interface and extern declarations have no
 bodies. A command body's optional return must be final.
 
-`EventItem` dispatches `choose`, `for`, `create`, call-result `let`, and event
-`match` to dedicated productions in `system.rs`; other accepted items use `Expr`.
-It explicitly rejects `given`, `then` and `assert` at the start of an item. A
-call-result `let` in this context is not the general pure-function `let` grammar.
+`EventItem` dispatches `choose`, `for`, `create`, `let`, and event `match` to
+dedicated productions in `system.rs`. A statement `let` can bind a local value;
+an unannotated binding of a qualified command call takes the call-result route.
+The parser rejects `given` and `then` here. A direct `assert` item is accepted
+in a process body and rejected in an atomic command body.
 Simple event expressions and call-result bindings require `;`; complete
 `choose`, `for`, `create` and event `match` blocks do not. Creation fields use
 `name = value;`. These nested productions remain delegated. Likewise, extern
@@ -336,8 +337,8 @@ Higher powers bind tighter. Parentheses restart a full expression.
 
 | Tokens | Left / right power | Parsing |
 | --- | --- | --- |
-| `|`, `^|`, `|>` | 1 / 2 | Left associative |
-| `||` | 3 / 4 | Left associative |
+| `\|`, `^\|`, `\|>` | 1 / 2 | Left associative |
+| `\|\|` | 3 / 4 | Left associative |
 | `&` | 5 / 6 | Left associative |
 | `->` | 7 / 7 | Right associative; temporal sequence, not implication |
 | `implies` | 9 / 9 | Right associative |
