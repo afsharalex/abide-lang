@@ -3,7 +3,14 @@ use serde_json::Value;
 use std::process::Command;
 
 fn verify(source: &str, solver: &str, mode: &str) -> Value {
+    verify_import(source, "", solver, mode)
+}
+
+fn verify_import(source: &str, library: &str, solver: &str, mode: &str) -> Value {
     let dir = tempfile::tempdir().unwrap();
+    if !library.is_empty() {
+        std::fs::write(dir.path().join("domain.ab"), library).unwrap();
+    }
     let path = dir.path().join("model.ab");
     std::fs::write(&path, source).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_abide"))
@@ -191,5 +198,119 @@ verify negative [depth: 1] {
         let proof = result(&valid, "must_fail");
         assert_eq!(proof["kind"], "proved", "{valid}");
         assert_eq!(proof["method"], "1-induction (finite entity scope: Cell=1)");
+    }
+}
+
+#[test]
+fn imported_guard_controls_theorem_transitions_in_its_defining_module() {
+    let library = r"
+module Limits;
+pred positive(n: int) = n > 0;
+system Idle { command skip() = {} }
+system Count { n: int = 0; command step(x: int) when positive(x) = { n' = n + x; } }
+";
+    let source = r#"
+module Check;
+include "domain.ab";
+use Limits::Idle as Left;
+use Limits::Count as Right;
+pred positive(n: int) = n < 0;
+prop safe for Left, Right = always n >= 0;
+theorem also_safe for Right { show always n >= 0; }
+verify actual [depth: 1] { assume { let c = Right {}; } assert always n >= 0; }
+"#;
+    for solver in ["z3", "cvc5"] {
+        let report = verify_import(source, library, solver, "--unbounded-only");
+        for name in ["also_safe", "prop_safe", "actual"] {
+            let row = result(&report, name);
+            assert_eq!(row["kind"], "proved", "{solver}: {row}");
+            assert_eq!(row["method"], "1-induction", "{row}");
+        }
+        let bad = library.replace("n > 0", "n != 0");
+        let report = verify_import(source, &bad, solver, "--unbounded-only");
+        let row = result(&report, "also_safe");
+        assert_eq!(row["kind"], "unprovable", "{row}");
+        assert!(
+            row["hint"].as_str().unwrap().contains("inductive step"),
+            "{row}"
+        );
+        let report = verify_import(source, &bad, solver, "--bounded-only");
+        for name in ["prop_safe", "actual"] {
+            let hit = result(&report, name);
+            assert_eq!(hit["kind"], "counterexample", "{report}");
+            assert_eq!(hit["replay"]["property_violated"], true, "{hit}");
+        }
+    }
+}
+
+#[test]
+fn scheduler_imported_guards_preserve_credit_at_declared_scope() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/task-scheduler/ambitions/unbounded.ab");
+    for solver in ["z3", "cvc5"] {
+        let dir = tempfile::tempdir().unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_abide"))
+            .arg("verify")
+            .arg(&path)
+            .args([
+                "--target",
+                "theorem:credit_conservation",
+                "--unbounded-only",
+                "--solver",
+                solver,
+                "--timeout",
+                "15",
+                "--report",
+                "json",
+            ])
+            .arg(dir.path())
+            .output()
+            .unwrap();
+        let report: Value = serde_json::from_slice(
+            &std::fs::read(dir.path().join("unbounded.report.json"))
+                .unwrap_or_else(|error| panic!("{error}: {output:?}")),
+        )
+        .unwrap();
+        assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+        assert!(output.status.success(), "{solver}: {report}");
+        let theorem = result(&report, "credit_conservation");
+        assert_eq!(theorem["kind"], "proved", "{solver}: {theorem}");
+        assert_eq!(
+            theorem["method"],
+            "1-induction (finite entity scope: SchedulerDomain::Job=1, SchedulerDomain::Worker=1)"
+        );
+    }
+}
+
+#[test]
+fn theorem_and_prop_check_partial_arithmetic_in_imported_guards() {
+    let library = r"
+module Limits;
+pred positive(x: int) = 1 / x > 0;
+system Count { n: int = 0; command step(x: int) when positive(x) = { n' = n + 1; } }";
+    let source = r#"
+module Check;
+include "domain.ab";
+use Limits::Count;
+prop safe for Count = always n >= 0;
+theorem also_safe for Count { show always n >= 0; }
+verify actual [depth: 1] { assume { let c = Count {}; } assert always n >= 0; }
+"#;
+    for solver in ["z3", "cvc5"] {
+        let report = verify_import(source, library, solver, "--unbounded-only");
+        let guarded = library.replace("1 / x", "x != 0 and 1 / x");
+        let good = verify_import(source, &guarded, solver, "--unbounded-only");
+        for name in ["also_safe", "prop_safe", "actual"] {
+            let row = result(&report, name);
+            assert_eq!(row["kind"], "unprovable", "{row}");
+            assert!(
+                row["hint"]
+                    .as_str()
+                    .unwrap()
+                    .contains("division/modulo by zero"),
+                "{row}"
+            );
+            assert_eq!(result(&good, name)["kind"], "proved", "{good}");
+        }
     }
 }

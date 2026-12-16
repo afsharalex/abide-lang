@@ -208,10 +208,13 @@ These are deliberately visible, rather than silently replaced by assumptions:
 - **Numbers:** dedicated rational/complex types, bitvectors, arbitrary-width
   machine integers, f32/f16/f8, and endian-aware serialization are not supplied
   by this example. A float is not just a real with a range refinement.
-- **Unbounded system proof:** `ambitions/unbounded.ab` records the stronger
-  credit theorem. The current route rejects the imported `runnable` predicate
-  in an event guard. The bounded proof obligation remains fully checked; an
-  `UNPROVABLE` theorem is not counted as a proof.
+- **Unbounded system proof.** Run
+  `abide verify ambitions/unbounded.ab --unbounded-only --target theorem:credit_conservation`
+  from this example directory. Z3 and CVC5 prove credit conservation by
+  induction over any number of transitions with one shared job and one
+  worker. The proof includes the imported `runnable` guard. The separate
+  proposition in the same file uses a larger inferred pool and can exceed
+  a 15-second deadline. Neither result generalizes to arbitrary populations.
 - **Automatic policy proposition:** `ambitions/policy-proposition.ab` retains
   the larger implicit proof context. Z3 timed out at the default budget and
   also hit the worker deadline on a longer attempt. Its requirement is still

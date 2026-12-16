@@ -566,15 +566,23 @@ pub(super) fn check_system(
     }
     // Include prefixes that cannot be extended to the requested maximum.
     for bound in 0..system.bound() {
-        take();
-        let encoding = TransitionSmtEncoding::for_prefix_probe(system.clone(), bound)
-            .map_err(|error| format!("call precondition encoding failed: {error}"))?;
-        take();
-        let obligations = prefix_obligations(system, encoding.pool(), bound)?;
-        let solver = super::bmc_solver(config, &encoding);
-        violation(&solver, &obligations)?;
+        check_prefix(system, config, bound)?;
     }
     Ok(Scope::Bounded)
+}
+
+pub(super) fn check_prefix(
+    system: &TransitionSystemSpec<'_>,
+    config: &VerifyConfig,
+    bound: usize,
+) -> Result<(), String> {
+    take();
+    let encoding = TransitionSmtEncoding::for_prefix_probe(system.clone(), bound)
+        .map_err(|error| format!("call precondition encoding failed: {error}"))?;
+    take();
+    let obligations = prefix_obligations(system, encoding.pool(), bound)?;
+    let solver = super::bmc_solver(config, &encoding);
+    violation(&solver, &obligations)
 }
 
 fn prefix_obligations(

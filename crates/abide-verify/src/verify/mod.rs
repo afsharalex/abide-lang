@@ -4929,7 +4929,7 @@ fn try_induction_on_verify(
         return None;
     }
 
-    if !induction_inputs_supported(safety) {
+    if !induction_inputs_supported(safety, defs) {
         return None;
     }
 
@@ -4950,7 +4950,10 @@ fn try_induction_on_verify(
     )
 }
 
-fn induction_inputs_supported(safety: &transition::TransitionSafetySpec<'_>) -> bool {
+fn induction_inputs_supported(
+    safety: &transition::TransitionSafetySpec<'_>,
+    defs: &defenv::DefEnv,
+) -> bool {
     let system = safety.system();
     for expr in safety.step_properties() {
         if find_unsupported_scene_expr(expr).is_some() {
@@ -4959,13 +4962,13 @@ fn induction_inputs_supported(safety: &transition::TransitionSafetySpec<'_>) -> 
     }
     for entity in system.relevant_entities() {
         for trans in &entity.transitions {
-            if find_unsupported_scene_expr(&trans.guard).is_some() {
+            if find_unsupported_transition_expr(&trans.guard, defs).is_some() {
                 return false;
             }
             if trans
                 .updates
                 .iter()
-                .any(|update| find_unsupported_scene_expr(&update.value).is_some())
+                .any(|update| find_unsupported_transition_expr(&update.value, defs).is_some())
             {
                 return false;
             }
@@ -4973,8 +4976,8 @@ fn induction_inputs_supported(safety: &transition::TransitionSafetySpec<'_>) -> 
     }
     system.relevant_systems().iter().all(|system| {
         system.actions.iter().all(|event| {
-            find_unsupported_scene_expr(&event.guard).is_none()
-                && find_unsupported_in_actions(&event.body).is_none()
+            find_unsupported_transition_expr(&event.guard, defs).is_none()
+                && find_unsupported_in_actions_with_defs(&event.body, defs).is_none()
         })
     })
 }

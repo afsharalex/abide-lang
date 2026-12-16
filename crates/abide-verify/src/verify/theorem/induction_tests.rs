@@ -166,3 +166,56 @@ fn theorem_uses_shared_declared_slots_with_their_lower_bound() {
     assert_eq!(spec.store_ranges()["cells"].min_active, 1);
     assert_eq!(theorem_store_decls(&ir, theorem, &defs).len(), 1);
 }
+
+#[test]
+fn transition_support_uses_known_predicates_but_refuses_missing_ones() {
+    let ir = super::super::tests::lower_source_file(
+        "guard.ab",
+        r"
+        pred positive(n: int) = n > 0;
+        system Count { n: int = 0; command step(x: int) when positive(x) = { n' = n + x; } }
+        theorem safe for Count { show always n >= 0; }
+        verify checked_count { assume { let c = Count {}; } assert always n >= 0; }
+    ",
+    );
+    let vctx = VerifyContext::from_ir(&ir);
+    let theorem = &ir.theorems[0];
+    let shows = theorem_show_exprs(theorem);
+    let check = |defs: &defenv::DefEnv| {
+        validate_theorem_supported_forms(theorem, &shows, defs, &ir.entities, &ir.systems)
+    };
+    let mut missing = ir.clone();
+    missing.functions.clear();
+    assert!(
+        matches!(check(&defenv::DefEnv::from_ir(&missing)), Some(VerificationResult::Unprovable{hint,..}) if hint.contains("unresolved function call"))
+    );
+    assert!(check(&vctx.defs).is_none());
+    let config = VerifyConfig::default();
+    assert!(matches!(
+        super::super::try_induction_on_verify(&ir, &vctx, &vctx.defs, &ir.verifies[0], &config),
+        Some(VerificationResult::Proved { .. })
+    ));
+}
+
+#[test]
+fn theorem_must_discharge_helper_definedness_before_using_a_guard() {
+    let ir = super::super::tests::lower_source_file(
+        "guard.ab",
+        r"
+        pred positive(x: int) = 1 % x == 0;
+        system Count { n: int = 0; command step(x: int) when positive(x) = { n' = n + 1; } }
+        theorem safe for Count { show always n >= 0; }
+    ",
+    );
+    let vctx = VerifyContext::from_ir(&ir);
+    let config = VerifyConfig {
+        no_ic3: true,
+        unbounded_only: true,
+        ..VerifyConfig::default()
+    };
+    let result = check_theorem_block(&ir, &vctx, &vctx.defs, &ir.theorems[0], &config, None);
+    assert!(
+        matches!(&result, VerificationResult::Unprovable { hint, .. } if hint.contains("division/modulo by zero")),
+        "{result:?}"
+    );
+}

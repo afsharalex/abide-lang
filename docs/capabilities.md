@@ -296,6 +296,22 @@ transitions, so a fixed-size buffer need not repeat its size in each
 result only. An out-of-range index is a failed obligation and cannot
 disable the action. Nested update expressions may still need a local bound.
 
+[System induction tests](../crates/abide/tests/system_induction.rs) exercise
+Z3 and CVC5 with symbolic integer command parameters. A system with fields
+can be a proof target without an entity store. Defaults constrain the base
+case. The step must preserve the claim from an arbitrary state satisfying
+the induction hypotheses. A failed step alone does not establish reachability.
+Propositions over multiple systems check each selected system, including
+when a proof attempt falls back to bounded verification.
+
+The [scheduler credit theorem](../examples/task-scheduler/ambitions/unbounded.ab)
+uses a single shared job and one worker. Its proof covers unbounded time
+at the reported finite scope. Explicit theorem stores support one store per
+entity type, with the declared lower bound active initially. Use `verify`
+for named activations, additional initial predicates or distinct stores of
+the same type. A proposition without explicit wiring has its own inferred
+scope, which may differ from a theorem in the same file.
+
 The [register-machine theorem](../crates/abide/tests/fixtures/collection-state/induction.ab)
 uses induction over any number of steps with two CPU slots. For simple
 integer-indexed reads, Z3 can expand an explicitly guarded interval of up

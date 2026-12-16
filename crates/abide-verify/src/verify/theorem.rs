@@ -33,9 +33,10 @@ use super::{
 };
 use super::{
     clamp_timeout_to_deadline, div_by_zero_well_definedness, elapsed_ms, encode_property_at_step,
-    expand_through_defs, expr_span, find_unsupported_in_actions, find_unsupported_scene_expr,
-    strip_assert_assume, try_liveness_reduction, verification_timeout_hint, DivWellDefinedness,
-    VerificationResult, VerifyConfig, WitnessSemantics,
+    expand_through_defs, expr_span, find_unsupported_in_actions_with_defs,
+    find_unsupported_scene_expr, find_unsupported_transition_expr, strip_assert_assume,
+    try_liveness_reduction, verification_timeout_hint, DivWellDefinedness, VerificationResult,
+    VerifyConfig, WitnessSemantics,
 };
 
 fn encode_pure_property_expr(
@@ -346,17 +347,12 @@ pub(super) fn check_theorem_block(
     // Well-definedness: a `show` that evaluates an integer `/` or `%` with a
     // reachable zero divisor must not be PROVED on the solver's total div/mod.
     // Checked before any proof technique so it cannot be proved around.
-    let operation_contracts = super::call_domains::operation_collection_domains(ir)
-        || super::call_domains::operation_contracts_present(ir)
-        || super::operation_postconditions_present(ir);
-    if operation_contracts
-        || ir
-            .functions
-            .iter()
-            .any(|function| !function.requires.is_empty())
-    {
-        let safety = super::transition::TransitionSafetySpec::for_theorem(ir, vctx, theorem, defs);
-        if safety.is_none() && operation_contracts {
+    // Match verify's prefix gate. A guard may reach a partial operation
+    // inside a predicate even when the guard itself has no arithmetic.
+    if super::call_domains::needs_prefix_check(ir) {
+        let Some(safety) =
+            super::transition::TransitionSafetySpec::for_theorem(ir, vctx, theorem, defs)
+        else {
             return VerificationResult::Unprovable {
                 assumptions: Vec::new(),
                 name: theorem.name.clone(),
@@ -365,22 +361,29 @@ pub(super) fn check_theorem_block(
                 span: theorem.span,
                 file: theorem.file.clone(),
             };
-        }
-        if let Some(safety) = safety {
-            let hint = match super::call_domains::check_system(safety.system(), config) {
-                Ok(super::call_domains::Scope::Unbounded) => None,
-                Ok(super::call_domains::Scope::Bounded) => Some("call preconditions were established only within the bounded scope; theorem requires an unbounded call-domain proof".to_owned()),
-                Err(hint) => Some(hint),
-            };
-            if let Some(hint) = hint {
-                return VerificationResult::Unprovable {
-                    assumptions: Vec::new(),
-                    name: theorem.name.clone(),
-                    hint,
-                    span: theorem.span,
-                    file: theorem.file.clone(),
-                };
+        };
+        let hint = match super::call_domains::check_system(safety.system(), config) {
+            Ok(super::call_domains::Scope::Unbounded) => None,
+            Ok(super::call_domains::Scope::Bounded) => {
+                // Theorems have no finite trace bound. Check the initial
+                // attempt for a specific diagnostic, never for a proof.
+                let mut reason = "theorem requires an unbounded call-domain proof".to_owned();
+                if let Err(detail) = super::call_domains::check_prefix(safety.system(), config, 0) {
+                    reason.push_str(": ");
+                    reason.push_str(&detail);
+                }
+                Some(reason)
             }
+            Err(hint) => Some(hint),
+        };
+        if let Some(hint) = hint {
+            return VerificationResult::Unprovable {
+                assumptions: Vec::new(),
+                name: theorem.name.clone(),
+                hint,
+                span: theorem.span,
+                file: theorem.file.clone(),
+            };
         }
     }
     if let Some(result) = theorem_reachable_div_by_zero(ir, vctx, defs, theorem, config) {
@@ -829,7 +832,7 @@ fn handle_theorem_liveness(
         .asserts
         .iter()
         .any(|expr| defs.needs_strict_evaluation(expr))
-        || super::call_domains::operation_collection_domains(ir)
+        || super::call_domains::needs_prefix_check(ir)
     {
         if let Err(hint) =
             super::record_verify_assert_precondition_obligations(ir, vctx, defs, &virtual_verify)
@@ -911,17 +914,18 @@ fn validate_theorem_supported_forms(
             });
         }
     }
-    validate_theorem_transition_forms(theorem, relevant_entities, relevant_systems)
+    validate_theorem_transition_forms(theorem, defs, relevant_entities, relevant_systems)
 }
 
 fn validate_theorem_transition_forms(
     theorem: &IRTheorem,
+    defs: &defenv::DefEnv,
     relevant_entities: &[IREntity],
     relevant_systems: &[IRSystem],
 ) -> Option<VerificationResult> {
     for entity in relevant_entities {
         for trans in &entity.transitions {
-            if let Some(kind) = find_unsupported_scene_expr(&trans.guard) {
+            if let Some(kind) = find_unsupported_transition_expr(&trans.guard, defs) {
                 return Some(VerificationResult::Unprovable {
                     assumptions: Vec::new(),
                     name: theorem.name.clone(),
@@ -934,7 +938,7 @@ fn validate_theorem_transition_forms(
                 });
             }
             for upd in &trans.updates {
-                if let Some(kind) = find_unsupported_scene_expr(&upd.value) {
+                if let Some(kind) = find_unsupported_transition_expr(&upd.value, defs) {
                     return Some(VerificationResult::Unprovable {
                         assumptions: Vec::new(),
                         name: theorem.name.clone(),
@@ -951,7 +955,7 @@ fn validate_theorem_transition_forms(
     }
     for sys in relevant_systems {
         for event in &sys.actions {
-            if let Some(kind) = find_unsupported_scene_expr(&event.guard) {
+            if let Some(kind) = find_unsupported_transition_expr(&event.guard, defs) {
                 return Some(VerificationResult::Unprovable {
                     assumptions: Vec::new(),
                     name: theorem.name.clone(),
@@ -963,7 +967,7 @@ fn validate_theorem_transition_forms(
                     file: None,
                 });
             }
-            if let Some(kind) = find_unsupported_in_actions(&event.body) {
+            if let Some(kind) = find_unsupported_in_actions_with_defs(&event.body, defs) {
                 return Some(VerificationResult::Unprovable {
                     assumptions: Vec::new(),
                     name: theorem.name.clone(),
