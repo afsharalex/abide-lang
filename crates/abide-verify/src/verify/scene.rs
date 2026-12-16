@@ -1133,11 +1133,25 @@ pub(super) fn process_scene_ir<'a>(
     Ok(std::borrow::Cow::Owned(scoped))
 }
 
+pub(super) fn scene_scope_names(
+    ir: &IRProgram,
+    scene: &IRScene,
+) -> (HashMap<String, usize>, Vec<String>) {
+    let mut scope = initial_scene_scope(scene);
+    let mut systems = scene_system_names(scene);
+    expand_scene_system_scope(
+        ir,
+        scene,
+        scene_event_bound(scene).0,
+        &mut scope,
+        &mut systems,
+    );
+    (scope, systems)
+}
+
 fn build_scene_scope(ir: &IRProgram, scene: &IRScene) -> SceneCheckResult<SceneScopePlan> {
     let (bound, some_budget) = scene_event_bound(scene);
-    let mut scope = initial_scene_scope(scene);
-    let mut system_names = scene_system_names(scene);
-    expand_scene_system_scope(ir, scene, bound, &mut scope, &mut system_names);
+    let (scope, system_names) = scene_scope_names(ir, scene);
     if scope.is_empty()
         && !ir
             .systems

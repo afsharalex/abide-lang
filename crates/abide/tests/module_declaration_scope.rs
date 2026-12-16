@@ -139,6 +139,152 @@ verify isolated [depth: 1] {
 }
 
 #[test]
+fn computed_constants_keep_exact_declaring_scope() {
+    let library = r"
+const limit = increment(base);
+const base = 4;
+fn increment(n: int): int requires n > 0 ensures result > 0 { n + 1 }";
+    for solver in ["z3", "cvc5"] {
+        for (claim, kind) in [(5, "fn_contract_proved"), (6, "fn_contract_failed")] {
+            let main = format!(
+                r"use Library::limit;
+fn increment(n: int): int = n + 2;
+fn check_scope(base: int): int ensures result == {claim} {{ limit }}"
+            );
+            let (report, ok) =
+                verify_with_options(library, &main, solver, &["--target", "fn:check_scope"]);
+            assert_result(&report, "check_scope", kind);
+            assert_result(&report, "Library::limit", "fn_contract_proved");
+            assert_eq!(ok, claim == 5, "{report}");
+        }
+    }
+}
+
+#[test]
+fn computed_constants_are_checked_even_unused_but_only_when_selected() {
+    for solver in ["z3", "cvc5"] {
+        let source = "const bad = 1 / 0; lemma independent { 1 == 1; }";
+        let (whole, ok) = verify("", source, solver);
+        assert!(!ok, "undefined constant silently accepted: {whole}");
+        assert_result(&whole, "fn_Application::bad", "unprovable");
+        assert!(whole["results"].to_string().contains("zero"), "{whole}");
+        let (focused, ok) =
+            verify_with_options("", source, solver, &["--target", "lemma:independent"]);
+        assert!(ok, "{focused}");
+        assert_result(&focused, "independent", "proved");
+        assert_eq!(focused["results"].as_array().unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn computed_constants_check_transitive_calls_and_block_dependents() {
+    let main = r"
+fn positive(n: int): int requires n > 0 { n + 1 }
+const bad = positive(0);
+const indirect = bad + 1;
+fn check_scope(): int ensures result == 2 { indirect }";
+    for solver in ["z3", "cvc5"] {
+        let (report, ok) = verify_with_options("", main, solver, &["--target", "fn:check_scope"]);
+        assert!(!ok, "{report}");
+        for name in [
+            "fn_Application::bad",
+            "fn_Application::indirect",
+            "fn_check_scope",
+        ] {
+            assert_result(&report, name, "unprovable");
+        }
+        assert!(
+            report["results"].to_string().contains("precondition"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn computed_constants_feed_state_checks_and_scenes() {
+    let source = r"
+const limit = 4 + 1;
+system Counter {
+  n: int = 0;
+  command set() = { n' = limit; }
+}
+verify bound [depth: 1] { assume { let c = Counter {}; stutter; } assert always c.n <= 5; }
+scene exact { given { let c = Counter {}; } when { c.set(); } then { assert c.n == 5; } }";
+    for solver in ["z3", "cvc5"] {
+        for (n, kind) in [(5, "scene_pass"), (6, "scene_fail")] {
+            let (report, ok) = verify("", &source.replace("n == 5", &format!("n == {n}")), solver);
+            assert_result(&report, "bound", "checked");
+            assert_result(&report, "exact", kind);
+            assert_eq!(ok, n == 5, "{report}");
+        }
+    }
+}
+
+#[test]
+fn computed_constants_refuse_cycles_choice_and_skipped_verification() {
+    for (source, expected) in [
+        (
+            "const a = read_b(); const b = a + 1; fn read_b(): int { b }",
+            "cyclic constant",
+        ),
+        ("const a = a + 1;", "cyclic constant"),
+        ("const a = choose i: int where i == 3;", "choose"),
+        (
+            "fn get(n: int): int { choose i: int where i == n } const a = get(3);",
+            "choose",
+        ),
+    ] {
+        let (report, ok) = verify("", &format!("{source} lemma independent {{ true; }}"), "z3");
+        assert!(!ok, "{report}");
+        assert_result(&report, "fn_Application::a", "unprovable");
+        assert!(report["results"].to_string().contains(expected), "{report}");
+    }
+    let (report, ok) = verify_with_options(
+        "",
+        "const a = 4 + 1; lemma check_limit { a == 5; }",
+        "z3",
+        &["--no-fn-verify"],
+    );
+    assert!(!ok, "{report}");
+    assert_result(&report, "check_limit", "unprovable");
+}
+
+#[test]
+fn computed_constants_check_partial_reads_and_exact_reals() {
+    for solver in ["z3", "cvc5"] {
+        let valid = "const ratio = 1.0 / 3.0; const value = Map(1, 9)[1]; lemma exact { ratio * 3.0 == 1.0 and value == 9; }";
+        let (report, ok) = verify("", valid, solver);
+        assert!(ok, "{report}");
+        assert_result(&report, "exact", "proved");
+        for (expr, reason) in [("Map(1, 9)[2]", "map key presence"), ("1 % 0", "zero")] {
+            let (report, ok) = verify("", &format!("const invalid = {expr};"), solver);
+            assert!(!ok, "{report}");
+            assert_result(&report, "fn_Application::invalid", "unprovable");
+            assert!(report["results"].to_string().contains(reason), "{report}");
+        }
+    }
+}
+
+#[test]
+fn computed_constants_focus_on_scene_inputs_without_unrelated_faults() {
+    let source = r"
+const bad = 1 / 0;
+const safe = 4 + 1;
+const wanted = 2 + 3;
+system Counter { serial: int = 1; command tick() = { serial' = safe; } }
+scene valid { given { let c = Counter {}; } when { c.tick(); } then { assert c.serial == wanted; } }";
+    for solver in ["z3", "cvc5"] {
+        let (report, ok) = verify_with_options("", source, solver, &["--target", "scene:valid"]);
+        assert!(ok, "{report}");
+        for name in ["Application::safe", "Application::wanted"] {
+            assert_result(&report, name, "fn_contract_proved");
+        }
+        assert_result(&report, "valid", "scene_pass");
+        assert_eq!(report["results"].as_array().unwrap().len(), 3);
+    }
+}
+
+#[test]
 fn imported_predicate_keeps_private_helper_scope() {
     for solver in ["z3", "cvc5"] {
         for (claim, expected) in [

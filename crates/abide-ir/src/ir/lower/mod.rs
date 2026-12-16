@@ -220,9 +220,32 @@ fn lower_with_mode(er: &E::ElabResult, mode: CompileMode) -> (IRProgram, LowerDi
         .iter()
         .map(|t| lower_theorem(t, &er.under_blocks, &systems, a, &ctx))
         .collect();
+    // Keep the declaration for execution and export. Give a nonliteral
+    // initializer a value definition in the ordinary proof dependency graph,
+    // with the same canonical name and no assumed result or postcondition.
+    let mut constants = Vec::new();
+    for declaration in &er.consts {
+        let constant = lower_const(declaration, &ctx);
+        if !matches!(constant.value, IRExpr::Lit { .. }) {
+            functions.push(IRFunction {
+                name: constant.name.clone(),
+                ty: constant.ty.clone(),
+                body: constant.value.clone(),
+                is_nullary_fn: false,
+                is_atomic_computation: false,
+                prop_target: None,
+                requires: vec![],
+                ensures: vec![],
+                decreases: None,
+                span: declaration.span,
+                file: None,
+            });
+        }
+        constants.push(constant);
+    }
     let mut program = IRProgram {
         types: er.types.iter().map(|t| lower_type(t, &ctx)).collect(),
-        constants: er.consts.iter().map(|c| lower_const(c, &ctx)).collect(),
+        constants,
         functions,
         entities,
         interfaces: er

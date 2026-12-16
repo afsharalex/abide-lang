@@ -982,15 +982,15 @@ fn collect_function_obligations(
     let mutual = super::recursive::mutual_members(ir);
     for func in &ir.functions {
         let peer = mutual.contains_key(&func.name);
+        let check_body = function_has_postcondition_obligation(func)
+            || ir.computed_constant_names().any(|n| n == func.name);
         if func.prop_target.is_some()
             || !required.contains(&func.name)
-            || !(peer
-                || function_has_postcondition_obligation(func)
-                || function_has_termination_obligation(func))
+            || !(peer || check_body || function_has_termination_obligation(func))
         {
             continue;
         }
-        if function_has_postcondition_obligation(func) {
+        if check_body {
             out.push(function_obligation(
                 func,
                 "postcondition",
@@ -1320,6 +1320,35 @@ fn ordinary(n: int): int decreases n { n }
             ..VerifyConfig::default()
         };
         assert!(collect_verification_obligations(&ir, &config).is_empty());
+    }
+
+    #[test]
+    fn computed_constants_focus_on_selected_scene_and_verify_inputs() {
+        let ir = crate::verify::tests::lower_source_file(
+            "selected.ab",
+            r"
+const bad = 1 / 0; const safe = 4 + 1; const wanted = 2 + 3;
+system Counter { serial: int = 1; command tick() = { serial' = safe; } }
+verify changed [depth: 1] { assume { let c = Counter {}; } assert always serial <= wanted; }
+scene valid { given { let c = Counter {}; } when { c.tick(); } then { assert c.serial == wanted; } }",
+        );
+        for selector in ["verify:changed", "scene:valid"] {
+            let config = VerifyConfig {
+                target: Some(selector.parse().unwrap()),
+                ..VerifyConfig::default()
+            };
+            let mut names: Vec<_> = collect_verification_obligations(&ir, &config)
+                .into_iter()
+                .filter(|o| o.id.as_str().starts_with("fn:"))
+                .map(|o| o.id.as_str().to_owned())
+                .collect();
+            names.sort();
+            assert_eq!(
+                names,
+                ["fn:::safe/postcondition", "fn:::wanted/postcondition"],
+                "{selector}"
+            );
+        }
     }
 
     #[test]

@@ -1940,6 +1940,7 @@ fn visit_verify_targets(
         let kind = if func.prop_target.is_some() {
             VerifyTargetKind::Prop
         } else if !func.ensures.is_empty()
+            || ir.computed_constant_names().any(|n| n == func.name)
             || func.decreases.is_some()
             || body_contains_assert(&func.body)
             || body_contains_sorry(&func.body)
@@ -3398,6 +3399,20 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
 
     fn verify_function_contracts(&mut self) {
         if self.config.no_fn_verify {
+            if self.ir.computed_constant_names().next().is_some() {
+                let required = required_function_names(self.ir, self.config);
+                for name in self
+                    .ir
+                    .computed_constant_names()
+                    .filter(|n| required.contains(*n))
+                {
+                    self.push_result(VerificationResult::Unprovable {
+                        name: format!("fn_{name}"),
+                        hint: "computed constant requires initializer verification, disabled by --no-fn-verify".into(),
+                        assumptions: Vec::new(), span: None, file: None,
+                    });
+                }
+            }
             return;
         }
         if let Err(hint) = set_active_solver_family(self.solver_family) {

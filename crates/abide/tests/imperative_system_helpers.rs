@@ -32,6 +32,78 @@ scene twice { given { let c = Counter {}; } when { c.tick(); c.tick(); } then { 
 ";
 
 #[test]
+fn computed_constants_cannot_read_the_callers_state_in_simulation() {
+    let source = r"
+const limit = serial + 1;
+system Counter {
+  serial: int = 1;
+  command tick() = { serial' = limit; }
+}";
+    let error = simulate_derived(source).unwrap_err();
+    assert!(error.contains("serial"), "{error}");
+    let trace = simulate_derived(&source.replace("serial + 1", "4 + 1")).unwrap();
+    assert!(trace.contains("serial: 1 -> 5"), "{trace}");
+}
+
+#[test]
+fn computed_constants_replay_the_exact_helper_result() {
+    let source = r"
+fn increment(x: int): int requires x > 0 { x + 1 }
+const limit = increment(4);
+system Counter {
+  serial: int = 1;
+  command tick() = { serial' = limit; }
+}
+verify changed [depth: 1] { assume { let c = Counter {}; } assert always serial < 5; }";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        assert_kind(&report, "changed", "counterexample");
+        let result = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "changed")
+            .unwrap();
+        assert_eq!(result["replay"]["checked"], true, "{result}");
+        assert_eq!(result["replay"]["property_violated"], true, "{result}");
+        assert_eq!(
+            behavior(result).unwrap()["states"][1]["system_fields"]["Counter"]["serial"]["value"],
+            5
+        );
+    }
+}
+
+#[test]
+fn computed_constants_seed_the_same_initial_state_in_simulation_and_replay() {
+    let source = r"
+const base = 4; const limit = base + 1;
+system Counter { serial: int = limit; command idle() = {} }
+verify positive [depth: 1] { assume { let c = Counter {}; stutter; } assert always serial == 5; }
+verify negative [depth: 1] { assume { let c = Counter {}; stutter; } assert always serial == 6; }";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        assert_kind(&report, "positive", "checked");
+        assert_kind(&report, "negative", "counterexample");
+        let result = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "negative")
+            .unwrap();
+        assert_eq!(result["replay"]["checked"], true, "{result}");
+        assert_eq!(result["replay"]["property_violated"], true, "{result}");
+        assert_eq!(
+            behavior(result).unwrap()["states"][0]["system_fields"]["Counter"]["serial"]["value"],
+            5
+        );
+    }
+    let run = simulate_derived(source).unwrap();
+    assert!(run.contains("serial = 5"), "{run}");
+    let error = simulate_derived(&source.replace("base + 1", "base / 0")).unwrap_err();
+    assert!(error.contains("zero"), "{error}");
+}
+
+#[test]
 fn system_derived_reads_recompute_and_replay_the_same_snapshots() {
     for solver in ["z3", "cvc5"] {
         let report = verify(DERIVED, solver);

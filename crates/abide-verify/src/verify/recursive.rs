@@ -767,7 +767,37 @@ pub fn required_function_names(ir: &IRProgram, config: &super::VerifyConfig) -> 
             .filter(|v| super::should_run_target(config, VerifyTargetKind::Verify, &v.name))
             .flat_map(|v| super::preflight::verify_roots(ir, v))
             .collect(),
-        _ => ir.functions.iter().map(|f| f.name.clone()).collect(),
+        Some(VerifyTargetKind::Lemma) => ir
+            .lemmas
+            .iter()
+            .filter(|l| super::should_run_target(config, VerifyTargetKind::Lemma, &l.name))
+            .flat_map(|l| &l.body)
+            .chain(ir.axioms.iter().map(|a| &a.body))
+            .flat_map(defenv::free_vars)
+            .collect(),
+        Some(VerifyTargetKind::Scene) => ir
+            .scenes
+            .iter()
+            .filter(|s| super::should_run_target(config, VerifyTargetKind::Scene, &s.name))
+            .flat_map(|s| super::preflight::scene_roots(ir, s))
+            .collect(),
+        Some(VerifyTargetKind::Theorem) => ir
+            .theorems
+            .iter()
+            .filter(|t| super::should_run_target(config, VerifyTargetKind::Theorem, &t.name))
+            .flat_map(|t| super::preflight::theorem_roots(ir, t))
+            .collect(),
+        Some(VerifyTargetKind::Prop) => ir
+            .functions
+            .iter()
+            .filter(|f| super::should_run_target(config, VerifyTargetKind::Prop, &f.name))
+            .flat_map(|f| {
+                f.prop_target.iter().flat_map(|s| {
+                    super::preflight::theorem_roots(ir, &super::synthetic_prop_theorem(f, s))
+                })
+            })
+            .collect(),
+        None => ir.functions.iter().map(|f| f.name.clone()).collect(),
     };
     let mut required = HashSet::new();
     while let Some(name) = pending.pop() {

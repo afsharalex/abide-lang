@@ -516,6 +516,7 @@ struct RuntimeState {
 struct Runtime<'a> {
     contract_depth: std::cell::Cell<usize>,
     active_nullary: std::cell::RefCell<BTreeSet<String>>,
+    definitions: std::rc::Rc<crate::verify::defenv::DefEnv>,
     program: &'a IRProgram,
     systems: BTreeMap<String, &'a IRSystem>,
     entry_systems: BTreeSet<String>,
@@ -635,7 +636,7 @@ fn initial_system_fields(
                 }
                 eval_static_expr(&data, None)?
             }
-            _ => deterministic_field_value(field, None)?,
+            _ => initial_field_value(field, None, defaults)?,
         };
         match value {
             WitnessValue::Record(members) if !members.is_empty() => {
@@ -730,7 +731,7 @@ impl<'a> Runtime<'a> {
             for _ in 0..slot_count {
                 let mut fields = BTreeMap::new();
                 for field in &entity.fields {
-                    let value = deterministic_field_value(field, None)?;
+                    let value = initial_field_value(field, None, &defaults)?;
                     fields.insert(field.name.clone(), value);
                 }
                 slots.push(SlotState {
@@ -744,6 +745,7 @@ impl<'a> Runtime<'a> {
         let runtime = Self {
             contract_depth: std::cell::Cell::default(),
             active_nullary: std::cell::RefCell::default(),
+            definitions: std::rc::Rc::new(defaults),
             program,
             systems,
             entry_systems,
@@ -1823,7 +1825,7 @@ impl<'a> Runtime<'a> {
             .ok_or_else(|| format!("unknown created entity `{entity_name}`"))?;
         let mut computed = BTreeMap::new();
         for field in &entity.fields {
-            let value = deterministic_field_value(field, Some(self.next_identity))?;
+            let value = initial_field_value(field, Some(self.next_identity), &self.definitions)?;
             computed.insert(field.name.clone(), value);
         }
         for IRCreateField { name, value } in fields {
@@ -2199,7 +2201,19 @@ impl<'a> Runtime<'a> {
             .iter()
             .find(|constant| constant.name == *name)
         {
-            return self.eval_expr(&constant.value, env);
+            if let Some(reason) = self.definitions.constant_error(name) {
+                return Err(reason.to_owned());
+            }
+            // A module definition has neither a receiver nor caller locals.
+            return self.eval_expr(
+                &constant.value,
+                &EvalEnv {
+                    stores: None,
+                    current_system: "",
+                    current_slot: None,
+                    locals: BTreeMap::new(),
+                },
+            );
         }
         // Only definitions with value syntax (e.g. propositions) expand here.
         if let Some(function) = self.functions.get(name) {
@@ -2962,6 +2976,19 @@ fn enumerate_bindings_recursive(
             return;
         }
     }
+}
+
+fn initial_field_value(
+    field: &IRField,
+    fresh_identity: Option<usize>,
+    definitions: &crate::verify::defenv::DefEnv,
+) -> Result<WitnessValue, String> {
+    if !field.is_identity {
+        if let Some(value) = definitions.constant_field_value(field)? {
+            return Ok(value);
+        }
+    }
+    deterministic_field_value(field, fresh_identity)
 }
 
 fn deterministic_field_value(
@@ -4175,6 +4202,37 @@ system Caller { command step() = { Worker::fail(); } }
         );
         let reason = result.expect_err("delegated evaluation failure must propagate");
         assert!(reason.contains("division by zero"), "{reason}");
+    }
+
+    #[test]
+    fn computed_constants_do_not_capture_simulation_locals() {
+        let lowered = lower_source("const limit = caller + 1; system S { command tick() = {} }");
+        assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+        let config = SimulateConfig::default();
+        let selected = select_systems(&lowered.ir_program, &config).unwrap();
+        let runtime = Runtime::new(&lowered.ir_program, config, &selected).unwrap();
+        let env = EvalEnv {
+            stores: None,
+            current_system: "S",
+            current_slot: None,
+            locals: BTreeMap::from([("caller".into(), WitnessValue::Int(7))]),
+        };
+        let result = runtime.eval_var_expr("::limit", &env);
+        assert!(
+            matches!(result,Err(ref e) if e.contains("caller")),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn computed_constants_initialize_closed_system_fields() {
+        let lowered = lower_source(
+            "const base=4; const limit=base + 1; system S { x:int=limit; command idle() = {} }",
+        );
+        assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+        let defaults = crate::verify::defenv::DefEnv::from_ir(&lowered.ir_program);
+        let fields = initial_system_fields(&lowered.ir_program.systems[0], &defaults).unwrap();
+        assert_eq!(fields["x"], WitnessValue::Int(5));
     }
 
     #[test]

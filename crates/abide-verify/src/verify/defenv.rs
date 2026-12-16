@@ -11,7 +11,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::ir::types::{IRExpr, IRProgram, IRQuery, IRRelCompBinding, IRType};
+use crate::ir::types::{IRExpr, IRFunction, IRProgram, IRQuery, IRRelCompBinding, IRType};
 
 /// Global counter for generating fresh variable names during alpha-renaming.
 static FRESH_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -32,6 +32,8 @@ pub struct DefEnv {
     defs: HashMap<String, DefEntry>,
     /// Never substitute a function body for a same-named field or binder.
     call_only: HashSet<String>,
+    constants: HashSet<String>,
+    computed_constants: HashMap<String, Option<String>>,
     system_derived: HashMap<String, DefEntry>,
     /// Exact, total replacements established by function verification. Keep
     /// original bodies/contracts for proof checking and call-domain obligations.
@@ -70,6 +72,69 @@ pub enum AppHeadKind {
     Query,
 }
 
+/// An immutable definition must denote one value, even if an ordinary
+/// function could be verified using an assumption or a choice witness.
+fn constant_restriction(
+    root: &IRFunction,
+    constants: &HashSet<&str>,
+    mutual: &HashMap<String, (usize, IRFunction)>,
+    functions: &HashMap<&str, &IRFunction>,
+) -> Option<String> {
+    fn forbidden(e: &IRExpr) -> Option<&'static str> {
+        match e {
+            IRExpr::Choose { .. } => Some("choose"),
+            IRExpr::Assume { .. } => Some("assume"),
+            IRExpr::Sorry { .. } => Some("sorry"),
+            IRExpr::Todo { .. } => Some("todo"),
+            _ => {
+                let mut found = None;
+                e.for_each_child(&mut |child| found = found.or_else(|| forbidden(child)));
+                found
+            }
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut pending = vec![root];
+    while let Some(f) = pending.pop() {
+        if !seen.insert(&f.name) {
+            continue;
+        }
+        if constants.contains(f.name.as_str())
+            && (mutual.contains_key(&f.name) || free_vars(&f.body).contains(&f.name))
+        {
+            return Some(format!("cyclic constant definition involving '{}'", f.name));
+        }
+        if f.prop_target.is_some() {
+            return Some(format!(
+                "constant cannot read system proposition '{}'",
+                f.name
+            ));
+        }
+        for expr in std::iter::once(&f.body)
+            .chain(&f.requires)
+            .chain(&f.ensures)
+        {
+            if let Some(form) = forbidden(expr) {
+                return Some(format!(
+                    "computed constant cannot depend on '{form}' in '{}'",
+                    f.name
+                ));
+            }
+        }
+        for name in super::recursive::function_dependencies(f) {
+            if let Some(dependency) = functions.get(name.as_str()) {
+                pending.push(*dependency);
+            } else if !constants.contains(name.as_str()) {
+                return Some(format!(
+                    "unbound name '{name}' in computed constant '{}'",
+                    root.name
+                ));
+            }
+        }
+    }
+    None
+}
+
 impl DefEnv {
     /// An empty definition environment — no functions, preds/props, or
     /// derived fields to expand. Used to drive `expand_through_defs` as a
@@ -78,6 +143,8 @@ impl DefEnv {
         Self {
             defs: HashMap::new(),
             call_only: HashSet::new(),
+            constants: HashSet::new(),
+            computed_constants: HashMap::new(),
             system_derived: HashMap::new(),
             exact_helpers: Default::default(),
             checked_computations: Default::default(),
@@ -95,8 +162,8 @@ impl DefEnv {
     pub fn from_ir(program: &IRProgram) -> Self {
         let mut defs = HashMap::new();
         // Closed literals have no evaluation obligations or free variables to
-        // capture from a caller. Computed constants need a separate dependency
-        // and definedness contract; leave those explicitly unbound for now.
+        // capture from a caller. Computed constants enter through the checked
+        // definitions below and stay unavailable until their own proof succeeds.
         for constant in &program.constants {
             if matches!(constant.value, IRExpr::Lit { .. }) {
                 defs.insert(
@@ -210,9 +277,28 @@ impl DefEnv {
             }
         }
 
+        let mutual = super::recursive::mutual_members(program);
+        let constants: HashSet<_> = program.constants.iter().map(|c| c.name.as_str()).collect();
+        let mut computed_constants = HashMap::new();
+        if program.computed_constant_names().next().is_some() {
+            let functions = program
+                .functions
+                .iter()
+                .map(|f| (f.name.as_str(), f))
+                .collect::<HashMap<_, _>>();
+            for name in program.computed_constant_names() {
+                let reason = match functions.get(name) {
+                    Some(f) => constant_restriction(f, &constants, &mutual, &functions),
+                    None => Some(format!("missing definition for computed constant '{name}'")),
+                };
+                computed_constants.insert(name.to_owned(), reason);
+            }
+        }
         Self {
             defs,
             system_derived,
+            constants: constants.into_iter().map(str::to_owned).collect(),
+            computed_constants,
             call_only: program
                 .functions
                 .iter()
@@ -221,7 +307,7 @@ impl DefEnv {
                 .collect(),
             exact_helpers: Default::default(),
             checked_computations: Default::default(),
-            mutual_members: std::rc::Rc::new(super::recursive::mutual_members(program)),
+            mutual_members: std::rc::Rc::new(mutual),
             recursive_ranks,
             recursive_functions: Default::default(),
             checked_summaries: Default::default(),
@@ -285,7 +371,37 @@ impl DefEnv {
             .or_else(|| self.system_derived.get(name))
     }
 
+    pub(super) fn is_constant(&self, name: &str) -> bool {
+        self.constants.contains(name)
+    }
+
+    pub(super) fn is_computed_constant(&self, name: &str) -> bool {
+        self.computed_constants.contains_key(name)
+    }
+
+    pub fn constant_error(&self, name: &str) -> Option<&str> {
+        self.computed_constants.get(name)?.as_deref()
+    }
+
+    /// Replay has no proof cache. Expand the original closed expression and
+    /// evaluate it with the normal eager argument and call-domain checks.
+    pub(super) fn execution_constant(&self, name: &str) -> Result<Option<&IRExpr>, String> {
+        if !self.constants.contains(name) {
+            return Ok(None);
+        }
+        if let Some(reason) = self.constant_error(name) {
+            return Err(reason.to_owned());
+        }
+        self.defs
+            .get(name)
+            .map(|entry| Some(&entry.body))
+            .ok_or_else(|| format!("unknown constant '{name}'"))
+    }
+
     pub(super) fn value_entry(&self, name: &str) -> Option<&DefEntry> {
+        if self.is_computed_constant(name) && !self.checked_computations.borrow().contains(name) {
+            return None;
+        }
         if let Some(value) = self.system_derived.get(name) {
             return Some(value);
         }

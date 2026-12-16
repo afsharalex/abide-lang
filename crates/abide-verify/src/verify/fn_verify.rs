@@ -298,6 +298,7 @@ pub(super) fn verify_fn_contracts(
     let required = super::recursive::required_function_names(ir, config);
     let functions: HashMap<_, _> = ir.functions.iter().map(|f| (f.name.as_str(), f)).collect();
     let mut unavailable = std::collections::HashSet::new();
+    let mut blocked_constants = std::collections::HashSet::new();
     for group in super::recursive::groups(ir) {
         let members: Vec<_> = group
             .iter()
@@ -316,6 +317,39 @@ pub(super) fn verify_fn_contracts(
                 .filter(|n| unavailable.contains(n))
                 .min()
         };
+        let initializer = members.iter().find(|f| defs.is_computed_constant(&f.name));
+        let blocked = if blocked_constants.is_empty() {
+            None
+        } else {
+            members
+                .iter()
+                .flat_map(|f| super::recursive::function_dependencies(f))
+                .filter(|n| blocked_constants.contains(n))
+                .min()
+        };
+        let reason = if let Some(constant) = initializer {
+            if let Some(name) = &unavailable_dependency {
+                Some(format!("constant depends on unproved definition '{name}'"))
+            } else {
+                defs.constant_error(&constant.name).map(str::to_owned)
+            }
+        } else {
+            blocked.map(|name| format!("depends on unproved constant definition '{name}'"))
+        };
+        if let Some(hint) = reason {
+            for member in members {
+                unavailable.insert(member.name.clone());
+                blocked_constants.insert(member.name.clone());
+                emit(VerificationResult::Unprovable {
+                    name: format!("fn_{}", member.name),
+                    hint: hint.clone(),
+                    assumptions: Vec::new(),
+                    span: member.span,
+                    file: member.file.clone(),
+                });
+            }
+            continue;
+        }
         if members.len() == 1 {
             let mut failed = unavailable_dependency.is_some();
             verify_function_batch(&members, vctx, defs, config, deadline, &mut |result| {
@@ -324,6 +358,9 @@ pub(super) fn verify_fn_contracts(
             });
             if failed {
                 unavailable.insert(members[0].name.clone());
+                if initializer.is_some() {
+                    blocked_constants.insert(members[0].name.clone());
+                }
             }
             continue;
         }
@@ -429,6 +466,7 @@ fn verify_function_batch(
             && admitted_stub.is_none()
             && !recursive
             && !func.is_atomic_computation
+            && !defs.is_computed_constant(&func.name)
         {
             continue;
         }
@@ -4991,6 +5029,58 @@ fn bad(d: int): int requires d == 0 ensures result == 0 { select_value(1 / d, fa
             Err(FnContractError::EncodingError(_))
                 | Err(FnContractError::SpannedEncodingError { .. })
         ));
+    }
+
+    #[test]
+    fn computed_constants_schedule_definedness_before_consumers() {
+        let ir = super::super::tests::lower_source_file(
+            "definitions.ab",
+            r"const limit = base + 1; const base = 2 + 2;
+const bad = 1 / 0;
+fn use_limit(base: int): int ensures result == 5 { limit }",
+        );
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let mut results = Vec::new();
+        verify_fn_contracts(
+            &ir,
+            &VerifyContext::from_ir(&ir),
+            &defs,
+            &VerifyConfig::default(),
+            None,
+            &mut |r| results.push(r),
+        );
+        let proved: Vec<_> = results
+            .iter()
+            .filter_map(|r| match r {
+                VerificationResult::FnContractProved { name, .. } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(proved, ["::base", "::limit", "use_limit"], "{results:?}");
+        assert!(results.iter().any(|r| matches!(r, VerificationResult::Unprovable{name,hint,..} if name == "fn_::bad" && hint.contains("zero"))), "{results:?}");
+    }
+
+    #[test]
+    fn computed_constants_require_valid_dependencies() {
+        let ir = super::super::tests::lower_source_file(
+            "invalid.ab",
+            r"fn wrong(n: int): int ensures result == n + 2 { n + 1 }
+const invalid = wrong(1);
+fn consumer(): int ensures result == 2 { invalid }",
+        );
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let mut results = Vec::new();
+        verify_fn_contracts(
+            &ir,
+            &VerifyContext::from_ir(&ir),
+            &defs,
+            &VerifyConfig::default(),
+            None,
+            &mut |r| results.push(r),
+        );
+        for id in ["fn_::invalid", "fn_consumer"] {
+            assert!(results.iter().any(|r| matches!(r, VerificationResult::Unprovable{name,hint,..} if name == id && hint.contains("unproved"))), "{results:?}");
+        }
     }
 
     #[test]

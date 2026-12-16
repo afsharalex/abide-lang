@@ -595,19 +595,24 @@ impl<'a> ExplicitModel<'a> {
                 // Enumeration and replay must compare against the same
                 // checked, closed initializer as the slot encoder.
                 let resolved;
-                let field =
-                    if let Some(name) = field.default.as_ref().and_then(IRExpr::nullary_callee) {
-                        let value = defs.nullary_data_value(name).ok_or_else(|| {
-                            format!("unsupported explicit-state initializer `{name}`")
-                        })?;
-                        resolved = IRField {
-                            default: Some(value),
-                            ..field.clone()
-                        };
-                        &resolved
-                    } else {
-                        field
+                let field = if let Some(value) = defs.expanded_constant_default(field)? {
+                    resolved = IRField {
+                        default: Some(value),
+                        ..field.clone()
                     };
+                    &resolved
+                } else if let Some(name) = field.default.as_ref().and_then(IRExpr::nullary_callee) {
+                    let value = defs.nullary_data_value(name).ok_or_else(|| {
+                        format!("unsupported explicit-state initializer `{name}`")
+                    })?;
+                    resolved = IRField {
+                        default: Some(value),
+                        ..field.clone()
+                    };
+                    &resolved
+                } else {
+                    field
+                };
                 let idx = system_fields.len();
                 system_fields.push(ExplicitFieldRef {
                     system: sys.name.clone(),
@@ -4080,6 +4085,15 @@ fn expand_entity_state_expr_at(
     if recursive_domain_call(expr).is_some() {
         return Ok(());
     }
+    if let IRExpr::Var { name, .. } = expr {
+        if let Some(body) = defs.execution_constant(name)? {
+            if depth >= 64 {
+                return Err("unsupported explicit-state constant expansion depth".into());
+            }
+            *expr = body.clone();
+            return expand_entity_state_expr_at(expr, defs, depth + 1);
+        }
+    }
     if matches!(expr, IRExpr::App { .. }) {
         if depth >= 64 {
             return Err(
@@ -4206,6 +4220,32 @@ fn expand_entity_state_expr_at(
     Ok(())
 }
 
+impl defenv::DefEnv {
+    fn expanded_constant_default(&self, field: &IRField) -> Result<Option<IRExpr>, String> {
+        let Some(IRExpr::Var { name, .. }) = &field.default else {
+            return Ok(None);
+        };
+        let Some(value) = self.execution_constant(name)? else {
+            return Ok(None);
+        };
+        let mut value = value.clone();
+        expand_entity_state_expr(&mut value, self)?;
+        Ok(Some(value))
+    }
+
+    /// Use the same concrete initializer for simulation and trace replay.
+    pub fn constant_field_value(
+        &self,
+        field: &IRField,
+    ) -> Result<Option<op::WitnessValue>, String> {
+        self.expanded_constant_default(field)?
+            .map(|value| {
+                eval_static_finite_expr_for_type(&value, &field.ty).map(|v| witness_value(&v))
+            })
+            .transpose()
+    }
+}
+
 fn build_entity_spec<'a>(
     entity: &'a IREntity,
     slot_count: usize,
@@ -4226,7 +4266,9 @@ fn build_entity_spec<'a>(
             }
             // A declared default must be evaluated before either enumeration
             // or replay. Only replay may supply otherwise unspecified values.
-            if let Some(value) = field
+            if let Some(value) = defs.expanded_constant_default(&field)? {
+                field.default = Some(value);
+            } else if let Some(value) = field
                 .default
                 .as_ref()
                 .and_then(|expr| defs.data_initializer_name(expr))
@@ -4234,9 +4276,9 @@ fn build_entity_spec<'a>(
             {
                 field.default = Some(value);
             }
-            field
+            Ok(field)
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, String>>()?;
     let mut field_indices = HashMap::new();
     for (index, field) in fields.iter().enumerate() {
         let supplied = replay && supplied_replay_field(field);
@@ -10753,6 +10795,56 @@ verify safety {
                 (op::WitnessValue::Int(1), op::WitnessValue::Int(0)),
                 (op::WitnessValue::Int(3), op::WitnessValue::Int(1))
             ]
+        );
+    }
+
+    #[test]
+    fn computed_constants_expand_with_call_checks_during_replay() {
+        for (arg, valid) in [(4, true), (0, false)] {
+            let source = format!(
+                r"
+fn increment(n: int): int requires n > 0 {{ n + 1 }}
+const limit = increment({arg});
+system Counter {{ serial: int = 1; command tick() = {{ serial' = limit; }} }}
+verify changed [depth: 1] {{ assume {{ let c = Counter {{}}; }} assert always serial < 5; }}"
+            );
+            let ir = crate::verify::tests::lower_source_file("constant_replay.ab", &source);
+            let result = explore_verify_state_space(
+                &ir,
+                &ir.verifies[0],
+                &super::super::VerifyConfig::default(),
+            );
+            if valid {
+                let graph = result.unwrap().expect("exact expansion");
+                assert_eq!(graph.states.len(), 2);
+            } else {
+                assert!(
+                    matches!(&result, Err(reason) if reason.contains("contract/assertion")),
+                    "{result:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn computed_constants_seed_exact_explicit_fields() {
+        let ir = crate::verify::tests::lower_source_file(
+            "initial.ab",
+            r"
+const base=4; const limit=base + 1;
+system Counter { serial:int=limit; command idle() = {} }
+verify positive [depth:1] { assume { let c=Counter{}; stutter; } assert always serial == 5; }",
+        );
+        let graph = explore_verify_state_space(
+            &ir,
+            &ir.verifies[0],
+            &super::super::VerifyConfig::default(),
+        )
+        .unwrap()
+        .expect("constant initializer");
+        assert_eq!(
+            graph.states[0].system_fields()["Counter"]["serial"],
+            op::WitnessValue::Int(5)
         );
     }
 

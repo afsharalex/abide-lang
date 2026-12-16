@@ -1957,9 +1957,9 @@ pub struct IRConst {
     pub value: IRExpr,
 }
 
-/// Lowered top-level callable: `fn`, `pred`, or `prop`.
+/// Lowered definition of a `fn`, `pred`, `prop` or computed constant.
 ///
-/// The three surface forms share one IR shape; the distinguishing
+/// These surface forms share one IR shape; the distinguishing
 /// piece is `prop_target`: present for `prop` (the system it tracks),
 /// `None` for `fn` and `pred`. Imperative functions may carry
 /// `requires` / `ensures` / `decreases` clauses.
@@ -2262,6 +2262,13 @@ impl IRExpr {
 pub type OperationKey = (std::string::String, std::string::String);
 
 impl IRProgram {
+    pub fn computed_constant_names(&self) -> impl Iterator<Item = &str> {
+        self.constants
+            .iter()
+            .filter(|c| !matches!(c.value, IRExpr::Lit { .. }))
+            .map(|c| c.name.as_str())
+    }
+
     /// Check operation metadata before entering a route implementing only the
     /// established atomic fragment. This also protects direct IR consumers.
     pub fn require_atomic_operations(&self) -> Result<(), std::string::String> {

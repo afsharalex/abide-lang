@@ -95,6 +95,20 @@ filter and projection see all the binders. Branch-local variables do not escape
 into sibling branches or the enclosing scope. A binder's type must survive
 lowering, including record and external-return parameters.
 
+**NAME-3 — Contract.** A `const` names one immutable value in its declaring
+module. A definition can refer forward to another definition. Its value
+cannot depend on caller locals, current state, a cycle through the constant,
+an assumption, an admitted body or a nondeterministic choice. For example,
+`const third = 1.0 / 3.0;` denotes an exact real and `third * 3.0 == 1.0`.
+
+Verification checks computed initializers independently, including their
+transitive prerequisites, call domains and partial operations. A whole-file
+run checks unused definitions too. A focused run follows dependencies from
+the selected target, including the operations in its system scope. A missing
+proof blocks dependent claims. Execution uses the actual definition within
+the evaluator's supported fragment. Widths and structural bounds still require
+their existing literal syntax.
+
 **TYPE-1 — Contract.** Records have named, typed fields and nominal record
 types. Construction supplies each required field exactly once. Refinement
 aliases constrain values of their base type; parameter refinements generate

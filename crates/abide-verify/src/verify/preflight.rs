@@ -127,19 +127,52 @@ impl Roots {
 pub(super) fn verify_roots(ir: &IRProgram, block: &IRVerify) -> HashSet<String> {
     let mut roots = Roots::default();
     roots.exprs(block.initial_constraints.iter().chain(&block.asserts));
+    let (slots, systems, _, _) = super::scope::compute_verify_scope(ir, block);
+    system_dependencies(ir, roots, &slots, &systems)
+}
+
+pub(super) fn scene_roots(ir: &IRProgram, scene: &crate::ir::types::IRScene) -> HashSet<String> {
+    let mut roots = Roots::default();
+    roots.exprs(scene.givens.iter().map(|g| &g.constraint));
+    roots.exprs(scene.events.iter().flat_map(|e| &e.args));
+    roots.exprs(
+        scene
+            .given_constraints
+            .iter()
+            .chain(&scene.ordering)
+            .chain(&scene.assertions),
+    );
+    let (slots, systems) = super::scene::scene_scope_names(ir, scene);
+    system_dependencies(ir, roots, &slots, &systems)
+}
+
+pub(super) fn theorem_roots(
+    ir: &IRProgram,
+    theorem: &crate::ir::types::IRTheorem,
+) -> HashSet<String> {
+    let mut roots = Roots::default();
+    roots.exprs(theorem.shows.iter().chain(&theorem.invariants));
+    roots.0.extend(theorem.by_lemmas.iter().cloned());
+    let defs = super::defenv::DefEnv::from_ir(ir);
+    let scope = super::scope::compute_theorem_scope(ir, theorem, &[], &defs);
+    system_dependencies(ir, roots, &scope.slots_per_entity, &scope.system_names)
+}
+
+fn system_dependencies(
+    ir: &IRProgram,
+    mut roots: Roots,
+    slots: &std::collections::HashMap<String, usize>,
+    systems: &[String],
+) -> HashSet<String> {
     // These definitions are installed in the shared proof environment. Include
     // their prerequisites even when the selected block refers to one by name.
-    for item in &ir.constants {
-        roots.expr(&item.value);
-        roots.ty(&item.ty);
-    }
+    // Computed constants are followed from references like any other definition.
     for item in &ir.types {
         roots.ty(&item.ty);
     }
     for axiom in &ir.axioms {
         roots.expr(&axiom.body);
     }
-    let (slots, systems, _, _) = super::scope::compute_verify_scope(ir, block);
     let process = ir.has_process_bodies();
     for entity in ir
         .entities

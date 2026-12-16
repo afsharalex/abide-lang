@@ -110,6 +110,15 @@ pub(super) fn try_encode_slot_var_or_field_expr(
 ) -> Option<Result<SmtValue, String>> {
     match expr {
         IRExpr::Var { name, .. } => {
+            if ctx.vctx.defs.is_constant(name) {
+                return Some(
+                    ctx.vctx
+                        .defs
+                        .expand_var(name)
+                        .ok_or_else(|| format!("unchecked constant '{name}'"))
+                        .and_then(|body| try_encode_slot_expr(ctx, &body, step)),
+                );
+            }
             if let Some(val) = ctx.params.get(name) {
                 return Some(Ok(val.clone()));
             }
