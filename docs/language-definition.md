@@ -103,9 +103,11 @@ an assumption, an admitted body or a nondeterministic choice. For example,
 
 Verification checks computed initializers independently, including their
 transitive prerequisites, call domains and partial operations. A whole-file
-run checks unused definitions too. A focused run follows dependencies from
-the selected target, including the operations in its system scope. A missing
-proof blocks dependent claims. Execution uses the actual definition within
+run checks unused definitions too. A focused run checks constants reached
+from the selected target, its system scope and any required function checks.
+Focused lemmas, scenes, propositions and theorems retain their file-wide
+function preflight. A missing proof blocks dependent claims. Execution uses
+the actual definition within
 the evaluator's supported fragment. Widths and structural bounds still require
 their existing literal syntax.
 

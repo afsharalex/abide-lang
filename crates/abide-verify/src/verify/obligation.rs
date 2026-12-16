@@ -1352,6 +1352,37 @@ scene valid { given { let c = Counter {}; } when { c.tick(); } then { assert c.s
     }
 
     #[test]
+    fn computed_constants_preserve_ordinary_preflight_for_focused_lemmas_and_scenes() {
+        let ir = crate::verify::tests::lower_source_file(
+            "preflight.ab",
+            r"
+const unused = 1 / 0;
+const used = 2 + 3;
+fn bad(n: int): int ensures result == n + 2 { n + 1 }
+lemma exact { used == 5; }
+system Counter { serial: int = 1; command tick() = { serial' = used; } }
+scene valid { given { let c = Counter {}; } when { c.tick(); } then { assert c.serial == 5; } }",
+        );
+        for selector in ["lemma:exact", "scene:valid"] {
+            let config = VerifyConfig {
+                target: Some(selector.parse().unwrap()),
+                ..VerifyConfig::default()
+            };
+            let mut names: Vec<_> = collect_verification_obligations(&ir, &config)
+                .into_iter()
+                .filter(|o| o.id.as_str().starts_with("fn:"))
+                .map(|o| o.id.as_str().to_owned())
+                .collect();
+            names.sort();
+            assert_eq!(
+                names,
+                ["fn:::used/postcondition", "fn:bad/postcondition"],
+                "{selector}"
+            );
+        }
+    }
+
+    #[test]
     fn selected_verify_plan_keeps_transitive_update_callees() {
         let ir = crate::verify::tests::lower_source_file(
             "selection.ab",

@@ -754,7 +754,8 @@ pub(super) fn function_dependencies(f: &IRFunction) -> HashSet<String> {
 pub fn required_function_names(ir: &IRProgram, config: &super::VerifyConfig) -> HashSet<String> {
     let functions: HashMap<_, _> = ir.functions.iter().map(|f| (f.name.as_str(), f)).collect();
     use super::VerifyTargetKind;
-    let mut pending: Vec<String> = match super::obligation::selected_target_kind(ir, config) {
+    let selected = super::obligation::selected_target_kind(ir, config);
+    let mut pending: Vec<String> = match selected {
         Some(VerifyTargetKind::Fn) => ir
             .functions
             .iter()
@@ -799,6 +800,26 @@ pub fn required_function_names(ir: &IRProgram, config: &super::VerifyConfig) -> 
             .collect(),
         None => ir.functions.iter().map(|f| f.name.clone()).collect(),
     };
+    // Only fn and verify selectors narrow the existing function preflight.
+    // Elsewhere keep its roots, without making every computed constant an
+    // independent root just because it now has a proof definition.
+    if matches!(
+        selected,
+        Some(
+            VerifyTargetKind::Lemma
+                | VerifyTargetKind::Scene
+                | VerifyTargetKind::Theorem
+                | VerifyTargetKind::Prop
+        )
+    ) {
+        let constants: HashSet<_> = ir.computed_constant_names().collect();
+        pending.extend(
+            ir.functions
+                .iter()
+                .filter(|f| !constants.contains(f.name.as_str()))
+                .map(|f| f.name.clone()),
+        );
+    }
     let mut required = HashSet::new();
     while let Some(name) = pending.pop() {
         if let Some(f) = functions.get(name.as_str()) {

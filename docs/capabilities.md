@@ -772,6 +772,12 @@ its assertions, scoped operations, input domains and named lemmas. A failed
 prerequisite blocks the selected result. An unrelated function can be checked
 separately or as part of whole-file verification.
 
+The `fn:` and `verify:` selectors narrow function checks. A focused lemma,
+scene, proposition or theorem retains the ordinary file-wide function checks.
+These select their own constant dependencies in addition to those of the
+target. An unrelated failed function can therefore still fail a command
+that reports a proved lemma, or block a scene.
+
 The obligation inventory includes termination-only recursive prerequisites even
 when they have no `ensures` clause.
 
