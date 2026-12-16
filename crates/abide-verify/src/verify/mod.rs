@@ -654,6 +654,7 @@ pub enum VerificationErrorCategory {
 #[serde(rename_all = "snake_case")]
 pub enum VerificationPhase {
     Verification,
+    InitialState,
     SceneEncoding,
     SceneTransitionEncoding,
     Worker,
@@ -2205,6 +2206,19 @@ where
             span,
             file,
         },
+    }
+}
+
+fn inconsistent_initial_state(block: &IRVerify, backend: &str) -> VerificationResult {
+    VerificationResult::VerificationError {
+        name: block.name.clone(),
+        category: VerificationErrorCategory::InvalidInput,
+        phase: VerificationPhase::InitialState,
+        backend: backend.to_owned(),
+        reason: "no initial state satisfies the assumptions and declared initial values in this scope. Check the initial predicates, field defaults and store bounds.".into(),
+        completed_results: vec![],
+        span: block.span,
+        file: block.file.clone(),
     }
 }
 
@@ -4155,6 +4169,40 @@ fn check_verify_block_tiered(
     }
     if config.finite_bmc {
         return finite_bmc::check(ir, effective_block, config);
+    }
+
+    // Every route, including induction and deadlock detection, presupposes
+    // a feasible initial scope. Check explicit initial predicates once before
+    // dispatch. A missing transition at depth zero says nothing about this.
+    if !effective_block.initial_constraints.is_empty() {
+        let system =
+            transition::TransitionSystemSpec::for_initial_scope(ir, vctx, effective_block, defs);
+        let Some(timeout) = clamp_timeout_to_deadline(config.bmc_timeout_ms, deadline) else {
+            return verify_unprovable(
+                effective_block,
+                verification_timeout_hint(config),
+                effective_block.span,
+            );
+        };
+        match transition::TransitionSmtEncoding::initial_feasibility(system, timeout) {
+            Ok(SatResult::Sat) => {}
+            Ok(SatResult::Unsat) => {
+                return inconsistent_initial_state(
+                    effective_block,
+                    solver_label(active_solver_family()),
+                )
+            }
+            Ok(SatResult::Error(error)) => {
+                return backend_failure_result(&effective_block.name, &error)
+            }
+            Ok(SatResult::Unknown(reason)) | Err(reason) => {
+                return verify_unprovable(
+                    effective_block,
+                    format!("could not establish initial state feasibility: {reason}"),
+                    effective_block.span,
+                )
+            }
+        }
     }
 
     let verify_spec =

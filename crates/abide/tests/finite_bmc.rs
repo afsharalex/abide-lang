@@ -148,6 +148,14 @@ verify v [depth: 2] { assume { let s = S {}; stutter; } assert true; }";
     let result = verify(&inconsistent, true);
     assert_eq!(result["kind"], "verification_error", "{result}");
     assert_eq!(result["category"], "invalid_input", "{result}");
+    assert_eq!(result["phase"], "initial_state", "{result}");
+    assert!(
+        result["reason"]
+            .as_str()
+            .unwrap()
+            .contains("no initial state"),
+        "{result}"
+    );
 }
 
 #[test]

@@ -307,6 +307,17 @@ the lengths a sequence can reach or the keys a map can contain.
 [Induction controls](../crates/abide-verify/src/verify/tests/proof_scopes.rs)
 include invalid writes at both register endpoints and memory address 1,000,000.
 
+When a `verify` block supplies explicit initial predicates, the standard SMT
+route checks that at least one initial state satisfies them together with
+declared defaults and store bounds. This check includes depth zero. For
+example, a field initialized to 3 and assumed to equal 2 leaves no initial
+state. Abide reports an input error before checking assertions. A deadlock
+requires a feasible state with no enabled successor. Division and remainder
+in initial predicates must be defined wherever evaluated. Guard a potentially
+zero divisor within the expression, as in `n != 0 implies 10 / n > 0`.
+Feasibility alone says nothing about whether a later event or the antecedent
+of an implication can occur.
+
 With `no stutter`, bounded safety includes terminal and initial prefixes, as
 enforced by [the terminal-prefix regressions](../crates/abide/tests/terminal_prefix.rs).
 Deadlock evidence reports trace depth, checked by [the depth regression](../crates/abide/tests/deadlock_depth.rs).

@@ -299,7 +299,7 @@ impl<'a> TransitionSystemSpec<'a> {
         ir: &'a IRProgram,
         vctx: &'a VerifyContext,
         parts: TransitionVerifyScopeParts,
-    ) -> Option<Self> {
+    ) -> Self {
         let TransitionVerifyScopeParts {
             selected_system_names,
             system_names,
@@ -310,13 +310,10 @@ impl<'a> TransitionSystemSpec<'a> {
             activations,
             initial_constraints,
         } = parts;
-        if system_names.is_empty() {
-            return None;
-        }
         let (relevant_entities, relevant_systems) =
             select_verify_relevant(ir, &slots_per_entity, &system_names);
         let assumptions = assumptions.with_reachable_extern_assumptions(ir, &system_names);
-        Some(Self {
+        Self {
             ir,
             vctx,
             selected_system_names,
@@ -329,7 +326,7 @@ impl<'a> TransitionSystemSpec<'a> {
             initial_constraints,
             relevant_entities,
             relevant_systems,
-        })
+        }
     }
 
     pub fn for_verify(
@@ -338,11 +335,19 @@ impl<'a> TransitionSystemSpec<'a> {
         verify_block: &IRVerify,
         defs: &defenv::DefEnv,
     ) -> Option<Self> {
+        let scope = Self::for_initial_scope(ir, vctx, verify_block, defs);
+        (!scope.system_names.is_empty()).then_some(scope)
+    }
+
+    /// Static assertions have an initial scope even without a transition system.
+    pub(super) fn for_initial_scope(
+        ir: &'a IRProgram,
+        vctx: &'a VerifyContext,
+        verify_block: &IRVerify,
+        defs: &defenv::DefEnv,
+    ) -> Self {
         let (mut slots_per_entity, system_names, bound, store_ranges) =
             compute_verify_scope(ir, verify_block);
-        if system_names.is_empty() {
-            return None;
-        }
         for assert_expr in &verify_block.asserts {
             let expanded = super::expand_through_defs(assert_expr, defs);
             let mut counts: HashMap<String, usize> = HashMap::new();
@@ -387,7 +392,7 @@ impl<'a> TransitionSystemSpec<'a> {
     ) -> Option<Self> {
         let (slots_per_entity, system_names, bound, store_ranges) =
             compute_verify_scope(ir, verify_block);
-        Self::from_verify_scope_parts(
+        let scope = Self::from_verify_scope_parts(
             ir,
             vctx,
             TransitionVerifyScopeParts {
@@ -404,7 +409,8 @@ impl<'a> TransitionSystemSpec<'a> {
                 activations: verify_block.activations.clone(),
                 initial_constraints: verify_block.initial_constraints.clone(),
             },
-        )
+        );
+        (!scope.system_names.is_empty()).then_some(scope)
     }
 
     pub fn for_theorem(
@@ -977,6 +983,8 @@ pub struct TransitionSmtEncoding<'a> {
     system: TransitionSystemSpec<'a>,
     pool: SlotPool,
     initial_constraints: Vec<Bool>,
+    /// End of the declared store facts, before user predicates are appended.
+    initial_facts_len: usize,
     system_initial_constraints: Vec<Bool>,
     symmetry_constraints: Vec<Bool>,
     domain_constraints: Vec<Bool>,
@@ -1112,6 +1120,7 @@ impl<'a> TransitionSmtEncoding<'a> {
             &pool,
             system.store_ranges(),
         ));
+        let initial_facts_len = initial_constraints.len();
         if !system.initial_constraints().is_empty() {
             let defs = defenv::DefEnv::from_ir(system.ir);
             let ctx = PropertyCtx::new()
@@ -1196,6 +1205,7 @@ impl<'a> TransitionSmtEncoding<'a> {
             system,
             pool,
             initial_constraints,
+            initial_facts_len,
             system_initial_constraints,
             symmetry_constraints,
             domain_constraints,
@@ -1203,6 +1213,48 @@ impl<'a> TransitionSmtEncoding<'a> {
             lasso,
             fairness_constraints,
         })
+    }
+
+    /// Decide state zero alone. No successor, fairness, symmetry or desired
+    /// assertion may participate in establishing whether a start exists.
+    pub(super) fn initial_feasibility(
+        system: TransitionSystemSpec<'a>,
+        timeout_ms: u64,
+    ) -> Result<SatResult, String> {
+        super::property::clear_prop_div_obligations();
+        let encoded = Self::for_prefix_probe(system, 0);
+        let divisors = super::property::take_prop_div_obligations();
+        let encoding = encoded?;
+        let solver = AbideSolver::new();
+        if timeout_ms > 0 {
+            solver.set_timeout(timeout_ms);
+        }
+        let (facts, predicates) = encoding
+            .initial_constraints
+            .split_at(encoding.initial_facts_len);
+        for fact in facts
+            .iter()
+            .chain(&encoding.system_initial_constraints)
+            .chain(&encoding.domain_constraints)
+        {
+            solver.assert(fact);
+        }
+        // A contradictory predicate must not discharge its own definedness
+        // obligations. Preserve the guard on each short-circuited expression.
+        let mut domains = Vec::new();
+        for (guard, divisor) in divisors {
+            let zero = super::property::divisor_zero_condition(&divisor)
+                .ok_or("unsupported initial divisor")?;
+            domains.push(super::call_domains::named((
+                smt::bool_implies(&guard, &smt::bool_not(&zero)),
+                super::call_domains::DIVISION_DOMAIN.to_owned(),
+            )));
+        }
+        super::call_domains::violation(&solver, &domains)?;
+        for predicate in predicates {
+            solver.assert(predicate);
+        }
+        Ok(solver.check())
     }
 
     pub fn for_deadlock_probe(system: TransitionSystemSpec<'a>) -> Result<Self, String> {

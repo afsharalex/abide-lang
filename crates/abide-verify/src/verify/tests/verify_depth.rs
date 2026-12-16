@@ -11,6 +11,98 @@ verify initial [depth: 0] {
 ";
 
 #[test]
+fn initial_feasibility_precedes_successor_and_property_checks() {
+    for (depth, mode) in [(0, "stutter"), (1, "no stutter")] {
+        let source = format!(
+            r"
+            system Counter {{ n: int = 0; command step() = {{ n' = 1; }} }}
+            verify start [depth: {depth}] {{
+              assume {{ let c = Counter {{}}; assume c.n == 1; {mode}; }}
+              assert always false;
+            }}"
+        );
+        let ir = lower_source_file("start.ab", &source);
+        let vctx = VerifyContext::from_ir(&ir);
+        let config = VerifyConfig {
+            bounded_only: true,
+            ..short_solver_regression_config()
+        };
+        let result =
+            check_verify_block_tiered(&ir, &vctx, &vctx.defs, &ir.verifies[0], &config, None);
+        assert!(
+            matches!(&result, VerificationResult::VerificationError { reason, .. }
+            if reason.contains("no initial state")),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn incompatible_predicates_over_an_uninitialized_field_cannot_report_deadlock() {
+    let ir = lower_source_file(
+        "contradiction.ab",
+        r"
+        system Counter { n: int; command tick() when false = {} }
+        verify start [depth: 1] {
+          assume { let c = Counter {}; assume c.n > 0; assume c.n < 0; no stutter; }
+          assert always true;
+        }",
+    );
+    let vctx = VerifyContext::from_ir(&ir);
+    let config = VerifyConfig {
+        bounded_only: true,
+        ..short_solver_regression_config()
+    };
+    let result = check_verify_block_tiered(&ir, &vctx, &vctx.defs, &ir.verifies[0], &config, None);
+    assert!(
+        matches!(&result, VerificationResult::VerificationError { reason, .. }
+        if reason.contains("no initial state")),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn static_verification_checks_the_initial_predicate_before_the_assertion() {
+    let ir = lower_source_file(
+        "empty.ab",
+        "verify empty [depth: 0] { assume { assume false; } assert false; }",
+    );
+    assert_eq!(ir.verifies[0].initial_constraints.len(), 1);
+    let vctx = VerifyContext::from_ir(&ir);
+    let config = short_solver_regression_config();
+    let result = check_verify_block_tiered(&ir, &vctx, &vctx.defs, &ir.verifies[0], &config, None);
+    assert!(
+        matches!(&result, VerificationResult::VerificationError { reason, .. }
+        if reason.contains("no initial state")),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn undefined_initial_predicate_cannot_justify_its_own_domain() {
+    let ir = lower_source_file(
+        "partial.ab",
+        r"
+        system S { n: int = 0; command noop() = {} }
+        verify start [depth: 0] {
+          assume { let s = S {}; assume 1 / s.n != 1 / s.n; stutter; }
+          assert always false;
+        }",
+    );
+    let vctx = VerifyContext::from_ir(&ir);
+    let config = VerifyConfig {
+        bounded_only: true,
+        ..short_solver_regression_config()
+    };
+    let result = check_verify_block_tiered(&ir, &vctx, &vctx.defs, &ir.verifies[0], &config, None);
+    assert!(
+        matches!(&result, VerificationResult::Unprovable { hint, .. }
+        if hint.contains("division/modulo by zero")),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn initial_deadlock_probe_respects_zero_transition_horizon() {
     let ir = lower_source_file("initial_only.ab", INITIAL_ONLY);
     let vctx = VerifyContext::from_ir(&ir);

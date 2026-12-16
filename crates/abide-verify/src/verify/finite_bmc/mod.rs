@@ -23,7 +23,9 @@ pub(super) fn check(ir: &IRProgram, block: &IRVerify, config: &VerifyConfig) -> 
             let category = match &error {
                 RunError::Unsupported(_) => VerificationErrorCategory::Unsupported,
                 RunError::Timeout => VerificationErrorCategory::Timeout,
-                RunError::InconsistentInitial => VerificationErrorCategory::InvalidInput,
+                RunError::InconsistentInitial => {
+                    return super::inconsistent_initial_state(block, "finite BMC / Z3")
+                }
                 RunError::SolverUnknown(_) => VerificationErrorCategory::SolverUnknown,
                 RunError::Engine(_) | RunError::InvalidWitness(_) => {
                     VerificationErrorCategory::Internal

@@ -202,6 +202,13 @@ available. They are failures for the command exit status, but do not claim a
 counterexample or an impossible scene. Other completed results remain in the
 report. Clients should inspect these fields instead of parsing reason text.
 
+If the verifier establishes that no initial state satisfies a `verify` block's
+assumptions and declared initial values, the command exits unsuccessfully.
+The result has `kind: "verification_error"`, `category: "invalid_input"`
+and `phase: "initial_state"`. Check for conflicts between initial predicates,
+field defaults and store sizes. This diagnostic is distinct from a deadlock
+in a reachable state.
+
 CLI verification runs native solvers in child processes. A native crash reports
 `verification_error` with `phase: "worker"` and `category: "internal"`; expiration
 of the overall command deadline reports `category: "timeout"`. Completed results

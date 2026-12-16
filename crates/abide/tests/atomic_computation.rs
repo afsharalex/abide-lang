@@ -3,6 +3,10 @@ use serde_json::Value;
 use std::process::Command;
 
 fn verify(source: &str, solver: &str) -> Value {
+    run_verify(source, solver).0
+}
+
+fn run_verify(source: &str, solver: &str) -> (Value, std::process::ExitStatus) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("atomic.ab");
     std::fs::write(&path, source).unwrap();
@@ -25,7 +29,7 @@ fn verify(source: &str, solver: &str) -> Value {
         .unwrap_or_else(|error| panic!("{error}: {output:?}"));
     let report: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
-    report
+    (report, output.status)
 }
 
 fn assert_kind(report: &Value, name: &str, expected: &str) {
@@ -1238,6 +1242,133 @@ fn git_deletion_observes_the_activated_repos_map() {
                 .contains("map key"),
             "{report}"
         );
+    }
+}
+
+#[test]
+fn impossible_initial_ancestry_is_disclosed_before_checking_deletion() {
+    let git = include_str!("fixtures/recursive_guard.ab")
+        .split_once("verify untouched")
+        .unwrap()
+        .0;
+    let source = format!(
+        r"{git}
+verify second [depth: 1] {{
+  assume {{ store repos: Repo[2]; activate {{first, second}} in repos; let git = Git {{ repos: repos }}; assume second.parent[4] == 2; stutter; }}
+  assert always (first.deleted or not second.deleted);
+}}"
+    );
+    for solver in ["z3", "cvc5"] {
+        let (report, status) = run_verify(&source, solver);
+        assert_kind(&report, "merged", "scene_pass");
+        assert_kind(&report, "reaches", "fn_contract_proved");
+        assert_kind(&report, "second", "verification_error");
+        let row = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "second")
+            .unwrap();
+        assert_eq!(row["category"], "invalid_input", "{row}");
+        assert_eq!(row["phase"], "initial_state", "{row}");
+        assert_eq!(row["backend"], solver);
+        assert!(
+            row["reason"].as_str().unwrap().contains("no initial state"),
+            "{row}"
+        );
+        assert!(!status.success());
+        let feasible = verify(&source.replace("parent[4] == 2", "parent[4] == 3"), solver);
+        assert_kind(&feasible, "second", "counterexample");
+        let row = feasible["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "second")
+            .unwrap();
+        assert_eq!(row["replay"]["property_violated"], true);
+        assert_eq!(row["replay"]["steps"], 1);
+    }
+}
+
+#[test]
+fn impossible_initial_scope_is_distinct_from_deadlock_and_depth_zero() {
+    let source = r"
+system Counter {
+  n: int = 0;
+  command tick() when n > 0 = { n' = n + 1; }
+}
+verify conflict [depth: 1] { assume { let c = Counter {}; assume c.n == 1; stutter; } assert always false; }
+verify contradiction [depth: 1] { assume { let c = Counter {}; assume c.n == 0; assume c.n == 1; no stutter; } assert always false; }
+verify stuck [depth: 1] { assume { let c = Counter {}; assume c.n == 0; no stutter; } assert always true; }
+verify valid [depth: 1] { assume { let c = Counter {}; assume c.n == 0; stutter; } assert always n == 0; }
+verify wrong [depth: 1] { assume { let c = Counter {}; assume c.n == 0; stutter; } assert always false; }
+verify zero [depth: 0] { assume { let c = Counter {}; assume c.n == 1; no stutter; } assert always true; }
+verify frontier [depth: 0] { assume { let c = Counter {}; assume c.n == 0; no stutter; } assert always true; }
+";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        for name in ["contradiction", "conflict", "zero"] {
+            assert_kind(&report, name, "verification_error");
+            let row = report["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["name"] == name)
+                .unwrap();
+            assert_eq!(row["category"], "invalid_input", "{row}");
+            assert_eq!(row["phase"], "initial_state", "{row}");
+            assert!(row.get("evidence").is_none());
+        }
+        assert_kind(&report, "stuck", "deadlock");
+        assert_kind(&report, "frontier", "checked");
+        assert_kind(&report, "valid", "checked");
+        assert_kind(&report, "wrong", "counterexample");
+    }
+}
+
+#[test]
+fn impossible_initial_predicate_without_a_system_is_reported() {
+    let source = r"
+verify empty [depth: 0] { assume { assume false; } assert true; }
+verify valid [depth: 0] { assume { assume true; } assert true; }
+verify wrong [depth: 0] { assume { assume true; } assert false; }
+";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        assert_kind(&report, "empty", "verification_error");
+        assert_eq!(report["results"][0]["phase"], "initial_state");
+        assert_kind(&report, "valid", "checked");
+        assert_kind(&report, "wrong", "counterexample");
+    }
+}
+
+#[test]
+fn initial_arithmetic_must_be_defined_before_using_the_predicate() {
+    let source = r"
+system S { n: int = 0; command tick() = { n' = n + 1; } }
+verify division [depth: 1] { assume { let s = S {}; assume 1 / s.n == 0; stutter; } assert always true; }
+verify remainder [depth: 0] { assume { let s = S {}; assume 1 % s.n != 1 % s.n; no stutter; } assert always true; }
+verify guarded [depth: 1] { assume { let s = S {}; assume s.n != 0 implies 1 / s.n == 0; stutter; } assert always n >= 0; }
+";
+    for solver in ["z3", "cvc5"] {
+        let report = verify(source, solver);
+        for name in ["division", "remainder"] {
+            assert_kind(&report, name, "unprovable");
+            let row = report["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["name"] == name)
+                .unwrap();
+            assert!(
+                row["hint"]
+                    .as_str()
+                    .unwrap()
+                    .contains("division/modulo by zero"),
+                "{row}"
+            );
+        }
+        assert_kind(&report, "guarded", "checked");
     }
 }
 
