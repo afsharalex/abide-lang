@@ -60,21 +60,23 @@ pub(super) fn encode_store_membership(
     entity_name: &str,
     key: &SmtValue,
     step: usize,
-) -> SmtValue {
-    let n_slots = pool.slots_for(entity_name);
+    slots: std::ops::Range<usize>,
+) -> Result<SmtValue, String> {
     let mut disjuncts = Vec::new();
-    for slot in 0..n_slots {
-        if let Some(SmtValue::Bool(active)) = pool.active_at(entity_name, slot, step) {
-            let slot_id = smt::int_val(slot as i64);
-            let cond = smt::smt_eq(key, &slot_id).expect("internal: store membership eq");
-            disjuncts.push(smt::bool_and(&[&cond, active]));
-        }
+    for slot in slots {
+        let Some(SmtValue::Bool(active)) = pool.active_at(entity_name, slot, step) else {
+            return Err(format!(
+                "missing activity for {entity_name} slot {slot} at step {step}"
+            ));
+        };
+        let cond = smt::smt_eq(key, &smt::int_val(slot as i64))?;
+        disjuncts.push(smt::bool_and(&[&cond, active]));
     }
     if disjuncts.is_empty() {
-        return SmtValue::Bool(smt::bool_const(false));
+        return Ok(smt::bool_val(false));
     }
     let refs: Vec<&Bool> = disjuncts.iter().collect();
-    SmtValue::Bool(smt::bool_or(&refs))
+    Ok(SmtValue::Bool(smt::bool_or(&refs)))
 }
 
 /// Encode an event guard expression, expanding entity quantifiers over slots.

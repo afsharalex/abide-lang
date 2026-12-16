@@ -2510,9 +2510,9 @@ fn check_scene_prefixes(
                             event.scene_event,
                             action,
                             &prepared,
-                            |systems, owned| {
+                            |pool, systems, owned| {
                                 harness::collect_step_prefix_obligations(
-                                    ctx.pool,
+                                    pool,
                                     ctx.vctx,
                                     ctx.relevant_entities,
                                     systems,

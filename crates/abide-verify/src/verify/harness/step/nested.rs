@@ -357,10 +357,7 @@ pub(in crate::verify::harness::step) fn try_encode_nested_op(
                 }
             }
 
-            let refs: Vec<&Bool> = inner_slot_options.iter().collect();
-            if !refs.is_empty() {
-                formulas.push(smt::bool_or(&refs));
-            }
+            formulas.push(branching::bool_or_all(inner_slot_options));
             for s in 0..inner_n_slots {
                 additional_touched.insert((inner_ent.clone(), s));
             }

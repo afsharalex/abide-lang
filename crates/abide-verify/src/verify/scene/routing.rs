@@ -291,7 +291,11 @@ pub(super) fn with_command_owner<T>(
     event: &super::IRSceneEvent,
     original: &super::IRSystemAction,
     prepared: &super::IRSystemAction,
-    encode: impl FnOnce(&[super::IRSystem], &super::IRSystemAction) -> Result<T, String>,
+    encode: impl FnOnce(
+        &super::harness::SlotPool,
+        &[super::IRSystem],
+        &super::IRSystemAction,
+    ) -> Result<T, String>,
 ) -> Result<T, String> {
     let system_index = ctx
         .relevant_systems
@@ -308,12 +312,22 @@ pub(super) fn with_command_owner<T>(
                 event.system, event.event
             )
         })?;
+    let mut pool = ctx.pool.clone();
+    pool.scene_stores = Some(event_store_ranges(
+        ctx.scene,
+        event,
+        &ctx.relevant_systems[system_index],
+    ));
     if prepared == original {
-        return encode(ctx.relevant_systems, original);
+        return encode(&pool, ctx.relevant_systems, original);
     }
     let mut systems = ctx.relevant_systems.to_vec();
     systems[system_index].actions[action_index] = prepared.clone();
-    encode(&systems, &systems[system_index].actions[action_index])
+    encode(
+        &pool,
+        &systems,
+        &systems[system_index].actions[action_index],
+    )
 }
 
 pub(super) fn encode_command(
@@ -343,9 +357,9 @@ pub(super) fn encode_command(
         Vec::new()
     };
     let (formula, mut touched) =
-        with_command_owner(ctx, event, action, &prepared, |systems, owned| {
+        with_command_owner(ctx, event, action, &prepared, |pool, systems, owned| {
             super::harness::try_encode_step_inner(
-                ctx.pool,
+                pool,
                 ctx.vctx,
                 ctx.relevant_entities,
                 systems,
@@ -428,6 +442,42 @@ pub(super) fn restrict_activation_to_store(
         constraints.push(smt::bool_eq(before, after));
     }
     super::bool_and_values(constraints)
+}
+
+// Generated node calls carry a system type, but the proc still identifies
+// the particular instance. Follow just that instance's parameter bindings.
+// An unresolved read must fail at lookup, never expand to the whole pool.
+fn event_store_ranges(
+    scene: &super::IRScene,
+    event: &super::IRSceneEvent,
+    system: &super::IRSystem,
+) -> std::collections::HashMap<String, std::collections::HashMap<String, super::VerifyStoreRange>> {
+    use std::collections::HashMap;
+    let mut stores = HashMap::new();
+    let Some(root) = command_store_ranges(scene, event, system) else {
+        return stores;
+    };
+    let node = system.procs.iter().find_map(|proc| {
+        proc.nodes
+            .iter()
+            .find(|node| crate::ir::lower::proc_step_name(&proc.name, &node.name) == event.event)
+    });
+    if let Some(binding) =
+        node.and_then(|node| system.let_bindings.iter().find(|b| b.name == node.instance))
+    {
+        let mut local = HashMap::new();
+        for (param, target) in &binding.store_bindings {
+            let Some(range) = root.get(target) else {
+                return stores;
+            };
+            if local.insert(param.clone(), range.clone()).is_some() {
+                return stores;
+            }
+        }
+        stores.insert(binding.system_type.clone(), local);
+    }
+    stores.insert(system.name.clone(), root);
+    stores
 }
 
 // Scene command expressions use local store parameter names, not scene names.
@@ -628,6 +678,97 @@ pub(super) fn prepare_command_queries(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scene_choice_uses_the_event_store_and_current_activity() {
+        use super::super::{harness, smt, AbideSolver, SatResult};
+        use std::collections::HashMap;
+        let ir = crate::verify::tests::lower_source_file(
+            "publish.ab",
+            r"
+module T;
+entity Repo { tip: int = 0; action advance() = { tip' = 1; } }
+system Refs(target: Store<Repo>) {
+ command publish() = { choose r: Repo where r in target and r.tip == 0 { r.advance(); } }
+}
+scene publish {
+ given { store a: Repo[0..1]; store b: Repo[0..1];
+  let left = Refs { target: a }; let right = Refs { target: b }; }
+ when { left.publish(); right.publish(); } then { assert true; }
+}
+",
+        );
+        let scene = &ir.scenes[0];
+        let pool = harness::create_slot_pool_with_systems(
+            &ir.entities,
+            &HashMap::from([("Repo".to_owned(), 2)]),
+            2,
+            &ir.systems,
+        )
+        .unwrap();
+        let vctx = super::super::VerifyContext::from_ir(&ir);
+        let defs = super::super::defenv::DefEnv::from_ir(&ir);
+        for (event, selected, active, expected) in [
+            (0, 0, true, SatResult::Sat),
+            (0, 1, true, SatResult::Unsat),
+            (1, 1, true, SatResult::Sat),
+            (1, 0, true, SatResult::Unsat),
+            (1, 1, false, SatResult::Unsat),
+        ] {
+            let solver = AbideSolver::new();
+            let ctx = super::super::SceneTransitionCtx {
+                scene,
+                pool: &pool,
+                vctx: &vctx,
+                defs: &defs,
+                solver: &solver,
+                relevant_entities: &ir.entities,
+                relevant_systems: &ir.systems,
+                store_ranges: &super::super::scene_store_ranges(scene).property,
+                given_bindings: &HashMap::new(),
+                bound: 2,
+            };
+            let (transition, _) = encode_command(
+                &ctx,
+                &scene.events[event],
+                &ir.systems[0].actions[0],
+                1,
+                HashMap::new(),
+            )
+            .unwrap();
+            solver.assert(transition);
+            for slot in 0..2 {
+                for (step, enabled) in [(0, false), (1, slot != event || active)] {
+                    solver.assert(
+                        smt::smt_eq(
+                            pool.active_at("Repo", slot, step).unwrap(),
+                            &smt::bool_val(enabled),
+                        )
+                        .unwrap(),
+                    );
+                }
+                solver.assert(
+                    smt::smt_eq(
+                        pool.field_at("Repo", slot, "tip", 1).unwrap(),
+                        &smt::int_val(0),
+                    )
+                    .unwrap(),
+                );
+                solver.assert(
+                    smt::smt_eq(
+                        pool.field_at("Repo", slot, "tip", 2).unwrap(),
+                        &smt::int_val(i64::from(slot == selected)),
+                    )
+                    .unwrap(),
+                );
+            }
+            assert_eq!(
+                solver.check(),
+                expected,
+                "event {event}, selected {selected}, active {active}"
+            );
+        }
+    }
 
     #[test]
     fn scene_choose_create_preparation_uses_active_source_members_at_the_current_step() {

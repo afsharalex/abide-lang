@@ -782,7 +782,22 @@ fn try_encode_slot_index_expr(
     {
         if let Some(entity_name) = ctx.store_param_types.get(store_name.as_str()) {
             let k = try_encode_slot_expr(ctx, key, step)?;
-            return Ok(encode_store_membership(ctx.pool, entity_name, &k, step));
+            let slots = if let Some(stores) = &ctx.pool.scene_stores {
+                let range = stores
+                    .get(ctx.system_name)
+                    .and_then(|params| params.get(store_name))
+                    .filter(|range| &range.entity_type == entity_name)
+                    .ok_or_else(|| {
+                        format!(
+                            "missing or ambiguous scene store wiring for {}.{store_name}",
+                            ctx.system_name
+                        )
+                    })?;
+                range.start_slot..range.start_slot + range.slot_count
+            } else {
+                0..ctx.pool.slots_for(entity_name)
+            };
+            return encode_store_membership(ctx.pool, entity_name, &k, step, slots);
         }
     }
     let arr = try_encode_slot_expr(ctx, map, step)?;

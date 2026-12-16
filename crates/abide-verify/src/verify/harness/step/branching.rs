@@ -869,19 +869,29 @@ fn encode_legacy_choose(
             )?);
         }
     }
-    if !slot_options.is_empty() {
-        state.conjuncts.push(bool_or_all(slot_options));
-        // An empty selection binds the reader for later operations, but does
-        // not write a slot. Its frame is supplied by the enclosing transition.
-        if !ops.is_empty() {
-            state.mark_entity_slots(entity_name, n_slots);
-        }
+    // A mandatory choice is existential even when its pool is empty.
+    // A read-only body still needs a candidate, but writes no slots.
+    state.conjuncts.push(bool_or_all(slot_options));
+    if !ops.is_empty() {
+        state.mark_entity_slots(entity_name, n_slots);
     }
     state.touched.extend(nested_touched);
     if let Some(entity) = entity {
         register_legacy_choose_params(state, var, entity, ctx.step.step)?;
     }
     Ok(())
+}
+
+/// Only scene events carry the receiver wiring needed to resolve the
+/// selection variable as a store member. Keep unqualified choice global.
+fn bind_scene_candidate(ctx: &mut SlotEncodeCtx<'_>, var: &str) {
+    if ctx.pool.scene_stores.is_some() {
+        let prefix = format!("{var}.");
+        ctx.params
+            .retain(|key, _| key != var && !key.starts_with(&prefix));
+        ctx.bindings
+            .insert(var.to_owned(), (ctx.entity.to_owned(), ctx.slot));
+    }
 }
 
 fn encode_legacy_choose_slot(
@@ -892,7 +902,14 @@ fn encode_legacy_choose_slot(
     params: &HashMap<String, SmtValue>,
     nested_touched: &mut HashSet<(String, usize)>,
 ) -> Result<Bool, String> {
-    let slot_ctx = legacy_slot_ctx(ctx, bound.entity_name, bound.slot, params.clone(), "");
+    let mut slot_ctx = legacy_slot_ctx(
+        ctx,
+        bound.entity_name,
+        bound.slot,
+        params.clone(),
+        &ctx.scope.owning_system_name,
+    );
+    bind_scene_candidate(&mut slot_ctx, bound.var);
     let mut parts = Vec::new();
     let active_opt = match ctx
         .step
@@ -2103,7 +2120,7 @@ fn legacy_formula(conjuncts: Vec<Bool>) -> Bool {
     }
 }
 
-fn bool_or_all(disjuncts: Vec<Bool>) -> Bool {
+pub(super) fn bool_or_all(disjuncts: Vec<Bool>) -> Bool {
     if disjuncts.is_empty() {
         smt::bool_const(false)
     } else {
@@ -2862,7 +2879,8 @@ fn encode_macro_choose_slot(
 ) -> Result<MacroBranch, String> {
     let pool = ctx.step.pool;
     let step = ctx.step.step;
-    let slot_ctx = macro_action_slot_ctx(ctx, choose.entity, slot, params.clone());
+    let mut slot_ctx = macro_action_slot_ctx(ctx, choose.entity, slot, params.clone());
+    bind_scene_candidate(&mut slot_ctx, choose.var);
     let mut conjuncts = vec![branch.formula.clone()];
     if let Some(SmtValue::Bool(active)) = pool.active_at(choose.entity, slot, step) {
         conjuncts.push(active.clone());

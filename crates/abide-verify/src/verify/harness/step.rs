@@ -593,6 +593,70 @@ mod tests {
     }
 
     #[test]
+    fn empty_pool_disables_mandatory_choice() {
+        let ir = crate::verify::tests::lower_source_file(
+            "empty.ab",
+            "entity Repo { tip: int = 0; action publish() = { tip' = 1; } }
+             system Refs(repos: Store<Repo>) {
+               command publish() = { choose r: Repo where true { r.publish(); } }
+             }",
+        );
+        let pool =
+            create_slot_pool(&ir.entities, &HashMap::from([("Repo".to_owned(), 0)]), 1).unwrap();
+        let vctx = VerifyContext::from_ir(&ir);
+        let (formula, _) = try_encode_step_inner(
+            &pool,
+            &vctx,
+            &ir.entities,
+            &ir.systems,
+            &ir.systems[0].actions[0],
+            0,
+            StepEncodingOptions::root(),
+        )
+        .unwrap();
+        let solver = AbideSolver::new();
+        solver.assert(formula);
+        assert_eq!(solver.check(), SatResult::Unsat);
+    }
+
+    #[test]
+    fn empty_pool_disables_nested_mandatory_choice() {
+        let entity = make_step_test_entity();
+        let mut repo = make_step_test_entity();
+        repo.name = "Repo".to_owned();
+        let entities = [entity.clone(), repo];
+        let vctx = make_step_test_vctx();
+        let pool = create_slot_pool(
+            &entities,
+            &HashMap::from([(entity.name.clone(), 1), ("Repo".to_owned(), 0)]),
+            1,
+        )
+        .unwrap();
+        let (formulas, _, _) = nested::try_encode_nested_op(
+            nested::NestedOpCtx {
+                entities: &entities,
+                ..nested_test_ctx(&pool, &vctx, &entity, &HashMap::new())
+            },
+            &IRAction::Choose {
+                var: "r".to_owned(),
+                entity: "Repo".to_owned(),
+                filter: Box::new(IRExpr::Lit {
+                    ty: IRType::Bool,
+                    value: LitVal::Bool { value: true },
+                    span: None,
+                }),
+                ops: vec![],
+            },
+        )
+        .unwrap();
+        let solver = AbideSolver::new();
+        for formula in formulas {
+            solver.assert(formula);
+        }
+        assert_eq!(solver.check(), SatResult::Unsat);
+    }
+
+    #[test]
     fn try_encode_nested_op_resolves_apply_targets_and_crosscalls() {
         let entity = make_step_test_entity();
         let vctx = make_step_test_vctx();

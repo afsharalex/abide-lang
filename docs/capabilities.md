@@ -71,6 +71,13 @@ satisfy parameter refinements. The query reads the final state through
 the receiver's store bindings. Multiple receivers of the same system with
 private state require separate replica support.
 
+For [symbolic scene selections](../crates/abide/tests/state_expression_soundness.rs),
+`choose r: Repository where r in repos { r.publish(); }` selects an active
+member of the store wired to `repos` at that step. This works on a direct
+command and through a program proc node. An empty store supplies no candidate,
+even if another store contains a repository. Use `where true` to allow any
+active repository across stores.
+
 In a symbolic scene, `when { git.commit(c, false); }` requests a **completed**
 program proc. The trace includes admission and a separate transition for
 each executed node. In `prepare.Ready -> write -> publish`, returning

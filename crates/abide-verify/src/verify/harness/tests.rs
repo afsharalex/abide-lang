@@ -2809,7 +2809,14 @@ fn guard_store_membership_and_store_quant_inference_cover_recursive_paths() {
         1,
     )
     .expect("valid test encoding");
-    let membership = super::guard::encode_store_membership(&pool, "Order", &smt::int_val(0), 0);
+    let membership = super::guard::encode_store_membership(
+        &pool,
+        "Order",
+        &smt::int_val(0),
+        0,
+        0..pool.slots_for("Order"),
+    )
+    .unwrap();
     let solver = AbideSolver::new();
     if let Some(SmtValue::Bool(active)) = pool.active_at("Order", 0, 0) {
         solver.assert(active);
@@ -3554,7 +3561,7 @@ fn guard_helpers_cover_wrappers_unary_values_and_non_empty_forall() {
     );
 
     let empty_membership =
-        super::guard::encode_store_membership(&pool, "Missing", &smt::int_val(0), 0);
+        super::guard::encode_store_membership(&pool, "Missing", &smt::int_val(0), 0, 0..0).unwrap();
     assert_value_eq(&empty_membership, &smt::bool_val(false));
 
     let forall = IRExpr::Forall {

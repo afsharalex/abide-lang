@@ -741,6 +741,110 @@ fn git_conditional_publication_executes_only_the_selected_actions_in_order() {
     );
 }
 
+fn publication_choice(filter: &str, receiver: &str, target: &str) -> String {
+    r#"
+    entity Repository {
+        refs: Map<string,int> = Map();
+        action publish() = { refs' = refs["main" := 1]; }
+    }
+    system References(repos: Store<Repository>) {
+        command publish() = { choose r: Repository where FILTER { r.publish(); } }
+    }
+    program Git(local: Store<Repository>[..1]) {
+        let refs = References { repos: local };
+        proc commit() { publish = refs.publish(); }
+    }
+    scene publish_tip {
+        given {
+            store spare: Repository[1]; store work: Repository[1];
+            let app = RECEIVER;
+            let selected = one Repository in work;
+            let other = one Repository in spare;
+        }
+        when { CALL; }
+        then { assert OBSERVE; }
+    }
+    "#
+    .replace("FILTER", filter)
+    .replace(
+        "RECEIVER",
+        if receiver == "Git" {
+            "Git { local: work }"
+        } else {
+            "References { repos: work }"
+        },
+    )
+    .replace(
+        "CALL",
+        if receiver == "Git" {
+            "app.commit()"
+        } else {
+            "app.publish()"
+        },
+    )
+    .replace("OBSERVE", target)
+}
+
+#[test]
+fn git_store_choice_checks_preconditions_on_the_selected_instance() {
+    for solver in ["z3", "cvc5"] {
+        let report = verify(include_str!("fixtures/git-store-contract.ab"), solver);
+        assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+        let rows = report["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 2, "{report}");
+        let ready = rows.iter().find(|r| r["name"] == "selected_ready").unwrap();
+        assert_eq!(ready["kind"], "scene_pass", "{ready}");
+        let fault = rows
+            .iter()
+            .find(|r| r["name"] == "selected_unready")
+            .unwrap();
+        assert_eq!(fault["kind"], "verification_error", "{fault}");
+        assert_eq!(fault["category"], "invalid_input", "{fault}");
+        assert!(
+            fault["reason"]
+                .as_str()
+                .unwrap()
+                .contains("precondition of 'Repository::publish'"),
+            "{fault}"
+        );
+    }
+}
+
+#[test]
+fn git_store_choice_cannot_publish_without_a_repository() {
+    for receiver in ["References", "Git"] {
+        let source = publication_choice("r in repos", receiver, "true")
+            .replace("let selected = one Repository in work;", "")
+            .replace("let other = one Repository in spare;", "")
+            .replace("work: Repository[1]", "work: Repository[0..0]");
+        // Neither an active spare nor an entirely empty pool can supply a member.
+        for case in [&source, &source.replace("store spare: Repository[1];", "")] {
+            check_verdicts(case, &[("publish_tip", "scene_fail")]);
+        }
+    }
+}
+
+#[test]
+fn git_store_choice_publishes_only_to_the_wired_repository() {
+    for receiver in ["References", "Git"] {
+        for (filter, observation, verdict) in [
+            (
+                "r in repos",
+                r#"selected.refs["main"] == 1 and not ("main" in other.refs)"#,
+                "scene_pass",
+            ),
+            ("r in repos", r#""main" in other.refs"#, "scene_fail"),
+            ("not (r in repos)", r#""main" in other.refs"#, "scene_pass"),
+            ("true", r#""main" in other.refs"#, "scene_pass"),
+        ] {
+            check_verdicts(
+                &publication_choice(filter, receiver, observation),
+                &[("publish_tip", verdict)],
+            );
+        }
+    }
+}
+
 #[test]
 fn git_proc_branch_listing_includes_each_present_key() {
     check_verdicts(

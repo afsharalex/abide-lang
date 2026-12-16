@@ -1,0 +1,31 @@
+entity Repository {
+    ready: bool;
+    tip: int = 0;
+    action publish() requires ready = { tip' = 1; }
+}
+system References(repos: Store<Repository>) {
+    command publish() = { choose r: Repository where r in repos { r.publish(); } }
+}
+program Git(unused: Store<Repository>[..1], storage: Store<Repository>[..1]) {
+    let other = References { repos: unused };
+    let refs = References { repos: storage };
+    proc commit() { publish = refs.publish(); }
+}
+scene selected_ready {
+    given {
+        store work: Repository[1]; store spare: Repository[1];
+        let app = Git { unused: spare, storage: work };
+        let w = one Repository in work where w.ready; let s = one Repository in spare where not s.ready;
+    }
+    when { app.commit(); }
+    then { assert w.tip == 1 and s.tip == 0; }
+}
+scene selected_unready {
+    given {
+        store work: Repository[1]; store spare: Repository[1];
+        let app = Git { unused: spare, storage: work };
+        let w = one Repository in work where not w.ready; let s = one Repository in spare where s.ready;
+    }
+    when { app.commit(); }
+    then { assert true; }
+}
