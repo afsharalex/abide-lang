@@ -1332,6 +1332,9 @@ pub(crate) fn check_scene(ir: &IRProgram, scene: &IRScene) -> VerificationResult
         span: scene.span,
         file: scene.file.clone(),
     };
+    if crate::verify::scene::calls_workflow(ir, scene) {
+        return unsupported("program proc completion is unavailable on the process route".into());
+    }
     let layout = match ProcessInstances::for_scene(scene) {
         Ok(layout) => layout,
         Err(reason) => return unsupported(reason),

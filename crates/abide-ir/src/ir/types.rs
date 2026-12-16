@@ -2563,6 +2563,14 @@ impl IRProgram {
         self.require_atomic_fragment_within(false, false, Some(reachable))
     }
 
+    /// Only for routes that check contracts at every reached call prefix.
+    pub fn require_atomic_operation_bodies_for(
+        &self,
+        reachable: &std::collections::BTreeSet<OperationKey>,
+    ) -> Result<(), std::string::String> {
+        self.require_atomic_fragment_within(true, false, Some(reachable))
+    }
+
     fn require_atomic_fragment_within(
         &self,
         contracts_checked: bool,

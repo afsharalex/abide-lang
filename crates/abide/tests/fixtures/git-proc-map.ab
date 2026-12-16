@@ -17,6 +17,10 @@ scene entry_read {
     given { store repos: Repository[1]; let git = Git { repos: repos }; let r = one Repository in repos; }
     when { git.commit(); } then { assert r.refs["main"] == 1; }
 }
+scene missing_after_commit {
+    given { store repos: Repository[1]; let git = Git { repos: repos }; let r = one Repository in repos; }
+    when { git.commit(); } then { assert r.refs["missing"] == 1; }
+}
 scene published {
     given { store repos: Repository[1]; let refs = References { repos: repos }; let r = one Repository in repos; }
     when { refs.publish(); } then { assert r.refs["main"] == 1; }

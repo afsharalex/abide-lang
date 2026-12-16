@@ -1245,8 +1245,9 @@ fn lower_program_proc_synthesizes_refined_params_and_outcome_actions() {
             .iter()
             .any(|step| matches!(step, IRAction::Match { arms, .. }
                 if arms.iter().any(|arm| matches!(&arm.pattern, IRPattern::PCtor { name, .. } if name == "ok"))
-                    && arms.iter().any(|arm| matches!(&arm.pattern, IRPattern::PWild)))),
-        "outcome-bearing proc node should synthesize match arms for return variants and fallback: {:?}",
+                    && arms.iter().any(|arm| matches!(&arm.pattern, IRPattern::PCtor { name, .. } if name == "fail"))
+                    && arms.len() == 2)),
+        "each possible outcome must enable exactly its own arm: {:?}",
         charge_action.body
     );
     let Some(IRAction::Choose {

@@ -11,6 +11,7 @@ mod qualify;
 #[cfg(test)]
 mod relation_expr;
 mod system;
+pub use system::{proc_instance_entity_name, proc_outcome_name, proc_step_name};
 
 use expr::{card_from_text, lower_expr};
 use system::{lower_extern, lower_system, synthesize_proc_entities};

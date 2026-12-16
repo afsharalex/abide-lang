@@ -742,25 +742,149 @@ fn git_conditional_publication_executes_only_the_selected_actions_in_order() {
 }
 
 #[test]
+fn git_proc_branch_listing_includes_each_present_key() {
+    check_verdicts(
+        include_str!("fixtures/git-proc-list.ab"),
+        &[("listed", "scene_pass"), ("omitted", "scene_fail")],
+    );
+}
+
+#[test]
+fn git_proc_scene_completes_the_selected_route_and_shows_each_step() {
+    for solver in ["z3", "cvc5"] {
+        let report = verify(include_str!("fixtures/git-proc-completion.ab"), solver);
+        assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+        let rows = report["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 4, "{report}");
+        for (name, steps) in [
+            ("committed", 4),
+            ("refused", 2),
+            ("unfinished", 0),
+            ("refused_cannot_publish", 0),
+        ] {
+            let row = rows.iter().find(|r| r["name"] == name).unwrap();
+            if steps == 0 {
+                assert_eq!(row["kind"], "scene_fail", "{row}");
+                continue;
+            }
+            assert_eq!(row["kind"], "scene_pass", "{row}");
+            let behavior = row
+                .pointer("/evidence/payload/payload/payload/payload/behavior")
+                .unwrap();
+            assert_eq!(behavior["states"].as_array().unwrap().len(), steps + 1);
+            let transitions = behavior["transitions"].as_array().unwrap();
+            assert_eq!(transitions.len(), steps);
+            for (step, cmd) in transitions.iter().zip([
+                "commit",
+                "__abide_proc_commit__node__prepare",
+                "__abide_proc_commit__node__write",
+                "__abide_proc_commit__node__publish",
+            ]) {
+                assert_eq!(step["atomic_steps"][0]["command"], cmd);
+            }
+        }
+    }
+}
+
+#[test]
+fn git_proc_scene_checks_node_contract_before_the_desired_outcome() {
+    let original = include_str!("fixtures/git-proc-completion.ab");
+    for source in [
+        original.replace(
+            "action write() when",
+            "action write() requires tip == 7 when",
+        ),
+        original.replace(
+            "when phase == 1 =",
+            "when phase == 1 ensures phase' == 44 =",
+        ),
+    ] {
+        for solver in ["z3", "cvc5"] {
+            let report = verify(&source, solver);
+            let rows = report["results"].as_array().unwrap();
+            let row = |name: &str| rows.iter().find(|r| r["name"] == name).unwrap();
+            for name in ["committed", "unfinished"] {
+                let result = row(name);
+                assert_eq!(result["kind"], "verification_error", "{result}");
+                assert_eq!(result["category"], "invalid_input", "{result}");
+                assert!(
+                    result["reason"]
+                        .as_str()
+                        .unwrap()
+                        .contains("CommitCase::write"),
+                    "{result}"
+                );
+            }
+            assert_eq!(row("refused")["kind"], "scene_pass", "{}", row("refused"));
+            assert_eq!(row("refused_cannot_publish")["kind"], "scene_fail");
+        }
+    }
+}
+
+#[test]
+fn git_proc_scene_diagnoses_ambiguous_completion_before_solving() {
+    let original = include_str!("fixtures/git-proc-completion.ab");
+    for (source, reason) in [
+        (
+            original.replace("prepare.Ready -> write -> publish;", ""),
+            "single chain",
+        ),
+        (
+            original.replace(
+                "git.commit(c, false);",
+                "let a = git.commit(c, false); let b = git.commit(c, false); assume a -> b;",
+            ),
+            "one invocation",
+        ),
+    ] {
+        let report = verify(&source, "z3");
+        let row = &report["results"][0];
+        assert_eq!(row["kind"], "verification_error", "{report}");
+        assert_eq!(row["category"], "unsupported");
+        assert!(row["reason"].as_str().unwrap().contains(reason), "{row}");
+    }
+}
+
+#[test]
+fn git_proc_scene_cannot_stop_at_a_blocked_successor() {
+    let source = include_str!("fixtures/git-proc-completion.ab")
+        .replace(
+            "command write(c: CommitCase) =",
+            "command write(c: CommitCase) when false =",
+        )
+        .replace("assert c.phase < 3;", "assert c.phase == 1;");
+    check_verdicts(
+        &source,
+        &[
+            ("committed", "scene_fail"),
+            ("refused", "scene_pass"),
+            ("unfinished", "scene_fail"),
+            ("refused_cannot_publish", "scene_fail"),
+        ],
+    );
+}
+
+#[test]
 fn a_git_proc_entry_reports_the_missing_ref_and_the_observation_step() {
     for solver in ["z3", "cvc5"] {
         let report = verify(include_str!("fixtures/git-proc-map.ab"), solver);
         assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
         let rows = report["results"].as_array().unwrap();
         for (name, kind) in [
-            ("at_entry", "scene_pass"),
-            ("entry_read", "verification_error"),
+            ("at_entry", "scene_fail"),
+            ("entry_read", "scene_pass"),
+            ("missing_after_commit", "verification_error"),
             ("published", "scene_pass"),
             ("wrong_tip", "scene_fail"),
         ] {
             let row = rows.iter().find(|row| row["name"] == name).unwrap();
             assert_eq!(row["kind"], kind, "{row}");
-            if name == "entry_read" {
+            if name == "missing_after_commit" {
                 assert_eq!(row["category"], "invalid_input", "{row}");
                 let reason = row["reason"].as_str().unwrap();
                 assert!(
-                    reason.contains(r#"r.refs["main"]"#)
-                        && reason.contains("at state 1")
+                    reason.contains(r#"r.refs["missing"]"#)
+                        && reason.contains("at state 2")
                         && reason.contains("can be absent"),
                     "{reason}"
                 );

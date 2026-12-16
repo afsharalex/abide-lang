@@ -62,6 +62,8 @@ pub use self::temporal::{
 /// `bound + 1` time steps. Variables are named `{entity}_s{slot}_{field}_t{step}`.
 #[derive(Debug, Clone)]
 pub struct SlotPool {
+    /// Available only while encoding a scene prefix, never a later assertion.
+    pub(super) scene_prefix: std::rc::Weak<smt::AbideSolver>,
     /// (`entity`, `slot`, `field`) → vec of `SmtValue` per time step
     pub field_vars: HashMap<(String, usize, String), Vec<SmtValue>>,
     /// (`entity`, `slot`) → vec of `Bool` active flags per time step
@@ -278,6 +280,7 @@ pub fn create_slot_pool_with_systems(
         }
 
         SlotPool {
+            scene_prefix: std::rc::Weak::new(),
             field_vars,
             active_vars,
             pool_sizes,

@@ -48,6 +48,8 @@ The same symbols occur in several grammars. A **process** (`proc`) declares depe
 
 The [workflow examples](../examples/task-scheduler/processes/README.md) exercise arrow chains, joins, outcome matching, nesting and component exposure. The [scene controls](../examples/task-scheduler/processes/scene-operators.ab) include both orderings and a scene that must fail when both exclusive alternatives are required.
 
+For a [program proc in a scene](../crates/abide/tests/fixtures/git-proc-completion.ab), the occurrence extends through completion. In a chain, a mismatched outcome can end the call early. A disabled required successor leaves it incomplete. See the [scene limits](capabilities.md) for supported shapes.
+
 ## Choosing a value, choosing a transition, and binding a name
 
 | Where you write it | What it means | What you can conclude |

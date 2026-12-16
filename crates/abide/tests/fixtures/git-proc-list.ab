@@ -1,0 +1,20 @@
+entity GitRef {
+  refs: Map<string,string> = Map("main","one","topic","one");
+  names: Set<string> = Set();
+  action list() = { names' = Map::domain(refs); }
+}
+system Refs(rs: Store<GitRef>) { command list(c: GitRef) = { c.list(); } }
+program Git(rs: Store<GitRef>) {
+ let refs = Refs { rs: rs };
+ proc branch(c: GitRef) { list = refs.list(c); }
+}
+scene listed {
+ given { store rs: GitRef[1]; let git = Git { rs: rs }; let c = one GitRef in rs; }
+ when { git.branch(c); }
+ then { assert c.names == Set("main","topic"); }
+}
+scene omitted {
+ given { store rs: GitRef[1]; let git = Git { rs: rs }; let c = one GitRef in rs; }
+ when { git.branch(c); }
+ then { assert c.names == Set("main"); }
+}

@@ -36,6 +36,16 @@ pub(super) fn string_literal_id(value: &str) -> i64 {
     })
 }
 
+/// Candidates for a support proof only. String variables may also denote
+/// atoms absent from the interner.
+pub(super) fn string_candidates() -> Vec<i64> {
+    STRING_INTERNER.with(|interner| {
+        let mut ids = interner.borrow().values().copied().collect::<Vec<_>>();
+        ids.sort_unstable();
+        ids
+    })
+}
+
 /// Give each model atom a concrete string for this equality-based encoding.
 pub(super) fn string_from_model_atom(atom: &abide_core::integer::BigInt) -> String {
     STRING_INTERNER.with(|interner| {

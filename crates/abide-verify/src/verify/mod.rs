@@ -3319,7 +3319,10 @@ impl<'a, 'e> VerifyAllRun<'a, 'e> {
             return explicit::process::verify::check_scene(self.ir, scene_block)
                 .with_source(scene_block.span, scene_block.file.clone());
         }
-        if !call_domains::needs_prefix_check(self.ir) {
+        if scene_block.query_bindings.is_empty()
+            && !scene::calls_workflow(self.ir, scene_block)
+            && !call_domains::needs_prefix_check(self.ir)
+        {
             if let Some(result) = relational::try_check_scene_block_relational(self.ir, scene_block)
             {
                 return result.with_source(scene_block.span, scene_block.file.clone());

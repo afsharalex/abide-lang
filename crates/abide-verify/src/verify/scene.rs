@@ -29,7 +29,7 @@ use super::scope::{
 use super::smt::SmtValue;
 use super::walkers::{
     collect_event_body_entities, collect_field_refs_in_expr, elapsed_ms,
-    extract_operational_witness_value, extract_state_from_model, find_unsupported_scene_expr,
+    extract_operational_witness_value, extract_scene_state, find_unsupported_scene_expr,
     scan_event_creates,
 };
 use super::{
@@ -41,6 +41,15 @@ use super::{VerificationResult, VerifyConfig};
 mod bindings;
 mod results;
 mod routing;
+mod workflow;
+
+pub(super) fn calls_workflow(ir: &IRProgram, scene: &IRScene) -> bool {
+    scene.events.iter().any(|event| {
+        ir.systems
+            .iter()
+            .any(|s| s.name == event.system && s.procs.iter().any(|p| p.name == event.event))
+    })
+}
 
 pub(super) use routing::{needs_smt_activation_routing, unsupported_activation_routing};
 
@@ -614,7 +623,7 @@ fn scene_pass_evidence(ctx: &SceneEvidenceCtx<'_>) -> Result<EvidenceEnvelope, S
         .ok_or_else(|| "solver did not provide a model for scene witness extraction".to_owned())?;
     let mut behavior = op::Behavior::builder();
     for step in 0..=ctx.bound {
-        behavior = behavior.state(extract_state_from_model(
+        behavior = behavior.state(extract_scene_state(
             &model,
             ctx.pool,
             ctx.vctx,
@@ -830,8 +839,48 @@ pub(super) fn check_scene_block(
     config: &VerifyConfig,
     deadline: Option<Instant>,
 ) -> VerificationResult {
+    let start = Instant::now();
+    let local = (config.bmc_timeout_ms > 0)
+        .then(|| start.checked_add(std::time::Duration::from_millis(config.bmc_timeout_ms)))
+        .flatten();
+    let deadline = deadline
+        .zip(local)
+        .map(|(a, b)| a.min(b))
+        .or(deadline)
+        .or(local);
+    let workflows = match workflow::Workflows::collect(ir, scene) {
+        Ok(plan) => plan,
+        Err(reason) => return *scene_encoding_error(scene, reason, scene.span),
+    };
+    let Some(workflows) = workflows else {
+        return check_route(ir, vctx, defs, scene, config, deadline, None);
+    };
+    // Each terminal outcome is a possible witness. UNSAT requires exhausting
+    // every route, under one deadline, with the same unknown/error policy.
+    bindings::search_bindings(scene, start, deadline, workflows.routes(), |choices| {
+        let (route, ports) = workflows.expand(scene, choices);
+        check_route(ir, vctx, defs, &route, config, deadline, Some(&ports))
+    })
+}
+
+fn check_route(
+    ir: &IRProgram,
+    vctx: &VerifyContext,
+    defs: &defenv::DefEnv,
+    scene: &IRScene,
+    config: &VerifyConfig,
+    deadline: Option<Instant>,
+    workflow_ports: Option<&[workflow::Port]>,
+) -> VerificationResult {
     // A scene runs only its events and their callees.
-    if let Err(reason) = ir.require_atomic_operations_for(&super::scene_operations(ir, scene)) {
+    let operations = super::scene_operations(ir, scene);
+    let workflow = workflow_ports.is_some();
+    let supported = if workflow && super::call_domains::needs_prefix_check(ir) {
+        ir.require_atomic_operation_bodies_for(&operations)
+    } else {
+        ir.require_atomic_operations_for(&operations)
+    };
+    if let Err(reason) = supported {
         return *scene_encoding_error(scene, reason, scene.span);
     }
     if let Some(result) = unsupported_activation_routing(ir, scene) {
@@ -842,7 +891,7 @@ pub(super) fn check_scene_block(
         Ok(scope) => scope,
         Err(result) => return *result,
     };
-    let pool = match create_slot_pool_with_systems(
+    let mut pool = match create_slot_pool_with_systems(
         &scope.relevant_entities,
         &scope.scope,
         scope.bound,
@@ -876,14 +925,6 @@ pub(super) fn check_scene_block(
     };
     let result_domains = results::result_domains(scene, &scope.relevant_systems);
     domains.extend(result_domains.iter().map(|domain| domain.slots.clone()));
-    // All assignments share the scene's budget, including encoding time.
-    let local_deadline = (config.bmc_timeout_ms > 0)
-        .then(|| start.checked_add(std::time::Duration::from_millis(config.bmc_timeout_ms)))
-        .flatten();
-    let deadline = match (deadline, local_deadline) {
-        (Some(caller), Some(local)) => Some(caller.min(local)),
-        (caller, local) => caller.or(local),
-    };
     bindings::search_bindings(
         scene,
         start,
@@ -893,7 +934,10 @@ pub(super) fn check_scene_block(
             super::call_domains::take();
             super::property::clear_prop_precondition_obligations();
             super::property::clear_path_guard_stack();
-            let solver = AbideSolver::new();
+            let solver = std::rc::Rc::new(AbideSolver::new());
+            if workflow {
+                pool.scene_prefix = std::rc::Rc::downgrade(&solver);
+            }
             let Some(timeout) = clamp_timeout_to_deadline(config.bmc_timeout_ms, deadline) else {
                 return scene_solver_result(
                     scene,
@@ -1004,6 +1048,8 @@ pub(super) fn check_scene_block(
                 &groups,
                 fixed_steps.as_deref(),
                 super::call_domains::needs_prefix_check(ir),
+                // abide-audit: allow-silent-fallback -- ordinary scenes have no proc outcome constraints
+                workflow_ports.unwrap_or_default(),
             ) {
                 return *result;
             }
@@ -1056,8 +1102,14 @@ pub(super) fn check_scene_block(
                         given_bindings: &bindings.given,
                         store_ranges: &then_ctx.store_ranges,
                         bound: scope.bound,
-                    })
-                    .ok();
+                    });
+                    let evidence = match evidence {
+                        Ok(evidence) => Some(evidence),
+                        Err(reason) if workflow => {
+                            return *scene_encoding_error(scene, reason, scene.span)
+                        }
+                        Err(_) => None,
+                    };
                     let elapsed = elapsed_ms(&start);
                     scene_solver_result(scene, result, elapsed, evidence)
                 }
@@ -2383,6 +2435,7 @@ fn assert_scene_step_transitions(
     groups: &SceneGroupPlan,
     fixed_steps: Option<&[i64]>,
     check_prefixes: bool,
+    ports: &[workflow::Port],
 ) -> SceneCheckResult<()> {
     for step in 0..ctx.bound {
         if check_prefixes {
@@ -2411,6 +2464,9 @@ fn assert_scene_step_transitions(
         }
         let refs: Vec<&Bool> = disjuncts.iter().collect();
         ctx.solver.assert(smt::bool_or(&refs));
+        for port in ports {
+            port.constrain(ctx, plan, step)?;
+        }
     }
     Ok(())
 }
@@ -3038,6 +3094,95 @@ mod tests {
             matches!(result, VerificationResult::SceneFail { .. }),
             "{result:?}"
         );
+    }
+
+    #[test]
+    fn scene_proc_checks_the_write_prefix_and_retains_completed_evidence() {
+        let source = include_str!("../../../abide/tests/fixtures/git-proc-completion.ab");
+        let check = |text: &str| {
+            let ir = crate::verify::tests::lower_source_file("git.ab", text);
+            let vctx = VerifyContext::from_ir(&ir);
+            check_scene_block(
+                &ir,
+                &vctx,
+                &vctx.defs,
+                &ir.scenes[0],
+                &VerifyConfig::default(),
+                None,
+            )
+        };
+        let actual = check(source);
+        let faulty = check(&source.replace(
+            "action write() when",
+            "action write() requires tip == 7 when",
+        ));
+        assert!(
+            matches!(
+                actual,
+                VerificationResult::ScenePass {
+                    evidence: Some(_),
+                    ..
+                }
+            ) && matches!(
+                faulty,
+                VerificationResult::VerificationError {
+                    category: super::super::VerificationErrorCategory::InvalidInput,
+                    ..
+                }
+            ),
+            "{actual:?}, {faulty:?}"
+        );
+    }
+
+    #[test]
+    fn scene_proc_listing_checks_the_entire_domain_and_decodes_only_live_arguments() {
+        let source = include_str!("../../../abide/tests/fixtures/git-proc-list.ab");
+        let ir = crate::verify::tests::lower_source_file("list.ab", source);
+        let vctx = VerifyContext::from_ir(&ir);
+        let actual = ir
+            .scenes
+            .iter()
+            .map(|s| check_scene_block(&ir, &vctx, &vctx.defs, s, &VerifyConfig::default(), None))
+            .collect::<Vec<_>>();
+        assert!(
+            matches!(
+                actual.as_slice(),
+                [
+                    VerificationResult::ScenePass {
+                        evidence: Some(_),
+                        ..
+                    },
+                    VerificationResult::SceneFail { .. }
+                ]
+            ),
+            "{actual:?}"
+        );
+    }
+
+    #[test]
+    fn scene_proc_requires_a_terminal_outcome_before_then() {
+        let source = include_str!("../../../abide/tests/fixtures/git-proc-completion.ab");
+        let ir = crate::verify::tests::lower_source_file("git.ab", source);
+        let vctx = VerifyContext::from_ir(&ir);
+        let actual = ir
+            .scenes
+            .iter()
+            .map(|scene| {
+                match check_scene_block(
+                    &ir,
+                    &vctx,
+                    &vctx.defs,
+                    scene,
+                    &VerifyConfig::default(),
+                    None,
+                ) {
+                    VerificationResult::SceneFail { .. } => false,
+                    VerificationResult::ScenePass { .. } => true,
+                    other => panic!("{other:?}"),
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actual, [true, true, false, false]);
     }
 
     #[test]

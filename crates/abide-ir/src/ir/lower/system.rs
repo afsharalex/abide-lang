@@ -805,21 +805,15 @@ fn lower_proc_node_actions(
                 }],
             });
         }
-        arms.push(IRActionMatchArm {
-            pattern: IRPattern::PWild,
-            guard: None,
-            body: vec![IRAction::Choose {
-                var: proc_instance_var(proc),
-                entity: hidden_entity.to_owned(),
-                filter: Box::new(filter),
-                ops: vec![IRAction::Apply {
-                    target: proc_instance_var(proc),
-                    transition: proc_node_mark_transition_name(node),
-                    refs: Vec::new(),
-                    args: Vec::new(),
-                }],
-            }],
-        });
+        // Operational matches allow every matching arm. The constructors
+        // already cover even the outcomes without outgoing edges. A wildcard
+        // here would let a matching result lose its port nondeterministically.
+        if arms.is_empty() {
+            ctx.push_error(
+                format!("cannot determine enum outcomes for proc node {}", node.name),
+                proc.span,
+            );
+        }
         actions.push(IRAction::Match {
             scrutinee: IRActionMatchScrutinee::Var {
                 name: node.name.clone(),
@@ -849,7 +843,7 @@ fn lower_proc_node_actions(
     }
 }
 
-fn proc_instance_entity_name(system: &str, proc: &str) -> String {
+pub fn proc_instance_entity_name(system: &str, proc: &str) -> String {
     format!("__abide_procinst__{system}__{proc}")
 }
 
@@ -866,11 +860,19 @@ fn node_done_field_name(node: &E::EProcNode) -> String {
 }
 
 fn node_outcome_field_name(node: &E::EProcNode, port: &str) -> String {
-    format!("outcome__{}__{port}", node.name)
+    proc_outcome_name(&node.name, port)
+}
+
+pub fn proc_outcome_name(node: &str, port: &str) -> String {
+    format!("outcome__{node}__{port}")
 }
 
 fn proc_node_action_name(proc: &E::EProc, node: &str) -> String {
-    format!("__abide_proc_{}__node__{node}", proc.name)
+    proc_step_name(&proc.name, node)
+}
+
+pub fn proc_step_name(proc: &str, node: &str) -> String {
+    format!("__abide_proc_{proc}__node__{node}")
 }
 
 fn proc_node_mark_transition_name(node: &E::EProcNode) -> String {
@@ -1094,7 +1096,7 @@ fn encode_proc_dep_cond(
             Some(port) => entity_field_expr(
                 proc,
                 entity,
-                &format!("outcome__{node}__{port}"),
+                &proc_outcome_name(node, port),
                 IRType::Bool,
                 span,
             ),

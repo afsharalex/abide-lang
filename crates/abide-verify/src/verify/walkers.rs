@@ -2189,6 +2189,29 @@ pub(super) fn extract_state_from_model(
     systems: &[IRSystem],
     step: usize,
 ) -> Result<op::State, String> {
+    extract_state(model, pool, vctx, entities, systems, step, false)
+}
+
+pub(super) fn extract_scene_state(
+    model: &Model,
+    pool: &SlotPool,
+    vctx: &VerifyContext,
+    entities: &[IREntity],
+    systems: &[IRSystem],
+    step: usize,
+) -> Result<op::State, String> {
+    extract_state(model, pool, vctx, entities, systems, step, true)
+}
+
+fn extract_state(
+    model: &Model,
+    pool: &SlotPool,
+    vctx: &VerifyContext,
+    entities: &[IREntity],
+    systems: &[IRSystem],
+    step: usize,
+    scene: bool,
+) -> Result<op::State, String> {
     let mut state = op::State::builder();
 
     for entity in entities {
@@ -2220,6 +2243,22 @@ pub(super) fn extract_state_from_model(
 
             let mut entity_state = op::EntityState::builder(active);
             for field in &entity.fields {
+                // Admission initializes the synthetic proc arguments. Before
+                // that there is no argument to display. In particular the SMT
+                // placeholder for an entity argument need not be a valid slot.
+                if scene
+                    && !active
+                    && matches!(field.ty, IRType::Entity { .. })
+                    && field.name.starts_with("param__")
+                    && systems.iter().any(|s| {
+                        s.procs.iter().any(|p| {
+                            crate::ir::lower::proc_instance_entity_name(&s.name, &p.name)
+                                == entity.name
+                        })
+                    })
+                {
+                    continue;
+                }
                 let val = pool
                     .field_at(&entity.name, slot, &field.name, step)
                     .ok_or_else(|| {

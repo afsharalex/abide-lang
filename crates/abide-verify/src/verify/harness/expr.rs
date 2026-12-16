@@ -381,6 +381,51 @@ fn try_encode_slot_binop_expr(
     smt::binop(op, &l, &r)
 }
 
+/// When a reachable map is supported by known string keys, its domain is
+/// a finite store chain. Prove coverage against the current prefix before
+/// replacing the quantified array. Presence at each candidate stays symbolic.
+fn finite_string_domain(
+    pool: &SlotPool,
+    map: &SmtValue,
+    value: &IRType,
+) -> Result<Option<SmtValue>, String> {
+    let Some(solver) = pool.scene_prefix.upgrade() else {
+        return Ok(None);
+    };
+    let ids = crate::verify::literal::string_candidates();
+    // Avoid constructing a large optimization query in a long-lived session.
+    // All declined or inconclusive attempts retain the general encoding.
+    if ids.len() > 64 {
+        return Ok(None);
+    }
+    let keys = ids.into_iter().map(smt::int_val).collect::<Vec<_>>();
+    // Look for one present key outside the candidates. A fresh constant
+    // ranges over the entire string sort, including all non-literal atoms.
+    let probe = smt::dynamic_fresh("domain_key", &smt::ir_type_to_sort(&IRType::String)?);
+    let present = smt::map_is_some(value, &map.as_array()?.select(&probe))?;
+    solver.push();
+    solver.assert(present);
+    for key in &keys {
+        solver.assert(smt::bool_not(&smt::dynamic_eq(&probe, &key.to_dynamic())));
+    }
+    let proved = solver.check() == smt::SatResult::Unsat;
+    solver.pop();
+    if !proved {
+        return Ok(None);
+    }
+    let mut set = smt::const_array(
+        &smt::ir_type_to_sort(&IRType::String)?,
+        &smt::bool_val(false).to_dynamic(),
+    );
+    for key in keys {
+        set = set.store(
+            &key.to_dynamic(),
+            &smt::map_has(map, &key, value)?.to_dynamic(),
+        );
+    }
+    Ok(Some(SmtValue::Array(set)))
+}
+
 fn try_encode_slot_unop_expr(
     ctx: &SlotEncodeCtx<'_>,
     op: &str,
@@ -438,6 +483,11 @@ fn try_encode_slot_unop_expr(
         let Some(IRType::Map { key, value }) = expr_type(operand) else {
             return Err("Map::domain requires a map operand".to_owned());
         };
+        if **key == IRType::String {
+            if let Some(set) = finite_string_domain(ctx.pool, &v, value)? {
+                return Ok(set);
+            }
+        }
         return smt::map_domain(&v, key, value);
     }
     if op == "OpMapRange" {
@@ -1456,6 +1506,37 @@ mod tests {
             good.as_int().expect("good string int").as_i64(),
             bad.as_int().expect("bad string int").as_i64()
         );
+    }
+
+    #[test]
+    fn scene_domain_needs_proof_even_when_the_model_has_interned_keys() {
+        use crate::verify::solver::{set_active_solver_family, SolverFamily};
+        for family in [SolverFamily::Z3, SolverFamily::Cvc5] {
+            set_active_solver_family(family).unwrap();
+            let mut pool = create_slot_pool(&[], &HashMap::new(), 1).unwrap();
+            let solver = std::rc::Rc::new(AbideSolver::new());
+            pool.scene_prefix = std::rc::Rc::downgrade(&solver);
+            let empty = SmtValue::Array(smt::const_array(
+                &smt::sort_int(),
+                &smt::map_none_dynamic(&IRType::Int).unwrap(),
+            ));
+            let key = smt::int_var("symbolic_string");
+            let candidate = smt::int_val(crate::verify::literal::string_literal_id("main"));
+            let map = smt::map_store(&empty, &key, &smt::int_val(7), &IRType::Int).unwrap();
+            assert!(finite_string_domain(&pool, &map, &IRType::Int)
+                .unwrap()
+                .is_none());
+            solver.push();
+            solver.assert(smt::smt_eq(&key, &candidate).unwrap());
+            assert!(finite_string_domain(&pool, &map, &IRType::Int)
+                .unwrap()
+                .is_some());
+            solver.pop();
+            assert!(finite_string_domain(&pool, &map, &IRType::Int)
+                .unwrap()
+                .is_none());
+            assert_eq!(solver.check(), SatResult::Sat);
+        }
     }
 
     #[test]

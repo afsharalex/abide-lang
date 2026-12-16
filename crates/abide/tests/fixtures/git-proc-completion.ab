@@ -1,0 +1,48 @@
+enum Preparation = Ready | NothingToCommit;
+entity CommitCase {
+    tip: int = 1;
+    phase: int = 0;
+    action snapshot() = { phase' = 1; }
+    action refuse() = { phase' = -1; }
+    action write() when phase == 1 = { phase' = 2; }
+    action publish() when phase == 2 = { phase' = 3; tip' = 2; }
+}
+system Index(cases: Store<CommitCase>) {
+    command prepare(c: CommitCase, empty: bool) -> Preparation when not empty = {
+        c.snapshot(); return @Ready;
+    }
+    command prepare(c: CommitCase, empty: bool) -> Preparation when empty = {
+        c.refuse(); return @NothingToCommit;
+    }
+    command write(c: CommitCase) = { c.write(); }
+    command publish(c: CommitCase) = { c.publish(); }
+}
+program Git(cases: Store<CommitCase>) {
+    let index = Index { cases: cases };
+    proc commit(c: CommitCase, empty: bool) {
+        prepare = index.prepare(c, empty);
+        write = index.write(c);
+        publish = index.publish(c);
+        prepare.Ready -> write -> publish;
+    }
+}
+scene committed {
+    given { store cases: CommitCase[1]; let git = Git { cases: cases }; let c = one CommitCase in cases; }
+    when { git.commit(c, false); }
+    then { assert c.phase == 3 and c.tip == 2; }
+}
+scene refused {
+    given { store cases: CommitCase[1]; let git = Git { cases: cases }; let c = one CommitCase in cases; }
+    when { git.commit(c, true); }
+    then { assert c.phase == -1 and c.tip == 1; }
+}
+scene unfinished {
+    given { store cases: CommitCase[1]; let git = Git { cases: cases }; let c = one CommitCase in cases; }
+    when { git.commit(c, false); }
+    then { assert c.phase < 3; }
+}
+scene refused_cannot_publish {
+    given { store cases: CommitCase[1]; let git = Git { cases: cases }; let c = one CommitCase in cases; }
+    when { git.commit(c, true); }
+    then { assert c.tip == 2; }
+}

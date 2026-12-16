@@ -71,9 +71,23 @@ satisfy parameter refinements. The query reads the final state through
 the receiver's store bindings. Multiple receivers of the same system with
 private state require separate replica support.
 
-In a scene, calling a program proc observes admission. Its component commands
-can run in later steps. A partial map read in a scene assertion reports the
-lookup and observed state when the solver finds that its key can be absent.
+In a symbolic scene, `when { git.commit(c, false); }` requests a **completed**
+program proc. The trace includes admission and a separate transition for
+each executed node. In `prepare.Ready -> write -> publish`, returning
+`Ready` requires both later steps to run. A different return such as
+`NothingToCommit` ends this chain after preparation. If preparation returns
+`Ready` and the write is disabled, the call has no completed witness.
+An ordering edge to the next occurrence starts after the last executed node.
+This existential check gives no guarantee of eventual completion on all runs.
+
+The [commit scenes](../crates/abide/tests/fixtures/git-proc-completion.ab)
+use one occurrence per proc with literal or given-handle arguments. Supported
+workflows have a single node or a chain with plain or outcome-qualified
+dependencies and atomic components. Repeated invocations, branching graphs,
+nonsequential scene operators around proc calls and proc calls on the
+interleavable interpreter route are unsupported. The entry state alone
+cannot satisfy the request. A partial map read in a scene assertion reports
+the lookup and observed state when the solver finds that its key can be absent.
 In a verify block, an explicit pool bound on one proc leaves other procs of the
 selected program schedulable. To model a single command in isolation, give the
 other proc pools an upper bound of zero.
