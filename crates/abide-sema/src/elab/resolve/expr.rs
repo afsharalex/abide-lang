@@ -1035,14 +1035,15 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
                 .iter()
                 .map(|binding| {
                     let resolved_domain = ctx.resolve_ty(&binding.domain);
+                    let source = binding
+                        .source
+                        .as_ref()
+                        .map(|source| Box::new(resolve_expr(ctx, &inner_bound, source)));
                     inner_bound.insert(binding.var.clone(), resolved_domain.clone());
                     super::super::types::ERelCompBinding {
                         var: binding.var.clone(),
                         domain: resolved_domain,
-                        source: binding
-                            .source
-                            .as_ref()
-                            .map(|source| Box::new(resolve_expr(ctx, bound, source))),
+                        source,
                     }
                 })
                 .collect::<Vec<_>>();

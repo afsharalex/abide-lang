@@ -851,9 +851,19 @@ fn validate_set_comprehension_expr(expr: &EExpr, errors: &mut Vec<ElabError>) {
             validate_set_comprehension_expr(init, errors);
             validate_set_comprehension_expr(rest, errors);
         }
-        EExpr::RelComp(_, projection, bindings, filter, _) => {
+        EExpr::RelComp(_, projection, bindings, filter, span) => {
             validate_set_comprehension_expr(projection, errors);
+            let mut seen = HashSet::new();
             for binding in bindings {
+                if !seen.insert(&binding.var) {
+                    let mut err = ElabError::new(
+                        ErrorKind::InvalidScope,
+                        format!("duplicate relation binder `{}`", binding.var),
+                        "relation comprehension",
+                    );
+                    err.span = *span;
+                    errors.push(err);
+                }
                 if let Some(source) = &binding.source {
                     validate_set_comprehension_expr(source, errors);
                 }

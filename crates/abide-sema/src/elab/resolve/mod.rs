@@ -5558,6 +5558,27 @@ all o: Order | o.status >= 0
     }
 
     #[test]
+    fn relation_sources_resolve_left_to_right_without_duplicate_names() {
+        let model = "const x = false; const pairs = Rel((x,y) | x: int in Set(1), y: int in Set(x) where true);";
+        let env = elaborate_src(model);
+        let EExpr::RelComp(_, _, bindings, _, _) = &env.consts["::pairs"].body else {
+            panic!()
+        };
+        let EExpr::SetLit(_, elements, _) = bindings[1].source.as_deref().unwrap() else {
+            panic!()
+        };
+        assert!(
+            matches!(&elements[0], EExpr::Var(Ty::Builtin(crate::elab::types::BuiltinTy::Int), name, _) if name == "x"),
+            "{elements:?}"
+        );
+        let duplicate = elaborate_src(&model.replace('y', "x"));
+        assert!(duplicate
+            .errors
+            .iter()
+            .any(|e| e.message.contains("duplicate relation binder")));
+    }
+
+    #[test]
     fn set_comprehension_infers_binder_type_from_set_source() {
         let env = elaborate_src("const doubled = { x * 2 | x in Set(1, 2, 3) where x > 0 };");
 

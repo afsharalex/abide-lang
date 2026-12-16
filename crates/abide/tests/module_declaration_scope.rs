@@ -53,6 +53,92 @@ fn assert_result(report: &Value, name: &str, expected: &str) {
 }
 
 #[test]
+fn relation_sources_only_see_preceding_binders() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("model.ab");
+    let model = "const x = false; const pairs = Rel((x,y) | x: int in Set(1), y: int in Set(x) where true);";
+    let emit = |text: &str| {
+        std::fs::write(&file, text).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_abide"))
+            .arg("emit-ir")
+            .arg(&file)
+            .output()
+            .unwrap()
+    };
+    let out = emit(model);
+    assert!(out.status.success(), "{out:?}");
+    let ir: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let pairs = ir["constants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["name"] == "::pairs")
+        .unwrap();
+    let x = &pairs["value"]["bindings"][1]["source"]["elements"][0];
+    assert_eq!(x["name"], "x", "{x}");
+    assert_eq!(x["type"]["tag"], "Int");
+    let dup = emit(&model.replace('y', "x"));
+    assert!(!dup.status.success());
+    assert!(
+        String::from_utf8_lossy(&dup.stderr).contains("duplicate relation binder"),
+        "{dup:?}"
+    );
+}
+
+#[test]
+fn quantified_source_keeps_outer_name_when_binder_is_renamed() {
+    for solver in ["z3", "cvc5"] {
+        for name in ["member", "x"] {
+            for (expected, kind) in [(1, "proved"), (2, "counterexample")] {
+                let input = format!("lemma singleton {{ let x = 1 in all {name}: int in Seq(x) | {name} == {expected}; }}");
+                let (report, ok) = verify("", &input, solver);
+                assert_result(&report, "singleton", kind);
+                assert_eq!(ok, expected == 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn store_source_survives_quantifier_and_aggregate_shadowing() {
+    let model = r"
+entity Item { value: int = 0; action keep() = { value' = value; } }
+system Items(left: Store<Item>, right: Store<Item>) {
+    command keep() = { choose i: Item where true { i.keep(); } }
+}
+verify isolated [depth: 1] {
+    assume { store left: Item[2]; store right: Item[1];
+             let sys = Items { left: left, right: right }; stutter; }
+    assert always (CLAIM);
+}";
+    for solver in ["z3", "cvc5"] {
+        for (claim, valid) in [
+            ("one right: Item in right | right.value == 0", true),
+            ("exists right: Item in right | right.value == 1", false),
+            ("one left: Item in left | true", false),
+            ("(sum right: Item in right | right.value + 1) == 1", true),
+            (
+                "(count right: Item in right | right.value == 0) == 2",
+                false,
+            ),
+        ] {
+            let (report, ok) = verify_with_options(
+                "",
+                &model.replace("CLAIM", claim),
+                solver,
+                &["--bounded-only"],
+            );
+            assert_result(
+                &report,
+                "isolated",
+                if valid { "checked" } else { "counterexample" },
+            );
+            assert_eq!(ok, valid);
+        }
+    }
+}
+
+#[test]
 fn imported_predicate_keeps_private_helper_scope() {
     for solver in ["z3", "cvc5"] {
         for (claim, expected) in [

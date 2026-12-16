@@ -169,6 +169,13 @@ and [wire format](../examples/bitvectors/wire.ab) examples.
 
 ## Binders, filters and contracts
 
+Read the source before binding the new name. In
+`let x = 1 in all x: int in Seq(x) | x == 1`, the sequence contains the outer
+`x` and the equality tests the inner one. Likewise `one right: Item in right | true`
+counts items in the enclosing store. To test membership that depends on the
+candidate itself, write it in the body, as in `all x: int | x in Seq(x)`.
+Relation sources bind distinct names left to right.
+
 | Spelling | Context and meaning | Notes and limits |
 | --- | --- | --- |
 | `all`, `exists`, `some`, `no`, `one`, `lone` | In `all x: T in source \| P` the source is optional and the bar introduces the predicate. Respectively: all match, at least one, at least one, zero, exactly one, at most one. | A universal over an empty domain is true. To require an actual participant use an existential or a population constraint. Store binders range over active members. |

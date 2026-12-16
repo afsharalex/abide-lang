@@ -87,11 +87,13 @@ verification. The current parser has a small set of soft keywords; see the
 grammar. Historical visibility descriptions do not establish current `pub`
 syntax: the audited top-level parser has no `pub` production.
 
-**NAME-2 — Contract and open boundary.** Branch-local variables do not escape
+**NAME-2 — Contract.** Inner binders may shadow enclosing names. A quantifier,
+aggregate or comprehension resolves its source in the enclosing scope before
+introducing the binder. In a relation comprehension, later sources can refer
+to earlier binders. Names within that binding group must be distinct. The
+filter and projection see all the binders. Branch-local variables do not escape
 into sibling branches or the enclosing scope. A binder's type must survive
-lowering, including record and external-return parameters. The complete policy
-for shadowing across quantifiers, patterns, locals and system members is still
-open; this draft does not adopt an accidental resolver behavior as a rule.
+lowering, including record and external-return parameters.
 
 **TYPE-1 — Contract.** Records have named, typed fields and nominal record
 types. Construction supplies each required field exactly once. Refinement

@@ -50,43 +50,34 @@ pub(super) fn collect_qualified_call(
     }
 }
 
-/// Desugar `in expr` on a quantifier body at collection time.
-/// When `in_expr` is Some, wraps the body with a membership guard:
-/// `all`: `(x in S) implies body`
-/// others: `(x in S) and body`
-/// When `in_expr` is None, returns the body unchanged.
-pub(super) fn quant_guard_body(
+/// Desugaring moves the source under the binder. Keep enclosing references
+/// free by renaming just the binder and body on a potential collision. The
+/// source offset distinguishes nested binders, and '$' cannot occur in names.
+fn collect_membership(
     var: &str,
     in_expr: &Option<Box<ast::Expr>>,
     body: &ast::Expr,
-    use_implies: bool,
     sp: Option<crate::span::Span>,
-) -> EExpr {
-    let collected_body = collect_expr(body);
-    match in_expr {
-        Some(coll_expr) => {
-            let var_ref = EExpr::Var(Ty::Error, var.to_owned(), sp);
-            let membership = EExpr::In(
-                Ty::Builtin(BuiltinTy::Bool),
-                Box::new(var_ref),
-                Box::new(collect_expr(coll_expr)),
-                sp,
-            );
-            let op = if use_implies {
-                BinOp::Implies
-            } else {
-                BinOp::And
-            };
-            EExpr::BinOp(
-                Ty::Builtin(BuiltinTy::Bool),
-                op,
-                Box::new(membership),
-                Box::new(collected_body),
-                sp,
-            )
-        }
-        None => collected_body,
-    }
+) -> (String, Option<Box<EExpr>>, Box<EExpr>) {
+    let mut value = Box::new(collect_expr(body));
+    let Some(domain) = in_expr else {
+        return (var.to_owned(), None, value);
+    };
+    let source = collect_expr(domain);
+    let mut collision = false;
+    crate::elab::resolve::validate::walk_expr(&source, &mut |e| {
+        collision |= matches!(e, EExpr::Var(_, n, _) | EExpr::Unresolved(n, _) if n == var);
+    });
+    let name = if collision {
+        let fresh = format!("{var}${}", domain.span.start);
+        super::rename_var_in_expr(&mut value, var, &fresh);
+        fresh
+    } else {
+        var.to_owned()
+    };
+    let member = EExpr::Var(Ty::Error, name.clone(), sp);
+    let guard = EExpr::In(bool_ty(), Box::new(member), Box::new(source), sp);
+    (name, Some(Box::new(guard)), value)
 }
 
 fn collect_set_comp_binder(binder: &ast::SetCompBinder) -> ESetCompBinder {
@@ -163,13 +154,24 @@ fn collect_quantifier_expr(
     use_implies: bool,
     sp: Option<crate::span::Span>,
 ) -> EExpr {
-    let guarded = quant_guard_body(var, in_expr, body, use_implies, sp);
+    let (name, guard, body) = collect_membership(var, in_expr, body, sp);
+    let guarded = match guard {
+        Some(guard) => {
+            let op = if use_implies {
+                BinOp::Implies
+            } else {
+                BinOp::And
+            };
+            Box::new(EExpr::BinOp(bool_ty(), op, guard, body, sp))
+        }
+        None => body,
+    };
     EExpr::Quant(
         bool_ty(),
         quantifier,
-        var.to_owned(),
+        name,
         resolve_type_ref(ty),
-        Box::new(guarded),
+        guarded,
         sp,
     )
 }
@@ -182,24 +184,8 @@ fn collect_aggregate_expr(
     body: &ast::Expr,
     sp: Option<crate::span::Span>,
 ) -> EExpr {
-    let in_filter = in_expr.as_ref().map(|coll_expr| {
-        let var_ref = EExpr::Var(Ty::Error, var.to_owned(), sp);
-        Box::new(EExpr::In(
-            bool_ty(),
-            Box::new(var_ref),
-            Box::new(collect_expr(coll_expr)),
-            sp,
-        ))
-    });
-    EExpr::Aggregate(
-        int_ty(),
-        kind,
-        var.to_owned(),
-        resolve_type_ref(ty),
-        Box::new(collect_expr(body)),
-        in_filter,
-        sp,
-    )
+    let (name, guard, body) = collect_membership(var, in_expr, body, sp);
+    EExpr::Aggregate(int_ty(), kind, name, resolve_type_ref(ty), body, guard, sp)
 }
 
 fn collect_let_expr(
@@ -788,6 +774,49 @@ mod tests {
 
     fn int(value: i64) -> ast::Expr {
         expr(ast::ExprKind::Int(value))
+    }
+
+    #[test]
+    fn membership_guard_keeps_the_source_free() {
+        let ty = ast::TypeRef {
+            kind: ast::TypeRefKind::Simple("int".into()),
+            span: span(),
+        };
+        let domain = Some(Box::new(var("x")));
+        let quantified = collect_expr(&expr(ast::ExprKind::All(
+            "x".into(),
+            ty.clone(),
+            domain.clone(),
+            Box::new(var("x")),
+        )));
+        let aggregate = collect_aggregate_expr(
+            ast::AggKind::Sum,
+            "x",
+            &ty,
+            &domain,
+            &var("x"),
+            Some(span()),
+        );
+        for value in [quantified, aggregate] {
+            let (name, guard, body) = match &value {
+                EExpr::Quant(_, _, name, _, guarded, _) => {
+                    let EExpr::BinOp(_, BinOp::Implies, guard, body, _) = guarded.as_ref() else {
+                        panic!("{value:?}")
+                    };
+                    (name, guard, body)
+                }
+                EExpr::Aggregate(_, _, name, _, body, Some(guard), _) => (name, guard, body),
+                _ => panic!("{value:?}"),
+            };
+            let EExpr::In(_, member, source, _) = guard.as_ref() else {
+                panic!("{guard:?}")
+            };
+            assert!(matches!(source.as_ref(), EExpr::Var(_, n, _) if n == "x"));
+            assert_ne!(name, "x", "collection captured its own binder in {value:?}");
+            for bound in [member, body] {
+                assert!(matches!(bound.as_ref(), EExpr::Var(_, n, _) if n == name));
+            }
+        }
     }
 
     #[test]
