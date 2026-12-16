@@ -85,6 +85,11 @@ in either order, proves both round trips for every 16-bit instruction,
 and decodes an opcode and a signed displacement. Byte order belongs to
 the encoding function. A word itself has no byte order.
 
+Run `abide verify examples/bitvectors/wire.ab --solver cvc5` or select
+`--solver z3`. The report covers eight functions. Four declare explicit
+postconditions for round trips, a known byte pair, a signed displacement
+and an opcode.
+
 ## Scope and limits
 
 * Shift and rotate counts are integer literals from 0 through the width.

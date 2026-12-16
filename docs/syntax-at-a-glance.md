@@ -28,6 +28,21 @@ struct Address {
 type Positive = int { $ > 0 };
 ```
 
+### Fixed-width words
+
+```abide
+type Byte = bv<8>;
+
+fn next(x: Byte): Byte
+  requires x == 255
+  ensures result == 0
+{ x + 1 }
+```
+
+Arithmetic wraps at each word operation. Use `bv<8>(n)` to check that an
+integer fits, or `truncate<8>(n)` to keep the low byte. `unsigned(x)` and
+`signed(x)` give integer readings. See [word operations](bitvectors.md).
+
 ### Immutable record values
 
 Construct a record by supplying each named field exactly once. Field order is
@@ -185,6 +200,21 @@ verify order_safety {
     fair Commerce::pay;
   }
   assert always all o: Order | o.total >= 0;
+}
+```
+
+### Checking a transition
+
+In the [ledger](../examples/ledger.ab), `total' = total + amount;` makes
+an update and `ensures total' == total + amount` checks its completion.
+The following bounded check includes stutters. Its second assertion
+also checks the last state, which has no outgoing edge in the trace.
+
+```abide
+verify deposits [depth: 3] {
+    assume { let book = Ledger {}; stutter; }
+    assert always total' >= total;
+    assert always total >= 0;
 }
 ```
 

@@ -13,8 +13,9 @@ module SchedulerFutureSketches;
 //
 // Mathematical real and int are used in the actual model. Natural and bounded
 // integer aliases are refinements, not finite-width wrapping representations.
-// Complex, explicit Rational, bitvectors, iN/uN, f32/f16/f8 and endian-aware
-// serialization are NOT introduced by this example. float is binary64 only.
+// For actual fixed-width bv<8> and bv<16> operations and byte order see
+// ../../bitvectors/wire.ab. Widths are literals. The proposed Vector<T, N>
+// above would require a more general parameter mechanism. float is binary64.
 // A float is not merely a refinement of real: NaN, infinities and rounding
 // need their own semantics. See checks/telemetry.ab for an executable contrast.
 //

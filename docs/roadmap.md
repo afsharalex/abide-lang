@@ -13,6 +13,8 @@ Syntax and semantics are evolving. Early feedback is welcome.
 | Feature | Status |
 |---------|--------|
 | Types (enums, records, ADTs, type aliases) | Implemented |
+| [Fixed-width words](bitvectors.md) | Literal widths, modular arithmetic, bit operations, checked construction and explicit resizing |
+| Sequences and maps | Half-open slices, sequence membership, partial map lookup and immutable [collection updates](syntax-at-a-glance.md#immutable-updates) |
 | Entities (fields, defaults, state atoms) | Implemented |
 | Atomic and interleavable operations | `= { ... }` is atomic. Plain braces allow interleaving. `when` guards availability, `requires` is a caller obligation and `ensures` checks completion. See [verification scopes and limits](capabilities.md#system-verification-with-interleavable-operations). |
 | Systems, commands, actions, and queries | Implemented |
@@ -22,13 +24,13 @@ Syntax and semantics are evolving. Early feedback is welcome.
 | Constants (`const`) | Implemented |
 | Match expressions (patterns, guards, or-patterns, wildcards) | Implemented |
 | Temporal operators (`always`, `eventually`, `implies`) | Implemented |
-| Composition operators (`->`, `&`, `\|`, `\|\|`, `^|`, `\|>`) | Implemented |
+| [Workflow notation](operators-by-context.md#workflow-notation-by-context) | Scene constraints and process dependencies have different grammars. The pipe `\|>` applies a function to a value. |
 | Quantifiers (`all`, `some`, `no`, `one`, `lone`, `exists`) | Implemented |
 | `theorem` and `axiom` keywords | Implemented |
 | Sorry/todo stubs | Implemented |
 | Compiler type-checking | Implemented |
 | Module system (`module`, `include`, `use`) | Implemented |
-| Z3 integration (verify, scene, theorem blocks) | Implemented |
+| Z3 and CVC5 | [Tested scopes](capabilities.md) include induction over system fields and [bounded transition assertions](capabilities.md#primed-assertions-over-transitions) |
 | Tiered verification (induction, IC3/PDR, bounded fallback) | Implemented |
 | Counterexample and witness traces | Implemented |
 | Verification reports (`--report`, `--verbose`, `--debug-evidence`) | Implemented |
@@ -47,7 +49,7 @@ Syntax and semantics are evolving. Early feedback is welcome.
 | `assert`/`assume` in fn bodies (VC generation, ADMITTED diagnostic) | Verified |
 | `sorry` diagnostic (ADMITTED, skips all verification) | Verified |
 | Quantifiers in fn contracts (`all`/`exists` over int/bool/real/Enum/Refinement) | Verified |
-| Set cardinality (`#Set(...)`, `#Seq(...)`) with semantic dedup | Verified |
+| Cardinality and length | `#Set(1, 1)` counts one distinct member. `#Seq(1, 1)` counts two elements. |
 | Set comprehension in fn contracts (`{ x: T where P(x) }`) | Verified |
 | Constructor field destructuring (Z3 ADTs, `@Ctor { field: val }`) | Verified |
 | Lambda expressions in fn contracts (currying, partial application) | Verified |

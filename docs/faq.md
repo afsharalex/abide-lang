@@ -11,7 +11,7 @@ Abide occupies the intersection:
 - **Like Alloy:** Lightweight structural modeling with bounded exploration. Entities and types define relational structure. The solver finds counterexamples within bounds.
 - **Like TLA+:** System-level temporal reasoning. Actions, commands, and temporal operators (`always`, `eventually`) express system behavior over time.
 - **Like Dafny:** Function and algorithm-level contracts with automated verification. `requires`/`ensures` attach to functions, with loop invariants and termination measures.
-- **Beyond all three:** A proof escape hatch to dependent type theory backends (Agda, Lean 4, or Rocq — under evaluation) for properties that need unbounded guarantees.
+- **External proofs** are under evaluation. A `by "file"` reference records a trusted claim. Abide does not run the external proof checker.
 
 The goal is one language that scales from quick structural sketches to deep algorithmic proofs, rather than switching tools at each level.
 
@@ -22,7 +22,7 @@ Yes.
 The current compiler does much more than parse and type-check. Today you can:
 
 - elaborate and lower multi-file specs
-- run `verify` with Z3-backed bounded checking and the current auto-unbounded fragment
+- run bounded checks and supported induction proofs with Z3 or CVC5
 - run scenes through the verifier
 - use function contracts, refinement types, and imperative `fn` verification
 - use the REPL and QA language
@@ -47,7 +47,10 @@ action deposit(amount: real) = {
 }
 ```
 
-Fields not mentioned in the action body are unchanged (inertia). This is the same approach as TLA+ and Alloy.
+This update leaves other fields unchanged. In an operation's `ensures`,
+`balance` refers to admission and `balance'` to completion. In a bounded
+atomic assertion such as `assert always balance' >= balance;`, the two
+values come from adjacent states. See [the three contexts](operators-by-context.md#reading-a-prime).
 
 ### What does `@` mean?
 
@@ -67,9 +70,9 @@ entity Account {
 
 ### What's the verification backend?
 
-- **Bounded model checking:** Z3 (SMT solver) is connected today. `verify` lowers the current bounded fragment to Z3 and reports counterexamples or `CHECKED` trace-prefix results. `CHECKED` does not mean exhaustive reachable-state or all-instance coverage.
-- **Automated unbounded checking:** The current verifier already attempts induction and IC3/PDR before bounded fallback for the supported fragment.
-- **Manual / external proofs:** Theorem/lemma syntax exists, but the real proof-manager and external proof-backend integration are still future work.
+- **Bounded checks** use Z3 or CVC5 on supported models. `CHECKED` covers the reported depth and population. Some checks use explicit exploration. See [tested capabilities](capabilities.md).
+- **Unbounded proofs** can use induction. `--ic3` opts verification blocks into IC3/PDR. Use `--unbounded-only` to exclude bounded fallback. An unbounded proof can still depend on a fixed store size.
+- **External evidence** remains trusted. Check the report for admissions and assumptions.
 
 ### Is `simulate` the same thing as model checking?
 

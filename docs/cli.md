@@ -330,6 +330,9 @@ Flags:
 - `-f, --from <dir>`
 - `--format {human,json}`
 
+For scripts containing embedded Abide blocks, see the
+[QA output limitation](qa-language.md#execution-model) before parsing JSON.
+
 ## `abide repl`
 
 Start the interactive REPL.

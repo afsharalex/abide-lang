@@ -40,7 +40,13 @@ entity Account {
 
 ## Systems
 
-Systems operate over explicit entity pools:
+A system can own fields directly. The [ledger](../examples/ledger.ab) tracks
+one total and accepts a deposit amount as a command parameter. It needs no
+entity store. Its bounded check compares consecutive totals. A separate
+theorem proves nonnegativity by induction from the declared initial total.
+See [how the three uses of a prime differ](operators-by-context.md#reading-a-prime).
+
+For a population of accounts, supply an explicit entity pool:
 
 ```abide
 system Banking(accounts: Store<Account>) {

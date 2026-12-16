@@ -1,6 +1,6 @@
 # Grammar and parser coverage
 
-**Draft 2 — 29 November 2026.** Companion to the
+**Draft 3 — 16 December 2026.** Companion to the
 [language definition](language-definition.md). This is a checked transcription
 of the lexical classes, module/value/entity declarations, type grammar and expression
 binding powers. It is **not yet a standalone grammar for every declaration and expression**.
@@ -292,6 +292,10 @@ still requires its closing brace there.
 
 An optional assume block must occur first inside verify/theorem/lemma braces.
 Legacy `verify name for System[...]` is rejected with a migration diagnostic.
+The shared assumption grammar is broader than theorem checking. Explicit
+theorem stores allow one store per entity type, shared across system
+bindings. Use `verify` for named activations, extra initial predicates or
+distinct stores of the same type. See [the induction example](../examples/task-scheduler/ambitions/unbounded.ab).
 The theorem block form uses `show`, not `assert`; file-based `by` belongs to the
 expression form, while block `by` takes lemma names. These productions do not
 require a nonempty assertion/proof body by syntax alone; meaningfulness and
@@ -351,6 +355,10 @@ Higher powers bind tighter. Parentheses restart a full expression.
 | `+`, `-`, `<>` | 23 / 24 | Left associative |
 | `*`, `/`, `%` | 25 / 26 | Left associative |
 | Prime, `.`, call `(...)`, index/update/slice `[...]` | 29 | Postfix |
+
+The same postfix prime appears in updates, operation postconditions and
+bounded atomic transition assertions. See [prime by context](operators-by-context.md#reading-a-prime)
+for the state pair each construct uses.
 
 `not` and temporal/assert/assume prefixes parse their operand at power 17.
 Unary `-` and `#` use power 27. Thus:

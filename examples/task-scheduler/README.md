@@ -205,9 +205,10 @@ These are deliberately visible, rather than silently replaced by assumptions:
   length are not implemented. `ambitions/type-and-proof-sketches.ab` contains
   commented intent, not accepted syntax. A value argument with a precondition
   and a length postcondition is useful today, but is not a dependent type.
-- **Numbers:** dedicated rational/complex types, bitvectors, arbitrary-width
-  machine integers, f32/f16/f8, and endian-aware serialization are not supplied
-  by this example. A float is not just a real with a range refinement.
+- **Numbers.** The scheduler uses mathematical refinements for bounded inputs.
+  For modular arithmetic see [four-bit rollover](../bitvectors/packet.ab).
+  The [wire example](../bitvectors/wire.ab) uses `bv<8>` and `bv<16>` to
+  specify byte order explicitly. The scheduler's telemetry uses binary64.
 - **Unbounded system proof.** Run
   `abide verify ambitions/unbounded.ab --unbounded-only --target theorem:credit_conservation`
   from this example directory. Z3 and CVC5 prove credit conservation by
@@ -215,35 +216,37 @@ These are deliberately visible, rather than silently replaced by assumptions:
   worker. The proof includes the imported `runnable` guard. The separate
   proposition in the same file uses a larger inferred pool and can exceed
   a 15-second deadline. Neither result generalizes to arbitrary populations.
-- **Automatic policy proposition:** `ambitions/policy-proposition.ab` retains
-  the larger implicit proof context. Z3 timed out at the default budget and
-  also hit the worker deadline on a longer attempt. Its requirement is still
-  checked at the explicit, unchanged policy scope in `checks/planning.ab`.
-- **Static set encoding:** `ambitions/static-set.ab` records a static
-  comprehension which Z3 currently reports inconclusive. The same equality is
-  checked in the stateful policy verification context. Representation and route
-  still affect solver capability/performance.
+- **Automatic policy proposition.** `ambitions/policy-proposition.ab` retains
+  the larger implicit proof context. Both solvers reached the 15-second
+  command deadline in this example. The explicit depth-four check in
+  `checks/planning.ab` covers only its declared policy scope.
+- **Static set selection.** Z3 and CVC5 report `CHECKED` for the standalone
+  comprehension in [static-set.ab](ambitions/static-set.ab). It checks a
+  specific input set. The planning example also checks selection in a system.
 - **External proofs:** `ambitions/external-proof.ab` records claims with `by`
   paths. They are **ADMITTED**, not checked Lean/Agda artifacts. Paths are
   explicitly placeholders. No such admission is imported into the main checks.
-- **QA limitations:** quoted contract strings can still break JSON output. The
-  suite validates the human assertion summary and exit code. Exact terminal-set
-  assertions for Worker and QueuePolicy have positive and negative controls;
+- **QA output.** The structure script returns valid JSON for quoted contracts.
+  The [overlay script](qa/hypotheticals.qa) also prints a plain-text confirmation
+  in JSON mode. The suite checks the human assertion summary and exit code.
+  Exact terminal-set assertions for Worker and QueuePolicy have positive and
+  negative controls;
   Job's graph summary remains informational because of its complex guards.
 - **Query and execution limits:** calling an instance query in a scene `then`
   currently reaches an unsupported application expression. The ownership query
   is instead exercised in a command guard, and scenes state the same condition
   directly. Forward execution of the collection policy currently rejects its
   map-literal default; SMT verification and scenes do support this model.
-- **Module/diagnostic limits:** a cross-module record import exposed an unknown
-  type followed by an IR panic; an invalid tuple-key map update also reached an
-  internal error. Planning's record and algorithms share a module across files.
-  The runnable example uses valid alternating-key/value map constructors.
+- **Module boundaries.** Planning's record and algorithms share a module
+  across files. Map constructors take alternating keys and values.
+  For coverage of imported records and aliases see the
+  [module checks](../../crates/abide/tests/module_declaration_scope.rs).
 - **Execution/verification and composition:** atomic model commands do not
   establish distributed transaction atomicity. No refinement mapping, deployment
   correspondence, general process-algebra law, or new composition semantics is
   claimed. A future proof language should connect such obligations explicitly.
 
-The ambition files are not part of the passing suite. Inspect their report
-verdicts individually; they are useful capability probes, not a second set of
-verified scheduler guarantees.
+The scheduler's `check.py` excludes the ambition files. The separate
+[induction tests](../../crates/abide/tests/system_induction.rs) require
+the credit theorem to prove at its declared scope on both solvers.
+Inspect other claims by name and check each result's assumptions.

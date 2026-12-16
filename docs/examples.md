@@ -30,6 +30,8 @@ Expected bounded verify targets (Z3):
 | `collections.ab` | `seq_source_comprehension` | `CHECKED` |
 | `commerce.ab` | `paid_orders_have_positive_totals` | `CHECKED` |
 | `healthcare.ab` | `admitted_patients_have_rooms` | `CHECKED` |
+| `ledger.ab` | `deposits` | `CHECKED` |
+| `bitvectors/packet.ab` | `first_two_packets` | `CHECKED` |
 | `order.ab` | `shipped_orders_have_positive_totals` | `CHECKED` |
 | `orchestration.ab` | `published_documents_leave_draft` | `CHECKED` |
 | `proofs_and_boundaries.ab` | `closed_tickets_stay_closed` | `CHECKED` |
@@ -45,6 +47,31 @@ Expected bounded verify targets (Z3):
 | `state_modeling.ab` | `state_modeling_smoke` | `CHECKED` |
 | `updates.ab` | `updates_preserve_frames` | `CHECKED` |
 
+## One ledger, three checks
+
+[Ledger](../examples/ledger.ab) accepts a symbolic positive deposit. Its
+command updates the balance and promises the exact increase on completion.
+The system has no entity store. Run both checks from the repository root.
+
+```sh
+abide verify examples/ledger.ab --bounded-only --target verify:deposits
+abide verify examples/ledger.ab --unbounded-only --target theorem:nonnegative
+```
+
+The first command returns `CHECKED` at depth three. It compares neighboring
+totals and checks every state, including the final one. The second returns
+`PROVED` by induction for any number of transitions. Try changing only
+`total' >= total` to `total' > total` in a copy. A stutter refutes the
+stronger assertion while the nonnegativity theorem still holds.
+
+## Fixed-width arithmetic and byte order
+
+[Packet](../examples/bitvectors/packet.ab) shows four-bit rollover in a
+scene and checks the first two steps. [Wire](../examples/bitvectors/wire.ab)
+proves both byte-order round trips for every 16-bit instruction. It also
+checks a known byte pair independently, so consistently swapping encoder
+and decoder cannot hide an ordering mistake. See [bitvectors](bitvectors.md).
+
 ## A larger scheduler project
 
 See [Task scheduler](../examples/task-scheduler/README.md) for a multi-module
@@ -52,8 +79,10 @@ project covering worker ownership, capacity, retries, exact credit accounting,
 external approval/decline, and collection-based policy publication. It includes
 contracts and lemmas, bounded safety requirements, reachable scenes, process
 wiring, QA scripts, and a serial Z3/CVC5 acceptance runner with semantic mutations.
-IEEE telemetry is a separate Z3 check. Unproved theorem, generic, and external
-proof ambitions are explicitly separated from passing guarantees.
+IEEE telemetry is a separate Z3 check. The [credit theorem](../examples/task-scheduler/ambitions/unbounded.ab)
+proves conservation for one shared job and one worker over unbounded time.
+The proposition in that file has a larger inferred scope. Generic type
+sketches and external proof admissions are separate from checked claims.
 
 Run its `check.py` entry point rather than recursively verifying the directory:
 negative controls are expected to fail, and capability probes may be unsupported.

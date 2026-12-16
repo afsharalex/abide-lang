@@ -2,6 +2,22 @@
 
 Read a spelling together with its enclosing construct and operand types. For example, `a * b` multiplies numbers or intersects sets. In `fair* bank.pay`, the star changes a scheduling assumption. The tables cover the 88 reserved words and 39 symbol tokens in the [source lexer](../crates/abide-syntax/src/lex.rs), multi-token forms and contextual names. The [QA language reference](qa-language.md) covers the separate script language. For precedence see the [grammar](grammar.md), for a word-by-word lookup see the [keyword reference](keywords.md), and for verification routes see [tested capabilities](capabilities.md).
 
+## Reading a prime
+
+The [ledger example](../examples/ledger.ab) uses the same field in three places.
+
+| Context | Example | Which values participate |
+| --- | --- | --- |
+| Update | `total' = total + amount;` | Assign the next total. The right side reads the state before this update group. |
+| Operation contract | `ensures total' == total + amount` | Check the actual completion value against the value at admission. An interleavable operation can span several transitions, including steps by other callers. |
+| Bounded atomic safety | `assert always total' >= total;` | Compare the successor and current state on every actual edge, including a stutter. This also checks edges taken by other operations. |
+
+The assignment specifies behavior. The contract checks that behavior and
+cannot remove a failing execution. The assertion checks the system. A stutter
+satisfies `>=` and violates `>`. At depth zero there are no edges to compare.
+Keep `assert always total >= 0;` separate to check the initial and final states
+even on a trace with no transition. See [limits on primed assertions](capabilities.md#primed-assertions-over-transitions).
+
 ## Operations and their owners
 
 | Declaration | What it lets the modeler say | What distinguishes it |
@@ -45,7 +61,7 @@ The [workflow examples](../examples/task-scheduler/processes/README.md) exercise
 | Function body: `choose i: int where P` | A value expression of the indicated type. A contract about `result` is a separate obligation. | There is a verifier unit test for a uniquely determined result (`candidate == x + 1`). A source function choosing 1 or 2 with the postcondition “result is 1 or 2” returned `UNPROVABLE` on both backends in the audit. |
 | Scene setup: `let t = one Ticket in tickets where P;` | Bind the **unique** active member satisfying the filter in the specified store. | Zero or multiple matches cannot satisfy this binding. Two distinct binders can still name the same member unless the scene requires them to differ. |
 
-At language revision `2d6f4131`, parsing the 14 files containing `choose` under `examples/` yields 51 selection blocks and zero choice expressions. The [scheduler](../examples/task-scheduler/src/systems/scheduler.ab) selects a job by ID, state and attempt count. The [storefront](../examples/lsp-commerce/src/systems/storefront.ab) selects a payment and then its order. Expression examples live principally in tests:
+The [scheduler](../examples/task-scheduler/src/systems/scheduler.ab) selects a job by ID, state and attempt count. The [storefront](../examples/lsp-commerce/src/systems/storefront.ab) selects a payment and then its order. Expression examples live principally in tests:
 
 - [CLI integration tests](../crates/abide/tests/integration.rs): `explicit_state_verifier_supports_entity_choose_cross_call_returns` returns an open ticket to another command. `verify_rejects_bounded_int_choose_transition_instead_of_fixing_lower_bound` checks the claim that a value chosen in 0 through 10 never equals 7.
 - [CLI integration tests](../crates/abide/tests/integration.rs): `verifier_supports_pure_choose_in_verify_theorem_lemma_and_scene` uses singleton integers and an entity projection. `scene_with_extern_crosscall_and_choose_return_passes` puts a positive ID inside a successful payment response. Its scene asserts `true`, so it exercises the call path without checking which ID came back.
@@ -75,7 +91,7 @@ Here `choose` expresses **nondeterminism in the behavior being checked**. Once t
 
 **Read the two meanings of `in` separately.** In `let n = choose i: int where i > 0 in n == 7`, the final `in` belongs to `let`: it introduces the expression that can use `n`. The choice expression can stand alone. For an existential claim, `exists i: int | i > 0 and i == 7` says the same thing on this property path and makes the intended quantifier visible.
 
-In `choose w: Worker where w in workers and w.idle { ... }`, `in` tests **store membership**. There is no dedicated `in source` slot after the type in either choice grammar. In expression position, `(choose i: int) in S` is an ordinary Boolean membership test. The similar-looking `all w: Worker in workers | P` *does* have a source slot. One parser limitation matters here: within the right-hand side of expression `let`, an infix `in` can be taken as the end of the binding even inside parentheses. For a set filter, `let n = choose i: int where Set::member(i, S) in Q` avoids that collision. [Expression parser](../crates/abide-syntax/src/parse/expr.rs) · [command parser](../crates/abide-syntax/src/parse/system.rs) · [store-filter regression](../crates/abide-verify/src/verify/tests/scene_stores.rs)
+In `choose w: Worker where w in workers and w.idle { ... }`, `in` tests **store membership**. There is no dedicated `in source` slot after the type in either choice grammar. In expression position, `(choose i: int) in S` is an ordinary Boolean membership test. The similar-looking `all w: Worker in workers | P` *does* have a source slot. Inside a `let` binding, group a membership test so the outer `in` still introduces the body. Both `let present = (2 in Seq(1, 2)) in present` and `let n = choose i: int where (i in S) in Q` use this rule. [Expression parser](../crates/abide-syntax/src/parse/expr.rs) · [command parser](../crates/abide-syntax/src/parse/system.rs) · [store-filter regression](../crates/abide-verify/src/verify/tests/scene_stores.rs)
 
 The following depth-1 property probe distinguishes these readings. Use each row as the body of a separate `verify` assertion in the same model. Both Z3 and CVC5 gave the stated verdicts with `--bounded-only`.
 
@@ -108,13 +124,14 @@ verify one_eligible [depth: 1] {
 | Spelling | Context and meaning | Notes and limits |
 | --- | --- | --- |
 | `true`, `false` | Boolean literals in guards, filters, contracts and assertions. | `where true` leaves the selection unfiltered. `then { assert true; }` places no requirement on the result of a scene. |
-| `+`, `-`, `*` | Numeric addition, subtraction and multiplication. Prefix `-x` negates. On sets and relations the corresponding binary operations are union, difference and intersection. | Type-directed lowering distinguishes these from arithmetic. For numbers, mathematical integer/real semantics and binary64 arithmetic depend on the operand type. |
-| `/`, `%` | Numeric quotient and remainder. Integer division and remainder are Euclidean. Real division/remainder are exact where defined. | For finite float operands and a nonzero divisor, float remainder rounds the exact Euclidean remainder once, so it can equal the divisor's magnitude. See the [numeric contracts](language-definition.md) for zero and non-finite operands. |
+| `+`, `-`, `*` | Numeric addition, subtraction and multiplication. Prefix `-x` negates. On sets and relations the corresponding binary operations are union, difference and intersection. | Type-directed lowering distinguishes these from arithmetic. The operand type selects mathematical arithmetic, binary64 arithmetic or [word arithmetic](#fixed-width-words). |
+| `/`, `%` | Numeric quotient and remainder. Integer division and remainder are Euclidean. Real division/remainder are exact where defined. Word operands use unsigned division and remainder. | For finite float operands and a nonzero divisor, float remainder rounds the exact Euclidean remainder once, so it can equal the divisor's magnitude. See the [numeric contracts](language-definition.md) for zero and non-finite operands. |
 | `==`, `!=` | Equality and inequality between compatible values. | For floats, NaN compares unequal to itself and signed zeros compare equal. In a state predicate `x == 1` observes a value. |
 | `<`, `<=`, `>`, `>=` | Numeric comparisons. `a <= b` also expresses subset on sets and supported relations. | In a type such as `Map<K,V>`, angle brackets enclose type arguments. |
-| `<>`, `!*` | `<>` denotes set union. Its intended sequence and map meanings are ordered concatenation and right-biased merge. `a !* b` tests set disjointness. | In lemma probes on both solvers, `Seq(1) <> Seq(2)` gave an unsupported encoding, and `Map(1, 4) <> Map(1, 7)` gave an internal error. The corresponding `Seq::concat` and `Map::merge` equalities both proved, including that the right-hand value 7 wins. [Collection fixtures](../crates/abide/tests/fixtures/collection_ops.ab) |
+| `<>`, `!*` | `<>` gives set union, ordered sequence concatenation or right-biased map merge. `a !* b` tests set disjointness. | `Seq(1) <> Seq(2)` yields `Seq(1, 2)`. In `Map(1, 4) <> Map(1, 7)` the right side wins for key 1. [Function and lemma tests](../crates/abide/tests/diamond_operator.rs) |
 | `#x` | Cardinality: distinct set elements, sequence length, distinct map keys, or relation tuples. | Counting sequence elements includes duplicates. Cardinality alone says nothing about which values occur. |
-| `x in c` | Membership: set element, map **key**, active entity in a store, or tuple in a relation (a unary relation also accepts a scalar). | The infix operator on a sequence is rejected. Sequences can still serve as sources of [comprehensions](../crates/abide/tests/fixtures/collection_comprehensions.ab). |
+| `x in c` | Test for an element in a sequence or set, a map **key**, an active entity in a store, or a tuple in a relation. A unary relation also accepts a scalar. | `2 in Seq(2, 2)` is true. This compares element values. Test an index separately with `0 <= i and i < #s`. |
+| `s[lo..hi]`, `s[..hi]`, `s[lo..]` | Take a zero-based sequence slice including `lo` and excluding `hi`. Missing endpoints default to 0 and `#s` respectively. | Supply at least one endpoint and establish `0 <= lo and lo <= hi and hi <= #s`. Equal endpoints give an empty sequence. Store ranges use inclusive bounds. |
 | `a[k]` | Sequence index, finite map lookup, or set membership according to the receiver. | Sequence indices must be in bounds. A map read requires a present key, even if the value type has a zero. A missing set member gives false. |
 | `a[k := v]` | Construct an updated value. Map: insert/replace. Sequence: replace in bounds. Set: include/remove using a Boolean. Record: replace the named field. | The base is unchanged. A record selector is a field label. Concrete simulation of set updates has a [coverage limit](capabilities.md). |
 | `not`, `and`, `or`, `implies` | Boolean negation, both, inclusive either, and material implication. | A false antecedent suffices for implication. A separate scene can establish that the case of interest occurs. |
@@ -132,6 +149,23 @@ Some familiar mathematical operators use *qualified function names* in Abide. Th
 | Sequence | `Seq::head`, `Seq::tail`, `Seq::concat`, `Seq::length`, `Seq::empty` | Observe the first element or remaining sequence, concatenate, count elements, or test emptiness. Concatenation preserves order and repetitions. |
 | Map | `Map::has`, `Map::domain`, `Map::range`, `Map::merge` | Test key presence, obtain keys or values, or merge with right-hand precedence. Reading an absent key is undefined. |
 | Relation | `Rel::field`, `Rel::product`, `Rel::project`, `Rel::join`, `Rel::transpose`, `Rel::closure`, `Rel::reach` | Lift a field to a relation, take a Cartesian product, project columns, join on a shared column, reverse a binary relation, or take transitive/reflexive-transitive closure. `closure` requires a positive-length path; `reach` includes zero-length paths over the supported finite domain. [Relational examples and restrictions](core-concepts.md#relations) |
+
+### Fixed-width words
+
+`bv<4>` stores four bits. The width must be a literal from 1 through 65535.
+For a word `x` holding 15, `x + 1` wraps to zero. An `int` restricted to
+the same range still computes 16. See the [packet](../examples/bitvectors/packet.ab)
+and [wire format](../examples/bitvectors/wire.ab) examples.
+
+| Form | Meaning | Obligation or limit |
+| --- | --- | --- |
+| `bv<N>(n)`, `truncate<N>(n)` | Construct a word from an integer. The first preserves the input. The second keeps the low N bits. | The checked form requires 0 ≤ n < 2ᴺ. For example, `bv<4>(16)` fails the fit check and `truncate<4>(16)` gives zero. |
+| `+`, binary and unary `-`, `*` | Reduce each word result modulo 2ᴺ. | A literal operand must fit. Different widths require explicit conversion. |
+| `/`, `%`, ordering | Unsigned quotient, remainder and comparison. | The divisor must be nonzero. Compare `signed(x)` with an integer for signed ordering. |
+| `unsigned(x)`, `signed(x)` | Read the bits as a mathematical integer. | For four bits holding 15 the results are 15 and −1. |
+| `truncate<N>(x)`, `zero_extend<N>(x)`, `sign_extend<N>(x)` | Narrow a word, widen preserving the unsigned reading, or widen preserving the signed reading. | Narrowing and widening require a strictly smaller and larger destination respectively. |
+| `bit_and`, `bit_or`, `bit_xor`, `bit_not` | Operate on bits. | Binary bitwise operations support widths through 256. Scene `&` specifies a shared step. |
+| `shl`, `shr`, `ashr`, `rotl`, `rotr` | Shift with zero fill, shift right with sign fill, or rotate within a word. | Counts are literals from zero through the width. See [word operations and conversions](bitvectors.md). |
 
 ## Binders, filters and contracts
 
@@ -179,7 +213,7 @@ Some familiar mathematical operators use *qualified function names* in Abide. Th
 | `= { ... }` / `{ ... }` | For a defined command/action: atomic operation or interleavable process respectively. In functions, braces group computation. | An atomic body may have several possible outcomes. A process has distinct admission, scheduled steps and completion. A semicolon inside an atomic body never overrides that envelope. [Operation grammar](grammar.md#systems-and-external-interfaces) |
 | `.`, `::`, `@` | Instance field/member, qualified name, and enum/state atom or constructor. Examples include `job.status`, `Bank::pay`, `@Paid`, `@Status::Paid` and the module-qualified `@Commerce::Status::Paid`. | `.` also qualifies proc outcomes and receiver-specific observations. Qualified event and instance paths identify different targets when there are replicas. |
 | `:`, `,`, `(...)` | Type annotations, record fields/patterns and named pairs; list separators; grouping, calls, tuple values/types and payloads. | Parentheses around one value group it. `fn f(x: T): U` annotates a result type. A command signature or function type can instead use `->`. |
-| `[...]`, `..` | Index or update an expression, declare action reference parameters, or specify store/process scopes and verification depth. A range such as `[0..2]` supplies lower and upper bounds; `..` can also mark omitted record-pattern fields. | `[depth: 2]` bounds transitions. A store bound restricts population. These have different effects on a verdict. |
+| `[...]`, `..` | Index, slice or update an expression, declare action reference parameters, or specify store/process scopes and verification depth. A range such as `[0..2]` supplies lower and upper bounds; `..` can also mark omitted record-pattern fields. | `[depth: 2]` bounds transitions. A store bound restricts population. These have different effects on a verdict. |
 | `{...}`, `$` | Blocks, record construction/patterns, collection syntax, occurrence modifiers, or refinement predicates. In `int { $ > 0 }`, `$` names the refined value. | A refinement restricts values of an existing type. Braces alone do not imply either atomicity or a refinement. |
 | `\|`, `=>`, `_`, `*`, `//` | Bars separate enum variants, pattern alternatives, or a binder/projection from its body. Fat arrows introduce match arms and lambda bodies. Underscore ignores a pattern value or observation argument. Star imports names in `use M::*;`. Double slash starts a line comment. | `=>` does not express propositional implication. The meanings of bar and star in scenes, arithmetic and fairness are listed above. |
 | `call(){N}`, `field: T in {a, b}` | Braces following a scene call give occurrence cardinality, including a numeric count. Braces following a field's `in` enumerate permitted initial values. | Neither spelling is a general `choose {a, b}` expression. In an operation `choose` block the braces enclose executable items. |

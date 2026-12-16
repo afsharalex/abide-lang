@@ -21,6 +21,7 @@
 | [Core Concepts](core-concepts.md) | The modeling ladder and how the main constructs fit together |
 | [Keyword Reference](keywords.md) | Current reserved words, legal contexts, and context-sensitive meanings |
 | [Keywords and Operators by Context](operators-by-context.md) | Abide declarations, keywords and symbols by role, including proc dependencies, scene operators and nondeterministic outcomes |
+| [Fixed-width Bitvectors](bitvectors.md) | Word arithmetic, checked construction, truncation, extension and byte order |
 | [Examples](examples.md) | Curated examples with commentary |
 | [CLI Reference](cli.md) | Current command surface, flags, reporting modes, and file conventions |
 | [REPL](repl.md) | Interactive specification authoring, verification, simulation, and artifact exploration |

@@ -125,7 +125,9 @@ body. Group membership in a binding value, for example
 `let present = (2 in Seq(1, 2)) in present`. The same rule applies to a
 choice predicate, as in `let n = choose i: int where (i in Set(1, 2)) in n`.
 
-Arithmetic and ordering operators take `int`, `real` or `float` operands;
+Arithmetic and ordering operators take `int`, `real`, `float` or compatible
+[fixed-width word](bitvectors.md) operands. On words, arithmetic wraps at
+each operation and comparisons use unsigned values.
 `+`, `-`, `*` and the comparison operators also apply to two sets or relations.
 A `string` supports only `==` and `!=`: concatenation, ordering, length and
 indexing have no specified meaning, so `"a" + "b"`, `"a" < "b"`, `#s` and
@@ -301,6 +303,8 @@ Z3 and CVC5 with symbolic integer command parameters. A system with fields
 can be a proof target without an entity store. Defaults constrain the base
 case. The step must preserve the claim from an arbitrary state satisfying
 the induction hypotheses. A failed step alone does not establish reachability.
+See the [ledger example](../examples/ledger.ab) for a bounded edge check
+and an independent induction proof over the same command.
 Propositions over multiple systems check each selected system, including
 when a proof attempt falls back to bounded verification.
 

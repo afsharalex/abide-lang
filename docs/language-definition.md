@@ -1,11 +1,12 @@
 # Abide language definition
 
-**Edition 0, draft 1 — 27 November 2026.** This is the central definition
+**Edition 0, draft 2 — 16 December 2026.** This is the central definition
 index and semantic contract for the current language. It is a draft, not a claim
 that every construct has a complete formal semantics or works on every route.
 The [grammar](grammar.md) records the audited syntax and its coverage. The
 [capability matrix](capabilities.md) records tested implementation coverage.
 The [quick reference](syntax-at-a-glance.md) supplies examples.
+The [operator reference](operators-by-context.md) distinguishes meanings by context.
 
 Each rule below has a stable identifier. **Contract** means an established
 language requirement; implementation deviations are defects. **Snapshot** means
@@ -68,7 +69,7 @@ coverage evidence is linked below.
 | System behavior | `system`, `command`, `action`, `query`, `pred`, `prop` | Public behavior/observations, internal implementation and named propositions. |
 | Action selection and allocation | `choose`, `for`, `create`, guards, primed assignment | Selection over declared domains and state changes subject to capacity and definedness. |
 | External boundaries | `interface`, `implements`, `extern`, `dep`, `may`, `return` | Declared call interfaces and allowed outcomes; declarations do not prove external implementations. |
-| Workflow structure | `proc`, `program`, `needs`, `->`, `&`, `||`, `|`, `^|` | Existing composition surface; broader algebraic laws remain open. |
+| Workflow structure | `proc`, `program`, `needs`, `->`, `&`, `\|\|`, `\|`, `^\|` | Processes declare dependencies. Scenes constrain a witness. See [workflow notation](operators-by-context.md#workflow-notation-by-context) for each operator's context. |
 | Logic | `all`, `exists`, `some`, `no`, `one`, `lone`, Boolean operators | Typed or collection-restricted quantification; store binders range over active members. |
 | Aggregation | `sum`, `product`, `count`, `min`, `max` | Domain/body/filter meaning and supported sorts must be preserved; no silent empty-domain fallback. |
 | Temporal observation | `always`, `eventually`, `until`, `historically`, `once`, `previously`, `since`, `saw` | Trace predicates and event observation; syntax, assertion context and fairness are separate concerns. |
@@ -219,6 +220,24 @@ make the intended formula explicit, but the overall context/precedence policy
 still needs reconciliation. This draft does not silently change it to
 `always (P and Q)` or equate those formulas in every context.
 
+**TRACE-3 — Contract.** In bounded atomic safety checks, evaluate an
+`always` assertion containing a primed field on each pair of consecutive
+states, including stutters. Read unprimed fields in the first state and
+primed fields in the second. An entity binder selects current slots and
+keeps the same slot across the edge. A prefix with N transitions has N
+such pairs. There is no invented successor at the end. A separate state
+assertion covers all N + 1 states. In an operation's `ensures`, the pair
+instead spans admission and successful completion of that invocation.
+See [supported forms](capabilities.md#primed-assertions-over-transitions).
+
+**SCOPE-1 — Contract.** Check every selected system of a scoped proposition,
+including on bounded fallback. A system with fields can be the sole state
+owner. In induction the declared defaults constrain the base, while
+preservation starts from arbitrary states satisfying the hypotheses.
+Explicit theorem store bounds constrain the population, including shared
+stores. A proof over a finite population covers unbounded time only within
+that scope. An independently scoped proposition can have different bounds.
+
 ## Evidence and trust
 
 **RESULT-1 — Contract.** `PROVED` establishes the reported obligation under its
@@ -260,6 +279,8 @@ scope and require an actual failing verdict or rejected corrupted witness.
 | CORE-3, EXEC-1/2 | [Imperative helper bridge](../crates/abide/tests/imperative_system_helpers.rs), [recursive contracts](../crates/abide/tests/escrow_contracts.rs), [nested recursion](../crates/abide/tests/nested_recursion.rs) |
 | STATE-1/2 | [Sequence transitions](../crates/abide/tests/sequence_state.rs), real/replay tests above; general initialization resolution gaps remain documented in capabilities |
 | TRACE-1 | [Terminal prefixes](../crates/abide/tests/terminal_prefix.rs), [temporal checks](../crates/abide/tests/sequence_temporal.rs), [complete finite VM comparisons](../crates/abide/tests/vm_finite.rs) |
+| TRACE-3 | [Edge, stutter, zero-depth and postcondition checks](../crates/abide/tests/operation_contracts.rs), [ledger](../examples/ledger.ab) |
+| SCOPE-1 | [Symbolic deposits, imported guards, multi-system targets and store populations](../crates/abide/tests/system_induction.rs) |
 | RESULT-1, TRUST-1 | [Failure categories](../crates/abide/tests/scene_error_categories.rs), [proof scopes](../crates/abide/tests/proof_scopes.rs), [verifier tests](../crates/abide-verify/src/verify/tests.rs) |
 | Experimental execution route | [Finite safety acceptance](../crates/abide/tests/finite_bmc.rs), [core replay](../crates/sequent-core/tests/replay.rs); Bool/fieldless-enum restrictions remain in force |
 | VM preservation | [General contracts and mutations](../crates/abide/tests/vm_full_run.rs), [22-fixture gate](../tools/check_vm.py); fixture agreement alone is not a general VM proof |

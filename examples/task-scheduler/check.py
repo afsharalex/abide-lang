@@ -128,8 +128,8 @@ class Suite:
     def qa(self, filename, passed, failed):
         label = "qa-" + Path(filename).stem
         destination, output, receipt = self.command(label, ["qa", ROOT / filename])
-        # Human summary is deliberate: quoted contract strings currently break
-        # QA's JSON serialization. Check counts and exit, not mere word PASS.
+        # Embedded Abide blocks still print a text confirmation in JSON mode.
+        # Require the exact human summary and exit status for all three scripts.
         summaries = re.findall(r"=== QA: (\d+) passed, (\d+) failed \((\d+) executed\) ===", output)
         if len(summaries) != 1 or tuple(map(int, summaries[0][:2])) != (passed, failed):
             raise RuntimeError(f"{label}: unexpected assertion summary; see {destination}")

@@ -106,6 +106,7 @@ Abide spans five specification layers under one language:
 
 - **New to Abide?** Read the [Getting Started](docs/getting-started.md) guide
 - **Want the syntax quickly?** See [Syntax at a Glance](docs/syntax-at-a-glance.md)
+- **Wondering what a symbol means here?** Look up [operators by context](docs/operators-by-context.md) or [fixed-width words](docs/bitvectors.md).
 - **Running the verifier?** See [CLI Reference](docs/cli.md) for `abide verify`, including compact output, `--verbose`, `--debug-evidence`, and report generation via `--report`
 - **Evaluating the direction?** Read [Core Concepts](docs/core-concepts.md) and the [Roadmap](docs/roadmap.md)
 - **Looking for examples?** See [Examples](docs/examples.md) and the `examples/` directory

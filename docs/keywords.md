@@ -10,7 +10,10 @@ Keywords are case-sensitive. Declaration names are identifiers; use doc comments
 for prose descriptions. Type names such as `int`, `real`, `float`, `bool`, `Seq`,
 `Set`, `Map`, `Rel`, and `Store` are parsed as names, rather than reserved keywords.
 The same is true of context-specific names such as `identity` and the `depth`
-verification option. The table covers the specification language; the
+verification option. In `bv<8>` the 8 supplies a literal width. See
+[word types and conversions](operators-by-context.md#fixed-width-words)
+for the roles of `bv`, `truncate`, `zero_extend` and `sign_extend`.
+The table covers the specification language. The
 [QA language](qa-language.md) has its own command vocabulary.
 
 ## Declarations and composition
@@ -71,9 +74,11 @@ verification option. The table covers the specification language; the
 | `then` | Scene result assertions. The branch of an `if` expression uses braces. |
 | `saw` | Observe a matching external call or a successful completion on a supported system receiver. Arguments can constrain the observation. Inspect the returned value through a call-result binding. |
 
-Assertions in `verify` blocks are implicitly global. Fairness restricts the
-executions under consideration; it does not make a false postcondition true.
-A successful scene establishes a witness, not a universal property.
+State safety assertions in `verify` cover each state in scope. A bounded
+atomic assertion such as `assert always total' >= total;` covers the
+[actual transitions](capabilities.md#primed-assertions-over-transitions).
+Fairness restricts the executions under consideration. A successful scene
+establishes the existence of a witness.
 
 ## Expressions, updates, and contracts
 
@@ -84,7 +89,7 @@ A successful scene establishes a witness, not a universal property.
 | `mut` | Mutable parameter modifier in a parameter declaration. |
 | `return` | Final result of a system command, or a listed external outcome inside `may`. A function block can end in a value expression or an explicit outermost `return e;`. |
 | `requires` | Caller precondition on a function or supported operation. A violation at a reached call is a contract fault. Use `when` for enabledness. [Operation coverage](capabilities.md) |
-| `ensures` | Postcondition in a function/action/command contract. |
+| `ensures` | Function postcondition or operation completion obligation. In an operation, compare fields at admission with [primed fields at completion](operators-by-context.md#reading-a-prime). |
 | `decreases` | Termination measure in a function contract or imperative loop. |
 | `while` | Imperative loop in a function body. |
 | `if` | Conditional expression or imperative conditional. |

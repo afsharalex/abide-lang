@@ -267,7 +267,12 @@ Structural QA queries execute against a FlowModel — a precomputed graph of sta
 
 **`explain` over `why_not`.** One keyword for both positive and negative diagnostics. `explain reachable ...` tells you why something is reachable. `explain not reachable ...` tells you why not.
 
-**`--format json` for CI.** Machine-readable output for automated pipelines. Each result is a JSON object.
+**JSON output for CI.** Use `--format json` for query results and check
+the command's exit status. The [scheduler structure script](../examples/task-scheduler/qa/structure.qa)
+emits JSON objects, including contract text with embedded quotes.
+An embedded `abide { ... }` block currently prints a plain-text confirmation
+even in JSON mode. The [overlay example](../examples/task-scheduler/qa/hypotheticals.qa)
+therefore produces a mixed stream. Run that script in human mode.
 
 ## Block-Form Queries
 

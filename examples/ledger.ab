@@ -1,0 +1,25 @@
+/// Record a deposit in one atomic transition.
+system Ledger {
+    total: int = 0;
+
+    command post(amount: int)
+        when amount > 0
+        ensures total' == total + amount
+    = {
+        total' = total + amount;
+    }
+}
+
+/// The first assertion compares neighboring states, including stutters.
+/// The second checks every state, including the final one.
+verify deposits [depth: 3] {
+    assume { let book = Ledger {}; stutter; }
+    assert always total' >= total;
+    assert always total >= 0;
+}
+
+/// Induction starts from the declared zero balance. The step must work
+/// from any nonnegative balance, with a symbolic deposit amount.
+theorem nonnegative for Ledger {
+    show always total >= 0;
+}

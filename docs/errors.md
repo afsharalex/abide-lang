@@ -53,19 +53,21 @@ entity Order {
 
 ### E004: Invalid Primed Variable
 
-A primed variable (`x'`) was used outside an action body, or on a name that is not a field.
+A prime needs a field and a context that supplies a second state. A
+single-state invariant has no successor to read.
 
 ```abide
-entity Order {
-  status: OrderStatus = @Pending;
-
-  action confirm() when status == @Pending = {
-    unknown_field' = @Confirmed;   // error[E004]: 'unknown_field' is not a field of Order
-  }
+system Ledger {
+  total: int = 0;
+  invariant monotone { total' >= total }
 }
 ```
 
-**Fix:** Primed variables represent next-state values and are only valid inside action bodies and executable system command clauses. The primed name must be a declared field of the entity.
+Use `invariant nonnegative { total >= 0 }` for a state condition. To check monotonicity,
+move `assert always total' >= total;` to a bounded atomic `verify` block.
+In an update a prime marks the destination field. In an operation's
+`ensures` it reads that operation's own field at completion.
+See [the ledger example](../examples/ledger.ab).
 
 ---
 
