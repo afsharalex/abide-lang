@@ -25,8 +25,14 @@ python3 -m unittest discover -s tools -p 'test_*.py' -v
 cargo nextest run --workspace --locked --ignore-default-filter --test-threads "$RUST_TEST_THREADS"
 cargo test --workspace --doc --locked
 python3 tools/ignored_tests_inventory.py check
-cargo nextest run --workspace --locked -E 'test(verifier_lowering_code_documents_silent_fallback_patterns)' --no-tests fail
-ABIDE_RUN_UNBOUNDED_PROOF_TESTS=1 cargo nextest run --workspace --locked --run-ignored all -E 'test(theorem_proved_by_induction) | test(theorem_unprovable_when_not_inductive)' --no-tests fail --test-threads 1
+# Keep Cargo's workspace build unchanged. Filter by binary before nextest
+# launches harnesses for discovery, then select the individual controls.
+cargo nextest run --workspace --locked --ignore-default-filter \
+    -E 'binary_id(=abide-verify::static_fallback_audit) & test(verifier_lowering_code_documents_silent_fallback_patterns)' \
+    --no-tests fail --test-threads 1
+ABIDE_RUN_UNBOUNDED_PROOF_TESTS=1 cargo nextest run --workspace --locked --ignore-default-filter --run-ignored all \
+    -E 'binary_id(=abide-verify) & (test(theorem_proved_by_induction) | test(theorem_unprovable_when_not_inductive))' \
+    --no-tests fail --test-threads 1
 cargo build --workspace --bin abide --locked
 abide_target="${CARGO_TARGET_DIR:-target}"
 if [[ "$abide_target" != /* ]]; then abide_target="$PWD/$abide_target"; fi

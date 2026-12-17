@@ -100,6 +100,21 @@ the scheduler and process example checks. The default test worker limit is two;
 the strict proof smokes remain serial. Scheduled CI proof campaigns remain
 additional checks with their existing budgets.
 
+Keep the same locked Cargo workspace for the full run, ignored inventory,
+fallback audit and induction checks. For a focused rerun, narrow discovery
+with a nextest binary filter before selecting individual tests. For example,
+to rerun the finite VM comparisons after a full build:
+
+```sh
+cargo nextest run --workspace --locked --ignore-default-filter \
+    -E 'binary_id(=abide::vm_finite)' --no-tests fail --test-threads 2
+```
+
+Cargo still checks source freshness on every invocation. Even a comment in a
+shared crate can invalidate dependent test executables. Compare Cargo's
+`Finished` build time with nextest's `Summary` execution time separately.
+After an edit, rerun the complete milestone before accepting the new tree.
+
 These VM comparison tests execute Rust independent-reference comparisons;
 they do not launch Alloy. Agda is not invoked by this language quality script.
 Keep existing external proof and oracle artifacts. If a semantic change affects

@@ -21,6 +21,8 @@ def nextest_inventory() -> list[str]:
             "nextest",
             "list",
             "--workspace",
+            "--locked",
+            "--ignore-default-filter",
             "--run-ignored",
             "all",
             "--message-format",

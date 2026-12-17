@@ -6,13 +6,27 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
+from ignored_tests_inventory import nextest_inventory
 from iteration_gate import MANIFEST, validate_inventory, validate_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class InventoryControls(unittest.TestCase):
+    def test_ignored_inventory_discovers_the_whole_locked_workspace(self):
+        with patch("ignored_tests_inventory.subprocess.run") as cargo:
+            cargo.return_value.stdout = '{"rust-build-meta": {}, "rust-suites": {}}'
+            nextest_inventory()
+        command = cargo.call_args.args[0]
+        self.assertEqual(command[:3], ["cargo", "nextest", "list"])
+        for flag in ("--workspace", "--locked", "--ignore-default-filter"):
+            self.assertIn(flag, command)
+        self.assertEqual(command[command.index("--run-ignored") + 1], "all")
+        for flag in ("-E", "--lib", "--test", "--binaries-metadata"):
+            self.assertNotIn(flag, command)
+
     def test_manifest_rejects_empty_duplicate_and_malformed_controls(self):
         control = {"binary": "suite", "name": "must", "purpose": "positive"}
         for required in [[], [control, control], [{"binary": "suite"}]]:
@@ -187,6 +201,22 @@ class IterationGateAcceptance(unittest.TestCase):
                       "examples/task-scheduler/processes/check_processes.py"]:
             self.assertIn(check, calls)
         self.assertLess(calls.index("build --workspace --bin abide --locked"), calls.index("check_vm.py"))
+
+    def test_milestone_filters_discovery_without_switching_cargo_targets(self):
+        result, calls, _ = self.run_gate(self.complete_inventory(), mode="--milestone")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        full, audit, proof = [line for line in calls.splitlines() if line.startswith("nextest run")]
+        for command in (full, audit, proof):
+            self.assertTrue(command.startswith("nextest run --workspace --locked --ignore-default-filter"))
+            for flag in ("--lib", "--bin", "--test", "-p", "--binaries-metadata"):
+                self.assertNotIn(flag, command.split())
+        self.assertNotIn("-E", full)
+        self.assertIn("binary_id(=abide-verify::static_fallback_audit) & test(", audit)
+        self.assertIn("binary_id(=abide-verify) & (test(theorem_proved_by_induction) | "
+                      "test(theorem_unprovable_when_not_inductive))", proof)
+        self.assertIn("--run-ignored all", proof)
+        for command in (audit, proof):
+            self.assertIn("--no-tests fail --test-threads 1", command)
 
     def test_milestone_resolves_relative_target_before_example_directory_changes(self):
         result, calls, _ = self.run_gate(self.complete_inventory(), mode="--milestone", target="target")
