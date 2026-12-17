@@ -215,6 +215,9 @@ test-lib:
 test-integration:
 	$(RUN_WITH_TIMEOUT) --timeout-secs $(CARGO_TIMEOUT_SECS) --label "abide integration tests" -- $(CARGO) test -p abide --test integration
 
+# IC3 budgets count wall time. Keep the proof workers serial even when
+# diagnostic nextest arguments are supplied or the caller runs make -j.
+test-unbounded: export NEXTEST_TEST_THREADS := 1
 test-unbounded:
 	$(RUN_WITH_TIMEOUT) --timeout-secs $(CARGO_TIMEOUT_SECS) --label "abide-verify unbounded proof tests" -- env ABIDE_RUN_UNBOUNDED_PROOF_TESTS=1 $(CARGO) nextest run --workspace -E 'package(abide-verify) & kind(lib)' $(UNBOUNDED_VERIFY_TESTS) $(UNBOUNDED_NEXTEST_ARGS) --run-ignored all --no-tests fail
 	$(RUN_WITH_TIMEOUT) --timeout-secs $(CARGO_TIMEOUT_SECS) --label "abide integration unbounded proof tests" -- env ABIDE_RUN_UNBOUNDED_PROOF_TESTS=1 ABIDE_ENABLE_INPROCESS_CVC5_SYGUS=1 $(CARGO) nextest run --workspace -E 'package(abide) & binary(integration)' cvc5_sygus $(UNBOUNDED_NEXTEST_ARGS) --run-ignored all --no-tests fail
@@ -799,6 +802,7 @@ coverage-html:
 
 check: check-toolchain fmt-check clippy test
 
+.NOTPARALLEL: check-strict
 check-strict: check test-unbounded
 
 clean:

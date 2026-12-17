@@ -5428,7 +5428,8 @@ pub(crate) fn z3_check_chc(chc_text: &str, error_relation: &str, timeout_ms: u64
     let mut params = Z3Params::new();
     params.set_symbol("engine", "spacer");
     params.set_bool("xform.slice", false);
-    if let Some(timeout) = z3_timeout_param_ms(timeout_ms) {
+    let limit = z3_timeout_param_ms(timeout_ms);
+    if let Some(timeout) = limit {
         params.set_u32("timeout", timeout);
     }
     if let Err(error) = fp.set_params(&params) {
@@ -5449,14 +5450,31 @@ pub(crate) fn z3_check_chc(chc_text: &str, error_relation: &str, timeout_ms: u64
     fp.register_relation(&error_rel);
 
     let error_query = error_rel.apply(&[]);
+    let started = std::time::Instant::now();
     match fp.query(&error_query) {
         Z3SatResult::Unsat => ChcResult::Proved,
         Z3SatResult::Sat => {
             let answer = fp.get_answer().map_or_else(String::new, |a| format!("{a}"));
             ChcResult::Counterexample(answer)
         }
-        Z3SatResult::Unknown => ChcResult::Unknown(fp.get_reason_unknown()),
+        Z3SatResult::Unknown => z3_chc_unknown(
+            fp.get_reason_unknown(),
+            started.elapsed().as_millis(),
+            limit,
+        ),
     }
+}
+
+fn z3_chc_unknown(reason: String, elapsed_ms: u128, limit: Option<u32>) -> ChcResult {
+    // Fixedpoint can report "ok" for an unknown query. Elapsed wall time
+    // provides context but cannot distinguish a timeout from cancellation.
+    if !reason.trim().is_empty() && !reason.trim().eq_ignore_ascii_case("ok") {
+        return ChcResult::Unknown(reason);
+    }
+    let budget = limit.map_or_else(String::new, |ms| format!(" (limit {ms} ms)"));
+    ChcResult::Unknown(format!(
+        "Z3 fixedpoint returned unknown after {elapsed_ms} ms{budget}, no reason supplied"
+    ))
 }
 
 fn z3_timeout_param_ms(timeout_ms: u64) -> Option<u32> {
@@ -6053,6 +6071,28 @@ mod tests {
             solver.check_with_limits(SolverLimits::from_timeout_ms(1_000)),
             SatResult::Sat
         );
+    }
+
+    #[test]
+    fn z3_chc_unknown_reports_elapsed_time_without_inventing_a_cause() {
+        for reason in ["ok", "", " OK "] {
+            let ChcResult::Unknown(message) = z3_chc_unknown(reason.to_owned(), 5104, Some(5000))
+            else {
+                panic!("inconclusive query must remain unknown");
+            };
+            assert_eq!(
+                message,
+                "Z3 fixedpoint returned unknown after 5104 ms (limit 5000 ms), no reason supplied"
+            );
+        }
+        assert!(matches!(
+            z3_chc_unknown("ok".to_owned(), 3, None),
+            ChcResult::Unknown(message) if message == "Z3 fixedpoint returned unknown after 3 ms, no reason supplied"
+        ));
+        assert!(matches!(
+            z3_chc_unknown("canceled".to_owned(), 42, Some(5000)),
+            ChcResult::Unknown(message) if message == "canceled"
+        ));
     }
 
     #[test]

@@ -192,6 +192,10 @@ make test-unbounded
 `just test-unbounded` delegates to the same recipe. It runs the named verifier
 tests and CVC5 SyGuS integration tests whether regular or ignored, with both
 backend opt-ins enabled. Failed tests and empty selections fail the gate.
+The two proof lanes run sequentially with one test worker by default.
+`make check-strict` finishes ordinary checks before starting them, even with
+parallel Make. Avoid running a separate workspace suite at the same time.
+IC3's per-query deadline includes time the process spends waiting for CPU.
 The recipe builds with workspace features to match the regular test suite and
 honors the caller's `RUSTC_WRAPPER`; use `RUSTC_WRAPPER=` to disable a configured
 compiler cache. `CARGO_TIMEOUT_SECS` limits each test command (default: 3600).
