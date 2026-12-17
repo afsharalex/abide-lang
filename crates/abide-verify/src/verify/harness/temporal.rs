@@ -44,6 +44,19 @@ pub fn try_transition_constraints(
     step: usize,
     assumption_set: &IRAssumptionSet,
 ) -> Result<Bool, String> {
+    let cases = try_transition_cases(pool, vctx, entities, systems, step, assumption_set)?;
+    Ok(smt::bool_or(&cases.iter().collect::<Vec<_>>()))
+}
+
+/// One complete transition per scheduled action, plus stuttering when permitted.
+pub(in crate::verify) fn try_transition_cases(
+    pool: &SlotPool,
+    vctx: &VerifyContext,
+    entities: &[IREntity],
+    systems: &[IRSystem],
+    step: usize,
+    assumption_set: &IRAssumptionSet,
+) -> Result<Vec<Bool>, String> {
     if step >= pool.bound {
         return Err(format!(
             "step {step} out of bounds for bound {}",
@@ -92,8 +105,7 @@ pub fn try_transition_constraints(
         disjuncts.push(smt::bool_and(&refs));
     }
 
-    let refs: Vec<&Bool> = disjuncts.iter().collect();
-    Ok(smt::bool_or(&refs))
+    Ok(disjuncts)
 }
 
 pub struct FireTracking {

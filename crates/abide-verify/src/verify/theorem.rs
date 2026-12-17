@@ -19,7 +19,7 @@ use super::encode::encode_pure_expr_inner;
 use super::harness::{
     create_slot_pool_with_systems, domain_constraints, initial_active_slots_with_store_ranges,
     initial_state_constraints_with_store_ranges, store_active_cardinality_constraints,
-    try_initial_field_constraints, try_transition_constraints, SlotPool,
+    try_initial_field_constraints, try_transition_cases, try_transition_constraints, SlotPool,
 };
 use super::property::{
     clear_prop_div_obligations, encode_prop_expr_with_ctx, prop_div_obligations_present,
@@ -1110,15 +1110,21 @@ fn prove_invariant_step(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationRes
     {
         return Some(result);
     }
-    if let Some(result) = assert_transition_step(ctx, &pool, &solver) {
-        return Some(result);
-    }
+    let cases = match transition_cases(ctx, &pool) {
+        Ok(cases) => cases,
+        Err(result) => return Some(*result),
+    };
     if let Some(result) =
         assert_negated_properties(ctx, &pool, &solver, &ctx.theorem.invariants, 1, "invariant")
     {
         return Some(result);
     }
-    match solver.check() {
+    match check_preservation_cases(
+        &solver,
+        &cases,
+        ctx.config.induction_timeout_ms,
+        ctx.deadline,
+    ) {
         SatResult::Unsat => None,
         SatResult::Sat => Some(VerificationResult::Unprovable {
             assumptions: Vec::new(),
@@ -1138,6 +1144,49 @@ fn prove_invariant_step(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationRes
             file: None,
         }),
     }
+}
+
+// I ∧ (T₁ ∨ … ∨ Tₙ) ∧ ¬I' is unsatisfiable iff each I ∧ Tᵢ ∧ ¬I' is.
+// Keep the original single query budget across all cases.
+fn check_preservation_cases(
+    solver: &AbideSolver,
+    cases: &[Bool],
+    timeout_ms: u64,
+    deadline: Option<Instant>,
+) -> SatResult {
+    let Some(budget) = clamp_timeout_to_deadline(timeout_ms, deadline) else {
+        return SatResult::Unknown("invariant step timed out".to_owned());
+    };
+    if cases.len() <= 1 {
+        // Retain the one-shot query, including the empty disjunction.
+        if budget > 0 {
+            solver.set_timeout(budget);
+        }
+        solver.assert(smt::bool_or(&cases.iter().collect::<Vec<_>>()));
+        return solver.check();
+    }
+    let start = Instant::now();
+    for case in cases {
+        solver.push();
+        solver.assert(case);
+        if budget > 0 {
+            let remaining = budget.saturating_sub(elapsed_ms(&start));
+            if remaining == 0 {
+                solver.pop();
+                return SatResult::Unknown("invariant step timed out".to_owned());
+            }
+            solver.set_timeout(remaining);
+        }
+        let result = solver.check();
+        solver.pop();
+        if let Err(error) = solver.status() {
+            return SatResult::Error(error);
+        }
+        if !matches!(result, SatResult::Unsat) {
+            return result;
+        }
+    }
+    SatResult::Unsat
 }
 
 fn prove_theorem_base(ctx: &TheoremInductionCtx<'_>) -> Option<VerificationResult> {
@@ -1466,31 +1515,39 @@ fn assert_negated_properties<'a>(
     None
 }
 
-fn assert_transition_step(
+fn transition_cases(
     ctx: &TheoremInductionCtx<'_>,
     pool: &SlotPool,
-    solver: &AbideSolver,
-) -> Option<VerificationResult> {
-    let trans = match try_transition_constraints(
+) -> Result<Vec<Bool>, BoxedVerificationResult> {
+    try_transition_cases(
         pool,
         ctx.vctx,
         ctx.relevant_entities,
         ctx.relevant_systems,
         0,
         &ctx.theorem.assumption_set,
-    ) {
-        Ok(trans) => trans,
-        Err(msg) => {
-            return Some(VerificationResult::Unprovable {
-                assumptions: Vec::new(),
-                name: ctx.theorem.name.clone(),
-                hint: format!("transition encoding error: {msg}"),
-                span: None,
-                file: None,
-            });
-        }
+    )
+    .map_err(|msg| {
+        Box::new(VerificationResult::Unprovable {
+            assumptions: Vec::new(),
+            name: ctx.theorem.name.clone(),
+            hint: format!("transition encoding error: {msg}"),
+            span: None,
+            file: None,
+        })
+    })
+}
+
+fn assert_transition_step(
+    ctx: &TheoremInductionCtx<'_>,
+    pool: &SlotPool,
+    solver: &AbideSolver,
+) -> Option<VerificationResult> {
+    let cases = match transition_cases(ctx, pool) {
+        Ok(cases) => cases,
+        Err(result) => return Some(*result),
     };
-    solver.assert(&trans);
+    solver.assert(smt::bool_or(&cases.iter().collect::<Vec<_>>()));
     None
 }
 

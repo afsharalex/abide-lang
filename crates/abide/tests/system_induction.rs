@@ -244,6 +244,93 @@ verify actual [depth: 1] { assume { let c = Right {}; } assert always n >= 0; }
 }
 
 #[test]
+fn scheduler_credit_proves_the_full_inferred_scope_and_rejects_a_lost_debit() {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/task-scheduler");
+    let broken = tempfile::tempdir().unwrap();
+    let file = "ambitions/unbounded.ab";
+    for relative in [
+        file,
+        "src/project.ab",
+        "src/planning.ab",
+        "src/algorithms.ab",
+        "src/domain/job.ab",
+        "src/domain/worker.ab",
+        "src/systems/scheduler.ab",
+        "src/systems/admission.ab",
+    ] {
+        let copy = broken.path().join(relative);
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::copy(root.join(relative), copy).unwrap();
+    }
+    let job = broken.path().join("src/domain/job.ab");
+    let source = std::fs::read_to_string(&job).unwrap();
+    let debit = "available' = available - cost;";
+    assert_eq!(source.matches(debit).count(), 1);
+    std::fs::write(job, source.replace(debit, "")).unwrap();
+
+    for solver in ["z3", "cvc5"] {
+        for (path, valid) in [(root.join(file), true), (broken.path().join(file), false)] {
+            let out = tempfile::tempdir().unwrap();
+            let status = Command::new(env!("CARGO_BIN_EXE_abide"))
+                .arg("verify")
+                .arg(path)
+                .args([
+                    "--unbounded-only",
+                    "--solver",
+                    solver,
+                    "--timeout",
+                    "15",
+                    "--report",
+                    "json",
+                ])
+                .arg(out.path())
+                .output()
+                .unwrap();
+            let report: Value = serde_json::from_slice(
+                &std::fs::read(out.path().join("unbounded.report.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
+            assert_eq!(report["results"].as_array().unwrap().len(), 3);
+            assert_eq!(status.status.success(), valid, "{solver}: {report}");
+            for (name, scope) in [
+                (
+                    "credit_conservation",
+                    "SchedulerDomain::Job=1, SchedulerDomain::Worker=1",
+                ),
+                (
+                    "prop_SchedulerServices::admission_does_not_charge",
+                    "SchedulerDomain::Job=2",
+                ),
+                (
+                    "prop_credit_is_conserved",
+                    "SchedulerDomain::Job=6, SchedulerDomain::Worker=2",
+                ),
+            ] {
+                let row = result(&report, name);
+                if valid || name.contains("admission_does_not_charge") {
+                    assert_eq!(row["kind"], "proved", "{solver}: {row}");
+                    assert_eq!(
+                        row["method"],
+                        format!("1-induction (finite entity scope: {scope})")
+                    );
+                } else {
+                    assert_eq!(row["kind"], "unprovable", "{solver}: {row}");
+                    assert!(
+                        row["hint"]
+                            .as_str()
+                            .unwrap()
+                            .contains("invariant is not preserved"),
+                        "{row}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn scheduler_imported_guards_preserve_credit_at_declared_scope() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/task-scheduler/ambitions/unbounded.ab");

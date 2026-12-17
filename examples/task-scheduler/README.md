@@ -210,12 +210,14 @@ These are deliberately visible, rather than silently replaced by assumptions:
   The [wire example](../bitvectors/wire.ab) uses `bv<8>` and `bv<16>` to
   specify byte order explicitly. The scheduler's telemetry uses binary64.
 - **Unbounded system proof.** Run
-  `abide verify ambitions/unbounded.ab --unbounded-only --target theorem:credit_conservation`
-  from this example directory. Z3 and CVC5 prove credit conservation by
-  induction over any number of transitions with one shared job and one
-  worker. The proof includes the imported `runnable` guard. The separate
-  proposition in the same file uses a larger inferred pool and can exceed
-  a 15-second deadline. Neither result generalizes to arbitrary populations.
+  `abide verify ambitions/unbounded.ab --unbounded-only --timeout 15`
+  from this example directory. Repeat with `--solver cvc5`. Both solvers
+  prove credit conservation by induction over any number of transitions,
+  including the imported `runnable` guard. The theorem shares one job and
+  one worker. The separate `credit_is_conserved` proposition uses an inferred
+  pool of six jobs and two workers. Neither proof covers arbitrary populations.
+  Omitting `--unbounded-only` also requests bounded checks, which can exceed
+  this deadline.
 - **Automatic policy proposition.** `ambitions/policy-proposition.ab` retains
   the larger implicit proof context. Both solvers reached the 15-second
   command deadline in this example. The explicit depth-four check in

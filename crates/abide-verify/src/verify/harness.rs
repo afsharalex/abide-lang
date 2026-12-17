@@ -50,6 +50,7 @@ use self::step::*;
 pub(crate) use self::step::{
     apply_global_frame, collect_step_prefix_obligations, try_encode_step_inner, StepEncodingOptions,
 };
+pub(super) use self::temporal::try_transition_cases;
 pub use self::temporal::{
     encode_step_enabled, encode_step_enabled_with_params, lasso_loopback, transition_constraints,
     transition_constraints_with_fire, try_encode_step_enabled, try_encode_step_enabled_with_params,

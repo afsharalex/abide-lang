@@ -1,6 +1,62 @@
 //! Exercise staged induction directly so preflight/BMC/IC3 cannot mask a skipped obligation.
 use super::*;
 
+#[test]
+fn preservation_requires_all_cases_within_the_shared_deadline() {
+    let solver = AbideSolver::new();
+    let cases = [smt::bool_const(false), smt::bool_const(true)];
+    assert!(matches!(
+        check_preservation_cases(&solver, &cases, 2_000, Some(Instant::now())),
+        SatResult::Unknown(_)
+    ));
+    assert!(matches!(
+        check_preservation_cases(&solver, &cases, 2_000, None),
+        SatResult::Sat
+    ));
+    assert!(matches!(
+        check_preservation_cases(&solver, &[], 2_000, None),
+        SatResult::Unsat
+    ));
+}
+
+#[test]
+fn induction_cases_cover_each_scheduled_action_and_optional_stutter() {
+    let ir = super::super::tests::lower_source_file(
+        "scheduled.ab",
+        r"
+        system Counting {
+          n: int = 0;
+          command tick() = { n' = n + 1; }
+          command clear() = { n' = 0; }
+        }
+        system Unscheduled {
+          x: int = 0;
+          command bump() = { x' = x + 1; }
+        }
+        theorem obligation for Counting { show always true; }
+        ",
+    );
+    let theorem = &ir.theorems[0];
+    let vctx = VerifyContext::from_ir(&ir);
+    let pool = create_slot_pool_with_systems(&ir.entities, &HashMap::new(), 1, &ir.systems)
+        .unwrap()
+        .with_scheduled_systems(&theorem.systems);
+    let mut assumptions = theorem.assumption_set.clone();
+    for stutter in [false, true] {
+        assumptions.stutter = stutter;
+        let cases = super::super::harness::try_transition_cases(
+            &pool,
+            &vctx,
+            &ir.entities,
+            &ir.systems,
+            0,
+            &assumptions,
+        )
+        .unwrap();
+        assert_eq!(cases.len(), 2 + usize::from(stutter));
+    }
+}
+
 fn induction_result(
     property: &str,
     invariant: Option<&str>,
