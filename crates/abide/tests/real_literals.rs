@@ -5,6 +5,36 @@ const SOURCE: &str =
     include_str!("../../abide-verify/tests/fixtures/adversarial/exact_real_literals.ab");
 
 #[test]
+fn cli_real_initial_assumption_argument_and_update_replay_together() {
+    let source = r"system Account {
+        balance: real;
+        delta: real = 0.0;
+        command apply(x: real) when x == 1.0 / 3.0 = {
+            balance' = balance - x;
+            delta' = x;
+        }
+    }
+    verify exact [depth: 1] {
+        assume { let a = Account {}; assume balance == 1.0 / 2.0; stutter; }
+        assert always (balance >= 0.5);
+    }";
+    for solver in ["z3", "cvc5"] {
+        let (report, status) = verify_report(source, solver);
+        assert!(!status.success(), "{report}");
+        assert_eq!(report["diagnostics"], serde_json::json!([]));
+        let result = &report["results"][0];
+        assert_eq!(result["kind"], "counterexample", "{report}");
+        assert_eq!(result["replay"]["steps"], 1);
+        assert_eq!(result["replay"]["checked"], true, "{report}");
+        assert_eq!(result["replay"]["property_violated"], true);
+        let safe = source.replace("balance >= 0.5", "balance + delta == 0.5");
+        let (report, status) = verify_report(&safe, solver);
+        assert!(status.success(), "{report}");
+        assert_eq!(report["results"][0]["kind"], "checked", "{report}");
+    }
+}
+
+#[test]
 fn cli_exact_real_external_arguments_and_both_outcomes_replay() {
     for relation in [">=", "<="] {
         let source = format!(

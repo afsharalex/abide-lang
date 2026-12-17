@@ -38,6 +38,9 @@ enum ExplicitValue {
     BigInt(abide_core::integer::LargeInt),
     IntDomain(ExplicitIntDomain),
     Real(String),
+    // Stored identity distinguishes signed zeros and canonicalizes NaNs.
+    // Source comparisons use IEEE operations in float_binop instead.
+    Float(u64),
     Bool(bool),
     Str(String),
     Enum {
@@ -55,6 +58,27 @@ enum ExplicitValue {
 }
 
 impl ExplicitValue {
+    fn float(value: f64) -> Self {
+        Self::Float(if value.is_nan() { f64::NAN } else { value }.to_bits())
+    }
+
+    fn parse_float(text: &str) -> Option<Self> {
+        let value = text.parse::<f64>().ok()?;
+        // Reject range errors masquerading as special values or zero.
+        if !value.is_finite() && !matches!(text, "inf" | "-inf" | "NaN") {
+            return None;
+        }
+        if value == 0.0
+            && text
+                .split(['e', 'E'])
+                .next()?
+                .contains(['1', '2', '3', '4', '5', '6', '7', '8', '9'])
+        {
+            return None;
+        }
+        Some(Self::float(value))
+    }
+
     fn has_abstract_integer(&self) -> bool {
         match self {
             Self::IntDomain(_) => true,
@@ -501,15 +525,19 @@ impl<'a> ExplicitModel<'a> {
         obligation: &'a transition::TransitionVerifyObligation<'a>,
         vctx: &VerifyContext,
     ) -> Result<Option<(Self, Vec<ExplicitState>)>, String> {
-        // Rational trace execution does not establish an enumerable real
-        // domain. Keep real state out of automatic graph exploration.
+        // Replaying supplied values does not make the input domain enumerable.
+        // A scalar binary64 default, however, gives one concrete starting value.
         let system = obligation.system();
         if system
             .relevant_systems()
             .iter()
             .flat_map(|s| &s.fields)
             .chain(system.relevant_entities().iter().flat_map(|e| &e.fields))
-            .any(|field| contains_real_type(&field.ty))
+            .any(|field| {
+                contains_real_type(&field.ty)
+                    || (super::float_route::ty_uses_float(&field.ty)
+                        && !(field.ty == IRType::Float && field.default.is_some()))
+            })
         {
             return Ok(None);
         }
@@ -693,8 +721,10 @@ impl<'a> ExplicitModel<'a> {
                     }
                     if !((external && matches!(explicit_runtime_type(&param.ty), IRType::Int))
                         || (include_extern_calls
-                            && (matches!(explicit_runtime_type(&param.ty), IRType::Real)
-                                || initial_witness.is_some() && param.ty == IRType::String)))
+                            && (matches!(
+                                explicit_runtime_type(&param.ty),
+                                IRType::Real | IRType::Float
+                            ) || initial_witness.is_some() && param.ty == IRType::String)))
                     {
                         ensure_supported_explicit_param_type(&param.ty)?;
                     }
@@ -1249,6 +1279,11 @@ impl<'a> ExplicitModel<'a> {
                 ));
             };
             let value = match (explicit_runtime_type(&param.ty), binding.value()) {
+                (IRType::Float, op::WitnessValue::Float(text)) => ExplicitValue::parse_float(text)
+                    .ok_or_else(|| format!("invalid float witness parameter `{}`", param.name))?,
+                (IRType::Float, _) => {
+                    return Err(format!("expected float witness parameter `{}`", param.name))
+                }
                 (IRType::Real, op::WitnessValue::Real(value)) => {
                     ExplicitValue::Real(parse_replay_real(value)?.to_string())
                 }
@@ -2568,7 +2603,8 @@ fn witness_fields_match(
 
 fn witness_values_match(expected: &op::WitnessValue, actual: &op::WitnessValue) -> bool {
     match (expected, actual) {
-        (op::WitnessValue::Map(_), op::WitnessValue::Map(_))
+        (op::WitnessValue::Float(_), op::WitnessValue::Float(_))
+        | (op::WitnessValue::Map(_), op::WitnessValue::Map(_))
         | (op::WitnessValue::Set(_), op::WitnessValue::Set(_)) => {
             witness_to_explicit_value(expected)
                 .is_some_and(|v| witness_to_explicit_value(actual) == Some(v))
@@ -2718,7 +2754,7 @@ fn witness_to_explicit_value(value: &op::WitnessValue) -> Option<ExplicitValue> 
             .map(ExplicitValue::Seq),
         op::WitnessValue::Int(value) => Some(ExplicitValue::Int(*value)),
         op::WitnessValue::BigInt(value) => Some(ExplicitValue::BigInt(value.clone())),
-        op::WitnessValue::Float(_) => None,
+        op::WitnessValue::Float(text) => ExplicitValue::parse_float(text),
         op::WitnessValue::Real(value) => parse_replay_real(value)
             .ok()
             .map(|value| ExplicitValue::Real(value.to_string())),
@@ -3366,6 +3402,7 @@ fn inactive_field_placeholder_value(
     match explicit_runtime_type(&field.ty) {
         IRType::Entity { name } => Ok(ExplicitValue::SlotRef(op::EntitySlotRef::new(name, 0))),
         IRType::Real => Ok(ExplicitValue::Real("0.0".to_owned())),
+        IRType::Float => Ok(ExplicitValue::float(0.0)),
         IRType::Int => Ok(ExplicitValue::Int(0)),
         IRType::String => Ok(ExplicitValue::Str(String::new())),
         IRType::Bool => Ok(ExplicitValue::Bool(false)),
@@ -3566,6 +3603,7 @@ fn replay_data_type(ty: &IRType) -> bool {
     match explicit_runtime_type(ty) {
         IRType::String
         | IRType::Real
+        | IRType::Float
         | IRType::Set { .. }
         | IRType::Map { .. }
         | IRType::Record { .. } => true,
@@ -3676,6 +3714,7 @@ fn replay_value_has_type(value: &ExplicitValue, ty: &IRType) -> bool {
         | (ExplicitValue::Int(_) | ExplicitValue::BigInt(_), IRType::Int)
         | (ExplicitValue::Identity(_), IRType::Identity)
         | (ExplicitValue::Str(_), IRType::String)
+        | (ExplicitValue::Float(_), IRType::Float)
         | (ExplicitValue::Real(_), IRType::Real) => true,
         (ExplicitValue::Record(values), IRType::Record { fields, .. }) => {
             fields.len() == values.len()
@@ -3732,6 +3771,8 @@ fn replay_initial_values(
         (IRType::Real, Some(op::WitnessValue::Real(text))) => {
             ExplicitValue::Real(parse_replay_real(text)?.to_string())
         }
+        (IRType::Float, Some(op::WitnessValue::Float(text))) => ExplicitValue::parse_float(text)
+            .ok_or_else(|| format!("invalid initial float witness field `{}`", field.name))?,
         _ => supplied
             .and_then(witness_to_explicit_value)
             .filter(|v| replay_value_has_type(v, &field.ty))
@@ -6835,6 +6876,7 @@ fn supports_state_expr(
                     | LitVal::Int { .. }
                     | LitVal::BigInt { .. }
                     | LitVal::Real { .. }
+                    | LitVal::Float { .. }
                     | LitVal::Str { .. }
             )
         }
@@ -7217,6 +7259,39 @@ fn supports_state_expr(
                 value_locals,
                 slot_locals,
             )
+        }
+        IRExpr::Aggregate {
+            var,
+            domain,
+            body,
+            in_filter,
+            ..
+        } if matches!(explicit_expr_type(body), Some(IRType::Float)) => {
+            let mut locals = value_locals.clone();
+            let mut slots = slot_locals.clone();
+            if let IRType::Entity { name } = domain {
+                let Some(index) = entity_specs.iter().position(|spec| spec.name == *name) else {
+                    return false;
+                };
+                locals.remove(var);
+                slots.insert(var.clone(), index);
+            } else if finite_values_for_type(domain).is_ok() {
+                slots.remove(var);
+                locals.insert(var.clone());
+            } else {
+                return false;
+            }
+            std::iter::once(body).chain(in_filter).all(|term| {
+                supports_state_expr(
+                    term,
+                    current_system,
+                    system_fields,
+                    system_field_types,
+                    entity_specs,
+                    &locals,
+                    &slots,
+                )
+            })
         }
         IRExpr::Aggregate {
             kind: crate::ir::types::IRAggKind::Sum,
@@ -7725,10 +7800,7 @@ fn eval_expr_with_store_ranges(
         IRExpr::Lit { value, .. } => match value {
             LitVal::Int { value } => Ok(ExplicitValue::Int(*value)),
             LitVal::Real { value } => Ok(ExplicitValue::Real(value.to_string())),
-            LitVal::Float { .. } => Err(
-                "IEEE-754 float evaluation is unsupported by the explicit-state evaluator"
-                    .to_owned(),
-            ),
+            LitVal::Float { value } => Ok(ExplicitValue::float(*value)),
             LitVal::Bool { value } => Ok(ExplicitValue::Bool(*value)),
             LitVal::BigInt { value } => Ok(ExplicitValue::BigInt(value.clone())),
             LitVal::Str { value } => Ok(ExplicitValue::Str(value.clone())),
@@ -7942,6 +8014,63 @@ fn eval_expr_with_store_ranges(
                     .ok_or_else(|| "unsupported expression in explicit-state fragment".to_owned())?
             };
             eval_expr_with_store_ranges(ctx, selected)
+        }
+        IRExpr::Aggregate {
+            kind,
+            var,
+            domain,
+            body,
+            in_filter,
+            ..
+        } if matches!(explicit_expr_type(body), Some(IRType::Float)) => {
+            use crate::ir::types::IRAggKind::{Count, Max, Min, Product, Sum};
+            let mut acc = match kind {
+                Sum => Some(0.0),
+                Product => Some(1.0),
+                Min | Max => None,
+                Count => return Err("count requires a boolean predicate".into()),
+            };
+            for (values, slots) in
+                quantifier_bindings(state, var, domain, entity_specs, value_locals, slot_locals)?
+            {
+                let inner = ExplicitEvalCtx {
+                    value_locals: &values,
+                    slot_locals: &slots,
+                    ..ctx
+                };
+                if let Some(filter) = in_filter {
+                    if !eval_bool_with_store_ranges(inner, filter)? {
+                        continue;
+                    }
+                }
+                let ExplicitValue::Float(bits) = eval_expr_with_store_ranges(inner, body)? else {
+                    return Err("float aggregate requires binary64 values".into());
+                };
+                let b = f64::from_bits(bits);
+                acc = Some(match (*kind, acc) {
+                    (_, None) => b,
+                    (Sum, Some(a)) => a + b,
+                    (Product, Some(a)) => a * b,
+                    (Min | Max, Some(a)) if a.is_nan() || b.is_nan() => f64::NAN,
+                    (Min, Some(a)) => {
+                        if a.total_cmp(&b).is_lt() {
+                            a
+                        } else {
+                            b
+                        }
+                    }
+                    (Max, Some(a)) => {
+                        if a.total_cmp(&b).is_gt() {
+                            a
+                        } else {
+                            b
+                        }
+                    }
+                    (Count, _) => return Err("count requires a boolean predicate".into()),
+                });
+            }
+            acc.map(ExplicitValue::float)
+                .ok_or_else(|| format!("float {kind:?} requires a nonempty domain"))
         }
         IRExpr::Aggregate {
             kind: crate::ir::types::IRAggKind::Sum,
@@ -8839,7 +8968,12 @@ fn eval_binop(
     left: ExplicitValue,
     right: ExplicitValue,
 ) -> Result<ExplicitValue, String> {
-    use ExplicitValue::{BigInt, Int, Real};
+    use ExplicitValue::{BigInt, Float, Int, Real};
+    match (&left, &right) {
+        (Float(a), Float(b)) => return float_binop(op, f64::from_bits(*a), f64::from_bits(*b)),
+        (Float(_), _) | (_, Float(_)) => return Err("expected two float operands".into()),
+        _ => {}
+    }
     if matches!(
         (&left, &right),
         (Real(_), Real(_) | Int(_) | BigInt(_)) | (Int(_) | BigInt(_), Real(_))
@@ -8942,6 +9076,38 @@ fn eval_binop(
         )),
         _ => Err(format!("unsupported explicit-state operator `{op}`")),
     }
+}
+
+// Evaluate independently of SMT. IEEE equality here intentionally differs
+// from the stored identity used by frame and initial-default checks.
+#[allow(clippy::float_cmp)]
+fn float_binop(op: &str, a: f64, b: f64) -> Result<ExplicitValue, String> {
+    use ExplicitValue::Bool;
+    let float = ExplicitValue::float;
+    Ok(match op {
+        "+" | "OpAdd" => float(a + b),
+        "-" | "OpSub" => float(a - b),
+        "*" | "OpMul" => float(a * b),
+        "/" | "OpDiv" => float(a / b),
+        "%" | "OpMod" => {
+            if b == 0.0 {
+                return Err("float modulo by zero".into());
+            }
+            let r = if a.is_finite() && b.is_finite() {
+                a.rem_euclid(b)
+            } else {
+                f64::NAN
+            };
+            float(if r == 0.0 { 0.0 } else { r })
+        }
+        "==" | "OpEq" => Bool(a == b),
+        "!=" | "OpNEq" => Bool(a != b),
+        "<" | "OpLt" => Bool(a < b),
+        "<=" | "OpLe" => Bool(a <= b),
+        ">" | "OpGt" => Bool(a > b),
+        ">=" | "OpGe" => Bool(a >= b),
+        _ => return Err(format!("unsupported float operator `{op}`")),
+    })
 }
 
 fn eval_eq(left: ExplicitValue, right: ExplicitValue) -> Result<ExplicitValue, String> {
@@ -9118,6 +9284,9 @@ fn int_domain_is_singleton_value(domain: &ExplicitIntDomain, value: i64) -> bool
 
 fn eval_unop(op: &str, value: ExplicitValue) -> Result<ExplicitValue, String> {
     if matches!(op, "-" | "OpNeg") {
+        if let ExplicitValue::Float(bits) = value {
+            return Ok(ExplicitValue::float(-f64::from_bits(bits)));
+        }
         if let ExplicitValue::Real(value) = &value {
             return parse_replay_real(value)?
                 .checked_neg()
@@ -9158,6 +9327,10 @@ fn expect_bool(value: ExplicitValue) -> Result<bool, String> {
 fn finite_default_value(field: &IRField) -> Result<ExplicitValue, String> {
     let runtime_ty = explicit_runtime_type(&field.ty);
     match (runtime_ty, field.default.as_ref()) {
+        (IRType::Float, Some(default)) => match eval_static_finite_expr_for_type(default, &field.ty)? {
+            value @ ExplicitValue::Float(_) => Ok(value),
+            _ => Err(format!("float field `{}` requires a float default", field.name)),
+        },
         (IRType::Real, Some(default)) => match eval_static_finite_expr_for_type(default, &field.ty)? {
             value @ ExplicitValue::Real(_) => Ok(value),
             _ => Err(format!("unsupported explicit-state field `{}`; real default must evaluate to real", field.name)),
@@ -9438,6 +9611,10 @@ fn eval_static_finite_expr_with_locals(
             ..
         } => Ok(ExplicitValue::Real(value.to_string())),
         IRExpr::Lit {
+            value: LitVal::Float { value },
+            ..
+        } => Ok(ExplicitValue::float(*value)),
+        IRExpr::Lit {
             value: LitVal::Str { value },
             ..
         } => Ok(ExplicitValue::Str(value.clone())),
@@ -9586,7 +9763,7 @@ fn contains_real_type(ty: &IRType) -> bool {
 
 fn potentially_unbounded_type(ty: &IRType) -> bool {
     match explicit_runtime_type(ty) {
-        IRType::Int | IRType::Real | IRType::Seq { .. } => true,
+        IRType::Int | IRType::Real | IRType::Float | IRType::Seq { .. } => true,
         IRType::Tuple { elements } => elements.iter().any(potentially_unbounded_type),
         IRType::Record { fields, .. } => fields.iter().any(|f| potentially_unbounded_type(&f.ty)),
         IRType::Enum { variants, .. } => variants
@@ -9770,6 +9947,7 @@ fn witness_value(value: &ExplicitValue) -> op::WitnessValue {
         ExplicitValue::BigInt(value) => op::WitnessValue::BigInt(value.clone()),
         ExplicitValue::IntDomain(domain) => op::WitnessValue::Int(domain.representative),
         ExplicitValue::Real(value) => op::WitnessValue::Real(value.clone()),
+        ExplicitValue::Float(bits) => op::WitnessValue::Float(f64::from_bits(*bits).to_string()),
         ExplicitValue::Bool(value) => op::WitnessValue::Bool(*value),
         ExplicitValue::Str(value) => op::WitnessValue::String(value.clone()),
         ExplicitValue::Enum {
@@ -9865,6 +10043,7 @@ fn render_explicit_value(value: &ExplicitValue) -> String {
         ExplicitValue::BigInt(value) => value.to_string(),
         ExplicitValue::IntDomain(domain) => domain.representative.to_string(),
         ExplicitValue::Real(value) => value.clone(),
+        ExplicitValue::Float(bits) => f64::from_bits(*bits).to_string(),
         ExplicitValue::Bool(value) => value.to_string(),
         ExplicitValue::Str(value) => value.clone(),
         ExplicitValue::Enum { variant, .. } => variant.clone(),
@@ -11407,8 +11586,9 @@ verify safety [depth: 3] {
     }
 
     #[test]
-    fn float_literals_are_outside_explicit_expression_support() {
-        assert!(!supports_state_expr(
+    fn float_literals_are_supported_without_enumerating_their_domain() {
+        assert!(ensure_supported_explicit_param_type(&IRType::Float).is_err());
+        assert!(supports_state_expr(
             &tiny_float_literal(),
             None,
             &HashMap::new(),
@@ -11420,7 +11600,7 @@ verify safety [depth: 3] {
     }
 
     #[test]
-    fn float_literal_evaluation_rejects_instead_of_quantizing() {
+    fn float_literal_evaluation_preserves_tiny_values() {
         let state = ExplicitState {
             completions: Default::default(),
             system_values: vec![],
@@ -11435,18 +11615,124 @@ verify safety [depth: 3] {
             &HashMap::new(),
             &HashMap::new(),
         );
-        assert!(
-            result.is_err(),
-            "float evaluation must reject, got {result:?}"
+        assert_eq!(
+            witness_value(&result.unwrap()),
+            op::WitnessValue::Float("0.0000009".into())
         );
     }
 
     #[test]
-    fn float_witnesses_are_not_converted_to_explicit_reals() {
-        assert_eq!(
-            witness_to_explicit_value(&op::WitnessValue::Float("0.0000009".to_owned())),
-            None
+    fn float_deterministic_state_graph_keeps_both_zero_signs() {
+        let ir = crate::verify::tests::lower_source_file(
+            "signed_zero.ab",
+            "system Numbers { x: float = 0.0f; command step() = { x' = -0.0f; } }
+             verify signs [depth: 1] { assume { let n = Numbers {}; stutter; } assert always (1.0f / x > 0.0f); }",
         );
+        let vctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let obligation =
+            transition::TransitionVerifyObligation::for_verify(&ir, &vctx, &ir.verifies[0], &defs)
+                .unwrap();
+        let (model, initial) = ExplicitModel::from_obligation(&obligation, &vctx)
+            .unwrap()
+            .expect("one concrete initial state");
+        assert_eq!(initial.len(), 1);
+        assert!(model.property_holds(&initial[0], &mut []).unwrap());
+        let mut negative = initial[0].clone();
+        negative.system_values[0] = ExplicitValue::float(-0.0);
+        assert_ne!(negative, initial[0]);
+        assert!(!model.property_holds(&negative, &mut []).unwrap());
+    }
+
+    #[test]
+    fn float_aggregate_replay_skips_filtered_nan_and_preserves_signed_zero() {
+        use crate::ir::types::IRAggKind;
+        let state = ExplicitState {
+            completions: Default::default(),
+            system_values: vec![],
+            entity_slots: vec![],
+        };
+        for (kind, included, expected) in [
+            (IRAggKind::Sum, false, Some(0.0)),
+            (IRAggKind::Product, false, Some(1.0)),
+            (IRAggKind::Min, false, None),
+            (IRAggKind::Max, false, None),
+            (IRAggKind::Min, true, Some(-0.0)),
+            (IRAggKind::Max, true, Some(-0.0)),
+        ] {
+            let value = if included { -0.0 } else { f64::NAN };
+            let expr = IRExpr::Aggregate {
+                kind,
+                var: "b".into(),
+                domain: IRType::Bool,
+                body: Box::new(IRExpr::Lit {
+                    value: LitVal::Float { value },
+                    ty: IRType::Float,
+                    span: None,
+                }),
+                in_filter: (!included).then(|| Box::new(bool_lit(false))),
+                span: None,
+            };
+            let actual = eval_expr(
+                &state,
+                &expr,
+                None,
+                &HashMap::new(),
+                &[],
+                &HashMap::new(),
+                &HashMap::new(),
+            );
+            if let Some(expected) = expected {
+                assert_eq!(actual, Ok(ExplicitValue::float(expected)));
+            } else {
+                assert!(actual.unwrap_err().contains("nonempty"));
+            }
+        }
+    }
+
+    #[test]
+    fn float_external_result_checks_its_own_sort() {
+        let value = ExplicitValue::float(-0.0);
+        let ty = IRType::Float;
+        let mut holds = |_: &IRExpr, _: &ExplicitValue| Ok(true);
+        check_operation_result(Some(&ty), Some(&value), &mut holds).unwrap();
+        assert!(check_operation_result(
+            Some(&ty),
+            Some(&ExplicitValue::Real("0".into())),
+            &mut holds
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn float_witnesses_are_not_converted_to_explicit_reals() {
+        let decode = |s: &str| witness_to_explicit_value(&op::WitnessValue::Float(s.into()));
+        for text in ["0.0000009", "-0", "0", "inf", "-inf", "NaN"] {
+            let v = decode(text).unwrap();
+            assert_eq!(witness_value(&v), op::WitnessValue::Float(text.into()));
+        }
+        for text in ["", "1/2", "1e999", "1e-999", "not-a-number"] {
+            assert!(decode(text).is_none(), "{text}");
+        }
+        let nan = decode("NaN").unwrap();
+        let zero = decode("0").unwrap();
+        let negative = decode("-0").unwrap();
+        assert_eq!(nan, nan.clone());
+        assert_ne!(negative, zero);
+        assert_eq!(
+            eval_binop("OpEq", negative, zero.clone()),
+            Ok(ExplicitValue::Bool(true))
+        );
+        for op in ["OpEq", "OpLt", "OpGt", "OpLe", "OpGe"] {
+            assert_eq!(
+                eval_binop(op, nan.clone(), nan.clone()),
+                Ok(ExplicitValue::Bool(false))
+            );
+        }
+        assert!(eval_binop("OpMod", nan.clone(), zero).is_err());
+        let tiny = decode("5e-324").unwrap();
+        assert_eq!(tiny, decode(&f64::from_bits(1).to_string()).unwrap());
+        assert!(eval_binop("OpAdd", tiny, ExplicitValue::Real("1".into())).is_err());
     }
 
     #[test]

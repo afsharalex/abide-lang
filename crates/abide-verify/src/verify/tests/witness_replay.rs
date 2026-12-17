@@ -528,6 +528,47 @@ verify large [depth: 1] { assume { let n = Numbers {}; stutter; } assert always 
 }
 
 #[test]
+fn float_replay_rejects_wrong_zero_frame_and_invalid_nan() {
+    let source = r"system Numbers { x: float = -0.0f; fixed: float = 0.0f / 0.0f; command step() = { x' = -x; } }
+verify signs [depth: 1] { assume { let n = Numbers {}; stutter; } assert always (1.0f / x < 0.0f); }";
+    let ir = lower_source_file("float_replay.ab", source);
+    let state = |x: &str, fixed: &str| {
+        op::State::builder()
+            .system_field("Numbers", "x", op::WitnessValue::Float(x.into()))
+            .system_field("Numbers", "fixed", op::WitnessValue::Float(fixed.into()))
+            .build()
+    };
+    for (initial, next, fixed, accepted) in [
+        ("-0", "0", "NaN", true),
+        ("-0.0", "0.0", "NaN", true),
+        ("0", "0", "NaN", false),
+        ("-0", "-0", "NaN", false),
+        ("-0", "0", "0", false),
+        ("-0", "0", "bad", false),
+    ] {
+        let step = op::Transition::builder()
+            .atomic_step(
+                op::AtomicStep::builder(op::AtomicStepId::new("step").unwrap(), "Numbers", "step")
+                    .build()
+                    .unwrap(),
+            )
+            .build()
+            .unwrap();
+        let witness = op::OperationalWitness::counterexample(
+            op::Behavior::from_parts(vec![state(initial, "NaN"), state(next, fixed)], vec![step])
+                .unwrap(),
+        )
+        .unwrap();
+        let replay = replay_counterexample_witness(&ir, &ir.verifies[0], &witness);
+        assert_eq!(
+            replay.checked, accepted,
+            "{initial}/{next}/{fixed}: {replay:?}"
+        );
+        assert_eq!(replay.property_violated, accepted, "{replay:?}");
+    }
+}
+
+#[test]
 fn exact_real_replay_validates_initial_update_frame_and_property() {
     let source = r"system Numbers { x: real = 0.5; fixed: real = 7.0; command step() when x > 0.0 = { x' = x - 1.0 / 3.0; } }
 verify exact [depth: 1] { assume { let n = Numbers {}; stutter; } assert always (x == 0.5); }";

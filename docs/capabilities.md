@@ -252,9 +252,8 @@ It checks original defaults and initial predicates, guards, updates, unchanged
 fields, external call counts and the violated property; evaluation failures
 cannot produce a successful replay report. Algebraic execution remains
 unsupported, as do real values nested inside collections and general
-unspecified real-valued allocation. System-field references in verify initial
-assumptions still have resolution gaps; field `where` predicates and quantified
-entity initial predicates are covered by the regressions. This does not
+unspecified real-valued allocation. The regressions exercise initial assumptions
+on system fields, field `where` predicates and quantified entity predicates. This does not
 enable exhaustive exploration of real-valued state or authorize rounding or
 rational-only search over the real domain. Reports disclose the domain and partial execution capabilities separately
 from per-result replay status; a symbolic counterexample is not a replay claim.
@@ -265,11 +264,18 @@ once to binary64. They cover quotient overflow, subnormals, ties to even, the
 rounded endpoint, and signed zero, with false-contract and counterexample
 controls. Special-value contracts retain NaN behavior and zero-divisor rejection.
 These concrete cases do not constitute a machine-checked proof for all binary64
-inputs or enable explicit float witness replay.
+inputs.
 
-[Float regressions](../crates/abide/tests/float_semantics.rs) cover bounded scalar
-Z3 behavior; CVC5 float checking, explicit float replay and float aggregates are
-unsupported. See the [numeric rules](syntax-at-a-glance.md) for details.
+[Float regressions](../crates/abide/tests/float_semantics.rs) cover concrete
+scalar state, supplied arguments, external outcomes, and independent replay of
+binary64 counterexamples. The explicit engine can follow deterministic scalar
+defaults and concrete updates. It does not enumerate arbitrary binary64 inputs.
+The Z3 route supports scalar float sums and products on finite domains and
+unfiltered extrema over nonempty finite enums and Booleans. Symbolic extrema
+over entity pools or filtered domains are refused because they may be empty.
+CHC and forced CVC5 float checking remain unsupported. These checks establish
+no general support for float collections or simulation of aggregates.
+See the [numeric rules](syntax-at-a-glance.md) for details.
 
 The sequence tests cover empty values, enum element sorts, ordered contents,
 length, concatenation and tail behavior used by the VM. The VM uses nullary

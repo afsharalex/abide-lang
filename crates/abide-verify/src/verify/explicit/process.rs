@@ -1702,6 +1702,7 @@ fn check_reference_capacity(
         | ExplicitValue::BigInt(_)
         | ExplicitValue::IntDomain(_)
         | ExplicitValue::Real(_)
+        | ExplicitValue::Float(_)
         | ExplicitValue::Bool(_)
         | ExplicitValue::Str(_)
         | ExplicitValue::Identity(_) => Ok(()),
@@ -2726,6 +2727,7 @@ fn bind_process_arguments(
 pub(super) fn process_value_has_type(value: &ExplicitValue, ty: &IRType) -> Result<bool, String> {
     Ok(match (value, explicit_runtime_type(ty)) {
         (ExplicitValue::Int(_) | ExplicitValue::BigInt(_), IRType::Int)
+        | (ExplicitValue::Float(_), IRType::Float)
         | (ExplicitValue::Bool(_), IRType::Bool)
         | (ExplicitValue::Str(_), IRType::String)
         | (ExplicitValue::Identity(_), IRType::Identity) => true,
@@ -2796,7 +2798,7 @@ pub(super) fn process_value_has_type(value: &ExplicitValue, ty: &IRType) -> Resu
                 false
             }
         }
-        (_, IRType::Float | IRType::Set { .. } | IRType::Map { .. } | IRType::Fn { .. }) => {
+        (_, IRType::Set { .. } | IRType::Map { .. } | IRType::Fn { .. }) => {
             return Err("unsupported process argument type".into())
         }
         _ => false,

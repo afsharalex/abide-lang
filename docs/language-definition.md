@@ -165,8 +165,17 @@ rounds the exact Euclidean remainder once, nearest with ties to even. Its result
 is in `[0, |divisor|]`; a rounded endpoint equal to `|divisor|` is retained.
 Exact zero becomes `+0`. Either signed-zero divisor is undefined; otherwise any
 NaN or infinite operand produces NaN. This typed operation has the same meaning
-in systems, imperative bodies and proofs. CVC5 float checking and explicit float
-replay remain unsupported; NaN payload/signaling observability remains open.
+in systems, imperative bodies and proofs. Source comparisons use IEEE equality.
+Replay compares stored binary64 values by representation, with one NaN value
+and distinct signed zeros. NaN payloads and signaling are unobservable.
+
+Float aggregates fold left in domain order. Booleans run from false to true,
+enum constructors follow declaration order and entities follow slot order.
+Inactive or filtered entries contribute no operation. Sum starts at positive
+zero and product at one. Each operation rounds to binary64. Minimum and maximum
+require at least one entry and propagate NaN. On a tie between signed zeros
+minimum selects negative zero and maximum selects positive zero. See
+[current solver and replay limits](capabilities.md).
 
 **NUM-4 — Contract.** A [bitvector](bitvectors.md) of literal width N denotes
 a residue in [0, 2^N). Addition, subtraction, multiplication and negation reduce
@@ -291,7 +300,7 @@ scope and require an actual failing verdict or rejected corrupted witness.
 | TYPE-1/2 | [Records](../crates/abide/tests/record_values.rs), [uniform updates](../crates/abide/tests/uniform_updates.rs) |
 | TYPE-4 | [Slices and element membership](../crates/abide/tests/collection_type_diagnostics.rs), [concrete evaluation](../crates/abide/src/simulate.rs) |
 | NUM-1/2, RESULT-2 | [Integers](../crates/abide/tests/exact_integers.rs), [integer execution](../crates/abide/tests/exact_integer_runtime.rs), [reals](../crates/abide/tests/real_literals.rs), [replay controls](../crates/abide-verify/src/verify/tests/witness_replay.rs) |
-| NUM-3 | [Current float coverage](../crates/abide/tests/float_semantics.rs); the remainder correction is not yet a completed conformance claim |
+| NUM-3 | [Float comparisons, replay and folds](../crates/abide/tests/float_semantics.rs) and [rounded remainder controls](../crates/abide/tests/float_remainder.rs) |
 | NUM-4 | [Word operations, bounds, scenes and replay](../crates/abide/tests/bitvectors.rs) |
 | NUM-5 | [Conversion and strictness checks](../crates/abide/tests/bitvectors.rs), [wire-format proofs](../examples/bitvectors/wire.ab) |
 | CORE-3, EXEC-1/2 | [Imperative helper bridge](../crates/abide/tests/imperative_system_helpers.rs), [recursive contracts](../crates/abide/tests/escrow_contracts.rs), [nested recursion](../crates/abide/tests/nested_recursion.rs) |

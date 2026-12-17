@@ -126,13 +126,11 @@ zero divisor is undefined; otherwise any NaN or infinite operand produces NaN.
 This operation has the same meaning in function contracts, imperative code,
 and system checks. Mathematical `int` and `real` remainder remain exact.
 
-The explicit-state checker and counterexample replayer do not evaluate floats;
-verification falls back to symbolic checking, and float witnesses may report
-that replay was not checked. The CHC proof encoder rejects obligations involving
-float state, parameters, or expressions; default verification can still fall back
-to bounded Z3 checking. Aggregates whose bodies or filters use floats report
-unsupported, including empty domains. This bounded scalar coverage does not
-establish complete float support for unbounded proofs or collections.
+Explicit checking can start from concrete float defaults. Counterexample
+replay checks scalar binary64 inputs, updates and unchanged fields, preserving
+the sign of zero and treating NaNs as one stored value. Check the replay
+status on each result. The CHC proof encoder rejects float obligations.
+Default verification can still fall back to bounded Z3 checking.
 
 ## Entities and actions
 
@@ -434,6 +432,12 @@ count o: Order in orders | o.total > 0
 sum o: Order in orders | o.total
 max o: Order in orders | o.total
 ```
+
+With a float body, fold order affects rounding. For example,
+`sum b: bool | 0.1f + 0.2f` adds two separately rounded terms.
+An empty sum is `+0` and an empty product is `1`. Float extrema propagate
+NaN and require nonempty input. See the [fold rules](language-definition.md)
+and [verification limits](capabilities.md).
 
 ## Relations
 

@@ -1569,10 +1569,6 @@ pub(super) fn encode_pure_aggregate(
 ) -> Result<SmtValue, String> {
     use crate::ir::types::IRAggKind;
 
-    super::property::check_float_aggregate_support(var, body, in_filter, |name| {
-        matches!(scope.env.get(name), Some(SmtValue::Float(_)))
-    })?;
-
     // Collect the domain values to iterate over.
     let values: Vec<SmtValue> = match domain {
         crate::ir::types::IRType::Bool => {
@@ -1588,14 +1584,6 @@ pub(super) fn encode_pure_aggregate(
             ));
         }
     };
-
-    if values.is_empty() {
-        return match kind {
-            IRAggKind::Sum | IRAggKind::Count => Ok(smt::int_val(0)),
-            IRAggKind::Product => Ok(smt::int_val(1)),
-            IRAggKind::Min | IRAggKind::Max => Err(format!("{kind:?} over empty domain")),
-        };
-    }
 
     // Collect (filter_flag, body_value) for each domain element.
     let mut slot_data: Vec<(Bool, SmtValue)> = Vec::new();
@@ -1625,6 +1613,16 @@ pub(super) fn encode_pure_aggregate(
         }
     }
 
+    if let Some(value) = super::property::fold_float_aggregate(
+        kind,
+        &slot_data,
+        in_filter.is_none(),
+        var,
+        body,
+        |name| matches!(scope.env.get(name), Some(SmtValue::Float(_))),
+    )? {
+        return Ok(value);
+    }
     match kind {
         IRAggKind::Sum | IRAggKind::Count => {
             let zero = slot_data.first().map_or_else(
@@ -2235,6 +2233,7 @@ pub(super) fn encode_ite(
         (SmtValue::Int(t), SmtValue::Int(e)) => Ok(SmtValue::Int(smt::int_ite(cond, t, e))),
         (SmtValue::Bool(t), SmtValue::Bool(e)) => Ok(SmtValue::Bool(smt::bool_ite(cond, t, e))),
         (SmtValue::Real(t), SmtValue::Real(e)) => Ok(SmtValue::Real(smt::real_ite(cond, t, e))),
+        (SmtValue::Float(t), SmtValue::Float(e)) => Ok(SmtValue::Float(smt::float_ite(cond, t, e))),
         (SmtValue::Array(t), SmtValue::Array(e)) => Ok(SmtValue::Array(smt::array_ite(cond, t, e))),
         (SmtValue::Dynamic(t), SmtValue::Dynamic(e)) => {
             Ok(SmtValue::Dynamic(smt::dynamic_ite(cond, t, e)))

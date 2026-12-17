@@ -1252,7 +1252,11 @@ pub(super) fn resolve_expr(ctx: &Ctx, bound: &HashMap<String, Ty>, expr: &EExpr)
         EExpr::In(ty, a, b, sp) => {
             let mut item = resolve_expr(ctx, bound, a);
             let mut collection = resolve_expr(ctx, bound, b);
-            if let Ty::Seq(element) = super::unwrap_alias_ty(&collection.ty()) {
+            if matches!(collection, EExpr::SetLit(_, ref elements, _) if elements.is_empty()) {
+                // An empty set has no element from which to infer its key sort.
+                collection =
+                    resolve_expr_with_expected_type(ctx, bound, b, &Ty::Set(Box::new(item.ty())));
+            } else if let Ty::Seq(element) = super::unwrap_alias_ty(&collection.ty()) {
                 if has_missing_collection_type(&collection.ty()) {
                     collection = resolve_expr_with_expected_type(
                         ctx,
@@ -2420,6 +2424,25 @@ mod tests {
         assert!(
             matches!(value.ty(), Ty::Enum(name, _) if name == "Option<bool>"),
             "map value should infer Option<bool>, got {value:?}"
+        );
+    }
+
+    #[test]
+    fn empty_set_membership_keeps_the_boolean_binder_sort() {
+        let ctx = ctx_with_monomorphized_options();
+        let expr = EExpr::In(
+            bool_ty(),
+            Box::new(var("flag", bool_ty())),
+            Box::new(EExpr::SetLit(Ty::Error, vec![], None)),
+            None,
+        );
+        let bound = HashMap::from([("flag".into(), bool_ty())]);
+        let EExpr::In(_, _, items, _) = resolve_expr(&ctx, &bound, &expr) else {
+            panic!()
+        };
+        assert!(
+            matches!(items.ty(),Ty::Set(element) if matches!(*element,Ty::Builtin(BuiltinTy::Bool))),
+            "{items:?}"
         );
     }
 

@@ -2240,6 +2240,7 @@ pub fn smt_ite(cond: &Bool, then_val: &SmtValue, else_val: &SmtValue) -> SmtValu
         (SmtValue::Int(t), SmtValue::Int(e)) => SmtValue::Int(backend!(int_ite, cond, t, e)),
         (SmtValue::Bool(t), SmtValue::Bool(e)) => SmtValue::Bool(backend!(bool_ite, cond, t, e)),
         (SmtValue::Real(t), SmtValue::Real(e)) => SmtValue::Real(backend!(real_ite, cond, t, e)),
+        (SmtValue::Float(t), SmtValue::Float(e)) => SmtValue::Float(float_ite(cond, t, e)),
         (SmtValue::Real(t), SmtValue::Int(e)) => {
             SmtValue::Real(backend!(real_ite, cond, t, &backend!(int_to_real, e)))
         }
@@ -2558,6 +2559,14 @@ fn dynamic_binop(op: IRBinOp, lhs: &SmtValue, rhs: &SmtValue) -> Option<BinopRes
         })));
     }
     if let SmtValue::Dynamic(d2) = other {
+        // Source operators on two erased floats must never reach the
+        // structural equality fallback (NaN and signed zeros differ).
+        if let Some(a) = dynamic_as_float(dynamic) {
+            let Some(b) = dynamic_as_float(d2) else {
+                return Some(Err("expected matching binary64 operands".into()));
+            };
+            return Some(binop_typed(op, &SmtValue::Float(a), &SmtValue::Float(b)));
+        }
         if let Some(i) = backend!(dynamic_as_int, dynamic) {
             return Some(if dynamic_on_left {
                 binop_typed(op, &SmtValue::Int(i), rhs)
@@ -3502,6 +3511,31 @@ mod tests {
         );
         let set_eq = smt_eq(&empty_left, &empty_right).expect("array equality");
         assert_unsat_with(&bool_not(&set_eq));
+    }
+
+    #[test]
+    fn float_joins_retain_the_binary64_sort() {
+        let a = float_lit(-0.0);
+        let b = float_lit(0.0);
+        let cond = bool_const(true);
+        for merged in [
+            smt_ite(&cond, &a, &b),
+            crate::verify::encode::encode_ite(&cond, &a, &b).unwrap(),
+        ] {
+            assert!(matches!(merged, SmtValue::Float(_)), "{merged:?}");
+            assert_unsat_with(&bool_not(&smt_eq(&merged, &a).unwrap()));
+        }
+    }
+
+    #[test]
+    fn float_dynamic_comparisons_recover_source_equality() {
+        for (a, b, eq) in [(f64::NAN, f64::NAN, false), (-0.0, 0.0, true)] {
+            let left = SmtValue::Dynamic(float_lit(a).to_dynamic());
+            let right = SmtValue::Dynamic(float_lit(b).to_dynamic());
+            assert_bool_value(binop("OpEq", &left, &right).unwrap(), eq);
+            assert_bool_value(binop("OpNEq", &left, &right).unwrap(), !eq);
+            assert_bool_value(SmtValue::Bool(smt_eq(&left, &right).unwrap()), !eq);
+        }
     }
 
     #[test]

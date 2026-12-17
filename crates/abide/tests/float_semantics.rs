@@ -89,6 +89,54 @@ fn verify_report_mode(source: &str, solver: &str, bounded: bool) -> (Value, Exit
     (report, output.status)
 }
 
+fn replay_violation(source: &str) {
+    let (report, status) = verify_report(source, "z3");
+    let result = &report["results"][0];
+    assert_eq!(result["kind"], "counterexample", "{source}: {report}");
+    assert!(!status.success());
+    assert_eq!(
+        result["replay"]["checked"], true,
+        "{source}: {}",
+        result["replay"]
+    );
+    assert_eq!(
+        result["replay"]["property_violated"], true,
+        "{source}: {}",
+        result["replay"]
+    );
+}
+
+#[test]
+fn cli_float_replay_preserves_rounding_and_exceptional_values() {
+    for (body, claim) in [
+        ("0.1f + 0.2f", "x == 0.0f or x == 0.3f"),
+        ("0.0f / 0.0f", "x == x"),
+        ("-0.0f", "1.0f / x > 0.0f"),
+        ("1.0f / 0.0f", "x - x == 0.0f"),
+        ("-0.00000000000000001f % 1.0f", "x < 1.0f"),
+    ] {
+        replay_violation(
+            &SOURCE
+                .replace("0.1f + 0.2f", body)
+                .replace("x == 0.0f or x != 0.3f", claim),
+        );
+    }
+}
+
+#[test]
+fn cli_float_replay_checks_parameters_entity_state_and_extern_calls() {
+    replay_violation(
+        r"entity Cell { x: float = 0.0f; action set(value: float) = { x' = value; } }
+system Numbers(cells: Store<Cell>) { command set(c: Cell, value: float) when value == 0.0000009f = { c.set(value); } }
+verify tiny [depth: 1] { assume { store cells: Cell[1]; let n = Numbers { cells: cells }; stutter; } assert always (all c: Cell | c.x == 0.0f); }",
+    );
+    replay_violation(
+        r"extern Quote { command quote(value: float) -> float; may quote { return value; return -value; } }
+system Client { dep Quote; x: float = 0.0f; command step(value: float) when value == 0.5f = { let answer = Quote::quote(value); x' = answer; } }
+verify exact [depth: 1] { assume { let client = Client {}; stutter; } assert always (x >= 0.0f); }",
+    );
+}
+
 #[test]
 fn cli_float_state_uses_binary64_and_requires_exact_verdicts() {
     let (report, status) = verify_report(SOURCE, "z3");
@@ -237,54 +285,141 @@ fn cli_forced_cvc5_float_is_explicitly_unsupported() {
     assert!(!status.success(), "{report}");
 }
 
+fn fold_claim(source: &str, true_claim: &str, false_claim: &str) {
+    let positive = source.replace("CLAIM", true_claim);
+    let negative = source.replace("CLAIM", false_claim);
+    let (report, status) = verify_report(&positive, "z3");
+    assert_eq!(
+        report["results"][0]["kind"], "checked",
+        "{positive}: {report}"
+    );
+    assert!(status.success());
+    replay_violation(&negative);
+}
+
 #[test]
-fn cli_float_aggregates_report_unsupported_without_panicking() {
+fn cli_float_aggregates_preserve_ieee_values_and_replay() {
     for kind in ["sum", "product", "min", "max"] {
         for body in ["0.1f + 0.2f", "0.0f / 0.0f", "0.0f / (0.0f - 1.0f)"] {
-            // Store special values first so this exercises aggregate encoding,
-            // independently of division well-definedness in assertions.
             let source = SOURCE
                 .replace("x: float = 0.0f", &format!("x: float = {body}"))
                 .replace("x' = 0.1f + 0.2f", "x' = x")
-                .replace(
-                    "(x == 0.0f or x != 0.3f)",
-                    &format!("(({kind} b: bool | x) == 0.3f)"),
-                );
-            let (report, status) = verify_report(&source, "z3");
-            assert_eq!(report["results"][0]["kind"], "unprovable", "{report}");
-            assert!(
-                report["results"][0]["hint"]
-                    .as_str()
-                    .unwrap()
-                    .contains("float aggregates are not supported"),
-                "{report}"
-            );
-            assert!(!status.success(), "{report}");
+                .replace("(x == 0.0f or x != 0.3f)", "CLAIM");
+            let fold = format!("({kind} b: bool | x)");
+            let expected = match (body, kind) {
+                ("0.0f / 0.0f", _) => format!("({fold} != {fold})"),
+                ("0.1f + 0.2f", "sum") => format!("({fold} == 0.6000000000000001f)"),
+                ("0.1f + 0.2f", "product") => format!("({fold} == 0.09000000000000002f)"),
+                ("0.1f + 0.2f", _) => format!("({fold} == 0.30000000000000004f)"),
+                (_, _) => format!("({fold} == 0.0f)"),
+            };
+            fold_claim(&source, &expected, &format!("({fold} == 0.3f)"));
         }
     }
 }
 
 #[test]
-fn cli_float_entity_aggregate_reports_unsupported() {
+fn cli_float_entity_aggregate_uses_only_active_slots() {
     let source = r"
 module FloatAggregate;
 entity Cell { x: float = 0.1f + 0.2f; }
 system Numbers(cells: Store<Cell>[1]) {}
 verify aggregate [depth: 1] {
   assume { store cells: Cell[1]; let numbers = Numbers { cells: cells }; stutter; }
-  assert always ((sum c: Cell | c.x) == 0.3f);
+  assert always ((sum c: Cell | c.x) CLAIM);
 }
 ";
-    let (report, status) = verify_report(source, "z3");
+    fold_claim(source, "== 0.30000000000000004f", "== 0.3f");
+}
+
+#[test]
+fn cli_float_conditional_comparisons_use_ieee_equality() {
+    for (left, right, equal) in [
+        ("0.0f / 0.0f", "0.0f / 0.0f", false),
+        ("0.0f", "-0.0f", true),
+        ("1.0f", "1.0f", true),
+    ] {
+        for op in ["==", "!="] {
+            let source = format!("fn test(b: bool): bool requires b ensures result {{ (if b {{ {left} }} else {{ 1.0f }}) {op} (if b {{ {right} }} else {{ 1.0f }}) }}");
+            let (report, status) = verify_report(&source, "z3");
+            let passes = equal == (op == "==");
+            assert_eq!(
+                report["results"][0]["kind"],
+                if passes {
+                    "fn_contract_proved"
+                } else {
+                    "fn_contract_failed"
+                },
+                "{source}: {report}"
+            );
+            assert_eq!(status.success(), passes);
+        }
+    }
+}
+
+#[test]
+fn cli_float_symbolic_fold_replays_supplied_initial_state() {
+    // A constrained, non-default field excludes automatic graph enumeration.
+    let source = SOURCE
+        .replace("x: float = 0.0f", "x: float where $ == 0.0f")
+        .replace(
+            "(x == 0.0f or x != 0.3f)",
+            "(x == 0.0f or (sum b: bool | x) CLAIM)",
+        );
+    fold_claim(&source, "== 0.6000000000000001f", "== 0.6f");
+    let (report, status) = verify_report(
+        "fn fold(): float ensures result == 0.0f { sum b: bool | 1.0f % 0.0f }",
+        "z3",
+    );
+    assert!(!status.success());
     assert_eq!(report["results"][0]["kind"], "unprovable", "{report}");
     assert!(
         report["results"][0]["hint"]
             .as_str()
             .unwrap()
-            .contains("float aggregates are not supported"),
+            .contains("non-zero"),
         "{report}"
     );
-    assert!(!status.success(), "{report}");
+}
+
+#[test]
+fn cli_float_aggregate_contracts_fix_order_identities_zero_and_nan() {
+    for claim in [
+        "(sum b: bool in Set() | 1.0f) == 0.0f",
+        "(product b: bool in Set() | 0.0f) == 1.0f",
+        "(sum b: bool in Set(false) | if b { 0.0f / 0.0f } else { 0.25f }) == 0.25f",
+        "1.0f / (min b: bool | if b { -0.0f } else { 0.0f }) < 0.0f",
+        "1.0f / (max b: bool | if b { 0.0f } else { -0.0f }) > 0.0f",
+        "(max b: bool | if b { 0.0f / 0.0f } else { 2.0f }) != 2.0f",
+        "(min b: bool | if b { 2.0f } else { 0.0f / 0.0f }) != 2.0f",
+        "(sum k: Key | if k == @A { 1.0f } else { if k == @Z { 10000000000000000.0f } else { -10000000000000000.0f } }) == 1.0f",
+    ] {
+        for (post, kind) in [("result", "fn_contract_proved"), ("not result", "fn_contract_failed")] {
+            let src = format!("enum Key = Z | B | A;\nfn fold(): bool ensures {post} {{ {claim} }}");
+            let (report, status) = verify_report(&src, "z3");
+            assert_eq!(report["results"][0]["kind"], kind, "{src}: {report}");
+            assert_eq!(status.success(), post == "result");
+        }
+    }
+}
+
+#[test]
+fn cli_float_extrema_require_a_nonempty_domain() {
+    for kind in ["min", "max"] {
+        let src = format!(
+            "fn fold(): bool ensures result {{ ({kind} b: bool in Set() | 1.0f) == 1.0f }}"
+        );
+        let (report, status) = verify_report(&src, "z3");
+        assert_eq!(report["results"][0]["kind"], "unprovable", "{report}");
+        assert!(
+            report["results"][0]["hint"]
+                .as_str()
+                .unwrap()
+                .contains("nonempty"),
+            "{report}"
+        );
+        assert!(!status.success());
+    }
 }
 
 #[test]
@@ -395,12 +530,5 @@ verify undefined_division [depth: 1] {{
         "((0.0f / 0.0f) != (0.0f / 0.0f))",
         "((sum b: bool | 0.0f / 0.0f) == 0.0f)",
     );
-    let (report, status) = verify_report(&source, "z3");
-    assert_eq!(report["results"][0]["kind"], "unprovable", "{report}");
-    assert!(!status.success());
-    let hint = report["results"][0]["hint"].as_str().unwrap();
-    assert!(
-        hint.contains("float") && !hint.contains("non-zero divisor"),
-        "{hint}"
-    );
+    replay_violation(&source);
 }

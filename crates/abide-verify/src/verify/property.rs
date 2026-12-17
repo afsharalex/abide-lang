@@ -4167,38 +4167,82 @@ fn bool_and_values(values: &[Bool]) -> Bool {
     smt::bool_and(&refs)
 }
 
-/// Float folding needs explicit ordering and IEEE identity/NaN semantics.
-/// Reject before enumerating the domain, including empty and filtered domains.
-pub(super) fn check_float_aggregate_support(
+/// Values arrive in domain order. Skip excluded entries entirely, since doing
+/// arithmetic with a substitute identity can change the sign of zero.
+pub(super) fn fold_float_aggregate(
+    kind: crate::ir::types::IRAggKind,
+    items: &[(Bool, SmtValue)],
+    all_present: bool,
     var: &str,
     body: &IRExpr,
-    in_filter: Option<&IRExpr>,
     resolves_to_float: impl Fn(&str) -> bool,
-) -> Result<(), String> {
-    use super::float_route::expr_uses_float;
-    for expr in std::iter::once(body).chain(in_filter) {
-        if expr_uses_float(expr)
-            || defenv::free_vars(expr)
-                .iter()
-                .any(|name| name != var && resolves_to_float(name))
-        {
-            return Err("float aggregates are not supported".to_owned());
-        }
+) -> Result<Option<SmtValue>, String> {
+    use crate::ir::types::IRAggKind::{Count, Max, Min, Product, Sum};
+    if kind == Count {
+        return Ok(None);
     }
-    Ok(())
-}
-
-fn check_property_float_aggregate_support(
-    enc: PropertyEncodingCtx<'_>,
-    var: &str,
-    body: &IRExpr,
-    in_filter: Option<&IRExpr>,
-) -> Result<(), String> {
-    // Unqualified system fields can have placeholder IR types. Resolve their
-    // actual bindings before folding, even when the domain has no elements.
-    check_float_aggregate_support(var, body, in_filter, |name| {
-        matches!(encode_prop_var_value(enc, name), Ok(SmtValue::Float(_)))
-    })
+    if items.is_empty() {
+        // Unqualified fields sometimes carry a placeholder type. Never guess
+        // the identity of a compound expression from a float input alone.
+        let direct =
+            matches!(body, IRExpr::Var { name, .. } if name != var && resolves_to_float(name));
+        if !direct && !matches!(expr_type(body), Some(IRType::Float)) {
+            if super::float_route::expr_uses_float(body)
+                || defenv::free_vars(body)
+                    .iter()
+                    .any(|name| name != var && resolves_to_float(name))
+            {
+                return Err(
+                    "cannot determine float aggregate result type on an empty domain".into(),
+                );
+            }
+            return Ok(None);
+        }
+    } else if !items
+        .iter()
+        .any(|(_, value)| matches!(value, SmtValue::Float(_)))
+    {
+        return Ok(None);
+    }
+    let (mut acc, rest) = match kind {
+        Sum => (smt::float_lit(0.0), items),
+        Product => (smt::float_lit(1.0), items),
+        Min | Max => {
+            let Some(((_, first), rest)) = items.split_first().filter(|_| all_present) else {
+                return Err(format!(
+                    "float {kind:?} requires a statically nonempty unfiltered domain"
+                ));
+            };
+            (first.clone(), rest)
+        }
+        Count => return Ok(None),
+    };
+    for (include, next) in rest {
+        let (SmtValue::Float(a), SmtValue::Float(b)) = (&acc, next) else {
+            return Err("expected binary64 operands throughout float aggregate".into());
+        };
+        let value = match kind {
+            Sum => smt::float_add(a, b),
+            Product => smt::float_mul(a, b),
+            Min | Max => {
+                // IEEE minimum/maximum propagate either NaN. On equal zeros
+                // use structural equality to prefer -0 for min and +0 for max.
+                let minimum = kind == Min;
+                let better = if minimum {
+                    smt::float_lt(b, a)
+                } else {
+                    smt::float_gt(b, a)
+                };
+                let nan = smt::bool_not(&smt::float_eq(b, b));
+                let zero = smt::float_lit(if minimum { -0.0 } else { 0.0 });
+                let tie = smt::bool_and(&[&smt::float_eq(a, b), &smt::smt_eq(next, &zero)?]);
+                smt::float_ite(&smt::bool_or(&[&better, &nan, &tie]), b, a)
+            }
+            Count => return Ok(None),
+        };
+        acc = SmtValue::Float(smt::float_ite(include, &value, a));
+    }
+    Ok(Some(acc))
 }
 
 fn encode_prop_aggregate_value(
@@ -4344,8 +4388,6 @@ pub(super) fn encode_aggregate_entity(
 ) -> Result<SmtValue, String> {
     use crate::ir::types::IRAggKind;
 
-    check_property_float_aggregate_support(enc, var, body, in_filter)?;
-
     // Collect per-slot (active_flag, body_value) pairs.
     // When `in_filter` is present, AND the membership predicate with
     // the active flag so only elements in the collection contribute.
@@ -4381,6 +4423,11 @@ pub(super) fn encode_aggregate_entity(
         }
     }
 
+    if let Some(value) = fold_float_aggregate(kind, &slot_data, false, var, body, |name| {
+        matches!(encode_prop_var_value(enc, name), Ok(SmtValue::Float(_)))
+    })? {
+        return Ok(value);
+    }
     match kind {
         IRAggKind::Sum | IRAggKind::Count => {
             // Seed type: from first slot's body value, or from IR body type when no slots.
@@ -4477,7 +4524,6 @@ pub(super) fn encode_aggregate_bool(
 ) -> Result<SmtValue, String> {
     use crate::ir::types::IRAggKind;
 
-    check_property_float_aggregate_support(enc, var, body, in_filter)?;
     let bool_vals = [smt::bool_val(false), smt::bool_val(true)];
 
     // Collect (membership_flag, body_value) pairs, filtering via in_filter.
@@ -4507,6 +4553,13 @@ pub(super) fn encode_aggregate_bool(
     }
 
     // Reuse the same fold logic as entity pools.
+    if let Some(value) =
+        fold_float_aggregate(kind, &slot_data, in_filter.is_none(), var, body, |name| {
+            matches!(encode_prop_var_value(enc, name), Ok(SmtValue::Float(_)))
+        })?
+    {
+        return Ok(value);
+    }
     match kind {
         IRAggKind::Sum | IRAggKind::Count => {
             let zero = slot_data
@@ -4572,8 +4625,6 @@ fn encode_aggregate_finite_values(
 ) -> Result<SmtValue, String> {
     use crate::ir::types::IRAggKind;
 
-    check_property_float_aggregate_support(enc, var, body, in_filter)?;
-
     let mut slot_data: Vec<(Bool, SmtValue)> = Vec::new();
     for value in values {
         let inner_ctx = enc.property.with_local(var, value.clone());
@@ -4597,6 +4648,13 @@ fn encode_aggregate_finite_values(
         }
     }
 
+    if let Some(value) =
+        fold_float_aggregate(kind, &slot_data, in_filter.is_none(), var, body, |name| {
+            matches!(encode_prop_var_value(enc, name), Ok(SmtValue::Float(_)))
+        })?
+    {
+        return Ok(value);
+    }
     match kind {
         IRAggKind::Sum | IRAggKind::Count => {
             let zero = slot_data
@@ -4714,6 +4772,7 @@ pub(super) fn ite_value(cond: &Bool, then_val: &SmtValue, else_val: &SmtValue) -
     match (then_val, else_val) {
         (SmtValue::Int(t), SmtValue::Int(e)) => SmtValue::Int(smt::int_ite(cond, t, e)),
         (SmtValue::Real(t), SmtValue::Real(e)) => SmtValue::Real(smt::real_ite(cond, t, e)),
+        (SmtValue::Float(t), SmtValue::Float(e)) => SmtValue::Float(smt::float_ite(cond, t, e)),
         (SmtValue::Bool(t), SmtValue::Bool(e)) => SmtValue::Bool(smt::bool_ite(cond, t, e)),
         // Mixed types should not occur after type checking.
         _ => panic!("ite_value: mismatched SmtValue types"),
@@ -5372,7 +5431,7 @@ mod tests {
     }
 
     #[test]
-    fn float_aggregate_encoders_reject_before_empty_domain_or_folding() {
+    fn float_aggregate_encoders_keep_empty_identities_and_ieee_results() {
         use crate::ir::types::IRAggKind;
         use crate::verify::encode::{encode_pure_aggregate, PureEncodingScope};
         let ir = empty_ir();
@@ -5417,18 +5476,36 @@ mod tests {
                     encode_pure_aggregate(kind, "x", &empty_enum, &body, None, scope),
                     encode_pure_aggregate(kind, "x", &IRType::Bool, &body, None, scope),
                 ];
-                for result in results {
-                    assert!(
-                        matches!(&result, Err(reason) if reason.contains("float aggregates are not supported")),
-                        "{kind:?}: {result:?}"
-                    );
+                for (index, result) in results.into_iter().enumerate() {
+                    let empty = matches!(index, 0 | 1 | 3);
+                    let expected = match kind {
+                        IRAggKind::Sum if empty => 0.0,
+                        IRAggKind::Product if empty => 1.0,
+                        IRAggKind::Sum => 0.0 + value + value,
+                        IRAggKind::Product => value * value,
+                        _ if empty => {
+                            assert!(
+                                matches!(&result, Err(reason) if reason.contains("nonempty")),
+                                "{result:?}"
+                            );
+                            continue;
+                        }
+                        _ => value,
+                    };
+                    let actual = result.unwrap();
+                    assert!(matches!(&actual, SmtValue::Float(_)));
+                    let solver = AbideSolver::new();
+                    solver.assert(smt::bool_not(
+                        &smt::smt_eq(&actual, &smt::float_lit(expected)).unwrap(),
+                    ));
+                    assert_eq!(solver.check(), SatResult::Unsat, "{kind:?} {index} {value}");
                 }
             }
         }
     }
 
     #[test]
-    fn float_aggregate_rejects_resolved_binding_with_placeholder_ir_type() {
+    fn float_aggregate_uses_resolved_binding_with_placeholder_ir_type() {
         use crate::ir::types::IRAggKind;
         use crate::verify::encode::{encode_pure_aggregate, PureEncodingScope};
         let ir = empty_ir();
@@ -5463,10 +5540,13 @@ mod tests {
             encode_aggregate_finite_values(enc, IRAggKind::Sum, "b", &body, None, &[]),
             encode_pure_aggregate(IRAggKind::Sum, "b", &empty_enum, &body, None, scope),
         ] {
-            assert!(
-                matches!(&result, Err(reason) if reason.contains("float aggregates are not supported")),
-                "{result:?}"
-            );
+            let actual = result.unwrap();
+            assert!(matches!(&actual, SmtValue::Float(_)));
+            let solver = AbideSolver::new();
+            solver.assert(smt::bool_not(
+                &smt::smt_eq(&actual, &smt::float_lit(0.0)).unwrap(),
+            ));
+            assert_eq!(solver.check(), SatResult::Unsat);
         }
     }
 
