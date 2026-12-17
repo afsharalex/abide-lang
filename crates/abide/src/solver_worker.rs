@@ -591,7 +591,17 @@ fn identity_value(x: int): int ensures result == x { x }
 
     #[test]
     fn supervisor_enforces_deadline_even_without_solver_cancellation() {
-        let output = run_worker(shell("exec sleep 1"), Vec::new(), Duration::from_millis(10));
+        let started = std::time::Instant::now();
+        let output = run_worker(
+            shell("exec sleep 10"),
+            Vec::new(),
+            Duration::from_millis(100),
+        );
         assert_eq!(output.failure.unwrap().kind, FailureKind::Timeout);
+        assert!(output.results.is_empty());
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "waited for natural worker exit"
+        );
     }
 }

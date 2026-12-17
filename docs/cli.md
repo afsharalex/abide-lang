@@ -1,5 +1,9 @@
 # CLI Reference
 
+Use `abide --version` (or `-V`) to print the CLI version and ask the linked
+Z3 and CVC5 libraries for their versions. This works without a project or
+separately installed solver executables.
+
 The `abide` binary exposes these subcommands:
 
 - `lex`

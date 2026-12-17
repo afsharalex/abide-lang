@@ -22,6 +22,14 @@ ASSETS = {
     'Linux-x86_64': '7eb18f8c814c36a46c5a7d003983e9cfbc4b0a9828d6dd596239291bd4cc61d8',
     'Linux-arm64': '765ebee59d9e5efccb60a445fa66fbddfb07a8de9fe7a5b6d128e5c2aafec974',
 }
+# SHA-256 of the canonical file inventory extracted from each verified zip.
+# A receipt restored from the same cache as the files is not a trust anchor.
+INVENTORIES = {
+    'macOS-arm64': 'abc5efaccce50fcb8291f9198274ed588bcb84a7cdd44a852cd3488763444b05',
+    'macOS-x86_64': '2fc69a4866ce02c09f0e1d201493a19cf0ea7db279675119174adab88bf25c97',
+    'Linux-x86_64': '3e87392e00c380982d77707a665c662ebde30d36238793072e40a8ca784ec809',
+    'Linux-arm64': '3699f41a1bdf3e59e6177433299ce101fd560cfcdab3a3bcf2cc6f241075fde6',
+}
 LIBRARIES = ('cvc5', 'cadical', 'picpoly', 'picpolyxx', 'mpfr', 'gmp')
 RECEIPT = 'abide-native-inputs.json'
 DEFAULT_DESTINATION = Path(__file__).resolve().parents[1] / '.native/cvc5'
@@ -48,8 +56,25 @@ def platform_name():
 
 
 def inventory(root):
-    return {str(path.relative_to(root)): digest(path)
-            for path in sorted(root.rglob('*')) if path.is_file() and path.name != RECEIPT}
+    files = {}
+    for path in sorted(root.rglob('*')):
+        if path.is_symlink():
+            raise ValueError(f'Unexpected symlink in native inputs: {path}')
+        if path.is_file() and path != root / RECEIPT:
+            files[path.relative_to(root).as_posix()] = digest(path)
+    return files
+
+
+def inventory_digest(files):
+    encoded = json.dumps(files, sort_keys=True, separators=(',', ':')).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def pinned_inventory(root, platform):
+    files = inventory(root)
+    if inventory_digest(files) != INVENTORIES[platform]:
+        raise ValueError(f'Native inputs changed or differ from the pin: {root}')
+    return files
 
 
 def validate_layout(root):
@@ -65,8 +90,9 @@ def check_install(destination, platform):
     validate_layout(destination)
     if (receipt.get('version') != VERSION or receipt.get('platform') != platform
             or receipt.get('sha256') != ASSETS[platform]
-            or receipt.get('files') != inventory(destination)):
+            or receipt.get('files') != pinned_inventory(destination, platform)):
         raise ValueError(f'Existing native inputs changed or differ from the pin: {destination}')
+    return receipt
 
 
 def install_archive(archive, destination, platform):
@@ -86,7 +112,8 @@ def install_archive(archive, destination, platform):
             bundle.extractall(staging)
         contents = staging / f'cvc5-{platform}-static'
         validate_layout(contents)
-        receipt = dict(version=VERSION, platform=platform, sha256=ASSETS[platform], files=inventory(contents))
+        receipt = dict(version=VERSION, platform=platform, sha256=ASSETS[platform],
+                       files=pinned_inventory(contents, platform))
         (contents / RECEIPT).write_text(json.dumps(receipt, indent=2) + '\n')
         # Destination did not exist; keep unrelated/stale inputs intact on error.
         if destination.exists():

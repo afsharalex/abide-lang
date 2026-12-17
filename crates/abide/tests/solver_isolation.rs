@@ -2,6 +2,28 @@ use serde_json::Value;
 use std::process::Command;
 
 #[test]
+fn standalone_version_reports_the_linked_solver_releases() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("abide");
+    std::fs::copy(env!("CARGO_BIN_EXE_abide"), &exe).unwrap();
+    let output = Command::new(exe)
+        .current_dir(dir.path())
+        .env_clear()
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        concat!(
+            "abide ",
+            env!("CARGO_PKG_VERSION"),
+            "\nZ3 5.4.1.0\nCVC5 1.4.2\n"
+        )
+    );
+}
+
+#[test]
 fn cli_collection_repair_completes_isolated_and_dual_solver_runs() {
     // Former native-failure reproducer. Native-exit transport coverage remains
     // in solver_worker::tests::supervisor_preserves_results_before_native_exit.

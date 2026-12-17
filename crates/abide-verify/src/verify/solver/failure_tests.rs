@@ -1,6 +1,14 @@
 use super::*;
 
 #[test]
+fn linked_versions_require_a_working_native_solver() {
+    let error = failure_probe::with_failure("solver_new", native_versions).unwrap_err();
+    assert_eq!(error.backend, SolverFamily::Cvc5);
+    assert_eq!(error.operation, "solver_new");
+    assert_eq!(native_versions().unwrap(), ("5.4.1.0", "1.4.2".into()));
+}
+
+#[test]
 fn z3_native_version_matches_the_pinned_source_release() {
     assert_eq!(z3::full_version(), "5.4.1.0");
 }

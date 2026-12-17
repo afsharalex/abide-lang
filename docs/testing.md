@@ -150,7 +150,9 @@ LSP and QA callers do not yet share that process-isolation guarantee.
 Run `python3 tools/prepare_cvc5.py` once before Cargo on macOS or Linux
 (arm64 or x86_64). It provisions the pinned CVC5 1.4.2 static archive under
 `.native/cvc5`, verifies its upstream SHA-256, and retains its license and a
-file manifest. Later invocations check that manifest. For offline builds, pass
+file manifest. Later invocations hash the installed files and compare them to
+both the local manifest and a separately pinned digest of the original file
+inventory. For offline builds, pass
 `--archive /path/to/cvc5-<platform>-static.zip`; the same checksum is required.
 An existing mismatched installation is rejected, not overwritten. Cross builds
 must select a matching `--platform` and C/C++ toolchain explicitly.
@@ -162,3 +164,42 @@ still follow the operating system's deployment requirements. Library/LSP
 callers do not gain a hard deadline from static linking: the CLI's supervised
 worker process enforces its deadline by termination, independently of native
 solver cancellation support. In-process CVC5 synthesis remains opt-in.
+
+### Standalone distribution checks
+
+The milestone validates the native inputs before compiling. It rejects solver
+source overrides and alternate CVC5 paths. It sets the CMake job limit from
+`CARGO_BUILD_JOBS` and uses only the prebuilt CVC5 archive. Missing inputs stop
+the gate. Run `python3 tools/prepare_cvc5.py` first.
+
+After building the CLI, the gate checks Cargo's static link directives, the
+executable's direct dependencies and the runtime versions. It copies just
+the CLI to a temporary directory with an empty search path and a fresh home.
+Each solver must prove an increment contract and reject an incorrect one with
+the expected witness. Worker deadline and native teardown tests run in the
+workspace suite. Only the solver libraries are bundled. The OS loader and
+platform runtimes still have to be compatible.
+
+The receipt is `abide-native.json` next to the tested executable. It records
+the binary hash, toolchain, locked packages, native archives and headers,
+runtime dependencies, solver versions and contract outcomes. It includes the
+Mach-O deployment target on macOS (`lipo`, `otool`) or the ELF interpreter
+and required symbol versions on Linux (`readelf`). It describes this build on
+this host. Test the actual release binary on each target before distribution.
+For example, from a Bash shell after provisioning the inputs:
+
+```bash
+set -eo pipefail
+export CARGO_BUILD_JOBS=2 CMAKE_BUILD_PARALLEL_LEVEL=2
+python3 tools/check_native.py --inputs
+cargo build --release --workspace --bin abide --locked --message-format=json-render-diagnostics |
+  python3 tools/check_native.py --binary "${CARGO_TARGET_DIR:-target}/release/abide"
+```
+
+Keep the native notices with the distribution review. The Z3 package includes
+`z3/LICENSE.txt` and the patched binding has `vendor/z3-rs/LICENSE.txt`.
+Review `.native/cvc5/COPYING`, `AUTHORS` and `licenses/` together with the
+linked components. These include CaDiCaL, LibPoly, GMP and MPFR. The upstream
+notice also references MiniSat and SymFPU. The receipt inventories the build
+inputs. It does not provide a redistribution clearance or a complete notice
+bundle.

@@ -14,6 +14,17 @@ mod errors;
 use cvc5_native::{value as cvc5_value, Manager as Cvc5TermManager};
 pub(crate) use errors::{checked, pending_error, FailureScope};
 pub use errors::{BackendError, BackendResult};
+
+/// Query the linked Z3 and CVC5 libraries for the CLI version report.
+///
+/// # Errors
+/// Returns the backend error if the native solver cannot be constructed.
+pub fn native_versions() -> BackendResult<(&'static str, String)> {
+    let manager = Cvc5TermManager::new();
+    let solver = manager.solver()?;
+    Ok((z3::full_version(), solver.version()))
+}
+
 #[cfg(test)]
 pub(crate) mod failure_probe;
 #[cfg(test)]

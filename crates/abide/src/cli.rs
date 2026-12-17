@@ -63,7 +63,11 @@ impl crate::qa::runner::RunnerHooks for QaRunnerHooks {
 }
 
 #[derive(ClapParser)]
-#[command(name = "abide", about = "Abide specification language compiler")]
+#[command(
+    name = "abide",
+    version,
+    about = "Abide specification language compiler"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -359,8 +363,16 @@ const DEFAULT_PROP_BMC_DEPTH: usize = 10;
 /// Returns any `miette` diagnostic raised during argument parsing or
 /// subcommand execution. The process exits non-zero on `Err`.
 pub fn run() -> miette::Result<()> {
-    let cli = Cli::parse();
-    run_command(cli.command)
+    match Cli::try_parse() {
+        Ok(cli) => run_command(cli.command),
+        Err(info) if info.kind() == clap::error::ErrorKind::DisplayVersion => {
+            // Keep native initialization off every other CLI path.
+            let (z3, cvc5) = crate::verify::solver::native_versions().into_diagnostic()?;
+            println!("{info}Z3 {z3}\nCVC5 {cvc5}");
+            Ok(())
+        }
+        Err(error) => error.exit(),
+    }
 }
 
 fn run_command(command: Command) -> miette::Result<()> {

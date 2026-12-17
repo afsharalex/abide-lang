@@ -19,6 +19,10 @@ if ! [[ "$CARGO_BUILD_JOBS" =~ ^[1-9][0-9]*$ && "$RUST_TEST_THREADS" =~ ^[1-9][0
 fi
 cargo fmt --all -- --check
 git diff --check
+python3 tools/check_native.py --inputs
+export CVC5_LIB_DIR="$PWD/.native/cvc5/lib"
+export CVC5_INCLUDE_DIR="$PWD/.native/cvc5/include"
+export CMAKE_BUILD_PARALLEL_LEVEL="$CARGO_BUILD_JOBS"
 cargo check --workspace --all-targets --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 python3 -m unittest discover -s tools -p 'test_*.py' -v
@@ -33,10 +37,11 @@ cargo nextest run --workspace --locked --ignore-default-filter \
 ABIDE_RUN_UNBOUNDED_PROOF_TESTS=1 cargo nextest run --workspace --locked --ignore-default-filter --run-ignored all \
     -E 'binary_id(=abide-verify) & (test(theorem_proved_by_induction) | test(theorem_unprovable_when_not_inductive))' \
     --no-tests fail --test-threads 1
-cargo build --workspace --bin abide --locked
 abide_target="${CARGO_TARGET_DIR:-target}"
 if [[ "$abide_target" != /* ]]; then abide_target="$PWD/$abide_target"; fi
 abide_binary="$abide_target/debug/abide"
+cargo build --workspace --bin abide --locked --message-format=json-render-diagnostics |
+    python3 tools/check_native.py --binary "$abide_binary"
 for solver in z3 cvc5; do
     ABIDE="$abide_binary" VM_SOLVER="$solver" VM_TIMEOUT=15 \
         VM_REPORT_DIR="$abide_target/vm-conformance/$solver" python3 tools/check_vm.py

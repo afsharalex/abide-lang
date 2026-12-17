@@ -129,7 +129,7 @@ docs/        User-facing guides and references
 examples/    Sample Abide specifications
 crates/      Rust workspace crates
   abide/     Compiler library, CLI, and integration tests
-vendor/      Vendored static solver sources
+vendor/      Patched Z3 bindings and historical solver sources
 stdlib/      Standard library (planned)
 spec/        Language specification notes
 ```
@@ -137,13 +137,18 @@ spec/        Language specification notes
 ## Building
 
 Requires the pinned Rust toolchain, Python 3.11 or newer, curl, and the native
-C/C++ build tools. CVC5 build inputs are downloaded from its pinned upstream
-static release and checked against SHA-256; Z3 is built from vendored sources.
+C/C++ build tools. CVC5 comes from a checksummed static release. Cargo builds
+Z3 from the locked `z3-src` package.
 
 ```sh
 python3 tools/prepare_cvc5.py
-cargo build --release
+CARGO_BUILD_JOBS=2 cargo build --release --locked
+target/release/abide --version
 ```
+
+The CLI bundles both solvers and uses platform runtime libraries. See
+[native distribution checks](docs/testing.md#standalone-distribution-checks)
+for linkage, runtime versions and build receipts.
 
 ## Validation
 
