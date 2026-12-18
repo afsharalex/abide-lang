@@ -642,6 +642,7 @@ pub fn try_cvc5_sygus_multi_system_pooled_safety(
         systems,
         entities,
         slots_per_entity,
+        &HashSet::new(),
         property,
         timeout_ms,
     ) {
@@ -684,6 +685,7 @@ pub(super) fn try_cvc5_sygus_multi_pooled_system_safety_inner(
         std::slice::from_ref(system),
         entities,
         slots_per_entity,
+        &HashSet::new(),
         property,
         timeout_ms,
     )
@@ -695,6 +697,7 @@ pub(super) fn try_cvc5_sygus_multi_system_pooled_safety_inner(
     systems: &[IRSystem],
     entities: &[IREntity],
     slots_per_entity: &HashMap<String, usize>,
+    initially_active: &std::collections::HashSet<(String, usize)>,
     property: &IRExpr,
     timeout_ms: u64,
 ) -> Result<Option<IRExpr>, String> {
@@ -916,18 +919,15 @@ pub(super) fn try_cvc5_sygus_multi_system_pooled_safety_inner(
             .get(entity_name)
             .ok_or_else(|| format!("missing slot count for pooled entity `{entity_name}`"))?;
         for slot in 0..n_slots {
-            pre_conjuncts.push(
-                tm.mk_term(
-                    Cvc5Kind::Not,
-                    &[active_curr
-                        .get(entity_name)
-                        .and_then(|slots| slots.get(&slot))
-                        .ok_or_else(|| {
-                            format!("missing active variable for {entity_name} slot {slot}")
-                        })?
-                        .clone()],
-                )?,
-            );
+            let active = active_curr
+                .get(entity_name)
+                .and_then(|slots| slots.get(&slot))
+                .ok_or_else(|| format!("missing active variable for {entity_name} slot {slot}"))?;
+            pre_conjuncts.push(if initially_active.contains(&(entity_name.clone(), slot)) {
+                active.clone()
+            } else {
+                tm.mk_term(Cvc5Kind::Not, std::slice::from_ref(active))?
+            });
             for field in &entity.fields {
                 if let Some(default) = &field.default {
                     let next = slot_curr

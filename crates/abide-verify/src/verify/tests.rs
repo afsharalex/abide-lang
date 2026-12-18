@@ -27373,6 +27373,23 @@ verify pooled_counter_safety {
         "all-slots total >= 0 should revalidate cleanly through the slot-aware path: {valid_result:?}"
     );
 
+    // A candidate that holds only in an empty pool cannot discharge a
+    // populated store's initial condition, even if it is inductive.
+    let inactive = IRExpr::UnOp {
+        op: "OpNot".to_owned(),
+        operand: Box::new(IRExpr::Var {
+            name: "Item_0_active".to_owned(),
+            ty: IRType::Bool,
+            span: None,
+        }),
+        ty: IRType::Bool,
+        span: None,
+    };
+    let result = revalidate_pooled_sygus_invariant_via_z3(
+        system, &inactive, &property, &vctx, &defs, &config,
+    );
+    assert!(result.is_err_and(|e| e.contains("init revalidation")));
+
     // `Item_0_total >= 5` is violated initially (totals default to 0) — init
     // must fail.
     let invalid = revalidate_pooled_sygus_invariant_via_z3(

@@ -65,6 +65,7 @@ pub(super) fn try_cvc5_sygus_multi_system_pooled_safety_opted_in(
     systems: &[IRSystem],
     entities: &[IREntity],
     slots_per_entity: &HashMap<String, usize>,
+    initially_active: &std::collections::HashSet<(String, usize)>,
     property: &IRExpr,
     timeout_ms: u64,
 ) -> Result<Option<IRExpr>, String> {
@@ -73,6 +74,7 @@ pub(super) fn try_cvc5_sygus_multi_system_pooled_safety_opted_in(
         systems,
         entities,
         slots_per_entity,
+        initially_active,
         property,
         timeout_ms,
     )

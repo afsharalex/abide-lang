@@ -4866,11 +4866,21 @@ fn try_cvc5_sygus_on_verify(
         for entity in &mut entities {
             entity.invariants.clear();
         }
+        let bindings = match scope::allocate_initial_activations(
+            system.store_ranges(),
+            system.activations(),
+        ) {
+            Ok(bindings) => bindings,
+            Err(reason) => return Some(verify_unprovable(verify_block, reason, verify_block.span)),
+        };
+        let initially_active =
+            initial_active_slots_with_store_ranges(&bindings.active_slots, system.store_ranges());
         match sygus::try_cvc5_sygus_multi_system_pooled_safety_opted_in(
             &root_system,
             &sygus_systems,
             &entities,
             system.slots_per_entity(),
+            &initially_active,
             &combined_property,
             config.induction_timeout_ms,
         ) {
@@ -5747,7 +5757,7 @@ fn revalidate_pooled_sygus_invariant_via_z3(
     config: &VerifyConfig,
 ) -> Result<(), String> {
     let encoding = transition::TransitionSmtEncoding::from_plan(
-        transition::TransitionExecutionPlan::for_inductive_step(system.clone()),
+        transition::TransitionExecutionPlan::for_prefix_probe(system.clone(), 1),
     )?;
     let pool = encoding.pool();
     let systems = system.relevant_systems();
@@ -5835,60 +5845,14 @@ fn revalidate_pooled_sygus_invariant_via_z3(
         }
     };
 
-    // init: the synthesized invariant must hold in the SyGuS pre-state — every
-    // slot inactive, every system + slot field pinned to its default. The
-    // inductive-step plan does not pin the state to an initial one, so build
-    // those facts directly and require `pre(s) ∧ ¬inv(s)` UNSAT.
-    let field_default_eq =
-        |name: String, ty: &IRType, default: &IRExpr, env: &HashMap<String, SmtValue>| {
-            let eq = IRExpr::BinOp {
-                op: "OpEq".to_owned(),
-                left: Box::new(IRExpr::Var {
-                    name,
-                    ty: ty.clone(),
-                    span: None,
-                }),
-                right: Box::new(default.clone()),
-                ty: IRType::Bool,
-                span: None,
-            };
-            encode_pure_expr(&eq, env, vctx, defs)?.to_bool()
-        };
-
-    let mut init_facts: Vec<Bool> = Vec::new();
-    for sys in systems {
-        for field in &sys.fields {
-            if let Some(default) = &field.default {
-                init_facts.push(field_default_eq(
-                    field.name.clone(),
-                    &field.ty,
-                    default,
-                    &env_curr,
-                )?);
-            }
-        }
-    }
-    for entity in entities {
-        for slot in 0..pool.slots_for(&entity.name) {
-            let active = env_curr
-                .get(&format!("{}_{}_active", entity.name, slot))
-                .ok_or_else(|| format!("missing active flag for `{}` slot {slot}", entity.name))?
-                .as_bool()?;
-            init_facts.push(smt::bool_not(active));
-            for field in &entity.fields {
-                if let Some(default) = &field.default {
-                    init_facts.push(field_default_eq(
-                        format!("{}_{}_{}", entity.name, slot, field.name),
-                        &field.ty,
-                        default,
-                        &env_curr,
-                    )?);
-                }
-            }
-        }
-    }
+    // Check initiation against the original verification scope, independently
+    // of synthesis. Keep these facts out of the arbitrary induction pre-state.
     let not_inv_curr = smt::bool_not(&inv_curr);
-    let mut init_parts: Vec<&Bool> = init_facts.iter().collect();
+    let mut init_parts: Vec<_> = encoding
+        .initial_constraints()
+        .iter()
+        .chain(encoding.system_initial_constraints())
+        .collect();
     init_parts.push(&not_inv_curr);
     require_unsat("init", &init_parts)?;
 
