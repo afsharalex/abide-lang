@@ -12,6 +12,7 @@ pub(super) fn violation(
     expression: &IRExpr,
     loop_indicators: &[Bool],
     bound: usize,
+    ctx: &PropertyCtx,
 ) -> Result<Bool, String> {
     if temporal::contains_past_time(expression) {
         return Err("past-time operators inside temporal entity quantification are unsupported in the lasso encoder".to_owned());
@@ -28,7 +29,7 @@ pub(super) fn violation(
             bound,
             loop_start,
         };
-        let holds = evaluator.eval(expression, 0, &PropertyCtx::new())?;
+        let holds = evaluator.eval(expression, 0, ctx)?;
         alternatives.push(smt::bool_and(&[indicator, &smt::bool_not(&holds)]));
     }
     Ok(smt::bool_or(&alternatives.iter().collect::<Vec<_>>()))

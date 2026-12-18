@@ -6820,11 +6820,8 @@ fn check_verify_block_lasso(
     }
     let system = obligation.system();
 
-    if system.slots_per_entity().is_empty() {
-        // No entities — lasso BMC requires entity state for loop-back.
-        // Fall back to linear BMC.
-        return check_verify_block(ir, vctx, defs, verify_block, config);
-    }
+    // A system's own fields also participate in loop closure. An empty
+    // entity pool does not turn a temporal obligation into a safety check.
     let bound = system.bound();
 
     let encoding = match transition::TransitionSmtEncoding::from_plan(obligation.lasso_plan()) {
@@ -6926,6 +6923,10 @@ fn check_lasso_asserts(
     ctx: &LassoCheckCtx<'_>,
     solver: &AbideSolver,
 ) -> Option<VerificationResult> {
+    let property_ctx = match ctx.system.property_context() {
+        Ok(context) => context,
+        Err(reason) => return Some(verify_unprovable(ctx.verify_block, reason, None)),
+    };
     for assert_expr in &ctx.verify_block.asserts {
         let compiled = CompiledTemporalFormula::for_verify_assert(assert_expr, ctx.defs);
         let violation = match encode_lasso_liveness_violation(
@@ -6935,6 +6936,7 @@ fn check_lasso_asserts(
             compiled.expanded(),
             &ctx.lasso.loop_indicators,
             ctx.bound,
+            &property_ctx,
         ) {
             Ok(violation) => violation,
             Err(msg) => {
@@ -7064,6 +7066,7 @@ fn encode_lasso_liveness_violation(
     assert_expr: &IRExpr,
     loop_indicators: &[Bool],
     bound: usize,
+    ctx: &PropertyCtx,
 ) -> Result<Bool, String> {
     if !contains_liveness(assert_expr) {
         // Safety is checked separately on every required finite prefix.
@@ -7071,17 +7074,9 @@ fn encode_lasso_liveness_violation(
     }
     let compiled = CompiledTemporalFormula::from_expanded(negate_temporal_expr(assert_expr));
     if let Some(buchi) = compiled.buchi() {
-        return encode_buchi_lasso_violation(
-            pool,
-            vctx,
-            defs,
-            buchi,
-            loop_indicators,
-            bound,
-            &PropertyCtx::new(),
-        );
+        return encode_buchi_lasso_violation(pool, vctx, defs, buchi, loop_indicators, bound, ctx);
     }
-    quantified_lasso::violation(pool, vctx, defs, assert_expr, loop_indicators, bound)
+    quantified_lasso::violation(pool, vctx, defs, assert_expr, loop_indicators, bound, ctx)
 }
 
 fn negate_temporal_expr(expr: &IRExpr) -> IRExpr {

@@ -1,0 +1,19 @@
+module Waiting;
+enum Status = Idle | Pending | Approved | Declined;
+extern Provider {
+  command answer() -> Status;
+  may answer { return @Approved; return @Declined; }
+}
+system Checkout {
+  dep Provider;
+  state: Status = @Idle;
+  command send() when state == @Idle = { state' = @Pending; }
+  command receive() when state == @Pending = {
+    let response = Provider::answer();
+    state' = response;
+  }
+}
+verify eventually_replied [depth: 4] {
+  assume { let c = Checkout {}; stutter; }
+  assert always (state == @Pending implies eventually state != @Pending);
+}

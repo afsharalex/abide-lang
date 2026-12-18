@@ -33775,6 +33775,45 @@ fn worker_waits_for_result_delivery_before_next_obligation() {
 }
 
 #[test]
+fn flat_extern_lasso_keeps_the_actual_loop_and_rejects_a_changing_state() {
+    let source = include_str!("../../../abide/tests/fixtures/extern-reply.ab");
+    let check = |s: &str| {
+        let ir = lower_source_file("replies.ab", s);
+        let ctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        super::check_verify_block_lasso(
+            &ir,
+            &ctx,
+            &defs,
+            &ir.verifies[0],
+            &short_solver_regression_config(),
+        )
+    };
+    let waiting = check(source);
+    assert!(
+        matches!(
+            waiting,
+            VerificationResult::LivenessViolation {
+                loop_start: 1..=3,
+                evidence: Some(_),
+                ..
+            }
+        ),
+        "{waiting:?}"
+    );
+    // The pending state cannot recur if each step must advance to a reply.
+    let progress = source.replace("stutter;", "no stutter;").replace(
+        "command send()",
+        "command done() when state == @Approved or state == @Declined = {} command send()",
+    );
+    let answered = check(&progress);
+    assert!(
+        matches!(answered, VerificationResult::Checked { depth: 4, .. }),
+        "{answered:?}"
+    );
+}
+
+#[test]
 fn lasso_checks_separate_safety_assertions_before_reporting_checked() {
     let ir = lower_source_file("mixed.ab", "entity E { flag: bool = false; } system S(es: Store<E>) { command noop() = { } } verify mixed { assume { store es: E[1]; let s = S { es: es }; } assert always false; assert eventually true; }");
     let vctx = VerifyContext::from_ir(&ir);

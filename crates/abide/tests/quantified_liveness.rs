@@ -2,13 +2,17 @@ use serde_json::Value;
 use std::process::Command;
 
 fn verify(source: &str) -> Value {
+    verify_with(source, "z3")
+}
+
+fn verify_with(source: &str, solver: &str) -> Value {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("shipping.ab");
     std::fs::write(&path, source).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_abide"))
         .arg("verify")
         .arg(&path)
-        .args(["--timeout", "5", "--report", "json"])
+        .args(["--solver", solver, "--timeout", "5", "--report", "json"])
         .arg(dir.path())
         .output()
         .unwrap();
@@ -172,4 +176,41 @@ fn fair_stabilization_proves_persistence() {
 verify v { assume { let signal = Signal {}; fair Signal::set; } assert eventually always ready; }",
     );
     assert_eq!(result["kind"], "proved", "{result}");
+}
+
+#[test]
+fn extern_result_binding_preserves_pending_cycles_and_both_replies() {
+    let source = include_str!("fixtures/extern-reply.ab");
+    let response = "(state == @Pending implies eventually state != @Pending)";
+    for solver in ["z3", "cvc5"] {
+        for model in [source.to_owned(), source.replace("return @Declined;", "")] {
+            let row = verify_with(&model, solver);
+            assert_eq!(row["kind"], "liveness_violation", "{solver} {row}");
+            let witness = &row["evidence"]["payload"]["payload"]["payload"]["payload"]["witness"];
+            let states = witness["behavior"]["states"].as_array().unwrap();
+            let start = usize::try_from(row["loop_start"].as_u64().unwrap()).unwrap();
+            assert_eq!(witness["loop_start"], row["loop_start"]);
+            assert!(start > 0 && start < states.len() - 1);
+            assert_eq!(
+                states[0]["system_fields"]["Checkout"]["state"]["value"]["variant"],
+                "Idle"
+            );
+            assert_eq!(states[start], *states.last().unwrap());
+            for s in &states[start..] {
+                assert_eq!(
+                    s["system_fields"]["Checkout"]["state"]["value"]["variant"], "Pending",
+                    "{row}"
+                );
+            }
+        }
+        for outcome in ["Approved", "Declined"] {
+            let row = verify_with(
+                &source.replace(response, &format!("state != @{outcome}")),
+                solver,
+            );
+            assert_eq!(row["kind"], "counterexample", "{row}");
+            assert_eq!(row["replay"]["checked"], true, "{row}");
+            assert_eq!(row["replay"]["property_violated"], true, "{row}");
+        }
+    }
 }

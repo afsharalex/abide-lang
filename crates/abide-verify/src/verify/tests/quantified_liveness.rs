@@ -41,6 +41,7 @@ verify v {{ assume {{ store orders: Order[0..1]; let shop = Shop {{ orders: orde
         &expr,
         &[smt::bool_const(false), smt::bool_const(true)],
         2,
+        &PropertyCtx::new(),
     )
     .unwrap();
     solver.assert(&violation);
