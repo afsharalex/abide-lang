@@ -1,0 +1,10 @@
+module Unused;
+entity Item { value: int = 1; }
+system Queue(items: Store<Item>) {
+ n: int = 0;
+ command bump(a: Item, amount: int) = { n' = n+amount; }
+}
+verify empty [depth: 3] {
+ assume {store items: Item[0..1]; let q = Queue {items:items}; stutter; }
+ assert always n==0;
+}

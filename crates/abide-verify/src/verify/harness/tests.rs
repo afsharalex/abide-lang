@@ -2251,6 +2251,62 @@ fn enabled_for_apply_on_param_checks_action_guard() {
 }
 
 #[test]
+fn unused_entity_inputs_must_be_active_for_steps_and_enabledness() {
+    let ir = crate::verify::tests::lower_source_file(
+        "input.ab",
+        &include_str!("../../../../abide/tests/fixtures/unused-entity-input.ab")
+            .replace("n' = n+amount;", ""),
+    );
+    let ctx = VerifyContext::from_ir(&ir);
+    let pool = create_slot_pool_with_systems(
+        &ir.entities,
+        &HashMap::from([("Item".to_owned(), 1)]),
+        1,
+        &ir.systems,
+    )
+    .unwrap();
+    let event = &ir.systems[0].actions[0];
+    for (active, slot, expected) in [
+        (true, 0, SatResult::Sat),
+        (false, 0, SatResult::Unsat),
+        (true, 1, SatResult::Unsat),
+    ] {
+        let params = HashMap::from([
+            ("a".to_owned(), smt::int_val(slot)),
+            ("amount".to_owned(), smt::int_val(1)),
+        ]);
+        let (step, _) = try_encode_step_inner(
+            &pool,
+            &ctx,
+            &ir.entities,
+            &ir.systems,
+            event,
+            0,
+            StepEncodingOptions::with_override(0, params.clone()),
+        )
+        .unwrap();
+        let enabled = encode_step_enabled_with_params(
+            &pool,
+            &ctx,
+            &ir.entities,
+            &ir.systems,
+            event,
+            0,
+            params,
+        );
+        for fact in [step, enabled] {
+            let solver = AbideSolver::new();
+            solver.assert(smt::bool_eq(
+                pool.active_at("Item", 0, 0).unwrap().as_bool().unwrap(),
+                &smt::bool_const(active),
+            ));
+            solver.assert(fact);
+            assert_eq!(solver.check(), expected, "active {active}, slot {slot}");
+        }
+    }
+}
+
+#[test]
 fn enabled_and_step_both_reject_out_of_domain_enum_params() {
     let event = IRSystemAction {
         body_kind: abide_core::operation::OperationBodyKind::Atomic,

@@ -423,3 +423,21 @@ verify actual [depth: 1] { assume { let c = Count {}; } assert always n >= 0; }
         }
     }
 }
+
+#[test]
+fn unused_entity_argument_still_requires_an_active_member() {
+    let source = include_str!("fixtures/unused-entity-input.ab");
+    for solver in ["z3", "cvc5"] {
+        let empty = verify(source, solver, "--bounded-only");
+        assert_eq!(result(&empty, "empty")["kind"], "checked", "{empty}");
+        let populated = verify(
+            &source.replace("Item[0..1]", "Item[1..2]"),
+            solver,
+            "--bounded-only",
+        );
+        let hit = result(&populated, "empty");
+        assert_eq!(hit["kind"], "counterexample", "{hit}");
+        assert_eq!(hit["replay"]["checked"], true, "{hit}");
+        assert_eq!(hit["replay"]["property_violated"], true, "{hit}");
+    }
+}

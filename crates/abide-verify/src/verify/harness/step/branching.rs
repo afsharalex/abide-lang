@@ -2280,6 +2280,42 @@ fn encode_non_macro_step_branch(
     Ok(vec![branch])
 }
 
+fn event_input_domain(
+    pool: &SlotPool,
+    vctx: &VerifyContext,
+    event: &IRSystemAction,
+    step: usize,
+    step_params: &HashMap<String, SmtValue>,
+) -> Result<Vec<Bool>, String> {
+    let mut parts = step_param_domain_constraints(&event.params, step_params, vctx)?;
+    // Entity arguments denote live slots even when the body never
+    // dereferences them. Match the explicit interpreter's input domain.
+    for param in &event.params {
+        let IRType::Entity { name } = &param.ty else {
+            continue;
+        };
+        let value = step_params
+            .get(&param.name)
+            .ok_or_else(|| format!("missing entity argument {}", param.name))?;
+        let mut members = Vec::new();
+        for slot in 0..pool.slots_for(name) {
+            let active = pool
+                .active_at(name, slot, step)
+                .ok_or_else(|| format!("missing activity for {name} slot {slot}"))?
+                .as_bool()?;
+            let index = i64::try_from(slot).map_err(|_| "entity slot index out of range")?;
+            let selected = smt::smt_eq(value, &smt::int_val(index))?;
+            members.push(smt::bool_and(&[active, &selected]));
+        }
+        parts.push(if members.is_empty() {
+            smt::bool_const(false)
+        } else {
+            smt::bool_or(&members.iter().collect::<Vec<_>>())
+        });
+    }
+    Ok(parts)
+}
+
 pub(in crate::verify::harness) fn event_fire_precondition_formula(
     pool: &SlotPool,
     vctx: &VerifyContext,
@@ -2288,7 +2324,7 @@ pub(in crate::verify::harness) fn event_fire_precondition_formula(
     step_params: &HashMap<String, SmtValue>,
     scope: &StepScopeMetadata,
 ) -> Result<Bool, String> {
-    let mut parts = step_param_domain_constraints(&event.params, step_params, vctx)?;
+    let mut parts = event_input_domain(pool, vctx, event, step, step_params)?;
     if matches!(
         &event.guard,
         IRExpr::Lit {
@@ -2362,7 +2398,7 @@ pub(in crate::verify::harness) fn record_event_call_obligations(
         ctx.depth > 0,
         &event.param_domains,
         &event.preconditions,
-        step_param_domain_constraints(&event.params, step_params, ctx.vctx)?,
+        event_input_domain(ctx.pool, ctx.vctx, event, ctx.step, step_params)?,
         |expr| encode_event_predicate(ctx.pool, ctx.vctx, expr, ctx.step, step_params, scope),
     )
 }
