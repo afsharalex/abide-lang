@@ -22987,6 +22987,27 @@ extern Stripe {
 }
 
 #[test]
+fn value_extern_needs_a_reply_but_void_may_be_empty() {
+    let source = include_str!("fixtures/extern-reply.ab");
+    let empty = source.replace("return @Approved; return @Declined;", "");
+    let (_, errors) = elab_with_errors(&empty);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].message.contains("may answer")
+            && errors[0].message.contains("at least one")
+            && errors[0].message.contains("Status"),
+        "{errors:?}"
+    );
+    for valid in [
+        source,
+        "module Notify; extern Provider { command send(); may send {} }",
+    ] {
+        let (_, errors) = elab_with_errors(valid);
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+}
+
+#[test]
 fn extern_may_return_must_match_command_type() {
     let src = r"module T;
 

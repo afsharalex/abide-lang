@@ -971,6 +971,22 @@ pub(super) fn check_extern(env: &Env, ext: &EExtern) -> Vec<ElabError> {
 
         match &command.return_type {
             Some(return_ty) => {
+                if may.returns.is_empty() {
+                    errors.push(ElabError::with_span(
+                        ErrorKind::MissingField,
+                        format!(
+                            "extern `{}` `may {}` must supply at least one `return` of type `{}`",
+                            ext.name,
+                            may.command,
+                            return_ty.name()
+                        ),
+                        &ext_ctx,
+                        may.span
+                            .or(command.span)
+                            .or(ext.span)
+                            .unwrap_or(crate::span::Span { start: 0, end: 0 }),
+                    ));
+                }
                 for ret in &may.returns {
                     let ret_ty = ret.ty();
                     if !matches!(ret_ty, Ty::Error)
@@ -2502,6 +2518,25 @@ mod tests {
         let errors = check_extern(&env, &ext);
         assert_eq!(errors.len(), 1);
         assert!(errors[0].message.contains("unknown interface"));
+    }
+
+    #[test]
+    fn extern_empty_reply_is_only_valid_for_void() {
+        let mut block = may("answer", lit_int(1));
+        block.returns.clear();
+        let mut ext = EExtern {
+            name: "Provider".into(),
+            implements: None,
+            commands: vec![command("answer", None)],
+            mays: vec![block],
+            assumes: vec![],
+            span: None,
+        };
+        assert!(check_extern(&Env::new(), &ext).is_empty());
+        ext.commands[0] = command("answer", Some(ty_int()));
+        let errors = check_extern(&Env::new(), &ext);
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].message.contains("may answer") && errors[0].message.contains("int"));
     }
 
     #[test]

@@ -72,6 +72,8 @@ The [scheduler](../examples/task-scheduler/src/systems/scheduler.ab) selects a j
 
 ### Nondeterministic payment responses
 
+Each external command needs a `may` block. A command with a result type needs at least one `return` in that block. For a command declared as `command notify();`, write `may notify {}` to allow completion without a value. An empty block does not model a missing reply. To model a request that can stay pending, separate sending from receiving and allow a run that never schedules receipt.
+
 ```abide
 enum Reply = Approved { id: int } | Declined;
 extern Gateway {

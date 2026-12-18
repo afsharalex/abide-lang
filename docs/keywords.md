@@ -98,7 +98,7 @@ establishes the existence of a witness.
 | `choose` | Express nondeterminism in a modeled operation: select an active entity, supply a successor value, or return any permitted result or payload, including inside an external `may` response. In a bounded Boolean property, a let-bound choice can satisfy the assertion with one witness. [Examples and controls](operators-by-context.md#choosing-a-value-choosing-a-transition-and-binding-a-name) |
 | `where` | Restrict a choice, comprehension, initial field value or scene entity lookup with a predicate. |
 | `create` | Create an entity in a command body. Capacity constraints still apply. |
-| `may` | Specify permitted replies to one external command. Each `return` is a separate possible reply; its expression may itself contain `choose`. [Payment example](operators-by-context.md#nondeterministic-payment-responses) |
+| `may` | Specify permitted replies to one external command. A value-returning command requires at least one `return`. Each reply can contain `choose`. Use an empty block for a command with no result. [Payment example](operators-by-context.md#nondeterministic-payment-responses) |
 | `true`, `false` | Boolean literals. |
 | `not`, `and`, `or` | Boolean negation, conjunction, and disjunction. |
 | `implies` | Logical implication. Temporal sequence uses `->`. |
