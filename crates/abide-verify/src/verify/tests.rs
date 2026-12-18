@@ -18694,6 +18694,27 @@ fn make_delayed_prop_failure_ir() -> IRProgram {
 }
 
 #[test]
+fn empty_store_bmc_checks_workflow_return_even_without_a_live_order() {
+    let source = include_str!("../../../abide/tests/fixtures/workflow-direct-write.ab")
+        .replace("Order[1..2]", "Order[0..2]")
+        .replace("return @ok;", "");
+    let ir = lower_source_file("workflow.ab", &source);
+    let ctx = VerifyContext::from_ir(&ir);
+    let system =
+        super::transition::TransitionSystemSpec::for_verify_shallow(&ir, &ctx, &ir.verifies[0])
+            .unwrap();
+    for steps in [1, 3] {
+        let failure = super::bmc_transition_encoding(&system, steps).err();
+        assert!(
+            failure
+                .as_deref()
+                .is_some_and(|e| e.contains("return a value")),
+            "{failure:?}"
+        );
+    }
+}
+
+#[test]
 fn empty_store_bmc_elides_only_provably_disabled_roots() {
     for (extra, bounds, disabled) in [
         ("", "0..2", true),
@@ -18725,16 +18746,14 @@ verify ready [depth: 10] {{
             encoding.fire_tracking().fire_vars[&("Queue".to_owned(), "run".to_owned())].len(),
             10
         );
-        assert_eq!(
-            encoding.pool().system_is_scheduled("Queue"),
-            !disabled,
-            "{source}"
-        );
+        assert!(encoding.pool().system_is_scheduled("Queue"));
+        assert_eq!(encoding.pool().stutter_only, disabled, "{source}");
         let induction = super::transition::TransitionSmtEncoding::from_plan(
             super::transition::TransitionExecutionPlan::for_inductive_step(system),
         )
         .unwrap();
         assert!(induction.pool().system_is_scheduled("Queue"));
+        assert!(!induction.pool().stutter_only);
     }
 }
 

@@ -520,12 +520,7 @@ pub(in crate::verify) fn strengthen(
     // On a stutter-only prefix every state is already fixed by the
     // initial state and frame constraints. Constructing an arbitrary
     // transition here would rebuild the disabled commands at every depth.
-    if system.bound() < 3
-        || !system
-            .selected_system_names()
-            .iter()
-            .any(|name| encoding.pool().system_is_scheduled(name))
-    {
+    if system.bound() < 3 || encoding.pool().stutter_only {
         return;
     }
     let mut candidates = Vec::new();

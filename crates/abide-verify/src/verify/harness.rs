@@ -90,6 +90,8 @@ pub struct SlotPool {
     /// Autonomous roots for this encoding. Callees remain available for inlining.
     /// None is the low-level harness convention: all supplied systems are roots.
     scheduled_systems: Option<HashSet<String>>,
+    /// Established only for reachable prefixes whose empty stores cannot change.
+    pub(super) stutter_only: bool,
 }
 
 fn expr_type(expr: &IRExpr) -> Option<&IRType> {
@@ -295,6 +297,7 @@ pub fn create_slot_pool_with_systems(
             system_field_types: std::rc::Rc::new(system_field_types),
             system_struct_fields,
             scheduled_systems: None,
+            stutter_only: false,
         }
     })
 }

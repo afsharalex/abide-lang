@@ -163,7 +163,10 @@ pub fn try_transition_constraints_with_fire(
             if is_extern_boundary_system(system) {
                 continue;
             }
-            if !pool.system_is_scheduled(&system.name) {
+            // Encode the first step in full even when only stutter is
+            // reachable. A malformed or unsupported action must still fail
+            // verification. Later steps need only the exact stutter frame.
+            if !pool.system_is_scheduled(&system.name) || (pool.stutter_only && step > 0) {
                 for (clause_idx, event) in system.actions.iter().enumerate() {
                     let symbol = clause_fire_symbol(&system.name, &event.name, clause_idx, step);
                     constraints.push(smt::bool_not(&symbol));

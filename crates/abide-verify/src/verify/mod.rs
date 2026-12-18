@@ -6112,6 +6112,16 @@ fn check_verify_block_with_depth_search(
         return check_verify_block(ir, vctx, defs, verify_block, config);
     }
 
+    // Stutter extends every prefix, so the full check tests every
+    // position without rebuilding the same disabled actions at each depth.
+    // Retain shortest-witness search if a violation is actually possible.
+    if final_bound > 1 && safety.system().only_stutter_reachable() {
+        let result = check_verify_block(ir, vctx, defs, verify_block, config);
+        if !matches!(result, VerificationResult::Counterexample { .. }) {
+            return result;
+        }
+    }
+
     let first_depth = usize::from(!needs_prefix_coverage);
     for depth in first_depth..final_bound {
         let mut shallow_block = verify_block.clone();

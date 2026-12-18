@@ -699,11 +699,11 @@ impl Execution<'_> {
             } => {
                 let mut result = self.call(system, command, args, state, bindings)?;
                 for state in &mut result {
-                    let value = state
-                        .branch
-                        .return_value
-                        .take()
-                        .ok_or("mixed call binding requires a returned value")?;
+                    let value = state.branch.return_value.take().ok_or_else(|| {
+                        format!(
+                            "mixed call binding requires `{system}::{command}` to return a value"
+                        )
+                    })?;
                     state.branch.locals.insert(name.clone(), value);
                 }
                 Ok(result)
