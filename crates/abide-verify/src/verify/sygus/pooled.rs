@@ -4814,8 +4814,37 @@ fn encode_pooled_action_match(
         slot_fields: slot_curr,
         store_param_types: &guard_store_param_types,
     };
-    let mut fallback = None;
-    for arm in arms.iter().rev() {
+    // Workflow outcomes are lowered to one arm per fieldless constructor.
+    // Only unguarded arms establish coverage. A guarded or missing outcome
+    // must never silently disappear from the transition relation.
+    use crate::ir::types::IRPattern;
+    let mut covered = HashSet::new();
+    let mut catch_all = false;
+    for arm in arms.iter().filter(|arm| arm.guard.is_none()) {
+        match &arm.pattern {
+            IRPattern::PWild | IRPattern::PVar { .. } => catch_all = true,
+            IRPattern::PCtor { name, fields } if fields.is_empty() => {
+                covered.insert(name);
+            }
+            _ => {}
+        }
+    }
+    let exhaustive = catch_all
+        || match &scrut_ty {
+            Some(IRType::Enum { name, .. }) => enum_catalog.get(name).is_some_and(|ctors| {
+                !ctors.is_empty() && ctors.keys().all(|ctor| covered.contains(ctor))
+            }),
+            _ => false,
+        };
+    if !exhaustive {
+        return Err(
+            "cvc5 SyGuS pooled action match needs exhaustive unguarded constructors or a catch-all"
+                .to_owned(),
+        );
+    }
+    // Operational matches enable every matching arm, including overlaps.
+    let mut branches = Vec::with_capacity(arms.len());
+    for arm in arms {
         let mut arm_vars = vars.clone();
         arm_vars.extend(
             local_bindings
@@ -4873,34 +4902,7 @@ fn encode_pooled_action_match(
             local_bindings,
         )?
         .formula;
-        fallback = Some(match fallback {
-            None => {
-                if arm.guard.is_none()
-                    && matches!(
-                        arm.pattern,
-                        crate::ir::types::IRPattern::PWild
-                            | crate::ir::types::IRPattern::PVar { .. }
-                    )
-                {
-                    arm_body
-                } else {
-                    return Err(
-                        "cvc5 SyGuS pooled action match requires a final wildcard or var fallback arm"
-                            .to_owned(),
-                    );
-                }
-            }
-            Some(else_term) => tm.mk_term(Cvc5Kind::Ite, &[arm_cond, arm_body, else_term])?,
-        });
+        branches.push(mk_and(tm, &[arm_cond, arm_body])?);
     }
-
-    mk_and(
-        tm,
-        &[
-            prefix_formula,
-            fallback.ok_or_else(|| {
-                "cvc5 SyGuS pooled action match required at least one arm".to_owned()
-            })?,
-        ],
-    )
+    mk_and(tm, &[prefix_formula, mk_or(tm, &branches)?])
 }

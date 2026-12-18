@@ -4014,6 +4014,30 @@ fn sygus_pooled_system_step_supports_action_match_on_system_field() {
         &enum_catalog,
     )
     .unwrap_or_else(|err| panic!("pooled action match on system field should encode: {err}"));
+
+    // Proc lowering emits all result constructors, without a catch-all.
+    let encode = |last: &str, guard| {
+        let mut action = system.actions[0].clone();
+        let IRAction::Match { arms, .. } = &mut action.body[0] else {
+            unreachable!()
+        };
+        arms[1].pattern = crate::ir::types::IRPattern::PCtor {
+            name: last.to_owned(),
+            fields: vec![],
+        };
+        arms[1].guard = guard;
+        encode_pooled_system_step_for_test(
+            &tm,
+            &action,
+            &system,
+            std::slice::from_ref(&entity),
+            &slots_per_entity,
+            &enum_catalog,
+        )
+    };
+    assert!(encode("Done", None).is_err(), "duplicate is not exhaustive");
+    assert!(encode("Pending", Some(bool_lit(false))).is_err());
+    encode("Pending", None).expect("both fieldless constructors cover Status");
 }
 
 #[test]

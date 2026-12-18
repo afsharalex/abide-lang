@@ -19672,6 +19672,46 @@ verify fulfill_is_safe {
         )),
         "pooled proc workflow should not deadlock under CVC5 routing, got: {results:?}"
     );
+
+    let populated = src.replace("Order[0..2]", "Order[1..2]");
+    let strict = |source: &str| {
+        verify_source_with_config(
+            source,
+            abide::verify::VerifyConfig {
+                solver_selection: abide::verify::SolverSelection::Cvc5,
+                unbounded_only: true,
+                cvc5_sygus: true,
+                no_ic3: true,
+                ..abide::verify::VerifyConfig::default()
+            },
+        )
+    };
+    let accepted = strict(&populated);
+    assert!(
+        matches!(&accepted[..], [abide::verify::VerificationResult::Proved {method,..}] if method.starts_with("CVC5 SyGuS invariant synthesis")),
+        "{accepted:?}"
+    );
+    let unsafe_ship = strict(&populated.replace("status' = 2;", "status' = 3;"));
+    assert!(
+        matches!(&unsafe_ship[..], [abide::verify::VerificationResult::Unprovable {hint,..}]
+        if hint.contains("failed independent Z3/IR induction revalidation") || hint.contains("no invariant solution")),
+        "{unsafe_ship:?}"
+    );
+
+    // The original store has capacity two but starts empty. Exercise both
+    // ways to populate it and require synthesis to see a bad initial status.
+    let bad = src.replace("status: int = 0", "status: int = 3");
+    for source in [
+        bad.replace("Order[0..2]", "Order[1..2]"),
+        bad.replace("Order[0..2];", "Order[0..2]; activate {first} in orders;"),
+    ] {
+        let results = strict(&source);
+        assert!(
+            matches!(&results[..], [abide::verify::VerificationResult::Unprovable {hint,..}]
+              if hint.contains("no invariant solution")),
+            "{results:?}"
+        );
+    }
 }
 
 #[test]
