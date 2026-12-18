@@ -214,3 +214,29 @@ fn extern_result_binding_preserves_pending_cycles_and_both_replies() {
         }
     }
 }
+
+#[test]
+fn fair_mixed_arguments_cannot_disable_a_continuously_enabled_tuple() {
+    let source = include_str!("fixtures/fair-input.ab");
+    for solver in ["z3", "cvc5"] {
+        let unfair = verify_with(&source.replace("fair Queue::run;", ""), solver);
+        assert_eq!(unfair["kind"], "liveness_violation", "{unfair}");
+        for fair in ["fair", "strong fair"] {
+            let model = source.replace("fair Queue", &format!("{fair} Queue"));
+            let row = verify_with(&model, solver);
+            assert_eq!(row["kind"], "checked", "{row}");
+            assert_eq!(row["depth"], 4);
+            let false_goal = model.replace("(all x: Item | x.finished)", "false");
+            let bad = verify_with(&false_goal, solver);
+            assert_eq!(bad["kind"], "liveness_violation", "{bad}");
+            let witness = &bad["evidence"]["payload"]["payload"]["payload"]["payload"]["witness"];
+            let start = usize::try_from(bad["loop_start"].as_u64().unwrap()).unwrap();
+            assert!(
+                witness["behavior"]["transitions"].as_array().unwrap()[start..]
+                    .iter()
+                    .any(|t| t["atomic_steps"][0]["command"] == "run"),
+                "{bad}"
+            );
+        }
+    }
+}

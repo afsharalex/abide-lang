@@ -1,0 +1,9 @@
+module Scope;
+entity Item { finished: bool = false; action finish() = { finished' = true; } }
+system Queue(items: Store<Item>) {
+ command run(a: Item, amount: int) when amount == 1 = { a.finish(); }
+}
+verify eventually_done [depth: 4] {
+ assume { store items: Item[1]; let q = Queue { items: items }; stutter; fair Queue::run; }
+ assert eventually (all x: Item | x.finished);
+}

@@ -101,8 +101,12 @@ Backends that support temporal reasoning must preserve the effective
 
 - Explicit-state checking uses the IR `stutter`, `weak_fair`, `strong_fair`, and
   `per_tuple` fields directly.
-- Lasso-BMC fairness constraints use weak-vs-strong enablement and per-tuple
-  expansion where finite tuple enumeration is available.
+- Lasso BMC enumerates entity slots for entity-only tuples. For commands
+  mixing entity, `int`, `bool` or `real` inputs without additional parameter
+  restrictions, it can quantify over tuples instead. A tuple counts as
+  enabled only while its entity arguments are active. Other symbolic
+  argument domains are unsupported on this route. A bounded result alone
+  does not establish that any fair cycle exists at the requested depth.
 - Relational bounded verification does not currently support fair commands; it
   must decline those obligations so another backend can handle them or report a
   precise unsupported result.

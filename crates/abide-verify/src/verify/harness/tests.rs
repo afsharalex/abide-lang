@@ -2769,6 +2769,54 @@ fn fairness_tuple_enumeration_covers_entity_params_and_rejects_non_entity() {
 }
 
 #[test]
+fn fair_mixed_arguments_forbid_the_all_stutter_loop() {
+    let ir = crate::verify::tests::lower_source_file(
+        "fair.ab",
+        include_str!("../../../../abide/tests/fixtures/fair-input.ab"),
+    );
+    let vctx = VerifyContext::from_ir(&ir);
+    let pool = create_slot_pool_with_systems(
+        &ir.entities,
+        &HashMap::from([("Item".to_owned(), 1)]),
+        1,
+        &ir.systems,
+    )
+    .unwrap();
+    let fire = FireTracking {
+        fire_vars: HashMap::from([(
+            ("Queue".to_owned(), "run".to_owned()),
+            vec![smt::bool_const(false)],
+        )]),
+        clause_fire_vars: HashMap::new(),
+        stutter_vars: vec![],
+        constraints: vec![],
+    };
+    let lasso = LassoLoop {
+        loop_indicators: vec![smt::bool_const(true)],
+        constraints: vec![],
+    };
+    let facts = try_fairness_constraints(
+        &pool,
+        &vctx,
+        &ir.entities,
+        &ir.systems,
+        &fire,
+        &lasso,
+        &ir.verifies[0].assumption_set,
+    )
+    .unwrap();
+    for (active, expected) in [(false, SatResult::Sat), (true, SatResult::Unsat)] {
+        let solver = AbideSolver::new();
+        let alive = pool.active_at("Item", 0, 0).unwrap().as_bool().unwrap();
+        solver.assert(smt::bool_eq(alive, &smt::bool_const(active)));
+        for fact in &facts {
+            solver.assert(fact);
+        }
+        assert_eq!(solver.check(), expected);
+    }
+}
+
+#[test]
 fn fairness_constraints_expand_per_tuple_entity_events() {
     let entity = make_order_entity();
     let vctx = make_vctx();

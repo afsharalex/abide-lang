@@ -57,18 +57,36 @@ pub fn try_fairness_constraints(
                 continue;
             };
 
-            // per-tuple fairness for parameterized events.
-            // We try per-tuple first. If all params are entity-typed,
-            // expand into per-tuple obligations and skip the per-event
-            // obligation (per-tuple is strictly stronger). Otherwise
-            // fall through to per-event.
-            let per_tuple_tuples = if per_tuple_set.contains(&pair) {
-                enumerate_entity_param_tuples(event, pool)
-            } else {
-                None
-            };
-
-            if let Some(tuples) = per_tuple_tuples {
+            if per_tuple_set.contains(&pair) {
+                // The same tuple must be enabled throughout a weak-fair
+                // cycle (somewhere for strong fairness) and actually fire.
+                // A free input symbol would let the solver pick a disabled
+                // argument even when another is continuously enabled.
+                let mut quantified = Vec::new();
+                let tuples = if let Some(tuples) = enumerate_entity_param_tuples(event, pool) {
+                    tuples
+                } else {
+                    if !event.param_domains.is_empty()
+                        || event.params.iter().any(|p| {
+                            !matches!(
+                                p.ty,
+                                IRType::Int | IRType::Bool | IRType::Real | IRType::Entity { .. }
+                            )
+                        })
+                    {
+                        return Err(format!(
+                            "unsupported symbolic fairness argument domain for {}::{}",
+                            system.name, event.name
+                        ));
+                    }
+                    // Step arguments exist only at 0..bound. Use the next
+                    // index for quantified inputs, distinct from actual fires.
+                    let tuple = build_step_params(&event.params, bound, vctx)?;
+                    for p in &event.params {
+                        quantified.push(tuple[&p.name].to_dynamic());
+                    }
+                    vec![tuple]
+                };
                 for tuple in &tuples {
                     for l in 0..bound {
                         let loop_ind = &lasso.loop_indicators[l];
@@ -122,14 +140,18 @@ pub fn try_fairness_constraints(
                         let fires_somewhere = smt::bool_or(&fire_refs);
 
                         let fairness = smt::bool_implies(&enabled_condition, &fires_somewhere);
-                        constraints.push(smt::bool_implies(loop_ind, &fairness));
+                        let requirement = if quantified.is_empty() {
+                            fairness
+                        } else {
+                            smt::forall(&quantified.iter().collect::<Vec<_>>(), &fairness)
+                        };
+                        constraints.push(smt::bool_implies(loop_ind, &requirement));
                     }
                 }
                 continue; // per-tuple subsumes per-event for this event
             }
 
-            // Per-event encoding (default for non-parameterized events,
-            // or fallback for events with non-entity params).
+            // Per-event encoding for declarations without tuple fairness.
             for l in 0..bound {
                 let loop_ind = &lasso.loop_indicators[l];
 
@@ -166,16 +188,7 @@ pub fn try_fairness_constraints(
     Ok(constraints)
 }
 
-/// Enumerate the per-tuple parameter domain for a fair event ().
-///
-/// Supported only when every parameter has an entity type — the slot
-/// space for an entity is bounded (`pool.slots_for(name)`), so the
-/// cartesian product is finite. Events with `Int`/`String`/etc. params
-/// return `None`, signalling the caller to fall back to per-event
-/// fairness. (Per-tuple semantics for unbounded parameter domains
-/// requires k-liveness, deferred per.)
-///
-/// Each returned `HashMap` maps a param name to its slot-index Z3 value.
+/// Enumerate bounded entity arguments. Other arguments need symbolic tuple checking.
 pub(super) fn enumerate_entity_param_tuples(
     event: &IRSystemAction,
     pool: &SlotPool,
@@ -201,10 +214,8 @@ pub(super) fn enumerate_entity_param_tuples(
     for (param_name, ent_name) in &entity_params {
         let n_slots = pool.slots_for(ent_name);
         if n_slots == 0 {
-            // No slots for this entity → no tuples → no per-tuple
-            // obligations. Caller falls back to per-event (which will
-            // also be vacuous for this event).
-            return None;
+            // The empty product factor rules out every argument tuple.
+            return Some(Vec::new());
         }
         let mut next_tuples = Vec::with_capacity(tuples.len() * n_slots);
         for tup in &tuples {
