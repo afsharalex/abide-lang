@@ -19645,35 +19645,6 @@ verify fulfill_is_safe {
 }
 ";
 
-    let results = verify_source_with_config(
-        src,
-        abide::verify::VerifyConfig {
-            solver_selection: abide::verify::SolverSelection::Cvc5,
-            unbounded_only: true,
-            cvc5_sygus: true,
-            no_ic3: true,
-            ..abide::verify::VerifyConfig::default()
-        },
-    );
-    assert!(
-        results.iter().any(|r| matches!(
-            r,
-            abide::verify::VerificationResult::Proved { name, method, .. }
-                if name == "fulfill_is_safe"
-                    && method.split(" (finite entity scope: ").next() == Some("CVC5 SyGuS invariant synthesis")
-        )),
-        "expected CVC5 SyGuS to prove pooled proc workflow safety, got: {results:?}"
-    );
-    assert!(
-        !results.iter().any(|r| matches!(
-            r,
-            abide::verify::VerificationResult::Deadlock { name, .. }
-                if name == "fulfill_is_safe"
-        )),
-        "pooled proc workflow should not deadlock under CVC5 routing, got: {results:?}"
-    );
-
-    let populated = src.replace("Order[0..2]", "Order[1..2]");
     let strict = |source: &str| {
         verify_source_with_config(
             source,
@@ -19686,11 +19657,29 @@ verify fulfill_is_safe {
             },
         )
     };
-    let accepted = strict(&populated);
+
+    // No Order exists yet and nothing can create one. A proof of the
+    // invariant on its own must not hide this no-stutter deadlock.
+    let empty = strict(src);
     assert!(
-        matches!(&accepted[..], [abide::verify::VerificationResult::Proved {method,..}] if method.starts_with("CVC5 SyGuS invariant synthesis")),
-        "{accepted:?}"
+        matches!(&empty[..], [abide::verify::VerificationResult::Deadlock {
+            name, step: 0, evidence: Some(_), ..
+        }] if name == "fulfill_is_safe"),
+        "expected an initial deadlock with no active order, got: {empty:?}"
     );
+
+    // Require the actual proof on both live forms of the two-slot store.
+    let activated = src.replace("Order[0..2];", "Order[0..2]; activate {first} in orders;");
+    let populated = src.replace("Order[0..2]", "Order[1..2]");
+    for source in [&activated, &populated] {
+        let accepted = strict(source);
+        assert!(
+            matches!(&accepted[..], [abide::verify::VerificationResult::Proved { name, method, .. }]
+                if name == "fulfill_is_safe"
+                    && method.split(" (finite entity scope: ").next() == Some("CVC5 SyGuS invariant synthesis")),
+            "expected CVC5 SyGuS to prove live pooled workflow safety, got: {accepted:?}"
+        );
+    }
     let unsafe_ship = strict(&populated.replace("status' = 2;", "status' = 3;"));
     assert!(
         matches!(&unsafe_ship[..], [abide::verify::VerificationResult::Unprovable {hint,..}]
