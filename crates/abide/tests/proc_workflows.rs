@@ -871,6 +871,27 @@ fn repository_witness_never_decodes_populated_collections_as_empty() {
 const WORKFLOW_WRITE: &str = include_str!("fixtures/workflow-direct-write.ab");
 
 #[test]
+fn proc_callee_direct_update_reaches_the_selected_parameter() {
+    let rejected = WORKFLOW_WRITE.replace("return @ok;", "return @err;");
+    for solver in ["z3", "cvc5"] {
+        for (source, steps) in [
+            (WORKFLOW_WRITE.replace("status' = 1;", "status' = 3;"), 2),
+            (WORKFLOW_WRITE.to_owned(), 3),
+        ] {
+            let row = &verify_source_report(&source, solver)["results"][0];
+            assert_eq!(row["kind"], "counterexample", "{solver} {row}");
+            assert_eq!(row["replay"]["checked"], true, "{row}");
+            assert_eq!(row["replay"]["property_violated"], true, "{row}");
+            assert_eq!(row["replay"]["steps"], steps, "{row}");
+        }
+        assert_eq!(
+            verify_source(&rejected, solver)["fulfill_is_safe"],
+            "checked"
+        );
+    }
+}
+
+#[test]
 fn proc_inactive_arguments_do_not_break_active_reference_replay() {
     let source = WORKFLOW_WRITE
         .replace(

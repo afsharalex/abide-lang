@@ -10,6 +10,22 @@ mod extern_parameter_tests {
     use crate::verify::smt::{AbideSolver, SatResult};
 
     #[test]
+    fn workflow_direct_parameter_writes_participate_in_the_caller_frame() {
+        let ir = crate::verify::tests::lower_source_file(
+            "workflow.ab",
+            include_str!("../../../../../abide/tests/fixtures/workflow-direct-write.ab"),
+        );
+        let shop = ir.systems.iter().find(|s| s.name == "Shop").unwrap();
+        assert_eq!(shop.actions.len(), 3);
+        for event in &shop.actions[1..] {
+            assert!(
+                sequential::required(&event.body, &ir.systems, &ir.entities),
+                "{event:?}"
+            );
+        }
+    }
+
+    #[test]
     fn mixed_command_return_belongs_to_its_own_declaration() {
         let ir = crate::verify::tests::lower_source_file("returns.ab", "system Oracle { command value() -> int = { return 3; } } system Forward { command value() -> int = { Oracle::value(); } }");
         let vctx = VerifyContext::from_ir(&ir);

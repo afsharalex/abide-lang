@@ -176,7 +176,11 @@ pub(in crate::verify::harness) fn required(
                 .flat_map(|s| &s.actions)
                 .filter(|a| a.name == command)
                 .any(|a| {
-                    writes_system_fields(&a.body) || scan(&a.body, None, systems, entities, seen)
+                    // The compact caller also frames entity slots written
+                    // directly through a callee's parameter (abide-2uf7).
+                    a.body.iter().any(|op| receiver(op).is_some())
+                        || writes_system_fields(&a.body)
+                        || scan(&a.body, None, systems, entities, seen)
                 })
     }
     scan(body, None, systems, entities, &mut HashSet::new())
