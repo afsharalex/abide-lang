@@ -464,6 +464,9 @@ fn check_scoped_verify(
             }
         }
     }
+    // Lowering may visit systems in hash order. Canonicalize before
+    // exploration and replay, preserving each command's argument order.
+    roots.sort_by(|a, b| (&a.system, &a.command).cmp(&(&b.system, &b.command)));
     let depth = system.bound();
     let process_config = ProcessExecutionConfig {
         slots_per_entity: slots,
@@ -1496,6 +1499,31 @@ pub(crate) fn check_scene(ir: &IRProgram, scene: &IRScene) -> VerificationResult
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn process_root_order_is_independent_of_ir_container_order() {
+        let mut ir = super::super::tests::lower(include_str!(
+            "../../../../../abide/tests/fixtures/payments-blocked.ab"
+        ));
+        ir.systems.sort_by(|a, b| b.name.cmp(&a.name));
+        let ctx = VerifyContext::from_ir(&ir);
+        let defs = defenv::DefEnv::from_ir(&ir);
+        let row = check_verify_block(&ir, &ctx, &defs, &ir.verifies[0], &VerifyConfig::default());
+        let VerificationResult::LivenessViolation { assumptions, .. } = row else {
+            panic!("{row:?}")
+        };
+        let roots = assumptions
+            .iter()
+            .find_map(|a| {
+                if let TrustedAssumption::ProcessScope { roots, .. } = a {
+                    Some(roots)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        assert_eq!(roots, &["Bank::confirm", "Payments::processNext"]);
+    }
 
     #[test]
     fn process_verifier_evaluates_conditional_calls_after_domain_checks() {

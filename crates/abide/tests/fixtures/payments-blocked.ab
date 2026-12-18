@@ -1,0 +1,12 @@
+system Bank { up: bool = false; command confirm() when up = { } }
+system Payments {
+    pending: int = 1;
+    settled: int = 0;
+    command processNext() when pending > 0 {
+        pending' = pending - 1;
+        Bank::confirm();
+        settled' = settled + 1;
+    }
+}
+verify weak_blocked [depth: 8] { assume { let p = Payments {}; let b = Bank {}; stutter; fair* Payments::processNext; } assert eventually settled == 1; }
+verify strong_blocked [depth: 8] { assume { let p = Payments {}; let b = Bank {}; stutter; strong fair* Payments::processNext; } assert eventually settled == 1; }

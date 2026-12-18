@@ -3579,3 +3579,48 @@ fn nested_step_fairness_covers_only_reachable_invocations_without_adding_roots()
         .all(|inv| inv.system == "Job"));
     assert_eq!(result(&report, "reaches_ok")["kind"], "scene_pass");
 }
+
+#[test]
+fn canonical_process_roots_stabilize_scope_and_the_first_replayed_violation() {
+    let blocked = include_str!("fixtures/payments-blocked.ab");
+    let tie = r"system Zebra { n:int=0; command change() { n' = 1; } }
+system Alpha { m:int=0; command change() { m' = 1; } }
+verify stable [depth: 3] {
+  assume { let z = Zebra {}; let a = Alpha {}; stutter; }
+  assert always n+m == 0;
+}";
+    let mut reference = None;
+    for solver in ["z3", "cvc5"] {
+        for _ in 0..3 {
+            let report = verify_exhaustive(blocked, solver);
+            let mut evidence = Vec::new();
+            for claim in ["weak_blocked", "strong_blocked"] {
+                let row = result(&report, claim);
+                assert_eq!(row["kind"], "liveness_violation", "{row}");
+                let scope = row["assumptions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|x| x["kind"] == "process_scope")
+                    .unwrap();
+                assert_eq!(
+                    scope["roots"],
+                    serde_json::json!(["Bank::confirm", "Payments::processNext"])
+                );
+                assert_eq!(row["loop_start"], 2);
+                evidence.push(row["evidence"].clone());
+            }
+            let report = verify(tie, solver);
+            let row = result(&report, "stable");
+            assert_eq!(row["kind"], "counterexample", "{row}");
+            assert_eq!(row["replay"]["checked"], true);
+            assert_eq!(row["replay"]["property_violated"], true);
+            assert_eq!(
+                behavior(row)["transitions"][0]["atomic_steps"][0]["system"],
+                "Alpha"
+            );
+            evidence.push(row["evidence"].clone());
+            assert_eq!(&evidence, reference.get_or_insert_with(|| evidence.clone()));
+        }
+    }
+}
