@@ -1,0 +1,39 @@
+module WorkflowWrites;
+
+enum Outcome = ok | err;
+
+entity Order { status: int = 0; }
+
+system Billing(orders: Store<Order>) {
+  command charge(order: Order) -> Outcome when order.status == 0 = {
+    order.status' = 1;
+    return @ok;
+  }
+}
+
+system Shipping(orders: Store<Order>) {
+  command ship(order: Order) when order.status == 1 = {
+    order.status' = 3;
+  }
+}
+
+program Shop(orders: Store<Order>) {
+  let billing = Billing { orders: orders };
+  let shipping = Shipping { orders: orders };
+
+  proc fulfill(order: Order) {
+    charge = billing.charge(order);
+    ship   = shipping.ship(order);
+
+    ship needs charge.ok;
+  }
+}
+
+verify fulfill_is_safe {
+  assume {
+    store orders: Order[1..2];
+    let shop = Shop { orders: orders };
+    stutter;
+  }
+  assert always (all o: Order | o.status >= 0 and o.status <= 2);
+}

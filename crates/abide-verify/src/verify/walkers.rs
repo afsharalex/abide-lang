@@ -2246,8 +2246,7 @@ fn extract_state(
                 // Admission initializes the synthetic proc arguments. Before
                 // that there is no argument to display. In particular the SMT
                 // placeholder for an entity argument need not be a valid slot.
-                if scene
-                    && !active
+                if !active
                     && matches!(field.ty, IRType::Entity { .. })
                     && field.name.starts_with("param__")
                     && systems.iter().any(|s| {
@@ -2257,6 +2256,17 @@ fn extract_state(
                         })
                     })
                 {
+                    // Replay checks the entire field schema even for inactive
+                    // slots. Keep the key without fabricating a reference.
+                    if !scene {
+                        entity_state = entity_state.field(
+                            field.name.clone(),
+                            op::WitnessValue::Opaque {
+                                display: "<uninitialized>".to_owned(),
+                                ty: Some(render_ir_type(&field.ty)),
+                            },
+                        );
+                    }
                     continue;
                 }
                 let val = pool
@@ -2917,6 +2927,53 @@ mod tests {
     };
     use crate::verify::find_unsupported_in_actions;
     use crate::verify::unsupported_corpus;
+
+    #[test]
+    fn workflow_inactive_argument_has_no_slot_to_decode() {
+        let ir = crate::verify::tests::lower_source_file(
+            "workflow.ab",
+            include_str!("../../../abide/tests/fixtures/workflow-direct-write.ab"),
+        );
+        let vctx = VerifyContext::from_ir(&ir);
+        let scope = ir
+            .entities
+            .iter()
+            .map(|e| (e.name.clone(), 1usize))
+            .collect();
+        let pool =
+            harness::create_slot_pool_with_systems(&ir.entities, &scope, 0, &ir.systems).unwrap();
+        let proc_name = crate::ir::lower::proc_instance_entity_name("Shop", "fulfill");
+        for active in [false, true] {
+            let solver = AbideSolver::new();
+            let flag = pool.active_at(&proc_name, 0, 0).unwrap().to_bool().unwrap();
+            solver.assert(if active { flag } else { smt::bool_not(&flag) });
+            solver.assert(
+                smt::smt_eq(
+                    pool.field_at(&proc_name, 0, "param__order", 0).unwrap(),
+                    &smt::int_val(-1),
+                )
+                .unwrap(),
+            );
+            assert_eq!(solver.check(), smt::SatResult::Sat);
+            let decoded = extract_state_from_model(
+                &solver.get_model().unwrap(),
+                &pool,
+                &vctx,
+                &ir.entities,
+                &ir.systems,
+                0,
+            );
+            assert_eq!(decoded.is_ok(), !active, "{decoded:?}");
+            if !active {
+                let state = decoded.unwrap();
+                let slot = &state.entity_slots()[&op::EntitySlotRef::new(proc_name.clone(), 0)];
+                assert!(matches!(
+                    slot.fields().get("param__order"),
+                    Some(op::WitnessValue::Opaque { .. })
+                ));
+            }
+        }
+    }
 
     #[test]
     fn operational_record_witness_decodes_named_fields() {

@@ -867,3 +867,22 @@ fn repository_witness_never_decodes_populated_collections_as_empty() {
         assert_eq!(result["replay"]["checked"], false);
     }
 }
+
+const WORKFLOW_WRITE: &str = include_str!("fixtures/workflow-direct-write.ab");
+
+#[test]
+fn proc_inactive_arguments_do_not_break_active_reference_replay() {
+    let source = WORKFLOW_WRITE
+        .replace(
+            "status: int = 0;",
+            "status: int = 0; action bump() = { status' = 3; }",
+        )
+        .replace("order.status' = 1;", "order.bump();");
+    for solver in ["z3", "cvc5"] {
+        let row = &verify_source_report(&source, solver)["results"][0];
+        assert_eq!(row["kind"], "counterexample", "{row}");
+        assert_eq!(row["replay"]["checked"], true, "{row}");
+        assert_eq!(row["replay"]["property_violated"], true, "{row}");
+        assert_eq!(row["replay"]["steps"], 2, "{row}");
+    }
+}
