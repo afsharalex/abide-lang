@@ -245,6 +245,16 @@ verify actual [depth: 1] { assume { let c = Right {}; } assert always n >= 0; }
 
 #[test]
 fn scheduler_credit_proves_the_full_inferred_scope_and_rejects_a_lost_debit() {
+    scheduler_credit_check(&["--unbounded-only"]);
+}
+
+#[test]
+fn scheduler_default_checks_include_the_full_bounded_credit_search() {
+    scheduler_credit_check(&[]);
+    scheduler_credit_check(&["--bounded-only"]);
+}
+
+fn scheduler_credit_check(mode: &[&str]) {
     let root =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/task-scheduler");
     let broken = tempfile::tempdir().unwrap();
@@ -275,15 +285,8 @@ fn scheduler_credit_proves_the_full_inferred_scope_and_rejects_a_lost_debit() {
             let status = Command::new(env!("CARGO_BIN_EXE_abide"))
                 .arg("verify")
                 .arg(path)
-                .args([
-                    "--unbounded-only",
-                    "--solver",
-                    solver,
-                    "--timeout",
-                    "15",
-                    "--report",
-                    "json",
-                ])
+                .args(mode)
+                .args(["--solver", solver, "--timeout", "15", "--report", "json"])
                 .arg(out.path())
                 .output()
                 .unwrap();
@@ -292,8 +295,13 @@ fn scheduler_credit_proves_the_full_inferred_scope_and_rejects_a_lost_debit() {
             )
             .unwrap();
             assert_eq!(report["diagnostics"], serde_json::json!([]), "{report}");
-            assert_eq!(report["results"].as_array().unwrap().len(), 3);
-            assert_eq!(status.status.success(), valid, "{solver}: {report}");
+            let bounded = mode == ["--bounded-only"];
+            assert_eq!(report["results"].as_array().unwrap().len(), 3, "{report}");
+            assert_eq!(
+                status.status.success(),
+                valid && !bounded,
+                "{solver}: {report}"
+            );
             for (name, scope) in [
                 (
                     "credit_conservation",
@@ -308,8 +316,22 @@ fn scheduler_credit_proves_the_full_inferred_scope_and_rejects_a_lost_debit() {
                     "SchedulerDomain::Job=6, SchedulerDomain::Worker=2",
                 ),
             ] {
+                if bounded && !name.starts_with("prop_") {
+                    let row = result(&report, name);
+                    assert_eq!(row["kind"], "unprovable", "{row}");
+                    assert!(row["hint"]
+                        .as_str()
+                        .unwrap()
+                        .contains("theorems require unbounded proof"));
+                    continue;
+                }
                 let row = result(&report, name);
-                if valid || name.contains("admission_does_not_charge") {
+                // Bounded props start with no live jobs. An absent debit is
+                // observable in the populated theorem and inductive step only.
+                if bounded || (mode.is_empty() && !valid && name == "prop_credit_is_conserved") {
+                    assert_eq!(row["kind"], "checked", "{solver}: {row}");
+                    assert_eq!(row["depth"], 10, "{solver}: {row}");
+                } else if valid || name.contains("admission_does_not_charge") {
                     assert_eq!(row["kind"], "proved", "{solver}: {row}");
                     assert_eq!(
                         row["method"],

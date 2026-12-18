@@ -6512,10 +6512,7 @@ fn bmc_transition_encoding<'a>(
     system: &'a transition::TransitionSystemSpec<'a>,
     bound: usize,
 ) -> Result<transition::TransitionSmtEncoding<'a>, String> {
-    transition::TransitionSmtEncoding::from_plan(transition::TransitionExecutionPlan::for_bmc(
-        system.clone(),
-        bound,
-    ))
+    transition::TransitionSmtEncoding::for_reachable_prefix(system.clone(), bound)
 }
 
 fn bmc_solver(

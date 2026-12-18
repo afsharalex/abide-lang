@@ -1089,6 +1089,46 @@ impl<'a> TransitionExecutionPlan<'a> {
 
 impl<'a> TransitionSmtEncoding<'a> {
     pub fn from_plan(plan: TransitionExecutionPlan<'a>) -> Result<Self, String> {
+        Self::encode(plan, false)
+    }
+
+    pub(super) fn for_reachable_prefix(
+        system: TransitionSystemSpec<'a>,
+        steps: usize,
+    ) -> Result<Self, String> {
+        // Every entity argument must be active at entry. A mandatory first
+        // choose also needs an active slot, before any write can take place.
+        // If no root can fire initially, stutter preserves the empty store
+        // at every depth. This fact never holds for arbitrary induction states.
+        use crate::ir::types::{IRAction, IRSystemAction, IRType};
+        fn needs_active_slot(action: &IRSystemAction) -> bool {
+            if action.body_kind != abide_core::operation::OperationBodyKind::Atomic {
+                return false;
+            }
+            action
+                .params
+                .iter()
+                .any(|p| matches!(p.ty, IRType::Entity { .. }))
+                || (action.preconditions.is_empty()
+                    && action.param_domains.is_empty()
+                    && matches!(action.body.first(), Some(IRAction::Choose { .. })))
+        }
+        let roots = system.selected_system_names();
+        let stutter_only = system.assumptions().stutter()
+            && system.activations().is_empty()
+            && system.store_ranges().values().all(|r| r.min_active == 0)
+            && system
+                .relevant_systems()
+                .iter()
+                .filter(|s| roots.contains(&s.name))
+                .all(|s| !s.actions.is_empty() && s.actions.iter().all(needs_active_slot));
+        Self::encode(
+            TransitionExecutionPlan::for_bmc(system, steps),
+            stutter_only,
+        )
+    }
+
+    fn encode(plan: TransitionExecutionPlan<'a>, stutter_only: bool) -> Result<Self, String> {
         let system = plan.system;
         let steps = plan.steps;
         let assumption_set = system.assumptions().as_ir_assumption_set();
@@ -1098,7 +1138,11 @@ impl<'a> TransitionSmtEncoding<'a> {
             steps,
             system.relevant_systems(),
         )?
-        .with_scheduled_systems(system.selected_system_names());
+        .with_scheduled_systems(if stutter_only {
+            &[]
+        } else {
+            system.selected_system_names()
+        });
         let initial_bindings =
             allocate_initial_activations(system.store_ranges(), system.activations())?;
         let initial_active_slots = initial_active_slots_with_store_ranges(

@@ -18694,6 +18694,51 @@ fn make_delayed_prop_failure_ir() -> IRProgram {
 }
 
 #[test]
+fn empty_store_bmc_elides_only_provably_disabled_roots() {
+    for (extra, bounds, disabled) in [
+        ("", "0..2", true),
+        ("command new_item() = { create Item {} }", "0..2", false),
+        ("", "1..2", false),
+    ] {
+        let source = format!(
+            r"module Empty;
+entity Item {{ n: int = 0; }}
+system Queue(items: Store<Item>) {{
+ command run(a: Item) = {{ a.n' = 1; }}
+ command pick() = {{ choose a: Item where true {{ a.n' = 2; }} }}
+ {extra}
+}}
+verify ready [depth: 10] {{
+ assume {{ store items: Item[{bounds}]; let q = Queue {{ items: items }}; stutter; }}
+ assert always (all a: Item | a.n == 0);
+}}"
+        );
+        let ir = lower_source_file("empty.ab", &source);
+        let ctx = VerifyContext::from_ir(&ir);
+        let system =
+            super::transition::TransitionSystemSpec::for_verify_shallow(&ir, &ctx, &ir.verifies[0])
+                .unwrap();
+        let encoding = super::bmc_transition_encoding(&system, 10).unwrap();
+        assert_eq!(encoding.pool().slots_for("Item"), 2);
+        assert_eq!(encoding.fire_tracking().stutter_vars.len(), 10);
+        assert_eq!(
+            encoding.fire_tracking().fire_vars[&("Queue".to_owned(), "run".to_owned())].len(),
+            10
+        );
+        assert_eq!(
+            encoding.pool().system_is_scheduled("Queue"),
+            !disabled,
+            "{source}"
+        );
+        let induction = super::transition::TransitionSmtEncoding::from_plan(
+            super::transition::TransitionExecutionPlan::for_inductive_step(system),
+        )
+        .unwrap();
+        assert!(induction.pool().system_is_scheduled("Queue"));
+    }
+}
+
+#[test]
 fn prop_bmc_depth_controls_bounded_prop_verification() {
     let ir = make_delayed_prop_failure_ir();
     let shallow = verify_all(
