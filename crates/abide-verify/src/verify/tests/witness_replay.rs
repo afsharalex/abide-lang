@@ -18,7 +18,16 @@ fn transfer_replay_rejects_a_changed_debit_receiver() {
     let actual = replay_counterexample_witness(&ir, verify, witness);
     assert!(actual.checked && actual.property_violated, "{actual:?}");
     let mut changed = serde_json::to_value(witness).unwrap();
-    let debit = &mut changed["behavior"]["transitions"][0]["atomic_steps"][0]["params"][0];
+    // The full-depth witness may stutter before the first transfer.
+    let transitions = changed["behavior"]["transitions"].as_array_mut().unwrap();
+    let transfer = transitions
+        .iter_mut()
+        .find(|step| step["observations"][0]["name"] != "stutter")
+        .expect("a stutter alone cannot change the balance");
+    let command = &mut transfer["atomic_steps"][0];
+    assert_eq!(command["system"], "Bank");
+    assert_eq!(command["command"], "move");
+    let debit = &mut command["params"][0];
     assert_eq!(debit["name"], "a");
     assert_eq!(debit["value"]["value"]["entity"], "Acct");
     let slot = &mut debit["value"]["value"]["slot"];
